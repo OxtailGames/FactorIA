@@ -34,11 +34,30 @@ toolui::Layout row_of(toolui::Space gap) {
     return l;
 }
 
-std::string rows_layout(const toolui::Ui& ui, const InspectorViewState& view) {
-    std::string out = std::format("{} {} {} {}\n{}", ui.scroll_offset(view.bodyId).y, ui.last_rect(view.bodyId).h,
-                                  view.asJson.size(), view.closed.size(), view.filter);
-    for (const std::string& type : view.closed) out += "\n" + type;
-    return out;
+// What a light row holds, read when somebody asks: what its widget would show.
+Json light_value(const InspectorViewState& view, std::size_t which) {
+    if (!view.model || which >= view.light.size()) return {};
+    const InspectorViewState::Light& light = view.light[which];
+    if (light.block >= view.model->blocks().size()) return {};
+    InspectorBlock& of = view.model->blocks()[light.block];
+    // The model may have been made anew since the build: then the row is no longer there to be asked about.
+    if (light.row >= of.rows.size() || of.rows[light.row].field != light.field) return {};
+    const InspectorRow& now = view.model->read(*view.world, of, of.rows[light.row]);
+    return now.mix.mixed ? Json() : now.value;
+}
+
+// Where the keyboard goes inside a whole row, under the id of the row.
+std::string_view row_entry(FieldWidget widget) {
+    switch (widget) {
+        case FieldWidget::Vec2:
+        case FieldWidget::Vec3:
+        case FieldWidget::Vec4:
+        case FieldWidget::Rect: return "/control/v/x";
+        case FieldWidget::EntityCombo: return "/control/entity/v";
+        case FieldWidget::AssetPicker: return "/control/asset/line/v";
+        case FieldWidget::LayerMask: return "/control/layers/bits/bit0";
+        default: return "/control/v";
+    }
 }
 
 struct Pass {
@@ -49,8 +68,9 @@ struct Pass {
     InspectorViewHost& host;
     InspectorViewState& view;
     const InspectorViewContext& context;
-    std::string needle;  // the search, folded
-    bool moved = true;   // rows may be elsewhere than where they were laid out last
+    std::string needle;   // the search, folded
+    float nextY = 0.0f;   // where the next row is likely to be, for one that was never laid out
+    float scrolled = 0.0f;  // the rows' scroll offset of this build
 
     bool multi() const { return model.ids().size() > 1; }
     bool found(const std::string& text) const {
@@ -172,18 +192,98 @@ struct Pass {
         }
     }
 
-    // Whether the row is worth reading: on screen or a view's height from it, as last laid out; every row when what
-    // moves them about has changed since.
-    bool in_sight(const InspectorRow& row) const {
-        if (moved || row.readAt == 0 || model.fresh(row)) return true;
-        const Rect at = ui.last_rect(ui.child_id(row.field->name)), body = ui.last_rect(view.bodyId);
-        return at.h <= 0.0f || body.h <= 0.0f || (at.y < body.y + 2.0f * body.h && at.y + at.h > body.y - body.h);
+    // Whether the row is declared whole: on screen or close to it as far as can be told before the layout, or somebody
+    // is in it. A light row that turns out to be on screen is seen by inspector_rows_moved().
+    bool whole(InspectorBlock& block, const InspectorRow& row, const std::string& rowId) {
+        // The params of an assigned material are rows of their own under the row, and a set may name one of them.
+        const std::string material = material_field_of_params(row.field->name);
+        for (InspectorRow& other : block.rows)
+            if (!material.empty() && other.field->name == material) {
+                const InspectorRow& now = model.read(world, block, other);
+                if (now.mix.mixed || (now.value.is_string() && !now.value.get_ref<const std::string&>().empty()))
+                    return true;
+            }
+        if (view.editPath == row.path || host.error(row.path)) return true;
+        // A list, a map or a text of JSON keeps what is being done with it (a draft, a page): once whole, it stays.
+        if (view.opened.contains(row.path)) return true;
+        const std::string& focus = ui.focus();
+        if (focus.starts_with(rowId) && (focus.size() == rowId.size() || focus[rowId.size()] == '/')) return true;
+        const Rect body = ui.last_rect(view.bodyId);
+        if (body.h <= 0.0f) return true;
+        const float control = ui.theme().size(toolui::Size::Control) * ui.scale();
+        const Rect at = ui.last_rect(rowId);
+        const float top = at.h > 0.0f ? at.y - (scrolled - view.scroll) * ui.scale() : nextY;
+        const float height = at.h > 0.0f ? at.h : control;
+        nextY = top + height + ui.theme().space(toolui::Space::X4) * ui.scale();
+        const float margin = std::max(body.h * 0.25f, control * 4.0f);
+        return top < body.y + body.h + margin && top + height > body.y - margin;
+    }
+
+    // A row far from the screen: its name and its place, for the keyboard and whoever lists the panel. Its value is read
+    // when somebody asks; its control comes when the row nears the screen or takes the keyboard.
+    void light(const InspectorBlock& block, const InspectorRow& row, const std::string& rowId) {
+        if (host.wants_names()) name_light(row, rowId);
+        const float last = ui.last_rect(rowId).h;
+        toolui::NodeDesc node;
+        node.kind = "lightRow";
+        node.role = toolui::Role::Group;
+        node.name = literal_text(row.field->name);
+        node.enabled = row.readOnly.empty();
+        node.reason = literal_text(row.readOnly);
+        node.input.focus = true;
+        node.decor.ring = true;
+        node.layout.direction = toolui::Direction::Row;
+        node.layout.height = last > 0.0f ? last / ui.scale() : ui.theme().size(toolui::Size::Control);
+        node.layout.shrink = 0.0f;
+        // Two words captured: the function allocates nothing.
+        node.valueOnRequest = [at = &view, which = view.light.size()] { return light_value(*at, which); };
+        const toolui::NodeIndex index = ui.open(row.field->name, node);
+        view.light.push_back({index, std::uint32_t(&block - model.blocks().data()),
+                              std::uint32_t(&row - block.rows.data()), row.field});
+        toolui::NodeDesc name;
+        name.kind = "text";
+        name.role = toolui::Role::Text;
+        name.text = literal_text(row.field->name);
+        name.decor.ink = toolui::ColorRole::TextDim;
+        ui.leaf("name", name);
+        ui.close();
+    }
+
+    // The names a whole row of this kind records, on the light one: a press or a set on any of them finds it, brings it
+    // to the screen and lands on the control.
+    void name_light(const InspectorRow& row, const std::string& rowId) {
+        const std::string name = "insp:" + row.path;
+        const bool usable = row.readOnly.empty();
+        host.named("insp:label:" + row.path, rowId + "/name", true);
+        host.named(name, rowId, usable);
+        const FieldWidget widget = widget_for(*row.field);
+        const bool vector = widget == FieldWidget::Vec2 || widget == FieldWidget::Vec3 || widget == FieldWidget::Vec4 ||
+                            widget == FieldWidget::Rect;
+        for (int i = 0; vector && i < widget_arity(widget); ++i)
+            host.named(name + "." + std::to_string(i), rowId, usable);
+        if (widget == FieldWidget::EntityCombo || widget == FieldWidget::AssetPicker)
+            host.named(name + ":show", rowId, usable);
+        if (widget == FieldWidget::AssetPicker) host.named(name + ":pick", rowId, usable);
+        for (int bit = 0; widget == FieldWidget::LayerMask && bit < kLayerMaskToggles; ++bit)
+            host.named(name + ".bit." + std::to_string(bit), rowId, usable);
     }
 
     // What the row of a field shows: what the world has, but for the field the user is editing.
     void field(InspectorBlock& block, InspectorRow& row) {
-        if (in_sight(row)) model.read(world, block, row);
         const FieldInfo& info = *row.field;
+        const std::string rowId = ui.child_id(info.name);
+        if (!whole(block, row, rowId)) {
+            light(block, row, rowId);
+            return;
+        }
+        const FieldWidget widget = widget_for(info);
+        if (ui.focus() == rowId) ui.set_focus(rowId + std::string(row_entry(widget)));  // it was light: into its control
+        // A list, a map or a text of JSON keeps what is being done with it (a draft, a page): once whole, it stays.
+        // Only once somebody can have seen it: the first builds declare more than is on screen.
+        if ((widget == FieldWidget::JsonText || view.asJson.contains(row.path)) &&
+            ui.last_rect(rowId).overlaps(ui.last_rect(view.bodyId)))
+            view.opened.insert(row.path);
+        model.read(world, block, row);
         const std::string& type = block.type->name;
         const Json& value = view.editPath == row.path ? view.editValue : row.value;
         std::string tip = row.tip;
@@ -191,7 +291,6 @@ struct Pass {
         if (row.overridden)
             tip += "\nOverridden: the prefab has " + row.prefabValue +
                    ". Right-click to revert it or apply it to the prefab.";
-        const std::string rowId = ui.child_id(info.name);
         host.named("insp:label:" + row.path, rowId + "/name", true);
         toolui::FormRowProps props;
         props.name = literal_text(info.name);
@@ -463,14 +562,18 @@ struct Pass {
         body.minHeight = 0.0f;
         view.bodyId = ui.child_id("body");
         ui.scroll("body", body);
-        std::string laidOut = rows_layout(ui, view);
-        moved = laidOut != view.laidOut;
-        view.laidOut = std::move(laidOut);
+        view.model = &model;
+        view.world = &world;
+        view.light.clear();
+        view.lightBuild = ui.builds();
+        scrolled = ui.scroll_offset(view.bodyId).y;
+        nextY = ui.last_rect(view.bodyId).y - scrolled * ui.scale();
         model.begin_build();
         if (view.target != model.target()) {
             view.target = model.target();
             ++view.targets;
             view.asJson.clear();
+            view.opened.clear();
             view.editPath.clear();
         }
         ui.edit_target(view.target);  // up to the close() of the body: the header, the components and the sections
@@ -490,6 +593,7 @@ struct Pass {
         }
         ui.close();
         ui.close();
+        view.scroll = scrolled;
         if (model.pending()) ui.invalidate();  // the next build goes on comparing
     }
 };
@@ -497,12 +601,14 @@ struct Pass {
 }  // namespace
 
 bool inspector_rows_moved(const toolui::Ui& ui, const InspectorViewState& view) {
-    return !view.bodyId.empty() && rows_layout(ui, view) != view.laidOut;
+    if (view.lightBuild != ui.builds()) return false;  // of another panel's build: nothing of these nodes is left
+    return std::any_of(view.light.begin(), view.light.end(),
+                       [&](const InspectorViewState::Light& row) { return ui.node(row.node).visible(); });
 }
 
 void declare_inspector(toolui::Ui& ui, InspectorModel& model, const World& world, const InspectorDrawers& drawers,
                        InspectorViewHost& host, InspectorViewState& view, const InspectorViewContext& context) {
-    Pass{ui, model, world, drawers, host, view, context, {}, true}.run();
+    Pass{ui, model, world, drawers, host, view, context, {}}.run();
 }
 
 }  // namespace fa::editor

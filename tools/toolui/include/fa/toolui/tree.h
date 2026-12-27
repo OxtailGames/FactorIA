@@ -115,7 +115,10 @@ struct NodeDesc {
     Role role = Role::None;
     Text name;   // what it is called; with no name a node with a text takes the text
     Json value;  // what it holds now (a bool, a number, a string), null when it holds nothing
-    Text text;   // drawn inside it
+    // Instead of `value`, for one that costs something to read and that nothing draws: asked by the registry when
+    // somebody reads the node. It is called between builds, so it keeps nothing that the next build may take away.
+    std::function<Json()> valueOnRequest;
+    Text text;  // drawn inside it
     TextLook look;
     bool enabled = true;
     Text reason;   // why it is disabled: what a tooltip shows
@@ -142,6 +145,7 @@ struct Node {
     std::string name;  // in the language in use
     std::string text;  // drawn inside, in the language in use
     Json value;
+    std::function<Json()> valueOnRequest;  // NodeDesc::valueOnRequest
     std::string reason;  // why it is disabled
     std::string tooltip;
     bool secret = false;  // NodeDesc::secret

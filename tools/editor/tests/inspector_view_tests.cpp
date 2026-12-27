@@ -70,6 +70,7 @@ struct ViewHost : InspectorViewHost {
         targets.push_back(model && !model->ids().empty() ? model->ids().front() : std::string());
     }
     void named(const std::string& name, std::string_view node, bool) override { names[name] = std::string(node); }
+    bool wants_names() const override { return true; }
     void add_component(const std::string& type) override { added.push_back(type); }
     void component_action(const std::string& type, std::string_view action) override {
         actions.push_back(std::string(action) + " " + type);
@@ -480,15 +481,19 @@ TEST_CASE("inspector view: only the rows in sight are read, and what comes into 
     const std::uint64_t some = read_again();
     CHECK(all > 40);
     CHECK(some < all / 2);
-    // Folding everything above the last component brings it up: it is read in the build that shows it.
+    // Folding everything above the last component brings it up: its first rows are read in the build that shows them.
+    p.height = 500;
+    p.settle();
     InspectorBlock& last = p.model.blocks().back();
     REQUIRE(!last.rows.empty());
-    CHECK_FALSE(p.model.fresh(last.rows.back()));
+    p.model.stale();
+    p.build();
+    CHECK_FALSE(p.model.fresh(last.rows.front()));
     for (const InspectorBlock& block : p.model.blocks())
         if (&block != &last) p.view.closed.insert(block.type->name);
     p.build();
     p.settle();
-    CHECK(p.model.fresh(last.rows.back()));
+    CHECK(p.model.fresh(last.rows.front()));
     // A window that grows: what it uncovers is read without anything else happening.
     p.view.closed.clear();
     p.build();
@@ -500,6 +505,67 @@ TEST_CASE("inspector view: only the rows in sight are read, and what comes into 
     p.build();
     p.settle();
     CHECK(p.model.fresh(p.model.blocks().back().rows.back()));
+}
+
+TEST_CASE("inspector view: rows far from the screen are light, and what is declared does not grow with them") {
+    const auto declared = [](View& p) {
+        std::size_t whole = 0;
+        for (const toolui::Node& n : p.ui.nodes()) whole += n.kind == "formRow" ? 1 : 0;
+        return whole;
+    };
+    View few, many;
+    few.make("e", {"Shape2D", "Sprite", "Light"});
+    many.make("e", {"Shape2D", "Sprite", "Light", "Text", "AudioSource", "Collider2D", "Tilemap", "MeshRenderer"});
+    for (View* p : {&few, &many}) {
+        p->height = 300;
+        p->select("e");
+        p->build();
+    }
+    CHECK(declared(many) == declared(few));
+    CHECK(declared(many) < 20);
+    CHECK(many.ui.error_count() == 0);
+}
+
+TEST_CASE("inspector view: a light row tells its value when asked, takes the keyboard and can be set") {
+    View p;
+    const Entity e = p.make("e", {"Shape2D", "Sprite", "Light", "Text", "AudioSource", "Collider2D", "MeshRenderer"});
+    p.height = 300;
+    p.select("e");
+    const std::string path = "insp:MeshRenderer.metallic", label = "insp:label:MeshRenderer.metallic";
+    REQUIRE(p.has(path));
+    const std::string row = p.host.names[path];
+    REQUIRE(p.ui.find(row));
+    CHECK(p.ui.find(row)->kind == "lightRow");
+    CHECK(p.host.names[label] == row + "/name");
+
+    // What the world has is told without a build.
+    const TypeInfo* type = TypeRegistry::global().find("MeshRenderer");
+    const FieldInfo* field = type->field("metallic");
+    REQUIRE(field);
+    REQUIRE(field_from_json(*field, p.world.get(e, *type), Json(0.25)));
+    p.model.stale();
+    CHECK(toolui::registry_node(*p.ui.find(row)).value("value", -1.0) == doctest::Approx(0.25));
+
+    // Set on the light row: refused, brought to the screen, and then taken by the control.
+    CHECK_FALSE(toolui::registry_set(p.ui, row, Json(0.5)));
+    REQUIRE(toolui::registry_scroll_to(p.ui, row));
+    p.settle();
+    CHECK(p.host.names[path] != row);
+    REQUIRE(toolui::registry_set(p.ui, p.host.names[path], Json(0.5)));
+    p.settle();
+    CHECK(p.host.edits == std::vector<std::string>{"MeshRenderer.metallic=0.5"});
+
+    // The keyboard on a light row lands in its control.
+    View k;
+    k.make("e", {"Shape2D", "Sprite", "Light", "Text", "AudioSource", "Collider2D", "MeshRenderer"});
+    k.height = 300;
+    k.select("e");
+    const std::string far = k.host.names[path];
+    REQUIRE(k.ui.find(far)->kind == "lightRow");
+    k.ui.set_focus(far);
+    k.build();
+    k.settle();
+    CHECK(k.ui.focus() == far + "/control/v");
 }
 
 TEST_CASE("inspector view: in Play a long array is read ten times a second, not at every frame") {

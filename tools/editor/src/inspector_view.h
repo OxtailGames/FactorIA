@@ -50,9 +50,21 @@ struct InspectorViewState {
     std::vector<toolui::SearchEntry> addable;  // for the search of components, of `addableAt`
     std::uint64_t addableAt = 0;
     std::uint64_t searchReset = 0;
-    // What moves rows about (the scroll, the height, the search, what is folded), as of the last build, and the scroll
-    // area of the rows.
-    std::string laidOut, bodyId;
+    std::string bodyId;  // the scroll area of the rows
+    float scroll = 0.0f;  // how far it was scrolled when the last build chose which rows to declare whole
+    // The rows that build declared light (name, place and value on request), and its number (Ui::builds()).
+    struct Light {
+        toolui::NodeIndex node = toolui::kNoNode;
+        std::uint32_t block = 0, row = 0;  // in InspectorModel::blocks()
+        const FieldInfo* field = nullptr;
+    };
+    std::vector<Light> light;
+    // The fields of lists, maps and JSON that have been whole over this target: they stay so.
+    std::set<std::string, std::less<>> opened;
+    std::uint64_t lightBuild = 0;
+    // What a light row reads its value from when somebody asks.
+    InspectorModel* model = nullptr;
+    const World* world = nullptr;
 };
 
 struct InspectorViewContext {
@@ -60,8 +72,8 @@ struct InspectorViewContext {
     bool instance = false;  // the primary is part of a prefab instance
 };
 
-// True when the last layout moved rows about after the build had chosen which to read (the window grew, say): the
-// caller asks for another build. Between builds.
+// True when the last layout put on screen a row the build had declared light (the window grew, what is above got
+// shorter): the caller asks for another build. Between builds.
 bool inspector_rows_moved(const toolui::Ui& ui, const InspectorViewState& view);
 
 // `model` is synced to the selection and ticked by the caller.

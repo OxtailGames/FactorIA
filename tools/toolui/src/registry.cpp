@@ -270,10 +270,12 @@ Json registry_node(const Node& node) {
     out["id"] = std::string(node.id);
     out["role"] = std::string(node_role_name(node.role));
     out["name"] = node.name;
-    if (node.secret)
+    if (node.secret) {
         out["secret"] = true;
-    else if (!node.value.is_null())
-        out["value"] = rounded(node.value);
+    } else {
+        const Json value = node.valueOnRequest ? node.valueOnRequest() : node.value;
+        if (!value.is_null()) out["value"] = rounded(value);
+    }
     out["rect"] = {int(node.rect.x), int(node.rect.y), int(node.rect.w), int(node.rect.h)};
     out["enabled"] = node.enabled;
     if (!node.tooltip.empty()) out["tooltip"] = node.tooltip;
