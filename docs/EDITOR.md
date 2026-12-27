@@ -314,18 +314,36 @@ back its last corner. While a text field has the keyboard, no shortcut of the ed
 the rows on screen are built, so a scene of 100,000 entities scrolls like a small one; there a search fills in over a few
 frames.
 
-**Inspector.** One collapsing header per component of the selected entity (hover the header for the component's
-description, the x removes it; Transform and EntityInfo stay). One row per field, built from reflection: tick box for
-bool, drag for numbers (the field's range limits the drag; click a number to type it), eight toggles (layers 0 to 7, lit = in the mask; they wrap into rows of 4 or 2 in a narrow Inspector) above the number for every `lightLayers` mask (Sprite, Shape2D, Tilemap, Light2D, ShadowCaster2D; a click flips one bit and keeps the others, also of each entity of a multi-selection; the number reaches layers 8 to 31 and -1 for all), vectors and rects as one drag per
-number, a colour picker, a drop-down for enums and for entity references (by id), a text box plus a file list for assets
-(only files of the right type), and a multi-line text box for free-form JSON (`Script.props`...) that is applied when you
-click away and refuses invalid JSON, showing the parse error. A number array longer than 512 elements (a big tile map, the vertices of a sprite mesh of more than 128 points) shows only its length, not its numbers: the Inspector rebuilds its JSON every frame, so edit such a field with `scene.set_component`, a script or the file. Hover a name for the field's doc string and range. Read-only
-fields (the entity id) are disabled and runtime-only state is not shown. A value the command refuses (outside the range)
-changes nothing and its message shows under the field. **Add Component** lists the components the entity lacks. With
-several entities selected the Inspector shows what they share ([Selecting things](#selecting-things)).
+**Inspector.** The header has the entity's active box, name, tags (separated by commas) and id; a parent is a link that
+selects it. **Search fields** keeps the components and fields whose name or documentation has the text. Below, one section
+per component: a click on its name folds it (it stays folded for the other entities while the editor is open; hover it for
+the component's description). **Component actions** (the button beside the name, or a right click on the name) has Reset to
+defaults, Copy values, Paste values and Remove, and the x removes it too; Transform and EntityInfo stay. Components come in
+a fixed order and cannot be moved.
+
+One row per field, built from reflection, drawn by the kind of its value: a check box, a number that is dragged sideways or
+clicked to type it (arithmetic such as `12*3` works; the field's range limits the drag and the arrow keys), eight toggles
+(layers 0 to 7, lit = in the mask) with the number under them for every `lightLayers` mask (Sprite, Shape2D, Tilemap,
+Light2D, ShadowCaster2D; a click flips one bit and keeps the others, also of each entity of a multi-selection; the number
+reaches layers 8 to 31 and -1 for all), one number per part of a vector, a colour picker, curve and gradient editors, and a
+list for enums. A file field takes a typed path, a file dropped from the Project panel (only files of its type) or one
+picked from its list; the button beside it shows the file in the Files panel (the Project panel). An entity field takes an entity dropped from
+the Hierarchy or one picked from the list, **None** clears it, and the button beside it selects that entity. Lists of 10 or
+more have a search field. A list or map field is rows that are added and removed, and a list's rows are reordered with their
+arrows or by dragging one onto another; above 24 entries they scroll in a box of 8, and only the rows on screen are built, so 10,000 elements are as
+quick as 10. Free-form JSON (`Script.props`...) is a text box that is applied when you leave it and refuses invalid JSON,
+showing the parse error.
+
+Hover a name for the field's doc string and range. Tab
+and Shift+Tab move through the fields, Enter keeps what was typed and Esc gives back the old value. A drag, a colour picking
+or a text typed until Enter is ONE Undo step, and a value that did not change makes none. Read-only fields (the entity id)
+are disabled and runtime-only state is not shown. A value the command refuses (a typed number outside the range) changes
+nothing and its message shows under the field. **Add Component** is a search by name over the components the entity lacks,
+grouped by category, with the ones added before first. With several entities selected the Inspector shows what they share
+([Selecting things](#selecting-things)).
 
 **MeshRenderer.** `material` is a file list of `*.material.json`. `materialParams` is typed by the material's `material.info`:
-one widget per param (drag with its `min`/`max`, vectors, a colour picker), an `*` and a **Reset** button when this entity
+one row per param (a number with its `min`/`max`, a vector, a colour picker), a mark and a **Reset** button when this entity
 overrides the default (written with `scene.set_component` and `merge: true`). Under the material field a material that does
 not compile shows its error with the snippet's file and line; it disappears when the material builds again. Texture params
 of a material are not editable here yet (use the Console or the AI). **Render cost** under the fields says what the entity's material costs the renderer
@@ -339,12 +357,13 @@ the color only tints it. [Physical values](SHADERS.md#physical-values).
 
 **Prefab instances.** An entity a prefab file made (a scene entry with `prefab`, `scene.spawn {prefab}`, a prefab dropped on the
 viewport) shows its prefab under its name: the path, and `Part of prefab <path> (<root id>)` for something below the root. The
-Inspector asks `prefab.overrides` for it and marks what differs from the file: the label of an overridden field is blue (hover
-it: the prefab's value is in the tooltip), a component header says `(N overridden)` or `(added to the instance)`, and a line
+Inspector asks `prefab.overrides` for it and marks what differs from the file: an overridden field has a dot (hover its
+name: the prefab's value is in the tooltip), a component header says `(N overridden)` or `(added to the instance)`, and a line
 under the name counts the overrides. Where the instance stands (the root's `Transform.position`) is never an override.
 Everything below goes through the commands, so the Console and the AI can do the same:
 
-- **Revert to prefab** (right-click an overridden field; right-click a component header for the whole component; **Revert all**
+- **Revert to prefab** (right-click an overridden field's name, or the menu key with the name focused; a component's
+  **Component actions** for the whole component; **Revert all**
   in the instance's header for everything of the selected entity and below, added components and children included) calls
   `prefab.revert`. It is one Undo step, and all or nothing: when one part cannot be put back, none is. A component the
   instance removed is not drawn (the entity no longer has it): the header names it (`Removed from the prefab: ...`) and Revert
@@ -367,7 +386,8 @@ Everything below goes through the commands, so the Console and the AI can do the
   updated after `scene.reload`.
 
 **While the game plays** both panels edit the running game; an orange note says the edits are lost on Stop (and they add no
-Undo step).
+Undo step). The Inspector reads the running values at most 10 times a second and never writes over the field you are
+editing.
 
 ## Selecting things
 
@@ -421,7 +441,7 @@ primary (the removed row stays the anchor of the next Shift click). Copy and pas
   component from all of them. When one entity refuses an edit, the ones before it keep the change (it is still one Undo
   step) and the message says "Changed k of N entities" (Add Component and the x of a header say it too). In a number that
   differs ("—") typing the primary's own value writes it to all the entities once you press Enter, or leave the box (Tab, a
-  click outside) after changing its text; Esc restores the text in the box (a value already written while typing stays).
+  click outside) after changing its text; Esc leaves every value as it was.
 - **AI Assistant:** "this" and "it" mean the primary; the context names it and lists the ids of the others (the first 20,
   `scene.list_entities` has the rest), and "these" and "them" mean all of them. No command or flag changed: commands still
   take entity ids.
