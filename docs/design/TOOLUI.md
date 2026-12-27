@@ -454,7 +454,7 @@ panel that is ported, comes or goes changes both.
 |---|---|---|
 | Scene | ImGui panel | always at hand |
 | Hierarchy | toolkit panel | always at hand |
-| Inspector | ImGui panel | always at hand |
+| Inspector | toolkit panel | always at hand |
 | Console | ImGui panel | always at hand |
 | Project | toolkit panel | always at hand |
 | AI Assistant | ImGui panel | always at hand |
@@ -509,4 +509,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | ImGui window | Animation |
 | Review | ImGui window | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 3 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 4 of the 56.

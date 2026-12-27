@@ -222,7 +222,9 @@ struct Pass {
             menu.items.push_back(item("revert", "editor.inspector.revertField"_k));
             menu.items.push_back(item("apply", "editor.inspector.applyField"_k, !context.playing,
                                       "editor.inspector.applyWhilePlaying"_k));
-            for (toolui::menus::Item& i : menu.items) i.atName = "insp:ctx:" + i.key;
+            // "apply" is written whole: the rules of what only the person presses name it (agent_ui_person.cpp).
+            for (toolui::menus::Item& i : menu.items)
+                i.atName = i.key == "apply" ? std::string("insp:ctx:apply") : "insp:ctx:" + i.key;
             host.menu_declared(menu.items);
             const auto chosen = toolui::context_menu(ui, "menu-" + info.name, menu);
             if (!chosen.chosen.empty()) host.field_action(type, info.name, chosen.chosen);
@@ -289,10 +291,13 @@ struct Pass {
                     item("apply", block.added ? "editor.inspector.applyAdded"_k : "editor.inspector.applyComponent"_k,
                          !context.playing, "editor.inspector.applyWhilePlaying"_k));
             }
+            // The button and the right click hold the same actions, under the same names; "apply" is written whole for
+            // the rules of agent_ui_person.cpp.
+            for (toolui::menus::Item& i : menu.items)
+                i.atName = i.key == "apply" ? std::string("insp:hdrctx:apply") : "insp:hdrctx:" + i.key;
             std::vector<toolui::menus::Item> items = menu.items;
             const auto chosen = toolui::menu_button(ui, "menu", menu);
             if (!chosen.chosen.empty()) host.component_action(type, chosen.chosen);
-            for (toolui::menus::Item& i : items) i.atName = "insp:hdrctx:" + i.key;
             host.menu_declared(items);
             toolui::ContextMenuProps rightClick;
             rightClick.target = ui.child_id("header");
