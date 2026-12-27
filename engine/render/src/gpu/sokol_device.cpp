@@ -1294,6 +1294,8 @@ void SokolCommandList::dispatch(int x, int y, int z) {
     sg_dispatch(x, y, z);
 }
 
+void SokolCommandList::draw_indexed_indirect(Buffer, std::size_t, int, int) {}
+
 void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
     device_.check_thread("CommandList::dispatch_indirect");
 #if defined(SOKOL_METAL)

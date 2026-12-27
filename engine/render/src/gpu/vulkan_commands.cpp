@@ -1361,6 +1361,8 @@ void VulkanCommandList::dispatch(int x, int y, int z) {
     empty_ = false;
 }
 
+void VulkanCommandList::draw_indexed_indirect(Buffer, std::size_t, int, int) {}
+
 void VulkanCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
     FA_VK_REQUIRE_OPEN("dispatch_indirect");
     std::shared_ptr<TrackedResource> tracked;

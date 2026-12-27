@@ -1071,6 +1071,8 @@ void D3d12CommandList::dispatch(int x, int y, int z) {
     empty_ = false;
 }
 
+void D3d12CommandList::draw_indexed_indirect(Buffer, std::size_t, int, int) {}
+
 void D3d12CommandList::dispatch_indirect(Buffer, std::size_t) {
     FA_D3D12_REQUIRE_OPEN("dispatch_indirect");
     // Features::dispatchIndirect is false here: no kernel of this backend asks for it.

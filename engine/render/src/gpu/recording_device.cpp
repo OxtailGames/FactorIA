@@ -23,6 +23,7 @@ const char* command_kind_name(CommandKind kind) {
         case CommandKind::SetScissor: return "set_scissor";
         case CommandKind::SetFullRate: return "set_full_rate";
         case CommandKind::Draw: return "draw";
+        case CommandKind::DrawIndexedIndirect: return "draw_indexed_indirect";
         case CommandKind::Dispatch: return "dispatch";
         case CommandKind::DispatchIndirect: return "dispatch_indirect";
         case CommandKind::WriteBuffer: return "write_buffer";
@@ -114,6 +115,8 @@ Features desktop_features() {
     f.mrtIndependentWriteMask = true;
     f.compute = true;
     f.dispatchIndirect = true;
+    f.drawIndirect = true;
+    f.drawIndirectFirstInstance = true;
     f.msaaTextureBindings = true;
     f.drawBaseVertex = true;
     f.drawBaseInstance = true;
@@ -146,6 +149,7 @@ Limits desktop_limits() {
     l.maxImageArrayLayers = 2048;
     l.maxVertexAttrs = kMaxVertexAttributes;
     l.maxColorAttachments = kMaxColorAttachments;
+    l.maxDrawIndirectCount = kMaxDrawIndirectCount;
     l.maxTextureBindingsPerStage = 16;
     l.maxStorageBufferBindingsPerStage = 8;
     l.maxStorageImageBindingsPerStage = 4;
@@ -193,6 +197,7 @@ struct ShaderInfo {
     bool compute = false;
     std::uint32_t uniformSize[kMaxUniformBlocks]{};  // 0 = not declared
     ViewType views[kMaxViews]{};
+    bool viewWritable[kMaxViews]{};  // a storage buffer view the shader may write
     ImageSampleType sampleType[kMaxViews]{};
     bool multisampled[kMaxViews]{};
     bool samplerDeclared[kMaxSamplers]{};
@@ -719,6 +724,7 @@ Shader RecordingDevice::make_shader(const ShaderDesc& d) {
         if (declared > 1) add(what, "view slot " + std::to_string(i) + " declares more than one kind of view");
         stage_ok(v.stage(), "view slot " + std::to_string(i));
         info.views[i] = v.type();
+        info.viewWritable[i] = v.storageBuffer.stage != ShaderStage::None && !v.storageBuffer.readonly;
         info.sampleType[i] =
             v.texture.sampleType == ImageSampleType::Default ? ImageSampleType::Float : v.texture.sampleType;
         info.multisampled[i] = v.texture.multisampled;
@@ -1741,6 +1747,7 @@ void RecordingCommandList::set_pipeline(Pipeline pipeline) {
     pipeline_.compute = pi.compute;
     pipeline_.requiredUniforms = pi.requiredUniforms;
     pipeline_.needsBindings = pi.needsBindings;
+    pipeline_.indexed = pi.indexType != IndexType::None;
     record(CommandKind::SetPipeline, pipeline.id, {}, "set_pipeline " + quoted(e->label));
 }
 
@@ -1775,6 +1782,13 @@ void RecordingCommandList::set_bindings(const Bindings& b) {
     bindingsApplied_ = true;
     const PipelineInfo& pi = pe->info;
     const ShaderInfo& r = pi.reflection;
+    boundIndexBuffer_ = b.indexBuffer.id;
+    boundIndexOffset_ = b.indexBufferOffset;
+    boundWritable_.clear();
+    for (int i = 0; i < kMaxViews; ++i) {
+        const auto* e = r.viewWritable[i] ? s.views.live(b.views[i].id) : nullptr;
+        if (e && e->info.type == ViewType::StorageBuffer) boundWritable_.push_back(e->info.resource);
+    }
     const std::string pip = "pipeline " + quoted(pipeline_.label);
     for (int i = 0; i < kMaxVertexBuffers; ++i) {
         const std::uint32_t id = b.vertexBuffers[i].id;
@@ -2007,6 +2021,45 @@ void RecordingCommandList::draw_ex(int base, int count, int instances, int baseV
                  "pass the instance offset as a uniform, or check the feature first");
     }
     record(CommandKind::Draw, pipeline_.id, {base, count, instances, baseVertex, baseInstance}, std::move(text));
+}
+
+void RecordingCommandList::draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) {
+    std::lock_guard<std::mutex> lock(device_.mutex_);
+    const char* cmd = "draw_indexed_indirect";
+    use_buffer(args);
+    // Checked before recording, so the message names this draw's index.
+    if (require_pass(cmd, PassState::Render) && require_pipeline(cmd)) {
+        check_ready_to_run(cmd);
+        const auto* e = device_.state_->buffers.live(args.id);
+        if (!device_.features_.drawIndirect)
+            fail(cmd, "the device has no indirect draws (Features::drawIndirect)",
+                 "check the feature and draw with draw_ex() without it");
+        else if (!pipeline_.indexed)
+            fail(cmd, "pipeline " + quoted(pipeline_.label) + " draws without an index buffer (IndexType::None)",
+                 "indirect draws are indexed: make the pipeline with indexType Uint16/Uint32");
+        else if (bindingsApplied_ && !boundIndexBuffer_)
+            fail(cmd, "no index buffer is bound", "bind Bindings::indexBuffer before the draw");
+        else if (bindingsApplied_ && boundIndexOffset_ != 0)
+            fail(cmd, "indexBufferOffset is " + std::to_string(boundIndexOffset_),
+                 "bind the index buffer at offset 0 and put the start of the mesh in firstIndex");
+        else if (!e || !e->info.usage.indirect)
+            fail(cmd, "the buffer of the arguments was not made with usage.indirect",
+                 "make it with BufferUsage::indirect");
+        else if (const char* problem = draw_indirect_problem(e->info.size, offset, drawCount, stride))
+            fail(cmd,
+                 std::string(problem) + " (offset " + std::to_string(offset) + ", " + std::to_string(drawCount) +
+                     " draws, stride " + std::to_string(stride) + ", buffer " + quoted(e->label) + " of " +
+                     std::to_string(e->info.size) + " bytes)",
+                 "each draw is five 32-bit words (DrawIndexedIndirectArgs) inside the buffer");
+        else if (bindingsApplied_ &&
+                 std::find(boundWritable_.begin(), boundWritable_.end(), args.id) != boundWritable_.end())
+            fail(cmd,
+                 "buffer " + quoted(e->label) + " is bound as writable storage and read as the arguments of the draw",
+                 "write the arguments in an earlier compute pass, and bind the buffer read-only or not at all here");
+    }
+    record(CommandKind::DrawIndexedIndirect, pipeline_.id, {int(args.id), int(offset), drawCount, stride},
+           "draw_indexed_indirect " + std::to_string(offset) + " " + std::to_string(drawCount) + " " +
+               std::to_string(stride));
 }
 
 void RecordingCommandList::dispatch(int x, int y, int z) {

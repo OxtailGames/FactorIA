@@ -152,6 +152,16 @@ void CommandCapture::dispatch(int x, int y, int z) {
     calls_.push_back(c);
 }
 
+void CommandCapture::draw_indexed_indirect(gpu::Buffer args, std::size_t offset, int drawCount, int stride) {
+    Call c;
+    c.op = Op::DrawIndexedIndirect;
+    c.id = args.id;
+    c.offset = offset;
+    c.i[0] = drawCount;
+    c.i[1] = stride;
+    calls_.push_back(c);
+}
+
 void CommandCapture::dispatch_indirect(gpu::Buffer args, std::size_t offset) {
     Call c;
     c.op = Op::DispatchIndirect;
@@ -281,6 +291,9 @@ void CommandCapture::replay(gpu::CommandList& list) const {
             case Op::SetFullRate: list.set_full_rate(c.i[0] != 0); break;
             case Op::Draw: list.draw(c.i[0], c.i[1], c.i[2]); break;
             case Op::DrawEx: list.draw_ex(c.i[0], c.i[1], c.i[2], c.i[3], c.i[4]); break;
+            case Op::DrawIndexedIndirect:
+                list.draw_indexed_indirect(gpu::Buffer{c.id}, c.offset, c.i[0], c.i[1]);
+                break;
             case Op::Dispatch: list.dispatch(c.i[0], c.i[1], c.i[2]); break;
             case Op::DispatchIndirect:
                 list.dispatch_indirect(gpu::Buffer{std::uint32_t(c.i[0])}, std::size_t(c.i[1]));

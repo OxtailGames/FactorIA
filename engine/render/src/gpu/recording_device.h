@@ -32,6 +32,7 @@ enum class CommandKind : std::uint8_t {
     SetScissor,
     SetFullRate,  // set_full_rate: args 1 (every pixel) or 0 (the rate image again)
     Draw,
+    DrawIndexedIndirect,  // args: buffer, offset, drawCount, stride
     Dispatch,
     DispatchIndirect,
     WriteBuffer,
@@ -96,6 +97,7 @@ public:
     void set_full_rate(bool full) override;
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
+    void draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) override;
     void dispatch(int x, int y, int z) override;
     void dispatch_indirect(Buffer args, std::size_t offset) override;
     void write_buffer(const BufferWrite& write) override;
@@ -127,6 +129,7 @@ private:
         bool compute = false;
         std::uint32_t requiredUniforms = 0;  // bit per declared uniform block
         bool needsBindings = false;          // the pipeline reads a vertex/index buffer, a view or a sampler
+        bool indexed = false;                // IndexType other than None
     };
 
     void reset(const char* label, QueueKind onQueue);
@@ -160,6 +163,10 @@ private:
     TargetFormat passFormat_{};
     BoundPipeline pipeline_{};
     bool bindingsApplied_ = false;
+    // Of the bindings of the last set_bindings(), for draw_indexed_indirect (valid while bindingsApplied_).
+    std::uint32_t boundIndexBuffer_ = 0;
+    int boundIndexOffset_ = 0;
+    std::vector<std::uint32_t> boundWritable_;  // buffers bound through writable storage views
     std::uint32_t uniformsApplied_ = 0;
     int debugDepth_ = 0;
     bool timedScopeOpen_ = false;
