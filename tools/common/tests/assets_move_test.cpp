@@ -450,8 +450,8 @@ TEST_CASE("assets.move: undoing also follows what named the new path since, and 
     make_project(p.tmp);
     put(p.tmp, "assets/hero.image.json", "{}");
     const auto original = tree(p.tmp);
-    const auto moved = p.move(
-        {{"from", Json::array({"assets/hero.png", "assets/heroine.png"})}, {"to", Json::array({"art/hero.png", "art/queen.png"})}});
+    const auto moved = p.move({{"from", Json::array({"assets/hero.png", "assets/heroine.png"})},
+                               {"to", Json::array({"art/hero.png", "art/queen.png"})}});
     REQUIRE_MESSAGE(moved.ok, error_text(moved));
     // Since the move: a scene that names a new path, a sidecar beside a moved file, a file that shares a name.
     put(p.tmp, "scenes/second.scene.json",

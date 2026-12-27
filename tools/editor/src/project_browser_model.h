@@ -101,8 +101,8 @@ struct ProjectSnapshot {
     FolderNode tree;
     FolderMap folders;
     FileIndex index;
-    std::vector<std::string> stale;  // stale_assets(listing)
-    std::string inputsStamp;         // recipe_inputs_stamp(listing)
+    std::vector<std::string> stale;         // stale_assets(listing)
+    std::string inputsStamp;                // recipe_inputs_stamp(listing)
     std::unordered_set<std::string> names;  // path_names(listing, folders)
 };
 // Every file and folder path in lower case: what a new name would collide with on a disk that ignores case. A rename
@@ -346,9 +346,9 @@ struct ProjectBrowser {
     FolderNode tree;  // build_folder_tree(listing)
     FolderMap folders;
     FileIndex index;
-    std::vector<std::string> staleList;  // stale_assets(listing)
+    std::vector<std::string> staleList;     // stale_assets(listing)
     std::unordered_set<std::string> names;  // path_names(listing, folders)
-    std::uint64_t revision = 0;          // goes up each time one of the above is replaced
+    std::uint64_t revision = 0;             // goes up each time one of the above is replaced
     BrowserQuery query;
     bool stale = true;  // to be read again: set by Refresh, the panel gaining the keyboard and the editor's writes
     bool scanned = false;

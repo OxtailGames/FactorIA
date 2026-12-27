@@ -58,8 +58,8 @@ struct FilesMove {
     enum class Stage { Planning, Asking, Writing, Following };
     Json args;
     Stage stage = Stage::Planning;
-    std::shared_ptr<AssetMove> move;          // planned
-    std::unique_ptr<AssetMoveFollow> follow;  // of the open scene
+    std::shared_ptr<AssetMove> move;                   // planned
+    std::unique_ptr<AssetMoveFollow> follow;           // of the open scene
     std::function<void(const CommandResult&)> answer;  // none: the panel's own, which asks first and says how it went
     Editor::AiLockRecord locks;                        // what a chat holds for it
     std::shared_ptr<std::atomic<bool>> abandoned;      // turns true when the caller gives it up (a chat's Stop)
@@ -261,8 +261,8 @@ void Editor::start_files_move(Json args) {
     }
 }
 
-void Editor::defer_asset_move(const Json& args, std::function<void(const CommandResult&)> answer,
-                              AiLockRecord locks, std::shared_ptr<std::atomic<bool>> abandoned, bool record) {
+void Editor::defer_asset_move(const Json& args, std::function<void(const CommandResult&)> answer, AiLockRecord locks,
+                              std::shared_ptr<std::atomic<bool>> abandoned, bool record) {
     // The call goes through the registry, so what the caller may do and the project's command hooks are asked first; the
     // handler then only starts the job (install_command_overrides).
     deferMove_ = true;
@@ -372,8 +372,9 @@ void Editor::end_files_move(const CommandResult& r) {
 void Editor::drop_files_move() {
     if (!filesMove_) return;
     FilesMove& m = *filesMove_;
-    CommandResult r = refusal(error_of("project_closed", "The editor closed the project before the move started to write.",
-                                       "Open the project again and repeat the call."));
+    CommandResult r =
+        refusal(error_of("project_closed", "The editor closed the project before the move started to write.",
+                         "Open the project again and repeat the call."));
     if (m.stage == FilesMove::Stage::Writing) {
         while (m.job.running()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         FilesMoveStep step = m.job.take();

@@ -1260,10 +1260,9 @@ void Editor::on_event(const sapp_event* e) {
     if (!uiUp_) return;
     // While a move writes and the open scene follows it nothing else may edit or save: presses, typing and drops are
     // left out (releases pass, so nothing stays held).
-    if (files_move_writing() &&
-        (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR || e->type == SAPP_EVENTTYPE_MOUSE_DOWN ||
-         e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN || e->type == SAPP_EVENTTYPE_FILES_DROPPED ||
-         e->type == SAPP_EVENTTYPE_CLIPBOARD_PASTED))
+    if (files_move_writing() && (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR ||
+                                 e->type == SAPP_EVENTTYPE_MOUSE_DOWN || e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN ||
+                                 e->type == SAPP_EVENTTYPE_FILES_DROPPED || e->type == SAPP_EVENTTYPE_CLIPBOARD_PASTED))
         return;
     // A pointer that only passes over the panels leaves the scene's picture as it is.
     const bool passing = e->type == SAPP_EVENTTYPE_MOUSE_MOVE || e->type == SAPP_EVENTTYPE_MOUSE_ENTER ||

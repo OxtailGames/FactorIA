@@ -122,7 +122,7 @@ struct Builder {
     std::string dir;
     ProjectGraph g;
     std::set<std::string> fileSet;
-    std::size_t maxEdges = kMaxGraphEdgesPerFile;  // of one file
+    std::size_t maxEdges = kMaxGraphEdgesPerFile;             // of one file
     std::map<std::string, std::vector<std::string>> byLower;  // lower-case path -> the files that have it
 
     // `written` -> the project file it names: exact match, else the only file that matches ignoring case.

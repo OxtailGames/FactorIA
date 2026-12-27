@@ -1178,8 +1178,7 @@ struct AssetMoveBuilder {
         auto claim = [&](const std::string& to, const std::string& from) {
             const auto [it, added] = taken.emplace(fs::ignore_case_key(to), from);
             if (!added)
-                refuse("already_exists",
-                       "/to: '" + it->second + "' and '" + from + "' would both become '" + to + "'.",
+                refuse("already_exists", "/to: '" + it->second + "' and '" + from + "' would both become '" + to + "'.",
                        "Move them into different folders, or rename one of them first.");
         };
         for (const Rename& r : d.renames) {
@@ -1519,7 +1518,8 @@ Json AssetMove::result() const {
                 {"notRewrittenTotal", d.mentionTotal}};
     if (d.searched < d.renames.size())
         out["note"] = "Mentions were only looked for for the first " + std::to_string(d.searched) + " of " +
-                      std::to_string(d.renames.size()) + " renamed paths: search the project for the others (fs.search).";
+                      std::to_string(d.renames.size()) +
+                      " renamed paths: search the project for the others (fs.search).";
     if (!d.committed) return out;
     Json touched = Json::array();
     for (const Rename& r : d.renames) {
@@ -1596,8 +1596,9 @@ void check_engine_for_move(Engine& engine) {
 struct AssetMoveFollow::State {
     Engine& engine;
     AssetMove move;
-    std::vector<const TypeInfo*> types;  // the components with a field that can hold a path, then EntityInfo (its prefab)
-    std::vector<Entity> entities;        // of types[type]
+    std::vector<const TypeInfo*>
+        types;                     // the components with a field that can hold a path, then EntityInfo (its prefab)
+    std::vector<Entity> entities;  // of types[type]
     std::size_t type = 0, at = 0;
     bool listed = false, done = false;
 };

@@ -364,10 +364,9 @@ TEST_CASE("files move: files and folders dragged onto a folder move there, and o
 TEST_CASE("files move: an undo refused for a passing reason stays; one whose files are gone is dropped") {
     Rig r;
     std::string err;
-    REQUIRE_MESSAGE(r.ed->edit_command("test:move", "assets.move",
-                                       Json{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}}, &err)
-                        .ok,
-                    err);
+    REQUIRE_MESSAGE(
+        r.ed->edit_command("test:move", "assets.move", Json{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}}, &err).ok,
+        err);
     const auto undo = [&] {
         r.ed->undo();
         REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
@@ -393,8 +392,7 @@ TEST_CASE("files move: an AI's or an MCP client's call is answered when the job 
     Rig r;
     const auto run = [r_ = &r](const std::string& name, const Json& args) { return r_->ed->run_queued(name, args); };
     const auto queued = [&](const Json& args) {
-        return std::async(std::launch::async,
-                          [&r, args] { return r.ed->queue_.call("assets.move", args, nullptr); });
+        return std::async(std::launch::async, [&r, args] { return r.ed->queue_.call("assets.move", args, nullptr); });
     };
     const auto answer = [&](std::future<CommandResult>& pending) {
         const bool done = r.until([&] {
@@ -433,10 +431,10 @@ TEST_CASE("files move: platform settings already loaded are read again when the 
     r.ed->platformSettings_.load(r.ed->projectDir_);
     REQUIRE(r.ed->platformSettings_.project.icon == "assets/icon.png");
     std::string err;
-    REQUIRE_MESSAGE(r.ed->edit_command("test:move", "assets.move",
-                                       Json{{"from", "assets/icon.png"}, {"to", "art/icon.png"}}, &err)
-                        .ok,
-                    err);
+    REQUIRE_MESSAGE(
+        r.ed->edit_command("test:move", "assets.move", Json{{"from", "assets/icon.png"}, {"to", "art/icon.png"}}, &err)
+            .ok,
+        err);
     CHECK(r.ed->platformSettings_.project.icon == "art/icon.png");
     CHECK_FALSE(r.ed->platformSettings_.dirty());  // the next save writes what is on disk
 }
