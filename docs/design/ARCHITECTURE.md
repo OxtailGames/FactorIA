@@ -223,6 +223,8 @@ becomes the engine roadmap.
   doctest executable has them; doctest's own `--source-file` would match the raw `__FILE__`, which has slashes on
   Ninja and backslashes under MSBuild). The ctest entry `tooling_split_check` (`cmake/fa_doctest_split_check.cmake`,
   plain CMake) fails unless the entries together list exactly the test cases of the whole executable, each once.
+  `fa_test_runtime` is `runtime_1` ... `runtime_4` (label `runtime`), a quarter of its files each: `fa_add_tests(<module>
+  PARTS <n>)` splits any module this way.
   Entries run at the same time, so two test cases never share a fixed name outside their process: temp folders come
   from `fa::fs::make_temp_dir` (they carry the process id) and servers bind port 0. The one shared name is the
   container of `sign.macos`'s sandboxed app in `~/Library/Containers`: that test case takes one of 16 slot ids

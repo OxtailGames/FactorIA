@@ -203,11 +203,13 @@ The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2
 shard 1 trims, saves and prunes the ccache, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
 times of a green run of the two shards (`tooling` is eight entries, `tooling_1` ... `tooling_8`, which `ctest -L tooling` runs;
 `tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Two tests are much heavier than the rest under ASan +
-UBSan: `render` (about 20 minutes on llvmpipe) and `runtime` (about 13). An ASan build gives them the ctest property
+UBSan: `render` (about 20 minutes on llvmpipe) and `runtime` (about 13 in one process, now the four entries `runtime_1` ...
+`runtime_4`). An ASan build gives them the ctest property
 `PROCESSORS 2`, so each takes two of the four slots: with four heavy processes together the runner stopped answering and
 GitHub lost it a few minutes into the tests (when a table that counted `render` as 35 seconds put all of them on one
 machine). An entry that grows is split before it nears the limit of a test: `tooling_5` ran every file no other entry
-names, took 58 minutes on one machine and passed the limit of 75 on a slower one. When a test grows much heavier, update
+names, took 58 minutes on one machine and passed the limit of 75 on a slower one, and `runtime` passed the 600 seconds a
+test has on the macOS runner. When a test grows much heavier, update
 its time in the table from the shard's log (`ctest` prints each test's seconds). The performance budgets have the
 `RUN_SERIAL` property, so `ctest` runs each of them alone and the other tests cannot skew their times.
 A newer push to the same pull request or branch cancels the older run (not a manual "Perf baselines" run
