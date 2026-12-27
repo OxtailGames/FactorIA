@@ -92,11 +92,47 @@ std::string AssetVirtual::setting(const std::string& path) {
                     defaultMode_ = m->get<std::string>();
         manifestVersion_ = version;
         defaultsRead_ = true;
+        plans_.clear();
     }
     const Json entry = assets::entry(path);
     if (const auto i = entry.find("import"); i != entry.end() && i->is_object())
         if (const auto m = i->find("virtual"); m != i->end() && m->is_string()) return m->get<std::string>();
     return defaultMode_;
+}
+
+const VtPlan& AssetVirtual::plan(const std::string& path, const std::string& mode, int width, int height) {
+    if (const auto it = plans_.find(path); it != plans_.end()) return it->second;
+    VtQuestion q;
+    q.path = path;
+    q.mode = mode;
+    const Json entry = assets::entry(path);
+    if (const auto i = entry.find("import"); i != entry.end() && i->is_object())
+        if (const auto m = i->find("virtual"); m != i->end() && m->is_string()) q.own = m->get<std::string>();
+    q.exists = [](const std::string& f) { return fs::exists(f); };
+    q.size = [&](const std::string& f) -> std::optional<std::pair<int, int>> {
+        if (f == path && width > 0 && height > 0) return std::pair{width, height};
+        if (!fs::exists(f)) return std::nullopt;
+        auto head = fs::read_range(f, 0, std::uint64_t(std::min<std::int64_t>(fs::file_size(f), 1 << 18)));
+        if (!head) return std::nullopt;
+        const auto size = image_size(head->data(), head->size());
+        if (!size) return std::nullopt;
+        return std::pair{size->width, size->height};
+    };
+    q.uses = [](const std::string& f) {
+        return vt_texture_uses(f, fs::list("", true), [](const std::string& file) -> std::optional<std::string> {
+            if (!fs::exists(file)) return std::nullopt;
+            auto text = fs::read_text(file);
+            if (!text) return std::nullopt;
+            return std::move(*text);
+        });
+    };
+    VtPlan made = vt_plan(q);
+    if (made.hint && hinted_.insert(path).second)
+        FA_WARN("render",
+                "{} has numbered tiles beside it and they are not joined: to draw them as one virtual texture, set "
+                "\"virtual\": \"on\" in the import settings of {} in assets.json",
+                path, path);
+    return plans_.emplace(path, std::move(made)).first->second;
 }
 
 bool AssetVirtual::locate(const std::string& path, int width, int height, Entry& e) {
@@ -110,20 +146,10 @@ bool AssetVirtual::locate(const std::string& path, int width, int height, Entry&
         return true;
     }
     if (!vt_source(path)) return false;
-    e.tiles = vt_tile_set(path, [](const std::string& f) { return fs::exists(f); });
-    const bool set = e.tiles.size() > 1 || e.tiles.front().size() > 1;
-    if (!set) {
-        if (!fs::exists(path)) return false;
-        if (width <= 0) {
-            auto head = fs::read_range(path, 0, std::uint64_t(std::min<std::int64_t>(fs::file_size(path), 1 << 18)));
-            if (!head) return false;
-            const auto size = image_size(head->data(), head->size());
-            if (!size) return false;
-            width = size->width;
-            height = size->height;
-        }
-        if (!vt_wanted(mode, width, height, false)) return false;
-    }
+    const VtPlan& made = plan(path, mode, width, height);
+    if (!made.pages) return false;
+    e.tiles = made.tiles;
+    if (!made.joined && !fs::exists(path)) return false;
     const bool srgb = !e.data && assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
     e.file = cache_file(e.data ? path + "#data" : path);
     e.note = source_note(e.tiles, srgb);
@@ -155,24 +181,25 @@ bool AssetVirtual::load(TextureAsset& t, const std::string& path, bool data) {
 
 std::string AssetVirtual::page_file(const std::string& path, bool data) {
     // Only what is there already (no picture is read to ask): the shipped file, or the one a dev run made.
-    if (setting(path) == "off") return {};
+    const std::string mode = setting(path);
+    if (mode == "off") return {};
     const std::string shipped = path + kVirtualTextureExtension;
     if (fs::exists(shipped)) return shipped;
+    if (!vt_source(path) || !plan(path, mode, 0, 0).pages) return {};
     const std::string made = cache_file(data ? path + "#data" : path);
     return fs::exists(made) ? made : std::string();
 }
 
 std::vector<std::string> AssetVirtual::sets_with(const std::string& file) const {
-    std::vector<std::string> out;
-    for (const auto& [t, e] : entries_) {
-        if (e.path == file) continue;
-        for (const auto& row : e.tiles)
-            if (std::find(row.begin(), row.end(), file) != row.end()) {
-                out.push_back(e.path);
-                break;
-            }
-    }
-    return out;
+    // By name (name.1nnn beside name.1001), so that a tile that was not there when the set was loaded counts too.
+    const std::size_t dot = file.rfind('.');
+    if (dot == std::string::npos || dot < 5 || file[dot - 5] != '.' || file[dot - 4] != '1') return {};
+    std::string first = file;
+    first.replace(dot - 4, 4, "1001");
+    if (first == file) return {};
+    for (const auto& [t, e] : entries_)
+        if (e.path == first) return {first};
+    return {};
 }
 
 bool AssetVirtual::replace_picture(TextureAsset& t, const std::vector<Image>& chain, bool data) {

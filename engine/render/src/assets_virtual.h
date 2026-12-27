@@ -15,6 +15,7 @@
 
 #include "fa/core/background_io.h"
 #include "fa/core/json.h"
+#include "fa/core/virtual_texture_plan.h"
 #include "fa/render/texture_streaming_settings.h"
 #include "gpu/device.h"
 #include "render_internal.h"
@@ -60,6 +61,8 @@ public:
     std::string page_file(const std::string& path, bool data);
     // The loaded tile sets that `file` is a tile of (a changed file reloads them).
     std::vector<std::string> sets_with(const std::string& file) const;
+    // A file of the project changed: what is cut into pages is asked again (a picture's size, who names it).
+    void forget_plans() { plans_.clear(); }
     // What a mesh that draws `t` binds; null while it is not virtual or has nothing resident (it draws `t` as it is).
     // The first call of a virtual picture whose page file is missing starts making it.
     const VtView* view(TextureAsset& t);
@@ -137,7 +140,9 @@ private:
 
     // The "virtual" import setting of `path`: "auto", "on" or "off".
     std::string setting(const std::string& path);
-    // The files of the picture: one, or the rows of a tile set.
+    // Whether `path` is cut into pages and from which files (vt_plan), kept until a file or assets.json changes. `width` x
+    // `height`: of the picture when the caller knows it (0: its header is read).
+    const VtPlan& plan(const std::string& path, const std::string& mode, int width, int height);
     // The page file of `path`, its note, and whether `path` is virtual at `width` x `height` (0: not known yet).
     bool locate(const std::string& path, int width, int height, Entry& e);
     bool attach(TextureAsset& t, Entry& e);
@@ -156,6 +161,8 @@ private:
     VirtualCache cache_;
     std::vector<Pool> pools_;
     std::unordered_map<const TextureAsset*, Entry> entries_;
+    std::unordered_map<std::string, VtPlan> plans_;
+    std::set<std::string> hinted_;  // numbered tiles the log has told how to join
     std::unordered_map<std::uint32_t, Source> sources_;
     std::unordered_map<std::uint32_t, VtView> generated_;
     std::deque<Build> builds_;

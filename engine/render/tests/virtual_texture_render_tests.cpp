@@ -342,3 +342,33 @@ TEST_CASE("virtual texture: a traced mirror reads its coarse copy") {
     CHECK(d.mean < 0.01);
     CHECK(g.renderer.virtual_texture_stats().coarseBytes >= 1024u * 1024 * 4);
 }
+
+TEST_CASE("virtual texture: numbered tiles are joined only by \"on\" on the first of them") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    std::filesystem::create_directories(g.projectDir / "assets" / "vt");
+    const auto put = [&](const std::string& name) {
+        REQUIRE(save_png(picture(512), fs::path_to_utf8(g.projectDir / "assets" / "vt" / name)).ok());
+    };
+    put("apart.1001.png");
+    put("apart.1002.png");
+    put("joined.1001.png");
+    REQUIRE(assets::update_manifest([](Json& doc) {
+                doc["assets"]["assets/vt/joined.1001.png"]["import"]["virtual"] = "on";
+            }).ok());
+    Floor apart("assets/vt/apart.1001.png");
+    settle(g, apart.w, 6);
+    CHECK(g.renderer.virtual_texture_stats().textures == 0);
+    CHECK(g.renderer.virtual_texture_stats().building == 0);
+    Floor joined("assets/vt/joined.1001.png");
+    settle(g, joined.w, 30);
+    const std::uint64_t one = g.renderer.virtual_texture_stats().uploads;
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    // A tile that appears beside it reloads the set.
+    put("joined.1002.png");
+    g.renderer.reload_asset("assets/vt/joined.1002.png");
+    settle(g, joined.w, 30);
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    CHECK(g.renderer.virtual_texture_stats().uploads > one);
+    CHECK(g.renderer.virtual_texture_stats().failed == 0);
+}

@@ -336,9 +336,8 @@ std::vector<std::vector<std::string>> vt_tile_set(const std::string& path,
     return rows;
 }
 
-bool vt_wanted(std::string_view mode, int width, int height, bool set) {
+bool vt_wanted(std::string_view mode, int width, int height) {
     if (mode == "off") return false;
-    if (set) return true;  // there is no other way to draw one
     const int side = std::max(width, height);
     if (mode == "on") return side > kVtPageSize;
     // A surface, not a strip: a long sprite sheet or gradient stays what it is (only meshes read pages).

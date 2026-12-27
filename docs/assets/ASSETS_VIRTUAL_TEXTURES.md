@@ -14,8 +14,8 @@ Per texture, in `assets.json` (an entry's `import`, or `defaults.texture`):
 
 | `virtual` | Meaning |
 |---|---|
-| `"auto"` (default) | Virtual when a side is over 8192 pixels and the other is 2048 or more, and every tile set. |
-| `"on"` | Virtual whatever its size. |
+| `"auto"` (default) | Virtual when a side is over 8192 pixels, the other is 2048 or more, and only meshes use it (below). |
+| `"on"` | Virtual whatever its size and its use. On the `1001` file of a tile set, it joins the tiles. |
 | `"off"` | An ordinary texture. |
 
 ```json
@@ -27,12 +27,23 @@ size in the scene.
 
 A picture may be up to 32768 pixels on a side. Sources: `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga`.
 
+## What "auto" pages
+
+Only meshes read pages, so `"auto"` leaves alone every picture that something else reads too: it would be drawn from the
+small coarse copy there. A picture counts as a mesh's when a `MeshRenderer` or `GeometryCache` of a scene or prefab names
+it in `texture` or `normalMap`, or a model's own material does (`.gltf`, `.glb`, `.mtl`). It stays whole when a sprite, a
+UI widget, a sky, a decal, a terrain, a script, a data file or a shader material's `textures` name it as well, and when
+nothing names it (a script that builds the path). The development run and the export apply the same rule to the same
+project files.
+
 ## Tile sets
 
 Several files can be one picture: `name.1001.png`, `name.1002.png` and on. `1001` is the bottom left tile, the number
 grows to the right up to ten columns (`1010`), and `1011` starts the row above. Every tile has the same size; one left out
-is black. Name the `1001` file in the scene. A sequence of animation frames that happens to be numbered like this is
-combined too: give it `"virtual": "off"`.
+is black. They are joined only when the import settings of the `1001` file itself say `"virtual": "on"` (not the
+project's default): then name the `1001` file in the scene. Without it they are separate pictures, and the log says once
+how to join them when a mesh draws the `1001` file. An export leaves out the joined tiles; one that something else names
+ships too.
 
 ## The page file
 

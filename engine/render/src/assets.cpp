@@ -3186,6 +3186,7 @@ void Assets::reload(const std::string& pathIn) {
             entry[1] = path.substr(0, path.size() - std::strlen(kTextureTwinExtension));
         reloadLog_.push_back(std::move(entry));
     }
+    virtual_->forget_plans();
     for (const std::string& set : virtual_->sets_with(path)) reload(set);  // a tile of a set
     auto t = textures_.find(path);
     if (t == textures_.end() && fs::extension(path) == kTextureTwinExtension)  // the twin of a texture changed

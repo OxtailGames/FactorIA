@@ -395,10 +395,23 @@ TEST_CASE("export textures: a virtual texture and a tile set ship as page files,
     write_png(stdfs::path(f.proj) / "assets/plain.png", gradient(64, 64, 1));
     write_png(stdfs::path(f.proj) / "assets/rock.1001.png", gradient(256, 256, 2));
     write_png(stdfs::path(f.proj) / "assets/rock.1002.png", gradient(256, 256, 4));
-    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/big.png": {"import": {"virtual": "on"}}}})");
+    // Numbered files are joined only by "virtual": "on" on the 1001 file; a tile that something else names still ships.
+    write_png(stdfs::path(f.proj) / "assets/walk.1001.png", gradient(64, 64, 5));
+    write_png(stdfs::path(f.proj) / "assets/walk.1002.png", gradient(64, 64, 6));
+    write_png(stdfs::path(f.proj) / "assets/moss.1001.png", gradient(256, 256, 7));
+    write_png(stdfs::path(f.proj) / "assets/moss.1002.png", gradient(256, 256, 8));
+    testing::write_all(stdfs::path(f.proj) / "scripts/hud.js", "const icon = \"assets/moss.1002.png\";");
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/big.png": {"import": {"virtual": "on"}},
+        "assets/rock.1001.png": {"import": {"virtual": "on"}},
+        "assets/moss.1001.png": {"import": {"virtual": "on"}}}})");
     auto r = f.export_to("linux");
     const stdfs::path game = f.game("linux");
     CHECK_FALSE(texture_warnings(*r));
+    CHECK(stdfs::exists(game / "assets/walk.1001.png"));
+    CHECK(stdfs::exists(game / "assets/walk.1002.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/walk.1001.png.fvt"));
+    CHECK(stdfs::exists(game / "assets/moss.1001.png.fvt"));
+    CHECK(stdfs::exists(game / "assets/moss.1002.png"));
     CHECK_FALSE(stdfs::exists(game / "assets/big.png"));
     CHECK_FALSE(stdfs::exists(game / "assets/rock.1001.png"));
     CHECK_FALSE(stdfs::exists(game / "assets/rock.1002.png"));

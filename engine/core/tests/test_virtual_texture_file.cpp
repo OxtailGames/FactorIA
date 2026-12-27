@@ -1,8 +1,11 @@
 #include <doctest.h>
 
 #include <cstring>
+#include <map>
+#include <set>
 
 #include "fa/core/virtual_texture_file.h"
+#include "fa/core/virtual_texture_plan.h"
 
 using namespace fa;
 
@@ -153,12 +156,101 @@ TEST_CASE("virtual texture file: hostile and damaged files are errors") {
 }
 
 TEST_CASE("virtual texture: what the import setting cuts into pages") {
-    CHECK(vt_wanted("auto", 16384, 16384, false));
-    CHECK(vt_wanted("auto", 2048, 12000, false));
-    CHECK_FALSE(vt_wanted("auto", 8192, 8192, false));
-    CHECK_FALSE(vt_wanted("auto", 16388, 4, false));  // a strip stays a plain texture
-    CHECK(vt_wanted("auto", 1024, 1024, true));
-    CHECK(vt_wanted("on", 256, 16, false));
-    CHECK_FALSE(vt_wanted("on", 128, 128, false));  // one page: nothing to page
-    CHECK_FALSE(vt_wanted("off", 32768, 32768, true));
+    CHECK(vt_wanted("auto", 16384, 16384));
+    CHECK(vt_wanted("auto", 2048, 12000));
+    CHECK_FALSE(vt_wanted("auto", 8192, 8192));
+    CHECK_FALSE(vt_wanted("auto", 16388, 4));  // a strip stays a plain texture
+    CHECK(vt_wanted("on", 256, 16));
+    CHECK_FALSE(vt_wanted("on", 128, 128));  // one page: nothing to page
+    CHECK_FALSE(vt_wanted("off", 32768, 32768));
+}
+
+TEST_CASE("virtual texture: \"auto\" pages what only meshes draw, and only \"on\" joins numbered tiles") {
+    std::map<std::string, std::string> files = {
+        {"scenes/a.scene.json", R"({"entities": [
+            {"components": {"MeshRenderer": {"texture": "assets/wall.png", "normalMap": "./assets/wall_n.png"}}},
+            {"components": {"MeshRenderer": {"texture": "assets/both.png"}, "Sprite": {"texture": "assets/hud.png"}}},
+            {"components": {"Sprite": {"texture": "assets/both.png"}}}]})"},
+        {"models/rock.gltf", R"({"images": [{"uri": "rock%20face.png"}, {"uri": "data:image/png;base64,AA"}]})"},
+        {"models/crate.mtl", "newmtl a\n  map_Kd -s 1 1 crate.png\r\nbump wood grain.png\n"},
+        {"materials/m.material.json",
+         R"({"shader": "shaders/m.glsl", "textures": {"height": {"default": "assets/height.png", "data": true}}})"},
+        {"scripts/game.js", "load('assets/scripted.png')"},
+        {"assets.json", R"({"assets": {"assets/wall.png": {}}})"},
+        {"tools/bake.js", "'assets/wall.png'"},
+        {"out/.factoria-export", ""},
+        {"out/scenes/a.scene.json", R"({"Sprite": "assets/wall.png"})"},
+    };
+    std::vector<std::string> names;
+    for (const auto& [name, text] : files) names.push_back(name);
+    const VtReadFile read = [&](const std::string& f) -> std::optional<std::string> {
+        const auto it = files.find(f);
+        if (it == files.end()) return std::nullopt;
+        return it->second;
+    };
+    const auto uses = [&](const std::string& path) { return vt_texture_uses(path, names, read); };
+    const auto meshOnly = [&](const std::string& path) {
+        const VtUses u = uses(path);
+        return u.mesh && !u.other;
+    };
+    CHECK(meshOnly("assets/wall.png"));
+    CHECK(meshOnly("assets/wall_n.png"));
+    CHECK(meshOnly("models/rock face.png"));
+    CHECK(meshOnly("models/crate.png"));
+    CHECK(meshOnly("models/wood grain.png"));
+    CHECK_FALSE(meshOnly("assets/both.png"));
+    CHECK_FALSE(meshOnly("assets/hud.png"));
+    CHECK_FALSE(meshOnly("assets/scripted.png"));
+    CHECK_FALSE(meshOnly("assets/nobody.png"));
+    CHECK(uses("assets/height.png").data);
+    CHECK_FALSE(uses("assets/height.png").mesh);
+    CHECK_FALSE(uses("assets/wall.png").data);
+
+    std::set<std::string> there = {"assets/wall.png", "t.1001.png", "t.1002.png", "assets/both.png"};
+    VtQuestion q;
+    q.exists = [&](const std::string& f) { return there.count(f) > 0; };
+    q.size = [](const std::string&) -> std::optional<std::pair<int, int>> { return std::pair{10000, 4000}; };
+    int asked = 0;
+    q.uses = [&](const std::string&) {
+        ++asked;
+        VtUses u;
+        u.mesh = true;
+        return u;
+    };
+    q.path = "t.1001.png";
+    q.mode = "auto";
+    VtPlan plan = vt_plan(q);
+    CHECK_FALSE(plan.joined);
+    CHECK(plan.hint);
+    CHECK(plan.pages);  // by its own size, as one picture
+    CHECK(plan.width == 10000);
+    q.mode = "on";  // the project's default joins nothing
+    CHECK_FALSE(vt_plan(q).joined);
+    q.own = "on";
+    plan = vt_plan(q);
+    CHECK(plan.joined);
+    CHECK_FALSE(plan.hint);
+    CHECK(plan.width == 20000);
+    CHECK(plan.tiles.front().size() == 2);
+    q.own = "auto";
+    CHECK_FALSE(vt_plan(q).joined);
+    CHECK_FALSE(vt_plan(q).hint);
+
+    q.path = "assets/wall.png";
+    q.own = "";
+    q.mode = "auto";
+    CHECK(vt_plan(q).pages);
+    q.uses = [](const std::string&) {
+        VtUses u;
+        u.mesh = u.other = true;
+        return u;
+    };
+    CHECK_FALSE(vt_plan(q).pages);
+    q.mode = "on";
+    CHECK(vt_plan(q).pages);
+    q.mode = "auto";
+    asked = 0;
+    q.size = [](const std::string&) -> std::optional<std::pair<int, int>> { return std::pair{2048, 2048}; };
+    CHECK_FALSE(vt_plan(q).pages);
+    CHECK(asked == 0);  // a small picture is left alone without reading the project
 }

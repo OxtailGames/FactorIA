@@ -30,6 +30,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/ktx2_file.h"
 #include "fa/core/virtual_texture_file.h"
+#include "fa/core/virtual_texture_plan.h"
 
 namespace fa::export_detail {
 
@@ -222,27 +223,49 @@ struct Shipper {
     bool streaming = false;  // textureStreaming.enabled of the project
     bool linear = false;     // any_linear_scene, when textures stream
 
-    // A virtual texture (import "virtual", core's virtual_texture_file.h): its page file ships in the place of the picture,
-    // and of the other tiles of its set. True when `path` is one; `used` gets the files it replaced.
+    std::map<std::string, VtUses> uses;  // who names a picture, among the files that ship
+
+    const VtUses& uses_of(const std::string& path) {
+        if (const auto it = uses.find(path); it != uses.end()) return it->second;
+        VtUses found = vt_texture_uses(path, ea.files, [&](const std::string& rel) -> std::optional<std::string> {
+            return read_file(ea.project.dir / fs::path_from_utf8(rel));
+        });
+        return uses.emplace(path, found).first->second;
+    }
+
+    // A virtual texture (vt_plan): its page file ships in the place of the picture, and of the tiles of its set that
+    // nothing else names. True when `path` is one; `used` gets the files it replaced.
     bool ship_pages(const std::string& path, const ImportLimits& limits, std::set<std::string>& used) {
         if (!vt_source(path)) return false;
-        const std::string how = setting(assets::import_settings(ea.manifest, path), "virtual");
-        if (how == "off") return false;
         const auto file = [&](const std::string& rel) { return ea.project.dir / fs::path_from_utf8(rel); };
-        const auto tiles = vt_tile_set(path, [&](const std::string& rel) {
+        VtQuestion question;
+        question.path = path;
+        question.mode = setting(assets::import_settings(ea.manifest, path), "virtual");
+        if (question.mode.empty()) question.mode = "auto";
+        if (const auto assets = ea.manifest.find("assets"); assets != ea.manifest.end() && assets->is_object())
+            if (const auto entry = assets->find(path); entry != assets->end() && entry->is_object())
+                if (const auto i = entry->find("import"); i != entry->end() && i->is_object())
+                    question.own = setting(*i, "virtual");
+        question.exists = [&](const std::string& rel) {
             std::error_code ec;
             return stdfs::exists(os_path(file(rel)), ec);
-        });
-        const bool set = tiles.size() > 1 || tiles.front().size() > 1;
-        if (!set) {
-            const auto data = read_file(file(path));
-            if (!data) return false;
+        };
+        question.size = [&](const std::string& rel) -> std::optional<std::pair<int, int>> {
+            const auto data = read_file(file(rel));
+            if (!data) return std::nullopt;
             const auto size = image_size(reinterpret_cast<const std::uint8_t*>(data->data()), data->size());
-            if (!size.ok() || !vt_wanted(how, size->width, size->height, false)) return false;
-        }
+            if (!size.ok()) return std::nullopt;
+            return std::pair{size->width, size->height};
+        };
+        question.uses = [&](const std::string& rel) { return uses_of(rel); };
+        const VtPlan plan = vt_plan(question);
+        if (!plan.pages) return false;
+        const auto& tiles = plan.tiles;
+        const bool srgb = linear && !uses_of(path).data;  // a data map is averaged as it is, as a dev run does
         const std::string mode = mode_of(path);
         Sha256 key;
-        key.update(std::string(mode) + (linear ? ":srgb:vt1" : ":linear:vt1"));
+        key.update(std::string(mode) + (srgb ? ":srgb:vt1:" : ":linear:vt1:") + std::to_string(tiles.size()) + "x" +
+                   std::to_string(tiles.front().size()) + ";");
         for (const auto& row : tiles)
             for (const std::string& rel : row) {
                 const auto data = rel.empty() ? std::optional<std::string>(std::string()) : read_file(file(rel));
@@ -254,7 +277,7 @@ struct Shipper {
         std::error_code ec;
         if (!stdfs::exists(os_path(cached), ec)) {
             VtWriteOptions options;
-            options.srgb = linear;
+            options.srgb = srgb;
             options.source = "export";
             if (mode != "none") {
                 options.encoding = VtEncoding::Ktx2;
@@ -285,7 +308,7 @@ struct Shipper {
         usedCache.insert(name);
         for (const auto& row : tiles)
             for (const std::string& rel : row)
-                if (!rel.empty()) used.insert(rel);
+                if (!rel.empty() && (rel == path || !uses_of(rel).named())) used.insert(rel);
         ea.replace(path, path + kVirtualTextureExtension, cached);
         return true;
     }

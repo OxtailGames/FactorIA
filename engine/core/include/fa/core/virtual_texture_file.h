@@ -101,8 +101,9 @@ bool vt_source(std::string_view path);
 // The tiles of the set `path` heads: rows of files ("" = one left out) for name.1001.png with others there, else {{path}}.
 std::vector<std::vector<std::string>> vt_tile_set(const std::string& path,
                                                   const std::function<bool(const std::string&)>& exists);
-// Whether a picture of `width` x `height`, or a set of tiles, is cut into pages under the import setting "virtual".
-bool vt_wanted(std::string_view mode, int width, int height, bool set);
+// Whether a picture of `width` x `height` is large enough for the import setting "virtual" (who may draw it, and which
+// files it is made of: virtual_texture_plan.h).
+bool vt_wanted(std::string_view mode, int width, int height);
 // The page file of a picture or of a tile set (every tile the same size), `load` giving each file's pixels.
 Result<std::vector<std::uint8_t>>
 encode_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
