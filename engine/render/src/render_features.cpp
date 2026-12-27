@@ -305,7 +305,8 @@ std::vector<FeatureDef> build_table() {
         {"virtualShadows", "float32+compute",
          "Virtual shadow maps (SceneSettings.shadowMethod \"virtual\", M127): the maps of the sun and of the point, "
          "spot and area lights in pages of 128 texels; only the pages the screen's depth asks for exist, and they "
-         "are kept until something in them changes. Needs compute shaders (computeShaders: D3D11, D3D12, Vulkan, Metal, "
+         "are kept until something in them changes. Needs compute shaders (computeShaders: D3D11, D3D12, Vulkan, "
+         "Metal, "
          "OpenGL 4.3) and read back; GLES3 and WebGL2 draw the cascades and the atlas.",
          nullptr},
         {"contactShadows", "depth",

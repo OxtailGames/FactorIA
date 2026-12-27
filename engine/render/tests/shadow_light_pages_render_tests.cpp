@@ -108,6 +108,7 @@ TEST_CASE("virtual shadows of lights: a spot and a point light cast what the atl
             const Image paged = settle(g, r.w);
             CHECK(g.renderer.stats().shadowPagesResident > 0);
             CHECK(g.renderer.stats().shadowPagesMissing == 0);
+            for (int again = 0; again < 3; ++again) CHECK(differing(g.draw(r.w), paged) == 0);
             r.w.settings().shadowMethod = ShadowMethod::Cascades;
             const Image atlas = g.render(r.w);
             set_casts(r.w, lamp, false);
@@ -275,6 +276,7 @@ TEST_CASE("virtual shadows of lights: glass with nothing opaque behind it takes 
         const Image paged = fresh(g, w);
         CHECK(g.renderer.stats().shadowPagesResident > 0);
         CHECK(g.renderer.stats().shadowPagesMissing == 0);
+        for (int again = 0; again < 4; ++again) CHECK(differing(g.draw(w), paged) == 0);  // nothing is left to chance
         w.settings().shadowMethod = ShadowMethod::Cascades;
         const Image atlas = fresh(g, w);
         set_casts(w, lamp, false);

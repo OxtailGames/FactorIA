@@ -247,4 +247,8 @@ dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_l
   (`metal_out_of_line`, `shader_cache.h`; custom materials go through it too). The cascades stay inlined, so a scene without
   pages costs what it did (keeping all of `fa_shadow_sun` out of line cost it over 2 ms a frame here). A change that renames
   `fa_vsm_lookup` must keep the name there.
+  A lamp's look-up, `fa_vsm_light_lookup`, is a call too, but only in the programs that shade with `fa_shadow_local`: the
+  fog's march reads it from `vol_shadow_local`, and as a call there Apple's compiler built a program that wrote garbage into
+  blocks of the fog with no error to show for it, even with no lamp in the scene. A repeated still frame that differs is how
+  the render tests see it.
 
