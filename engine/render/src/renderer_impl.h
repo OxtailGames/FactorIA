@@ -1149,6 +1149,15 @@ struct Renderer::Impl {
     Target stereoWide;  // one pass: the scene of both eyes side by side, as the game target but twice as wide
     static constexpr int kStereoWideIdleFrames = 60;  // two-eye frames without one pass before stereoWide is freed
     int stereoWideIdle = 0;
+    // One pass draws every mesh once over each half of the wide image (two draws with a viewport each) instead of one draw of
+    // twice the instances cut at the middle by a clip distance. Direct3D 11's software device left out parts of the right eye's
+    // large triangles with the clip distance (docs/design/XR.md); a test sets it on any backend.
+    int eyesByHalf = -1;  // -1 = as the backend says
+    bool eyes_by_half() const {
+        if (eyesByHalf >= 0) return eyesByHalf != 0;
+        const gpu::Backend b = gpu.device().info().backend;
+        return b == gpu::Backend::D3d11 || b == gpu::Backend::D3d12;
+    }
     // This frame draws both eyes in one pass. A build without XR folds it to false and drops what only one pass reaches.
     bool one_pass_frame() const { return player_features().has(Feature::XR) && stereoFrame && stereoFrame->onePass; }
     bool warnedStereoPerEye = false;  // one note: a material that one pass draws once per eye
