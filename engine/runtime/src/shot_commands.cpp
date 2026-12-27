@@ -1681,14 +1681,19 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "(a whole number of 1 to 16, clamped), `maxInstances` (1 to 1048576, clamped), `lightRays` (1 to 4, "
          "clamped: shadow rays a hit casts towards the lights, surfaces full) and `maxCustomMaterials` (0 to 32, "
          "clamped: custom materials whose surface() runs where reflection and GI rays hit), `glassLayers` (1 to 16, "
-         "clamped: the panes and glass volumes a refracted ray goes into). With no argument it "
+         "clamped: the panes and glass volumes a refracted ray goes into) and `localShadows` (traced, many: "
+         "who makes the shadows of point, spot and area lights while shadows are on). With no argument it "
          "returns "
          "the setting; with any key it changes those and keeps the rest. Returns the setting plus {supported, active, "
          "reason, localShadows, giProbes, giPixel, denoiser, presetCap, changed}: `supported` is "
          "renderer.supports(\"raytracing\") of this device, `active` whether any effect is traced and `reason` says "
          "why not. Example: render.ray_tracing {\"enabled\":true,\"shadows\":\"soft\"}" FA_COMMAND_DETAILS
-         "`localShadows` {cap, candidates, traced} counts the point, spot and area lights whose shadow the rays make: "
-         "the cap per camera, the lights that asked in the last frame and how many of them were traced. `giProbes` "
+         "`localShadows` {mode, cap, candidates, traced, active, reason, lights, emitters, raysPerPixel, denoiser} "
+         "tells how the point, spot and area lights get their shadows: in mode \"traced\" the cap per camera, the "
+         "lights that asked in the last frame and how many of them were traced; in mode \"many\" (cap, candidates "
+         "and traced are 0) whether the last frame's surfaces were lit from the reservoirs (`active`, else `reason`), "
+         "how many lights and emissive meshes they choose among, the shadow rays per pixel and who denoised. "
+         "`giProbes` "
          "{active, wanted, reason, grids, probesPerFrame, budget} says whether the realtime GI probes (gi "
          "\"probes\") were updated by rays in the last frame, why not, the grids and probes updated and the budget "
          "per frame. `giPixel` {active, wanted, reason} says the "
@@ -1725,12 +1730,14 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                "maxInstances":{"type":"integer","description":"The most instances the top-level structure holds, clamped to 1..1048576. Default 65536."},
                "lightRays":{"type":"integer","description":"Shadow rays each hit casts towards the point, spot, area and extra directional lights (the sun has its own), clamped to 1..4; surfaces full only. Default 1."},
                "maxCustomMaterials":{"type":"integer","description":"The most custom materials whose surface() reflections and per-pixel GI run where their rays hit (a compute pass each per frame, one per material and set of textures, nearest first), clamped to 0..32; the rest show their constants. Surfaces full only. Default 8."},
-               "glassLayers":{"type":"integer","description":"How many panes and glass volumes a refracted ray goes into (translucency); past them glass is passed straight and untinted. A value outside 1 to 16 is clamped. Default 4."}}})"),
+               "glassLayers":{"type":"integer","description":"How many panes and glass volumes a refracted ray goes into (translucency); past them glass is passed straight and untinted. A value outside 1 to 16 is clamped. Default 4."},
+               "localShadows":{"type":"string","enum":["traced","many"],"description":"Shadows of point, spot and area lights while shadows are on: traced (rays for the 3 most important lights of a camera, shadow maps for the rest) or many (one or two rays per pixel for every light of the scene). Default traced."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a,
                              {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces",
-                              "raysPerPixel", "maxInstances", "lightRays", "maxCustomMaterials", "glassLayers"},
+                              "raysPerPixel", "maxInstances", "lightRays", "maxCustomMaterials", "glassLayers",
+                              "localShadows"},
                              "render.ray_tracing");
             const render::RayTracingSettings before = I.self->ray_tracing();
             bool changed = false;

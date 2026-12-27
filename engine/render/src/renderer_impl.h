@@ -924,6 +924,7 @@ struct Renderer::Impl {
     std::function<void(RtSceneLightFrame&)> rtGiSceneLight;  // goes with rtGiHit
     mutable std::mutex rtGiStatusMutex;
     render::RtGiStatus rtGiStatus;
+    render::RtManyStatus rtManyStatus;  // M125: rayTracing.localShadows "many", under rtGiStatusMutex
     // M79-P4b-1 (rt_gi_pixel, ARCHITECTURE_RT_GI.md "Per pixel"): the main camera's per-pixel traced GI. `rtGiPixelFrame` is what build_graph did this
     // frame (reset by rt_begin_frame); the fallback state counts frames like the probes' (kGiRtMissFrames, kGiRtRetryFrames); rt_gi_pixel_finish, after
     // the frame graph ran, settles it and writes `rtGiPixelStatus` (under rtGiStatusMutex).

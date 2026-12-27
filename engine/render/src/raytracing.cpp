@@ -17,6 +17,7 @@ Json ray_tracing_to_json(const RayTracingSettings& s) {
     j["reflections"] = s.reflections;
     j["translucency"] = s.translucency;
     j["gi"] = std::string(rt_gi_name(s.gi));
+    j["localShadows"] = std::string(rt_local_shadows_name(s.localShadows));
     j["surfaces"] = std::string(rt_surfaces_name(s.surfaces));
     j["raysPerPixel"] = s.raysPerPixel;
     j["maxInstances"] = s.maxInstances;
@@ -70,11 +71,12 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
             std::string(where) + ": expected an object like {\"enabled\": true, \"shadows\": \"soft\"}, got " +
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
-            "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576), lightRays "
-            "(1 to 4), maxCustomMaterials (0 to 32), glassLayers (1 to 16).");
+            "probes, perPixel), localShadows (traced, many), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances "
+            "(1 to 1048576), lightRays (1 to 4), maxCustomMaterials (0 to 32), glassLayers (1 to 16).");
     static const std::vector<std::string> keys = {
-        "enabled",  "shadows",      "ao",           "reflections", "translucency",       "gi",
-        "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials", "glassLayers"};
+        "enabled",       "shadows",            "ao",           "reflections",  "translucency",
+        "gi",            "localShadows",       "surfaces",     "raysPerPixel", "maxInstances",
+        "lightRays",     "maxCustomMaterials", "glassLayers"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",
@@ -112,6 +114,11 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
         auto v = parse_name(*it, w + "/gi", kRtGiNames, "global illumination mode");
         if (!v) return v.error();
         s.gi = RtGi(v.value());
+    }
+    if (auto it = j.find("localShadows"); it != j.end()) {
+        auto v = parse_name(*it, w + "/localShadows", kRtLocalShadowsNames, "local shadows mode");
+        if (!v) return v.error();
+        s.localShadows = RtLocalShadows(v.value());
     }
     if (auto it = j.find("surfaces"); it != j.end()) {
         auto v = parse_name(*it, w + "/surfaces", kRtSurfaceDetailNames, "surface detail");

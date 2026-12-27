@@ -170,6 +170,23 @@ static_assert(sizeof(RtGiPixelTail) == (1 + 4 * kRtGiPixelMaxGrids) * 16 && size
 inline constexpr std::string_view kRtGiPixelTailNames[] = {"count", "grid0", "grid1", "grid2", "grid3"};
 inline constexpr std::string_view kRtGiPixelParamNames[] = {"e", "tail"};
 
+// M125: the constants block of the reservoir kernels (rt_many.hlsli / .msli: the same struct between
+// `// BEGIN RtManyParams` and `// END RtManyParams`) at uniform slot RtEffectBindings::kUniformLights, 6 float4.
+struct RtManyParams {
+    float prevViewProj[4][4];  // the rows of the previous frame's unjittered view-projection (renderer space)
+    std::uint32_t cfg[4];      // x: candidates, y: kRtMany flags, z: the most a reservoir's count M is, w: neighbours
+    float reuse[4];  // x: the neighbours' radius in pixels, y: depth tolerance, z: least cosine of normals, w: the specular floor
+};
+static_assert(sizeof(RtManyParams) == 6 * 16, "RtManyParams is 6 float4 (rt_many.hlsli and rt_many.msli say the same)");
+inline constexpr std::string_view kRtManyParamNames[] = {"prevViewProj0", "prevViewProj1", "prevViewProj2",
+                                                         "prevViewProj3", "cfg",           "reuse"};
+// RtManyParams::cfg[1]
+inline constexpr std::uint32_t kRtManyEmitters = 1u << 0;  // emissive meshes are lights too
+inline constexpr std::uint32_t kRtManyHistory = 1u << 1;   // the history image is last frame's
+inline constexpr std::uint32_t kRtManyVelocity = 1u << 2;  // the velocity image is this frame's
+inline constexpr std::uint32_t kRtManySoft = 1u << 3;      // shadows "soft": rays to points of an area light
+inline constexpr std::uint32_t kRtManyTwoRays = 1u << 4;   // raysPerPixel 2 or more
+
 // The binding numbers of every effect kernel in each backend's own numbering (the contract the .hlsl and .metal files
 // repeat in their header comments). A kernel declares only the resources it reads; the numbers never change. The view
 // slots are the engine's slots (Bindings::views).
@@ -187,6 +204,9 @@ struct RtEffectBindings {
     // The `_custom` kernels (rt_custom.h): the hit buffer (u1 / binding 23 / buffer(15)) and the rows (t14 / binding
     // 24 / buffer(16)); the band's constants are at kUniformLights (only the path tracer reads lights there).
     static constexpr int kViewCustomHits = 14, kViewCustomRows = 15;
+    // M125 (the reservoir kernels): a third input image (t15 / binding 25 / texture(7)) and a second output image
+    // (u2 / binding 26 / texture(8)).
+    static constexpr int kViewAux2 = 16, kViewOut2 = 17;
     static constexpr int kUniformSceneLight = 3;  // b3 / binding 22 / buffer(5)
     static constexpr int kUniformParams = 0;      // set_uniforms(0, RtEffectParams)
     static constexpr int kUniformHit =
@@ -226,9 +246,17 @@ struct RtEffectKernelSpec {
     // RGBA16F output image (RtGiProbes; RtEffects makes RGBA32F images only, so a kernel it runs does not set outHalf).
     std::uint32_t paramsSize = 0;
     bool outHalf = false;
-    // M125 (rt_shadow_tint): the output is twice as wide as RtEffectRequest::width, which the camera, the inputs and the
-    // dispatch keep.
-    bool outDoubleWide = false;
+    // M125: the output is this many times as wide as RtEffectRequest::width, which the camera, the inputs and the
+    // dispatch keep (rt_shadow_tint 2, the reservoirs 2, their pack 3).
+    int outColumns = 1;
+    // M125 (the reservoir kernels): the aux image is this many times as wide as RtEffectRequest::width (an image of
+    // another effect is checked against it).
+    int auxColumns = 1;
+    // M125: RtManyParams (RtEffectRequest::many) at uniform slot kUniformLights.
+    bool usesMany = false;
+    bool usesAux2 = false;  // RtEffectRequest::aux2 or aux2Image at kViewAux2
+    bool usesOut2 = false;  // a second output image of the same size (RtEffectOutput::out2), at kViewOut2
+    bool srcWide = false;   // RtEffectRequest::srcImage may be twice as wide as the screen (its left half is read)
     // M79-P4b-1 (rt_gi_pixel): the probe atlas as the kernel's texture at kViewAlbedo (t3 / binding 5 / texture(2): not
     // with usesGbuffer) and the constants block RtGiPixelParams (RtEffectRequest::giTail after the common block;
     // paramsSize is its size).
@@ -305,6 +333,11 @@ struct RtEffectRequest {
     const RtEffectImage* auxImage = nullptr;
     ResourceId auxRes;
     PrepassRef gbufferAlbedo, gbufferMaterial;  // required when the kernel uses the G-buffer
+    // M125: the third input image of a kernel whose spec has usesAux2: a transient, or the image of another effect.
+    PrepassRef aux2;
+    const RtEffectImage* aux2Image = nullptr;
+    ResourceId aux2Res;
+    RtManyParams many{};  // set at kUniformLights when the kernel's spec has usesMany
     const CameraGeometry* camera = nullptr;
     bool zeroToOne = false;
     std::uint64_t frameSerial = 0;
@@ -353,6 +386,8 @@ struct RtEffectOutput {
     std::string why;     // not valid: the reason, one sentence
     ResourceId res;      // the imported resource of the image: list it in the reads of a pass that samples it
     const RtEffectImage* out = nullptr;  // stays alive until sweep() or release() frees it
+    ResourceId res2;                     // the second image of a kernel whose spec has usesOut2
+    const RtEffectImage* out2 = nullptr;
 };
 
 class RtEffects {
@@ -366,6 +401,9 @@ public:
     // the kernel is unknown or has no blob for this device, the device refused the shader, the pipeline or the image,
     // the format cannot be written by a compute shader here, or the request is incomplete.
     RtEffectOutput add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRequest& req);
+
+    // The image `effect` of the camera's job `job` wrote when its pass last came (a history), or null: there is none.
+    const RtEffectImage* find_image(const std::string& job, const std::string& effect) const;
 
     // Frees the images no frame used since `serial - 2` (a camera that stopped asking), and, once no image is left, the
     // kernels (but a kernel the device refused, which is kept so it is not tried again).
@@ -401,6 +439,9 @@ private:
     // that change without the cause changing (the sizes of the images under dynamic resolution): the warning is not
     // repeated at every size change. Empty = `why` itself.
     void note_failure(const std::string& key, const std::string& why, const std::string& said = std::string());
+    // The output image `key` of w x h, made (again) when it has none; null and `why` when the device cannot.
+    RtEffectImage* image_for(Gpu& gpu, const std::string& key, const std::string& effect, const std::string& job, int w,
+                             int h, bool reads, std::string* why);
     friend struct RtEffectsTestAccess;
     void clear_failure(const std::string& key);
 

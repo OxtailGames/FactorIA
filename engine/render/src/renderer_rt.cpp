@@ -91,6 +91,12 @@ render::RtGiPixelStatus Renderer::ray_tracing_gi_pixel_status() const {
     return impl_->rtGiPixelStatus;
 }
 
+render::RtManyStatus Renderer::ray_tracing_many_status() const {
+    if (!impl_) return {};
+    std::lock_guard<std::mutex> lock(impl_->rtGiStatusMutex);
+    return impl_->rtManyStatus;
+}
+
 render::RtDenoiserStatus Renderer::ray_tracing_denoiser_status() const {
     if (!impl_) return {};
     std::lock_guard<std::mutex> lock(impl_->rtGiStatusMutex);

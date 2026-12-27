@@ -715,6 +715,8 @@ public:
     render::RtGiStatus ray_tracing_gi_status() const;
     // M79-P4b-1: the per-pixel ray traced GI (gi "perPixel"), as of the last whole frame (RtGiPixelStatus). Thread-safe.
     render::RtGiPixelStatus ray_tracing_gi_pixel_status() const;
+    // M125: the shadows of many lights (rayTracing.localShadows "many"), as of the last whole frame (RtManyStatus). Thread-safe.
+    render::RtManyStatus ray_tracing_many_status() const;
     // M79-P4b-2: whether DLSS Ray Reconstruction denoised the ray traced reflections and the per-pixel GI in the last whole frame (RtDenoiserStatus).
     // Thread-safe.
     render::RtDenoiserStatus ray_tracing_denoiser_status() const;
