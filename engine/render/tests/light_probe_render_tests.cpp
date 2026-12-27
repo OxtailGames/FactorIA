@@ -1640,6 +1640,15 @@ TEST_CASE("probe volumes in real time: a light that goes off and on is followed,
     g.render(w);
     const Image again = until_settled(g, w, 16);
     CHECK(centre(again) == doctest::Approx(centre(lit)).epsilon(0.05));
+
+    // A light that moves: low over the horizon it gives the floor less, and what the floor gives back follows.
+    w.get<Transform>(sun)->rotation = {-20, 0, 0};
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image low = until_settled(g, w, 16);
+    MESSAGE("underside with the light low " << centre(low));
+    CHECK(centre(low) < 0.8f * centre(lit));
+    CHECK(centre(low) > 0.02f);
 }
 
 TEST_CASE("probe volumes in real time: a mesh that moves out of the way lets the sky in, within the frame's budget") {
