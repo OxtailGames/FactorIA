@@ -389,7 +389,8 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   whole cells nearest to any eye (a fine one counts a metre nearer). A cell shows a level once all its probes are up. The first frame of
   a bake uploads the coarse level of every cell (a quarter of the pool at most); so does the frame that takes a chunk of a
   streamed world for its cells (up to a quarter of the pool, besides the budget). The fine level and every other change
-  take 32 blocks a frame. A staging buffer over 1 MiB (the first fill's) goes with its frame. A capture by command asks `complete()` and
+  take 32 blocks a frame. A staging buffer over 1 MiB (the first fill's) goes with its frame. A volume's cells and sights, a frame's blocks (blocks side by side in the
+  source image are one copy) and the tables whose shown bricks changed are made with `parallel_for`. A capture by command asks `complete()` and
   takes at once every block the plan asks. A camera that gathers for itself (a screenshot from another camera, a realtime probe's
   face) reads the pool as the picture's cameras planned it; a probe's capture by command adds its position to that plan
   (`capture_eye`).
