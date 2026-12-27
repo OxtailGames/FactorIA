@@ -1444,6 +1444,17 @@ std::vector<std::string> ExportReport::size_lines() const {
             line += "\n  " + f.name + "  " + size_text(f.bytes) + " (" + std::to_string(f.files) + " files)";
         out.push_back(line);
     }
+    if (!meshClusters.empty()) {
+        std::uint64_t bytes = 0;
+        for (const ExportClusters& c : meshClusters) bytes += c.bytes;
+        std::string line = "Mesh clusters: " + std::to_string(meshClusters.size()) + " model(s), " + size_text(bytes) +
+                           " (render.meshClusters; nothing draws them yet)";
+        for (const ExportClusters& c : meshClusters)
+            line += "\n  " + c.file + ".fclu: " + size_text(c.bytes) + ", " + std::to_string(c.triangles) +
+                    " triangles, " + std::to_string(c.clusters) + " clusters, " + std::to_string(c.levels) +
+                    " levels, " + std::to_string(c.coarsestTriangles) + " triangles at the coarsest";
+        out.push_back(line);
+    }
     if (!geometry.empty()) {
         std::uint64_t before = 0, after = 0, changed = 0;
         double loadBefore = 0, loadAfter = 0;
@@ -1616,6 +1627,17 @@ Json ExportReport::to_json() const {
             rows.push_back(std::move(r));
         }
         j["geometry"] = Json::object({{"steps", meshSteps}, {"files", std::move(rows)}});
+    }
+    if (!meshClusters.empty()) {
+        Json rows = Json::array();
+        for (const ExportClusters& c : meshClusters)
+            rows.push_back(Json::object({{"file", c.file},
+                                         {"bytes", c.bytes},
+                                         {"triangles", c.triangles},
+                                         {"clusters", c.clusters},
+                                         {"levels", c.levels},
+                                         {"coarsestTriangles", c.coarsestTriangles}}));
+        j["meshClusters"] = std::move(rows);
     }
     if (!webFiles.empty()) {
         j["webFiles"] = size_rows(webFiles);

@@ -204,6 +204,14 @@ struct ExportGeometry {
     std::vector<std::string> notes;  // what was left as it was and why (at most 8)
 };
 
+// One cluster file the export packed (render.meshClusters, docs/assets/ASSETS_MESH_CLUSTERS.md).
+struct ExportClusters {
+    std::string file;         // the model's project-relative path; the pack holds it as <file>.fclu
+    std::uint64_t bytes = 0;  // of the .fclu
+    std::uint64_t triangles = 0, clusters = 0, coarsestTriangles = 0;
+    std::uint32_t levels = 0;
+};
+
 // What a release export did to its pack and player under export.protect (fa/core/pack.h "Format 3", fa/core/player_slot.h).
 struct ExportProtect {
     bool encrypted = false;   // game.pak is encrypted and the exported player carries the pack key
@@ -280,6 +288,8 @@ struct ExportReport {
     // ("quantize + compress", "compress", "quantize"); empty when no model was looked at.
     std::vector<ExportGeometry> geometry;
     std::string meshSteps;
+    // The cluster files packed, sorted by model; empty without render.meshClusters and on web, mobile and servers.
+    std::vector<ExportClusters> meshClusters;
     // How many shipped files (PNG, WAV, Ogg, glTF, GLB) had the embedded asset source (fa/tooling/asset_source.h) removed:
     // 0 when export.keepAssetSource is true or no file carried one.
     std::uint64_t assetSourceStripped = 0;

@@ -109,7 +109,7 @@ Json ProjectSettings::to_json() const {
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
-        !renderMultiThreadRecording) {
+        !renderMultiThreadRecording || renderMeshClusters) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -171,6 +171,10 @@ Json ProjectSettings::to_json() const {
             render["multiThreadRecording"] = false;
         else
             render.erase("multiThreadRecording");
+        if (renderMeshClusters)
+            render["meshClusters"] = true;
+        else
+            render.erase("meshClusters");
         j["render"] = render;
     } else if (j.contains("render") && j["render"].is_object()) {
         j["render"].erase("interpolation");
@@ -188,6 +192,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("backend");
         j["render"].erase("asyncCompute");
         j["render"].erase("multiThreadRecording");
+        j["render"].erase("meshClusters");
         if (j["render"].empty()) j.erase("render");
     }
     if (floatingOrigin != FloatingOriginSettings{}) {
@@ -911,6 +916,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "interpolation", "/render", s.renderInterpolation));
         FA_TRY(read_bool(*it, "asyncCompute", "/render", s.renderAsyncCompute));
         FA_TRY(read_bool(*it, "multiThreadRecording", "/render", s.renderMultiThreadRecording));
+        FA_TRY(read_bool(*it, "meshClusters", "/render", s.renderMeshClusters));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
         s.renderInterpolationSnapDistance = float(snap);
@@ -2053,6 +2059,11 @@ constexpr const char* kSchemaText =
           "type": "boolean",
           "default": true,
           "description": "On Direct3D 12 and Vulkan, record the shadow cascades and spot-light shadows on job threads, up to four command lists submitted in a fixed order (M77-P10d, docs/RENDERING.md, \"Async compute and multi-thread recording\"). The image is the same either way; false records everything on the render thread. Other backends ignore it. The startup report says whether it is in use."
+        },
+        "meshClusters": {
+          "type": "boolean",
+          "default": false,
+          "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one. Nothing draws them yet, so a game looks and runs the same either way; false (the default) makes and ships none. Per model: the import setting \"clusters\" of assets.json."
         },
         "textureStreaming": {
           "type": "object",

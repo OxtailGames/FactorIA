@@ -178,6 +178,9 @@ struct ProjectSettings {
     // same.
     bool renderAsyncCompute = true;
     bool renderMultiThreadRecording = true;
+    // "render": {"meshClusters": true} (M129.2, docs/assets/ASSETS_MESH_CLUSTERS.md): export and import make the cluster
+    // files of dense static models. Off by default; nothing draws them yet.
+    bool renderMeshClusters = false;
     // "importLimits": {"maxImagePixels", "maxLayers", ...} (docs/assets/ASSETS_IMPORT.md, "Import limits"): the size limits the importers and decoders check
     // before they allocate. The defaults are the ImportLimits defaults; the tools pass these to the importers.
     ImportLimits importLimits;

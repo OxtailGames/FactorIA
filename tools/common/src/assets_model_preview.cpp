@@ -6,6 +6,7 @@
 #include <format>
 #include <optional>
 
+#include "assets_clusters.h"
 #include "assets_internal.h"
 #include "assets_model_views.h"
 #include "assets_shots.h"
@@ -229,10 +230,32 @@ Json check_catalog() {
                        "model.preview {\"path\":...} draws it from several sides beside a 1.8 m figure."})}});
 }
 
+// model.check of a .glb or .gltf: its clusters only (the mesh faults below need the document the model was made from).
+Json check_model_file(const std::string& projectDir, const Json& a, const std::string& given) {
+    // (tolerance and samples only tune the findings, and arrive with their defaults.)
+    for (const char* key : {"expectedHeight", "platforms", "ignore"}) {
+        const auto it = a.find(key);
+        if (it == a.end() || it->is_null() || *it == 0 || (it->is_array() && it->empty())) continue;
+        fail("invalid_argument",
+             std::string("model.check: `") + key + "` is for a model document (.model.json); of '" + given +
+                 "' it only reports the clusters.",
+             std::string("Leave `") + key + "` out, or give the .model.json the model was baked from.");
+    }
+    auto norm = fs::normalize_checked(given);
+    if (!norm.ok() || norm->empty())
+        fail("invalid_argument", "model.check: `path` '" + given + "' is not a path inside the project.",
+             "Example: \"assets/models/scan.glb\".");
+    return check_model_clusters(projectDir, *norm);
+}
+
 Json model_check_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("model.check", a, "",
                    {"path", "document", "expectedHeight", "tolerance", "platforms", "ignore", "samples"});
     if (!a.contains("path") && !a.contains("document")) return check_catalog();
+    if (auto path = a.find("path"); path != a.end() && path->is_string() && !a.contains("document")) {
+        const std::string given = path->get<std::string>(), lower = to_lower(given);
+        if (ends_with(lower, ".glb") || ends_with(lower, ".gltf")) return check_model_file(projectDir, a, given);
+    }
     ModelCheckOptions o;
     std::vector<std::string> platformNames, codes;
     for (const ModelPlatformBudget& b : model_platform_budgets()) platformNames.push_back(b.platform);
@@ -332,6 +355,9 @@ Json model_check_command(const std::string& projectDir, const Json& a) {
         steps.push_back("After editing the document (model.edit), run model.check again; a finding that is intended "
                         "(an open surface) can be listed in `ignore`.");
     }
+    if (r.triangles >= clusters::kAutoTriangles)
+        steps.push_back(
+            "This is a dense mesh: model.check {\"path\":\"<the baked .glb>\"} says how it is cut into clusters.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -655,12 +681,16 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "`ok` is false when there is an error. `platforms` limits the budgets checked (default all); "
             "`ignore` lists codes not to report (an open surface that is meant to be open: "
             "[\"open_edges\"]). With no `path` or `document` it returns the catalog of checks and budgets. "
-            "Nothing is written.";
+            "Nothing is written. With `path` a .glb or .gltf it only answers `clusters` (triangles, clusters, "
+            "levels, coarsestTriangles, bytes, pages, or `why` it has none and the `fix`), by the model's import "
+            "setting `clusters` (docs/assets/ASSETS_MESH_CLUSTERS.md), and `shipped`: whether an export packs them; "
+            "a dense model that is not cached yet is cut for the answer, which takes seconds.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
              {"properties",
-              obj({{"path", pathProp},
+              obj({{"path", str_prop("The model document, project-relative, under assets/, ending in .model.json; or "
+                                     "a .glb / .gltf, of which only the mesh clusters are reported.")},
                    {"document", docProp},
                    {"expectedHeight", num_prop("The height (Y) the model should have in metres, e.g. 1.8 for a person, "
                                                "0.75 for a table. 0 = no expectation.",

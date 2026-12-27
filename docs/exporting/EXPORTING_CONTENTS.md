@@ -94,6 +94,9 @@ Textures are the one thing an export changes instead of copying (import settings
 - A virtual texture (import `virtual`: on, a picture over 8192 x 2048 pixels, a tile set) ships as its page file,
   `assets/ground.png.fvt`, in place of the picture or of its tiles; compressed as above where the export compresses
   ([ASSETS_VIRTUAL_TEXTURES.md](../assets/ASSETS_VIRTUAL_TEXTURES.md)).
+- With `render.meshClusters` in `factoria.json`, a desktop export also packs the cluster file of each model that can have
+  one, `assets/models/scan.glb.fclu`; web and mobile builds leave them out
+  ([ASSETS_MESH_CLUSTERS.md](../assets/ASSETS_MESH_CLUSTERS.md)). Nothing draws them yet.
 - Textures with the same `atlas` group are packed into `assets/atlases/<group>.png` (several pages when they do not fit)
   and the shipped `assets.json` records where each went (`packed`); the original PNGs are not shipped.
 - Encoding is cached in `.factoria/export-cache/<platform>/` (never shipped), so only the first export is slow. A texture
