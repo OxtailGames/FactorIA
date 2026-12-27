@@ -227,6 +227,9 @@ struct InspectorPanel final : InspectorViewHost {
         if (ed.assetReportAt_ + 0.5 < ed.time_ || ed.assetReport_.is_null()) {
             ed.assetReportAt_ = ed.time_;
             ed.assetReport_ = ed.engine_->renderer() ? ed.engine_->renderer()->asset_report() : Json::object();
+        } else if (ed.shell_ && ed.assetReportAt_ < ed.time_) {
+            // What the last half second brought is not in it: one more build when it is due, and then none.
+            ed.shell_->ui().wake_in(ed.assetReportAt_ + 0.55 - ed.time_);
         }
         const std::string error = material_build_error(ed.assetReport_, path);
         return error.empty() ? error : "Build error: " + error;
@@ -639,16 +642,16 @@ struct InspectorPanel final : InspectorViewHost {
         f.ui.close();
     }
 
-    void read_bones(Entity target) {
+    void read_bones(Entity skinned) {
         const World& w = ed.world();
-        const std::string of = std::string(w.id_of(target)) + "|" + skinned_model_path(w, target);
+        const std::string of = std::string(w.id_of(skinned)) + "|" + skinned_model_path(w, skinned);
         if (of == bonesFor && ed.time_ - bonesAt < 2.0 && ed.time_ >= bonesAt) return;
         bonesFor = of;
         bonesAt = ed.time_;
         ++bonesRevision;
         boneOptions.clear();
         bonesError.clear();
-        const Result<AttachNames> names_ = model_attach_names(w, target);
+        const Result<AttachNames> names_ = model_attach_names(w, skinned);
         if (!names_) {
             bonesError = names_.error().message;
             return;
@@ -666,9 +669,9 @@ struct InspectorPanel final : InspectorViewHost {
         const World& w = ed.world();
         const Entity e = primary();
         const BoneAttachment* a = single() && e ? w.get<BoneAttachment>(e) : nullptr;
-        const Entity target = a ? bone_attachment_target(w, e, *a) : kNullEntity;
-        if (!target || skinned_model_path(w, target).empty()) return draw_default_field(f);
-        read_bones(target);
+        const Entity skinned = a ? bone_attachment_target(w, e, *a) : kNullEntity;
+        if (!skinned || skinned_model_path(w, skinned).empty()) return draw_default_field(f);
+        read_bones(skinned);
         const std::string now = f.value.is_string() ? f.value.get<std::string>() : std::string();
         InspectorChange out;
         f.ui.column("bone", stacked());

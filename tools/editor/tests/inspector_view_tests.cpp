@@ -568,6 +568,41 @@ TEST_CASE("inspector view: a light row tells its value when asked, takes the key
     CHECK(k.ui.focus() == far + "/control/v");
 }
 
+TEST_CASE("inspector view: whatever a row is made of, the keyboard on it while light lands in its control") {
+    // One row at a time from the top of the panel: every kind of control these components have.
+    View p;
+    p.make("e", {"Shape2D", "Sprite", "Light", "Text", "AudioSource", "Collider2D", "MeshRenderer", "ParticleEmitter"});
+    p.height = 300;
+    p.select("e");
+    std::vector<std::string> light;
+    for (const toolui::Node& n : p.ui.nodes())
+        if (n.kind == "lightRow" && n.enabled) light.emplace_back(n.id);
+    REQUIRE(light.size() > 40);
+    for (const std::string& row : light) {
+        const std::string mark = std::string(row);
+        CAPTURE(mark);
+        View k;
+        k.make("e",
+               {"Shape2D", "Sprite", "Light", "Text", "AudioSource", "Collider2D", "MeshRenderer", "ParticleEmitter"});
+        k.height = 300;
+        k.select("e");
+        k.ui.set_focus(row);
+        k.build();
+        k.settle();
+        const std::string at = k.ui.focus();
+        const std::size_t slash = row.rfind('/');
+        if (!material_field_of_params(row.substr(slash + 1)).empty()) {
+            // The parameters of a material are rows beside this one; with no material there is nothing to type in.
+            CHECK((at == row || at.starts_with(row.substr(0, slash) + "/params-" + row.substr(slash + 1))));
+            continue;
+        }
+        CHECK(at.starts_with(row + "/"));
+        const toolui::Node* n = k.ui.find(at);
+        REQUIRE(n);
+        CHECK((n->input.focus || n->input.text));
+    }
+}
+
 TEST_CASE("inspector view: in Play a long array is read ten times a second, not at every frame") {
     View p;
     const Entity map = p.make("map", {"Tilemap"});

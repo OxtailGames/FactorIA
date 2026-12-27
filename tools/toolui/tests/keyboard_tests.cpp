@@ -348,6 +348,36 @@ TEST_CASE("toolui keyboard: a dialog with nothing to focus holds back the node b
     CHECK(w.ui.keyboard_owner() == "test/game");
 }
 
+TEST_CASE("toolui keyboard: a build that gives the focus to a container gives it to its first control") {
+    Window w;
+    std::string to;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("before", button());
+        ui.column("group", {});
+        ui.leaf("title", box(40, 20));
+        NodeDesc off = button();
+        off.enabled = false;
+        ui.leaf("off", off);
+        ui.leaf("on", button());
+        ui.close();
+        ui.column("empty", {});
+        ui.leaf("title", box(40, 20));
+        ui.close();
+        ui.leaf("after", button());
+        if (!to.empty()) ui.set_focus(to);
+        to.clear();
+    };
+    w.build(declare);
+    w.ui.set_focus("test/before");
+    to = "test/group";
+    w.build(declare);
+    CHECK(w.ui.focus() == "test/group/on");
+    // nothing inside takes keys: what follows it does not get them either
+    to = "test/empty";
+    w.build(declare);
+    CHECK(w.ui.focus() != "test/after");
+}
+
 TEST_CASE("toolui keyboard: set_focus behind a dialog is ignored and the window comes to rest") {
     Window w;
     bool dialog = true;

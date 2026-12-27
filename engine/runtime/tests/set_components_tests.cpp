@@ -103,6 +103,10 @@ TEST_CASE("scene.set_components: one entity that refuses leaves every entity as 
                 {"id":"bare","fields":{"active":7}}]})",
             "invalid_argument", "/entities/1/fields");
     CHECK(s.entity("map").value("name", "") != "Changed");
+    // the one that refuses had taken its name before its tags were read
+    refused(R"({"component":"EntityInfo","entities":[{"id":"bare","fields":{"name":"Changed","tags":5}}]})",
+            "invalid_argument", "/entities/0/fields");
+    CHECK(s.entity("bare").value("name", "") != "Changed");
     refused(R"({"component":"Transform","entities":[{"id":"map","fields":{"rotation":[0,0,5]}},
                 {"id":"nobody","fields":{"rotation":[0,0,5]}}]})",
             "not_found", "/entities/1");

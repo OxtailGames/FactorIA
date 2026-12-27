@@ -302,6 +302,7 @@ void Editor::at_section_K(AtScript& at) {
             showOverlay_ = false;  // no selection outline in the pictures compared below
             select_id("gem");      // the Inspector shows the build error under MeshRenderer.material
         });
+        step(2, [this] { inspScrollTo_ = "MeshRenderer.material"; });  // a row off the screen carries no note
         step(1, [this, ms] {  // the Inspector reads the renderer's report twice a second: wait for it (bounded)
             atWaitCount_ = 0;
             atWaitUntil_ = [this, ms] { return ms->skip || at_visible("insp:material:error"); };

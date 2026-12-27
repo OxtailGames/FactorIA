@@ -46,20 +46,6 @@ Json light_value(const InspectorViewState& view, std::size_t which) {
     return now.mix.mixed ? Json() : now.value;
 }
 
-// Where the keyboard goes inside a whole row, under the id of the row.
-std::string_view row_entry(FieldWidget widget) {
-    switch (widget) {
-        case FieldWidget::Vec2:
-        case FieldWidget::Vec3:
-        case FieldWidget::Vec4:
-        case FieldWidget::Rect: return "/control/v/x";
-        case FieldWidget::EntityCombo: return "/control/entity/v";
-        case FieldWidget::AssetPicker: return "/control/asset/line/v";
-        case FieldWidget::LayerMask: return "/control/layers/bits/bit0";
-        default: return "/control/v";
-    }
-}
-
 struct Pass {
     toolui::Ui& ui;
     InspectorModel& model;
@@ -277,8 +263,10 @@ struct Pass {
             return;
         }
         const FieldWidget widget = widget_for(info);
-        if (ui.focus() == rowId)
-            ui.set_focus(rowId + std::string(row_entry(widget)));  // it was light: into its control
+        if (ui.focus() == rowId) {  // it was light: into its control, whatever that is made of
+            const bool own = material_field_of_params(info.name).empty();
+            ui.set_focus(own ? rowId + "/control" : ui.child_id("params-" + info.name));
+        }
         // A list, a map or a text of JSON keeps what is being done with it (a draft, a page): once whole, it stays.
         // Only once somebody can have seen it: the first builds declare more than is on screen.
         if ((widget == FieldWidget::JsonText || view.asJson.contains(row.path)) &&

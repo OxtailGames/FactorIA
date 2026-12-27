@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 
@@ -15,9 +16,12 @@
 using namespace fa;
 using namespace fa::editor;
 
+// A folder of this run alone: two suites may run at once on one machine.
+static std::string fresh(const char* name) { return name + ("_" + std::to_string(std::random_device{}())); }
+
 TEST_CASE("inspector panel: a new file reaches the file lists while the Files panel is hidden") {
     namespace stdfs = std::filesystem;
-    const stdfs::path dir = stdfs::temp_directory_path() / "fa_inspector_files";
+    const stdfs::path dir = stdfs::temp_directory_path() / fresh("fa_inspector_files");
     stdfs::remove_all(dir);
     stdfs::create_directories(dir / "art");
     std::ofstream(dir / "art" / "a.png") << "a";
@@ -69,7 +73,7 @@ TEST_CASE("inspector panel: a change of project forgets what the Inspector kept 
 
 TEST_CASE("inspector panel: a drag over a selection is one call a frame and one undo step") {
     namespace stdfs = std::filesystem;
-    const stdfs::path dir = stdfs::temp_directory_path() / "fa_inspector_batch";
+    const stdfs::path dir = stdfs::temp_directory_path() / fresh("fa_inspector_batch");
     stdfs::remove_all(dir);
     stdfs::create_directories(dir / "scenes");
     std::ofstream(dir / "factoria.json", std::ios::binary)

@@ -369,7 +369,8 @@ public:
 
     // Which node the keyboard is on, the pointer is over and is held: set by the input handling, read in the flags.
     // set_focus() moves the keyboard from code: the node may be declared later in the build in progress. A node behind a
-    // dialog does not get it, and during a build neither does one that the build ends up not declaring.
+    // dialog does not get it, and during a build neither does one that the build ends up not declaring. During a build,
+    // a node that takes no keys (a row, a column) gives it to the first one inside it that does.
     void set_focus(std::string_view id);
     // set_focus() for a node that had the keyboard and lent it (to a search over the window): a text field finds its
     // caret and selection where they were instead of selecting all of its text.

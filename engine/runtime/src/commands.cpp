@@ -276,7 +276,8 @@ Json set_components(World& world, const Json& a) {
             t.copy_assign(had.back()->get(), current);
         }
         if (auto r = patch_component(world, e, t, fields); !r.ok()) {
-            for (std::size_t j = i; j-- > 0;) {
+            // EntityInfo is written key by key, so the entity that refused may hold some of them already.
+            for (std::size_t j = info ? i + 1 : i; j-- > 0;) {
                 if (info)
                     (void)patch_component(world, targets[j], t, named[j]);
                 else if (had[j])
