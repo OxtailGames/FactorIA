@@ -1684,6 +1684,9 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+void RendererTestAccess::deny_probe_captures(Renderer& r, bool deny) {
+    if (r.impl_) r.impl_->probes.pvCapturesDenied = deny;
+}
 render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
     if (!r.impl_) return render::PvCounters{};
     render::PvCounters c = r.impl_->probes.pv.counters();

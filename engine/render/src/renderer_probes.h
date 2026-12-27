@@ -359,6 +359,7 @@ struct ProbeSystem {
     std::deque<Frame> pvFrames;  // as `frames`: a job keeps a reference
     std::deque<GiFacePlan> pvPlans;
     int pvFrameCaptures = 0;  // probes of the volumes captured by the last frame
+    bool pvCapturesDenied = false;  // tests: behave as a GPU that cannot capture
 };
 
 }  // namespace fa::render

@@ -1658,3 +1658,42 @@ TEST_CASE("probe volumes in real time: a mesh that moves out of the way lets the
     MESSAGE("under the lid " << centre(closed) << ", open " << centre(open));
     CHECK(centre(open) > centre(closed) + 0.1f);
 }
+
+TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU that cannot capture shows the bake") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    {
+        World w;
+        live_scene(w);
+        w.settings().skyColor = w.settings().horizonColor = Color::white();
+        const render::QualityLimits before = g.renderer.quality();
+        render::QualityLimits small = before;
+        small.realtimeGiProbesPerFrame = 2;  // what the low preset (web, mobile) gives
+        g.renderer.set_quality(small);
+        const Image img = until_settled(g, w, 2);
+        g.renderer.set_quality(before);
+        CHECK(centre(img) > 0.1f);
+    }
+
+    // Without the means: the light of the scene's .probes file, the same as a baked volume's, and nothing is captured.
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    auto picture = [&](ProbeVolumeMode mode) {
+        g.renderer.clear_asset_cache();
+        World w;
+        write_two_rooms(w, "floors", ProbeSkySource::None, 2.0f);
+        w.each<ProbeVolumeComponent>([&](Entity, ProbeVolumeComponent& v) { v.mode = mode; });
+        black_sky(w);
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_two_rooms_meshes(w);
+        const Image img = with_all_blocks(g, w);
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).captureBlocks == 0);
+        return img;
+    };
+    const Image baked = picture(ProbeVolumeMode::Baked);
+    RendererTestAccess::deny_probe_captures(g.renderer, true);
+    const Image fallback = picture(ProbeVolumeMode::Realtime);
+    RendererTestAccess::deny_probe_captures(g.renderer, false);
+    CHECK(centre(baked) > 0.3f);
+    CHECK(centre(fallback) == doctest::Approx(centre(baked)).epsilon(0.02));
+}

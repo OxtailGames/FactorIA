@@ -104,6 +104,8 @@ struct RendererTestAccess {
     static render::Gpu* gpu(Renderer& r);
     // M126.2b: the pool of the ProbeVolumes after the last frame (renderer_probe_volumes.h).
     static render::PvCounters probe_volume_counters(const Renderer& r);
+    // M126.2c: makes the frames behave as on a GPU that cannot capture probes (mode realtime).
+    static void deny_probe_captures(Renderer& r, bool deny);
     static gpu::Device* device(Renderer& r);  // null before init
     // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
     static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);

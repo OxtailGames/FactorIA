@@ -259,7 +259,7 @@ bool Renderer::Impl::pv_frame(World& world, const std::vector<PvEye>& cameras, b
         if (!capture) ps.pvViews.push_back({eyes.back(), c.forward});
     }
     const bool capable = world.any<ProbeVolumeComponent>() && ps.gpu.ready(gpu) && !ps.gpu.rgba8() &&
-                         ps.gpu.gi_ready() && ps.gpu.pv_ready();
+                         ps.gpu.gi_ready() && ps.gpu.pv_ready() && !ps.pvCapturesDenied;
     const PvSet& set = ps.pvLive.volumes(world, file, capable, ps.pv.exact());
     int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks, capture);
     // An atlas the GPU refuses: a smaller pool, this frame and until the bake or the preset's blocks change.
