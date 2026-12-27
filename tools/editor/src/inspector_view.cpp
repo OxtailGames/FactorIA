@@ -226,11 +226,14 @@ struct Pass {
             for (toolui::menus::Item& i : menu.items)
                 i.atName = i.key == "apply" ? std::string("insp:ctx:apply") : "insp:ctx:" + i.key;
             host.menu_declared(menu.items);
-            const auto chosen = toolui::context_menu(ui, "menu-" + info.name, menu);
+            const auto chosen = toolui::context_menu(ui, menu_key("menu-" + info.name), menu);
             if (!chosen.chosen.empty()) host.field_action(type, info.name, chosen.chosen);
         }
         error_of(row.path);
     }
+
+    // A menu has no edit of its own to cancel: one left open over an entity is not the next one's.
+    std::string menu_key(const std::string& key) const { return key + "~" + std::to_string(view.targets); }
 
     toolui::menus::Item item(std::string key, toolui::Text label, bool enabled = true, toolui::Text reason = {}) const {
         toolui::menus::Item out;
@@ -273,7 +276,8 @@ struct Pass {
                 if (!view.closed.erase(type)) view.closed.insert(type);
                 ui.invalidate();
             }
-            host.named("insp:hdr:" + type + ":menu", ui.child_id("menu"), true);
+            const std::string more = menu_key("menu");
+            host.named("insp:hdr:" + type + ":menu", ui.child_id(more), true);
             toolui::MenuButtonProps menu;
             menu.name = "editor.inspector.componentMenu"_k;
             menu.icon = toolui::Icon::More;
@@ -296,14 +300,14 @@ struct Pass {
             for (toolui::menus::Item& i : menu.items)
                 i.atName = i.key == "apply" ? std::string("insp:hdrctx:apply") : "insp:hdrctx:" + i.key;
             std::vector<toolui::menus::Item> items = menu.items;
-            const auto chosen = toolui::menu_button(ui, "menu", menu);
+            const auto chosen = toolui::menu_button(ui, more, menu);
             if (!chosen.chosen.empty()) host.component_action(type, chosen.chosen);
             host.menu_declared(items);
             toolui::ContextMenuProps rightClick;
             rightClick.target = ui.child_id("header");
             rightClick.name = literal_text(type);
             rightClick.items = std::move(items);
-            const auto right = toolui::context_menu(ui, "header-menu", rightClick);
+            const auto right = toolui::context_menu(ui, menu_key("header-menu"), rightClick);
             if (!right.chosen.empty()) host.component_action(type, right.chosen);
             if (block.removable) {
                 host.named("insp:hdr:" + type + ":x", ui.child_id("x"), true);
@@ -428,6 +432,12 @@ struct Pass {
         body.shrink = 1.0f;
         body.minHeight = 0.0f;
         ui.scroll("body", body);
+        if (view.target != model.target()) {
+            view.target = model.target();
+            ++view.targets;
+            view.editPath.clear();
+        }
+        ui.edit_target(view.target);  // up to the close() of the body: the header, the components and the sections
         if (!any) {
             ui.text("none", "editor.inspector.nothing"_k, toolui::TextLook{.wrap = true});
             sections(true, selection);

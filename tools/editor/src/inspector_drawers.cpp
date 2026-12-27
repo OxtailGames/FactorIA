@@ -339,7 +339,7 @@ InspectorChange draw_entity(InspectorField& f) {
     f.ui.row("entity", row_of(toolui::Space::X4));
     const std::string box = f.ui.child_id("v");
     name_widget(f, box);
-    EntityPick& state = f.ui.state<EntityPick>(box);
+    EntityPick& state = target_state<EntityPick>(f.ui, box);
     std::vector<toolui::DropOption> one;
     std::uint64_t revision = 0;
     toolui::DropDownProps p;

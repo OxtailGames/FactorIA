@@ -75,6 +75,8 @@ struct InspectorPanel final : InspectorViewHost {
     // The selection, primary first, read again when it changes.
     std::vector<std::string> ids;
     std::uint64_t idsAt = ~std::uint64_t{0};
+    std::string target;  // InspectorModel::target() of what is shown
+    std::uint64_t syncedFrame = ~std::uint64_t{0};
     // In Play the world changes every frame: it is read ten times a second, and at once after an edit.
     double readAt = -1e9;
     std::uint64_t listAt = 0, generationAt = 0;
@@ -145,15 +147,9 @@ struct InspectorPanel final : InspectorViewHost {
             if (!selection.primary().empty()) ids.push_back(selection.primary());
             for (const std::string& id : selection.ids())
                 if (id != selection.primary()) ids.push_back(id);
-            const std::string shown = ids.empty()       ? std::string()
-                                      : ids.size() == 1 ? ids.front()
-                                                        : "multi:" + ids.front() + ":" + std::to_string(ids.size());
-            if (shown != ed.inspEntity_) {  // text being edited and messages of the last one do not carry over
-                ed.inspEntity_ = shown;
-                ed.inspErrors_.clear();
-                ed.inspJson_.clear();
-                view.editPath.clear();
-            }
+            ed.inspEntity_ = ids.empty()       ? std::string()
+                             : ids.size() == 1 ? ids.front()
+                                               : "multi:" + ids.front() + ":" + std::to_string(ids.size());
             readAt = -1e9;
         }
         const bool live = ed.play_ != PlayState::Edit;
@@ -165,6 +161,12 @@ struct InspectorPanel final : InspectorViewHost {
         generationAt = w.scene_generation();
         model.sync(w, ids, generationAt);
         model.tick(ed.time_, live);
+        if (model.target() != target) {  // other entities or another scene: what was of the last ones does not carry over
+            end_gesture();
+            target = model.target();
+            ed.inspErrors_.clear();
+            ed.inspJson_.clear();
+        }
     }
 
     // prefab.overrides of the one selected entity, when it may have changed; not while a value is being dragged.
@@ -740,8 +742,9 @@ struct InspectorPanel final : InspectorViewHost {
         else
             for (const MaterialPreset& p : material_presets()) add(p.name, p.kind, p.doc);
         menu_declared(menu.items);
-        named("insp:physical:" + c.type.name, c.ui.child_id("physical"), true);
-        const auto r = toolui::menu_button(c.ui, "physical", menu);
+        const std::string key = "physical~" + std::string(c.ui.edit_target());  // a menu of these entities only
+        named("insp:physical:" + c.type.name, c.ui.child_id(key), true);
+        const auto r = toolui::menu_button(c.ui, key, menu);
         if (!r.chosen.empty()) apply_preset(c.type, r.chosen);
         if (!light) {
             if (physicalAt != model.epoch()) {
@@ -877,6 +880,15 @@ struct InspectorPanel final : InspectorViewHost {
     }
 };
 
+// Before any panel declares: a click that selects another entity in the frame a value is committed (the Hierarchy is
+// declared first) must not take that value away from the entity it was typed for.
+void Editor::sync_inspector() {
+    if (!inspector_) inspector_ = std::make_shared<InspectorPanel>(*this);
+    if (!engine_ || !shell_ || !shell_->shown("inspector")) return;  // a panel out of sight does no work
+    inspector_->syncedFrame = uiFrame_;
+    inspector_->sync();
+}
+
 void Editor::declare_inspector_panel() {
     toolui::Ui& ui = shell_->ui();
     if (!inspector_) inspector_ = std::make_shared<InspectorPanel>(*this);
@@ -884,7 +896,7 @@ void Editor::declare_inspector_panel() {
     p.names.clear();
     p.menus.clear();
     if (!engine_) return;
-    p.sync();
+    if (p.syncedFrame != uiFrame_) p.sync();  // it just came into sight
     p.overrides();
     InspectorViewContext context;
     context.playing = play_ != PlayState::Edit;
@@ -931,6 +943,10 @@ void Editor::track_inspector() {
     InspectorPanel& p = *inspector_;
     toolui::Ui& ui = shell_->ui();
     if (!shell_->shown("inspector")) p.end_gesture();
+    if (engine_ && shell_->shown("inspector") && p.idsAt != selection_peek().revision()) {  // selected while this frame was declared: show it
+        ui.invalidate();
+        wake_in(0.0, "inspector");
+    }
     if (!inspScrollTo_.empty()) {  // the autotest asks for a row low in a long list
         const bool field = inspScrollTo_.find('.') != std::string::npos;
         const std::string wanted = (field ? "insp:label:" : "insp:hdr:") + inspScrollTo_;

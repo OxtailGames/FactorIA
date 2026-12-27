@@ -109,7 +109,7 @@ Edit draw_element(toolui::Ui& ui, std::string_view key, const std::string& name,
         }
         out.done = r.committed || r.cancelled;
     } else {  // nested: its JSON in a line
-        ElementDraft& draft = ui.state<ElementDraft>(ui.child_id(key));
+        ElementDraft& draft = target_state<ElementDraft>(ui, ui.child_id(key));
         const std::string now = v.dump();
         toolui::TextFieldProps p;
         p.name = literal_text(name);
@@ -180,7 +180,7 @@ struct Collection {
 };
 
 Collection& collection_of(InspectorField& f, const std::string& id, bool map) {
-    Collection& c = f.ui.state<Collection>(id);
+    Collection& c = target_state<Collection>(f.ui, id);
     if (c.readAt != f.readAt) {
         c.readAt = f.readAt;
         const bool cut = f.value.is_object() && (map ? f.value.contains("$keys") : f.value.contains("$elements"));
@@ -190,7 +190,7 @@ Collection& collection_of(InspectorField& f, const std::string& id, bool map) {
             for (const auto& [k, v] : c.full.items()) c.keys.push_back(k);
         c.rows.keys = map ? &c.keys : nullptr;
         c.rows.length = map ? c.keys.size() : c.full.is_array() ? c.full.size() : 0;
-        ++c.rows.changes;
+        c.rows.changes = f.readAt;  // moves with the epoch of the model, over a reset state too
     }
     return c;
 }
@@ -318,7 +318,7 @@ InspectorChange draw_json_field(InspectorField& f) {
         f.ui.text("v", literal_text(std::format("{} (differs: select one entity to edit)", kDash)), kNote);
         return out;
     }
-    JsonDraft& d = f.ui.state<JsonDraft>(id);
+    JsonDraft& d = target_state<JsonDraft>(f.ui, id);
     if (d.readAt != f.readAt) {
         d.readAt = f.readAt;
         const bool cut = f.value.is_object() && (f.value.contains("$elements") || f.value.contains("$keys"));
@@ -516,7 +516,8 @@ InspectorChange draw_curve_field(InspectorField& f) {
     if (f.mix.mixed) return draw_json_field(f);
     f.ui.column("curve", grow());
     const std::string id = f.ui.child_id("v");
-    CurveDraw& c = f.ui.state<CurveDraw>(id);
+    CurveDraw& c = target_state<CurveDraw>(f.ui, id);
+    if (c.readAt == ~std::uint64_t(0)) c.changes = f.readAt << 20;  // never a revision of the entity before
     if (!c.live && c.readAt != f.readAt) {
         c.readAt = f.readAt;
         c.load(f.value);

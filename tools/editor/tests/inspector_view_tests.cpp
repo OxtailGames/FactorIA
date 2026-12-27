@@ -26,6 +26,8 @@ struct ViewHost : InspectorViewHost {
     std::map<std::string, std::string> errors;
     std::vector<std::string> files;
     std::vector<toolui::DropOption> none;
+    const InspectorModel* model = nullptr;
+    std::vector<std::string> targets;  // of each edit: the primary it would be written to
 
     const std::vector<std::string>& assets(const std::string&) override { return files; }
     std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {
@@ -38,7 +40,9 @@ struct ViewHost : InspectorViewHost {
     Json full_value(const std::string&, const std::string&) override { return Json(); }
     Result<Json> material_info(const std::string&) override { return make_error("no material", "make one"); }
     void edit(const std::string& component, const std::string& field, const InspectorChange& change) override {
-        if (change.value) edits.push_back(component + "." + field + "=" + change.value->dump());
+        if (!change.value) return;
+        edits.push_back(component + "." + field + "=" + change.value->dump());
+        targets.push_back(model && !model->ids().empty() ? model->ids().front() : std::string());
     }
     void named(const std::string& name, std::string_view node, bool) override { names[name] = std::string(node); }
     void add_component(const std::string& type) override { added.push_back(type); }
@@ -67,6 +71,7 @@ struct View {
     View() {
         REQUIRE(strings.add("en", frame_strings(), "frame_strings.cpp"));
         add_builtin_drawers(drawers);
+        host.model = &model;
     }
     Entity make(const std::string& id, std::initializer_list<const char*> components = {}) {
         const Entity e = world.create(id, id);
@@ -87,6 +92,31 @@ struct View {
     void settle() {
         build();
         for (int i = 0; i < 100 && ui.next_frame(now += 1.0, {width, 2400, 1.0f}).build; ++i) build();
+    }
+    // Events as the window's loop feeds them: the build that follows is the one that reads them.
+    void type(const std::string& text) {
+        ui.feed(toolui::InputEvent::typed(text));
+        build();
+    }
+    void key(toolui::UiKey k) {
+        ui.feed(toolui::InputEvent::key_down(k));
+        build();
+    }
+    void focus(const std::string& name) {
+        INFO(name);
+        REQUIRE(has(name));
+        ui.set_focus(host.names[name]);
+        build();
+    }
+    Vec2 middle(const std::string& node) const {
+        const toolui::Node* n = ui.find(node);
+        REQUIRE(n);
+        return {n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f};
+    }
+    void select(const std::string& id) {
+        ids = {id};
+        build();
+        settle();
     }
     bool still() {
         model.sync(world, ids, world.scene_generation());
@@ -204,4 +234,99 @@ TEST_CASE("inspector view: vectors and a material's params fit a narrow panel") 
             CHECK(box->rect.w >= 24.0f);
         }
     }
+}
+
+TEST_CASE("inspector view: what is typed for one entity never reaches the next one") {
+    View p;
+    for (const char* id : {"a", "b"}) p.make(id, {"Shape2D"});
+    p.ids = {"a"};
+    p.settle();
+    for (const char* name : {"insp:EntityInfo.name", "insp:EntityInfo.tags"}) {
+        INFO(name);
+        p.focus(name);
+        p.type("Gate");
+        p.ids = {"b"};
+        p.key(toolui::UiKey::Enter);  // came with the click that selected the other one
+        p.settle();
+        CHECK(p.host.edits.empty());
+        const toolui::Node* box = p.ui.find(p.host.names[name]);
+        REQUIRE(box);
+        CHECK(box->value != "Gate");
+        p.select("a");
+    }
+    p.focus("insp:Shape2D.thickness");
+    p.key(toolui::UiKey::Enter);  // a number is typed after Enter
+    p.type("7");
+    p.ids = {"b"};
+    p.key(toolui::UiKey::Enter);
+    p.settle();
+    CHECK(p.host.edits.empty());
+}
+
+TEST_CASE("inspector view: a drag under way ends when the selection changes or its entity is destroyed") {
+    for (const bool destroyed : {false, true}) {
+        CAPTURE(destroyed);
+        View p;
+        for (const char* id : {"a", "b"}) p.make(id, {"Shape2D"});
+        p.ids = destroyed ? std::vector<std::string>{"a", "b"} : std::vector<std::string>{"a"};
+        p.settle();
+        const Vec2 at = p.middle(p.host.names["insp:Shape2D.thickness"]);
+        p.ui.feed(toolui::InputEvent::move(at.x, at.y));
+        p.ui.feed(toolui::InputEvent::down(at.x, at.y));
+        p.build();
+        p.ui.feed(toolui::InputEvent::move(at.x + 40.0f, at.y));
+        p.build();
+        REQUIRE_FALSE(p.host.edits.empty());
+        const std::size_t before = p.host.edits.size();
+        if (destroyed)
+            p.world.destroy(p.world.find_by_id("a"));  // the primary of the two
+        else
+            p.ids = {"b"};
+        p.ui.feed(toolui::InputEvent::move(at.x + 80.0f, at.y));
+        p.build();
+        p.ui.feed(toolui::InputEvent::move(at.x + 120.0f, at.y));
+        p.build();
+        p.ui.feed(toolui::InputEvent::up(at.x + 120.0f, at.y));
+        p.settle();
+        CHECK(p.host.edits.size() == before);
+        CHECK(p.host.targets.back() == "a");
+    }
+}
+
+TEST_CASE("inspector view: a JSON box with an error, a map key and an open menu are not the next entity's") {
+    View p;
+    p.drawers.add("Shape2D.points", draw_json_field);
+    for (const char* id : {"a", "b"}) p.make(id, {"Shape2D", "Script"});
+    p.ids = {"a"};
+    p.settle();
+
+    const std::string points = p.host.names["insp:Shape2D.points"];
+    p.focus("insp:Shape2D.points");
+    p.type("[[1,");
+    p.ui.set_focus("");  // the keyboard leaves the box: applied, and it is not JSON
+    p.settle();
+    REQUIRE(p.ui.find(points.substr(0, points.rfind('/')) + "/revert"));
+    p.select("b");
+    CHECK_FALSE(p.ui.find(points.substr(0, points.rfind('/')) + "/revert"));
+    CHECK(p.ui.find(points)->value != "[[1,");
+
+    p.select("a");
+    const std::string add = p.host.names["insp:Script.props"];
+    const std::string newKey = add.substr(0, add.rfind('/')) + "/adding/new";
+    REQUIRE(p.ui.find(newKey));
+    p.ui.set_focus(newKey);
+    p.build();
+    p.type("speed");
+    CHECK(p.ui.find(newKey)->value == "speed");
+    p.select("b");
+    CHECK(p.ui.find(newKey)->value == "");
+
+    p.select("a");
+    p.press("insp:hdr:Shape2D:menu");
+    REQUIRE_FALSE(p.ui.find(toolui::Role::MenuItem, "Reset to defaults").empty());
+    p.select("b");
+    CHECK(p.ui.find(toolui::Role::MenuItem, "Reset to defaults").empty());
+    CHECK(p.host.edits.empty());
+    CHECK(p.host.actions.empty());
+    CHECK(p.ui.error_count() == 0);
 }

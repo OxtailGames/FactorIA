@@ -37,6 +37,10 @@ public:
 struct InspectorViewState {
     std::string filter;                         // the search of fields
     std::set<std::string, std::less<>> closed;  // components whose section is folded
+    // InspectorModel::target() of the last build, and how often it changed: a menu open over one entity has another id
+    // over the next.
+    std::string target;
+    std::uint64_t targets = 0;
     std::vector<std::string> recent;            // components added, the newest first
     // The field being edited and what the user has in it: what the world says (a running game) does not reach it.
     std::string editPath;

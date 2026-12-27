@@ -2833,6 +2833,7 @@ void Editor::build_ui() {
             declare_play_overlay();
             if (!stageShown_) shell_->ui().set_focus(Shell::kStage);  // the keys are the game's
         } else {
+            sync_inspector();
             declare_toolbar();
             shell_->declare_dock();
             declare_status_bar();

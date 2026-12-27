@@ -20,6 +20,22 @@
 
 namespace fa::editor {
 
+// ui.state<T>() of the node `id`, made anew when it was kept for another object (Ui::edit_target()): text not applied,
+// the error of it or an open list never pass to the next entity.
+template <class T>
+T& target_state(toolui::Ui& ui, std::string_view id) {
+    struct Held {
+        std::string target;
+        T value{};
+    };
+    Held& held = ui.state<Held>(id);
+    if (held.target != ui.edit_target()) {
+        held.target = ui.edit_target();
+        held.value = T{};
+    }
+    return held.value;
+}
+
 // What the user did to one value in this build.
 struct InspectorChange {
     std::optional<Json> value;  // the field's new value (of material params: {"name": value, or null to reset})

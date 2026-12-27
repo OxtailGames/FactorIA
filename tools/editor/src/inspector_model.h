@@ -248,6 +248,9 @@ public:
 
     const std::vector<std::string>& ids() const { return ids_; }
     const std::vector<Entity>& entities() const { return entities_; }
+    // What the values shown are of (the scene's generation and the entities): the panel gives it to the toolkit
+    // (Ui::edit_target), so that what is under way in a widget never reaches another object. "": nothing is shown.
+    const std::string& target() const { return target_; }
     std::vector<InspectorBlock>& blocks() { return blocks_; }
     // Components only some of the selected entities have, with how many of them.
     const std::vector<std::pair<const TypeInfo*, int>>& partial() const { return partial_; }
@@ -264,6 +267,7 @@ private:
     void mark(InspectorBlock& block) const;
 
     std::vector<std::string> ids_, asked_;
+    std::string target_;
     std::vector<Entity> entities_;
     std::vector<std::vector<const TypeInfo*>> types_;  // of each entity
     std::vector<InspectorBlock> blocks_;

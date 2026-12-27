@@ -1,6 +1,7 @@
 // The rows of the Inspector (inspector_model.h): no UI, no window.
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
@@ -119,6 +120,7 @@ void InspectorModel::clear() {
     blocks_.clear();
     partial_.clear();
     header_ = {};
+    target_.clear();
     overrides_ = nullptr;
     ++epoch_;
 }
@@ -174,7 +176,15 @@ void InspectorModel::rebuild(const World& world) {
     blocks_.clear();
     partial_.clear();
     header_ = {};
+    target_.clear();
     if (entities_.empty()) return;
+    std::uint64_t mixed = 14695981039346656037ull;  // FNV-1a of the ids and the handles
+    const auto hash = [&mixed](std::uint8_t byte) { mixed = (mixed ^ byte) * 1099511628211ull; };
+    for (std::size_t i = 0; i < entities_.size(); ++i) {
+        for (const char ch : ids_[i]) hash(std::uint8_t(ch));
+        for (int shift = 0; shift < 64; shift += 8) hash(std::uint8_t(entities_[i].bits() >> shift));
+    }
+    target_ = std::format("{}:{}:{:x}", generation_, entities_.size(), mixed);
 
     // The components of any of them, the primary's first, with how many have each.
     std::vector<std::pair<const TypeInfo*, std::size_t>> counts;
