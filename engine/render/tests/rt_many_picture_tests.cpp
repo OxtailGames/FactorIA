@@ -337,8 +337,8 @@ float pixel_error(const Image& img, const std::vector<float>& reference) {
     for (int y = 0; y < img.height; ++y)
         for (int x = 0; x < img.width; ++x) {
             const Color c = img.pixel(x, y);
-            const float d = (linear_of(c.r) + linear_of(c.g) + linear_of(c.b)) / 3.0f -
-                            reference[std::size_t(y * img.width + x)];
+            const float d =
+                (linear_of(c.r) + linear_of(c.g) + linear_of(c.b)) / 3.0f - reference[std::size_t(y * img.width + x)];
             sum += double(d) * double(d);
         }
     return float(std::sqrt(sum / double(img.width * img.height)));
@@ -400,7 +400,7 @@ TEST_CASE("rt many picture: a step of the render scale keeps the reservoirs") {
     const float fresh = pixel_error(one_frame(g, w), reference);
     CHECK_FALSE(RendererTestAccess::rt_many_reused(g.renderer));
     MESSAGE("first frame after a step of the render scale: error " << stepped << " with the reservoirs, " << fresh
-                                                                  << " without any");
+                                                                   << " without any");
     CHECK(stepped < 0.85f * fresh);
 }
 

@@ -618,7 +618,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
                     usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
                     atlasView, prepare, key, customShader, materials, cameraPos, name = pass.name, outColumns,
-                    auxColumns, auxOwnSize, srcWide, usesMany, many, usesAux2, aux2Image, aux2, second](const PassContext& c) {
+                    auxColumns, auxOwnSize, srcWide, usesMany, many, usesAux2, aux2Image, aux2,
+                    second](const PassContext& c) {
         out->ran = false;
         if (second) second->ran = false;
         gpu::CommandList* list = c.commands();

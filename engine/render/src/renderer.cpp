@@ -1777,13 +1777,9 @@ void RendererTestAccess::gi_pixel_last_not_run(Renderer& r, bool on) {
 }
 std::size_t RendererTestAccess::path_trace_jobs(Renderer& r) { return r.impl_ ? r.impl_->ptState.jobs.size() : 0; }
 render::RtDenoiser* RendererTestAccess::rt_denoiser(Renderer& r) { return r.impl_ ? &r.impl_->rtDenoiser : nullptr; }
-void RendererTestAccess::rt_many_raw(Renderer& r, bool raw) {
-    r.impl_->rtManyRaw = raw;
-}
+void RendererTestAccess::rt_many_raw(Renderer& r, bool raw) { r.impl_->rtManyRaw = raw; }
 
-bool RendererTestAccess::rt_many_reused(Renderer& r) {
-    return r.impl_->rtManyFrame.reused;
-}
+bool RendererTestAccess::rt_many_reused(Renderer& r) { return r.impl_->rtManyFrame.reused; }
 
 RendererTestAccess::RtShadowDraws RendererTestAccess::rt_shadow_draws(Renderer& r) {
     if (!r.impl_) return {};
