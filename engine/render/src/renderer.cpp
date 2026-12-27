@@ -2275,6 +2275,10 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
     return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
 }
 
+render::VirtualTextureStats Renderer::virtual_texture_stats() const {
+    return impl_ && impl_->assets ? impl_->assets->virtual_stats() : render::VirtualTextureStats{};
+}
+
 int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
 
 bool Renderer::shadow_pages_cut() const {

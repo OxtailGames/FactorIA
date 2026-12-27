@@ -824,6 +824,8 @@ public:
     // before any scene loads; `uploadBudgetMB` is what a frame may upload of new levels (one image always goes).
     void set_texture_streaming(const render::TextureStreamingSettings& settings, double uploadBudgetMB);
     render::TextureStreamingStats texture_streaming_stats() const;
+    // Virtual textures (import "virtual", docs/assets/ASSETS_VIRTUAL_TEXTURES.md): their pages and atlases.
+    render::VirtualTextureStats virtual_texture_stats() const;
     // For a picture that is asked for (a screenshot, a capture): every texture the draws since the last frame began
     // asked for is loaded whole now. Returns how many changed; above 0, draw again. 0 with streaming off.
     int complete_texture_streaming();

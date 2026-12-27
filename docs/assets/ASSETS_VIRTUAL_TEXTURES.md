@@ -1,0 +1,99 @@
+# Virtual textures
+
+A virtual texture is one very large picture on a mesh (a unique ground, a painted rock face, a character sheet, a scanned
+wall) drawn with a fixed amount of video memory. The picture is cut into **pages** of 128 x 128 texels; only the pages the
+camera sees are on the GPU, and at the mip level it sees them. A 32768 x 32768 texture costs the same video memory as an
+8192 x 8192 one.
+
+A page that is not there yet is never a hole: the shader reads the finest coarser page that is resident, and the coarsest
+page of every virtual texture stays resident. When the fine page arrives, the picture gets sharper.
+
+## Turning it on
+
+Per texture, in `assets.json` (an entry's `import`, or `defaults.texture`):
+
+| `virtual` | Meaning |
+|---|---|
+| `"auto"` (default) | Virtual when a side is over 8192 pixels, and every tile set. |
+| `"on"` | Virtual whatever its size. |
+| `"off"` | An ordinary texture. |
+
+```json
+{ "assets": { "assets/ground.png": { "import": { "virtual": "on" } } } }
+```
+
+Then use the texture as any other: `MeshRenderer.texture`, `normalMap`, a material's maps. There is nothing to place or to
+size in the scene.
+
+A picture may be up to 32768 pixels on a side. Sources: `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga`.
+
+## Tile sets
+
+Several files can be one picture: `name.1001.png`, `name.1002.png` and on. `1001` is the bottom left tile, the number
+grows to the right up to ten columns (`1010`), and `1011` starts the row above. Every tile has the same size; one left out
+is black. Name the `1001` file in the scene. A sequence of animation frames that happens to be numbered like this is
+combined too: give it `"virtual": "off"`.
+
+## The page file
+
+The import cuts every mip level into pages and writes one `.fvt` file with a directory at the front, so that one page is
+one read of a range. Each page is stored with a border of 4 texels of its neighbours (136 x 136): the picture repeats, a
+bilinear tap reaches half a texel out of a page and 4x anisotropy, whose mip level follows the short axis of the
+footprint, reaches 2 more, and 136 stays a multiple of the 4 x 4 blocks of the compressed formats. The same source and
+settings give the same bytes.
+
+- **While you develop** the engine makes the file in the background the first time the texture is drawn (into the cache
+  folder, again when the source changes) and draws the whole picture meanwhile. A tile set draws white until its file is
+  made. These pages are RGBA8 packed with zstd.
+- **An export** ships the `.fvt` file in place of the picture. With texture compression on, every page is a small KTX2
+  file of its own, transcoded to the block format of the device (BC7, ASTC) when it is read; a device reads only the
+  pages it asks for, never the whole file ([EXPORTING_CONTENTS.md](../exporting/EXPORTING_CONTENTS.md)).
+
+## Memory
+
+The pages live in one **atlas** per pixel format, a square of at most 30 x 30 pages (4080 x 4080 texels: about 64 MB
+uncompressed, 16 MB in BC7). Its size comes out of the texture budget: a quarter of
+`render.textureStreaming.budgetMB` (or the mobile or web one, and never more than the quality preset's cap) per atlas,
+with streaming on or off. With streaming on, the streamed textures get what the atlases leave.
+
+Beside its pages each virtual texture keeps a **coarse copy** of at most 1024 x 1024 pixels as an ordinary texture. That
+copy is what shadows, rays, probes and every use that is not a mesh's surface read.
+
+A still camera stops loading: the pages it needs are resident and `uploads` in `render.stats` stops growing. When a view
+needs more pages than the atlas holds, what is resident stays and the rest is shown from coarser pages (`missing` above
+0); give it a larger `budgetMB`, or less detail.
+
+## What reads pages and what reads the coarse copy
+
+| Reads pages | Reads the coarse copy |
+|---|---|
+| The maps of a mesh's standard and lit materials: base colour, normal, metallic-roughness, occlusion, emissive | Shadows and clipped shadows |
+| Material graphs and project shaders that take their maps from the material inputs | Ray traced effects and the path tracer |
+| | Light probe and global illumination captures |
+| | Custom shaders that sample `fa_tex` and the other map samplers themselves |
+| | 2D sprites, tilemaps, UI, particles, decals, terrain |
+
+So a shadow of an alpha clipped leaf cut out of a virtual texture, and what a mirror ray hits, show the picture at 1024
+pixels at most.
+
+## Devices that cannot page
+
+Paging needs compute shaders and reading the GPU back without waiting (`render.supports` row `virtualTextures`). OpenGL ES
+3 and WebGL 2 have neither: there the texture is one ordinary copy of at most 4096 x 4096 pixels, streamed by mip level
+when texture streaming is on. An export for those platforms still ships the whole page file.
+
+## Looking at it
+
+- `render.stats` has `virtualTextures`: `resident`, `wanted`, `missing`, `loading`, `capacity` (pages), `uploads`,
+  `evictions`, `atlasMB`, `coarseMB`, `failed`.
+- `render.debug_view {"view":"virtualPages"}` colours each mesh's base colour by the mip level it is read at, with black
+  lines between pages. A page that is still coarse shows the colour of its coarser level.
+- `assets.preload` with `area` reads the pages of a part of a virtual texture before the camera gets there:
+
+```
+assets.preload {"paths":["assets/ground.png"],"area":[0.25,0.25,0.5,0.5],"level":0}
+```
+
+`area` is `[u0, v0, u1, v1]` in texture coordinates; `level` is a mip level (0 = full size). Without `level`, the finest
+one at which the area is at most 256 pages is read. One request loads at most 256 pages: a finer level than fits that is
+raised to the first that does.

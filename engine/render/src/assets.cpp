@@ -2259,10 +2259,9 @@ void Assets::set_texture_streaming(const TextureStreamingSettings& settings, std
     if (!settings.enabled) {
         if (streaming_) streaming_->release_all();
         streaming_.reset();
-        virtual_->configure(false, 0);
-        return;
+    } else if (!streaming_) {
+        streaming_ = std::make_unique<AssetStreaming>(*this);
     }
-    if (!streaming_) streaming_ = std::make_unique<AssetStreaming>(*this);
     apply_streaming_budget();
 }
 
@@ -2272,13 +2271,13 @@ void Assets::set_streaming_budget_cap(int megabytes) {
 }
 
 void Assets::apply_streaming_budget() {
-    if (!streaming_) return;
     const int mb = std::min(texture_streaming_platform_budget_mb(streamingSettings_), streamingBudgetCapMB_);
     const std::uint64_t budget = std::uint64_t(std::max(mb, 0)) << 20;
+    // Virtual textures page with streaming off too (a texture is virtual by its own import setting); their atlases come
+    // out of the same budget.
     virtual_->configure(true, budget);
-    // The atlases of the virtual textures come out of the same budget.
     atlasBytes_ = virtual_->atlas_bytes();
-    streaming_->set_budget(budget - std::min(budget, atlasBytes_), uploadPerFrame_);
+    if (streaming_) streaming_->set_budget(budget - std::min(budget, atlasBytes_), uploadPerFrame_);
 }
 
 void Assets::update_streaming() {
