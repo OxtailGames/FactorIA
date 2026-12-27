@@ -8013,7 +8013,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                         lamps.fwd = fu.fa_cl_fwd;
                         lamps.grid = fu.fa_cl_grid;
                         lamps.info = fu.fa_cl_info;
-                        lamps.shadowBase = ctx.localShadowBase;
+                        lamps.shadowBase = int(ctx.localShadowBase);
                         lamps.stride = fu.fa_ambient[3] > 4.5f ? 8 : 4;
                         render::vsm_mark(*vsm, gpu, *ctx.vsmJob, t->texView, t->w, t->h, ctx.fr.cam,
                                          ctx.sun.filter == ShadowFilter::Pcss,
