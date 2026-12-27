@@ -576,14 +576,15 @@ Result<std::vector<std::uint8_t>> read_cluster_page(const Reader& read, const Fi
 }
 
 Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::uint8_t> page, std::uint32_t cluster) {
-    const Error bad = damaged("a cluster page", std::format("cluster {} cannot be decoded", cluster));
-    if (cluster >= info.clusters.size() || cluster >= info.slots.size()) return bad;
+    // Made only on failure: a page's clusters are decoded one after another.
+    auto bad = [&] { return damaged("a cluster page", std::format("cluster {} cannot be decoded", cluster)); };
+    if (cluster >= info.clusters.size() || cluster >= info.slots.size()) return bad();
     const Cluster& c = info.clusters[cluster];
     const ClusterSlot& slot = info.slots[cluster];
     Cursor table{page};
     table.at = std::min(page.size(), kPageHeader + std::size_t(slot.index) * 4);
     const std::uint32_t offset = table.get<std::uint32_t>();
-    if (table.over || offset > page.size() || page.size() - offset < kBlockHeader) return bad;
+    if (table.over || offset > page.size() || page.size() - offset < kBlockHeader) return bad();
     Cursor h{page.subspan(offset)};
     const std::uint32_t id = h.get<std::uint32_t>();
     const std::uint32_t vertexCount = h.get<std::uint16_t>(), triangleCount = h.get<std::uint16_t>();
@@ -598,21 +599,21 @@ Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::
         vertexCount > kMaxClusterVertices || triangleCount == 0 || triangleCount > kMaxClusterTriangles ||
         uv0.shift > 16 || uv1.shift > 16 ||
         std::uint64_t(vertexBytes) + triangleBytes > h.bytes.size() - kBlockHeader)
-        return bad;
+        return bad();
     const std::size_t stride = stride_of(info.attributes);
     std::vector<std::uint32_t> words(std::size_t(vertexCount) * stride / 4);
     const std::uint8_t* vertexData = h.bytes.data() + kBlockHeader;
-    if (meshopt_decodeVertexBuffer(words.data(), vertexCount, stride, vertexData, vertexBytes) != 0) return bad;
+    if (meshopt_decodeVertexBuffer(words.data(), vertexCount, stride, vertexData, vertexBytes) != 0) return bad();
     // The triangle decoder writes whole words.
     std::array<std::uint32_t, (kMaxClusterTriangles * 3 + 3) / 4> packed{};
     if (meshopt_decodeMeshlet(static_cast<unsigned int*>(nullptr), 0, 4, packed.data(), triangleCount, 3,
                               vertexData + vertexBytes, triangleBytes) != 0)
-        return bad;
+        return bad();
     PackedCluster out;
     out.triangles.resize(std::size_t(triangleCount) * 3);
     std::memcpy(out.triangles.data(), packed.data(), out.triangles.size());
     for (const std::uint8_t i : out.triangles)
-        if (i >= vertexCount) return bad;
+        if (i >= vertexCount) return bad();
     out.vertices.resize(vertexCount);
     const std::uint32_t* w = words.data();
     for (Vertex& v : out.vertices) {
