@@ -339,7 +339,9 @@ bool vt_wanted(std::string_view mode, int width, int height, bool set) {
     if (mode == "off") return false;
     if (set) return true;  // there is no other way to draw one
     const int side = std::max(width, height);
-    return side > kVtPageSize && (mode == "on" || side > kVtAutoSide);
+    if (mode == "on") return side > kVtPageSize;
+    // A surface, not a strip: a long sprite sheet or gradient stays what it is (only meshes read pages).
+    return side > kVtAutoSide && std::min(width, height) >= kVtAutoShortSide;
 }
 
 Result<std::vector<std::uint8_t>> encode_virtual_texture_tiles(

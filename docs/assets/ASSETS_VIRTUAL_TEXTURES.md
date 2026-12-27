@@ -14,7 +14,7 @@ Per texture, in `assets.json` (an entry's `import`, or `defaults.texture`):
 
 | `virtual` | Meaning |
 |---|---|
-| `"auto"` (default) | Virtual when a side is over 8192 pixels, and every tile set. |
+| `"auto"` (default) | Virtual when a side is over 8192 pixels and the other is 2048 or more, and every tile set. |
 | `"on"` | Virtual whatever its size. |
 | `"off"` | An ordinary texture. |
 

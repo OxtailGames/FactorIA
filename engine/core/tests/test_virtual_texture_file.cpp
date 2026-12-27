@@ -151,3 +151,14 @@ TEST_CASE("virtual texture file: hostile and damaged files are errors") {
     CHECK_FALSE(encode_virtual_texture(Image{}, options));
     CHECK_FALSE(encode_virtual_texture(40000, 16, [](int, std::uint8_t*) -> Result<void> { return {}; }, options));
 }
+
+TEST_CASE("virtual texture: what the import setting cuts into pages") {
+    CHECK(vt_wanted("auto", 16384, 16384, false));
+    CHECK(vt_wanted("auto", 2048, 12000, false));
+    CHECK_FALSE(vt_wanted("auto", 8192, 8192, false));
+    CHECK_FALSE(vt_wanted("auto", 16388, 4, false));  // a strip stays a plain texture
+    CHECK(vt_wanted("auto", 1024, 1024, true));
+    CHECK(vt_wanted("on", 256, 16, false));
+    CHECK_FALSE(vt_wanted("on", 128, 128, false));  // one page: nothing to page
+    CHECK_FALSE(vt_wanted("off", 32768, 32768, true));
+}

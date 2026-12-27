@@ -94,6 +94,7 @@ int vt_level_within(const VtGeometry& g, int maxSide);
 // What a picture is cut from (the engine and exports decide the same way):
 
 inline constexpr int kVtAutoSide = 8192;       // import "virtual": "auto" takes a picture with a side over this
+inline constexpr int kVtAutoShortSide = 2048;  // ... and the other one at least this
 inline constexpr int kVtMaxTileColumns = 10;   // name.1001 ... name.1010, then name.1011 starts the next row up
 // The pictures a page file is made from (.png, .jpg, .jpeg, .bmp, .tga).
 bool vt_source(std::string_view path);
