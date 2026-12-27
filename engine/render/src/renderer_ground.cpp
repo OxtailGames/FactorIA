@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include "assets_virtual.h"
 #include "color_space.h"
 #include "fa/core/log.h"
 #include "fa/scene/components.h"
@@ -91,9 +92,24 @@ bool stands_on(const std::vector<TerrainDraw*>& grounds, const std::vector<Mat4>
 }
 
 // A road, a path or a painted patch: what of a MeshRenderer can be composed (the rest is drawn by itself).
-bool composable(const MeshItem& mi, bool blended) {
-    return mi.mr && mi.mr->inGroundTexture && mi.mesh && !mi.material && !mi.anim && !mi.water && !mi.impostor &&
-           !mi.shell && !mi.foliage && !mi.crowd && !mi.hlod && !mi.canvas && !blended;
+// A mesh marked inGroundTexture that the pages can show as it is drawn: a plain lit opaque one. A page holds no
+// emission, and a virtual texture would be read from its coarse copy, so those are drawn as ever.
+bool composable(const MeshItem& mi, bool blended, AssetVirtual& virtuals) {
+    if (!(mi.mr && mi.mr->inGroundTexture && mi.mesh && !mi.material && !mi.anim && !mi.water && !mi.impostor &&
+          !mi.shell && !mi.foliage && !mi.crowd && !mi.hlod && !mi.canvas && !blended))
+        return false;
+    const MeshRenderer& mr = *mi.mr;
+    if (mr.unlit) return false;
+    const bool glows = mr.emissiveStrength > 0.0f;
+    if (glows && (mr.emissive.r > 0.0f || mr.emissive.g > 0.0f || mr.emissive.b > 0.0f)) return false;
+    for (const SubMesh& part : mi.mesh->parts) {
+        if (glows && (part.emissiveFactor.r > 0.0f || part.emissiveFactor.g > 0.0f || part.emissiveFactor.b > 0.0f))
+            return false;
+        for (TextureAsset* t : {mi.tex ? mi.tex : part.texture, mi.normalTex ? mi.normalTex : part.normalTex,
+                                part.mrTex, part.occlusionTex})
+            if (t && (t->pending || virtuals.view(*t))) return false;
+    }
+    return true;
 }
 
 void overlays_of(const MeshItem& mi, bool linear, std::vector<GroundOverlay>& out) {
@@ -143,7 +159,7 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
     std::size_t kept = 0;
     for (std::size_t i = 0; i < meshes.size(); ++i) {
         const MeshItem& mi = meshes[i];
-        if (i < meshCount && composable(mi, blended[i] != 0) &&
+        if (i < meshCount && composable(mi, blended[i] != 0, in.assets->virtual_textures()) &&
             stands_on(grounds, toLocal, mi.model.transform_point((mi.mesh->bmin + mi.mesh->bmax) * 0.5f))) {
             overlays_of(mi, in.linear, overlays);
             // What the main pass would have asked of texture streaming: the whole picture, the page decides what it reads.
