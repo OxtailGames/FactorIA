@@ -120,15 +120,20 @@ ProbeVolumeRead probe_volume_read_baked(const ProbeVolumeData& volume) {
     return out;
 }
 
-ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const ProbeHourBlend& hours,
-                                      const ProbeSkyTransfer* sky) {
-    ProbeVolumeSample out;
-    const std::int32_t found = v.brick_at(p);
-    if (found < 0) return out;
-    const ProbeBrick& b = v.bricks[std::size_t(found)];
-    const float cell = v.spacing(b.level);
-    out.spacing = cell;
-    const float pos[3] = {p.x, p.y, p.z};
+namespace {
+
+// The probes of one brick: their light and the sky they see, summed with the weights.
+struct BrickSum {
+    ShL2 sh;
+    std::array<float, 9> seen{};
+    float total = 0;
+    int used = 0;
+};
+
+// Weighted by where `spot`, a point of the brick, is between the probes and by whether each of them sees `p`.
+BrickSum brick_sum(const ProbeVolumeData& v, const ProbeBrick& b, Vec3 spot, Vec3 p, const ProbeHourBlend& hours) {
+    BrickSum out;
+    const float pos[3] = {spot.x, spot.y, spot.z};
     int at[3];
     float f[3];
     for (int a = 0; a < 3; ++a) {
@@ -139,9 +144,6 @@ ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const Pr
     }
     const std::size_t sets = v.sets();
     const std::size_t h0 = std::min(hours.first, sets - 1), h1 = std::min(hours.second, sets - 1);
-    ShL2 sum;
-    std::array<float, 9> seen{};
-    float total = 0;
     for (int k = 0; k < 8; ++k) {
         const int x = at[0] + (k & 1), y = at[1] + ((k >> 1) & 1), z = at[2] + ((k >> 2) & 1);
         const std::size_t probe = b.probes[std::size_t(x + kProbeBrickSide * (y + kProbeBrickSide * z))];
@@ -163,23 +165,56 @@ ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const Pr
         if (!(w > 0.0f)) continue;
         const ShL2& a = v.sh[probe * sets + h0];
         const ShL2& c = v.sh[probe * sets + h1];
-        for (int n = 0; n < 9; ++n) sum.c[n] += (a.c[n] + (c.c[n] - a.c[n]) * hours.t) * w;
+        for (int n = 0; n < 9; ++n) out.sh.c[n] += (a.c[n] + (c.c[n] - a.c[n]) * hours.t) * w;
         if (v.skySeparate)
-            for (std::size_t n = 0; n < 9; ++n) seen[n] += v.sky[probe][n] * w;
-        total += w;
-        ++out.probesUsed;
+            for (std::size_t n = 0; n < 9; ++n) out.seen[n] += v.sky[probe][n] * w;
+        out.total += w;
+        ++out.used;
     }
-    if (!(total > 1e-5f)) {
-        out.probesUsed = 0;
-        return out;
+    return out;
+}
+
+}  // namespace
+
+ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const ProbeHourBlend& hours,
+                                      const ProbeSkyTransfer* sky) {
+    ProbeVolumeSample out;
+    ShL2 sum;
+    std::array<float, 9> seen{};
+    float weights = 0, strongest = 0;
+    auto add = [&](const ProbeBrick& b, Vec3 at, float share) {
+        const BrickSum s = brick_sum(v, b, at, p, hours);
+        if (!(s.total > 1e-5f)) return;
+        const float here = share * ramp(0.02f, s.total);
+        if (!(here > 0.0f)) return;
+        const float k = here / s.total;
+        for (int n = 0; n < 9; ++n) sum.c[n] += s.sh.c[n] * k;
+        for (std::size_t n = 0; n < 9; ++n) seen[n] += s.seen[n] * k;
+        weights += here;
+        out.probesUsed += s.used;
+        if (here > strongest) {
+            strongest = here;
+            out.spacing = v.spacing(b.level);
+        }
+    };
+    if (const std::int32_t found = v.brick_at(p); found >= 0) {
+        const ProbeBrick& b = v.bricks[std::size_t(found)];
+        add(b, p, 1.0f);
+        out.spacing = v.spacing(b.level);  // also where no probe of it sees the point
+    } else {
+        std::array<ProbeNearBrick, kMaxNearBricks> nearby;
+        const std::size_t count = v.bricks_near(p, nearby);
+        for (std::size_t i = 0; i < count; ++i)
+            add(v.bricks[std::size_t(nearby[i].brick)], nearby[i].nearest, nearby[i].weight);
     }
-    for (int n = 0; n < 9; ++n) out.sh.c[n] = sum.c[n] * (1.0f / total);
+    if (!(weights > 0.0f)) return out;
+    for (int n = 0; n < 9; ++n) out.sh.c[n] = sum.c[n] * (1.0f / weights);
     if (v.skySeparate && sky != nullptr) {
-        for (std::size_t n = 0; n < 9; ++n) seen[n] /= total;
+        for (std::size_t n = 0; n < 9; ++n) seen[n] /= weights;
         const ShL2 open = sky->apply(seen);
         for (int n = 0; n < 9; ++n) out.sh.c[n] += open.c[n];
     }
-    out.coverage = ramp(0.02f, total);
+    out.coverage = strongest;
     return out;
 }
 

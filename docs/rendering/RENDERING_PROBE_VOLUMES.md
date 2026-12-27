@@ -40,7 +40,8 @@ The fields (ranges and defaults are in the component reference, `factoria docs c
 | `hours` | hours of the day to bake, for example `[6, 9, 12, 17, 20, 0]`: needs a `TimeOfDay` |
 
 Up to 64 active volumes. Where two overlap, the one with the finer probes at that point wins (the same spacing: the first by entity id); what
-it does not cover is left to the next, and then to the `LightProbeGroup`s.
+it does not cover is left to the next, and then to the `LightProbeGroup`s. Past its bricks a volume's light fades to nothing over one cell
+(the spacing of the brick it fades from), so there is no step at a face.
 
 ## Where the probes go
 

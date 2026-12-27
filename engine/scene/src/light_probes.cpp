@@ -393,25 +393,32 @@ void grid_contribution(const ProbeSet& s, const ProbeGroup& g, Vec3 p, Accum& ac
 }
 
 // What the ProbeVolumes give at a point: the finest brick there first (of two as fine, the first volume by id), and what a
-// volume does not cover (coverage under 1) is left to the next. Returns the share that is covered.
+// volume does not cover (coverage under 1, as in the cell past its faces) is left to the next. Returns the share that is
+// covered.
 float volume_contribution(const ProbeSet& s, Vec3 p, const std::vector<ProbeVolumeRead>& reads, ShL2& sum, int& used) {
-    std::array<std::pair<float, std::size_t>, kMaxProbeVolumes> found{};  // spacing there, volume
+    struct Found {
+        ProbeVolumeSample sample;
+        std::size_t volume = 0;
+    };
+    std::array<Found, kMaxProbeVolumes> found;
+    std::array<std::pair<float, std::size_t>, kMaxProbeVolumes> order{};  // spacing there, index into found
     std::size_t count = 0;
     for (std::size_t i = 0; i < s.volumes.size() && i < reads.size() && count < found.size(); ++i) {
         if (!reads[i].enabled) continue;
-        const std::int32_t brick = s.volumes[i].brick_at(p);
-        if (brick >= 0) found[count++] = {s.volumes[i].spacing(s.volumes[i].bricks[std::size_t(brick)].level), i};
+        const ProbeVolumeSample sample = sample_probe_volume(s.volumes[i], p, reads[i].hours, &reads[i].sky);
+        if (!(sample.coverage > 0.0f)) continue;
+        order[count] = {sample.spacing, count};
+        found[count++] = {sample, i};
     }
-    std::sort(found.begin(), found.begin() + std::ptrdiff_t(count));
+    std::sort(order.begin(), order.begin() + std::ptrdiff_t(count));
     float left = 1.0f;
     for (std::size_t n = 0; n < count && left > 1e-3f; ++n) {
-        const std::size_t i = found[n].second;
-        const ProbeVolumeSample sample = sample_probe_volume(s.volumes[i], p, reads[i].hours, &reads[i].sky);
-        const float w = left * sample.coverage;
+        const Found& f = found[order[n].second];
+        const float w = left * f.sample.coverage;
         if (!(w > 0.0f)) continue;
-        for (int k = 0; k < 9; ++k) sum.c[k] += sample.sh.c[k] * (reads[i].intensity * w);
+        for (int k = 0; k < 9; ++k) sum.c[k] += f.sample.sh.c[k] * (reads[f.volume].intensity * w);
         left -= w;
-        used += sample.probesUsed;
+        used += f.sample.probesUsed;
     }
     return 1.0f - left;
 }

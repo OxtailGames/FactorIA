@@ -275,6 +275,7 @@ Result<ProbeVolumeData> decode_probe_chunk(const ProbeVolumeData& header, const 
         }
     }
     if (!in.ok || !in.finite) return bad_file(file, where + " holds a number that is not finite");
+    v.find_bounds();
     return v;
 }
 
@@ -393,6 +394,7 @@ Result<ProbeVolumeData> merge_chunks(const ProbeVolumeData& header, const std::v
         if (!brick_less(v.bricks[b - 1], v.bricks[b])) return bad_file(file, where + " lists a brick twice");
     if (v.bricks.size() != bricks || !v.consistent())
         return bad_file(file, where + " does not hold the bricks it says");
+    v.find_bounds();
     return v;
 }
 

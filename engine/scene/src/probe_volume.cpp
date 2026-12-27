@@ -28,6 +28,15 @@ std::int32_t floor_div(std::int32_t a, std::int32_t b) { return a / b - ((a % b)
 
 std::int32_t brick_span(int level) { return std::int32_t(kProbeBrickCells) << level; }
 
+// The brick of this origin and level among the bricks as a layout sorts them, or -1.
+std::int32_t find_brick(const std::vector<ProbeBrick>& bricks, const ProbeCell& at, int level) {
+    const auto it = std::lower_bound(bricks.begin(), bricks.end(), std::pair<ProbeCell, int>{at, level},
+                                     [](const ProbeBrick& b, const std::pair<ProbeCell, int>& k) {
+                                         return b.at != k.first ? probe_cell_less(b.at, k.first) : int(b.level) < k.second;
+                                     });
+    return it != bricks.end() && it->at == at && int(it->level) == level ? std::int32_t(it - bricks.begin()) : -1;
+}
+
 struct CellLess {
     bool operator()(const ProbeCell& a, const ProbeCell& b) const { return probe_cell_less(a, b); }
 };
@@ -357,6 +366,26 @@ bool ProbeVolumeData::consistent() const {
     return true;
 }
 
+void ProbeVolumeData::find_bounds() {
+    boundsLo = {1.0f, 1.0f, 1.0f};
+    boundsHi = {};
+    for (std::size_t i = 0; i < bricks.size(); ++i) {
+        const ProbeBrick& b = bricks[i];
+        float lo[3], hi[3];
+        for (std::size_t a = 0; a < 3; ++a) {
+            lo[a] = float((double(b.at[a]) + kShift) * double(minSpacing));
+            hi[a] = float((double(b.at[a]) + double(brick_span(b.level)) + kShift) * double(minSpacing));
+        }
+        if (i == 0) {
+            boundsLo = {lo[0], lo[1], lo[2]};
+            boundsHi = {hi[0], hi[1], hi[2]};
+        } else {
+            boundsLo = {std::min(boundsLo.x, lo[0]), std::min(boundsLo.y, lo[1]), std::min(boundsLo.z, lo[2])};
+            boundsHi = {std::max(boundsHi.x, hi[0]), std::max(boundsHi.y, hi[1]), std::max(boundsHi.z, hi[2])};
+        }
+    }
+}
+
 std::int32_t ProbeVolumeData::brick_at(Vec3 p) const {
     if (!(minSpacing > 0.0f)) return -1;
     ProbeCell n{};
@@ -369,14 +398,53 @@ std::int32_t ProbeVolumeData::brick_at(Vec3 p) const {
     for (int level = 0; level <= std::min(maxLevel, kMaxProbeLevel); ++level) {
         const std::int32_t s = brick_span(level);
         const ProbeCell at{floor_div(n[0], s) * s, floor_div(n[1], s) * s, floor_div(n[2], s) * s};
-        const auto it =
-            std::lower_bound(bricks.begin(), bricks.end(), std::pair<ProbeCell, int>{at, level},
-                             [](const ProbeBrick& b, const std::pair<ProbeCell, int>& k) {
-                                 return b.at != k.first ? probe_cell_less(b.at, k.first) : int(b.level) < k.second;
-                             });
-        if (it != bricks.end() && it->at == at && int(it->level) == level) return std::int32_t(it - bricks.begin());
+        if (const std::int32_t found = find_brick(bricks, at, level); found >= 0) return found;
     }
     return -1;
+}
+
+std::size_t ProbeVolumeData::bricks_near(Vec3 p, std::array<ProbeNearBrick, kMaxNearBricks>& out) const {
+    if (!(minSpacing > 0.0f)) return 0;
+    if (boundsLo.x <= boundsHi.x) {  // farther than the largest cell from every brick
+        const float reach = spacing(std::min(maxLevel, kMaxProbeLevel));
+        if (p.x < boundsLo.x - reach || p.y < boundsLo.y - reach || p.z < boundsLo.z - reach ||
+            p.x > boundsHi.x + reach || p.y > boundsHi.y + reach || p.z > boundsHi.z + reach)
+            return 0;
+    }
+    double g[3];  // lattice units
+    const float v[3] = {p.x, p.y, p.z};
+    for (int a = 0; a < 3; ++a) {
+        g[a] = double(v[a]) / double(minSpacing) - kShift;
+        if (!(g[a] > -kMaxLatticeCoord && g[a] < kMaxLatticeCoord)) return 0;
+    }
+    std::size_t count = 0;
+    for (int level = 0; level <= std::min(maxLevel, kMaxProbeLevel); ++level) {
+        const std::int32_t s = brick_span(level);
+        const double cell = double(1 << level);
+        std::int32_t origin[3][2];
+        int n[3];
+        for (int a = 0; a < 3; ++a) {  // a brick spans three cells: one cell each way is two bricks at most
+            origin[a][0] = floor_div(std::int32_t(std::floor(g[a] - cell)), s) * s;
+            origin[a][1] = floor_div(std::int32_t(std::floor(g[a] + cell)), s) * s;
+            n[a] = origin[a][0] == origin[a][1] ? 1 : 2;
+        }
+        for (int k = 0; k < n[0] * n[1] * n[2]; ++k) {
+            const ProbeCell at{origin[0][k % n[0]], origin[1][(k / n[0]) % n[1]], origin[2][k / (n[0] * n[1])]};
+            const std::int32_t found = find_brick(bricks, at, level);
+            if (found < 0) continue;
+            double d2 = 0;
+            float nearest[3];
+            for (int a = 0; a < 3; ++a) {
+                const double lo = double(at[std::size_t(a)]);
+                const double q = std::clamp(g[a], lo, lo + double(s));
+                d2 += (g[a] - q) * (g[a] - q);
+                nearest[a] = float((q + kShift) * double(minSpacing));
+            }
+            const double weight = 1.0 - std::sqrt(d2) / cell;
+            if (weight > 0.0) out[count++] = {found, {nearest[0], nearest[1], nearest[2]}, float(weight)};
+        }
+    }
+    return count;
 }
 
 Vec3 probe_oct_decode(Vec2 e) {

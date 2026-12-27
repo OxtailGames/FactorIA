@@ -742,3 +742,53 @@ TEST_CASE("probe volume: stale sees what a mesh file holds and whether a mesh ca
     std::filesystem::remove_all(dir, ec);
 }
 
+TEST_CASE("probe volume: the light fades over one cell past the faces of the volume, with no step") {
+    BakeScene sc;
+    sc.meshes.push_back(box_mesh({-3, -0.5f, -3}, {3, 0, 3}));
+    sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {0.5f, 0.5f, 0.5f};
+    ProbeVolumeData v = baked(sc, layout_of(sc, 1, 2), quick());
+    ProbeSet set;
+    set.volumes = {v};
+    for (int axis = 0; axis < 3; ++axis) {
+        CAPTURE(axis);
+        auto point = [&](float along) {
+            Vec3 p{0.2f, 0.8f, 0.3f};
+            (axis == 0 ? p.x : axis == 1 ? p.y : p.z) = along;
+            return p;
+        };
+        float face = 0.8f;  // walk out until no brick holds the point, then close in on the face
+        while (v.brick_at(point(face)) >= 0 && face < 100) face += 0.5f;
+        float low = face - 0.5f;
+        for (int i = 0; i < 20; ++i) {
+            const float middle = 0.5f * (low + face);
+            (v.brick_at(point(middle)) >= 0 ? low : face) = middle;
+        }
+        const float cell = v.spacing(v.bricks[std::size_t(v.brick_at(point(low - 1e-3f)))].level);
+        const ProbeVolumeSample inside = sample_probe_volume(v, point(face - 1e-3f), ProbeHourBlend{}, nullptr);
+        REQUIRE(inside.coverage > 0.9f);
+        float last = inside.coverage;
+        ShL2 before = inside.sh;
+        for (int i = 0; i <= 40; ++i) {
+            const float along = face + 1e-3f + cell * float(i) / 32.0f;
+            const ProbeVolumeSample s = sample_probe_volume(v, point(along), ProbeHourBlend{}, nullptr);
+            CHECK(s.coverage <= last + 1e-4f);
+            CHECK(last - s.coverage < 0.06f);
+            if (s.coverage > 0.05f) CHECK(std::fabs(s.sh.c[0].x - before.c[0].x) < 0.05f);
+            last = s.coverage;
+            if (s.coverage > 0.0f) before = s.sh;
+            CHECK(probe_light_at(set, point(along)).coverage == doctest::Approx(s.coverage));
+        }
+        CHECK(last == 0.0f);  // past one cell
+    }
+    // The box of the bricks rejects only what is out of reach: without it the answer is the same.
+    ProbeVolumeData unboxed = v;
+    unboxed.boundsLo = {1, 1, 1};
+    unboxed.boundsHi = {};
+    REQUIRE(v.boundsLo.x < v.boundsHi.x);
+    for (float x = -12; x < 12; x += 0.37f) {
+        const Vec3 p{x, 1.1f, 0.4f * x};
+        CHECK(sample_probe_volume(v, p, ProbeHourBlend{}, nullptr).coverage ==
+              sample_probe_volume(unboxed, p, ProbeHourBlend{}, nullptr).coverage);
+    }
+}
+

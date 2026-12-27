@@ -97,6 +97,14 @@ struct ProbeChunkInfo {
     std::uint64_t checksum = 0;          // lightmap_hash_bytes of those bytes
 };
 
+// A brick near a point that no brick holds: where its light is taken, and how much of it is left that far away.
+struct ProbeNearBrick {
+    std::int32_t brick = -1;
+    Vec3 nearest;         // the point of the brick's box closest to the asked one
+    float weight = 0.0f;  // 1 on the box, 0 one cell of the brick (its spacing) away from it
+};
+constexpr std::size_t kMaxNearBricks = 8 * std::size_t(kMaxProbeLevel + 1);
+
 struct ProbeVolumeData {
     std::string id;  // the entity
     float minSpacing = 1.0f;
@@ -122,6 +130,9 @@ struct ProbeVolumeData {
     std::vector<std::array<float, 9>> sky;  // per probe, when skySeparate
     std::vector<float> depth;               // probes * kProbeDepthFloats, distance / maxDistance
     std::vector<ProbeChunkInfo> chunks;     // filled by the file decoder
+    // The box of the bricks in the world, so a point far from the volume is answered without looking for one. The bake and the
+    // decoder fill it (find_bounds); lo above hi = not known.
+    Vec3 boundsLo{1.0f, 1.0f, 1.0f}, boundsHi{};
 
     std::size_t probe_count() const { return cells.size(); }
     std::size_t sets() const { return hours.empty() ? 1 : hours.size(); }
@@ -131,8 +142,11 @@ struct ProbeVolumeData {
     std::size_t moved_count() const;
     // True when every array has the length the probes say and every brick points at probes that exist.
     bool consistent() const;
+    void find_bounds();
     // The finest brick that holds `p`, or -1. The bricks must be sorted as a layout sorts them.
     std::int32_t brick_at(Vec3 p) const;
+    // The bricks within one cell of `p` (at most 8 per level), finest level first. Returns how many.
+    std::size_t bricks_near(Vec3 p, std::array<ProbeNearBrick, kMaxNearBricks>& out) const;
 };
 
 // The octahedral map of the depth moments (the same one gi.h and the shader use, y up).
@@ -213,7 +227,8 @@ ProbeVolumeRead probe_volume_read_baked(const ProbeVolumeData& volume);
 
 // What a volume says at a point: the light of the probes of the finest brick there, weighted by where the point is between
 // them and by whether each probe sees it (the depth moments), with the sky added through `sky` when the volume keeps it
-// apart. `coverage` is 0 when no probe of the brick sees the point.
+// apart. `coverage` is 0 when no probe of the brick sees the point. Where no brick holds the point, the bricks within one cell
+// of it are read at their nearest point and the coverage falls to 0 over that cell, so the light has no step at a face.
 struct ProbeVolumeSample {
     ShL2 sh;
     float coverage = 0.0f;

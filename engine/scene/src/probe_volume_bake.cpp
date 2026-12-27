@@ -306,6 +306,7 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
     out.minSpacing = layout.minSpacing;
     out.maxLevel = layout.maxLevel;
     out.finestLevel = layout.finestLevel;
+    out.find_bounds();
     out.maxDistance = volume.maxDistance;
     out.skySeparate = volume.skySeparate;
     out.hours.clear();
