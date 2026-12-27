@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "fa/core/log.h"
 #include "fa/scene/world.h"
@@ -76,6 +77,7 @@ int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAs
         }
         const int pool = probe_volume_pool_size(total, limit);
         residency_.reset(volumes, pool);
+        filling_ = true;
         filled_.assign(std::size_t(pool), 0);
         dirty_.assign(std::size_t(pool), 0);
         params_.assign(volumes.size(), {});
@@ -132,7 +134,9 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
 
     Batch batch;
     uploads_.clear();
-    residency_.step(kPvUploadsPerFrame, uploads_);
+    // The first frame of a set takes all the pool holds: it is part of loading the scene. Later changes are spread out.
+    residency_.step(filling_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_);
+    filling_ = false;
     std::array<float, kPvBlockFloats> block{};
     for (const PvResidency::Upload& u : uploads_) {
         const ProbeVolumeData& v = volumes[std::size_t(u.volume)];
@@ -251,8 +255,11 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     if (tableVersion_ != residency_.version() || tables_.size() != volumes.size()) {
         tableVersion_ = residency_.version();
         tables_.resize(volumes.size());
-        for (std::size_t i = 0; i < volumes.size(); ++i)
+        shapes_.resize(volumes.size());
+        for (std::size_t i = 0; i < volumes.size(); ++i) {
             tables_[i] = build_probe_table(residency_.shown(int(i)), volumes[i].maxLevel);
+            shapes_[i] = {volumes[i].boundsLo, volumes[i].boundsHi, volumes[i].minSpacing, volumes[i].maxDistance};
+        }
     }
 }
 
@@ -261,15 +268,14 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
     if (!active_) return 0;
     const Vec3 baked{float(double(eye.x) + originX), float(double(eye.y) + originY), float(double(eye.z) + originZ)};
     std::vector<std::pair<float, std::size_t>> picks;  // (distance, volume)
-    const std::vector<ProbeVolumeData>& volumes = set_->probes.volumes;
-    for (std::size_t i = 0; i < volumes.size() && i < tables_.size() && i < reads_.size(); ++i) {
+    for (std::size_t i = 0; i < tables_.size() && i < shapes_.size() && i < reads_.size(); ++i) {
         if (tables_[i].empty() || !reads_[i].enabled) continue;
-        const ProbeVolumeData& v = volumes[i];
+        const Shape& v = shapes_[i];
         float distance = 0.0f;
-        if (v.boundsLo.x <= v.boundsHi.x) {
-            const float dx = std::max({v.boundsLo.x - baked.x, baked.x - v.boundsHi.x, 0.0f});
-            const float dy = std::max({v.boundsLo.y - baked.y, baked.y - v.boundsHi.y, 0.0f});
-            const float dz = std::max({v.boundsLo.z - baked.z, baked.z - v.boundsHi.z, 0.0f});
+        if (v.lo.x <= v.hi.x) {
+            const float dx = std::max({v.lo.x - baked.x, baked.x - v.hi.x, 0.0f});
+            const float dy = std::max({v.lo.y - baked.y, baked.y - v.hi.y, 0.0f});
+            const float dz = std::max({v.lo.z - baked.z, baked.z - v.hi.z, 0.0f});
             distance = dx * dx + dy * dy + dz * dz;
         }
         picks.emplace_back(distance, i);
@@ -283,7 +289,7 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
     std::size_t table = headers;  // texels from the start of the region
     const double origin[3] = {originX, originY, originZ};
     for (const auto& [distance, i] : picks) {
-        const ProbeVolumeData& v = volumes[i];
+        const Shape& v = shapes_[i];
         const PvTable& t = tables_[i];
         for (std::size_t a = 0; a < 3; ++a)
             out.push_back(float((double(t.origin[a]) + double(kProbeLatticeShift)) * double(v.minSpacing) - origin[a]));
@@ -341,6 +347,7 @@ void PvSystem::release(gpu::Device& device) {
     dirty_.clear();
     params_.clear();
     tables_.clear();
+    shapes_.clear();
     tableVersion_ = 0;
     lastUploads_ = lastResolved_ = 0;
 }

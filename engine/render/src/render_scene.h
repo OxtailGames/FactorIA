@@ -155,6 +155,9 @@ struct SceneMesh {
     std::uint64_t probeKey =
         0;                 // the light probe key with the reflection pick folded in (they choose different draws too)
     ProbePick refl;        // the reflection probes that reach the mesh (probe_select.h); none without volumes
+    // MeshRenderer.receiveGI is off and the ProbeVolumes are read per pixel: the draw must not read them (billboards and
+    // canvases have receiveGI off only because they are never lightmapped, so they do read them).
+    bool noVolumeLight = false;
     bool hasLods = false;  // MeshRenderer.lods: mesh, box and blending are chosen again per camera
     // The LodGroups above the mesh (M75.1): chain entries lodChains()[chainFirst .. + chainCount), each (group index << 4) | child
     // index of the group (15 = a child past the ninth level, never drawn). The mesh is drawn only when every group above it shows that child.

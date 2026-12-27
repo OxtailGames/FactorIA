@@ -1434,6 +1434,7 @@ struct Renderer::Impl {
     // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
     // refuses the image.
     bool probe_atlas_ensure(int height);
+    std::vector<float> volumeRegion_;  // scratch of upload_lights: a view's ProbeVolume headers and tables
     void probes_finish();
     // The boxes of this frame's probes that hold a capture (probe_select.h), built once per frame before the scene's meshes pick theirs
     // (gather_meshes); kept for fill_fs, which looks the picked probes' tiles up through them. Empty = every mesh reflects the sky.

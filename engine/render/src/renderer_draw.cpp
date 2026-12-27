@@ -1808,6 +1808,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.probe = sm.probe;
         mi.probeKey = sm.probeKey;
         mi.refl = sm.refl;
+        mi.noVolumeLight = sm.noVolumeLight;
         mi.dist = sm.voxelDist ? length(mi.model.transform_point(sm.voxelCentre) - fr.cam.position)
                                : length(mi.model.translation() - fr.cam.position);
         meshBlended.push_back(sm.blended ? 1 : 0);
@@ -4070,14 +4071,16 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     ctx.fuScene.fa_cl_info[1] = ctx.fuScene.fa_cl_info[2] = ctx.fuScene.fa_cl_info[3] = 0.0f;
     ctx.fuScene.fa_counts[1] = 0.0f;
     ctx.fuScene.fa_ambient[3] = 0.0f;  // the light table's stride: 0 = 4 texels per light
-    for (int c = 0; c < 4; ++c)
-        ctx.fuScene.fa_gi[c] = 0.0f;  // no realtime GI grid (its records come with the table, below)
+    for (int c = 0; c < 4; ++c) {
+        ctx.fuScene.fa_gi[c] = 0.0f;     // no realtime GI grid (its records come with the table, below)
+        ctx.fuScene.fa_gi_px[c] = 0.0f;  // no ProbeVolume (likewise, in yzw)
+    }
     // The records of the ready realtime GI grids (renderer_gi.cpp): packed after everything else, so a frame without one is unchanged.
     const GiSystem& gis = probes.gi;
     const int giCount = int(gis.records.size() / std::size_t(kGiRecordFloats));
     // The roof map of the weather look rides in the same texture (fa_weather3), so a frame with one goes on even with no light.
     const bool haveCover = fr.coverActive;
-    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover) ||
+    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover && !probes.pv.active()) ||
         (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
@@ -4232,9 +4235,15 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     ctx.pageTableBase = ctx.vsm && ctx.vsmJob->sun
                             ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex)
                             : -1;
-    // A paged view's image is kept from frame to frame, so a still one uploads nothing (the page table alone is 200 KB).
-    ctx.lightView = (ctx.vsm ? gpu.write_kept_light_image(tex.height, tex.texels.data())
-                             : gpu.write_light_image(tex.height, tex.texels.data()))
+    // The ProbeVolumes of the view, after everything else (mesh_common.glsl: fa_gi_px.yzw).
+    volumeRegion_.clear();
+    const DVec3& origin = ctx.world.origin();
+    const int volumes = probes.pv.view_region(view.position, origin.x, origin.y, origin.z, volumeRegion_);
+    const std::size_t volumeBase = volumes > 0 ? append_light_region(tex, volumeRegion_) : 0;
+    // A view with pages or volumes keeps its image from frame to frame, so a still one uploads nothing (the page table alone is
+    // 200 KB, the tables of a big ProbeVolume more).
+    ctx.lightView = (ctx.vsm || volumes > 0 ? gpu.write_kept_light_image(tex.height, tex.texels.data())
+                                            : gpu.write_light_image(tex.height, tex.texels.data()))
                         .view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
     mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
@@ -4245,6 +4254,11 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
         fu.fa_gi[0] = float(tex.giBase);
         fu.fa_gi[1] = float(giCount);
         fu.fa_gi[2] = fr.giCapture ? 1.0f : 0.0f;
+    }
+    if (volumes > 0) {
+        fu.fa_gi_px[1] = float(volumeBase);
+        fu.fa_gi_px[2] = float(volumes);
+        fu.fa_gi_px[3] = debugView == DebugView::ProbeVolumes ? 1.0f : 0.0f;
     }
     if (tex.coverBase >= 0) {
         // The roof map (mesh_common.glsl fa_shelter): the first texel of the region and the window's lowest cell.
@@ -5035,6 +5049,7 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
                       gi_pixel_receiver_for(mi, part, d, mbu, ctx.sssOn))
                          ? 1.0f
                          : 0.0f;
+    if (mi.noVolumeLight) fu.fa_gi_px[2] = 0.0f;  // MeshRenderer.receiveGI off: no ProbeVolume lights it
     if (ctx.giPixel.view.id && !blended) {
         if (fu.fa_gi_px[0] > 0.5f)
             ++giPixelDraws.on;

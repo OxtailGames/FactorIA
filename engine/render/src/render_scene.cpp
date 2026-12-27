@@ -753,6 +753,10 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     sm.bmax = {h, h, h};
                 }
             }
+            if (volumesOnGpu_ && !mr.receiveGI && !mr.unlit && !sm.billboard && !sm.canvasMesh) {
+                sm.noVolumeLight = true;
+                sm.probeKey = 1;  // its draw takes other uniforms: it never shares one with a mesh that reads the volumes
+            }
             if (probeVolumes && !probeVolumes->empty() && !mr.unlit) {
                 // The reflection probes of the mesh (M73-P3c): chosen at the centre of its box, a pure function of the position, so the
                 // same scene picks the same whatever the job split. The pick is part of the batch key.

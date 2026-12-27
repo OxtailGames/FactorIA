@@ -1766,6 +1766,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Overdraw, "overdraw", "Overdraw"},
     {DebugView::Cost, "cost", "Shading cost"},
     {DebugView::UvDensity, "uvDensity", "Texel density"},
+    {DebugView::ProbeVolumes, "probeVolumes", "Probe volumes"},
 };
 }  // namespace
 

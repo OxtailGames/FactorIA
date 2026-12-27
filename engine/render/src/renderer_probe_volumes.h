@@ -58,6 +58,7 @@ private:
     std::uint64_t sceneGeneration_ = 0;
     int limit_ = 0;
     bool active_ = false;
+    bool filling_ = false;  // nothing uploaded yet since the last reset
     bool failed_ = false;  // the source image or a buffer was refused (logged once)
     bool hours_ = false;   // a volume has more than one set of light
     PvResidency residency_;
@@ -80,6 +81,11 @@ private:
     std::vector<std::vector<std::uint16_t>> params_;    // per volume: the row last uploaded
     std::uint64_t atlasGeneration_ = 0;
     std::vector<PvTable> tables_;
+    struct Shape {  // of the volume each table is for: what view_region needs without the set
+        Vec3 lo, hi;
+        float minSpacing = 1.0f, maxDistance = 30.0f;
+    };
+    std::vector<Shape> shapes_;
     std::uint64_t tableVersion_ = 0;
     std::vector<PvResidency::Upload> uploads_;
     int lastUploads_ = 0, lastResolved_ = 0;

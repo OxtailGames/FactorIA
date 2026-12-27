@@ -95,6 +95,8 @@ struct RendererTestAccess;
 // 16, 64 and more. UvDensity: the texels of the base colour texture per screen pixel of the nearest surface (blue too few, green one per
 // pixel, red too many), a checker where the mesh has no texture coordinates. See Renderer::debug_view_precision for the GPUs without
 // blendable float images.
+// ProbeVolumes (M126.2b) paints the meshes by the ProbeVolume brick they read: its level as green, yellow, orange or red, the probe
+// cells as a checker, toward magenta where probes are not in use, dark where no volume answers.
 enum class DebugView : std::uint8_t {
     None,
     Depth,
@@ -108,7 +110,8 @@ enum class DebugView : std::uint8_t {
     Material,
     Overdraw,
     Cost,
-    UvDensity
+    UvDensity,
+    ProbeVolumes  // M126.2b: the level of the ProbeVolume brick each pixel reads, the probes in use (pv_read.glsl)
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None

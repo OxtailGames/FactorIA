@@ -65,10 +65,11 @@ float fa_contact_shadow(int li, vec3 world, vec3 gn, vec3 l, float dist) {
 
 @block fa_light_hooks
 // How much of light li this fragment still takes in realtime (M73.4d). Only a Baked light is ever reduced: its direct light is in the
-// lightmap a lightmapped fragment reads (0) and in the light probes a covered dynamic fragment reads (1 - coverage: fa_probe_sh[0].w);
+// lightmap a lightmapped fragment reads (0) and in the light probes a covered dynamic fragment reads (1 - coverage: fa_pv_cover,
+// fa_probe_sh[0].w);
 // every other light, and every fragment without lightmap or probes, keeps 1 without reading the light table.
 float fa_baked_keep(int li) {
-    float keep = fa_lm.z > 0.5 ? 0.0 : 1.0 - clamp(fa_probe_sh[0].w, 0.0, 1.0);
+    float keep = fa_lm.z > 0.5 ? 0.0 : (1.0 - clamp(fa_probe_sh[0].w, 0.0, 1.0)) * (1.0 - fa_pv_cover);
     return (keep < 1.0 && fa_light_baked(li)) ? keep : 1.0;
 }
 

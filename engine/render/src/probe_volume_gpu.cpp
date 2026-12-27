@@ -599,6 +599,10 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     for (const auto& [vi, ci] : order_) volumes_[std::size_t(vi)].cells[std::size_t(ci)].target = PvDetail::None;
     for (const auto& [d, i] : byDistance) take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
     for (const auto& [d, i] : wanted) take(i, PvDetail::Fine);
+    std::vector<std::pair<int, int>> nearest;  // the order step() uploads in
+    nearest.reserve(order_.size());
+    for (const auto& [d, i] : byDistance) nearest.push_back(order_[i]);
+    order_ = std::move(nearest);
 }
 
 void PvResidency::release(Volume& v, const std::vector<std::uint32_t>& probes) {
@@ -634,16 +638,14 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
             changed = true;
         }
     }
-    for (auto [vi, ci] : order_) {
-        Volume& v = volumes_[std::size_t(vi)];
-        Cell& c = v.cells[std::size_t(ci)];
-        if (c.shown == c.target) continue;
-        if (budget <= 0) break;
-        if (c.held < c.target) {
-            for (std::uint32_t p : probes_of(c, c.target)) ++v.refs[p];
+    // Takes the blocks of `goal` for a cell and uploads what is missing; it shows the level once all of it is there.
+    auto advance = [&](Volume& v, Cell& c, PvDetail goal) {
+        if (c.held < goal) {
+            for (std::uint32_t p : probes_of(c, goal)) ++v.refs[p];
             release(v, probes_of(c, c.held));
-            c.held = c.target;
+            c.held = goal;
         }
+        const int vi = int(&v - volumes_.data());
         bool complete = true;
         for (std::uint32_t p : probes_of(c, c.held)) {
             if (v.up[p]) continue;
@@ -663,6 +665,16 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
         if (complete && c.shown != c.held) {
             c.shown = c.held;
             changed = true;
+        }
+    };
+    // The coarse level of every cell that shows nothing comes before the fine level of any.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (auto [vi, ci] : order_) {
+            if (budget <= 0) break;
+            Volume& v = volumes_[std::size_t(vi)];
+            Cell& c = v.cells[std::size_t(ci)];
+            if (c.shown == c.target || (pass == 0 && c.shown != PvDetail::None)) continue;
+            advance(v, c, pass == 0 ? PvDetail::Coarse : c.target);
         }
     }
     if (changed) ++version_;
