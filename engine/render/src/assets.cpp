@@ -26,6 +26,7 @@
 #include "decal_atlas.h"
 #include "geo_cache_draw.h"
 #include "assets_streaming.h"
+#include "assets_virtual.h"
 #include "streaming_wants.h"
 #include "ktx2_levels.h"
 #include "morph.h"
@@ -917,6 +918,7 @@ private:
 // Assets
 // ---------------------------------------------------------------------------
 Assets::Assets(Gpu& gpu) : gpu_(gpu) {
+    virtual_ = std::make_unique<AssetVirtual>(*this);
     Image white;
     white.width = white.height = 1;
     white.rgba = {255, 255, 255, 255};
@@ -967,6 +969,7 @@ Assets::~Assets() {
 
 void Assets::destroy_texture(TextureAsset& t) {
     // A texture that failed to load shares the checker's handles (use_placeholder): only the checker itself owns them.
+    if (virtual_) virtual_->forget(t);
     if (streaming_) streaming_->forget(t);  // one whose levels are still being made has no `stream` yet
     const bool borrowed = t.placeholder && &t != placeholderTex_.get();
     if (!t.atlas && !borrowed) {  // a packed texture borrows the GPU image of its atlas
@@ -1707,6 +1710,10 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
 }
 
 std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files, bool full) {
+    if (p.pageFile) {  // a virtual picture: the preload read nothing, the pages are read as they are wanted
+        TextureAsset* t = p.data ? data_texture(p.key) : streamed_texture(p.key);
+        return t->bytes;
+    }
     const bool srgbScene = gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
     // Data needs an image of its own only where a colour texture is made as sRGB (data_texture borrows it elsewhere).
     auto& cache = p.data && srgbScene ? dataTextures_ : textures_;
@@ -2139,6 +2146,7 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data, bool stre
     AssetLoadScope trace("texture",
                          path);  // the load trace's read and decode time (fa/core/load_trace.h); free without one
     // A picture whose use is measured, with a file that holds its levels: only the smallest ones are loaded now.
+    if (virtual_->load(t, path, data)) return loaded();
     if (streaming_ && stream && !data && streaming_->load(t, path)) return loaded();
     // An export replaces a texture by its compressed twin (path + ".ktx2"): the twin is loaded in place of the original.
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
@@ -2251,6 +2259,7 @@ void Assets::set_texture_streaming(const TextureStreamingSettings& settings, std
     if (!settings.enabled) {
         if (streaming_) streaming_->release_all();
         streaming_.reset();
+        virtual_->configure(false, 0);
         return;
     }
     if (!streaming_) streaming_ = std::make_unique<AssetStreaming>(*this);
@@ -2265,10 +2274,16 @@ void Assets::set_streaming_budget_cap(int megabytes) {
 void Assets::apply_streaming_budget() {
     if (!streaming_) return;
     const int mb = std::min(texture_streaming_platform_budget_mb(streamingSettings_), streamingBudgetCapMB_);
-    streaming_->set_budget(std::uint64_t(std::max(mb, 0)) << 20, uploadPerFrame_);
+    const std::uint64_t budget = std::uint64_t(std::max(mb, 0)) << 20;
+    virtual_->configure(true, budget);
+    // The atlases of the virtual textures come out of the same budget.
+    atlasBytes_ = virtual_->atlas_bytes();
+    streaming_->set_budget(budget - std::min(budget, atlasBytes_), uploadPerFrame_);
 }
 
 void Assets::update_streaming() {
+    virtual_->update();
+    if (virtual_->atlas_bytes() != atlasBytes_) apply_streaming_budget();
     if (streaming_) streaming_->update();
 }
 
@@ -2278,7 +2293,9 @@ void Assets::want_texture(const TextureAsset* t, float uvPerPixel) {
     if (s->stream) streaming_->want(*s->stream, uvPerPixel);
 }
 
-int Assets::complete_streaming() { return streaming_ ? streaming_->complete() : 0; }
+int Assets::complete_streaming() { return virtual_->complete() + (streaming_ ? streaming_->complete() : 0); }
+
+VirtualTextureStats Assets::virtual_stats() const { return virtual_->stats(); }
 
 TextureStreamingStats Assets::streaming_stats() const {
     return streaming_ ? streaming_->stats() : TextureStreamingStats{};
@@ -3170,6 +3187,7 @@ void Assets::reload(const std::string& pathIn) {
             entry[1] = path.substr(0, path.size() - std::strlen(kTextureTwinExtension));
         reloadLog_.push_back(std::move(entry));
     }
+    for (const std::string& set : virtual_->sets_with(path)) reload(set);  // a tile of a set
     auto t = textures_.find(path);
     if (t == textures_.end() && fs::extension(path) == kTextureTwinExtension)  // the twin of a texture changed
         t = textures_.find(path.substr(0, path.size() - std::strlen(kTextureTwinExtension)));

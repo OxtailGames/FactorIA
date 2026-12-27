@@ -1,0 +1,160 @@
+// Virtual textures of the asset cache (docs/design/ARCHITECTURE_RENDERING_VIRTUAL.md): which textures are virtual, their
+// page files (made in the background by a dev run), the atlases on the GPU and the pages read into them. The bookkeeping
+// of pages is VirtualCache (virtual_texture.h).
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <set>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "fa/core/background_io.h"
+#include "fa/core/json.h"
+#include "fa/render/texture_streaming_settings.h"
+#include "gpu/device.h"
+#include "render_internal.h"
+#include "virtual_texture.h"
+
+namespace fa::render {
+
+inline constexpr int kVtCoarsePaged = 1024;  // the whole copy a paged texture keeps beside its pages
+inline constexpr int kVtCoarseWhole = 4096;  // and the copy of a device that cannot page
+inline constexpr int kVtUploadsPerFrame = 16;
+inline constexpr int kVtMaxInFlight = 32;
+
+// Where the draws of a virtual texture read it from.
+struct VtView {
+    std::uint32_t id = 0;     // in the cache (table(), want())
+    gpu::View atlas{};
+    int atlasTexels = 0;      // the atlas's side
+    int width = 0, height = 0;
+};
+
+// The pixels of one page: kVtPageBytes of RGBA8, or the blocks of the atlas's compressed format. Called on any thread.
+using VtPageProvider = std::function<Result<std::vector<std::uint8_t>>(int level, int x, int y)>;
+
+class AssetVirtual {
+public:
+    explicit AssetVirtual(Assets& assets);
+    ~AssetVirtual();
+
+    // Pages are streamed (`paging`, where the GPU can) within a quarter of `budget` bytes per atlas.
+    void configure(bool paging, std::uint64_t budget);
+    static bool device_can_page(gpu::Device& device);
+    bool paging() const { return paging_; }
+    // A virtual texture was seen: without one, a frame looks no further.
+    bool any() const { return any_; }
+
+    // load_texture: true when `path` is virtual and its page file is there: `t` then holds its small whole copy. A tile set
+    // whose page file is still to be made holds a white picture meanwhile. `data`: read as linear values (a normal map).
+    bool load(TextureAsset& t, const std::string& path, bool data);
+    // The page file of `path` when it is virtual and has one (a preload reads that instead of the picture); "" otherwise.
+    std::string page_file(const std::string& path, bool data);
+    // The loaded tile sets that `file` is a tile of (a changed file reloads them).
+    std::vector<std::string> sets_with(const std::string& file) const;
+    // What a mesh that draws `t` binds; null while it is not virtual or has nothing resident (it draws `t` as it is).
+    // The first call of a virtual picture whose page file is missing starts making it.
+    const VtView* view(TextureAsset& t);
+    // The texture, or its file, is going away.
+    void forget(TextureAsset& t);
+
+    // A virtual texture whose pages `provider` makes (a composed surface); `format` is what the pages hold. 0 when this
+    // device cannot page.
+    std::uint32_t add(const VtGeometry& geometry, gpu::PixelFormat format, VtPageProvider provider);
+    void remove(std::uint32_t id);
+    const VtView* generated(std::uint32_t id) const;
+
+    VirtualCache& cache() { return cache_; }
+    const VirtualCache& cache() const { return cache_; }
+    // Once a frame, outside any pass, after the feedback of earlier frames was given to cache(): uploads the pages that
+    // are read and starts reading the wanted ones.
+    void update();
+    // Makes the missing page files, then reads and uploads everything wanted now (a capture). Returns how many pictures
+    // changed: 0 means the next frame draws the same.
+    int complete();
+
+    std::uint64_t atlas_bytes() const;
+    VirtualTextureStats stats() const;
+
+private:
+    struct Entry {
+        std::string path;      // of the texture
+        std::string file;      // of its pages
+        std::string note;      // what a dev page file must say it was made from
+        std::vector<std::vector<std::string>> tiles;  // the files of a picture still in dev, tile row 0 first
+        bool data = false;
+        bool isVirtual = false;
+        bool attached = false;  // the texture holds the coarse copy and the cache knows it
+        bool building = false;
+        VtView view;
+    };
+    struct Source {
+        VtPageProvider provider;
+        int pool = 0;
+    };
+    struct Build {
+        TextureAsset* asset = nullptr;  // null: forgotten while its job runs
+        std::string path, file, note;
+        std::vector<std::vector<std::string>> tiles;  // rows of files, tile row 0 first
+        IoQueue::Ticket ticket = 0;
+        bool srgb = false;
+    };
+    struct Load {
+        VtLoad page;
+        IoQueue::Ticket ticket = 0;
+    };
+    struct Pool {
+        gpu::PixelFormat format = gpu::PixelFormat::Rgba8;
+        gpu::Image image{};
+        gpu::View view{};
+        std::size_t bytes = 0;
+    };
+
+    // The "virtual" import setting of `path`: "auto", "on" or "off".
+    std::string setting(const std::string& path);
+    // The files of the picture: one, or the rows of a tile set.
+    // The page file of `path`, its note, and whether `path` is virtual at `width` x `height` (0: not known yet).
+    bool locate(const std::string& path, int width, int height, Entry& e);
+    bool attach(TextureAsset& t, Entry& e);
+    void start_build(TextureAsset& t, Entry& e);
+    int update_builds(bool wait);
+    // Gives `t` the picture `chain` in place of the one it holds.
+    bool replace_picture(TextureAsset& t, const std::vector<Image>& chain, bool data);
+    void collect(bool wait);
+    int pool_of(gpu::PixelFormat format);  // -1: the GPU said no
+    void start_loads(int max);
+    int upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& pages);
+    void failed(const std::string& name, const std::string& message, const std::string& hint);
+
+    Assets& assets_;
+    VirtualCache cache_;
+    std::vector<Pool> pools_;
+    std::unordered_map<const TextureAsset*, Entry> entries_;
+    std::unordered_map<std::uint32_t, Source> sources_;
+    std::unordered_map<std::uint32_t, VtView> generated_;
+    std::deque<Build> builds_;
+    std::deque<Load> loading_;
+    std::vector<std::pair<VtLoad, std::shared_ptr<void>>> ready_;
+    std::set<std::uint64_t> bad_;  // pages that could not be made: not asked again
+    std::vector<std::uint8_t> staged_;
+    gpu::Buffer stage_{};
+    std::size_t stageBytes_ = 0;
+    IoQueue io_;
+    bool any_ = false;
+    bool paging_ = false;
+    std::uint64_t budget_ = 0;
+    std::uint64_t frame_ = 2;
+    std::uint64_t uploads_ = 0;
+    VtCacheStats last_;  // as of the last plan
+    std::uint64_t coarseBytes_ = 0;
+    int failed_ = 0;
+    std::uint64_t manifestVersion_ = 0;
+    std::string defaultMode_;
+    bool defaultsRead_ = false;
+};
+
+}  // namespace fa::render

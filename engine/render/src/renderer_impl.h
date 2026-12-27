@@ -59,6 +59,7 @@
 #include "renderer_underwater.h"
 #include "renderer_volumetric.h"
 #include "renderer_vsm.h"
+#include "renderer_vt.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
 #include "screen_text.h"
@@ -1018,6 +1019,14 @@ struct Renderer::Impl {
     // Frame start: the marks of the frame before.
     void vsm_submit();
     void vsm_release();
+    // Virtual textures (M128.2; renderer_vt.h, renderer_draw.cpp). vt_maps: the virtual maps of one part's draw, false when
+    // none is. vt_plan_job: the virtual textures the job draws (their page tables go in its light data texture). vt_bind:
+    // makes a draw of the main pass read them. vt_feedback_pass: the draw that says which of their pages the view needs.
+    void vt_plan_job(DrawContext& ctx);
+    void vt_feedback_pass(DrawContext& ctx, const Target& t, render::VtFeedback::Copy& copy);
+    void vt_submit(bool wait);  // the feedback written since the last call is asked for, and what came back wanted
+    render::VtFeedback vtFeedback;
+    bool vtExact = false;  // a capture: the feedback at full size and not jittered
     // One instanced run of casters into a shadow view (a cascade, a tile of a local light, a rectangle of pages).
     void draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
                          const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,
@@ -1435,6 +1444,9 @@ struct Renderer::Impl {
         // faces) and the "gi-distance" pass turns both into the distance picture `gi->distIndex` of the probe system. `gi->drawn` tells
         // whether it did (a face with no opaque mesh has no picture: every ray of it is maxDistance long).
         GiFacePlan* gi = nullptr;
+        // A capture that must not depend on the pages that happen to be resident (a probe's): virtual textures are read
+        // from their whole copy, and nothing is asked for.
+        bool coarseTextures = false;
     };
     void render(World& world, float dt);
     void setup_frame(Frame& fr, World& world, float dt);
@@ -1554,6 +1566,8 @@ struct Renderer::Impl {
     struct Px;
     struct PartDraw;
     struct MaterialInputs;
+    bool vt_maps(const PartDraw& d, std::array<const render::VtView*, render::kVtMaps>& out);
+    void vt_bind(const DrawContext& ctx, PartDraw& d);
     void gather_meshes(DrawContext& ctx);
     // MeshRenderer.materials: an item whose parts take different materials becomes one item per material, each over its
     // parts of the mesh (Assets::mesh_subset).

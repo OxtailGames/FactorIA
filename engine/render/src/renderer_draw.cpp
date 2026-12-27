@@ -88,6 +88,8 @@ struct Renderer::Impl::PartDraw {
     bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
     bool clamp = false;    // a WorldCanvas's image: clamped to its edges instead of repeated
     bool clip = false;     // `mat` is the engine's clip material (renderer_clip.h): the part's own alphaMode "clip"
+    // The virtual textures this draw reads from their pages (vt_bind; null = the whole copy), in the order of fa_vt.
+    const render::VtUse* vt[render::kVtMaps]{};
 };
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
@@ -198,6 +200,7 @@ struct Renderer::Impl::DrawContext {
     std::vector<render::ShadowRun> shadowRuns;  // the runs of every batch (MeshBatch::runFirst)
     long long localShadowBase = -1;             // upload_lights: the shadow region in the light data texture
     long long pageTableBase = -1;               // upload_lights: the first texel of the sun's page table there
+    std::vector<render::VtUse> vtUse;           // upload_lights: the virtual textures the job draws (renderer_vt.h)
     Target shadowTgt;
     mesh_fa_shadows_t shadowU{};
     // The sun in pages (SceneSettings.shadowMethod "virtual"; shadow_bounds): no cascades, its maps are vsmJob->atlas.
@@ -4130,7 +4133,9 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     const int giCount = int(gis.records.size() / std::size_t(kGiRecordFloats));
     // The roof map of the weather look rides in the same texture (fa_weather3), so a frame with one goes on even with no light.
     const bool haveCover = fr.coverActive;
-    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover) ||
+    // The page tables of the virtual textures the job draws ride in it too.
+    vt_plan_job(ctx);
+    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover && ctx.vtUse.empty()) ||
         (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
@@ -4285,8 +4290,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     ctx.pageTableBase = ctx.vsm && ctx.vsmJob->sun
                             ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex)
                             : -1;
-    // A paged view's image is kept from frame to frame, so a still one uploads nothing (the page table alone is 200 KB).
-    ctx.lightView = (ctx.vsm ? gpu.write_kept_light_image(tex.height, tex.texels.data())
+    render::append_vt_tables(ctx.vtUse, assets->virtual_textures().cache(), tex);
+    // A paged view's image is kept from frame to frame, so a still one uploads nothing (the page table alone is 200 KB),
+    // and so do the tables of the virtual textures.
+    ctx.lightView = (ctx.vsm || !ctx.vtUse.empty() ? gpu.write_kept_light_image(tex.height, tex.texels.data())
                              : gpu.write_light_image(tex.height, tex.texels.data()))
                         .view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
@@ -4745,6 +4752,50 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     return d;
 }
 
+bool Renderer::Impl::vt_maps(const PartDraw& d, std::array<const render::VtView*, render::kVtMaps>& out) {
+    out = {};
+    // A material whose code reads a map itself would read the atlas of pages: it keeps the whole copies.
+    if (d.error || (d.mat && !d.clip && d.mat->readsMaps)) return false;
+    TextureAsset* const maps[render::kVtMaps] = {d.tex, d.normal, d.mr, d.occlusion, d.emissive};
+    bool any = false;
+    for (int k = 0; k < render::kVtMaps; ++k) {
+        if (maps[k]) out[std::size_t(k)] = assets->virtual_textures().view(*maps[k]);
+        any = any || out[std::size_t(k)];
+    }
+    return any;
+}
+
+void Renderer::Impl::vt_plan_job(DrawContext& ctx) {
+    ctx.vtUse.clear();
+    const render::AssetVirtual& virtuals = assets->virtual_textures();
+    if (!virtuals.any() || !virtuals.paging() || ctx.plan.coarseTextures || !mesh3d_on()) return;
+    std::array<const render::VtView*, render::kVtMaps> views;
+    for (int phase = 0; phase < 2; ++phase) {
+        const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
+        const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
+        for (const MeshBatch& batch : batches) {
+            if (batch.mainCount == 0) continue;
+            const MeshItem& mi = items[batch.rep];
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
+            for (const SubMesh& part : mi.mesh->parts) {
+                if (!vt_maps(part_draw(ctx, mi, part), views)) continue;
+                for (const render::VtView* v : views)
+                    if (v && std::none_of(ctx.vtUse.begin(), ctx.vtUse.end(),
+                                          [v](const render::VtUse& u) { return u.view.id == v->id; }))
+                        ctx.vtUse.push_back({*v, -1});
+            }
+        }
+    }
+}
+
+void Renderer::Impl::vt_bind(const DrawContext& ctx, PartDraw& d) {
+    std::array<const render::VtView*, render::kVtMaps> views;
+    if (ctx.vtUse.empty() || !vt_maps(d, views)) return;
+    for (int k = 0; k < render::kVtMaps; ++k)
+        for (const render::VtUse& u : ctx.vtUse)
+            if (views[std::size_t(k)] && u.view.id == views[std::size_t(k)]->id && u.base >= 0) d.vt[k] = &u;
+}
+
 void Renderer::Impl::note_missing_channel(const MeshItem& mi, const SubMesh& part, const char* what) {
     MaterialAsset& mat = *mi.material;
     const bool uv = std::string(what) == "uv1";
@@ -4978,6 +5029,13 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     const bool doShadows = ctx.doShadows;
     const MeshRenderer& mr = *mi.mr;
     mesh_fa_mesh_fs_params_t fu = fuScene;
+    for (int k = 0; k < render::kVtMaps; ++k)
+        if (const render::VtUse* use = d.vt[k]) {
+            fu.fa_vt[k][0] = float(use->base);
+            fu.fa_vt[k][1] = float(use->view.width);
+            fu.fa_vt[k][2] = float(use->view.height);
+            fu.fa_vt[k][3] = float(use->view.atlasTexels);
+        }
     fu.fa_counts[3] = float(
         decal_recv(mr));  // 0 = receives no decal, else 1 + MeshRenderer.decalLayer (the view's decals: fa_counts.y)
     fu.fa_gi[3] = mi.lodFade;  // the dithered LOD cross-fade (mesh_common.glsl fa_lod_dither); 0 = none
@@ -5200,6 +5258,11 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     b.views[VIEW_mesh_fa_mr_tex] = d.mr->gpu_view();
     b.views[VIEW_mesh_fa_occlusion_tex] = d.occlusion->gpu_view();
     b.views[VIEW_mesh_fa_emissive_tex] = d.emissive->gpu_view();
+    // A virtual map is read from the atlas of its pages (vt_bind set it for this draw).
+    constexpr int kVtViews[render::kVtMaps] = {VIEW_mesh_fa_tex, VIEW_mesh_fa_normal_tex, VIEW_mesh_fa_mr_tex,
+                                               VIEW_mesh_fa_occlusion_tex, VIEW_mesh_fa_emissive_tex};
+    for (int k = 0; k < render::kVtMaps; ++k)
+        if (d.vt[k]) b.views[kVtViews[k]] = d.vt[k]->view.atlas;
     b.views[VIEW_mesh_fa_lightmap] = d.lightmap.id ? d.lightmap : white->view;
     // M79-P4b-1: the per-pixel GI image takes the lightmap slot of an opaque draw that has no lightmap (fill_fs sets fa_gi_px for the same draws).
     if (!shadowPass && opaquePhase && !d.lightmap.id && ctx.giPixel.view.id)
@@ -6477,6 +6540,120 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     cl.end_pass();
 }
 
+// The camera's meshes that draw a virtual texture, drawn again with view 4 of mesh.glsl's debug_fs: a texel says which
+// uv, level and set of maps it shows. The image is small and, outside captures, jittered so that eight frames see every
+// pixel of an 8 x 8 block's neighbourhood. Other meshes are left out: a hidden page is asked for now and then, never
+// missed.
+void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render::VtFeedback::Copy& copy) {
+    PassDesc pd = pass_into(t, "vt-feedback");
+    pd.colorLoad = gpu::LoadAction::Clear;
+    pd.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    pd.colorStore = gpu::StoreAction::Store;
+    pd.depthLoad = gpu::LoadAction::Clear;
+    pd.clearDepth = 1.0f;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(pd);
+    mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
+    copy_mat(vu.fa_light_vp, ctx.fr.cam.view);
+    if (!vtExact) {
+        // Halton (2, 3): where in its texel the sample of this frame is.
+        constexpr float kJitter[8][2] = {{0.0f, -0.167f},    {-0.25f, 0.167f},  {0.25f, -0.389f},  {-0.375f, -0.056f},
+                                         {0.125f, 0.278f},   {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
+        const auto& j = kJitter[frameSerial % 8];
+        const float dx = 2.0f * j[0] / float(t.w), dy = 2.0f * j[1] / float(t.h);
+        for (int c = 0; c < 4; ++c) {
+            (&vu.fa_view_proj[0])[c * 4 + 0] += dx * (&vu.fa_view_proj[0])[c * 4 + 3];
+            (&vu.fa_view_proj[0])[c * 4 + 1] += dy * (&vu.fa_view_proj[0])[c * 4 + 3];
+        }
+    }
+    const mesh_fa_vel_params_t velU{};
+    std::array<const render::VtView*, render::kVtMaps> views;
+    for (int phase = 0; phase < 2; ++phase) {
+        const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
+        const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
+        for (const MeshBatch& batch : batches) {
+            if (batch.mainCount == 0) continue;
+            const MeshItem& mi = items[batch.rep];
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
+            const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
+            if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
+            vu.fa_uv_scale[0] = mi.mr->uvScale.x;
+            vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+            fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
+            for (const SubMesh& part : mi.mesh->parts) {
+                if (!part.hasUv) continue;
+                const PartDraw pd0 = part_draw(ctx, mi, part);
+                if (!vt_maps(pd0, views)) continue;
+                render::VtSet set;
+                const render::VtView* first = nullptr;
+                for (std::size_t k = 0; k < std::size_t(render::kVtMaps); ++k) {
+                    if (!views[k]) continue;
+                    if (!first) first = views[k];
+                    set.ids[k] = views[k]->id;
+                    set.side[k] = float(std::max(views[k]->width, views[k]->height));
+                }
+                std::size_t index = std::size_t(std::find(copy.sets.begin(), copy.sets.end(), set) - copy.sets.begin());
+                if (index == copy.sets.size()) {
+                    if (index >= std::size_t(render::kVtMaxSets)) continue;
+                    copy.sets.push_back(set);
+                }
+                const bool skinned = mi.anim && part.skinVb.id;
+                int morphBase = part_morph_base(ctx, mi, part);
+                if (morphBase >= 0 && !gpu.debug_view_morph_ready(skinned)) morphBase = -1;
+                const bool morphed = morphBase >= 0;
+                const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
+                PartDraw bind = pd0;
+                bind.mat = nullptr;  // the engine's program has no material textures
+                const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+                const gpu::Pipeline pipe =
+                    gpu.debug_view_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
+                                            skin_kind(part, skinned), false, morphed);
+                if (!pipe.id) continue;
+                cl.set_pipeline(pipe);
+                gpu::Bindings b;
+                b.vertexBuffers[0] = part.vb;
+                b.vertexBuffers[1] = ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                if (skinned) b.vertexBuffers[2] = part.skinVb;
+                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
+                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.indexBuffer = part.ib;
+                b.indexBufferOffset = part.ibOffset;
+                bind_textures(ctx, b, bind, prog, MaterialInputs{}, false, false);
+                for (const int slot : {VIEW_mesh_fa_shadow_tex, VIEW_mesh_fa_screen_tex, VIEW_mesh_fa_lightmap})
+                    if ((prog->viewMask >> slot) & 1u) b.views[slot] = ctx.white->view;
+                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
+                    b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                if (morphed) b.views[kMorphView] = part.morphView;
+                cl.set_bindings(b);
+                apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
+                    apply_uniforms(cl, UB_mesh_fa_skin,
+                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part, morphBase));
+                if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
+                    apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                mesh_fa_debug_params_t du{};
+                du.fa_dbg[0] = 4.0f;
+                du.fa_dbg[1] = float(first->width) / float(std::max(first->width, first->height));
+                du.fa_dbg[2] = float(first->height) / float(std::max(first->width, first->height));
+                du.fa_dbg[3] = float(index + 1);
+                if (prog->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
+                cl.draw(0, part.indexCount, int(batch.mainCount));
+                ++stats.drawCalls;
+            }
+        }
+    }
+    cl.end_pass();
+}
+
+void Renderer::Impl::vt_submit(bool wait) {
+    // A headless frame waits: what it shows must not depend on the GPU's speed.
+    if (assets) vtFeedback.submit(gpu, assets->virtual_textures().cache(), wait || desc.headless);
+}
+
 bool Renderer::Impl::read_debug_view(std::vector<float>& out, int& w, int& h, std::string* error) {
     if (!debugViewProbe.valid(gpu.device())) {
         if (error)
@@ -6534,7 +6711,8 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
         const std::vector<SubMesh>& drawParts = mi.lm.mesh ? mi.lm.mesh->parts : mi.mesh->parts;
         for (const SubMesh& part : drawParts) {
             const bool skinned = mi.anim && part.skinVb.id;
-            const PartDraw d = part_draw(ctx, mi, part);
+            PartDraw d = part_draw(ctx, mi, part);
+            vt_bind(ctx, d);
             if (d.error || d.mat) continue;
             // Morph targets (M108.1): the same shape as the main pass draws (mesh_morph_sss / mesh_skin_morph_sss).
             const int morphBase = mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
@@ -7376,7 +7554,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                 bool anyDrawn = false;  // a material with buffers that has no program for this mesh draws nothing
                 for (const SubMesh& part : drawParts) {
                     const bool skinned = mi.anim && part.skinVb.id;
-                    const PartDraw pd = part_draw(ctx, mi, part);
+                    PartDraw pd = part_draw(ctx, mi, part);
+                    vt_bind(ctx, pd);
                     // Morph targets (M108.1): a part with a header in the palette image is drawn with the morph variant of the engine's
                     // program, or of its material's (the clip material for alphaMode "clip", glTF MASK; a material of the tooling, mesh
                     // buffers included). A material without the variant (mode "full", a twin without it) keeps the base shape.
@@ -9002,6 +9181,32 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 const Target* t = transient_targets().get(c.handle(viewRes));
                 if (t) prepass_view_pass(ctx, *t);
             });
+        }
+        // Virtual textures: which pages the view needs, a small image copied into a buffer the CPU reads a frame later.
+        if (!ctx.vtUse.empty() && ctx.camPx.w > 0 && ctx.camPx.h > 0 && gpu.debug_view_float_counts() &&
+            gpu.debug_view_ready()) {
+            const int longest = std::max(ctx.camPx.w, ctx.camPx.h);
+            const int div = vtExact ? (longest + render::kVtFeedbackExact - 1) / render::kVtFeedbackExact
+                                    : render::kVtFeedbackDiv;
+            TransientDesc dd;
+            dd.width = std::max(ctx.camPx.w / div, 1);
+            dd.height = std::max(ctx.camPx.h / div, 1);
+            dd.format = gpu.debug_view_target_format();
+            dd.label = plan.name + "/vt-feedback";
+            if (render::VtFeedback::Copy* copy = vtFeedback.begin(gpu.device(), dd.width, dd.height)) {
+                copy->bias = ctx.fuScene.fa_env_horizon[3] - std::log2(float(ctx.camPx.w) / float(dd.width));
+                const ResourceId vtRes = graph.create_transient(dd);
+                add("vt-feedback", {}, {vtRes}, [this, &ctx, vtRes, copy](const PassContext& c) {
+                    if (const Target* t = transient_targets().get(c.handle(vtRes))) vt_feedback_pass(ctx, *t, *copy);
+                });
+                add(
+                    "vt-feedback-copy", {vtRes}, {},
+                    [this, vtRes, copy](const PassContext& c) {
+                        if (const Target* t = transient_targets().get(c.handle(vtRes)))
+                            vtFeedback.copy(gpu, gpu.commands(), *copy, t->texView);
+                    },
+                    true);
+            }
         }
         // M88, the counting debug views (plan_debug_view): the camera's meshes and quads again into an image of their own, painted over
         // the camera's rectangle by "prepass-view".

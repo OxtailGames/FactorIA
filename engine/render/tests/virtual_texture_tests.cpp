@@ -89,12 +89,16 @@ TEST_CASE("virtual texture cache: least recently wanted leaves, a set that does 
         check_table(cache, id);
         return n;
     };
-    CHECK(step(0, 2) == 4);  // 2 pages of level 0, their parent and the one over it, and the coarsest... 
+    CHECK(step(0, 2) == 5);  // 2 pages of level 0 and one of each of the three levels over them
     for (int i = 0; i < int(kVtKeepFrames) + 2; ++i) step(0, 2);
-    CHECK(cache.stats().resident == 4);
-    step(4, 4);  // the other side of the picture: 4 + 2 + 1 new ones, the old ones make room
+    CHECK(cache.stats().resident == 5);
+    step(4, 4);  // the other side of the picture, 4 + 2 + 1 new pages: the old ones are still too fresh to leave
     CHECK(cache.stats().resident == 9);
-    CHECK(cache.stats().evictions == 2);
+    CHECK(cache.stats().evictions == 0);
+    for (int i = 0; i < int(kVtKeepFrames); ++i) step(0, 0);  // nothing is wanted for a while
+    step(4, 4);                                               // the three pages that did not fit take old ones' places
+    CHECK(cache.stats().resident == 9);
+    CHECK(cache.stats().evictions == 3);
     CHECK(cache.resident(id, 3, 0, 0));
     // All of level 0 does not fit: after one frame nothing moves any more.
     step(0, 8);

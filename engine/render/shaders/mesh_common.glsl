@@ -786,6 +786,79 @@ void main() {
 // fragment shaders of an alphaMode "clip" material include fa_fs_surface = head + fa_fs_nolight + snippet + rest (they must run
 // surface() to know what to discard); the main fragment shader includes fa_fs_head, fa_fs_light (the lights, the shadow and
 // the sky), the snippet and fa_fs_rest, so the snippet's light(), ambient() and lighting() see the lights.
+// Virtual textures (M128.2; docs/design/ARCHITECTURE_RENDERING_VIRTUAL.md). The map's view holds the atlas of pages;
+// `info` (fa_mesh_fs_params fa_vt) says where its page table is in the light data texture (x = first texel), the
+// picture's size (yz, z = 0 for a texture that is not virtual) and the atlas's side in texels (w). Table: 8 texels of
+// (first page, pages across) per level, two levels to a texel, then one value per page, four to a texel:
+// 1 + slot x + 64 slot y + 4096 level of the finest resident page over it. No loops (Direct3D's WARP).
+@block fa_virtual
+vec4 fa_vt_texel(int t) {
+    return texelFetch(sampler2D(FA_LIGHT_TEX, FA_LIGHT_SMP), ivec2(t & 1023, t >> 10), 0);
+}
+// Where the picture's uv is in the atlas at mip `level` (or at the finest level resident over it): xy = the
+// coordinates, zw = atlas units per unit of uv.
+vec4 fa_vt_page(vec4 info, vec2 uv, int level) {
+    int base = int(info.x);
+    vec4 head = fa_vt_texel(base + (level >> 1));
+    vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
+    vec2 size = max(floor(info.yz * exp2(-float(level))), vec2(1.0));
+    vec2 at_uv = fract(uv);
+    vec2 page = min(floor(at_uv * size / 128.0), ceil(size / 128.0) - 1.0);
+    int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
+    vec4 four = fa_vt_texel(base + 8 + (index >> 2));
+    int c = index & 3;
+    float value = c == 0 ? four.x : (c == 1 ? four.y : (c == 2 ? four.z : four.w));
+    float entry = max(value - 1.0, 0.0);
+    float held = floor(entry / 4096.0);
+    float rest = entry - held * 4096.0;
+    float slot_y = floor(rest / 64.0);
+    vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
+    vec2 held_size = max(floor(info.yz * exp2(-held)), vec2(1.0));
+    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    vec2 inside = clamp(at_uv * held_size - held_page * 128.0, vec2(-3.5), vec2(131.5));
+    return vec4((slot * 136.0 + 4.0 + inside) / info.w, held_size / info.w);
+}
+// The two levels around the one the footprint wants (the level of the minor axis, no more than 4 to 1 finer than the
+// major one: the anisotropy of the samplers) and their weight.
+void fa_vt_taps(vec4 info, vec2 uv, vec2 dx, vec2 dy, float bias, out vec4 fine, out vec4 coarse, out float weight) {
+    vec2 a = dx * info.yz;
+    vec2 b = dy * info.yz;
+    float la = dot(a, a);
+    float lb = dot(b, b);
+    float footprint = max(min(la, lb), max(la, lb) / 16.0);
+    float top = max(floor(log2(max(info.y, info.z) / 129.0)) + 1.0, 0.0);
+    float level = clamp(0.5 * log2(max(footprint, 1.0e-8)) + bias, 0.0, top);
+    float low = floor(level);
+    weight = level - low;
+    fine = fa_vt_page(info, uv, int(low));
+    coarse = fa_vt_page(info, uv, int(min(low + 1.0, top)));
+}
+// The derivatives of the atlas coordinates of one tap, no longer than 4 atlas texels (the border of a page).
+vec4 fa_vt_grad(vec2 dx, vec2 dy, vec4 tap, float side) {
+    vec2 gx = dx * tap.zw;
+    vec2 gy = dy * tap.zw;
+    float longest = max(length(gx), length(gy)) * side;
+    float scale = longest > 4.0 ? 4.0 / longest : 1.0;
+    return vec4(gx * scale, gy * scale);
+}
+// `result` = the map `tex` at `uv`, from its pages when it is virtual. The derivatives are taken outside the branch.
+#define FA_VT_READ(result, tex, info, uv) \
+    { \
+        vec2 fa_vdx = dFdx(uv); \
+        vec2 fa_vdy = dFdy(uv); \
+        if (info.z > 0.5) { \
+            vec4 fa_va; vec4 fa_vb; float fa_vf; \
+            fa_vt_taps(info, uv, fa_vdx, fa_vdy, fa_mip_bias, fa_va, fa_vb, fa_vf); \
+            vec4 fa_ga = fa_vt_grad(fa_vdx, fa_vdy, fa_va, info.w); \
+            vec4 fa_gb = fa_vt_grad(fa_vdx, fa_vdy, fa_vb, info.w); \
+            result = mix(textureGrad(sampler2D(tex, fa_smp), fa_va.xy, fa_ga.xy, fa_ga.zw), \
+                         textureGrad(sampler2D(tex, fa_smp), fa_vb.xy, fa_gb.xy, fa_gb.zw), fa_vf); \
+        } else { \
+            result = texture(sampler2D(tex, fa_smp), uv, fa_mip_bias); \
+        } \
+    }
+@end
+
 @block fa_fs_head
 layout(binding=0) uniform texture2D fa_tex;             // base color
 layout(binding=1) uniform texture2D fa_shadow_tex;
@@ -919,6 +992,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w unused
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
+    vec4 fa_vt[5];              // virtual textures (fa_virtual): base, normal, mr, occlusion, emissive; z = 0 = a plain one
     vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w unused
     vec4 fa_weather4;           // the world origin the puddles and the ripples are placed by (internal, M109; fa_weather_origin): xy = the x and z of World::origin() in whole metres modulo 1280, 0 at the origin
     vec4 fa_camera_pos_r;       // two eyes in one pass (M124): the right eye's position (fa_camera_pos is the left's)
@@ -980,6 +1054,7 @@ vec3 fa_param_color(vec3 c) {
 @end
 
 @block fa_fs_rest
+@include_block fa_virtual
 #ifdef FA_ALPHA_CLIP
 // The cutout of the main and the prepass fragment stages (the shadow stage cuts at alphaCutoff alone, so its holes do not shimmer).
 // A material of its own and the impostors cut hard: a fragment below alphaCutoff is discarded. The engine's clip program
@@ -1066,7 +1141,8 @@ float fa_fix_of(float packed, float scale) { return mod(floor(packed / scale + 0
 // emissive. surface() starts from it.
 Surface fa_standard_surface(in SurfaceInput i) {
     Surface s;
-    vec4 base_t = texture(sampler2D(fa_tex, fa_smp), i.uv, fa_mip_bias);
+    vec4 base_t;
+    FA_VT_READ(base_t, fa_tex, fa_vt[0], i.uv)
     base_t.rgb = fa_tex_fix(base_t.rgb, fa_fix_of(fa_maps.w, 1.0));
     vec4 albedo4 = base_t * fa_base_color * i.vertex_color;
     s.albedo = albedo4.rgb;
@@ -1074,7 +1150,9 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.normal = i.world_normal;
     s.hair_flow = vec2(0.0);
     if (fa_maps.z > 0.5) {
-        vec3 m = fa_tex_fix(texture(sampler2D(fa_normal_tex, fa_smp), i.uv, fa_mip_bias).xyz, fa_fix_of(fa_maps.w, 16.0)) * 2.0 - 1.0;
+        vec4 normal_t;
+        FA_VT_READ(normal_t, fa_normal_tex, fa_vt[1], i.uv)
+        vec3 m = fa_tex_fix(normal_t.xyz, fa_fix_of(fa_maps.w, 16.0)) * 2.0 - 1.0;
         if (fa_layers_f.w > 0.5 && fa_layers_e.x > 0.0) {
             s.hair_flow = m.xy;  // hair with a flow map: the normal map's RG is the strand direction, not a bump
         } else {
@@ -1082,14 +1160,18 @@ Surface fa_standard_surface(in SurfaceInput i) {
             s.normal = fa_tangent_normal(i, m);
         }
     }
-    vec4 mrt = texture(sampler2D(fa_mr_tex, fa_smp), i.uv, fa_mip_bias);
+    vec4 mrt;
+    FA_VT_READ(mrt, fa_mr_tex, fa_vt[2], i.uv)
     mrt.rgb = fa_tex_fix(mrt.rgb, fa_fix_of(fa_maps.w, 64.0));
     s.metallic = clamp(fa_pbr.x * mrt.b, 0.0, 1.0);
     s.roughness = clamp(fa_pbr.y * mrt.g, 0.05, 1.0);
-    vec4 occ_t = texture(sampler2D(fa_occlusion_tex, fa_smp), i.uv, fa_mip_bias);
+    vec4 occ_t;
+    FA_VT_READ(occ_t, fa_occlusion_tex, fa_vt[3], i.uv)
     vec3 occ_f = fa_tex_fix(occ_t.rgb, fa_fix_of(fa_maps.w, 256.0));
     s.occlusion = 1.0 + fa_maps.y * (occ_f.r - 1.0);
-    s.emission = fa_emissive.rgb + fa_model_emissive.rgb * fa_tex_fix(texture(sampler2D(fa_emissive_tex, fa_smp), i.uv, fa_mip_bias).rgb, fa_fix_of(fa_maps.w, 4.0));
+    vec4 emissive_t;
+    FA_VT_READ(emissive_t, fa_emissive_tex, fa_vt[4], i.uv)
+    s.emission = fa_emissive.rgb + fa_model_emissive.rgb * fa_tex_fix(emissive_t.rgb, fa_fix_of(fa_maps.w, 4.0));
     // The material layers: the factors of the MeshRenderer / glTF material, times the textures the importer packed into the maps.
     s.clearcoat = fa_layers_a.x;
     s.clearcoat_roughness = fa_layers_a.y;

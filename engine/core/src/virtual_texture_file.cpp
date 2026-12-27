@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 
 #include "fa/core/compress.h"
 #include "fa/core/jobs.h"
@@ -295,6 +296,100 @@ Result<Image> assemble_vt_level(const Ktx2Reader& read, const VtInfo& info, int 
                             std::size_t(w) * 4);
         }
     return out;
+}
+
+bool vt_source(std::string_view path) {
+    const std::size_t dot = path.rfind('.');
+    if (dot == std::string_view::npos) return false;
+    std::string ext(path.substr(dot));
+    for (char& c : ext)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga";
+}
+
+std::vector<std::vector<std::string>> vt_tile_set(const std::string& path,
+                                                  const std::function<bool(const std::string&)>& exists) {
+    const std::size_t dot = path.rfind('.');
+    if (dot == std::string::npos || dot < 5 || path.compare(dot - 5, 5, ".1001") != 0) return {{path}};
+    std::vector<std::vector<std::string>> rows;
+    std::size_t columns = 1;
+    for (int r = 0; r < 99; ++r) {
+        std::vector<std::string> row;
+        bool any = false;
+        for (int c = 0; c < kVtMaxTileColumns; ++c) {
+            std::string file = path;
+            file.replace(dot - 4, 4, std::to_string(1001 + c + 10 * r));
+            if (exists(file)) {
+                any = true;
+                columns = std::max(columns, std::size_t(c) + 1);
+            } else {
+                file.clear();
+            }
+            row.push_back(std::move(file));
+        }
+        if (!any) break;
+        rows.push_back(std::move(row));
+    }
+    if (rows.empty()) return {{path}};
+    for (auto& row : rows) row.resize(columns);
+    return rows;
+}
+
+bool vt_wanted(std::string_view mode, int width, int height, bool set) {
+    if (mode == "off") return false;
+    if (set) return true;  // there is no other way to draw one
+    const int side = std::max(width, height);
+    return side > kVtPageSize && (mode == "on" || side > kVtAutoSide);
+}
+
+Result<std::vector<std::uint8_t>> encode_virtual_texture_tiles(
+    const std::vector<std::vector<std::string>>& tiles, const std::function<Result<Image>(const std::string&)>& load,
+    const VtWriteOptions& options) {
+    if (tiles.empty() || tiles.front().empty()) return Error{"a tile set with no tiles", ""};
+    const int rows = int(tiles.size()), columns = int(tiles.front().size());
+    auto first = load(tiles.front().front());
+    if (!first) return first.error();
+    const int tw = first->width, th = first->height;
+    if (rows == 1 && columns == 1) return encode_virtual_texture(*first, options);
+    if (tw * std::int64_t(columns) > kVtMaxSide || th * std::int64_t(rows) > kVtMaxSide)
+        return Error{std::format("a set of {} x {} tiles of {} x {} pixels is over {} on a side", columns, rows, tw, th,
+                                 kVtMaxSide),
+                     "Use smaller tiles, or cut the surface into several materials."};
+    std::vector<Image> band;
+    int loaded = -1;
+    return encode_virtual_texture(
+        tw * columns, th * rows,
+        [&](int y, std::uint8_t* out) -> Result<void> {
+            // Tile row r sits (rows - r) % rows tiles down, so that uvScale [1 / columns, 1 / rows] with the repeat of the
+            // sampler is the usual mapping of a tile set (the V of a model grows downwards).
+            const int slot = y / th, r = (rows - slot) % rows;
+            if (slot != loaded) {
+                band.assign(std::size_t(columns), Image{});
+                for (int c = 0; c < columns; ++c) {
+                    const std::string& file = tiles[std::size_t(r)][std::size_t(c)];
+                    if (file.empty()) continue;
+                    auto image = load(file);
+                    if (!image) return image.error();
+                    if (image->width != tw || image->height != th)
+                        return Error{std::format("tile '{}' is {} x {}, the first one {} x {}", file, image->width,
+                                                 image->height, tw, th),
+                                     "Every tile of a set has the same size."};
+                    band[std::size_t(c)] = std::move(*image);
+                }
+                loaded = slot;
+            }
+            const std::size_t bytes = std::size_t(tw) * 4;
+            for (int c = 0; c < columns; ++c) {
+                std::uint8_t* to = out + std::size_t(c) * bytes;
+                const Image& tile = band[std::size_t(c)];
+                if (tile.empty())
+                    std::memset(to, 0, bytes);  // a tile the set leaves out
+                else
+                    std::memcpy(to, tile.rgba.data() + std::size_t(y % th) * bytes, bytes);
+            }
+            return {};
+        },
+        options);
 }
 
 }  // namespace fa

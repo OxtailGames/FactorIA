@@ -316,6 +316,12 @@ std::vector<FeatureDef> build_table() {
          "Metal, "
          "OpenGL 4.3) and read back; GLES3 and WebGL2 draw the cascades and the atlas.",
          nullptr},
+        {"virtualTextures", "compute",
+         "Virtual textures (M128, import option \"virtual\"): a picture cut in pages of 128 texels of which only those "
+         "the view shows are in memory, with a fixed atlas. Needs compute shaders (computeShaders: D3D11, D3D12, "
+         "Vulkan, Metal, OpenGL 4.3) and read back. GLES3 and WebGL2 draw the whole copy of the texture, at most 4096 "
+         "texels a side, whose levels texture streaming (factoria.json render.textureStreaming) takes in and out.",
+         nullptr},
         {"contactShadows", "depth",
          "Contact shadows: a short screen-space ray toward the light, marched against the depth prepass, adds fine "
          "shadows "
@@ -801,6 +807,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"lightProbes", Feature::Lighting3D},
     {"cascadedShadows", Feature::Lighting3D},
     {"virtualShadows", Feature::Lighting3D},
+    {"virtualTextures", Feature::Mesh3D},
     {"pointShadows", Feature::Lighting3D},
     {"spotShadows", Feature::Lighting3D},
     {"reflectionProbes", Feature::Lighting3D},

@@ -1,0 +1,589 @@
+#include "assets_virtual.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <utility>
+
+#include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
+#include "fa/core/fs.h"
+#include "fa/core/hash.h"
+#include "fa/core/image.h"
+#include "fa/core/log.h"
+#include "fa/core/virtual_texture_file.h"
+#include "assets_streaming.h"
+#include "fa/render/ktx2.h"
+
+namespace fa::render {
+namespace {
+
+constexpr std::size_t kMaxBuilds = 1;  // a page file at a time: the picture is decoded whole
+
+std::string cache_file(const std::string& path) { return ".factoria/cache/vt/" + sha256_hex(path).substr(0, 32) + ".fvt"; }
+
+// What a dev page file was made from: the sizes and times of its pictures and the colour space of its mips.
+std::string source_note(const std::vector<std::vector<std::string>>& tiles, bool srgb) {
+    std::string all;
+    for (const auto& row : tiles)
+        for (const std::string& f : row)
+            all += f.empty() ? std::string("-;") : std::format("{}:{};", fs::file_size(f), fs::modified_time(f));
+    return std::format("{}:{}", sha256_hex(all).substr(0, 32), srgb ? "srgb" : "linear");
+}
+
+std::uint64_t page_key(const VtLoad& p) {
+    return std::uint64_t(p.texture) << 40 | std::uint64_t(p.level) << 32 | std::uint64_t(p.y) << 16 | std::uint64_t(p.x);
+}
+
+std::size_t page_bytes(gpu::PixelFormat format) {
+    const bool blocks = gpu::pixel_format_compressed(format);
+    return blocks ? std::size_t(kVtPageTexels / 4) * (kVtPageTexels / 4) * 16 : kVtPageBytes;
+}
+
+}  // namespace
+
+AssetVirtual::AssetVirtual(Assets& assets) : assets_(assets), io_(nullptr, LoadTrace::kNoOwner) {
+    cache_.begin_frame(frame_);
+}
+
+AssetVirtual::~AssetVirtual() {
+    io_.cancel_all();
+    gpu::Device& device = assets_.gpu_.device();
+    for (Pool& p : pools_) {
+        if (p.view.id) device.destroy_view(p.view);
+        if (p.image.id) device.destroy_image(p.image);
+    }
+    if (stage_.id) device.destroy_buffer(stage_);
+}
+
+bool AssetVirtual::device_can_page(gpu::Device& device) {
+    return device.features().compute && device.async_read_supported();
+}
+
+void AssetVirtual::configure(bool paging, std::uint64_t budget) {
+    const bool on = paging && device_can_page(assets_.gpu_.device());
+    budget_ = budget;
+    if (on == paging_) return;
+    paging_ = on;
+    // The loaded ones take the copy and the pages of the new way.
+    for (auto& [t, e] : entries_) {
+        if (!e.attached) continue;
+        TextureAsset& asset = const_cast<TextureAsset&>(*t);
+        if (e.view.id) remove(e.view.id);
+        e.view = {};
+        coarseBytes_ -= std::min<std::uint64_t>(coarseBytes_, asset.bytes);
+        e.attached = false;
+        attach(asset, e);
+    }
+}
+
+std::string AssetVirtual::setting(const std::string& path) {
+    const std::uint64_t version = assets::manifest_version();
+    if (!defaultsRead_ || version != manifestVersion_) {
+        const Json manifest = assets::manifest();
+        defaultMode_ = "auto";
+        if (const auto d = manifest.find("defaults"); d != manifest.end() && d->is_object())
+            if (const auto k = d->find("texture"); k != d->end() && k->is_object())
+                if (const auto m = k->find("virtual"); m != k->end() && m->is_string()) defaultMode_ = m->get<std::string>();
+        manifestVersion_ = version;
+        defaultsRead_ = true;
+    }
+    const Json entry = assets::entry(path);
+    if (const auto i = entry.find("import"); i != entry.end() && i->is_object())
+        if (const auto m = i->find("virtual"); m != i->end() && m->is_string()) return m->get<std::string>();
+    return defaultMode_;
+}
+
+bool AssetVirtual::locate(const std::string& path, int width, int height, Entry& e) {
+    e.path = path;
+    const std::string mode = setting(path);
+    if (mode == "off") return false;
+    // An export ships the page file beside (instead of) the picture.
+    const std::string shipped = path + kVirtualTextureExtension;
+    if (fs::exists(shipped)) {
+        e.file = shipped;
+        return true;
+    }
+    if (!vt_source(path)) return false;
+    e.tiles = vt_tile_set(path, [](const std::string& f) { return fs::exists(f); });
+    const bool set = e.tiles.size() > 1 || e.tiles.front().size() > 1;
+    if (!set) {
+        if (!fs::exists(path)) return false;
+        if (width <= 0) {
+            auto head = fs::read_range(path, 0, std::uint64_t(std::min<std::int64_t>(fs::file_size(path), 1 << 18)));
+            if (!head) return false;
+            const auto size = image_size(head->data(), head->size());
+            if (!size) return false;
+            width = size->width;
+            height = size->height;
+        }
+        if (!vt_wanted(mode, width, height, false)) return false;
+    }
+    const bool srgb = !e.data && assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+    e.file = cache_file(e.data ? path + "#data" : path);
+    e.note = source_note(e.tiles, srgb);
+    return true;
+}
+
+bool AssetVirtual::load(TextureAsset& t, const std::string& path, bool data) {
+    Entry e;
+    e.data = data;
+    if (!locate(path, 0, 0, e)) return false;
+    any_ = true;
+    const bool set = e.tiles.size() > 1 || (e.tiles.size() == 1 && e.tiles.front().size() > 1);
+    e.isVirtual = true;
+    if (fs::exists(e.file) && attach(t, e)) {
+        entries_[&t] = std::move(e);
+        return true;
+    }
+    // A set has no one picture to stand in for it: white until its pages are made.
+    if (!set || !assets_.shaderCompiler_) return false;
+    Image white;
+    white.width = white.height = 4;
+    white.rgba.assign(64, 255);
+    if (!replace_picture(t, mip_chain(white, false), data)) return false;
+    t.width = t.height = 4;
+    start_build(t, e);
+    entries_[&t] = std::move(e);
+    return true;
+}
+
+std::string AssetVirtual::page_file(const std::string& path, bool data) {
+    // Only what is there already (no picture is read to ask): the shipped file, or the one a dev run made.
+    if (setting(path) == "off") return {};
+    const std::string shipped = path + kVirtualTextureExtension;
+    if (fs::exists(shipped)) return shipped;
+    const std::string made = cache_file(data ? path + "#data" : path);
+    return fs::exists(made) ? made : std::string();
+}
+
+std::vector<std::string> AssetVirtual::sets_with(const std::string& file) const {
+    std::vector<std::string> out;
+    for (const auto& [t, e] : entries_) {
+        if (e.path == file) continue;
+        for (const auto& row : e.tiles)
+            if (std::find(row.begin(), row.end(), file) != row.end()) {
+                out.push_back(e.path);
+                break;
+            }
+    }
+    return out;
+}
+
+bool AssetVirtual::replace_picture(TextureAsset& t, const std::vector<Image>& chain, bool data) {
+    TextureAsset next;
+    next.path = t.path;
+    assets_.upload_rgba(next, chain.front(), chain, data);
+    if (!next.image.id) return false;
+    if (assets_.streaming_) assets_.streaming_->forget(t);  // its levels stop streaming
+    gpu::Device& device = assets_.gpu_.device();
+    if (!t.placeholder && !t.atlas) {  // a failed load shares the checker's handles
+        if (t.view.id) device.destroy_view(t.view);
+        if (t.image.id) device.destroy_image(t.image);
+    }
+    t.atlas = nullptr;
+    t.placeholder = false;
+    t.image = next.image;
+    t.view = next.view;
+    t.bytes = next.bytes;
+    t.format = next.format;
+    t.enc = next.enc;
+    std::copy(next.average, next.average + 3, t.average);
+    return true;
+}
+
+bool AssetVirtual::attach(TextureAsset& t, Entry& e) {
+    const auto size = fs::file_size(e.file);
+    if (size < 0) return false;
+    const Ktx2Reader read = ktx2_file_reader(e.file);
+    auto parsed = read_vt_info(read, std::uint64_t(size), e.path);
+    if (!parsed) {
+        failed(e.path, parsed.error().message, parsed.error().hint);
+        return false;
+    }
+    if (!e.note.empty() && parsed->source != e.note) return false;  // made from another picture: again
+    auto info = std::make_shared<const VtInfo>(std::move(*parsed));
+    const bool ktx2 = info->encoding == VtEncoding::Ktx2;
+    if (ktx2 && !feature_on(player_features(), Feature::KTX2)) return false;
+    const ImportLimits limits = assets_.importLimits_;
+    const std::string name = e.path;
+
+    // The whole copy: what shadows, rays and every other use of the texture read, and the picture of a device that cannot
+    // page.
+    const int level = vt_level_within(*info, paging_ ? kVtCoarsePaged : kVtCoarseWhole);
+    Result<Image> coarse = Error{"", ""};
+    if (!ktx2) {
+        coarse = assemble_vt_level(read, *info, level, name);
+    } else {
+        Image out;
+        out.width = info->level_width(level);
+        out.height = info->level_height(level);
+        out.rgba.resize(std::size_t(out.width) * std::size_t(out.height) * 4);
+        for (int py = 0; py < info->pages_y(level); ++py)
+            for (int px = 0; px < info->pages_x(level); ++px) {
+                auto bytes = read_vt_page(read, *info, info->page_index(level, px, py), name);
+                if (!bytes) {
+                    failed(name, bytes.error().message, bytes.error().hint);
+                    return false;
+                }
+                const auto page = decode_ktx2(bytes->data(), bytes->size(), limits, name);
+                if (!page || page->width != kVtPageTexels || page->height != kVtPageTexels) {
+                    failed(name, "a page is not a page", "Export the project again.");
+                    return false;
+                }
+                const int x0 = px * kVtPageSize, y0 = py * kVtPageSize;
+                const int w = std::min(kVtPageSize, out.width - x0), h = std::min(kVtPageSize, out.height - y0);
+                for (int y = 0; y < h; ++y)
+                    std::memcpy(out.rgba.data() + (std::size_t(y0 + y) * out.width + x0) * 4,
+                                page->rgba.data() + (std::size_t(y + kVtBorder) * kVtPageTexels + kVtBorder) * 4,
+                                std::size_t(w) * 4);
+            }
+        coarse = std::move(out);
+    }
+    if (!coarse) {
+        failed(name, coarse.error().message, coarse.error().hint);
+        return false;
+    }
+    const bool srgb = !e.data && assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+    if (!replace_picture(t, mip_chain(std::move(*coarse), srgb && info->srgb), e.data)) return false;
+    gpu::Device& device = assets_.gpu_.device();
+    t.width = info->width;  // the picture's: sprite sizes and uv() work with it
+    t.height = info->height;
+    coarseBytes_ += t.bytes;
+    e.attached = true;
+
+    if (!paging_) return true;
+    const gpu::PixelFormat format = ktx2 ? ktx2_target_format(device) : t.format;
+    // A colour read as sRGB by the whole copy is read so from the atlas too.
+    const gpu::PixelFormat atlasFormat =
+        ktx2 && t.enc == TexEncoding::Srgb ? assets_.gpu_.texture_format(format) : format;
+    const int pool = pool_of(atlasFormat);
+    if (pool < 0) return true;
+    const std::uint32_t id = cache_.add_texture(*info, pool);
+    Source source;
+    source.pool = pool;
+    source.provider = [read, info, limits, name, format, ktx2](int l, int x, int y) -> Result<std::vector<std::uint8_t>> {
+        auto bytes = read_vt_page(read, *info, info->page_index(l, x, y), name);
+        if (!bytes || !ktx2) return bytes;
+        auto page = transcode_ktx2_as(bytes->data(), bytes->size(), format, limits, name);
+        if (!page) return page.error();
+        if (page->levels.empty() || page->format != format) return Error{"a page could not be transcoded", ""};
+        return std::move(page->levels.front());
+    };
+    sources_[id] = std::move(source);
+    e.view = {id, pools_[std::size_t(pool)].view, cache_.pool_side(pool) * kVtPageTexels, info->width, info->height};
+    return true;
+}
+
+int AssetVirtual::pool_of(gpu::PixelFormat format) {
+    for (std::size_t i = 0; i < pools_.size(); ++i)
+        if (pools_[i].format == format) return int(i);
+    const std::size_t perPage = page_bytes(format);
+    const int side = std::clamp(int(std::sqrt(double(budget_ / 4) / double(perPage))), 4, 4096 / kVtPageTexels);
+    gpu::Device& device = assets_.gpu_.device();
+    gpu::ImageDesc d;
+    d.width = d.height = side * kVtPageTexels;
+    d.pixelFormat = format;
+    d.usage.copyDst = true;
+    d.label = "virtual-texture-atlas";
+    Pool pool;
+    pool.format = format;
+    pool.image = make_valid_image(device, d);
+    if (!pool.image.id) {
+        FA_WARN("render", "virtual texturing: the GPU refused an atlas of {} x {} pixels; those textures stay coarse",
+                d.width, d.height);
+        return -1;
+    }
+    pool.view = make_texture_view(device, pool.image, "virtual-texture-atlas");
+    pool.bytes = std::size_t(side) * std::size_t(side) * perPage;
+    pools_.push_back(pool);
+    cache_.add_pool(side);
+    return int(pools_.size()) - 1;
+}
+
+const VtView* AssetVirtual::view(TextureAsset& t) {
+    TextureAsset* asset = &t;
+    // A data texture that borrows the colour one of the same picture pages with it (a packed atlas never does).
+    if (t.atlas && t.atlas->path == t.path) asset = t.atlas;
+    if (asset->atlas || asset->placeholder || asset->live || Assets::is_runtime_id(asset->path)) return nullptr;
+    const auto it = entries_.find(asset);
+    if (it != entries_.end()) return it->second.view.id && cache_.ready(it->second.view.id) ? &it->second.view : nullptr;
+    Entry e;
+    const auto d = assets_.dataTextures_.find(asset->path);
+    e.data = d != assets_.dataTextures_.end() && d->second.get() == asset;
+    if (locate(asset->path, asset->width, asset->height, e)) {
+        e.isVirtual = true;
+        any_ = true;
+        if (!(fs::exists(e.file) && attach(*asset, e))) start_build(*asset, e);
+    }
+    entries_[asset] = std::move(e);
+    return nullptr;
+}
+
+void AssetVirtual::start_build(TextureAsset& t, Entry& e) {
+    if (!assets_.shaderCompiler_ || e.tiles.empty()) return;  // a player: its pages come from the export
+    e.building = true;
+    Build b;
+    b.asset = &t;
+    b.path = e.path;
+    b.file = e.file;
+    b.note = e.note;
+    b.tiles = e.tiles;
+    b.srgb = !e.data && assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+    builds_.push_back(std::move(b));
+}
+
+int AssetVirtual::update_builds(bool wait) {
+    int made = 0;
+    for (std::size_t i = 0; i < builds_.size();) {
+        if (i >= kMaxBuilds) break;
+        Build& b = builds_[i];
+        if (b.ticket == 0) {
+            IoRead read = [path = b.path]() -> Result<IoFile> { return IoFile{path, {}}; };
+            IoDecode decode = [tiles = b.tiles, file = b.file, note = b.note, srgb = b.srgb,
+                               limits = assets_.importLimits_](IoFile&) {
+                IoResult r;
+                VtWriteOptions options;
+                options.srgb = srgb;
+                options.source = note;
+                const auto bytes = encode_virtual_texture_tiles(
+                    tiles, [&limits](const std::string& f) { return load_image(f, limits); }, options);
+                const fs::UnflushedWrites unflushed;  // it is made again when it is lost
+                const Result<void> written =
+                    bytes ? fs::write_bytes(file, bytes->data(), bytes->size()) : Result<void>(bytes.error());
+                if (!written) {
+                    r.error = written.error().message;
+                    r.hint = written.error().hint;
+                    return r;
+                }
+                r.ok = true;
+                return r;
+            };
+            b.ticket = io_.submit(std::move(read), std::move(decode));
+        }
+        if (!wait && io_.threaded() && !io_.ready(b.ticket)) {
+            ++i;
+            continue;
+        }
+        const IoResult r = io_.take(b.ticket);
+        const Build done = std::move(b);
+        builds_.erase(builds_.begin() + std::ptrdiff_t(i));
+        if (!done.asset) continue;
+        const auto it = entries_.find(done.asset);
+        if (it == entries_.end()) continue;
+        if (!r.ok) {
+            failed(done.path, r.error, r.hint);
+            continue;
+        }
+        if (attach(*done.asset, it->second)) ++made;
+    }
+    return made;
+}
+
+void AssetVirtual::failed(const std::string& name, const std::string& message, const std::string& hint) {
+    ++failed_;
+    assets_.note_failure("texture", name, std::format("virtual texture '{}': {}", name, message), hint);
+}
+
+void AssetVirtual::forget(TextureAsset& t) {
+    for (Build& b : builds_)
+        if (b.asset == &t) b.asset = nullptr;
+    std::erase_if(builds_, [](const Build& b) { return !b.asset && b.ticket == 0; });
+    const auto it = entries_.find(&t);
+    if (it == entries_.end()) return;
+    if (it->second.attached) coarseBytes_ -= std::min<std::uint64_t>(coarseBytes_, t.bytes);
+    if (it->second.view.id) remove(it->second.view.id);
+    entries_.erase(it);
+}
+
+std::uint32_t AssetVirtual::add(const VtGeometry& geometry, gpu::PixelFormat format, VtPageProvider provider) {
+    if (!paging_) return 0;
+    const int pool = pool_of(format);
+    if (pool < 0) return 0;
+    any_ = true;
+    const std::uint32_t id = cache_.add_texture(geometry, pool);
+    sources_[id] = {std::move(provider), pool};
+    generated_[id] = {id, pools_[std::size_t(pool)].view, cache_.pool_side(pool) * kVtPageTexels, geometry.width,
+                      geometry.height};
+    return id;
+}
+
+const VtView* AssetVirtual::generated(std::uint32_t id) const {
+    const auto it = generated_.find(id);
+    return it != generated_.end() && cache_.ready(id) ? &it->second : nullptr;
+}
+
+void AssetVirtual::remove(std::uint32_t id) {
+    cache_.remove_texture(id);
+    std::erase_if(bad_, [id](std::uint64_t k) { return k >> 40 == id; });
+    sources_.erase(id);
+    generated_.erase(id);
+    for (auto it = loading_.begin(); it != loading_.end();) {
+        if (it->page.texture != id) {
+            ++it;
+            continue;
+        }
+        io_.cancel(it->ticket);
+        it = loading_.erase(it);
+    }
+}
+
+void AssetVirtual::start_loads(int max) {
+    if (max <= 0) return;
+    for (const VtLoad& page : cache_.plan(max)) {
+        const auto source = sources_.find(page.texture);
+        if (source == sources_.end() || bad_.count(page_key(page))) {
+            cache_.failed(page);
+            continue;
+        }
+        IoRead read = []() -> Result<IoFile> { return IoFile{}; };
+        const std::size_t need = page_bytes(pools_[std::size_t(page.pool)].format);
+        IoDecode decode = [provider = source->second.provider, l = page.level, x = page.x, y = page.y, need](IoFile&) {
+            IoResult r;
+            auto bytes = provider(l, x, y);
+            if (!bytes || bytes->size() != need) {
+                r.error = bytes ? std::string("a page of another size") : bytes.error().message;
+                r.hint = bytes ? std::string() : bytes.error().hint;
+                return r;
+            }
+            r.value = std::make_shared<std::vector<std::uint8_t>>(std::move(*bytes));
+            r.ok = true;
+            return r;
+        };
+        loading_.push_back({page, io_.submit(std::move(read), std::move(decode))});
+    }
+}
+
+// The pages whose bytes are there move to ready_ (all of them with `wait`), oldest first.
+void AssetVirtual::collect(bool wait) {
+    for (auto it = loading_.begin(); it != loading_.end() && int(ready_.size()) < kVtUploadsPerFrame;) {
+        if (!wait && io_.threaded() && !io_.ready(it->ticket)) {
+            ++it;
+            continue;
+        }
+        IoResult r = io_.take(it->ticket);
+        if (r.ok) {
+            ready_.emplace_back(it->page, std::move(r.value));
+        } else {
+            bad_.insert(page_key(it->page));
+            cache_.failed(it->page);
+            const auto e = std::find_if(entries_.begin(), entries_.end(), [&](const auto& kv) {
+                return kv.second.view.id == it->page.texture;
+            });
+            failed(e != entries_.end() ? e->second.path : std::string("(composed)"), r.error, r.hint);
+        }
+        it = loading_.erase(it);
+    }
+}
+
+int AssetVirtual::upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& pages) {
+    if (pages.empty()) return 0;
+    std::size_t total = 0;
+    for (const auto& [page, value] : pages) total += static_cast<std::vector<std::uint8_t>*>(value.get())->size();
+    gpu::Device& device = assets_.gpu_.device();
+    assets_.gpu_.begin_transient_writes();
+    if (total > stageBytes_) {
+        if (stage_.id) device.destroy_buffer(stage_);
+        stageBytes_ = std::max(total, std::size_t(kVtUploadsPerFrame) * kVtPageBytes);
+        stage_ = make_staging_buffer(device, stageBytes_, "virtual-texture-staging");
+        if (!stage_.id) {
+            stageBytes_ = 0;
+            for (const auto& [page, value] : pages) cache_.failed(page);
+            return 0;
+        }
+    }
+    staged_.resize(total);
+    std::size_t at = 0;
+    for (const auto& [page, value] : pages) {
+        const auto& bytes = *static_cast<std::vector<std::uint8_t>*>(value.get());
+        std::memcpy(staged_.data() + at, bytes.data(), bytes.size());
+        at += bytes.size();
+    }
+    gpu::CommandList& list = assets_.gpu_.commands();
+    gpu::BufferWrite w;
+    w.data = gpu::Range{staged_.data(), staged_.size()};
+    w.buffer = stage_;
+    list.write_buffer(w);
+    at = 0;
+    int entered = 0;
+    for (const auto& [page, value] : pages) {
+        const Pool& pool = pools_[std::size_t(page.pool)];
+        const std::size_t size = static_cast<std::vector<std::uint8_t>*>(value.get())->size();
+        const bool blocks = gpu::pixel_format_compressed(pool.format);
+        const int side = cache_.pool_side(page.pool);
+        gpu::BufferImageCopy c;
+        c.src = stage_;
+        c.srcOffset = at;
+        c.bytesPerRow = blocks ? (kVtPageTexels / 4) * 16 : kVtPageTexels * 4;
+        c.bytesPerSlice = int(size);
+        c.dst.image = pool.image;
+        c.dst.x = (page.slot % side) * kVtPageTexels;
+        c.dst.y = (page.slot / side) * kVtPageTexels;
+        c.size.width = c.size.height = kVtPageTexels;
+        c.size.numSlices = 1;
+        at += size;
+        if (cache_.loaded(page)) {
+            list.copy_buffer_to_image(c);
+            ++entered;
+        }
+    }
+    uploads_ += std::uint64_t(entered);
+    return entered;
+}
+
+void AssetVirtual::update() {
+    update_builds(false);
+    if (sources_.empty()) return;
+    collect(false);
+    upload(ready_);
+    ready_.clear();
+    start_loads(std::min(kVtUploadsPerFrame, kVtMaxInFlight - int(loading_.size())));
+    last_ = cache_.stats();
+    cache_.begin_frame(++frame_);
+}
+
+int AssetVirtual::complete() {
+    int changed = update_builds(true);
+    while (!builds_.empty()) changed += update_builds(true);
+    if (sources_.empty()) return changed;
+    for (;;) {
+        start_loads(kVtUploadsPerFrame);
+        if (loading_.empty()) break;
+        collect(true);
+        changed += upload(ready_);
+        ready_.clear();
+    }
+    last_ = cache_.stats();
+    cache_.begin_frame(++frame_);
+    return changed;
+}
+
+std::uint64_t AssetVirtual::atlas_bytes() const {
+    std::uint64_t out = 0;
+    for (const Pool& p : pools_) out += p.bytes;
+    return out;
+}
+
+VirtualTextureStats AssetVirtual::stats() const {
+    VirtualTextureStats out;
+    const VtCacheStats c = cache_.stats();
+    out.paging = paging_;
+    for (const auto& [t, e] : entries_)
+        if (e.attached) ++out.textures;
+    out.textures += int(generated_.size());
+    out.building = int(builds_.size());
+    out.residentPages = c.resident;
+    out.wantedPages = last_.wanted;
+    out.missingPages = last_.missing;
+    out.loadingPages = c.loading;
+    out.capacityPages = c.capacity;
+    out.uploads = uploads_;
+    out.evictions = c.evictions;
+    out.atlasBytes = atlas_bytes();
+    out.coarseBytes = coarseBytes_;
+    out.failed = failed_;
+    return out;
+}
+
+}  // namespace fa::render

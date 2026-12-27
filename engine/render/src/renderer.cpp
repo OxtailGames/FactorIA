@@ -1,5 +1,6 @@
 #include "material_cost.h"
 #include "renderer_comfort.h"
+#include "assets_virtual.h"
 #include "renderer_impl.h"
 #include "renderer_test_access.h"
 #include "fa/render/compute.h"
@@ -819,6 +820,7 @@ void Renderer::shutdown() {
         im.probes_release();
         im.hiz_release();
         im.vsm_release();
+        im.vtFeedback.release(im.gpu);
         im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
@@ -1062,6 +1064,7 @@ void Renderer::begin_frame() {
     // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
     if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
     impl_->vsm_submit();  // the same for the marks of the shadow pages
+    impl_->vt_submit(false);  // and for the pages of the virtual textures
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
@@ -3135,6 +3138,24 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             const bool srgbMips =
                 !data && impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
             const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
+            // A virtual texture with a page file reads nothing ahead: its pages are read as the picture wants them.
+            const std::string pageFile = impl_ && assets::packed_texture(path).atlas.empty()
+                                             ? impl_->assets->virtual_textures().page_file(path, data)
+                                             : std::string();
+            if (!pageFile.empty()) {
+                w.read = [path]() -> Result<IoFile> { return IoFile{path, {}}; };
+                w.decode = [path, data](IoFile&) {
+                    auto p = std::make_shared<PreparedTexture>();
+                    p->key = path;
+                    p->data = data;
+                    p->pageFile = true;
+                    IoResult r;
+                    r.ok = true;
+                    r.value = std::move(p);
+                    return r;
+                };
+                break;
+            }
             w.read = [path, useKtx2 = ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
                 const assets::PackedTexture packed = assets::packed_texture(path);

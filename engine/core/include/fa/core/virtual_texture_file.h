@@ -91,4 +91,20 @@ Result<Image> assemble_vt_level(const Ktx2Reader& read, const VtInfo& info, int 
 // The finest level whose sides are both at most `maxSide` (the last level when none is).
 int vt_level_within(const VtGeometry& g, int maxSide);
 
+// What a picture is cut from (the engine and exports decide the same way):
+
+inline constexpr int kVtAutoSide = 8192;       // import "virtual": "auto" takes a picture with a side over this
+inline constexpr int kVtMaxTileColumns = 10;   // name.1001 ... name.1010, then name.1011 starts the next row up
+// The pictures a page file is made from (.png, .jpg, .jpeg, .bmp, .tga).
+bool vt_source(std::string_view path);
+// The tiles of the set `path` heads: rows of files ("" = one left out) for name.1001.png with others there, else {{path}}.
+std::vector<std::vector<std::string>> vt_tile_set(const std::string& path,
+                                                  const std::function<bool(const std::string&)>& exists);
+// Whether a picture of `width` x `height`, or a set of tiles, is cut into pages under the import setting "virtual".
+bool vt_wanted(std::string_view mode, int width, int height, bool set);
+// The page file of a picture or of a tile set (every tile the same size), `load` giving each file's pixels.
+Result<std::vector<std::uint8_t>> encode_virtual_texture_tiles(
+    const std::vector<std::vector<std::string>>& tiles, const std::function<Result<Image>(const std::string&)>& load,
+    const VtWriteOptions& options);
+
 }  // namespace fa

@@ -212,6 +212,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_leaf_b;
     vec4 fa_weather;  // the weather, see mesh_common.glsl
     vec4 fa_weather2;  // the rain, the snow and the wind, see mesh_common.glsl
+    vec4 fa_vt[5];     // virtual textures, see mesh_common.glsl (internal)
     vec4 fa_weather3;  // the roof map of the weather look, see mesh_common.glsl (internal: the roof map; a full shader does not read it)
     vec4 fa_weather4;  // the world origin of the puddles, see mesh_common.glsl (internal; a full shader does not read it)
     vec4 fa_camera_pos_r;  // two eyes (M124), see mesh_common.glsl: a full shader is drawn once per eye and does not read them
@@ -222,6 +223,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
 // frames, 0 otherwise. fa_base_sample() adds it; add it to the other texture reads: texture(sampler2D(t, t_smp), uv, fa_mip_bias).
 // Fragment stage only.
 #define fa_mip_bias (fa_env_horizon.w)
+
+@include_block fa_virtual
 
 @include_block fa_inst_flags
 @include_block fa_inst_in
@@ -266,7 +269,8 @@ vec3 fa_linear_to_srgb(vec3 c) {
 }
 // The MeshRenderer's base colour texture sampled at uv, in the scene's colour space, times MeshRenderer.color.
 vec4 fa_base_sample(vec2 uv) {
-    vec4 t = texture(sampler2D(fa_tex, fa_smp), uv, fa_mip_bias);
+    vec4 t;
+    FA_VT_READ(t, fa_tex, fa_vt[0], uv)
     float mode = mod(floor(fa_maps.w + 0.01), 4.0);
     if (mode > 1.5) {
         t.rgb = fa_linear_to_srgb(t.rgb);
