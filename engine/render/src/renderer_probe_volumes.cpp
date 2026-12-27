@@ -31,16 +31,14 @@ std::uint16_t half_of(float f) {
     return std::uint16_t((f < 0.0f ? 0x8000u : 0u) | float_to_half_bits(std::fabs(f)));
 }
 
-struct Copy {
-    std::size_t offset = 0;
-    int bytesPerRow = 0;
-    int x = 0, y = 0, width = 0, height = 0;
-};
+// What a staging buffer keeps from frame to frame: a frame of kPvUploadsPerFrame blocks with their hours fits. The one the
+// first fill of a set needs is bigger, and goes with that frame.
+constexpr std::size_t kPvStagingKeep = 1024 * 1024;
 
 // The staging bytes of one update and the copies out of them.
 struct Batch {
-    std::vector<std::uint8_t> bytes;
-    std::vector<Copy> copies;
+    std::vector<std::uint8_t>& bytes;
+    std::vector<PvCopy>& copies;
     void add(const float* texels, int width, int height, int rowBytes, int x, int y) {
         const std::size_t at = bytes.size();
         bytes.resize(at + std::size_t(rowBytes) * std::size_t(height), 0);
@@ -51,14 +49,14 @@ struct Batch {
                 std::memcpy(out + std::size_t(i) * 2, &half, 2);
             }
         }
-        copies.push_back(Copy{at, rowBytes, x, y, width, height});
+        copies.push_back(PvCopy{at, rowBytes, x, y, width, height});
     }
 };
 
 }  // namespace
 
 int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
-                   int presetBlocks) {
+                   int presetBlocks, bool asItIs) {
     gpu::Device& device = gpu.device();
     const int preset = probe_volume_pool_limit(presetBlocks);
     if (set && cap_ != 0 && (set->bakeSerial != capBake_ || preset != capLimit_))
@@ -95,9 +93,10 @@ int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAs
         params_.assign(volumes.size(), {});
     }
     set_ = set;
-    lastEyes_.assign(eyes.begin(), eyes.end());
+    if (!asItIs || !mainPlanned_) lastEyes_.assign(eyes.begin(), eyes.end());
+    mainPlanned_ = mainPlanned_ || !asItIs;
     if (filling_) stream(world);  // a streamed set's first reads start with the frame that finds it
-    residency_.plan(eyes);
+    residency_.plan(lastEyes_);
     active_ = true;
     return probe_volume_atlas_height(residency_.pool());
 }
@@ -143,10 +142,22 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
         for (std::size_t slot = 0; slot < dirty_.size(); ++slot) dirty_[slot] = filled_[slot] ? 2 : 0;
     }
 
-    Batch batch;
+    // A frame that is over gives back a staging buffer bigger than a bounded one needs.
+    if (stagingFrame_ != gpu.frame()) {
+        for (Staging& s : staging_) {
+            if (s.capacity <= kPvStagingKeep) continue;
+            device.destroy_buffer(s.buffer);
+            s = {};
+        }
+        if (bytes_.capacity() > kPvStagingKeep) std::vector<std::uint8_t>().swap(bytes_);
+    }
+    bytes_.clear();
+    copies_.clear();
+    Batch batch{bytes_, copies_};
     uploads_.clear();
-    // The first frame of a set takes all the pool holds: it is part of loading the scene. Later changes are spread out.
-    residency_.step(filling_ || everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_);
+    // The first frame of a set takes the coarse level of everything, so no surface goes without light; the fine one and every
+    // later change are spread out. A capture by command takes all at once (complete()).
+    residency_.step(everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_, filling_);
     filling_ = false;
     everyUpload_ = false;
     std::array<float, kPvBlockFloats> block{};
@@ -183,10 +194,10 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
                 for (std::size_t j = 0; j < 9; ++j)
                     for (std::size_t c = 0; c < 3; ++c) row[4 * (1 + k * 9 + j) + c] = read.sky.m[k][j][c];
         }
-        std::vector<std::uint16_t> half(row.size());
+        std::array<std::uint16_t, kParamTexels * 4> half{};
         for (std::size_t n = 0; n < row.size(); ++n) half[n] = half_of(row[n]);
-        if (half == params_[i]) continue;
-        params_[i] = std::move(half);
+        if (std::equal(half.begin(), half.end(), params_[i].begin(), params_[i].end())) continue;
+        params_[i].assign(half.begin(), half.end());
         batch.add(row.data(), kParamTexels, 1, kParamRowBytes, 0, paramBase + int(i));
         for (int slot : residency_.slots(int(i)))
             if (filled_[std::size_t(slot)] && dirty_[std::size_t(slot)] == 0) dirty_[std::size_t(slot)] = 1;
@@ -218,7 +229,7 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
         write.data = {batch.bytes.data(), batch.bytes.size()};
         write.buffer = stage.buffer;
         cmd.write_buffer(write);
-        for (const Copy& c : batch.copies) {
+        for (const PvCopy& c : batch.copies) {
             gpu::BufferImageCopy copy;
             copy.src = stage.buffer;
             copy.srcOffset = c.offset;
@@ -237,7 +248,7 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
 
     // The resolve: whole blocks after an upload, the SH row alone after a change of the hour or the sky. Blocks side by side
     // in a row of the atlas are one rectangle.
-    std::vector<PvRect> rects;
+    rects_.clear();
     int previous = -2;
     std::uint8_t previousKind = 0;
     for (int slot = 0; slot < pool; ++slot) {
@@ -245,7 +256,7 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
         if (kind == 0) continue;
         dirty_[std::size_t(slot)] = 0;
         if (slot == previous + 1 && kind == previousKind && (kPvFirstBlock + slot) % kGiBlocksPerRow != 0) {
-            rects.back().width += kGiBlockW;
+            rects_.back().width += kGiBlockW;
         } else {
             PvRect r;
             r.atlas = gi_block_origin(kPvFirstBlock + slot);
@@ -256,13 +267,13 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
                 r.atlas.y += kGiBlockH - 1;
                 r.source.y += kGiBlockH - 1;
             }
-            rects.push_back(r);
+            rects_.push_back(r);
         }
         previous = slot;
         previousKind = kind;
     }
-    lastResolved_ = int(rects.size());
-    if (!rects.empty()) probes.pv_resolve(gpu, atlasTarget, sourceView_, rects, regionRows, paramBase, drawCalls);
+    lastResolved_ = int(rects_.size());
+    if (!rects_.empty()) probes.pv_resolve(gpu, atlasTarget, sourceView_, rects_, regionRows, paramBase, drawCalls);
 
     if (tableVersion_ != residency_.version() || tables_.size() != volumes.size()) {
         tableVersion_ = residency_.version();
@@ -547,6 +558,7 @@ void PvSystem::release(gpu::Device& device) {
     sceneGeneration_ = 0;
     limit_ = 0;
     active_ = false;
+    mainPlanned_ = false;
     hours_ = false;
     reads_.clear();
     skies_ = ProbeSkyCache{};

@@ -2771,7 +2771,8 @@ void Renderer::Impl::render(World& world, float dt) {
     // The ProbeVolumes, before the scene's meshes are gathered: where they light the pixels, no mesh reads them for itself.
     bool volumesOnGpu = false;
     if (lighting3d && feature_on(player_features(), Feature::Mesh3D)) {
-        std::vector<Vec3> cameras;
+        std::vector<Vec3>& cameras = probes.pvCameras;
+        cameras.clear();
         for (const Frame& f : frames)
             if (f.wantWorld) cameras.push_back(f.cam.position);
         volumesOnGpu = pv_frame(world, cameras);

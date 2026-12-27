@@ -171,7 +171,7 @@ public:
         int slot = 0;
         int part = 0;  // whose data the probe is in (data(part)); the volume's own number after reset()
     };
-    void step(int budget, std::vector<Upload>& uploads);
+    void step(int budget, std::vector<Upload>& uploads, bool coarseAtOnce = false);
 
     std::uint64_t version() const { return version_; }  // changes with what is shown
     bool settled() const;                               // every cell shows what the plan asks

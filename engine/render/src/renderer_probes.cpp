@@ -240,20 +240,20 @@ bool Renderer::Impl::probe_atlas_ensure(int height, bool replace) {
     return made;
 }
 
-bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras) {
+bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras, bool capture) {
     ProbeSystem& ps = probes;
     const LightmapSetAsset* set = assets->lightmaps(world.settings().lightmaps);
     const DVec3& origin = world.origin();
-    std::vector<Vec3> eyes;  // in the baked world's coordinates
-    eyes.reserve(cameras.size());
+    std::vector<Vec3>& eyes = ps.eyes;  // in the baked world's coordinates
+    eyes.clear();
     for (const Vec3& c : cameras)
         eyes.push_back(
             Vec3{float(double(c.x) + origin.x), float(double(c.y) + origin.y), float(double(c.z) + origin.z)});
-    int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
+    int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks, capture);
     // An atlas the GPU refuses: a smaller pool, this frame and until the bake or the preset's blocks change.
     while (height > 0 && !probe_atlas_ensure(height, ps.pv.smallest())) {
         ps.pv.refused();
-        height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
+        height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks, capture);
     }
     if (height == 0) {
         // An atlas as tall as the volumes needed is not kept for what is left.
@@ -698,11 +698,13 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         ps.gpu.face_to_cube(gpu, kSlot, face, tex->view, &calls);
         if (face + 1 == kProbeFaces && !completed) {
             completed = true;
-            if (assets->texture_streaming()) {
-                // The capture goes into the project: it must not depend on the levels that happened to be resident.
+            // The capture goes into the project: it must not depend on the levels, or the probe volume blocks, that
+            // happened to be resident.
+            const bool late = ps.pv.complete() > 0;
+            if (assets->texture_streaming() || late) {
                 gpu.commit_frame();
                 gpu.note_commit();
-                if (assets->complete_streaming() > 0)
+                if (assets->complete_streaming() > 0 || late)
                     face = -1;  // all six again
                 else
                     gpu.begin_frame();

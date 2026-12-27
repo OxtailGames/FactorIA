@@ -1430,7 +1430,7 @@ struct Renderer::Impl {
     void probes_plan(World& world);
     // The ProbeVolumes of this frame (renderer_probe_volumes.cpp), for cameras at `cameras` (in the world being drawn): what
     // is resident, its uploads and the resolve into the probe atlas. True when they light the pixels. Outside any pass.
-    bool pv_frame(World& world, const std::vector<Vec3>& cameras);
+    bool pv_frame(World& world, const std::vector<Vec3>& cameras, bool capture = false);
     // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
     // refuses the image.
     bool probe_atlas_ensure(int height, bool replace = false);

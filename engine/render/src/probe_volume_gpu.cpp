@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <tuple>
 
@@ -718,7 +719,7 @@ int PvResidency::acquire() {
     return s;
 }
 
-void PvResidency::step(int budget, std::vector<Upload>& uploads) {
+void PvResidency::step(int budget, std::vector<Upload>& uploads, bool coarseAtOnce) {
     bool changed = false;
     // What goes, first: its blocks are what the rest takes.
     for (auto [vi, ci] : order_) {
@@ -764,6 +765,9 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
     };
     // The coarse level of every cell that shows nothing comes before the fine level of any.
     for (int pass = 0; pass < 2; ++pass) {
+        const int left = budget;
+        const bool free = pass == 0 && coarseAtOnce;  // the coarse level of a set just loaded: not out of the budget
+        if (free) budget = std::numeric_limits<int>::max();
         for (auto [vi, ci] : order_) {
             if (budget <= 0) break;
             Part& v = parts_[std::size_t(vi)];
@@ -771,6 +775,7 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
             if (c.shown == c.target || (pass == 0 && c.shown != PvDetail::None)) continue;
             advance(v, c, pass == 0 ? PvDetail::Coarse : c.target);
         }
+        if (free) budget = left;
     }
     if (changed) ++version_;
 }

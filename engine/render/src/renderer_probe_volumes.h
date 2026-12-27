@@ -3,6 +3,7 @@
 // tables that find them) is uploaded into a SOURCE image, resolved by a draw into the blocks of the probe atlas' band (the hour
 // blend plus the sky each probe sees), and the tables go into each view's light data texture.
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -40,12 +41,21 @@ struct PvCounters {
     int queued = 0;    // reads in flight
 };
 
+// One copy out of a staging buffer into the source image.
+struct PvCopy {
+    std::size_t offset = 0;
+    int bytesPerRow = 0;
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
 class PvSystem {
 public:
     // The frame's start: takes a new bake, drops one that is gone and plans what is resident for `eyes` (in the baked world's
     // coordinates). Returns the height the probe atlas needs, 0 when no volume lights this frame (and then nothing is held).
+    // `asItIs`: a capture's camera. A pool planned for a picture's cameras is left for them; one that never was is planned
+    // for `eyes`.
     int plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
-             int presetBlocks);
+             int presetBlocks, bool asItIs = false);
     // After plan() > 0, with the atlas at least that tall: the uploads of this frame, the parameters of the hour and the sky,
     // the resolve into the atlas and the tables. `atlasGeneration` changes when the atlas was made again. Outside any pass.
     void update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasTarget, std::uint64_t atlasGeneration,
@@ -121,6 +131,7 @@ private:
     bool hasCells_ = false;
     std::uint64_t cellsVersion_ = 0;  // of the cells the chunks' `wanted` answer
     bool everyUpload_ = false;        // the next update() has no budget (complete())
+    bool mainPlanned_ = false;        // the set was planned for a picture's cameras: a capture reads the pool as it is
     std::vector<Vec3> lastEyes_;      // the order the chunks are read in
     ProbeSkyCache skies_;
     std::vector<ProbeVolumeRead> reads_;
@@ -149,6 +160,9 @@ private:
     std::vector<Shape> shapes_;
     std::uint64_t tableVersion_ = 0;
     std::vector<PvResidency::Upload> uploads_;
+    std::vector<std::uint8_t> bytes_;  // of one update's uploads, and the rectangles it copies
+    std::vector<PvCopy> copies_;
+    std::vector<PvRect> rects_;
     int lastUploads_ = 0, lastResolved_ = 0;
 };
 

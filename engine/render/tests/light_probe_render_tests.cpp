@@ -38,6 +38,11 @@ void add_camera(World& w, Vec3 pos, Vec3 lookAt) {
     const Vec3 f = normalize(lookAt - pos);
     w.get<Transform>(cam)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
 }
+// The picture with every probe volume block in, as a capture by command gets it: after a load they arrive over some frames.
+Image with_all_blocks(Gfx& g, World& w) {
+    const Image first = g.render(w);
+    return g.renderer.complete_probe_volumes() > 0 ? g.render(w) : first;
+}
 Entity add_mesh(World& w, const char* mesh, Vec3 pos, Color color, Vec3 scale = {1, 1, 1}) {
     Entity e = make(w, mesh, pos);
     w.get<Transform>(e)->scale = scale;
@@ -618,7 +623,7 @@ TEST_CASE("probe volumes on the GPU: no light comes through a 10 cm wall, on the
         add_mesh(w, "cube", {3.5f, 1.4f, 0}, Color{0, 0, 0, 1}, {0.1f, 3, 3});
         w.settings().volumetricFog = fog;
         w.settings().volumetricDensity = 0.3f;
-        return g.render(w);
+        return with_all_blocks(g, w);
     };
     const Image dark = picture({-1.2f, 1.4f, 0}, {0.18f, 0, 0}, false);
     // The middle of the picture: the wall and the floor up to 1.2 m to each side. Nearer than 30 cm to the room's side walls
@@ -668,7 +673,7 @@ TEST_CASE("probe volumes on the GPU: a RealtimeGI or a ReflectionProbe that goes
     };
     auto frames = [&](int n) {
         Image img;
-        for (int i = 0; i < n; ++i) img = g.render(w);
+        for (int i = 0; i < n; ++i) img = with_all_blocks(g, w);
         return img;
     };
     const Image alone = frames(3);
@@ -777,7 +782,7 @@ TEST_CASE("probe volumes on the GPU: cells of a streamed world come and go, memo
     lit.all = none.all = all.all;
     std::uint64_t version = 1;
     auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
-    const Image whole = g.render(w);
+    const Image whole = with_all_blocks(g, w);
     REQUIRE(counters().chunks == 0);
 
     const WorldCellSet* cells = nullptr;
@@ -877,7 +882,8 @@ TEST_CASE("probe volumes on the GPU: cells of a streamed world come and go, memo
 
     // No world streaming: the whole file again.
     cells = nullptr;
-    CHECK(diff_images(frame(), whole, 0.0f).maxError <= 2.0 / 255.0);
+    frame();
+    CHECK(diff_images(with_all_blocks(g, w), whole, 0.0f).maxError <= 2.0 / 255.0);
     CHECK(counters().chunks == 0);
 }
 
@@ -892,7 +898,7 @@ TEST_CASE("probe volumes on the GPU: a change of the sky uses the same bake and 
     add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
     add_two_rooms_meshes(w);
     w.settings().ambientLight = Color{0.5f, 0.5f, 0.5f, 1};
-    const Image grey = g.render(w);
+    const Image grey = with_all_blocks(g, w);
     CHECK(RendererTestAccess::probe_volume_counters(g.renderer).uploads > 0);
     w.settings().ambientLight = Color{0.6f, 0.2f, 0.2f, 1};
     const Image red = g.render(w);
@@ -996,8 +1002,9 @@ public:
             return {};
         }
         const gpu::Image out = gpu::RecordingDevice::make_image(d);
-        images[out.id] = label + " " + std::to_string(d.width) + "x" + std::to_string(d.height) + "x" +
-                         std::to_string(d.numSlices);
+        // Without the "job/" a pooled target's label starts with: which job asked first is not what is alive.
+        images[out.id] = label.substr(label.find('/') + 1) + " " + std::to_string(d.width) + "x" +
+                         std::to_string(d.height) + "x" + std::to_string(d.numSlices);
         return out;
     }
     gpu::Buffer make_buffer(const gpu::BufferDesc& d) override {
@@ -1021,6 +1028,17 @@ public:
         return out;
     }
 };
+
+// add_camera(), answering the entity.
+Entity a_camera(World& w, const char* name, Vec3 pos, Vec3 lookAt) {
+    const Entity cam = make(w, name, pos);
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    const Vec3 f = normalize(lookAt - pos);
+    w.get<Transform>(cam)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
+    return cam;
+}
 
 // A renderer of 160 x 96 on a ProbeGpuSpy.
 ProbeGpuSpy* init_on_spy(Renderer& renderer, Gfx& g) {
@@ -1125,6 +1143,99 @@ TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for 
     renderer.shutdown();
 }
 
+TEST_CASE("probe volumes on the GPU: the first fill is bounded a frame after the coarse level, a capture has it all") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+    World w;
+    write_two_rooms(w, "first-fill");
+    const Entity camera = a_camera(w, "cam", {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(renderer); };
+    auto biggest_staging = [&] {
+        std::size_t most = 0;
+        for (const auto& [id, what] : dev->buffers)
+            if (what.rfind("probe-volume-staging ", 0) == 0)
+                most = std::max(most, std::size_t(std::stoull(what.substr(what.find(' ') + 1))));
+        return most;
+    };
+
+    draw_frames(renderer, w, 1);
+    const int first = counters().uploads;
+    CHECK_FALSE(counters().settled);
+    CHECK(first > render::kPvUploadsPerFrame);  // the coarse level of everything
+    int most = 0, total = first, frames = 1;
+    for (; frames < 100 && !counters().settled; ++frames) {
+        draw_frames(renderer, w, 1);
+        most = std::max(most, counters().uploads);
+        total += counters().uploads;
+    }
+    CHECK(counters().settled);
+    CHECK(most == render::kPvUploadsPerFrame);
+    CHECK(total == counters().used);
+    CHECK(first < total / 2);
+    draw_frames(renderer, w, 1);
+    CHECK(biggest_staging() <= 1024 * 1024);  // what a bounded frame needs
+
+    // A picture asked for by command right after a load waits for all of it.
+    renderer.clear_asset_cache();
+    Renderer::CameraCapture shot;
+    shot.camera = camera;
+    shot.width = 160;
+    shot.height = 96;
+    Image img;
+    std::string error;
+    REQUIRE_MESSAGE(renderer.capture_camera(w, shot, img, &error), error);
+    CHECK(counters().settled);
+    CHECK(counters().used == total);
+    CHECK(dev->errors().empty());
+    renderer.shutdown();
+}
+
+TEST_CASE("probe volumes on the GPU: a capture from another camera leaves the pool as the picture's cameras have it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+    render::QualityLimits tight;
+    tight.probeVolumeBlocks = 768;  // not all of it fits: where the eyes are matters
+    renderer.set_quality(tight);
+    World w;
+    write_two_rooms(w, "elsewhere");
+    const Entity camera = a_camera(w, "cam", {3.5f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    const Vec3 there{-3.5f, 1.4f, 0};
+    const Entity other = a_camera(w, "other", there, {-0.6f, 0, 0});
+    w.get<Camera>(other)->primary = false;
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(renderer); };
+    draw_frames(renderer, w, 30);
+    REQUIRE(counters().settled);
+    REQUIRE(counters().uploads == 0);
+    const int used = counters().used;
+
+    Renderer::CameraCapture shot;
+    shot.camera = other;
+    shot.width = 160;
+    shot.height = 96;
+    Image img;
+    std::string error;
+    REQUIRE_MESSAGE(renderer.capture_camera(w, shot, img, &error), error);
+    CHECK(counters().uploads == 0);
+    CHECK(counters().used == used);
+    draw_frames(renderer, w, 1);
+    CHECK(counters().uploads == 0);
+
+    // It does matter where a picture's camera is.
+    w.get<Transform>(camera)->position = there;
+    draw_frames(renderer, w, 1);
+    CHECK(counters().uploads > 0);
+    CHECK(dev->errors().empty());
+    renderer.shutdown();
+}
+
 TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one was") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -1147,7 +1258,7 @@ TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one 
         write_two_rooms(w, "between");
         add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
         add_two_rooms_meshes(w);
-        g.render(w);
+        with_all_blocks(g, w);
         CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used > 0);
     }
     const Image second = plain(&after);
@@ -1181,8 +1292,8 @@ TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one 
         write_two_rooms(w, "between-recorded");
         add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
         add_two_rooms_meshes(w);
-        draw_frames(renderer, w, 3);
-        CHECK(RendererTestAccess::probe_volume_counters(renderer).used > 0);
+        draw_frames(renderer, w, 30);
+        CHECK(RendererTestAccess::probe_volume_counters(renderer).settled);
         CHECK(dev->alive().size() > aliveBefore.size());
     }
     recorded();
@@ -1242,7 +1353,7 @@ TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on 
     int fine = 0, coarse = 0;
     {
         g.renderer.set_debug_view(DebugView::ProbeVolumes);
-        const Image img = g.render(w);
+        const Image img = with_all_blocks(g, w);
         g.renderer.set_debug_view(DebugView::None);
         for (int x = 100; x < 260; ++x) {
             const Color c = img.pixel(x, img.height / 2);

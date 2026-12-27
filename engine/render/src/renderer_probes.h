@@ -332,6 +332,7 @@ struct ProbeSystem {
     std::string skyState;  // "ready", "noSky" (the scene draws no sky material: the meshes keep the gradient), "failed"
     GiSystem gi;           // the RealtimeGI grids (they share the atlas)
     PvSystem pv;           // the ProbeVolumes (their blocks are in the band too)
+    std::vector<Vec3> eyes, pvCameras;           // what pv is planned with: kept, so a frame allocates nothing for it
     std::uint64_t atlasMade = 0, atlasSeen = 0;  // atlases made, and the count the RealtimeGI grids were planned with
     bool atlasForVolumes = false;                // the atlas is as tall as the ProbeVolumes need
 };
