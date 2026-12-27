@@ -221,10 +221,12 @@ TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
     const Settings restore{g};
     if (!runs_many(g)) return;
     g.renderer.set_ray_tracing(many_settings());
-    // What is left of the light after 8 and after 32 frames, as a share of what it gave the block it lit most.
+    // What is left of the light after 8 and after 32 frames, as a share of what it gave the block it lit most. One frame
+    // is noisy, so it is the mean over several runs (each with its own samples) and with its sign: the noise averages
+    // out and what lingers stays.
     for (const auto& [lights, at8, at32] :
-         {std::array<float, 3>{2.0f, 0.2f, 0.1f}, std::array<float, 3>{9.0f, 0.3f, 0.15f},
-          std::array<float, 3>{100.0f, 0.45f, 0.25f}}) {
+         {std::array<float, 3>{2.0f, 0.15f, 0.06f}, std::array<float, 3>{9.0f, 0.15f, 0.07f},
+          std::array<float, 3>{100.0f, 0.3f, 0.06f}}) {
         ManyScene s;
         s.lights = int(lights);
         CAPTURE(s.lights);
@@ -233,21 +235,34 @@ TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
         World w, without;
         fill_world(w, s);
         fill_world(without, off);
-        const Blocks steady = average(g, without, 96, 32);
-        const Blocks before = average(g, w, 96, 32);
-        w.each<Light>([&](Entity e, Light& l) {
-            if (e == w.find("light0")) l.intensity = 0.0f;
-        });
-        const float had = worst(before, steady);
+        const Blocks steady = average(g, without, 96, 64);
+        Blocks before = average(g, w, 96, 32);
+        std::size_t lit = 0;
+        for (std::size_t i = 1; i < before.size(); ++i)
+            if (before[i] - steady[i] > before[lit] - steady[lit]) lit = i;
+        const float had = before[lit] - steady[lit];
         CHECK(had > 0.05f);
-        for (int k = 1; k <= 32; ++k) {
-            const Blocks now = single(g, w);
-            if (k == 8 || k == 32) {
-                const float left = worst(now, steady) / had;
-                MESSAGE(s.lights << " lights, " << k << " frames after one went off: " << left << " of it is left");
-                CHECK(left < (k == 8 ? at8 : at32));
+        const float full = s.lights > 50 ? 6.0f / float(s.lights / 8) : 6.0f / float(s.lights);
+        constexpr int kRuns = 6;
+        float left8 = 0.0f, left32 = 0.0f;
+        for (int run = 0; run < kRuns; ++run) {
+            w.each<Light>([&](Entity e, Light& l) {
+                if (e == w.find("light0")) l.intensity = full;
+            });
+            for (int i = 0; i < 64; ++i) one_frame(g, w);
+            w.each<Light>([&](Entity e, Light& l) {
+                if (e == w.find("light0")) l.intensity = 0.0f;
+            });
+            for (int k = 1; k <= 32; ++k) {
+                const Blocks now = single(g, w);
+                if (k == 8) left8 += (now[lit] - steady[lit]) / had / float(kRuns);
+                if (k == 32) left32 += (now[lit] - steady[lit]) / had / float(kRuns);
             }
         }
+        MESSAGE(s.lights << " lights: of one that went off, " << left8 << " is left after 8 frames and " << left32
+                         << " after 32");
+        CHECK(std::fabs(left8) < at8);
+        CHECK(std::fabs(left32) < at32);
     }
 }
 
