@@ -1720,6 +1720,31 @@ TEST_CASE("probe volumes in real time: intensity applies at once, bounce and res
     until_settled(g, w, 16);
 }
 
+TEST_CASE("probe volumes in real time: grids that take the whole frame leave the volumes a probe") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    live_scene(w);
+    auto& grid = w.add<RealtimeGI>(make(w, "grid", {0, 1, 0}));
+    grid.size = {8, 4, 8};
+    grid.spacing = 2.0f;
+    grid.probesPerFrame = 32;  // kGiMaxFrameProbes
+    const render::QualityLimits before = g.renderer.quality();
+    render::QualityLimits all = before;
+    all.realtimeGiProbesPerFrame = 32;
+    g.renderer.set_quality(all);
+    render::PvCounters c;
+    for (int i = 0; i < 40 && c.captures < 4; ++i) {
+        g.render(w);
+        c = RendererTestAccess::probe_volume_counters(g.renderer);
+        if (c.captureBlocks == 0) g.renderer.complete_probe_volumes();
+    }
+    g.renderer.set_quality(before);
+    CHECK(c.captureBlocks > 0);
+    CHECK(c.captures >= 4);
+}
+
 TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU that cannot capture shows the bake") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
