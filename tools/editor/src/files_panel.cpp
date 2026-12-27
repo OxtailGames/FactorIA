@@ -215,7 +215,7 @@ struct FilesPanel : toolui::ThumbnailSource {
     std::vector<menus::Item> menu;
     toolui::Overlay menuAt;
     bool menuKeyboard = false;
-    int side = 128;  // pixels of a tile's picture at the window's scale
+    int side = 128;          // pixels of a tile's picture at the window's scale
     float treeWidth = 0.0f;  // what the splitter starts at, from the panel's first width
     std::uint64_t focusSeen = 0;
     std::string hitsFor;                   // what hits.changes was bumped for
@@ -318,18 +318,17 @@ void Editor::poll_files() {
             retiredTextures_.push_back({uiFrame_, texture, view});  // this frame may still draw it
         };
         const std::filesystem::path root(projectDir_);
-        panel.thumbs.set_functions(
-            std::move(textures), [root, limits = import_limits()](const std::string& path) {
-                std::error_code ec;
-                const std::filesystem::path file = root / fs::path_from_utf8(path);
-                const auto size = std::filesystem::file_size(file, ec);
-                if (ec || size == 0 || size > kPictureFile) return Image{};
-                std::ifstream in(file, std::ios::binary);
-                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-                if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return Image{};
-                Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
-                return image ? std::move(*image) : Image{};
-            });
+        panel.thumbs.set_functions(std::move(textures), [root, limits = import_limits()](const std::string& path) {
+            std::error_code ec;
+            const std::filesystem::path file = root / fs::path_from_utf8(path);
+            const auto size = std::filesystem::file_size(file, ec);
+            if (ec || size == 0 || size > kPictureFile) return Image{};
+            std::ifstream in(file, std::ios::binary);
+            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+            if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return Image{};
+            Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
+            return image ? std::move(*image) : Image{};
+        });
     }
     const bool shown = shell_ && shell_->shown("project");
     bool changed = false;
@@ -356,8 +355,7 @@ void Editor::poll_files() {
         jobs::submit("editor.files.release", [old = std::make_shared<ProjectSnapshot>(std::move(got))] {});
         changed = true;
     }
-    if (shown && !pb.scanJob.valid() &&
-        (pb.stale || !pb.scanned || pb.kindsRevision != file_kinds_revision())) {
+    if (shown && !pb.scanJob.valid() && (pb.stale || !pb.scanned || pb.kindsRevision != file_kinds_revision())) {
         pb.kindsRevision = file_kinds_revision();
         pb.stale = false;
         pb.recipesDirty = false;  // the read has the recipes too
@@ -381,8 +379,7 @@ void Editor::poll_files() {
             changed = true;
         }
     }
-    if (!pb.watchJob.valid() && !pb.scanJob.valid() &&
-        files_due(pb.inputsPolled, pb.inputsSeen, 1.0)) {
+    if (!pb.watchJob.valid() && !pb.scanJob.valid() && files_due(pb.inputsPolled, pb.inputsSeen, 1.0)) {
         const bool reread = pb.recipesDirty || !pb.recipesLoaded;
         pb.recipesDirty = false;
         pb.watchJob.start_quiet(
@@ -480,9 +477,9 @@ void Editor::declare_files_panel() {
         const AssetRecipeStatus* sel = recipe_of_file(pb.listing, pb.selected);
         const bool canSel = sel && sel->missing.empty();
         toolui::ButtonProps again;
-        again.name = canSel ? toolui::Text("editor.files.regenerate"_k)
-                            : toolui::Text("editor.files.regenerateStale"_k,
-                                           Json::object({{"n", pb.staleList.size()}}));
+        again.name = canSel
+                         ? toolui::Text("editor.files.regenerate"_k)
+                         : toolui::Text("editor.files.regenerateStale"_k, Json::object({{"n", pb.staleList.size()}}));
         again.enabled = canSel || !pb.staleList.empty();
         again.tooltip = canSel                 ? "editor.files.regenerateTip"_k
                         : pb.staleList.empty() ? "editor.files.regenerateNoneTip"_k
@@ -525,8 +522,7 @@ void Editor::declare_files_panel() {
         meaning.value = pb.byMeaning ? toolui::CheckState::On : toolui::CheckState::Off;
         meaning.tooltip = "editor.files.meaningTip"_k;
         note("proj:meaning", ui.child_id("meaning"));
-        if (const toolui::CheckResult r = toolui::checkbox(ui, "meaning", meaning); r.changed)
-            pb.byMeaning = r.checked;
+        if (const toolui::CheckResult r = toolui::checkbox(ui, "meaning", meaning); r.changed) pb.byMeaning = r.checked;
 
         std::vector<toolui::DropOption> sorts = {{.key = "name", .name = "editor.files.sortName"_k},
                                                  {.key = "type", .name = "editor.files.sortType"_k},
@@ -540,9 +536,7 @@ void Editor::declare_files_panel() {
         sort.layout.width = 90.0f;
         note("proj:sort", ui.child_id("sort"));
         if (const toolui::DropDownResult r = toolui::drop_down(ui, "sort", sort); r.changed)
-            q.sort = r.value == "type"   ? BrowserSort::Type
-                     : r.value == "size" ? BrowserSort::Size
-                                         : BrowserSort::Name;
+            q.sort = r.value == "type" ? BrowserSort::Type : r.value == "size" ? BrowserSort::Size : BrowserSort::Name;
 
         toolui::CheckboxProps desc;
         desc.name = "editor.files.descending"_k;
@@ -582,7 +576,7 @@ void Editor::declare_files_panel() {
         count.dim = true;
         if (!meaningOn) {
             const Json n = Json::object({{"count", panel.rows.shown.size()}, {"limit", kMaxProjectFiles}});
-            count.text = !pb.scanned          ? toolui::Text("editor.files.reading"_k)
+            count.text = !pb.scanned            ? toolui::Text("editor.files.reading"_k)
                          : pb.listing.truncated ? toolui::Text("editor.files.countCut"_k, n)
                                                 : toolui::Text("editor.files.count"_k, n);
         } else if (!pb.meaningReady) {
@@ -673,8 +667,7 @@ void Editor::declare_files_panel() {
                     say.layout.paddingX = toolui::Space::X4;
                     say.layout.grow = 1.0f;
                     if (!pb.meaningReady)
-                        say.text = toolui::Text("editor.files.searchingFor"_k,
-                                                Json::object({{"query", meaningQuery}}));
+                        say.text = toolui::Text("editor.files.searchingFor"_k, Json::object({{"query", meaningQuery}}));
                     else if (!pb.meaning.error.empty())
                         say.text = toolui::literal_text(pb.meaning.error);
                     else
@@ -712,7 +705,8 @@ void Editor::declare_files_panel() {
                         toolui::picture(u, "picture", picture);
                         u.column("text", toolui::Layout{.minWidth = 0.0f, .grow = 1.0f});
                         note("proj:file:" + row.key, u.child_id("path"));
-                        u.text("path", toolui::literal_text(row.key), toolui::TextLook{.elide = render::UiTextElide::End});
+                        u.text("path", toolui::literal_text(row.key),
+                               toolui::TextLook{.elide = render::UiTextElide::End});
                         char score[32];
                         std::snprintf(score, sizeof score, "%.1f  ", hit.score);
                         toolui::LabelProps why;
@@ -738,7 +732,7 @@ void Editor::declare_files_panel() {
                 grid.tile = kTile;
                 grid.thumbnails = &panel;
                 grid.multiple = false;
-                grid.placeholder = !pb.scanned               ? "editor.files.reading"_k
+                grid.placeholder = !pb.scanned                ? "editor.files.reading"_k
                                    : pb.listing.files.empty() ? "editor.files.noFiles"_k
                                                               : "editor.files.noMatch"_k;
                 grid.drag = file_drag;
@@ -838,9 +832,8 @@ std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
     }));
     out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { ImGui::SetClipboardText(path.c_str()); }));
     if (const AssetRecipeStatus* recipe = recipe_of_file(pb.listing, path)) {
-        menus::Item again = files_item("proj:ctx:regenerate", "Regenerate", [this, path] {
-            regenerate_assets(Json::object({{"path", path}}));
-        });
+        menus::Item again = files_item("proj:ctx:regenerate", "Regenerate",
+                                       [this, path] { regenerate_assets(Json::object({{"path", path}})); });
         again.enabled = recipe->missing.empty();
         if (!again.enabled)
             again.reason = "Input '" + recipe->missing.front() + "' no longer exists: restore it, or run " +
@@ -1059,8 +1052,7 @@ void Editor::declare_files_dialogs() {
     if (dialog.chosen.empty()) return;
     if (dialog.chosen == "delete") {
         std::string err;
-        const CommandResult r =
-            edit_command("proj:delete", "fs.delete", Json::object({{"path", pb.deleteAsk}}), &err);
+        const CommandResult r = edit_command("proj:delete", "fs.delete", Json::object({{"path", pb.deleteAsk}}), &err);
         if (!r.ok)
             notify("Could not delete " + pb.deleteAsk + ": " + err, 2);
         else
@@ -1247,8 +1239,8 @@ void Editor::declare_recipe_notice() {
     const bool recording = at_recording();
     if (recording) files_->dialogNodes.emplace_back("recipe:notice", ui.child_id("text"));
     ui.text("text",
-            toolui::Text("editor.files.outOfDate"_k, Json::object({{"count", pb.staleList.size()},
-                                                                   {"first", pb.staleList.front()}})),
+            toolui::Text("editor.files.outOfDate"_k,
+                         Json::object({{"count", pb.staleList.size()}, {"first", pb.staleList.front()}})),
             toolui::TextLook{.wrap = true});
     ui.row("buttons", toolui::Layout{.gap = toolui::Space::X4});
     toolui::ButtonProps again;

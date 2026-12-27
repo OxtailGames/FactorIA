@@ -279,8 +279,7 @@ FolderNode build_folder_tree(const ProjectListing& listing) {
         for (const std::size_t c : made[i].children) out.children.push_back(self(self, c));
         std::vector<std::pair<std::string, std::size_t>> order;
         order.reserve(out.children.size());
-        for (std::size_t k = 0; k < out.children.size(); ++k)
-            order.emplace_back(to_lower(out.children[k].name), k);
+        for (std::size_t k = 0; k < out.children.size(); ++k) order.emplace_back(to_lower(out.children[k].name), k);
         std::sort(order.begin(), order.end());
         std::vector<FolderNode> sorted;
         sorted.reserve(out.children.size());
@@ -354,9 +353,8 @@ FileIndex index_files(const ProjectListing& listing) {
     std::stable_sort(out.byType.begin(), out.byType.end(),
                      [&](std::uint32_t a, std::uint32_t b) { return out.type[a] < out.type[b]; });
     out.bySize = out.byName;
-    std::stable_sort(out.bySize.begin(), out.bySize.end(), [&](std::uint32_t a, std::uint32_t b) {
-        return listing.files[a].size < listing.files[b].size;
-    });
+    std::stable_sort(out.bySize.begin(), out.bySize.end(),
+                     [&](std::uint32_t a, std::uint32_t b) { return listing.files[a].size < listing.files[b].size; });
     return out;
 }
 
@@ -863,7 +861,8 @@ std::string browser_action_done(BrowserAction a, const Json& r, std::string& fil
 std::string prefab_path_in(const std::string& folder, const std::string& entityId) {
     std::string name = entityId.substr(0, 120);
     for (char& c : name)
-        if (static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos) c = '_';
+        if (static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
+            c = '_';
     if (name.empty() || name.front() == '.') name.insert(0, "entity");
     return (folder.empty() ? std::string("prefabs") : folder) + "/" + name + ".prefab.json";
 }

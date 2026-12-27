@@ -82,7 +82,8 @@ std::uint64_t file_kinds_revision() {
 }
 
 Result<void> add_file_kind(FileKind added) {
-    if (added.id.empty()) return make_error("a file kind has no id", "give it a short name of its own, such as \"note\"");
+    if (added.id.empty())
+        return make_error("a file kind has no id", "give it a short name of its own, such as \"note\"");
     if (added.endings.empty())
         return make_error("the file kind '" + added.id + "' has no ending", "add one such as \".note.json\"");
     for (const std::string& end : added.endings)

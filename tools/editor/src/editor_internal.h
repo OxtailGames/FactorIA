@@ -1594,7 +1594,7 @@ public:
     // deletes the file again.
     toolui::DropVerdict prefab_verdict(const toolui::DragData& data, const std::string& folder) const;
     void save_prefab_into(const toolui::DragData& data, const std::string& folder);
-    void declare_files_panel();  // the toolkit's panel, in its room in the dock
+    void declare_files_panel();    // the toolkit's panel, in its room in the dock
     void declare_files_dialogs();  // "Delete file?" and an art action: over the whole window, after the dock
     void track_files();            // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
@@ -1606,8 +1606,8 @@ public:
     void declare_browser_action_dialog(std::vector<std::pair<std::string, std::string>>& nodes);
     void track_browser_action(const std::string& name);  // what agents are told besides a widget's place
     void start_browser_action(bool dryRun);
-    void poll_browser_action();   // every frame: the child's result
-    void reset_browser_action();  // project switch: stops the child, drops the dialog and its result
+    void poll_browser_action();    // every frame: the child's result
+    void reset_browser_action();   // project switch: stops the child, drops the dialog and its result
     void declare_recipe_notice();  // "N assets out of date  [Regenerate] [Not now]"
     void declare_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
     // Files panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
@@ -2053,7 +2053,7 @@ public:
     // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
     ImVec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
-    float vpScale_ = 1.0f;  // the zoom the game view is shown at in the Scene panel
+    float vpScale_ = 1.0f;               // the zoom the game view is shown at in the Scene panel
     std::uint64_t filesFocusFrame_ = 0;  // the uiFrame_ the Files panel last had the keyboard
     std::uint64_t hierFocusFrame_ =
         0;  // the uiFrame_ the Hierarchy window last had the keyboard (the shortcuts run before it is drawn)

@@ -194,8 +194,8 @@ void fix_fields(Fields& f, SheetFixForm& form, const std::string& path) {
 }
 
 void retopo_fields(Fields& f, RetopoForm& form) {
-    f.integer("faces", "Faces", "proj:act:faces",
-              "Faces wanted, about: 2000 suits a prop, 8000 to 20000 a character.", form.faces, 4, 200000);
+    f.integer("faces", "Faces", "proj:act:faces", "Faces wanted, about: 2000 suits a prop, 8000 to 20000 a character.",
+              form.faces, 4, 200000);
     if (form.symmetry != "x" && form.symmetry != "y" && form.symmetry != "z") form.symmetry = "none";
     f.choice("symmetry", "Mirror", "proj:act:symmetry",
              "Rebuild the half on the positive side of the plane through the origin and mirror it, so both sides "
@@ -221,9 +221,10 @@ void retopo_fields(Fields& f, RetopoForm& form) {
            "The model document to write, under assets/. Empty: <name>_retopo.model.json next to the source, which is "
            "never changed.",
            "<name>_retopo.model.json", form.out);
-    f.check("overwrite", "Replace files that exist", "proj:act:overwrite",
-            "Without this the files of an earlier run are only remade with the same options and if nobody changed them.",
-            form.overwrite);
+    f.check(
+        "overwrite", "Replace files that exist", "proj:act:overwrite",
+        "Without this the files of an earlier run are only remade with the same options and if nobody changed them.",
+        form.overwrite);
 }
 
 void trace_fields(Fields& f, TraceForm& form) {
@@ -240,8 +241,8 @@ void trace_fields(Fields& f, TraceForm& form) {
         form.minArea = 1;
         f.ui.invalidate();
     }
-    f.text("out", "Save as", "proj:act:out", "The .svg to write. Empty: the picture's name with .svg.",
-           "<picture>.svg", form.out);
+    f.text("out", "Save as", "proj:act:out", "The .svg to write. Empty: the picture's name with .svg.", "<picture>.svg",
+           form.out);
     f.check("overwrite", "Replace it if it exists", "proj:act:overwrite",
             "Without this an existing .svg is kept and the trace stops with a message.", form.overwrite);
 }
@@ -369,11 +370,10 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
              .name = literal_text("Preview"),
              .enabled = !blocked,
              .reason = literal_text(whyBlocked),
-             .tooltip = literal_text("Run the command with dryRun: it reports what it would write and writes nothing.")});
-    props.buttons.push_back({.key = "run",
-                             .name = literal_text(run_label(act)),
-                             .enabled = !blocked,
-                             .reason = literal_text(whyBlocked)});
+             .tooltip =
+                 literal_text("Run the command with dryRun: it reports what it would write and writes nothing.")});
+    props.buttons.push_back(
+        {.key = "run", .name = literal_text(run_label(act)), .enabled = !blocked, .reason = literal_text(whyBlocked)});
     if (act == BrowserAction::Retopologise)
         props.buttons.back().tooltip =
             literal_text("Writes a new model next to the source; the source is not changed.");
@@ -458,8 +458,8 @@ void Editor::track_browser_action(const std::string& name) {
     const BrowserActionUi& a = browserAct_;
     if (!a.open && !a.running) return;
     if (name == "proj:act:minloop" || name == "proj:act:columns" || name == "proj:act:rows" ||
-        name == "proj:act:faces" || name == "proj:act:colours" || name == "proj:act:minarea" || name == "proj:act:fps" ||
-        name == "proj:act:keephard")
+        name == "proj:act:faces" || name == "proj:act:colours" || name == "proj:act:minarea" ||
+        name == "proj:act:fps" || name == "proj:act:keephard")
         agent_record_number();
     if (name != "proj:act:run" || !agent_listening()) return;
     // The person ticked the box, or the command writes over its own earlier file by itself.

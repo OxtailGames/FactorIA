@@ -47,7 +47,7 @@ public:
     bool failed(const std::string& path, bool large = false) const;
     void clear();
     std::size_t bytes() const { return bytes_; }
-    std::size_t held() const;  // pictures with a texture
+    std::size_t held() const;             // pictures with a texture
     int reads() const { return reads_; }  // files handed to the thread, ever
 
 private:
