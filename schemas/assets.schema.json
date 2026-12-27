@@ -41,7 +41,7 @@
       "properties": {
         "import": {
           "type": "object",
-          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
+          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, distanceField, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
         },
         "provenance": { "$ref": "#/$defs/provenance" },
         "sheet": { "$ref": "#/$defs/sheet" },
@@ -92,7 +92,7 @@
     "modelImport": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Export settings of a glTF model (.glb, .gltf); the export reads them, the importers ignore them. They override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\").",
+      "description": "Settings of a glTF model (.glb, .gltf); the importers ignore them. quantize and compress are export settings: the export reads them and they override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\"). distanceField is read by the renderer of a scene with SceneSettings.softwareRays on.",
       "properties": {
         "quantize": {
           "type": "string",
@@ -105,6 +105,12 @@
           "enum": ["auto", "on", "off"],
           "default": "auto",
           "description": "EXT_meshopt_compression on the exported copy (lossless). auto: every platform compresses."
+        },
+        "distanceField": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "The mesh's signed distance field, what SceneSettings.softwareRays traces (docs/SOFTWARE_RAYS.md). auto: a static mesh whose largest side is at least 0.5 m. on: whatever its size. off: the mesh is not in the traced world."
         }
       }
     },

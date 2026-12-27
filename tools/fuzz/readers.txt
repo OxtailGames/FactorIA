@@ -93,6 +93,7 @@ reader:parse_ies                        ies_lut
 reader:parse_cube_lut                   ies_lut
 reader:decode_terrain_heightmap         terrain
 reader:decode_probe_set                 probes
+reader:sdf::deserialize                 mesh_sdf
 reader:Session::feed                    websocket
 reader:parse_client_request             websocket
 reader:parse_url                        websocket
