@@ -333,7 +333,7 @@ struct TreeProps {
     std::string filter;        // only the nodes whose text holds it, and their parents, opened
     bool multiple = true;
     bool renamable = false;
-    bool typeToFind = true;  // typing goes to the next row that starts with it
+    bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
     std::function<void(Ui&, const RowInfo&)> content;

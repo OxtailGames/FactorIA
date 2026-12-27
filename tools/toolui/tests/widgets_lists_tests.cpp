@@ -201,8 +201,7 @@ TEST_CASE("list: typeToFind off leaves the selection where it was") {
     VectorModel model({{"a", "apple", {}}, {"b", "banana", {}}});
     Selection selection;
     Stage s([&](Ui& ui) {
-        list(ui, "l",
-             {.name = literal_text("Fruit"), .model = &model, .selection = &selection, .typeToFind = false});
+        list(ui, "l", {.name = literal_text("Fruit"), .model = &model, .selection = &selection, .typeToFind = false});
     });
     s.focus("l");
     s.type("b");
