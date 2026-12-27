@@ -62,6 +62,7 @@ std::uint64_t caster_signature(const MeshItem& mi) {
     }
     h = mix(h, mi.paramsHash);
     h = mix(h, mi.colorsHash);
+    h = mix(h, mi.rtGlass);  // the parts a coloured shadow may leave out of the pages (M127.2)
     if (mi.material) {
         h = mix(h, std::uint64_t(reinterpret_cast<std::uintptr_t>(mi.material)));
         h = mix(h, std::uint64_t(mi.material->generation));
@@ -819,13 +820,21 @@ void vsm_gather(VsmJob& job, const std::vector<MeshItem>& opaque, const std::vec
                 const std::size_t end = group.shadowEnd;
                 VsmRun run{int(r), list, bi, std::uint32_t(job.mats.size()), 0, std::uint32_t(job.extra.size())};
                 MaterialAsset* mat = items[group.rep].material;
-                for (std::size_t i = group.rep; i < end; ++i) {
-                    const MeshItem& mi = items[i];
-                    if (!mi.casts || mi.vsmBox < 0 || !vsm_reaches(job, r, mi.vsmBox)) continue;
-                    job.mats.push_back(mi.model);
-                    job.refs.push_back({list, i});
-                    if (mat && mat->ok && mat->instanceVec4 > 0) append_instance_extra(job.extra, mi, *mat, cache);
-                }
+                // The casters of a coloured shadow go last, so that a run can be drawn without them.
+                std::uint64_t glassParts = ~std::uint64_t(0);
+                for (int pass = 0; pass < 2; ++pass)
+                    for (std::size_t i = group.rep; i < end; ++i) {
+                        const MeshItem& mi = items[i];
+                        if ((mi.rtGlass != 0) != (pass == 1)) continue;
+                        if (!mi.casts || mi.vsmBox < 0 || !vsm_reaches(job, r, mi.vsmBox)) continue;
+                        job.mats.push_back(mi.model);
+                        job.refs.push_back({list, i});
+                        if (mat && mat->ok && mat->instanceVec4 > 0) append_instance_extra(job.extra, mi, *mat, cache);
+                        if (pass == 0) continue;
+                        ++run.glass;
+                        glassParts &= mi.rtGlass;
+                    }
+                if (run.glass > 0) run.glassParts = glassParts;
                 run.count = std::uint32_t(job.mats.size()) - run.first;
                 if (run.count > 0) job.runs.push_back(run);
                 ++bi;

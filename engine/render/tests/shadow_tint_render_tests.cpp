@@ -1,0 +1,230 @@
+// M127.2: the coloured shadows made from shadow maps (shadow_tint.h), on the real device of this build, without ray tracing
+// except where the two are compared. No golden image: each case compares pictures of its own.
+#include "test_util.h"
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include "fa/render/raytracing.h"
+#include "fa/render/renderer.h"
+#include "renderer_test_access.h"
+#include "gpu/device.h"
+#include "rt_effect.h"
+using namespace fa;
+using namespace fa::test;
+
+namespace {
+
+struct TintScene {
+    LightType light = LightType::Directional;  // up and to the left; the local kinds stand there
+    int panes = 0;                             // red glass on the line from the light to the floor's middle
+    float paneY = 2.5f;                        // the height of the first one (below 0: under the floor)
+    bool blended = false;                      // the panes are blended meshes, not glass
+    bool option = false;                       // MeshRenderer.translucentShadow on them
+    bool solid = false;                        // MeshRenderer.solidShadow on them
+    ShadowMethod method = ShadowMethod::Cascades;
+    int cascades = 1;
+    bool rays = false;
+};
+
+// A white floor seen from above and in front.
+void build(World& w, const TintScene& s) {
+    Entity cam = make(w, "cam", {0, 5, 5});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    w.get<Transform>(cam)->rotation = {-45, 0, 0};
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    w.settings().skyColor = Color{0, 0, 0, 1};
+    w.settings().horizonColor = Color{0, 0, 0, 1};
+    w.settings().shadowMethod = s.method;
+    w.settings().shadowCascades = s.cascades;
+    const Vec3 lamp{-8, 8, 0};
+    const bool local = s.light != LightType::Directional;
+    Entity light = make(w, "light", local ? lamp : Vec3{0, 5, 0});
+    w.get<Transform>(light)->rotation = {-45, -90, 0};  // travels toward +x and down
+    auto& l = w.add<Light>(light);
+    l.type = s.light;
+    l.range = 40;
+    l.intensity = 0.8f;
+    l.castShadows = true;
+    const auto box = [&](const std::string& name, Vec3 at, Vec3 scale) -> MeshRenderer& {
+        Entity e = make(w, name.c_str(), at);
+        w.get<Transform>(e)->scale = scale;
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "cube";
+        m.color = Color{0.8f, 0.8f, 0.8f, 1};
+        return m;
+    };
+    box("floor", {0, -0.1f, 0}, {14, 0.2f, 14});
+    for (int i = 0; i < s.panes; ++i) {
+        const float y = s.paneY + float(i) * 0.7f;
+        MeshRenderer& m = box("pane" + std::to_string(i), {-y, y, 0}, {1.6f, 0.05f, 1.6f});
+        m.color = Color{0.95f, 0.7f, 0.7f, s.blended ? 0.6f : 1.0f};
+        m.transmission = s.blended ? 0.0f : 1.0f;
+        m.translucentShadow = s.option;
+        m.solidShadow = s.solid;
+    }
+}
+
+Image picture(Gfx& g, const TintScene& s) {
+    World w;
+    build(w, s);
+    render::RayTracingSettings rt;
+    rt.enabled = s.rays;
+    rt.shadows = s.rays ? render::RtShadows::Hard : render::RtShadows::Off;
+    g.renderer.set_ray_tracing(rt);
+    Image img;
+    for (int i = 0; i < (s.rays ? 4 : 2); ++i) {
+        g.renderer.update(w);
+        img = g.draw(w);
+    }
+    for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
+    if (s.method == ShadowMethod::Virtual) img = g.draw(w);
+    return img;
+}
+
+// The mean of 5 x 5 pixels at the image's middle: the floor's origin, where the first pane's shadow falls.
+Color middle(const Image& img) {
+    Color sum{0, 0, 0, 1};
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+            const Color c = img.pixel(img.width / 2 + dx, img.height / 2 + dy);
+            sum.r += c.r / 25.0f;
+            sum.g += c.g / 25.0f;
+            sum.b += c.b / 25.0f;
+        }
+    return sum;
+}
+
+int differing(const Image& a, const Image& b) {
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            n += p.r != q.r || p.g != q.g || p.b != q.b ? 1 : 0;
+        }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("shadow tint: glass throws a coloured shadow from the shadow maps, one pane and three") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (LightType light : {LightType::Directional, LightType::Point, LightType::Spot, LightType::Area}) {
+        INFO("light type " << int(light));
+        TintScene s;
+        s.light = light;
+        const Color lit = middle(picture(g, s));
+        CHECK(g.renderer.stats().translucentShadowBytes == 0);
+        CHECK(g.renderer.stats().translucentShadowCasters == 0);
+        s.panes = 1;
+        const Color one = middle(picture(g, s));
+        CHECK(g.renderer.stats().translucentShadowBytes > 0);
+        CHECK(g.renderer.stats().translucentShadowCasters >= 1);
+        s.panes = 3;
+        const Color three = middle(picture(g, s));
+        s.panes = 1;
+        s.solid = true;
+        const Color solid = middle(picture(g, s));
+        CHECK(g.renderer.stats().translucentShadowBytes == 0);
+        INFO("lit " << lit.r << " " << lit.g << ", one " << one.r << " " << one.g << ", three " << three.r << " "
+                    << three.g << ", solid " << solid.r << " " << solid.g);
+        CHECK(lit.r > 0.15f);
+        CHECK(solid.r < 0.2f * lit.r);
+        CHECK(one.r > 0.7f * lit.r);  // red passes, green less: the colour of the glass
+        CHECK(one.g < 0.85f * lit.g);
+        CHECK(one.g > 0.3f * lit.g);
+        CHECK(three.g < 0.75f * one.g);
+        CHECK(three.r > three.g + 0.05f);
+    }
+}
+
+TEST_CASE("shadow tint: a receiver in front of the glass is not tinted; the glass adds nothing once it is gone") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (LightType light : {LightType::Directional, LightType::Point}) {
+        INFO("light type " << int(light));
+        TintScene s;
+        s.light = light;
+        const Image none = picture(g, s);
+        s.panes = 1;
+        s.paneY = -2.5f;  // under the floor: the floor is between the light and the glass
+        const Color under = middle(picture(g, s));
+        const Color lit = middle(none);
+        INFO("lit " << lit.r << " " << lit.g << ", glass behind the floor " << under.r << " " << under.g);
+        CHECK(std::fabs(under.r - lit.r) < 0.02f);
+        CHECK(std::fabs(under.g - lit.g) < 0.02f);
+        const Image again = picture(g, TintScene{.light = light});
+        CHECK(g.renderer.stats().translucentShadowBytes == 0);
+        CHECK(differing(none, again) == 0);
+    }
+}
+
+TEST_CASE("shadow tint: a blended mesh throws a coloured shadow only when it asks") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    TintScene s;
+    const Color lit = middle(picture(g, s));
+    s.panes = 1;
+    s.blended = true;
+    const Color off = middle(picture(g, s));
+    CHECK(g.renderer.stats().translucentShadowBytes == 0);
+    s.option = true;
+    const Color on = middle(picture(g, s));
+    CHECK(g.renderer.stats().translucentShadowBytes > 0);
+    INFO("lit " << lit.r << " " << lit.g << ", off " << off.r << " " << off.g << ", on " << on.r << " " << on.g);
+    CHECK(off.r < 0.2f * lit.r);
+    CHECK(on.r > 2.0f * off.r);
+    CHECK(on.r < 0.95f * lit.r);  // the alpha takes its part of the light
+    CHECK(on.g < on.r);
+}
+
+TEST_CASE("shadow tint: four cascades and virtual shadow maps tint like one cascade") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (LightType light : {LightType::Directional, LightType::Point}) {
+        INFO("light type " << int(light));
+        TintScene s;
+        s.light = light;
+        s.panes = 1;
+        const Color one = middle(picture(g, s));
+        s.cascades = 4;
+        const Color four = middle(picture(g, s));
+        s.method = ShadowMethod::Virtual;
+        const Color paged = middle(picture(g, s));
+        INFO("one " << one.r << " " << one.g << ", four " << four.r << " " << four.g << ", virtual " << paged.r << " "
+                    << paged.g);
+        CHECK(std::fabs(four.r - one.r) < 0.03f);
+        CHECK(std::fabs(four.g - one.g) < 0.03f);
+        CHECK(std::fabs(paged.r - one.r) < 0.03f);
+        CHECK(std::fabs(paged.g - one.g) < 0.03f);
+    }
+}
+
+TEST_CASE("shadow tint: the maps and the rays give the glass's shadow the same colour") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (LightType light : {LightType::Directional, LightType::Point}) {
+        INFO("light type " << int(light));
+        TintScene s;
+        s.light = light;
+        s.panes = 1;
+        s.rays = true;
+        const Color rays = middle(picture(g, s));
+        const auto draws = RendererTestAccess::rt_shadow_draws(g.renderer);
+        if ((light == LightType::Directional ? draws.mask : draws.local) == 0 ||
+            !render::rt_effect_kernel_ready(RendererTestAccess::device(g.renderer)->backend(), "rt_shadow_tint")) {
+            MESSAGE("this device does not trace the colour of glass: the two paths are not compared");
+            break;
+        }
+        s.rays = false;
+        const Color maps = middle(picture(g, s));
+        INFO("rays " << rays.r << " " << rays.g << " " << rays.b << ", maps " << maps.r << " " << maps.g << " "
+                     << maps.b);
+        CHECK(std::fabs(rays.r - maps.r) < 0.05f);
+        CHECK(std::fabs(rays.g - maps.g) < 0.05f);
+        CHECK(std::fabs(rays.b - maps.b) < 0.05f);
+    }
+    g.renderer.set_ray_tracing(render::RayTracingSettings{});
+}

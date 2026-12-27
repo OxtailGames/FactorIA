@@ -62,6 +62,7 @@ struct VsmLight {
 struct VsmViewLight {
     std::uint32_t number = 0;
     ShadowLightShape shape;
+    bool tinted = false;  // M127.2: its pages were last drawn without the casters of its coloured shadow
 };
 
 // One light of a camera's frame.
@@ -102,6 +103,7 @@ struct VsmView {
     std::vector<ShadowPageKey> asked;
     CasterTracker casters;    // what casts, in absolute boxes: what dirties the pages of the sun and of the lights
     bool sunCasters = false;  // pages of the sun are kept for them: lost when the sun goes
+    bool sunTinted = false;   // M127.2: the sun's pages were last drawn without the casters of its coloured shadow
     std::vector<VsmViewLight> lights;
     std::vector<std::uint32_t> markLights, readLights;  // the number of the light of each slot of the marks
 };
@@ -112,6 +114,9 @@ struct VsmRun {
     int list = 0;  // 0 the opaque items, 1 the blended ones
     std::size_t batch = 0;
     std::uint32_t first = 0, count = 0, extra = 0;
+    // The last `glass` casters are items with MeshItem::rtGlass; `glassParts` is what all of them have set (as in ShadowRun).
+    std::uint32_t glass = 0;
+    std::uint64_t glassParts = 0;
 };
 struct VsmRef {
     int list = 0;

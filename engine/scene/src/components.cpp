@@ -3125,9 +3125,15 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "overlap them a little, so no gap of air shows between them. Translucency and path tracer only.")
         .range(0, 255)
         .field("solidShadow", &MeshRenderer::solidShadow,
-               "Ray traced shadows: true makes this transmissive mesh block the light whole, like an opaque one. False "
-               "(default) lets the light through in the colour of the glass (baseColor times transmission, and the "
-               "attenuation of a volume). Nothing changes for a mesh with transmission 0, nor in shadow maps.")
+               "true makes this transmissive or translucentShadow mesh block the light whole, like an opaque one, with "
+               "ray traced shadows and with shadow maps. False (default) lets the light of the sun and of 3 local "
+               "lights through glass in its colour (baseColor times transmission, and the attenuation of a volume). "
+               "Nothing changes for a mesh with transmission 0 and no translucentShadow.")
+        .field("translucentShadow", &MeshRenderer::translucentShadow,
+               "With shadow maps (no ray tracing), a blended mesh (its material's alphaMode \"blend\", or an alpha "
+               "below 1 without a material) casts a shadow that lets light through: its colour times its alpha are "
+               "taken from the light, so several multiply in any order. False (default): a solid shadow. It needs "
+               "castShadows; opaque meshes and glass (transmission above 0, which does this by itself) ignore it.")
         .field("subsurface", &MeshRenderer::subsurface,
                "Strength 0..1 of the screen-space subsurface scattering (skin, wax, marble): the diffuse light "
                "of the surface is blurred over subsurfaceRadius metres, so light that enters the lit side leaves "
