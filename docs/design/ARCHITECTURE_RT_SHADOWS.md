@@ -105,8 +105,9 @@ them last in each run, so a run is drawn short). The lit pass then treats a tint
 it reads the maps at all, "No caster loses its shadow"), times the colour (`fa_ct_b.y` / `.w` = 2, `fa_rt_tint`; the built-in light loop puts
 it in the light's factor, `light()` materials get it in `LightSample.color`). So a caster the rays do not see keeps its shadow behind glass, and
 no dark rim forms. The other side of the rule: a receiver that does not read the colour gets the light as if that glass were not there. Those are
-terrain, fog, full materials, blended surfaces (other glass included), and the programs that cut fragments (`FA_ALPHA_CLIP`: cut-out materials
-and parts, impostor cards, shells), which hold none of the code because Apple's pipeline compiler fails on them with it. A light that is not
+terrain, fog, full materials, blended surfaces (other glass included), and the programs with the engine's discard (`FA_ALPHA_CLIP`: cut-out materials
+and parts, impostor cards, shells; `FA_LOD_DITHER`: a mesh while its level of detail cross-fades), which hold none of the code because
+Apple's pipeline compiler fails on them with it. A light that is not
 traced, a view without the image (render textures, probes, captures) and a frame whose pass did not run draw the glass in the maps, solid. The
 choice is made for each view before its maps are drawn, and the maps are drawn every frame, so nothing stale is left when it changes.
 

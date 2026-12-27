@@ -1526,8 +1526,9 @@ float fa_rt_slope = 0.0;
 // Glass (M125): the traced rays do not see the casters that let light through; their colour is in the image's right half
 // (rt_shadow_tint.hlsl) and lands in fa_rt_tint, which the caller multiplies into the light. While the image holds it the
 // renderer leaves that glass out of the maps of the traced lights (shadow_pass), so the map of fa_ct_b.z holds only what
-// no ray sees of the rest. What reads no colour (a draw with no mask, a texel that does not match, the alpha-clip programs:
-// Apple's pipeline compiler fails on them with the extra code) is lit as if the glass were not there.
+// no ray sees of the rest. What reads no colour is lit as if the glass were not there: a draw with no mask, a texel that
+// does not match, and the programs with the engine's discard (FA_ALPHA_CLIP, and FA_LOD_DITHER while a level of detail
+// cross-fades): Apple's pipeline compiler fails on them with the extra code.
 vec3 fa_rt_tint = vec3(1.0);  // of the light the last fa_shadow_factor / fa_shadow_local_rt answered for
 vec3 fa_rt_unpack(float v) { return vec3(mod(v, 256.0), mod(floor(v / 256.0), 256.0), floor(v / 65536.0)) / 255.0; }
 
@@ -1550,7 +1551,7 @@ float fa_shadow_factor(vec3 n, vec3 l) {
                 if (rt.a > 0.5 && abs(d - rt.r) <= 0.002 * d + 0.01 + slope) {
                     rt_hit = true;
                     rt_vis = rt.g;
-#ifndef FA_ALPHA_CLIP
+#if !defined(FA_ALPHA_CLIP) && !defined(FA_LOD_DITHER)
                     if (mode > 1.5) {
                         float packed = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px + ivec2(int(fa_ct_a.z), 0), 0).r;
                         if (packed < 16777214.5) { fa_rt_tint = fa_rt_unpack(packed); }
@@ -1625,7 +1626,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                         best = fa_rt_local_tap(px0 + ivec2(0, 1), size, d, tol, div, best);
                         best = fa_rt_local_tap(px0 + ivec2(1, 1), size, d, tol, div, best);
                     }
-#ifndef FA_ALPHA_CLIP
+#if !defined(FA_ALPHA_CLIP) && !defined(FA_LOD_DITHER)
                     // The glass's colour, beside the texel that answered. One load at whole coordinates in a dynamic branch,
                     // the kind rt0 above and the eight taps already are: no derivative, no sampler state and no loop of its
                     // own, which is what the WARP of the comment above fails on.
