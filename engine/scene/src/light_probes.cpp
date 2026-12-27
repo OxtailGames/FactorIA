@@ -1,6 +1,7 @@
 #include "fa/scene/light_probes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -9,6 +10,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/world.h"
+#include "probe_volume_file.h"
 
 namespace fa {
 
@@ -198,9 +200,17 @@ std::vector<std::uint8_t> encode_probe_set(const ProbeSet& set) {
     std::vector<std::uint8_t> out;
     out.reserve(16 + set.size() * (12 + 108 + 1) + set.groups.size() * 64);
     put32(out, kProbeFileMagic);
-    put32(out, kProbeFileVersion);
+    // A set without volumes is written as version 1, the same bytes as before there were volumes.
+    const bool volumes = !set.volumes.empty();
+    put32(out, volumes ? kProbeVolumeFileVersion : kProbeFileVersion);
     put32(out, std::uint32_t(set.groups.size()));
     put32(out, std::uint32_t(set.size()));
+    const std::size_t countAt = out.size();
+    if (volumes) {
+        put32(out, 0);  // volumes
+        put32(out, 0);  // the size of everything before the first chunk, low and high
+        put32(out, 0);
+    }
     for (const ProbeGroup& g : set.groups) {
         put32(out, std::uint32_t(g.kind));
         put32(out, std::uint32_t(g.first));
@@ -228,20 +238,32 @@ std::vector<std::uint8_t> encode_probe_set(const ProbeSet& set) {
             putf(out, c.z);
         }
     for (std::size_t i = 0; i < set.size(); ++i) out.push_back(i < set.valid.size() ? set.valid[i] : 0);
+    if (volumes) probe_file::write_volumes(out, set.volumes, countAt, countAt + 4);
     return out;
 }
 
-Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, const std::string& file) {
+namespace {
+
+// `size` bytes of a file of `fileBytes`: all of it, or with `directory` at least its header and directory.
+Result<ProbeSet> decode_probes(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes, bool directory,
+                               const std::string& file) {
     Reader r{data, size};
     auto bad = [&](const std::string& what) {
         return make_error("light probe file " + file + ": " + what, "Bake the lightmaps again (lightmap.bake).");
     };
     if (r.u32() != kProbeFileMagic) return bad("it is not a light probe file (wrong magic)");
     const std::uint32_t version = r.u32();
-    if (version != kProbeFileVersion)
-        return bad("it is version " + std::to_string(version) + ", this engine reads version " +
-                   std::to_string(kProbeFileVersion));
+    if (version != kProbeFileVersion && version != kProbeVolumeFileVersion)
+        return bad("it is version " + std::to_string(version) + ", this engine reads versions " +
+                   std::to_string(kProbeFileVersion) + " and " + std::to_string(kProbeVolumeFileVersion));
     const std::uint32_t groups = r.u32(), probes = r.u32();
+    std::uint32_t volumes = 0;
+    std::uint64_t headerBytes = 0;
+    if (version == kProbeVolumeFileVersion) {
+        volumes = r.u32();
+        const std::uint64_t low = r.u32();
+        headerBytes = low | (std::uint64_t(r.u32()) << 32);
+    }
     if (!r.ok || groups > std::uint32_t(kMaxProbeGroups) || probes > std::uint32_t(kMaxProbes))
         return bad("it lists " + std::to_string(groups) + " groups and " + std::to_string(probes) +
                    " probes, over the limits (" + std::to_string(kMaxProbeGroups) + ", " + std::to_string(kMaxProbes) +
@@ -295,7 +317,68 @@ Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, co
     set.valid.resize(probes);
     for (std::uint8_t& v : set.valid) v = data[r.at++] != 0 ? 1 : 0;
     set.build_bounds();
+    if (version == kProbeVolumeFileVersion) {
+        auto read = probe_file::read_volumes(data, size, r.at, volumes, headerBytes, fileBytes, directory, file);
+        if (!read) return read.error();
+        set.volumes = std::move(read.value());
+    }
     return set;
+}
+
+}  // namespace
+
+Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, const std::string& file) {
+    return decode_probes(data, size, size, false, file);
+}
+
+Result<std::uint64_t> probe_header_bytes(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes,
+                                         const std::string& file) {
+    Reader r{data, size};
+    const std::uint32_t magic = r.u32(), version = r.u32();
+    if (magic == kProbeFileMagic && version == kProbeFileVersion) return fileBytes;  // groups only: all of it
+    r.u32();
+    r.u32();
+    r.u32();
+    const std::uint64_t low = r.u32();
+    const std::uint64_t bytes = low | (std::uint64_t(r.u32()) << 32);
+    if (!r.ok || magic != kProbeFileMagic || version != kProbeVolumeFileVersion || bytes < kProbeFilePrefixBytes ||
+        bytes > fileBytes)
+        return make_error("light probe file " + file + ": its start is not that of a probe file this engine reads",
+                          "Bake the lightmaps again (lightmap.bake).");
+    return bytes;
+}
+
+Result<ProbeSet> decode_probe_directory(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes,
+                                        const std::string& file) {
+    return decode_probes(data, size, fileBytes, true, file);
+}
+
+Result<ProbeSet> load_probe_directory(const std::string& path) {
+    auto refused = [&](const Error& e) {
+        return make_error("cannot read the light probe file '" + path + "': " + e.message, e.hint);
+    };
+    const std::int64_t fileBytes = fs::file_size(path);
+    const std::uint64_t whole = fileBytes < 0 ? 0 : std::uint64_t(fileBytes);
+    auto start = fs::read_range(path, 0, std::min<std::uint64_t>(whole, kProbeFilePrefixBytes));
+    if (!start) return refused(start.error());
+    auto bytes = probe_header_bytes(start->data(), start->size(), whole, path);
+    if (!bytes) return bytes.error();
+    auto header = fs::read_range(path, 0, bytes.value());
+    if (!header) return refused(header.error());
+    return decode_probe_directory(header->data(), header->size(), whole, path);
+}
+
+Result<ProbeVolumeData> load_probe_chunk(const std::string& path, const ProbeVolumeData& volume, std::size_t index) {
+    if (index >= volume.chunks.size())
+        return make_error("volume '" + volume.id + "' of the light probe file '" + path + "' has " +
+                              std::to_string(volume.chunks.size()) + " chunks, not a chunk " + std::to_string(index),
+                          "Take the index from the volume's directory (load_probe_directory).");
+    const ProbeChunkInfo& chunk = volume.chunks[index];
+    auto bytes = fs::read_range(path, chunk.offset, chunk.size);
+    if (!bytes)
+        return make_error("cannot read the light probe file '" + path + "': " + bytes.error().message,
+                          bytes.error().hint);
+    return decode_probe_chunk(volume, chunk, bytes->data(), bytes->size(), path);
 }
 
 Result<ProbeSet> load_probe_set(const std::string& path) {
@@ -369,14 +452,45 @@ void grid_contribution(const ProbeSet& s, const ProbeGroup& g, Vec3 p, Accum& ac
     acc.used += used - 1;  // add() counted the group once
 }
 
+// What the ProbeVolumes give at a point: the finest brick there first (of two as fine, the first volume by id), and what a
+// volume does not cover (coverage under 1, as in the cell past its faces) is left to the next. Returns the share that is
+// covered.
+float volume_contribution(const ProbeSet& s, Vec3 p, const std::vector<ProbeVolumeRead>& reads, ShL2& sum, int& used) {
+    struct Found {
+        ProbeVolumeSample sample;
+        std::size_t volume = 0;
+    };
+    static thread_local std::vector<Found>
+        found;  // kept per thread: a reading fills only the volumes that cover the point
+    found.clear();
+    for (std::size_t i = 0; i < s.volumes.size() && i < reads.size() && found.size() < kMaxProbeVolumes; ++i) {
+        if (!reads[i].enabled) continue;
+        const ProbeVolumeSample sample = sample_probe_volume(s.volumes[i], p, reads[i].hours, &reads[i].sky);
+        if (sample.coverage > 0.0f) found.push_back({sample, i});
+    }
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
+        return a.sample.spacing != b.sample.spacing ? a.sample.spacing < b.sample.spacing : a.volume < b.volume;
+    });
+    float left = 1.0f;
+    for (std::size_t n = 0; n < found.size() && left > 1e-3f; ++n) {
+        const Found& f = found[n];
+        const float w = left * f.sample.coverage;
+        if (!(w > 0.0f)) continue;
+        for (int k = 0; k < 9; ++k) sum.c[k] += f.sample.sh.c[k] * (reads[f.volume].intensity * w);
+        left -= w;
+        used += f.sample.probesUsed;
+    }
+    return 1.0f - left;
+}
+
 }  // namespace
 
-ProbeLight probe_light_at(const ProbeSet& set, Vec3 p) {
+ProbeLight probe_light_at(const ProbeSet& set, Vec3 p, const std::vector<ProbeVolumeRead>* reads) {
     ProbeLight out;
-    if (!set.baked() || !finite3v(p)) return out;
+    if (!set.any() || !finite3v(p)) return out;
     Accum acc;
     const bool boxed = set.bounds.size() == set.groups.size();
-    for (std::size_t gi = 0; gi < set.groups.size(); ++gi) {
+    for (std::size_t gi = 0; set.baked() && gi < set.groups.size(); ++gi) {
         const ProbeGroup& g = set.groups[gi];
         if (boxed) {
             const ProbeBounds& b = set.bounds[gi];
@@ -395,10 +509,33 @@ ProbeLight probe_light_at(const ProbeSet& set, Vec3 p) {
             }
         }
     }
-    if (!(acc.weight > 0)) return out;
-    for (int k = 0; k < 9; ++k) out.sh.c[k] = acc.sum.c[k] / acc.weight;
-    out.coverage = std::min(1.0f, acc.weight);
-    out.probesUsed = acc.used;
+    float volumes = 0.0f;
+    ShL2 sum;
+    int used = 0;
+    if (!set.volumes.empty()) {
+        std::vector<ProbeVolumeRead> baked;
+        if (reads == nullptr) {
+            for (const ProbeVolumeData& v : set.volumes) baked.push_back(probe_volume_read_baked(v));
+            reads = &baked;
+        }
+        volumes = volume_contribution(set, p, *reads, sum, used);
+    }
+    if (!(volumes > 0.0f)) {  // the groups alone, as in a scene without volumes
+        if (!(acc.weight > 0)) return out;
+        for (int k = 0; k < 9; ++k) out.sh.c[k] = acc.sum.c[k] / acc.weight;
+        out.coverage = std::min(1.0f, acc.weight);
+        out.probesUsed = acc.used;
+        return out;
+    }
+    // The groups fill what the volumes leave.
+    const float groups = acc.weight > 0 ? (1.0f - volumes) * std::min(1.0f, acc.weight) : 0.0f;
+    const float total = volumes + groups;
+    for (int k = 0; k < 9; ++k) {
+        if (groups > 0.0f) sum.c[k] += acc.sum.c[k] * (groups / acc.weight);
+        out.sh.c[k] = sum.c[k] / total;
+    }
+    out.coverage = std::min(1.0f, total);
+    out.probesUsed = used + (groups > 0.0f ? acc.used : 0);
     return out;
 }
 

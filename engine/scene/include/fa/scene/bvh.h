@@ -47,6 +47,9 @@ public:
     bool occluded(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip) const;
     // Distance of the nearest hit, or a negative number for none.
     float nearest(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip) const;
+    // True when a triangle of the tree meets the closed axis-aligned box [lo, hi] (triangles with no area are left out of the
+    // tree). Separating axes in doubles, so the answer is the same on every platform.
+    bool overlaps_box(Vec3 lo, Vec3 hi) const;
 
 private:
     struct Node {

@@ -750,4 +750,85 @@ void update_time_of_day(World& world, float dt) {
     ss.skyMoonPhase = v.sky.moonPhase;
 }
 
+namespace {
+
+// The TimeOfDay that drives the world: the first one that is on.
+const TimeOfDay* active_time_of_day(World& world) {
+    const TypeInfo* type = &World::type_of<TimeOfDay>();
+    if (world.count(type) == 0) return nullptr;
+    for (Entity e : world.entities_with(type)) {
+        if (!usable(world, e) || !world.active_in_hierarchy(e)) continue;
+        if (const TimeOfDay* tod = world.get<TimeOfDay>(e)) return tod;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+std::optional<float> present_time_of_day(World& world) {
+    const TimeOfDay* tod = active_time_of_day(world);
+    return tod ? std::optional<float>(tod->time) : std::nullopt;
+}
+
+std::optional<TimeOfDayAtHour> preview_time_of_day(World& world, double hour) {
+    const TimeOfDay* tod = active_time_of_day(world);
+    if (!tod) return std::nullopt;
+
+    // The authored base, as update_time_of_day() finds it, on a copy: nothing of the world changes.
+    OutdoorState state = tod->rt.outdoor;
+    if (!tod->rt.seen) outdoor_from_json(tod->outdoorBase, state);
+    Light* sunLight = usable(world, tod->sun) ? world.get<Light>(tod->sun) : nullptr;
+    Light* moonLight = usable(world, tod->moon) ? world.get<Light>(tod->moon) : nullptr;
+    if (sunLight && sunLight->type != LightType::Directional) sunLight = nullptr;
+    if (moonLight && moonLight->type != LightType::Directional) moonLight = nullptr;
+    SceneSettings& ss = world.settings();
+    const Targets t{sunLight, moonLight, &ss};
+    float cur[4];
+    float baseVal[kFields][4] = {};
+    for (int i = 0; i < kFields; ++i) {
+        const int n = read_field(Field(i), t, cur);
+        if (n == 0) continue;
+        const float* b = state.slot(kFieldNames[i]).adopt(cur, n);
+        std::memcpy(baseVal[i], b, sizeof(float) * std::size_t(n));
+    }
+    auto colour = [&](Field f) { return Color{baseVal[f][0], baseVal[f][1], baseVal[f][2], baseVal[f][3]}; };
+    OutdoorBase base;
+    if (sunLight) {
+        base.sunColor = colour(SunColor);
+        base.sunIntensity = baseVal[SunIntensity][0];
+    }
+    if (moonLight) {
+        base.moonColor = colour(MoonColor);
+        base.moonIntensity = baseVal[MoonIntensity][0];
+    }
+    base.ambientLight = colour(Ambient);
+    base.fogColor = colour(FogColor);
+    base.tint2D = colour(Tint2D);
+
+    std::shared_ptr<const DayCycleDoc> cycle = tod->rt.cycle;
+    if (!cycle && !tod->cycle.empty())
+        if (auto loaded = load_daycycle(tod->cycle)) cycle = *loaded;
+    SkyInput in;
+    in.hour = wrap24(hour);
+    in.latitude = double(tod->latitude);
+    in.dayOfYear = double(std::clamp(int(tod->dayOfYear), 1, 365));
+    in.northDeg = double(tod->north);
+    const bool tints = ss.skyModel == SkyModel::Physical && ss.skyTintsSun && ss.skyMaterial.empty();
+
+    TimeOfDayAtHour out;
+    out.values = evaluate_time_of_day(in, cycle.get(), base, tints);
+    out.sun = sunLight ? tod->sun : kNullEntity;
+    out.moon = moonLight ? tod->moon : kNullEntity;
+    auto travel = [&](Entity e, Vec3 towardBody) {
+        Vec3 d = towardBody * -1.0f;
+        if (!e.is_null())
+            if (const Entity parent = world.parent(e); !parent.is_null())
+                d = world.world_matrix(parent).transform_dir(d);
+        return length_sq(d) > 1e-12f ? normalize(d) : Vec3{0, -1, 0};
+    };
+    out.sunTravel = travel(out.sun, out.values.sky.sunDir);
+    out.moonTravel = travel(out.moon, out.values.sky.moonDir);
+    return out;
+}
+
 }  // namespace fa

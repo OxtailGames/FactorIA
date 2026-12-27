@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "geo_cache_draw.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world.h"
 #include "fa/render/billboard.h"
 #include "mesh_batch.h"
@@ -257,6 +258,9 @@ public:
     const SortKeyTable& sort_table() const { return sortTable_; }
     // True when the scene's lightmap manifest carries baked light probes this frame.
     bool has_probes() const { return hasProbes_; }
+    // Sky tables of the probe volumes worked out since this scene was made: a frame with the same sky adds none. A test
+    // looks at it.
+    std::size_t sky_tables_computed() const { return probeSkies_.computed; }
     // Forgets the meshes (the world they point into may go away) but keeps the hash cache.
     void reset() {
         meshes_.clear();
@@ -284,6 +288,7 @@ private:
     // Work buffers of build(), kept between frames.
     std::vector<ProbeLight> probeLights_;  // SceneMesh::probe points here; sized once per build, only with baked probes
     bool hasProbes_ = false;
+    ProbeSkyCache probeSkies_;  // the sky tables of the probe volumes: a frame with the same sky works out none
     std::vector<SortFields> fields_;
     std::vector<std::string_view> lodNames_;
     std::vector<std::uint64_t> keys_;
@@ -323,9 +328,16 @@ private:
     bool built_ = false;
 };
 
-// Where a mesh without a lightmap reads the light probes (M73.4d): the MeshRenderer.probeAnchor entity when it is alive, else the centre of the
-// mesh's box (`bmin`..`bmax`, model space) in the world.
+// Where a mesh without a lightmap reads the light probes (M73.4d): the MeshRenderer.probeAnchor entity when it is alive,
+// else the centre of the mesh's box (`bmin`..`bmax`, model space) in the world.
 Vec3 probe_point(const World& world, const MeshRenderer& mr, const Mat4& model, Vec3 bmin, Vec3 bmax);
+// The lattice point near `at` that neighbouring meshes share: the node of a 0.25 m lattice; with ProbeVolumes (`volumes`),
+// with the height kept to 1/32 m.
+Vec3 probe_node(Vec3 at, bool volumes);
+// The light a mesh at `at` is drawn with, `node` being probe_light_at(probe_node(at)). LightProbeGroups alone: `node`.
+// With ProbeVolumes, which keep a wall's two sides apart, `node` only where `at` reads about the same, else what `at` reads.
+ProbeLight probe_drawn_light(const ProbeSet& set, Vec3 at, const std::vector<ProbeVolumeRead>& reads,
+                             const ProbeLight& node);
 
 // `e` is drawn inside `scopeRoot` (entity_active of a Frame with that scopeRoot): with none, active in the hierarchy; with
 // one, the root and the descendants whose own flag and whose ancestors' flags below the root are on.

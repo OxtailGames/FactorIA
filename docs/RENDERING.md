@@ -29,6 +29,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Virtual shadow maps](rendering/RENDERING_VIRTUAL_SHADOWS.md): the sun's and the lamps' shadows in pages.
 - [Reflection probes (M73)](rendering/RENDERING_PROBES.md): the `ReflectionProbe` component, realtime and baked captures, `probe.bake`, `render.probes`, the atlas and its limits.
 - [Light probes and mixed lights](rendering/RENDERING_LIGHT_PROBES.md): `LightProbeGroup`, how the bake stores light for moving objects, what receives it, and what a light of each mode does to each receiver.
+- [Probe volumes](rendering/RENDERING_PROBE_VOLUMES.md): `ProbeVolume`, probes that place themselves around the level, `probes.preview`, the sky and the hour of the baked bounce light.
 - [Transmission, volume and the material cost](rendering/RENDERING_TRANSMISSION.md): glass and liquids (`transmission`, `thickness`, `attenuationColor`, `attenuationDistance`), what the refraction costs, and the `render.material_cost` view.
 - [The retro 3D look (M80.4)](rendering/RENDERING_RETRO3D.md): vertex snapping, affine mapping, nearest filter, colour depth with dither and linear fog, per mesh or per scene.
 - [Sprites in 3D (billboards)](rendering/RENDERING_BILLBOARDS.md): `Billboard`, lit and shadow-casting sprites with an alpha cutout, the three modes.

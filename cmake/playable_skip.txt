@@ -126,6 +126,11 @@ case: knockback: the default speed is 6 m/s, which is 6 times pixelsPerMeter in 
 # test_floating_origin.cpp: 2 of 12 cases
 case: floating origin: the world points components hold move with a rebase
 case: floating origin: an additive load places what it loads at its absolute position
+# test_probe_volume.cpp: the cases that put a ProbeVolume in a World (Feature::Lighting3D; the other cases bake plain triangles)
+case: probe volume: probe_light_at prefers a volume, leaves the rest to the groups and follows the present sky
+case: probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale
+case: probe volume: the sky tables are kept: a still frame computes none, a changed sky computes its one
+case: probe volume: stale sees what a mesh file holds and whether a mesh casts shadows
 # test_gltf_check.cpp: 1 of 16 cases
 case: gltf limits: an Animator resolves its skeleton again when the limits change, in both directions
 # test_heightfield3d_scene.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
