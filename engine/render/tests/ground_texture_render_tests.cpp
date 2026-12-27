@@ -317,3 +317,36 @@ TEST_CASE("ground texture: two terrains, two cameras and a hole") {
     set_ground(w, left, false);
     CHECK(differences(layered, settled(g, w)).first < 0.03f);
 }
+
+TEST_CASE("ground texture: a mesh with groundBlend fades into the ground at its base, and only with a ground texture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat_blend.png", false);
+    World w;
+    add_camera(w, {0, 14.0f, 40.0f}, 0.0f, true, 9.0f);  // looks along -z: 10 pixels a metre, y = 14 in the middle
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);  // flat at y = 10, green on the left third (x < -20)
+    const Entity rock = make(w, "rock", {-32.0f, 13.0f, 0.0f});
+    {
+        auto& m = w.add<MeshRenderer>(rock);
+        m.mesh = "cube";
+        m.color = Color{0.9f, 0.9f, 0.9f, 1};
+        m.groundBlend = 3.0f;
+        w.get<Transform>(rock)->scale = {8.0f, 8.0f, 8.0f};  // from y = 9 to 17
+    }
+    w.get<Transform>(w.find("cam"))->position.x = -32.0f;
+    // The pixel of the front face at the height y.
+    auto at = [](const Image& img, float y) { return img.pixel(160, int(std::floor(90.0f - (y - 14.0f) * 10.0f))); };
+    auto white = [](const Color& c) { return std::fabs(c.r - c.g) < 0.08f && std::fabs(c.g - c.b) < 0.12f; };
+    auto green = [](const Color& c) { return c.g > c.r + 0.08f && c.g > c.b + 0.08f; };
+    const Image plain = settled(g, w);
+    CHECK(white(at(plain, 10.2f)));  // no ground texture: the mesh as it is
+    set_ground(w, ground, true);
+    const Image img = settled(g, w);
+    CHECK(green(at(img, 10.1f)));
+    CHECK(white(at(img, 14.0f)));
+    CHECK(white(at(img, 16.5f)));
+    CHECK(g.renderer.stats().meshes == 1);  // drawn by itself, over the ground
+    w.get<MeshRenderer>(rock)->groundBlend = 0.0f;
+    CHECK(white(at(settled(g, w), 10.1f)));
+}

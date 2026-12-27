@@ -41,6 +41,7 @@ struct GroundSource {
     Mat4 model;
     float sizeX = 0.0f, sizeZ = 0.0f, texelsPerMetre = 32.0f;
     float lowest = 0.0f, highest = 0.0f;  // the terrain's local heights
+    float heightOffset = 0.0f, heightScale = 0.0f;
     const TerrainHeights* heights = nullptr;
     Color grey;  // scene space: what a layer without a picture shows
     bool linear = false;

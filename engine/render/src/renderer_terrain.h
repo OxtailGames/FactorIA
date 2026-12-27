@@ -35,6 +35,7 @@ struct TerrainDraw {
     // layers are blended per pixel.
     float ground[4][4] = {{-1.0f, 0.0f, 0.0f, 0.0f}};
     GroundSource source;  // set (source.draw) for a Terrain with groundTexture on
+    int groundRecord = -1;  // of MeshRenderer.groundBlend in the job's light data texture (GroundTextures::append)
     TextureAsset* textures[4]{};  // the heights, the albedo array, the normal array, the control array (the splat maps)
     TextureAsset* holes =
         nullptr;  // the R8 holes texture (a 1 x 1 one when there are none): the VERTEX stage's copy of the control slot

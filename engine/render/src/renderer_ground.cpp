@@ -82,13 +82,14 @@ std::uint64_t overlay_hash(const GroundOverlay& o, const Mat4& toLocal) {
     return h;
 }
 
-bool stands_on(const std::vector<TerrainDraw*>& grounds, const std::vector<Mat4>& toLocal, Vec3 worldPoint) {
+// The first of `grounds` that `worldPoint` is over (or under), -1 = none.
+int stands_on(const std::vector<TerrainDraw*>& grounds, const std::vector<Mat4>& toLocal, Vec3 worldPoint) {
     for (std::size_t i = 0; i < grounds.size(); ++i) {
         const Vec3 p = toLocal[i].transform_point(worldPoint);
         if (std::fabs(p.x) <= grounds[i]->source.sizeX * 0.5f && std::fabs(p.z) <= grounds[i]->source.sizeZ * 0.5f)
-            return true;
+            return int(i);
     }
-    return false;
+    return -1;
 }
 
 // A road, a path or a painted patch: what of a MeshRenderer can be composed (the rest is drawn by itself).
@@ -160,7 +161,7 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
     for (std::size_t i = 0; i < meshes.size(); ++i) {
         const MeshItem& mi = meshes[i];
         if (i < meshCount && composable(mi, blended[i] != 0, in.assets->virtual_textures()) &&
-            stands_on(grounds, toLocal, mi.model.transform_point((mi.mesh->bmin + mi.mesh->bmax) * 0.5f))) {
+            stands_on(grounds, toLocal, mi.model.transform_point((mi.mesh->bmin + mi.mesh->bmax) * 0.5f)) >= 0) {
             overlays_of(mi, in.linear, overlays);
             // What the main pass would have asked of texture streaming: the whole picture, the page decides what it reads.
             for (std::size_t k = overlays.size() - mi.mesh->parts.size(); k < overlays.size(); ++k)
@@ -168,6 +169,16 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
                      {overlays[k].albedo, overlays[k].normal, overlays[k].mr, overlays[k].occlusion})
                     in.assets->want_texture(t, 0.0f);
             continue;
+        }
+        MeshItem& blends = meshes[i];
+        if (i < meshCount && blended[i] == 0 && blends.mr && blends.mr->groundBlend > 0.0f && blends.mesh &&
+            !blends.terrain && !blends.impostor && !blends.water && !blends.shell && !blends.canvas) {
+            const int under = stands_on(
+                grounds, toLocal, blends.model.transform_point((blends.mesh->bmin + blends.mesh->bmax) * 0.5f));
+            if (under >= 0) {
+                blends.groundUnder = grounds[std::size_t(under)];
+                blends.groundKey = blends.groundUnder->source.entity;
+            }
         }
         if (kept != i) {
             meshes[kept] = std::move(meshes[i]);
@@ -188,7 +199,7 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
         const Mat4 box = in.world->world_matrix(e);
         for (float f : box.m)
             if (!std::isfinite(f)) return;
-        if (!stands_on(grounds, toLocal, box.transform_point(Vec3{0.0f, 0.0f, 0.0f}))) return;
+        if (stands_on(grounds, toLocal, box.transform_point(Vec3{0.0f, 0.0f, 0.0f})) < 0) return;
         composed.push_back(e.bits());
         GroundOverlay o;
         o.key = mix_hash(e.bits(), 0xdecaull);
@@ -732,12 +743,14 @@ void GroundTextures::compose(Gpu& gpu, const TextureAsset* white) {
 void GroundTextures::append(std::vector<float>& texels, int& rows) {
     for (Record* r : job_) {
         r->base = -1;
+        r->source.draw->groundRecord = -1;
         float(&ground)[kGroundRows][4] = r->source.draw->ground;
         ground[0][0] = -1.0f;
         if (!cache_.ready(r->id)) continue;
         const std::vector<float>& table = cache_.table(r->id);
         const std::size_t base = std::size_t(rows) * kLightTextureWidth;
-        const std::size_t count = (table.size() + 3) / 4;
+        const std::size_t entries = (table.size() + 3) / 4;
+        const std::size_t count = entries + 6;  // and the record of groundBlend
         const std::size_t more = (count + kLightTextureWidth - 1) / kLightTextureWidth;
         texels.resize((base + more * kLightTextureWidth) * 4, 0.0f);
         std::copy(table.begin(), table.end(), texels.begin() + std::ptrdiff_t(base * 4));
@@ -750,6 +763,18 @@ void GroundTextures::append(std::vector<float>& texels, int& rows) {
             {float(g.height) / r->sizeZ, r->linear ? 1.0f : 0.0f, 0.0f, 0.0f},
             {0.0f, 0.0f, 0.0f, 0.0f}};
         std::memcpy(ground, values, sizeof values);
+        // What a mesh reads to fade into this ground (mesh_common.glsl fa_ground_blend).
+        const GroundSource& src = r->source;
+        const Mat4 toLocal = src.model.inverse();
+        const float up = length(Vec3{src.model.at(1, 0), src.model.at(1, 1), src.model.at(1, 2)});
+        float record[6][4] = {{toLocal.at(0, 0), toLocal.at(1, 0), toLocal.at(2, 0), toLocal.at(3, 0)},
+                              {toLocal.at(0, 1), toLocal.at(1, 1), toLocal.at(2, 1), toLocal.at(3, 1)},
+                              {toLocal.at(0, 2), toLocal.at(1, 2), toLocal.at(2, 2), toLocal.at(3, 2)},
+                              {float(base), float(g.width), float(g.height), float(side_ * kPagePx)},
+                              {1.0f / r->sizeX, 1.0f / r->sizeZ, float(g.levels()), r->linear ? 1.0f : 0.0f},
+                              {src.heightOffset, src.heightScale, up, 0.0f}};
+        std::memcpy(texels.data() + (base + entries) * 4, record, sizeof record);
+        src.draw->groundRecord = int(base + entries);
     }
 }
 

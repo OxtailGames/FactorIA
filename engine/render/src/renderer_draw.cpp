@@ -88,6 +88,8 @@ struct Renderer::Impl::PartDraw {
     bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
     bool clamp = false;    // a WorldCanvas's image: clamped to its edges instead of repeated
     bool clip = false;     // `mat` is the engine's clip material (renderer_clip.h): the part's own alphaMode "clip"
+    // MeshRenderer.groundBlend: the ground's atlas goes in the place of the (absent) emissive map.
+    bool groundBlend = false;
     // The virtual textures this draw reads from their pages (vt_bind; null = the whole copy), in the order of fa_vt.
     const render::VtUse* vt[render::kVtMaps]{};
 };
@@ -5352,6 +5354,7 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
     d.occlusion = d.error || !part.occlusionTex ? white : part.occlusionTex;
     d.emissive = d.error || !part.emissiveTex ? white : part.emissiveTex;
+    d.groundBlend = !d.error && mi.groundUnder && mi.groundUnder->groundRecord >= 0 && d.emissive == white;
     if (mi.lm.mesh && mi.lm.page) d.lightmap = mi.lm.page->view;
     return d;
 }
@@ -5850,6 +5853,9 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
             fu.fa_model_emissive[i] *= k;
         }
     }
+    // MeshRenderer.groundBlend (fa_ground_blend): the record of the terrain under the mesh and the metres of the fade.
+    fu.fa_retro_b[3] = d.groundBlend ? float(mi.groundUnder->groundRecord + 1) : 0.0f;
+    fu.fa_leaf_b[3] = d.groundBlend ? mi.mr->groundBlend : 0.0f;
     return fu;
 }
 
@@ -5948,6 +5954,7 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
                                                VIEW_mesh_fa_occlusion_tex, VIEW_mesh_fa_emissive_tex};
     for (int k = 0; k < render::kVtMaps; ++k)
         if (d.vt[k]) b.views[kVtViews[k]] = d.vt[k]->view.atlas;
+    if (d.groundBlend && !shadowPass) b.views[VIEW_mesh_fa_emissive_tex] = grounds.colour_atlas();
     b.views[VIEW_mesh_fa_lightmap] = d.lightmap.id ? d.lightmap : white->view;
     // M79-P4b-1: the per-pixel GI image takes the lightmap slot of an opaque draw that has no lightmap (fill_fs sets fa_gi_px for the same draws).
     if (!shadowPass && opaquePhase && !d.lightmap.id && ctx.giPixel.view.id)

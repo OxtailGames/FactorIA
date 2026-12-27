@@ -1317,6 +1317,8 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
             s.texelsPerMetre = t.groundTexelsPerMetre;
             s.lowest = std::min(t.heightOffset, t.heightOffset + t.heightScale);
             s.highest = std::max(t.heightOffset, t.heightOffset + t.heightScale);
+            s.heightOffset = t.heightOffset;
+            s.heightScale = t.heightScale;
             s.heights = en->heights.get();
         }
         j.draw = &d;
