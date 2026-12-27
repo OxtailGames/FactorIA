@@ -267,3 +267,18 @@ TEST_CASE("shader cache: on Vulkan a stage given as text is base64 SPIR-V, decod
     });
     CHECK(asIs);
 }
+
+TEST_CASE("shader cache: a Metal function is kept out of line, and only that one") {
+    const std::string source =
+        "static inline __attribute__((always_inline))\n"
+        "float fa_shadow_sun_at(float3 p)\n{\n    return 1.0;\n}\n"
+        "static inline __attribute__((always_inline))\n"
+        "float fa_shadow_sun(thread const float3& world)\n{\n    return fa_shadow_sun_at(world);\n}\n";
+    std::string out;
+    REQUIRE(fa::render::metal_out_of_line(source, "fa_shadow_sun", out));
+    CHECK(out.find("static __attribute__((noinline))\nfloat fa_shadow_sun(thread") != std::string::npos);
+    CHECK(out.find("static inline __attribute__((always_inline))\nfloat fa_shadow_sun_at(") == 0);
+    std::string untouched = "as before";
+    CHECK_FALSE(fa::render::metal_out_of_line(source, "fa_shadow_local", untouched));
+    CHECK(untouched == "as before");
+}

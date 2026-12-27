@@ -55,6 +55,10 @@ denoiser applies its own rules to its history.
 baked and `fa_rt_many` adds `diffuse_color * D + spec_color * S` from the texel of the fragment, or of the neighbour with the nearest
 depth when its own shows another surface.
 
+On Metal `fa_rt_many` is a real call (`metal_out_of_line`, `shader_cache.h`): inline, Apple's GPU compiler stops while it emits any
+cut-out program of the mesh (`METAL_CREATE_RPS_FAILED`), whatever the number of texels it reads. A change that renames it must keep
+the name there; `fa_test_render -tc='alpha clip*,billboard:*,mirrored*'` shows the failure.
+
 `rt_many_takes` accepts the standard shading of a surface the prepass and G-buffer hold, terrain included. It refuses impostors,
 water, shells, materials with their own shader, subsurface scattering and the material layers (clear coat, sheen, anisotropy, hair,
 leaf light, a changed specular term). Those draws keep the raster loop and the maps.
