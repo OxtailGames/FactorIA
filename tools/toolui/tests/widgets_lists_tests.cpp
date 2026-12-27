@@ -2981,3 +2981,39 @@ TEST_CASE("list: a rename selects the part the model says, and a refused name st
     CHECK_FALSE(s.has(field));
     CHECK_FALSE(last.renamed);
 }
+
+TEST_CASE("list: followEnd keeps the last row in sight until the view is scrolled back") {
+    Listed l(100, [](ListProps& props) { props.followEnd = true; });
+    l.stage.frame();
+    CHECK(l.shows("k99"));
+    CHECK_FALSE(l.shows("k0"));
+    const auto add = [&l](int n) {
+        for (int i = 0; i < n; ++i) {
+            const std::string k = std::to_string(l.model.items.size());
+            l.model.items.push_back({"k" + k, "Row " + k, {}});
+        }
+        l.model.changed();
+        l.stage.frame();
+        l.stage.frame();
+    };
+    add(50);
+    CHECK(l.shows("k149"));
+    // Scrolled back: the rows seen stay where they are.
+    const fa::Vec2 at = toolui_test::middle(l.stage, "l/view/rows");
+    l.stage.ui.feed(InputEvent::wheel(at.x, at.y, 0, -3));
+    l.stage.frame();
+    l.stage.frame();
+    CHECK_FALSE(l.shows("k149"));
+    REQUIRE(l.shows("k139"));
+    add(50);
+    CHECK(l.shows("k139"));
+    CHECK_FALSE(l.shows("k199"));
+    // Down to the end again: it goes on with them.
+    for (int i = 0; i < 100; ++i) {
+        l.stage.ui.feed(InputEvent::wheel(at.x, at.y, 0, 30));
+        l.stage.frame();
+    }
+    CHECK(l.shows("k199"));
+    add(50);
+    CHECK(l.shows("k249"));
+}

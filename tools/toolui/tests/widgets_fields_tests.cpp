@@ -604,3 +604,49 @@ TEST_CASE("toolui widgets: a field given the keyboard back has its caret where i
     s.type("new");
     CHECK(f.value == "new");
 }
+
+TEST_CASE("text field: reset takes the value again while it is typed in, and takesTab keeps Tab") {
+    std::string value;
+    std::uint64_t reset = 0;
+    bool takesTab = false;
+    TextFieldResult last;
+    bool tabbed = false;
+    Stage stage([&](Ui& ui) {
+        for (const FieldInput& input : ui.response(ui.child_id("f")).input)
+            if (input.kind == FieldInput::Kind::Key && input.key == UiKey::Tab) tabbed = true;
+        TextFieldProps p;
+        p.name = literal_text("Line");
+        p.value = value;
+        p.reset = reset;
+        p.takesTab = takesTab;
+        p.reportsEdits = false;
+        last = text_field(ui, "f", p);
+        TextFieldProps other;
+        other.name = literal_text("Other");
+        text_field(ui, "g", other);
+    });
+    stage.frame();
+    stage.focus("f");
+    stage.frame();
+    stage.ui.feed(InputEvent::typed("abc", 1.0));
+    stage.frame();
+    CHECK(last.value == "abc");
+    value = "recalled";
+    stage.frame();
+    CHECK(last.value == "abc");  // typed in: it keeps its own
+    ++reset;
+    stage.frame();
+    CHECK(last.value == "recalled");
+    stage.ui.feed(InputEvent::typed("!", 2.0));
+    stage.frame();
+    CHECK(last.value == "recalled!");
+    takesTab = true;
+    stage.frame();
+    stage.press(UiKey::Tab);
+    stage.frame();
+    CHECK(tabbed);
+    CHECK(stage.ui.focus() == "test/f");
+    stage.press(UiKey::Tab, mods::kShift);
+    stage.frame();
+    CHECK(stage.ui.focus() != "test/f");
+}

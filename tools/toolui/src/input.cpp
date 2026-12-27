@@ -1284,7 +1284,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         }
     }
     if (key == UiKey::Tab && plain) {
-        if (n && n->input.tabs && n->enabled) {
+        if (n && n->input.tabs && n->enabled && !(n->input.tabsOnly && (held & mods::kShift))) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
             return;

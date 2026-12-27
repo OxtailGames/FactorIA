@@ -20,6 +20,7 @@ struct FieldState {
     bool active = false;         // the keyboard was in it
     bool editing = false;        // typed in and neither committed nor cancelled
     bool keepSelection = false;  // the press that gave it the keyboard selects all: its click moves nothing
+    std::uint64_t reset = 0;     // TextFieldProps::reset as it was last seen
 };
 
 constexpr std::string_view kDot = "\xE2\x80\xA2";  // U+2022, what a password shows for each character
@@ -112,12 +113,19 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     edit.oneWord = props.password;
     // The Ui ended the edit while the field was away: what it held then is the caller's to say now.
     if (state.editing && props.reportsEdits && !ui.editing(id)) state.editing = state.active = false;
-    if (!state.active || (!state.editing && props.value != state.seen)) {
+    const bool again = props.reset != state.reset;
+    if (again && state.editing) {
+        state.editing = false;
+        if (props.reportsEdits) ui.edit_cancel(id);
+    }
+    if (!state.active || again || (!state.editing && props.value != state.seen)) {
         std::string fresh = text_edit::sanitize(props.value, true);
         if (fresh != edit.text) history.clear();
         edit.text = std::move(fresh);
         text_edit::normalize(edit);
     }
+    if (again) edit.caret = edit.anchor = text_edit::length(edit);
+    state.reset = props.reset;
     state.seen = props.value;
     const std::string atStart = edit.text;
 
@@ -359,6 +367,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;
+    root.input.tabs = root.input.tabsOnly = props.takesTab;
     root.input.escape = props.holdsEscape || (state.editing && edit.text != state.before);  // Escape first puts it back
     root.layout.gap = Space::X2;
     widget::apply_common(root, props);

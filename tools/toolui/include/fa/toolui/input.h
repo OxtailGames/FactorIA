@@ -214,6 +214,7 @@ struct Interaction {
     bool passRedo = false;  // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
     bool arrows = false;    // takes the arrows, Home, End and the page keys itself (a slider)
     bool tabs = false;      // takes Tab itself (an editor of several lines)
+    bool tabsOnly = false;  // with `tabs`: Shift+Tab is not its own, and moves the keyboard back
     bool set = false;       // takes a value from the registry
     bool context = false;   // has a context menu: the right button, Shift+F10, the menu key
     bool foreign = false;   // another owner's rectangle: what happens inside it is the host's

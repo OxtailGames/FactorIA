@@ -35,6 +35,12 @@ struct TextFieldProps {
     // When the keyboard comes to it, only the first this many bytes are selected (a file's name without its
     // extension); 0: all of it.
     std::size_t selectBytes = 0;
+    // Another number: the field takes `value` again, with the caret at its end, even while it is being typed in (a
+    // command line that brings back what was typed before).
+    std::uint64_t reset = 0;
+    // Tab comes to the field, which does nothing with it: the host reads it from Ui::response (a completion). Shift+Tab
+    // still moves the keyboard back.
+    bool takesTab = false;
     bool errorFloats = false;  // `error` floats under the field instead of taking room (a field in a row)
 };
 struct TextFieldResult : WidgetResult {

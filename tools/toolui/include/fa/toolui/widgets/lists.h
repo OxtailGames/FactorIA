@@ -304,6 +304,7 @@ struct ListResult : WidgetResult {
     // false while a slow operation on many rows goes on over several builds: the sort of a table (the old order is
     // shown), the reading of a tree (the old rows, or the first ones) or the search for a typed name.
     bool settled = true;
+    bool atEnd = true;  // of a list: its last row is in sight at the bottom (ListProps::followEnd)
 };
 
 // ---- List ------------------------------------------------------------------------------------------------------------
@@ -318,6 +319,9 @@ struct ListProps {
     bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;                   // shown while there are no rows
+    // The view starts at its last row and stays there while rows are added, for as long as it is there: once it is
+    // scrolled back the rows stay where they are, and going down to the end again takes it up (ListResult::atEnd).
+    bool followEnd = false;
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
     std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
     DragSource drag;                                   // rows can be dragged
