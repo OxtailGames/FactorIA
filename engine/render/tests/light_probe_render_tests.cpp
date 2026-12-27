@@ -19,6 +19,7 @@
 #include "fa/scene/lightmap_uv.h"
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
+#include "fa/scene/time_of_day.h"
 #include "fa/scene/world_index.h"
 #include "gpu/recording_device.h"
 #include "probe_volume_gpu.h"
@@ -1696,4 +1697,106 @@ TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU t
     RendererTestAccess::deny_probe_captures(g.renderer, false);
     CHECK(centre(baked) > 0.3f);
     CHECK(centre(fallback) == doctest::Approx(centre(baked)).epsilon(0.02));
+}
+
+TEST_CASE("light probes: the sets of a ProbeVolume baked by hours follow TimeOfDay, in a streamed world too") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = make(w, "gi", {0, 1.25f, 0});
+    auto& v = w.add<ProbeVolumeComponent>(gi);
+    v.fitScene = false;
+    v.size = {4, 2.5f, 3};
+    v.minSpacing = 1.0f;
+    v.skyOcclusion = false;
+    v.hours = Json::array({0, 6, 12, 18});
+    const Entity dayEntity = make(w, "day", {0, 0, 0});
+    w.add<TimeOfDay>(dayEntity);
+    const auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    const ProbeVolumeSpec& spec = specs.value()[0];
+    BakeScene scene;
+    ProbePlacement placement = spec.placement;
+    add_bake_box(scene, placement, {-3, -0.2f, -2}, {3, 0, 2});
+    const auto layout = place_probe_bricks(placement);
+    REQUIRE(layout);
+    std::vector<ProbeHourScene> hours;
+    for (const auto& [hour, sky] : {std::pair{0.0f, 0.1f}, {6.0f, 0.4f}, {12.0f, 0.9f}, {18.0f, 0.6f}}) {
+        ProbeHourScene h;
+        h.hour = hour;
+        h.sky.zenith = h.sky.horizon = h.sky.ground = {sky, sky, sky};
+        hours.push_back(std::move(h));
+    }
+    BakeSettings st;
+    st.samples = 64;
+    st.bounces = 0;
+    ProbeSet set;
+    set.volumes.resize(1);
+    REQUIRE(bake_probe_volume(scene, hours, layout.value(), st, spec.bake, {}, set.volumes[0]));
+    REQUIRE(set.volumes[0].sets() == 4);
+    set.volumes[0].id = spec.id;
+    set.volumes[0].hash = spec.hash;
+    set.volumes[0].cellSize = 2.0;
+    write_probe_bake(w, "hours", set);
+    black_sky(w);
+    add_camera(w, {0, 2.5f, 3.5f}, {0, 0, 0});
+    Entity floor = make(w, "floor", {0, -0.1f, 0});
+    w.add<MeshRenderer>(floor).mesh = "cube";
+    w.get<Transform>(floor)->scale = {6, 0.2f, 4};
+
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    auto red = [](const Image& img) { return img.pixel(img.width / 2, img.height / 2).r; };
+    // The first picture after the clock moves: a jump of hour is in it.
+    auto at = [&](float time) {
+        w.get<TimeOfDay>(dayEntity)->time = time;
+        return g.render(w);
+    };
+    with_all_blocks(g, w);
+    const float noon = red(at(12));
+    const float morning = red(at(6)), evening = red(at(18)), night = red(at(0));
+    CHECK(night < morning);
+    CHECK(morning < evening);
+    CHECK(evening < noon);
+    CHECK(red(at(9)) > morning);
+    CHECK(red(at(9)) < noon);
+    // Across midnight, and across every set: no step.
+    CHECK(std::fabs(red(at(23.9f)) - night) < 0.03f);
+    CHECK(std::fabs(red(at(0.1f)) - night) < 0.03f);
+    for (const float hour : {0.0f, 6.0f, 12.0f, 18.0f}) {
+        CAPTURE(hour);
+        CHECK(std::fabs(red(at(std::fmod(hour + 23.99f, 24.0f))) - red(at(hour + 0.01f))) <= 1.5f / 255.0f);
+    }
+    // A clock that stands does no work, and the picture is a function of the hour.
+    const Image first = at(9);
+    CHECK(counters().resolved > 0);
+    const Image still = g.render(w);
+    CHECK(counters().resolved == 0);
+    CHECK(counters().uploads == 0);
+    at(20);
+    CHECK(diff_images(at(9), first, 0.0f).maxError <= 1.0 / 255.0);
+    CHECK(diff_images(still, first, 0.0f).maxError <= 1.0 / 255.0);
+
+    // A cell that arrives brings its hours.
+    WorldCellSet all, none;
+    for (std::int32_t j = -3; j <= 3; ++j)
+        for (std::int32_t i = -3; i <= 3; ++i) all.all.push_back({i, j});
+    all.in = none.all = all.all;
+    none.version = 1;
+    all.version = 2;
+    for (int i = 0; i < 1000; ++i) {
+        g.renderer.set_streamed_cells(w, &none);
+        g.render(w);
+        if (g.renderer.probe_volumes_ready(w, true)) break;
+    }
+    CHECK(counters().used == 0);
+    for (int i = 0; i < 1000; ++i) {
+        g.renderer.set_streamed_cells(w, &all);
+        g.render(w);
+        if (g.renderer.probe_volumes_ready(w, true)) break;
+    }
+    g.renderer.set_streamed_cells(w, &all);
+    CHECK(diff_images(g.render(w), first, 0.0f).maxError <= 2.0 / 255.0);
+    g.renderer.set_streamed_cells(w, nullptr);
 }
