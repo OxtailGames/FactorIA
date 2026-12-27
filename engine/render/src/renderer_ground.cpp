@@ -100,7 +100,9 @@ bool composable(const MeshItem& mi, bool blended, AssetVirtual& virtuals) {
           !mi.shell && !mi.foliage && !mi.crowd && !mi.hlod && !mi.canvas && !blended))
         return false;
     const MeshRenderer& mr = *mi.mr;
-    if (mr.unlit) return false;
+    // Unlit ones have their own look, and levels of detail differ from camera to camera, which would compose the pages
+    // under them again for each.
+    if (mr.unlit || (mr.lods.is_array() && !mr.lods.empty())) return false;
     const bool glows = mr.emissiveStrength > 0.0f;
     if (glows && (mr.emissive.r > 0.0f || mr.emissive.g > 0.0f || mr.emissive.b > 0.0f)) return false;
     for (const SubMesh& part : mi.mesh->parts) {
@@ -220,7 +222,7 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
     for (auto& d : decals) overlays.push_back(d.second);
     std::sort(composed.begin(), composed.end());
 
-    in.textures->begin_job(in.serial, in.world, std::move(overlays), in.complete);
+    in.textures->begin_job(in.serial, in.world, in.cameraTags, std::move(overlays), in.complete);
     for (TerrainDraw* d : grounds) {
         GroundSource s = d->source;
         s.draw = d;
@@ -368,8 +370,8 @@ void GroundTextures::release(Record& r) {
     r.id = 0;
 }
 
-void GroundTextures::begin_job(std::uint64_t serial, const World* world, std::vector<GroundOverlay> overlays,
-                               bool complete) {
+void GroundTextures::begin_job(std::uint64_t serial, const World* world, std::uint64_t cameraTags,
+                               std::vector<GroundOverlay> overlays, bool complete) {
     if (serial != serial_) {
         serial_ = serial;
         composedFrame_ = 0;
@@ -385,6 +387,7 @@ void GroundTextures::begin_job(std::uint64_t serial, const World* world, std::ve
     ++jobs_;
     cache_.begin_frame(serial);
     world_ = world;
+    tags_ = cameraTags;
     overlays_ = std::move(overlays);
     complete_ = complete;
     job_.clear();
@@ -469,7 +472,7 @@ void GroundTextures::want(Record& r, const GroundView& v, int level, int x, int 
 
 void GroundTextures::add(const GroundSource& s, const GroundView& view) {
     if (state_ <= 0 || !s.draw || !s.heights || !(s.sizeX > 0.0f) || !(s.sizeZ > 0.0f)) return;
-    Record& r = records_[{world_, s.entity}];
+    Record& r = records_[{world_, tags_, s.entity}];
     const float tpm = std::clamp(s.texelsPerMetre, 0.25f, 512.0f);
     auto texels = [&](float metres) {
         return int(std::clamp(std::ceil(metres * tpm), 1.0f, float(kGroundMaxTexels)));

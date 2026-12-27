@@ -347,6 +347,17 @@ TEST_CASE("ground texture: a mesh with groundBlend fades into the ground at its 
     CHECK(white(at(img, 14.0f)));
     CHECK(white(at(img, 16.5f)));
     CHECK(g.renderer.stats().meshes == 1);  // drawn by itself, over the ground
+    // The virtualPages view colours the ground by the level of the pages it reads.
+    World above;
+    add_camera(above, {0, 60, 0}, -90.0f, true, 20.0f);
+    add_sun(above);
+    set_ground(above, add_terrain(above, heightmap), true);
+    const Image lit = settled(g, above);
+    g.renderer.set_debug_view(DebugView::VirtualPages);
+    const Image pages = settled(g, above);
+    g.renderer.set_debug_view(DebugView::None);
+    CHECK(differences(lit, pages).second > 0.5f);
+    CHECK(differences(lit, settled(g, above)).second == 0.0f);
     w.get<MeshRenderer>(rock)->groundBlend = 0.0f;
     CHECK(white(at(settled(g, w), 10.1f)));
 }

@@ -3174,14 +3174,15 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("inGroundTexture", &MeshRenderer::inGroundTexture,
                "For a static mesh lying on a terrain with groundTexture on (a road, a path, a painted patch): it is "
                "composed once into the terrain's texture, seen from above, instead of drawn by itself. The faces that "
-               "look down are not composed; its colour, normal, roughness, metallic and occlusion are; it casts no "
-               "shadow of its own unless castShadows, and rays (shadows, reflections, GI) still see the mesh. A mesh "
-               "with a custom material, a skeleton or blending is drawn by itself as before. Moving or changing it "
+               "look down are not composed; its colour, normal, roughness, metallic and occlusion are. A composed "
+               "mesh casts no shadow and rays (shadows, reflections, GI) do not see it, as they do not see the "
+               "terrain. An unlit, glowing, blended, skinned or virtual textured mesh, one with levels of detail or a "
+               "custom material and one whose centre is over no such terrain are drawn by themselves as before. Moving or changing it "
                "recomposes the pages under it. Default false (docs/rendering/RENDERING_GROUND.md).")
         .field("groundBlend", &MeshRenderer::groundBlend,
                "Metres: for a mesh standing on a terrain with groundTexture on, its colour, normal and roughness fade "
                "into the ground's over this height above it, so a rock or a wall meets the ground without a hard "
-               "edge. 0 (default) = off. Not with a custom material or an emissive texture "
+               "edge. 0 (default) = off. Not with a custom material, blending or an emissive texture "
                "(docs/rendering/RENDERING_GROUND.md).")
         .range(0, 100)
         .field(

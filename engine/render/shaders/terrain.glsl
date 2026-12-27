@@ -278,6 +278,13 @@ float fa_t_ground(in SurfaceInput i, inout Surface g, float biasScale) {
     g.roughness = rb.z;
     g.metallic = rc.x;
     g.occlusion = rc.y;
+    if (fa_t_g3.x > 0.0) {  // the virtualPages debug view: the colour of the level, black along the edges of its pages
+        vec2 inside = mod(clamp(uv, vec2(0.0), vec2(1.0)) * fa_t_g0.yz * exp2(-low), 128.0);
+        vec2 to_edge = min(inside, 128.0 - inside);
+        vec3 hue = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + low * 0.19));
+        g.albedo = min(to_edge.x, to_edge.y) < 2.0 ? vec3(0.0) : hue;
+        return 0.0;
+    }
     return clamp(-level, 0.0, 1.0) * (1.0 - rc.z);
 }
 

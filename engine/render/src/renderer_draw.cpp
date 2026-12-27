@@ -2187,6 +2187,12 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             gg.world = &world;
             gg.scopeRoot = fr.scopeRoot;
             gg.drawn = tv.drawn;
+            if (masked)
+                for (const auto* tags : {&fr.mask.show(), &fr.mask.hide()}) {
+                    gg.cameraTags = gg.cameraTags * 1099511628211ull + tags->size() + 1;
+                    for (const std::string& tag : *tags)
+                        gg.cameraTags = gg.cameraTags * 1099511628211ull + std::hash<std::string>{}(tag);
+                }
             gg.assets = assets.get();
             gg.view.viewProj = fr.cam.viewProj;
             gg.view.z01 = z01;
@@ -5354,7 +5360,7 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
     d.occlusion = d.error || !part.occlusionTex ? white : part.occlusionTex;
     d.emissive = d.error || !part.emissiveTex ? white : part.emissiveTex;
-    d.groundBlend = !d.error && mi.groundUnder && mi.groundUnder->groundRecord >= 0 && d.emissive == white;
+    d.groundBlend = !d.error && (!d.mat || d.clip) && mi.groundUnder && mi.groundUnder->groundRecord >= 0 && d.emissive == white;
     if (mi.lm.mesh && mi.lm.page) d.lightmap = mi.lm.page->view;
     return d;
 }
@@ -5928,6 +5934,8 @@ void Renderer::Impl::material_inputs(const MeshItem& mi, MaterialAsset* mat, Mat
         constexpr std::size_t kOwnRows = sizeof(mi.terrain->params) / sizeof(mi.terrain->params[0]);
         std::memcpy(in.params[kOwnRows], mi.terrain->ground, sizeof(mi.terrain->ground));
         in.ground = mi.terrain->ground[0][0] >= 0.0f;
+        // The virtualPages debug view colours the ground by the level of the page each pixel reads.
+        in.params[kOwnRows + 3][0] = debugView == DebugView::VirtualPages ? 1.0f : 0.0f;
         in.vsTextures[3] =
             mi.terrain->holes;  // the vertex copy of the "control" slot (renderer_terrain.cpp, material())
         return;

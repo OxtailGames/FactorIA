@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -94,7 +95,9 @@ public:
     bool available(Gpu& gpu);
     // Starts a camera job of frame `serial` with what lies on the grounds of `world`. `complete`: compose everything the job
     // wants now (a picture asked for by command), not kGroundPagesPerFrame.
-    void begin_job(std::uint64_t serial, const World* world, std::vector<GroundOverlay> overlays, bool complete);
+    // `cameraTags` tells apart cameras that draw different things (Camera.showTags / hideTags): each keeps its own pages.
+    void begin_job(std::uint64_t serial, const World* world, std::uint64_t cameraTags,
+                   std::vector<GroundOverlay> overlays, bool complete);
     // Registers a terrain of the job: marks what changed since its pages were composed and wants the pages `view` needs.
     void add(const GroundSource& source, const GroundView& view);
     // Draws the job's new and changed pages (outside any pass).
@@ -147,10 +150,11 @@ private:
     gpu::Device* device_ = nullptr;
     int state_ = 0;  // 0 untried, 1 ready, -1 refused
 
-    std::map<std::pair<const World*, std::uint64_t>, Record> records_;
+    std::map<std::tuple<const World*, std::uint64_t, std::uint64_t>, Record> records_;  // world, camera tags, entity
     std::vector<Record*> job_;
     std::vector<GroundOverlay> overlays_;
     const World* world_ = nullptr;
+    std::uint64_t tags_ = 0;
     std::uint64_t serial_ = 0, jobs_ = 0;
     int composedFrame_ = 0;
     std::uint64_t composed_ = 0;
@@ -164,6 +168,7 @@ struct GroundGather {
     World* world = nullptr;
     Entity scopeRoot;
     std::function<bool(Entity)> drawn;  // Camera.showTags / hideTags (null = everything)
+    std::uint64_t cameraTags = 0;       // 0 = the camera filters nothing; else a hash of its two lists
     Assets* assets = nullptr;
     GroundView view;
     bool linear = false;
