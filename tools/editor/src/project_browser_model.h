@@ -1,5 +1,5 @@
-// Project panel model (project_browser_panel.cpp): the project's files as a cached listing, the folder tree, and the filter / sort
-// that decide which files the list shows. No ImGui, no engine: tested in tools/editor/tests/project_browser_tests.cpp.
+// Model of the Files panel (files_panel.cpp): the project's files as a cached listing, the folder tree, and the filter /
+// sort that decide which files are shown. No ImGui, no engine: tested in tools/editor/tests/project_browser_tests.cpp.
 #pragma once
 
 #include <atomic>
@@ -7,21 +7,28 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/tooling/asset_recipes.h"
+#include "background_job.h"
+#include "file_kinds.h"
 
 namespace fa::editor {
+
+// The most files the panel holds; a project with more says so.
+inline constexpr std::size_t kMaxProjectFiles = 50000;
 
 // The ImGui drag and drop payload type of a project file: the payload is the project-relative path, NUL terminated.
 inline constexpr const char* kAssetPayload = "FA_ASSET";
 
 struct BrowserFile {
     std::string path;  // project-relative, forward slashes
-    std::string type;  // asset_type_of(path): texture, audio, font, mesh, script, scene, prefab, material, vfx, other
+    std::string type;  // file_type_of(path): texture, audio, font, mesh, script, scene, prefab, material, vfx, other
     std::uint64_t size = 0;
+    std::int64_t modified = 0;  // the file's time as the scan saw it: only to tell that it changed
 };
 
 // What one walk of the disk found. The panel keeps it until a refresh is due: it never walks the disk per frame.
@@ -33,8 +40,10 @@ struct ProjectListing {
         recipes;  // the made assets (assets.json provenance.recipe), sorted by path, with their input check
 };
 
-// Walks `projectDir` (the same skips as list_asset_files: hidden folders, build, node_modules, dist, export).
-ProjectListing scan_project(const std::string& projectDir, std::size_t limit = 20000);
+// Walks `projectDir` (the same skips as list_asset_files: hidden folders, build, node_modules, dist, export). `cancel`
+// is looked at between files; `kinds` says what each file is (null: the table as it is now).
+ProjectListing scan_project(const std::string& projectDir, std::size_t limit = kMaxProjectFiles,
+                            const std::atomic<bool>* cancel = nullptr, const FileKinds* kinds = nullptr);
 
 // The recipe state of `path` in the listing, or nullptr when it has no recipe.
 const AssetRecipeStatus* recipe_of_file(const ProjectListing& listing, std::string_view path);
@@ -63,8 +72,40 @@ struct BrowserQuery {
 
 // The type filter's choices in the order the combo shows them: all, texture, audio, font, mesh, script, scene, prefab, material.
 const std::vector<std::string>& browser_type_filters();
-// The indices into listing.files that the query shows, sorted (ties by path).
+// What a query reads, computed once for a listing (on the job that scans it), so that a letter typed in the search
+// costs one pass over the files: no folding, no sorting and no allocation then.
+struct FileIndex {
+    std::vector<std::string> folded;    // the path of each file, lower case
+    std::vector<std::string> folders;   // the folders that hold files directly, sorted
+    std::vector<std::uint32_t> folder;  // of each file, in `folders`
+    std::vector<std::string> types;     // the types there are, sorted
+    std::vector<std::uint32_t> type;    // of each file, in `types`
+    // Every file in the order of each sort, ascending; ties by path.
+    std::vector<std::uint32_t> byName, byType, bySize;
+};
+FileIndex index_files(const ProjectListing& listing);
+// The indices into listing.files that the query shows, in its order, into `out`. `index` is index_files(listing).
+void query_files(const ProjectListing& listing, const FileIndex& index, const BrowserQuery& q,
+                 std::vector<std::uint32_t>& out);
+// The same without an index at hand.
 std::vector<std::size_t> query_files(const ProjectListing& listing, const BrowserQuery& q);
+
+// The folders of a tree by path (the root is not in it). The pointers hold while the tree is only moved.
+using FolderMap = std::unordered_map<std::string, const FolderNode*>;
+FolderMap folder_map(const FolderNode& root);
+
+// One read of the project, made on a job and put in place on the UI thread by swapping (nothing is copied).
+struct ProjectSnapshot {
+    ProjectListing listing;
+    FolderNode tree;
+    FolderMap folders;
+    FileIndex index;
+    std::vector<std::string> stale;  // stale_assets(listing)
+    std::string inputsStamp;         // recipe_inputs_stamp(listing)
+};
+// scan_project and everything built from it. Cancelled: what it has so far, which the caller drops.
+ProjectSnapshot read_project(const std::string& projectDir, const FileKinds& kinds, const std::atomic<bool>& cancel,
+                             std::size_t limit = kMaxProjectFiles);
 
 std::string folder_of(std::string_view path);     // "assets/a/b.png" -> "assets/a"; "b.png" -> ""
 std::string file_name_of(std::string_view path);  // "assets/a/b.png" -> "b.png"
@@ -281,23 +322,42 @@ private:
     std::shared_ptr<MeaningSearch> state_;
 };
 
-// The panel's state (kept by the editor for the whole run).
+// The recipes read again when a source or the project changed (the watcher's job).
+struct RecipeCheck {
+    bool changed = false;  // the rest is filled in
+    std::vector<AssetRecipeStatus> recipes;
+    std::vector<std::string> stale;
+    std::string stamp;
+};
+// `known` and `stamp` are what was read last; `reread` asks for the recipes whatever the stamp says.
+RecipeCheck check_recipes(const std::string& projectDir, const std::vector<AssetRecipeStatus>& known,
+                          const std::string& stamp, bool reread);
+
+// The panel's state (kept by the editor for the whole run). What a scan found is swapped in whole.
 struct ProjectBrowser {
     ProjectListing listing;
-    FolderNode tree;  // build_folder_tree(listing), rebuilt with each scan
+    FolderNode tree;  // build_folder_tree(listing)
+    FolderMap folders;
+    FileIndex index;
+    std::vector<std::string> staleList;  // stale_assets(listing)
+    std::uint64_t revision = 0;          // goes up each time one of the above is replaced
     BrowserQuery query;
-    bool stale = true;  // rescan before the next draw: set by Refresh, window focus, and the editor's own file writes
+    bool stale = true;  // to be read again: set by Refresh, the panel gaining the keyboard and the editor's writes
     bool scanned = false;
+    BackgroundJob<ProjectSnapshot> scanJob;
+    std::uint64_t kindsRevision = 0;  // file_kinds_revision() of the scan
+    BackgroundJob<RecipeCheck> watchJob;
+    // Nothing asked for is still to come.
+    bool settled() const { return !stale && !scanJob.valid(); }
     std::string selected;        // the clicked file (path)
     std::string deleteAsk;       // file waiting for the Delete confirmation
-    std::string error;           // what the last drop or delete said when it failed
     std::string deleteGraphFor;  // the file deleteBreaks is (or will be) about
     bool deleteBreaksReady = false;
     DeleteBreaks deleteBreaks;
     DeleteScanHandle deleteJob;  // the graph scan of the file in deleteAsk
     std::string project;         // the project dir the listing is of
     int scans = 0;               // how many times the disk was walked (tests, and a check that drawing does not rescan)
-    bool windowFocused = false;  // the panel had focus last frame
+    bool windowFocused = false;  // the panel had the keyboard last frame
     bool recipesDirty = false;   // files were written: the recipes' check is read again by the watcher
     bool recipesLoaded =
         false;                // listing.recipes holds a first read (the watcher reads it even when the panel is closed)
@@ -315,7 +375,7 @@ struct ProjectBrowser {
     MeaningSearchHandle meaningJob;
     bool meaningStarted =
         false;  // the job for meaningKey was started (it waits a moment after the last key, so typing starts one)
-    double meaningStart = 0;  // ImGui time at which the job for meaningKey may start
+    double meaningStart = 0;  // editor time at which the job for meaningKey may start
 };
 
 }  // namespace fa::editor

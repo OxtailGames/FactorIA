@@ -10,6 +10,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
 #include "fa/core/math.h"
+#include "file_kinds.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
 
@@ -20,7 +21,7 @@ namespace {
 
 ProjectListing sample() {
     ProjectListing l;
-    auto add = [&](const char* p, const char* t, std::uint64_t s) { l.files.push_back(BrowserFile{p, t, s}); };
+    auto add = [&](const char* p, const char* t, std::uint64_t s) { l.files.push_back(BrowserFile{p, t, s, 0}); };
     add("assets/Hero.png", "texture", 4000);
     add("assets/audio/jump.wav", "audio", 90000);
     add("assets/audio/Music.ogg", "audio", 2000000);
@@ -618,4 +619,129 @@ TEST_CASE("project browser: the retopology popup builds model.retopo arguments a
     CHECK(file == "assets/models/hero_retopo.model.json");
     CHECK(browser_action_done(BrowserAction::Retopologise, Json::object(), file) == "Nothing was written.");
     CHECK(file.empty());
+}
+
+TEST_CASE("project browser: the index answers like a fresh sort, with ties kept in path order") {
+    ProjectListing l = sample();
+    l.files.push_back(BrowserFile{"zz/b.png", "texture", 4000, 0});
+    l.files.push_back(BrowserFile{"zz/A.png", "texture", 4000, 0});
+    const FileIndex index = index_files(l);
+    std::vector<std::uint32_t> found;
+    auto run = [&](const BrowserQuery& q) {
+        query_files(l, index, q, found);
+        return paths(l, std::vector<std::size_t>(found.begin(), found.end()));
+    };
+    BrowserQuery q;
+    q.type = "texture";
+    q.sort = BrowserSort::Size;
+    q.descending = true;
+    CHECK(run(q) == std::vector<std::string>{"assets/Hero.png", "zz/A.png", "zz/b.png"});
+    q.sort = BrowserSort::Name;
+    CHECK(run(q) == std::vector<std::string>{"zz/b.png", "zz/A.png", "assets/Hero.png"});
+    q = BrowserQuery{};
+    q.sort = BrowserSort::Type;
+    q.descending = true;
+    CHECK(run(q) == std::vector<std::string>{"assets/Hero.png", "zz/A.png", "zz/b.png", "scenes/main.scene.json",
+                                             "prefabs/enemy.prefab.json", "factoria.json", "assets/audio/jump.wav",
+                                             "assets/audio/Music.ogg"});
+    q = BrowserQuery{};
+    q.folder = "zz";
+    CHECK(run(q) == std::vector<std::string>{"zz/A.png", "zz/b.png"});
+    q.search = "JUMP";  // a search looks through the whole project
+    CHECK(run(q) == std::vector<std::string>{"assets/audio/jump.wav"});
+    q = BrowserQuery{};
+    q.type = "font";  // a type no file has
+    CHECK(run(q).empty());
+    q = BrowserQuery{};
+    q.folder = "assets/empty";
+    CHECK(run(q).empty());
+}
+
+TEST_CASE("project browser: folders whose names share a start keep their own children") {
+    ProjectListing l;
+    l.folders = {"a", "a-b", "a/c", "B"};
+    l.files.push_back(BrowserFile{"a/c/x.png", "texture", 1, 0});
+    l.files.push_back(BrowserFile{"a-b/y.png", "texture", 1, 0});
+    const FolderNode root = build_folder_tree(l);
+    REQUIRE(root.children.size() == 3);
+    CHECK(root.fileCount == 2);
+    CHECK(root.children[0].path == "a");
+    CHECK(root.children[1].path == "a-b");
+    CHECK(root.children[2].path == "B");
+    const FolderMap at = folder_map(root);
+    CHECK(at.size() == 4);
+    REQUIRE(at.count("a/c") == 1);
+    CHECK(at.at("a/c")->fileCount == 1);
+    CHECK(at.at("a")->children.size() == 1);
+}
+
+TEST_CASE("project browser: a scan stops at its limit or when cancelled, and a read holds everything built from it") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = fa::fs::make_temp_dir_until_exit("fa_browser_read_test").value();
+    stdfs::create_directories(dir / "assets");
+    for (const char* name : {"a.png", "b.png", "c.png", "d.png"}) std::ofstream(dir / "assets" / name) << "x";
+    std::ofstream(dir / u8"assets" / u8"canción.wav") << "x";
+    const std::string at = fa::fs::path_to_utf8(dir);
+    const ProjectListing cut = scan_project(at, 3);
+    CHECK(cut.truncated);
+    CHECK(cut.files.size() == 3);
+    std::atomic<bool> cancel{true};
+    CHECK(scan_project(at, kMaxProjectFiles, &cancel).files.empty());
+    cancel = false;
+    const ProjectSnapshot read = read_project(at, *file_kinds(), cancel);
+    CHECK_FALSE(read.listing.truncated);
+    REQUIRE(read.listing.files.size() == 5);
+    CHECK(read.listing.files[3].path == "assets/canción.wav");
+    CHECK(read.listing.files[3].type == "audio");
+    CHECK(read.listing.files[3].size == 1);
+    CHECK(read.listing.files[3].modified != 0);
+    CHECK(read.index.byName.size() == 5);
+    CHECK(read.tree.fileCount == 5);
+    CHECK(read.folders.count("assets") == 1);
+    CHECK(read.stale.empty());
+
+    const RecipeCheck same = check_recipes(at, read.listing.recipes, read.inputsStamp, false);
+    CHECK_FALSE(same.changed);
+    const RecipeCheck again = check_recipes(at, read.listing.recipes, read.inputsStamp, true);
+    CHECK(again.changed);
+    CHECK(again.recipes.empty());
+}
+
+TEST_CASE("file kinds: a tool adds a kind of its own and takes it away") {
+    const std::uint64_t before = file_kinds_revision();
+    const auto built = file_kinds();
+    REQUIRE(kind_of_file(*built, "a/b.PREFAB.json") != nullptr);
+    CHECK(kind_of_file(*built, "a/b.PREFAB.json")->id == "prefab");
+    CHECK(kind_of_file(*built, "a/b.animgraph.json")->id == "animGraph");
+    CHECK(kind_of_file(*built, "a/b.anim.json")->id == "clip3d");
+    CHECK(kind_of_file(*built, "factoria.json") == nullptr);
+    CHECK(file_type_of(*built, "a/b.png") == "texture");
+
+    FileKind note;
+    note.id = "note";
+    note.endings = {".note.json"};
+    note.name = "Note";
+    note.type = "note";
+    CHECK(add_file_kind(note).ok());
+    CHECK(file_kinds_revision() == before + 1);
+    CHECK(file_type_of(*file_kinds(), "a/b.note.json") == "note");
+    CHECK(file_type_filters(*file_kinds()).back() == "note");
+    CHECK(kind_of_file(*built, "a/b.note.json") == nullptr);  // a table given out does not change
+
+    CHECK_FALSE(add_file_kind(note).ok());  // the id is taken
+    FileKind other = note;
+    other.id = "other";
+    CHECK_FALSE(add_file_kind(other).ok());  // the ending is taken
+    other.endings = {"txt"};
+    CHECK_FALSE(add_file_kind(other).ok());  // no dot
+    other.endings = {".TXT"};
+    CHECK_FALSE(add_file_kind(other).ok());  // not lower case
+    other.endings.clear();
+    CHECK_FALSE(add_file_kind(other).ok());
+    CHECK(file_kinds_revision() == before + 1);
+
+    CHECK(remove_file_kind("note"));
+    CHECK_FALSE(remove_file_kind("note"));
+    CHECK(file_type_of(*file_kinds(), "a/b.note.json") == "other");
+    CHECK(file_type_filters(*file_kinds()) == browser_type_filters());
 }
