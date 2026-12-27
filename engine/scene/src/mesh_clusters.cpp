@@ -235,8 +235,8 @@ void clusterize(const Mesh& mesh, std::uint32_t part, std::vector<std::uint32_t>
         unsigned int* v = vertices.data() + meshlet.vertex_offset;
         unsigned char* t = triangles.data() + meshlet.triangle_offset;
         meshopt_optimizeMeshletLevel(v, meshlet.vertex_count, t, meshlet.triangle_count, 3);
-        const meshopt_Bounds b = meshopt_computeMeshletBounds(v, t, meshlet.triangle_count, &positions[0].x,
-                                                              positions.size(), sizeof(Vec3));
+        const meshopt_Bounds b =
+            meshopt_computeMeshletBounds(v, t, meshlet.triangle_count, &positions[0].x, positions.size(), sizeof(Vec3));
         Piece piece;
         piece.part = part;
         piece.vertices.resize(meshlet.vertex_count);
@@ -390,10 +390,10 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
     float quadric = 0;
     auto run = [&](unsigned int options) {
         simplified.resize(local.size());
-        const std::size_t n = meshopt_simplifyWithAttributes(
-            simplified.data(), local.data(), local.size(), &positions[0].x, count, sizeof(Vec3), values.data(),
-            attributes * sizeof(float), weights.data(), attributes, lock.data(), (triangles / 2) * 3, 1.0e30f,
-            options, &quadric);
+        const std::size_t n =
+            meshopt_simplifyWithAttributes(simplified.data(), local.data(), local.size(), &positions[0].x, count,
+                                           sizeof(Vec3), values.data(), attributes * sizeof(float), weights.data(),
+                                           attributes, lock.data(), (triangles / 2) * 3, 1.0e30f, options, &quadric);
         simplified.resize(n);
         for (std::uint32_t& i : simplified) i = used[i];
         // A triangle that ended with two corners in one place has no area: it goes.
@@ -429,8 +429,7 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
         // Meshes whose every edge is a seam (faceted shading, a shredded atlas) need collapses across seams. Material
         // borders and texture seams stay protected.
         std::vector<std::pair<std::uint32_t, std::uint32_t>> byPosition(count);
-        for (std::size_t i = 0; i < count; ++i)
-            byPosition[i] = {ctx.mesh.positionIds[used[i]], std::uint32_t(i)};
+        for (std::size_t i = 0; i < count; ++i) byPosition[i] = {ctx.mesh.positionIds[used[i]], std::uint32_t(i)};
         std::sort(byPosition.begin(), byPosition.end());
         for (std::size_t i = 0, j = 0; i < count; i = j) {
             const Vertex& v = ctx.mesh.vertices[used[byPosition[i].second]];
@@ -610,9 +609,9 @@ Result<void> check(const Source& s) {
     if (s.indices.size() / 3 > kMaxSourceTriangles || n > kMaxSourceTriangles * 3)
         return Error{std::format("{} triangles and {} vertices are too many to cluster", s.indices.size() / 3, n),
                      std::format("Split the model: the limit is {} triangles.", kMaxSourceTriangles)};
-    for (const Result<void>& r : {sized(s.normals.size(), "normals"), sized(s.tangents.size(), "tangents"),
-                                  sized(s.uv0.size(), "uv0"), sized(s.uv1.size(), "uv1"),
-                                  sized(s.colors.size(), "colors")})
+    for (const Result<void>& r :
+         {sized(s.normals.size(), "normals"), sized(s.tangents.size(), "tangents"), sized(s.uv0.size(), "uv0"),
+          sized(s.uv1.size(), "uv1"), sized(s.colors.size(), "colors")})
         if (!r) return r;
     for (std::size_t i = 0; i < s.indices.size(); ++i)
         if (s.indices[i] >= n)
@@ -698,9 +697,7 @@ std::array<std::int16_t, 2> encode_normal(Vec3 n) {
             x = fx;
         }
     }
-    auto snorm = [](float v) {
-        return std::int16_t(std::floor(std::clamp(v, -1.0f, 1.0f) * 2047.0f + 0.5f));
-    };
+    auto snorm = [](float v) { return std::int16_t(std::floor(std::clamp(v, -1.0f, 1.0f) * 2047.0f + 0.5f)); };
     return {snorm(x), snorm(y)};
 }
 
@@ -890,18 +887,19 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
                      std::format("The grid step here is {} m: check the model's scale.", built.grid.step)};
 
     std::vector<std::uint8_t> boundary(positions.size(), 0);
-    for_each_edge(sorted_edges(keptPositions), [&](std::uint32_t a, std::uint32_t b, std::int64_t sum,
-                                                   std::size_t uses) {
-        if (sum != 0 || uses == 1) boundary[a] = boundary[b] = 1;
-    });
+    for_each_edge(sorted_edges(keptPositions),
+                  [&](std::uint32_t a, std::uint32_t b, std::int64_t sum, std::size_t uses) {
+                      if (sum != 0 || uses == 1) boundary[a] = boundary[b] = 1;
+                  });
     keptPositions = {};
 
     const Mesh mesh{built.vertices, positionIds, built.grid.step};
     std::vector<std::vector<Piece>> pieces(built.parts.size());
-    if (auto done = jobs::parallel_for("clusters.cut", built.parts.size(), 1, [&](const jobs::Chunk& chunk) {
-            for (std::size_t p = chunk.begin; p < chunk.end; ++p)
-                clusterize(mesh, std::uint32_t(p), std::move(partIndices[p]), pieces[p]);
-        });
+    if (auto done = jobs::parallel_for("clusters.cut", built.parts.size(), 1,
+                                       [&](const jobs::Chunk& chunk) {
+                                           for (std::size_t p = chunk.begin; p < chunk.end; ++p)
+                                               clusterize(mesh, std::uint32_t(p), std::move(partIndices[p]), pieces[p]);
+                                       });
         !done)
         return done.error();
     for (auto& list : pieces)

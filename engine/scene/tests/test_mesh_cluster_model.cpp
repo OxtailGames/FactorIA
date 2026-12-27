@@ -37,8 +37,8 @@ struct TempProject {
 
 // Writes models/<name>.gltf and .bin: one node, one primitive per part of the source, each with its own material.
 // `edit` changes the document before it is written.
-std::string write_model(const std::string& name, const Source& s,
-                        const std::function<void(Json&)>& edit = [](Json&) {}) {
+std::string
+write_model(const std::string& name, const Source& s, const std::function<void(Json&)>& edit = [](Json&) {}) {
     std::vector<std::uint8_t> bin;
     Json views = Json::array(), accessors = Json::array();
     auto add = [&](const void* data, std::size_t bytes, int componentType, const char* type, std::size_t count) {
@@ -65,8 +65,8 @@ std::string write_model(const std::string& name, const Source& s,
         parts.push_back(all);
     }
     for (const SourcePart& part : parts) {
-        const int indices = add(s.indices.data() + part.firstIndex, std::size_t(part.indexCount) * 4, 5125, "SCALAR",
-                                part.indexCount);
+        const int indices =
+            add(s.indices.data() + part.firstIndex, std::size_t(part.indexCount) * 4, 5125, "SCALAR", part.indexCount);
         primitives.push_back({{"attributes", attributes}, {"indices", indices}, {"material", materials.size()}});
         materials.push_back({{"name", "mat" + std::to_string(materials.size())}});
     }
@@ -183,8 +183,9 @@ TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clu
               d["nodes"][0]["skin"] = 0;
               d["skins"] = Json::array({Json{{"joints", Json::array({0})}}});
           }).find("skinned") != std::string::npos);
-    CHECK(why([](Json& d) { d["meshes"][0]["primitives"][0]["targets"] = Json::array({Json{{"POSITION", 0}}}); }).find("morph") !=
-          std::string::npos);
+    CHECK(why([](Json& d) {
+              d["meshes"][0]["primitives"][0]["targets"] = Json::array({Json{{"POSITION", 0}}});
+          }).find("morph") != std::string::npos);
     CHECK(why([](Json& d) { d["meshes"][0]["primitives"][1]["attributes"]["COLOR_1"] = 0; }).find("wind") !=
           std::string::npos);
     CHECK(why([](Json& d) { d["materials"][2]["alphaMode"] = "BLEND"; }).find("blended material ('mat2')") !=
@@ -192,8 +193,8 @@ TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clu
     CHECK(why([](Json& d) {
               Json channel = {{"sampler", 0}, {"target", {{"node", 0}, {"path", "translation"}}}};
               Json sampler = {{"input", 0}, {"output", 0}};
-              d["animations"] = Json::array(
-                  {Json{{"channels", Json::array({channel})}, {"samplers", Json::array({sampler})}}});
+              d["animations"] =
+                  Json::array({Json{{"channels", Json::array({channel})}, {"samplers", Json::array({sampler})}}});
           }).find("animation") != std::string::npos);
     CHECK_FALSE(fs::exists(cache_path("models/m.gltf")));
     // Cut-out materials stay: they are kept as such for whoever draws them.
@@ -204,8 +205,7 @@ TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clu
 
 TEST_CASE("mesh cluster model: a mirrored node keeps its faces outward, and a broken file is an error") {
     TempProject project;
-    const std::string path =
-        write_model("mirror", torus(64, 32), [](Json& d) { d["nodes"][0]["scale"] = {-1, 1, 1}; });
+    const std::string path = write_model("mirror", torus(64, 32), [](Json& d) { d["nodes"][0]["scale"] = {-1, 1, 1}; });
     const ModelClusters made = clusters_of(path, Mode::On);
     REQUIRE(made.built);
     const std::uint64_t size = fs::file_size(made.file);

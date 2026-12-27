@@ -52,8 +52,7 @@ inline clusters::Source terrain(int n, float height) {
     clusters::Source s;
     for (int y = 0; y <= n; ++y)
         for (int x = 0; x <= n; ++x) {
-            const float h = height * det::sin(float(x) * 0.11f) * det::cos(float(y) * 0.07f) +
-                            0.02f * speckle(x, y);
+            const float h = height * det::sin(float(x) * 0.11f) * det::cos(float(y) * 0.07f) + 0.02f * speckle(x, y);
             s.positions.push_back({float(x) * 0.1f, h, float(y) * 0.1f});
             s.uv0.push_back({float(x) / float(n), float(y) / float(n)});
         }
@@ -123,9 +122,9 @@ inline clusters::Source scan(int n) {
         const std::uint32_t a = s.indices[i], b = s.indices[i + 1];
         const std::uint32_t tip = std::uint32_t(s.positions.size());
         s.positions.push_back(s.positions[a] * 1.08f);
-        for (const std::uint32_t v : {a, b, tip}) s.indices.push_back(v);                                // a fin
-        for (const std::uint32_t v : {a, b, s.indices[i + 2]}) s.indices.push_back(v);                  // twice
-        for (const std::uint32_t v : {a, a, b}) s.indices.push_back(v);                                 // no area
+        for (const std::uint32_t v : {a, b, tip}) s.indices.push_back(v);               // a fin
+        for (const std::uint32_t v : {a, b, s.indices[i + 2]}) s.indices.push_back(v);  // twice
+        for (const std::uint32_t v : {a, a, b}) s.indices.push_back(v);                 // no area
     }
     return s;
 }

@@ -432,7 +432,8 @@ TEST_CASE("export clusters: render.meshClusters packs the .fclu of a model, on a
     CHECK(testing::read_all(packed).substr(0, 4) == "FCLU");
     CHECK(on->to_json()["meshClusters"][0]["bytes"] == c.bytes);
     bool line = false;
-    for (const std::string& l : on->size_lines()) line = line || l.find("Mesh clusters: 1 model(s)") != std::string::npos;
+    for (const std::string& l : on->size_lines())
+        line = line || l.find("Mesh clusters: 1 model(s)") != std::string::npos;
     CHECK(line);
 
     const auto phone = f.export_to("android");

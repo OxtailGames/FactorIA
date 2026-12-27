@@ -21,9 +21,9 @@ namespace fa::clusters {
 
 inline constexpr std::uint32_t kMaxClusterTriangles = 128;
 inline constexpr std::uint32_t kMaxClusterVertices = 128;
-inline constexpr std::uint32_t kGroupClusters = 16;       // the size the grouping aims at
-inline constexpr std::uint32_t kMaxGroupClusters = 24;    // no group is ever larger (a page holds whole groups)
-inline constexpr std::uint32_t kBuilderVersion = 1;       // part of every cache key: change it when the bytes change
+inline constexpr std::uint32_t kGroupClusters = 16;     // the size the grouping aims at
+inline constexpr std::uint32_t kMaxGroupClusters = 24;  // no group is ever larger (a page holds whole groups)
+inline constexpr std::uint32_t kBuilderVersion = 1;     // part of every cache key: change it when the bytes change
 inline constexpr std::uint64_t kMaxSourceTriangles = 8'000'000;  // checked before anything is allocated
 
 // What the mesh has beyond positions, normals and indices.
@@ -46,12 +46,12 @@ struct SourcePart {
 // A triangle mesh in model space. An attribute array is empty or has one entry per position.
 struct Source {
     std::vector<Vec3> positions;
-    std::vector<Vec3> normals;          // empty: made from the triangles
-    std::vector<Vec4> tangents;         // w is the side of the bitangent, -1 or 1
+    std::vector<Vec3> normals;   // empty: made from the triangles
+    std::vector<Vec4> tangents;  // w is the side of the bitangent, -1 or 1
     std::vector<Vec2> uv0, uv1;
     std::vector<std::uint32_t> colors;  // RGBA8, red in the low byte
     std::vector<std::uint32_t> indices;
-    std::vector<SourcePart> parts;      // in order, covering every index; empty: one part with all of them
+    std::vector<SourcePart> parts;  // in order, covering every index; empty: one part with all of them
 };
 
 // The grid every position and texture coordinate of a mesh is on. A position is origin + q * step, a texture coordinate
@@ -94,8 +94,8 @@ struct Cluster {
     std::int32_t parent = -1;  // the group that replaces it; -1 for a root (always drawn when its own error is)
     Sphere bounds;             // of its own triangles, for culling
     std::array<std::int8_t, 3> coneAxis{};
-    std::int8_t coneCutoff = 127;  // meshopt's s8 normal cone: 127 never culls
-    std::uint32_t firstVertex = 0, vertexCount = 0;    // into Built::clusterVertices
+    std::int8_t coneCutoff = 127;                        // meshopt's s8 normal cone: 127 never culls
+    std::uint32_t firstVertex = 0, vertexCount = 0;      // into Built::clusterVertices
     std::uint32_t firstTriangle = 0, triangleCount = 0;  // into Built::triangles (3 bytes each)
 };
 
@@ -109,17 +109,15 @@ struct Built {
     std::vector<std::uint8_t> triangles;         // indices into the cluster's vertices
     std::vector<Cluster> clusters;
     std::vector<Group> groups;
-    std::uint64_t sourceTriangles = 0;     // triangles of the source that were kept
-    std::uint64_t droppedTriangles = 0;    // with two corners on the same grid point
-    std::uint64_t coarsestTriangles = 0;   // triangles of the roots: what the coarsest cut draws
+    std::uint64_t sourceTriangles = 0;    // triangles of the source that were kept
+    std::uint64_t droppedTriangles = 0;   // with two corners on the same grid point
+    std::uint64_t coarsestTriangles = 0;  // triangles of the roots: what the coarsest cut draws
     std::uint32_t rootClusters = 0;
-    std::uint32_t levels = 0;              // 1 when nothing could be simplified
-    std::uint32_t clampedUvs = 0;          // texture coordinates outside the grid's range
-    std::uint32_t refusedGroups = 0;       // simplifications thrown away because they would have opened the surface
+    std::uint32_t levels = 0;         // 1 when nothing could be simplified
+    std::uint32_t clampedUvs = 0;     // texture coordinates outside the grid's range
+    std::uint32_t refusedGroups = 0;  // simplifications thrown away because they would have opened the surface
 
-    std::size_t vertex_of(const Cluster& c, std::size_t local) const {
-        return clusterVertices[c.firstVertex + local];
-    }
+    std::size_t vertex_of(const Cluster& c, std::size_t local) const { return clusterVertices[c.firstVertex + local]; }
 };
 
 struct BuildOptions {

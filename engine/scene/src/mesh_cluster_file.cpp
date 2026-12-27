@@ -150,8 +150,8 @@ std::vector<std::uint8_t> encode_cluster(const Built& b, std::uint32_t id) {
         if (b.attributes & kHasColors) words.push_back(v.color);
     }
     std::vector<std::uint8_t> vertices(meshopt_encodeVertexBufferBound(c.vertexCount, stride));
-    vertices.resize(meshopt_encodeVertexBufferLevel(vertices.data(), vertices.size(), words.data(), c.vertexCount,
-                                                    stride, 2, 1));
+    vertices.resize(
+        meshopt_encodeVertexBufferLevel(vertices.data(), vertices.size(), words.data(), c.vertexCount, stride, 2, 1));
     std::vector<std::uint8_t> triangles(meshopt_encodeMeshletBound(kMaxClusterVertices, kMaxClusterTriangles));
     triangles.resize(meshopt_encodeMeshlet(triangles.data(), triangles.size(), nullptr, 0,
                                            b.triangles.data() + std::size_t(c.firstTriangle) * 3, c.triangleCount));
@@ -245,9 +245,11 @@ Error damaged(std::string_view name, std::string_view what) {
 Result<std::vector<std::uint8_t>> write_cluster_file(const Built& b, const Key& key) {
     if (b.clusters.empty()) return Error{"there is no cluster to write", "Build the hierarchy first."};
     std::vector<std::vector<std::uint8_t>> blocks(b.clusters.size());
-    if (auto done = jobs::parallel_for("clusters.encode", blocks.size(), 64, [&](const jobs::Chunk& chunk) {
-            for (std::size_t i = chunk.begin; i < chunk.end; ++i) blocks[i] = encode_cluster(b, std::uint32_t(i));
-        });
+    if (auto done = jobs::parallel_for("clusters.encode", blocks.size(), 64,
+                                       [&](const jobs::Chunk& chunk) {
+                                           for (std::size_t i = chunk.begin; i < chunk.end; ++i)
+                                               blocks[i] = encode_cluster(b, std::uint32_t(i));
+                                       });
         !done)
         return done.error();
 
@@ -432,15 +434,15 @@ Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, 
     for (std::uint8_t& k : info.key) k = h.get<std::uint8_t>();
     const std::uint64_t tablesHash = h.get<std::uint64_t>();
     const std::size_t hashed = h.at;
-    if (h.get<std::uint64_t>() != cluster_file_hash(std::span(*head).first(hashed))) return damaged(name, "the header's hash differs");
+    if (h.get<std::uint64_t>() != cluster_file_hash(std::span(*head).first(hashed)))
+        return damaged(name, "the header's hash differs");
     if (pageBytes != kPageBytes || (info.attributes & ~kAttributeMask) != 0)
         return damaged(name, "the header has a page size or attributes this engine does not know");
 
     // Every count is bounded by the file before anything is made of it.
-    const std::uint64_t tableBytes =
-        std::uint64_t(parts) * kPartBytes + (std::uint64_t(nameBytes) + 3) / 4 * 4 +
-        std::uint64_t(groups) * kGroupBytes + std::uint64_t(clusters) * kClusterBytes +
-        std::uint64_t(pages) * kPageEntryBytes + std::uint64_t(links) * 4;
+    const std::uint64_t tableBytes = std::uint64_t(parts) * kPartBytes + (std::uint64_t(nameBytes) + 3) / 4 * 4 +
+                                     std::uint64_t(groups) * kGroupBytes + std::uint64_t(clusters) * kClusterBytes +
+                                     std::uint64_t(pages) * kPageEntryBytes + std::uint64_t(links) * 4;
     if (parts == 0 || clusters == 0 || pages == 0 || info.residentPages == 0 || info.residentPages > pages ||
         info.levels == 0 || pages > clusters || tableBytes > kMaxTableBytes ||
         std::uint64_t(headerBytes) != kHeaderBytes + tableBytes || headerBytes > fileBytes)
@@ -566,8 +568,7 @@ Result<std::vector<std::uint8_t>> read_cluster_page(const Reader& read, const Fi
     auto bytes = read(info.pagesOffset + std::uint64_t(page) * kPageBytes, entry.bytes);
     if (!bytes) return bytes.error();
     if (bytes->size() != entry.bytes) return damaged(name, std::format("page {} is cut short", page));
-    if (cluster_file_hash(*bytes) != entry.hash)
-        return damaged(name, std::format("the hash of page {} differs", page));
+    if (cluster_file_hash(*bytes) != entry.hash) return damaged(name, std::format("the hash of page {} differs", page));
     Cursor c{*bytes};
     if (c.get<std::uint32_t>() != kPageMagic || c.get<std::uint32_t>() != page ||
         c.get<std::uint32_t>() != entry.clusters || c.get<std::uint32_t>() != entry.bytes)
@@ -597,8 +598,7 @@ Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::
     const std::uint32_t vertexBytes = h.get<std::uint32_t>(), triangleBytes = h.get<std::uint32_t>();
     if (id != cluster || vertexCount != c.vertexCount || triangleCount != c.triangleCount || vertexCount < 3 ||
         vertexCount > kMaxClusterVertices || triangleCount == 0 || triangleCount > kMaxClusterTriangles ||
-        uv0.shift > 16 || uv1.shift > 16 ||
-        std::uint64_t(vertexBytes) + triangleBytes > h.bytes.size() - kBlockHeader)
+        uv0.shift > 16 || uv1.shift > 16 || std::uint64_t(vertexBytes) + triangleBytes > h.bytes.size() - kBlockHeader)
         return bad();
     const std::size_t stride = stride_of(info.attributes);
     std::vector<std::uint32_t> words(std::size_t(vertexCount) * stride / 4);

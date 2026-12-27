@@ -59,8 +59,7 @@ TEST_CASE("assets.import: the clusters of a model, or why it has none") {
     CHECK_FALSE(p.exists(".factoria/cache/clusters"));
 
     // "on" in the model's settings makes the file, whatever the project ships.
-    write_all(p.file("assets.json"),
-              R"({"assets":{"assets/on/grid.gltf":{"import":{"clusters":"on"}}}})");
+    write_all(p.file("assets.json"), R"({"assets":{"assets/on/grid.gltf":{"import":{"clusters":"on"}}}})");
     const Json forced = p.ok("assets.import", {{"source", grid_source(p, 20)}, {"path", "assets/on/grid.gltf"}});
     const Json& made = forced["details"]["clusters"];
     CHECK(made["triangles"] == 800);
@@ -72,8 +71,7 @@ TEST_CASE("assets.import: the clusters of a model, or why it has none") {
     CHECK(p.exists(made["file"].get<std::string>()));
 
     // A setting that is none of the three is a warning that suggests one.
-    write_all(p.file("assets.json"),
-              R"({"assets":{"assets/typo/grid.gltf":{"import":{"clusters":"onn"}}}})");
+    write_all(p.file("assets.json"), R"({"assets":{"assets/typo/grid.gltf":{"import":{"clusters":"onn"}}}})");
     const Json typo = p.ok("assets.import", {{"source", grid_source(p, 20)}, {"path", "assets/typo/grid.gltf"}});
     CHECK(has_text(typo["warnings"], "Did you mean 'on'?"));
 }

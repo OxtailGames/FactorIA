@@ -43,7 +43,8 @@ Edges edges_of(const Built& b, const std::vector<std::uint32_t>& list, std::map<
         for (std::size_t t = 0; t < c.triangleCount; ++t) {
             std::uint32_t p[3] = {};
             for (std::size_t k = 0; k < 3; ++k)
-                p[k] = position_id(ids, b.vertices[b.vertex_of(c, b.triangles[(c.firstTriangle + t) * 3 + k])].position);
+                p[k] =
+                    position_id(ids, b.vertices[b.vertex_of(c, b.triangles[(c.firstTriangle + t) * 3 + k])].position);
             for (std::size_t k = 0; k < 3; ++k) {
                 const std::uint32_t u = p[k], v = p[(k + 1) % 3];
                 EdgeCount& e = edges[{std::min(u, v), std::max(u, v)}];
@@ -212,9 +213,7 @@ void check_distance(const Built& b) {
 
 std::string digest(const Built& b) {
     std::string bytes;
-    auto put = [&](const void* data, std::size_t size) {
-        bytes.append(static_cast<const char*>(data), size);
-    };
+    auto put = [&](const void* data, std::size_t size) { bytes.append(static_cast<const char*>(data), size); };
     put(b.vertices.data(), b.vertices.size() * sizeof(Vertex));
     put(b.clusterVertices.data(), b.clusterVertices.size() * sizeof(std::uint32_t));
     put(b.triangles.data(), b.triangles.size());
@@ -259,9 +258,7 @@ TEST_CASE("mesh clusters: a noisy terrain keeps its border while it simplifies")
     CHECK(b.coarsestTriangles * 10 <= b.sourceTriangles);
 }
 
-TEST_CASE("mesh clusters: an open sheet with a hole opens nowhere else") {
-    check_all(built_of(sheet(90)));
-}
+TEST_CASE("mesh clusters: an open sheet with a hole opens nowhere else") { check_all(built_of(sheet(90))); }
 
 TEST_CASE("mesh clusters: texture seams and three materials never share a cluster") {
     const Built b = built_of(torus(150, 60));

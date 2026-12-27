@@ -209,7 +209,8 @@ TEST_CASE("mesh cluster file: positions, normals, tangents and texture coordinat
             CHECK(t.w == w.w);
             CHECK(std::fabs(dot(Vec3{t.x, t.y, t.z}, d->normals[i])) < 0.001f);
             worstTangent = std::max(worstTangent, distance(Vec3{t.x, t.y, t.z}, Vec3{w.x, w.y, w.z}));
-            worstUv = std::max({worstUv, std::fabs(s.uv0[from].x - d->uv0[i].x), std::fabs(s.uv0[from].y - d->uv0[i].y)});
+            worstUv =
+                std::max({worstUv, std::fabs(s.uv0[from].x - d->uv0[i].x), std::fabs(s.uv0[from].y - d->uv0[i].y)});
             worstWide = std::max(worstWide, std::fabs(s.uv1[from].x - d->uv1[i].x));
         }
     }
@@ -264,8 +265,8 @@ TEST_CASE("mesh cluster file: damaged files are refused with a message") {
             std::uint64_t tablesEnd = 0;
             std::memcpy(&tablesEnd, file.data() + 8, 4);
             const bool used = at < tablesEnd ||
-                (at >= info->pagesOffset &&
-                 (at - info->pagesOffset) % kPageBytes < info->pages[(at - info->pagesOffset) / kPageBytes].bytes);
+                              (at >= info->pagesOffset && (at - info->pagesOffset) % kPageBytes <
+                                                              info->pages[(at - info->pagesOffset) / kPageBytes].bytes);
             const auto r = read_all(flipped);
             if (used) {
                 ++tried;

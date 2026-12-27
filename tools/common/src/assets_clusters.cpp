@@ -58,8 +58,7 @@ void report_imported_clusters(const std::string& projectDir, const std::string& 
     ProjectRootGuard root(projectDir);
     const clusters::Mode mode = setting_of(path, warnings);
     const bool shipped = ships_clusters(projectDir);
-    const clusters::Make make =
-        shipped || mode == clusters::Mode::On ? clusters::Make::File : clusters::Make::Reasons;
+    const clusters::Make make = shipped || mode == clusters::Mode::On ? clusters::Make::File : clusters::Make::Reasons;
     const auto made = clusters::cluster_model(path, mode, project_import_limits_or_default(projectDir),
                                               {command_cancel_flag()}, make);
     if (!made) {

@@ -317,7 +317,8 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
     gltf_use_fs(opts);
     cgltf_data* parsed = nullptr;
     if (cgltf_parse(&opts, bytes->data(), bytes->size(), &parsed) != cgltf_result_success)
-        return Error{std::format("cannot parse '{}'", model), "The file must be a valid glTF 2.0 (.gltf or .glb) file."};
+        return Error{std::format("cannot parse '{}'", model),
+                     "The file must be a valid glTF 2.0 (.gltf or .glb) file."};
     const Gltf data(parsed);
     out.triangles = triangles_of(*data);
     Reason reason = reason_of(*data);
@@ -327,9 +328,9 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
                                   kMaxSourceTriangles),
                       "Split it into several models."};
         else if (out.triangles <= kMaxClusterTriangles)
-            reason = {std::format("it has too few triangles ({}): one cluster holds {}", out.triangles,
-                                  kMaxClusterTriangles),
-                      std::string(kNever)};
+            reason = {
+                std::format("it has too few triangles ({}): one cluster holds {}", out.triangles, kMaxClusterTriangles),
+                std::string(kNever)};
         else if (mode == Mode::Auto && out.triangles < kAutoTriangles)
             reason = {std::format("it has too few triangles ({}) for \"auto\", which starts at {}", out.triangles,
                                   kAutoTriangles),
@@ -372,8 +373,8 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
         out.warnings.push_back(std::format("{}: {} triangles with two corners in one place were left out", model,
                                            built->droppedTriangles));
     if (built->clampedUvs > 0)
-        out.warnings.push_back(std::format("{}: {} texture coordinates were out of range and clamped", model,
-                                           built->clampedUvs));
+        out.warnings.push_back(
+            std::format("{}: {} texture coordinates were out of range and clamped", model, built->clampedUvs));
     return out;
 }
 
