@@ -12,6 +12,7 @@
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/render/ktx2.h"
+#include "assets_virtual.h"
 #include "ktx2_levels.h"
 
 namespace fa::render {
@@ -99,6 +100,43 @@ Result<TranscodedTexture> AssetStreaming::read_levels(const Ktx2Reader& read, co
     return transcode_ktx2_as(slice->data(), slice->size(), format, limits, name);
 }
 
+Result<TranscodedTexture> AssetStreaming::read_pages(const Ktx2Reader& read, const VtInfo& info, int base, int first,
+                                                     bool srgb, const ImportLimits& limits, const std::string& name) {
+    auto chain = vt_page_chain(read, info, base, first, srgb, limits, name);
+    if (!chain) return chain.error();
+    TranscodedTexture out;
+    out.width = chain->front().width;
+    out.height = chain->front().height;
+    out.smallest = chain->back();
+    out.levels.reserve(chain->size());
+    for (Image& level : *chain) out.levels.push_back(std::move(level.rgba));
+    return out;
+}
+
+bool AssetStreaming::adopt_pages(TextureAsset& t, const std::string& path, const std::string& file,
+                                 std::shared_ptr<const VtInfo> info, int base, bool srgb) {
+    int priority = 0;
+    if (!import_settings(path, priority)) return false;
+    auto s = std::make_unique<StreamedTexture>();
+    s->key = path;
+    s->width = info->level_width(base);
+    s->height = info->level_height(base);
+    s->levels = full_mip_levels(s->width, s->height);
+    s->priority = priority;
+    set_level_bytes(*s, 0);
+    s->resident = s->tail;
+    s->asset = &t;
+    s->file = file;
+    s->pages = std::move(info);
+    s->base = base;
+    s->srgb = srgb;
+    t.stream = s.get();
+    t.streamSerial = ++serial_;
+    streamer_.add(*s);
+    entries_[&t] = std::move(s);
+    return true;
+}
+
 std::string AssetStreaming::levels_file(const std::string& path, std::string& note) {
     std::string file = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     if (usable_texture_twin(file)) return file;
@@ -177,6 +215,7 @@ bool AssetStreaming::attach(TextureAsset& t, const std::string& path, const std:
 void AssetStreaming::derive(TextureAsset& t, const std::string& path) {
     // A build with one thread would stop the frame for it; its textures come with their levels from the export.
     if (!assets_.shaderCompiler_ || !io_.threaded() || t.stream || t.placeholder || t.atlas || !derivable(path)) return;
+    if (assets_.virtual_->holds(t)) return;  // its levels come from its page file
     if (std::max(t.width, t.height) <= kStreamTailSide) return;
     int priority = 0;
     if (!import_settings(path, priority)) return;
@@ -342,7 +381,9 @@ void AssetStreaming::cancel(StreamedTexture& s) {
 bool AssetStreaming::load_now(StreamedTexture& s, int level) {
     cancel(s);
     if (s.failed) return false;
-    const auto pixels = read_levels(ktx2_file_reader(s.file), s.info, level, s.format, assets_.importLimits_, s.key);
+    const Ktx2Reader bytes = ktx2_file_reader(s.file);
+    const auto pixels = s.pages ? read_pages(bytes, *s.pages, s.base, level, s.srgb, assets_.importLimits_, s.key)
+                                : read_levels(bytes, s.info, level, s.format, assets_.importLimits_, s.key);
     if (!pixels) {
         failed(s, pixels.error().message, pixels.error().hint);
         return false;
@@ -357,6 +398,26 @@ bool AssetStreaming::load_now(StreamedTexture& s, int level) {
 
 void AssetStreaming::start(StreamedTexture& s) {
     const int first = s.target;
+    if (s.pages) {
+        IoRead read = [file = s.file]() -> Result<IoFile> { return IoFile{file, {}}; };
+        IoDecode decode = [file = s.file, info = s.pages, base = s.base, first, srgb = s.srgb,
+                           limits = assets_.importLimits_, name = s.key](IoFile&) {
+            IoResult r;
+            auto pixels = read_pages(ktx2_file_reader(file), *info, base, first, srgb, limits, name);
+            if (!pixels) {
+                r.error = pixels.error().message;
+                r.hint = pixels.error().hint;
+                return r;
+            }
+            r.ok = true;
+            r.value = std::make_shared<TranscodedTexture>(std::move(*pixels));
+            return r;
+        };
+        streamer_.loading(s, first);
+        s.ticket = io_.submit(std::move(read), std::move(decode));
+        loading_.push_back(&s);
+        return;
+    }
     // The levels [first, end) lie together in the file (KTX2 stores the smallest first).
     std::uint64_t lo = s.info.levels[std::size_t(first)].offset, hi = 0;
     for (std::size_t i = std::size_t(first); i < s.info.levels.size(); ++i) {

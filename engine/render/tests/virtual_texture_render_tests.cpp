@@ -261,6 +261,9 @@ TEST_CASE("virtual texture: a hundred of them keep to the budget") {
         m.mesh = "cube";
         m.texture = path;
     }
+    settle(g, w, 2);
+    // Every page file is made and every copy read by a job, one set at a time: wait for them all.
+    RendererTestAccess::virtual_textures(g.renderer)->complete();
     settle(g, w, 60);
     const render::VirtualTextureStats s = g.renderer.virtual_texture_stats();
     INFO("textures " << s.textures << " resident " << s.residentPages << "/" << s.capacityPages << " atlas "
@@ -384,6 +387,43 @@ TEST_CASE("virtual texture: numbered tiles are joined only by \"on\" on the firs
     CHECK(g.renderer.virtual_texture_stats().textures == 1);
     CHECK(g.renderer.virtual_texture_stats().uploads > one);
     CHECK(g.renderer.virtual_texture_stats().failed == 0);
+    // The same two files as two rows are another picture: the page file is made again.
+    const auto wide = [&g] {  // the page files that are wider than they are tall, and the ones that are taller
+        std::pair<int, int> n{0, 0};
+        for (const auto& entry : std::filesystem::directory_iterator(g.projectDir / ".factoria/cache/vt")) {
+            if (entry.path().extension() != ".fvt") continue;
+            const std::string file = fs::path_to_utf8(entry.path());
+            const auto info = read_vt_info(ktx2_file_reader(file), std::uint64_t(fs::file_size(file)), file);
+            REQUIRE(info);
+            n.first += info->width > info->height;  // the square ones are other cases' pictures
+            n.second += info->width < info->height;
+        }
+        return n;
+    };
+    REQUIRE(wide() == std::pair{1, 0});
+    std::filesystem::rename(g.projectDir / "assets/vt/joined.1002.png", g.projectDir / "assets/vt/joined.1011.png");
+    g.renderer.reload_asset("assets/vt/joined.1011.png");
+    settle(g, joined.w, 30);
+    CHECK(wide() == std::pair{0, 1});
+}
+
+TEST_CASE("virtual texture: an unknown setting is said, and an area whose pages are not made yet") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    const std::string path = put_picture(g, "misspelt", 512, "onn");
+    clear_recent_logs();
+    Floor f(path);
+    settle(g, f.w, 4);
+    int said = 0;
+    for (const LogEntry& l : recent_logs(200, LogLevel::Warn))
+        said += l.message.find("\"onn\" in its import settings is not one of auto, on, off") != std::string::npos;
+    CHECK(said == 1);
+    const std::string later = put_picture(g, "area_later", 1024, "on");
+    CHECK_FALSE(g.renderer.preload_virtual_area(later, {0.0f, 0.0f, 0.5f, 0.5f}, 0));
+    Floor made(later);
+    settle(g, made.w, 30);
+    CHECK(g.renderer.preload_virtual_area(later, {0.0f, 0.0f, 0.5f, 0.5f}, 0));
+    CHECK(g.renderer.preload_virtual_area(path, {0.0f, 0.0f, 0.5f, 0.5f}, 0));  // not virtual: nothing to wait for
 }
 
 TEST_CASE("virtual texture: it has a pixel limit of its own, and is flat while its pages are made") {
@@ -635,4 +675,32 @@ TEST_CASE("virtual texture: a smaller budget makes the atlas smaller, and the pa
     const Difference d = difference(expected, got);
     CHECK(d.mean < 0.01);
     CHECK(d.off < 0.01);
+}
+
+TEST_CASE("virtual texture: a device that cannot page streams the whole copy from the page file") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    render::TextureStreamingSettings streaming;
+    streaming.enabled = true;
+    streaming.budgetMB = 64;
+    g.renderer.set_texture_streaming(streaming, 16.0);
+    Floor first(put_picture(g, "unpaged_first", 64, "off"));
+    g.draw(first.w);  // the asset cache is there
+    RendererTestAccess::virtual_textures(g.renderer)->refuse_paging();
+    Floor f(put_picture(g, "unpaged", 2048, "on"));
+    w_far(f);
+    settle(g, f.w, 40);
+    CHECK_FALSE(g.renderer.virtual_texture_stats().paging);
+    const render::TextureStreamingStats far = g.renderer.texture_streaming_stats();
+    REQUIRE(far.textures == 1);
+    CHECK(far.residentBytes < (4u << 20));  // the whole picture takes over 20 MB
+    w_near(f);
+    const Image got = settle(g, f.w, 40);
+    CHECK(g.renderer.texture_streaming_stats().residentBytes > far.residentBytes);
+    Floor whole(put_picture(g, "unpaged_off", 2048, "off"));
+    w_near(whole);
+    const Image expected = settle(g, whole.w, 40);
+    const Difference d = difference(got, expected);
+    MESSAGE("unpaged streamed against whole: mean ", d.mean, ", off ", d.off);
+    CHECK(d.mean < 0.01);
 }

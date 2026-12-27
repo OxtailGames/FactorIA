@@ -2279,8 +2279,8 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
     return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
 }
 
-void Renderer::preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level) {
-    if (impl_ && impl_->assets) impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
+bool Renderer::preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level) {
+    return !impl_ || !impl_->assets || impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
 }
 
 render::VirtualTextureStats Renderer::virtual_texture_stats() const {

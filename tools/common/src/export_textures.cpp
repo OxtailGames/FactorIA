@@ -246,6 +246,9 @@ struct Shipper {
             if (const auto entry = assets->find(path); entry != assets->end() && entry->is_object())
                 if (const auto i = entry->find("import"); i != entry->end() && i->is_object())
                     question.own = setting(*i, "virtual");
+        if (!vt_mode_known(question.mode))
+            ea.report.warnings.push_back("Texture " + path + ": virtual \"" + question.mode +
+                                         "\" is not one of auto, on, off; \"auto\" is used");
         question.exists = [&](const std::string& rel) {
             std::error_code ec;
             return stdfs::exists(os_path(file(rel)), ec);

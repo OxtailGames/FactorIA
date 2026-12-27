@@ -22,6 +22,10 @@ zstd (dev cache, exports without compression) or one small KTX2 file a page (com
 atlas's block format on the loading thread). Every size and offset is checked against the file before anything is
 allocated (`fa_fuzz_vt`).
 
+A dev run writes the file piece by piece (`fs::write_pieces`) in a job on the IO queue, holding one row of tiles and one
+page at a time. The jobs have an owner that `AssetVirtual::close()` waits for, before the asset cache is emptied and
+before the engine goes.
+
 ## The page table: where it is bound
 
 The lit programs have no texture unit left. Nothing new is bound:
@@ -80,6 +84,10 @@ the budget; 4096 where the device cannot page), so
 everything that is not a mesh surface draw works unchanged: shadows and clipped shadows, ray tracing (hit shading reads
 the bound bindless or material texture, which is this copy), probe and GI captures (deterministic: they never depend on
 what happens to be resident), custom shaders that sample `fa_tex` and friends themselves, 2D.
+
+A job reads it from the page file (the one that makes the file, in a dev run); a flat picture stands in meanwhile, so
+nothing is decoded on the main thread. Where the device cannot page and texture streaming is on, a colour map uploads the
+smallest levels of its copy only, and `AssetStreaming` reads finer ones from the pages (`adopt_pages`).
 
 ## Pages from a callback
 

@@ -57,9 +57,10 @@ footprint, reaches 2 more, and 136 stays a multiple of the 4 x 4 blocks of the c
 settings give the same bytes.
 
 - **While you develop** the engine makes the file in the background the first time the texture is drawn (into the cache
-  folder, again when the source changes). Meanwhile the texture is flat grey (a normal map is left out): the picture
-  itself is not decoded a second time. If the pages cannot be made, the error says why and a single file that the GPU takes
-  is drawn whole. These pages are RGBA8 packed with zstd.
+  folder, again when the source, or the rows and columns of a tile set, change). Until a job has read the coarse copy
+  from it (also when the file is already there) the texture is flat grey, and a normal map is left out. If the pages
+  cannot be made, the error says why and a single file that the GPU takes is drawn whole. These pages are RGBA8 packed
+  with zstd. A value of `virtual` that is none of the three counts as `"auto"`, with a warning.
 - **An export** ships the `.fvt` file in place of the picture. With texture compression on, every page is a small KTX2
   file of its own, transcoded to the block format of the device (BC7, ASTC) when it is read; a device reads only the
   pages it asks for, never the whole file ([EXPORTING_CONTENTS.md](../exporting/EXPORTING_CONTENTS.md)).
@@ -101,8 +102,10 @@ size of the coarse copy.
 ## Devices that cannot page
 
 Paging needs compute shaders and reading the GPU back without waiting (`render.supports` row `virtualTextures`). OpenGL ES
-3 and WebGL 2 have neither: there the texture is one ordinary copy of at most 4096 x 4096 pixels, streamed by mip level
-when texture streaming is on. An export for those platforms still ships the whole page file.
+3 and WebGL 2 have neither: there the texture is one ordinary copy of at most 4096 x 4096 pixels (less where the GPU
+takes less), in RGBA8. An export for those platforms still ships the whole page file. With texture streaming on, a
+colour map loads its smallest levels only and reads finer ones from the page file as the view needs them, under the
+streaming budget, unless its import says `"streaming": "never"`; normal and other data maps keep the whole copy.
 
 ## Looking at it
 
@@ -119,4 +122,5 @@ assets.preload {"paths":["assets/ground.png"],"area":[0.25,0.25,0.5,0.5],"level"
 
 `area` is `[u0, v0, u1, v1]` in texture coordinates; `level` is a mip level (0 = full size). Without `level`, the finest
 one at which the area is at most 256 pages is read. One request loads at most 256 pages: a finer level than fits that is
-raised to the first that does.
+raised to the first that does. An area of a texture whose page file is not made yet is listed in `areaWaits` of the
+result: it is read if the pages arrive within 1800 frames.

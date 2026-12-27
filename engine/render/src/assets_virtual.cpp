@@ -28,7 +28,8 @@ std::string cache_file(const std::string& path) {
 
 // What a dev page file was made from: the sizes and times of its pictures and the colour space of its mips.
 std::string source_note(const std::vector<std::vector<std::string>>& tiles, bool srgb) {
-    std::string all;
+    // The layout too: the same files as two columns or two rows are another picture.
+    std::string all = std::format("{}x{};", tiles.empty() ? 0 : tiles.front().size(), tiles.size());
     for (const auto& row : tiles)
         for (const std::string& f : row)
             all += f.empty() ? std::string("-;") : std::format("{}:{};", fs::file_size(f), fs::modified_time(f));
@@ -46,9 +47,8 @@ std::size_t page_bytes(gpu::PixelFormat format) {
 }
 
 // The whole copy a page file holds: its finest level within `maxSide`. Any thread.
-Result<Image> coarse_level(const Ktx2Reader& read, const VtInfo& info, int maxSide, const ImportLimits& limits,
-                           const std::string& name) {
-    const int level = vt_level_within(info, maxSide);
+Result<Image> level_image(const Ktx2Reader& read, const VtInfo& info, int level, const ImportLimits& limits,
+                          const std::string& name) {
     if (info.encoding != VtEncoding::Ktx2) return assemble_vt_level(read, info, level, name);
     Image out;
     out.width = info.level_width(level);
@@ -72,6 +72,16 @@ Result<Image> coarse_level(const Ktx2Reader& read, const VtInfo& info, int maxSi
 }
 
 }  // namespace
+
+Result<std::vector<Image>> vt_page_chain(const Ktx2Reader& read, const VtInfo& info, int base, int first, bool srgb,
+                                         const ImportLimits& limits, const std::string& name) {
+    const int level = std::min(base + first, info.levels() - 1);
+    auto top = level_image(read, info, level, limits, name);
+    if (!top) return top.error();
+    std::vector<Image> chain = mip_chain(std::move(*top), srgb);
+    chain.erase(chain.begin(), chain.begin() + std::min<std::ptrdiff_t>(base + first - level, std::ssize(chain) - 1));
+    return chain;
+}
 
 AssetVirtual::AssetVirtual(Assets& assets)
     : assets_(assets), cancel_(std::make_shared<std::atomic<bool>>(false)), io_(&owner_, LoadTrace::kNoOwner) {
@@ -105,7 +115,7 @@ bool AssetVirtual::device_can_page(gpu::Device& device) {
 }
 
 void AssetVirtual::configure(bool paging, std::uint64_t budget) {
-    const bool on = paging && device_can_page(assets_.gpu_.device());
+    const bool on = paging && !refused_ && device_can_page(assets_.gpu_.device());
     const bool resize = budget != budget_;
     budget_ = budget;
     if (on == paging_) {
@@ -137,10 +147,14 @@ std::string AssetVirtual::setting(const std::string& path) {
         plans_.clear();
         noPages_.clear();
     }
+    std::string mode = defaultMode_;
     const Json entry = assets::entry(path);
     if (const auto i = entry.find("import"); i != entry.end() && i->is_object())
-        if (const auto m = i->find("virtual"); m != i->end() && m->is_string()) return m->get<std::string>();
-    return defaultMode_;
+        if (const auto m = i->find("virtual"); m != i->end() && m->is_string()) mode = m->get<std::string>();
+    if (!vt_mode_known(mode) && hinted_.insert("virtual:" + path).second)
+        FA_WARN("render", "{}: \"virtual\": \"{}\" in its import settings is not one of auto, on, off; \"auto\" is used",
+                path, mode);
+    return mode;
 }
 
 const VtPlan& AssetVirtual::plan(const std::string& path, const std::string& mode, int width, int height) {
@@ -300,6 +314,9 @@ bool AssetVirtual::finish(TextureAsset& t, Entry& e, const Coarse& c) {
     t.width = info->width;  // the picture's: sprite sizes and uv() work with it
     t.height = info->height;
     e.coarse = t.bytes;
+    if (c.base >= 0 && assets_.streaming_ &&
+        assets_.streaming_->adopt_pages(t, e.path, e.file, info, c.base, c.srgb))
+        e.coarse = 0;  // the streaming budget counts it
     coarseBytes_ -= std::min(coarseBytes_, before);
     coarseBytes_ += e.coarse;
     e.attached = true;
@@ -441,10 +458,15 @@ void AssetVirtual::submit(Build& b) {
     const bool large = coming + kPagedCopy <= budget_ / 4;
     b.paging = paging_;
     b.reserve = large ? kPagedCopy : kPagedCopy / 16;
-    const int maxSide = !paging_ ? kVtCoarseWhole : large ? kVtCoarsePaged : kVtCoarseMany;
+    const int reported = assets_.gpu_.device().limits().maxImageSize2d;
+    const int most = reported > 0 ? reported : kVtCoarseWhole;
+    const int maxSide = std::min(most, !paging_ ? kVtCoarseWhole : large ? kVtCoarsePaged : kVtCoarseMany);
+    // A device that cannot page streams the whole copy like any picture (M128.1): the job reads its smallest levels only.
+    b.stream = !paging_ && !b.data && assets_.streaming_ && assets_.streaming_->may_stream(b.path);
+    if (b.stream) b.reserve = 0;  // the streaming budget counts it
     IoRead read = [path = b.path]() -> Result<IoFile> { return IoFile{path, {}}; };
     IoDecode decode = [tiles = b.tiles, file = b.file, note = b.note, name = b.path, info = b.info, srgb = b.srgb,
-                       maxSide, limits = assets_.importLimits_, cancel = cancel_](IoFile&) {
+                       maxSide, stream = b.stream, limits = assets_.importLimits_, cancel = cancel_](IoFile&) {
         IoResult r;
         const auto fail = [&r](const Error& error) {
             r.error = error.message;
@@ -472,11 +494,19 @@ void AssetVirtual::submit(Build& b) {
             if (!parsed) return fail(parsed.error());
             made = std::make_shared<const VtInfo>(std::move(*parsed));
         }
-        auto level = coarse_level(bytes, *made, maxSide, limits, name);
-        if (!level) return fail(level.error());
         auto out = std::make_shared<Coarse>();
         out->info = made;
-        out->chain = mip_chain(std::move(*level), srgb && made->srgb);
+        out->srgb = srgb && made->srgb;
+        const int base = vt_level_within(*made, maxSide);
+        int first = 0;
+        if (stream) {
+            const int w = made->level_width(base), h = made->level_height(base);
+            first = stream_tail_level(w, h, full_mip_levels(w, h));
+            if (first > 0) out->base = base;  // a picture this small is whole anyway
+        }
+        auto chain = vt_page_chain(bytes, *made, base, first, out->srgb, limits, name);
+        if (!chain) return fail(chain.error());
+        out->chain = std::move(*chain);
         r.value = std::move(out);
         r.ok = true;
         return r;
@@ -500,13 +530,15 @@ int AssetVirtual::update_builds(bool wait) {
             continue;
         }
         const IoResult r = io_.take(b.ticket);
+        if (io_.threaded()) --running;  // its place is free for the next one now (without a thread take() ran it)
         Build done = std::move(b);
         builds_.erase(builds_.begin() + std::ptrdiff_t(i));
         if (!done.asset) continue;
         const auto it = entries_.find(done.asset);
         if (it == entries_.end()) continue;
         const auto* coarse = r.ok ? static_cast<const Coarse*>(r.value.get()) : nullptr;
-        if (done.paging != paging_) {  // the copy of the other way was asked for
+        // The copy of the other way was asked for, or one to stream and streaming was turned off meanwhile.
+        if (done.paging != paging_ || (done.stream && !assets_.streaming_)) {
             if (coarse) done.info = coarse->info;
             done.ticket = 0;
             builds_.push_back(std::move(done));
@@ -693,10 +725,12 @@ int AssetVirtual::upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& 
     return entered;
 }
 
-void AssetVirtual::preload_area(const std::string& path, const std::array<float, 4>& uv, int level) {
-    if (!paging_) return;
+bool AssetVirtual::preload_area(const std::string& path, const std::array<float, 4>& uv, int level) {
+    if (!paging_) return true;
     if (areas_.size() >= kVtAreas) areas_.erase(areas_.begin());
     areas_.push_back({path, uv, level, frame_ + kVtAreaUpdates});
+    Entry e;
+    return !locate(path, 0, 0, e) || fs::exists(e.file);
 }
 
 void AssetVirtual::want_areas() {

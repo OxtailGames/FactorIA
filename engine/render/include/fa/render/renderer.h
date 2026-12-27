@@ -828,8 +828,9 @@ public:
     // Virtual textures (import "virtual", docs/assets/ASSETS_VIRTUAL_TEXTURES.md): their pages and atlases.
     render::VirtualTextureStats virtual_texture_stats() const;
     // Reads ahead the pages of the part `uv` = {u0, v0, u1, v1} of the virtual texture at `path`, at mip `level` (below 0:
-    // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual.
-    void preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level);
+    // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual. False
+    // when its page file is not made yet (the area waits for it).
+    bool preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level);
     // For a picture that is asked for (a screenshot, a capture): every texture the draws since the last frame began
     // asked for is loaded whole now. Returns how many changed; above 0, draw again. 0 with streaming off.
     int complete_texture_streaming();

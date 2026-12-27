@@ -66,7 +66,8 @@ void register_background_load_commands(Engine& engine, Engine::Impl& I) {
          "game runs. A "
          "missing file is an error with \"did you mean\"; a folder is an error too. With `area`, the pages "
          "of that part of each listed virtual texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md) are read ahead "
-         "too, over the next frames. Example: "
+         "too, over the next frames; `areaWaits` lists those whose pages are not made yet (a dev run makes them "
+         "in the background, and the area is read if they come within 1800 frames). Example: "
          "assets.preload {\"paths\":[\"assets/boss.glb\",\"sounds/boss_theme.ogg\"]}",
          parse_schema(R"({"type":"object","required":["paths"],"properties":{
                "paths":{"type":"array","minItems":1,"items":{"type":"string"},"description":"Project-relative files to read ahead."},
@@ -91,11 +92,14 @@ void register_background_load_commands(Engine& engine, Engine::Impl& I) {
                 throw CommandError("invalid_arguments", "/level: there is no area it is the level of.",
                                    "Add \"area\": [u0, v0, u1, v1], or leave \"level\" out.");
             }
-            const Json result = started(I, I.start_background_load(BackgroundLoader::Kind::Assets, paths, options,
-                                                                   BackgroundLoader::Origin::Tool));
+            Json result = started(I, I.start_background_load(BackgroundLoader::Kind::Assets, paths, options,
+                                                             BackgroundLoader::Origin::Tool));
             if (area && I.renderer && I.renderer->initialized()) {
                 const int level = a.value("level", -1);
-                for (const std::string& p : paths) I.renderer->preload_virtual_area(p, *area, level);
+                Json waits = Json::array();
+                for (const std::string& p : paths)
+                    if (!I.renderer->preload_virtual_area(p, *area, level)) waits.push_back(p);
+                if (!waits.empty()) result["areaWaits"] = std::move(waits);
             }
             return result;
         });

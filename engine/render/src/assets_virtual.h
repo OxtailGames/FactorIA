@@ -41,6 +41,11 @@ struct VtView {
     int width = 0, height = 0;
 };
 
+// Level `base + first` of the picture of a page file and every level under it (the levels the file does not have, under
+// one page, are averaged from its last one). Any thread.
+Result<std::vector<Image>> vt_page_chain(const Ktx2Reader& read, const VtInfo& info, int base, int first, bool srgb,
+                                         const ImportLimits& limits, const std::string& name);
+
 // The pixels of one page: kVtPageBytes of RGBA8, or the blocks of the atlas's compressed format. Called on any thread.
 using VtPageProvider = std::function<Result<std::vector<std::uint8_t>>(int level, int x, int y)>;
 
@@ -55,6 +60,11 @@ public:
     // Pages are streamed (`paging`, where the GPU can) within a quarter of `budget` bytes per atlas.
     void configure(bool paging, std::uint64_t budget);
     static bool device_can_page(gpu::Device& device);
+    // Tests: the ways of a device that cannot page, on any device.
+    void refuse_paging() {
+        refused_ = true;
+        configure(false, budget_);
+    }
     bool paging() const { return paging_; }
     // A virtual texture was seen: without one, a frame looks no further.
     bool any() const { return any_; }
@@ -77,13 +87,16 @@ public:
     const VtView* view(TextureAsset& t);
     // Reads the pages of a part of the virtual texture at `path` over the next updates, before a draw asks for them
     // (assets.preload "area"; vt_area_pages says which). Kept until they are resident, kVtAreaUpdates at most: the texture
-    // may still be loading. Nothing on a device that cannot page.
-    void preload_area(const std::string& path, const std::array<float, 4>& uv, int level);
+    // may still be loading. Nothing on a device that cannot page. False when `path` is virtual and its page file is not
+    // made yet: the area waits for it.
+    bool preload_area(const std::string& path, const std::array<float, 4>& uv, int level);
     // `t` holds the small whole copy of a virtual texture.
     bool is_virtual(const TextureAsset& t) const {
         const auto it = entries_.find(&t);
         return it != entries_.end() && it->second.attached;
     }
+    // `t` was loaded as a virtual texture (its pages may not be there yet).
+    bool holds(const TextureAsset& t) const { return entries_.count(&t) > 0; }
     // The texture, or its file, is going away.
     void forget(TextureAsset& t);
 
@@ -136,12 +149,15 @@ private:
         bool srgb = false;
         std::shared_ptr<const VtInfo> info;  // of the page file that is there; null: the job makes it first
         bool paging = false;                 // the kind of copy the job was asked for
+        bool stream = false;                 // ... its smallest levels only: the others stream (M128.1)
         std::uint64_t reserve = 0;           // of the budget, about what that copy takes
         IoQueue::Ticket ticket = 0;
     };
     struct Coarse {  // what a job gives back
         std::shared_ptr<const VtInfo> info;
         std::vector<Image> chain;
+        int base = -1;  // `chain` is the smallest levels of the picture that is this level of the file
+        bool srgb = false;
     };
     struct Area {
         std::string path;
@@ -212,6 +228,7 @@ private:
     IoQueue io_;
     bool any_ = false;
     bool paging_ = false;
+    bool refused_ = false;  // refuse_paging()
     std::uint64_t budget_ = 0;
     std::uint64_t frame_ = 2;
     std::uint64_t uploads_ = 0;
