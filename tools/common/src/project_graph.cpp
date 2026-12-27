@@ -952,12 +952,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "of a "
         "script (or of a folder with scripts) also lists, with kind \"outgoing\", the script's own relative imports "
         "and "
-        "\"./x\" literals that the move to another folder stops resolving (`names` is the file they reached). No "
-        "command moves "
-        "a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference "
-        "listed "
-        "(scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how "
-        "many).";
+        "\"./x\" literals that the move to another folder stops resolving (`names` is the file they reached). "
+        "To rename or move, call assets.move: it rewrites these references. Lists are cut at 200 entries (`total` "
+        "says how many).";
     info.inputSchema = Json::parse(R"({"type":"object","properties":{
         "path":{"type":"string","description":"A project file (\"assets/hero.png\"): returns what it uses and what uses it."},
         "unused":{"type":"boolean","description":"true: list the files no root reaches (roots in the result)."},
@@ -1091,11 +1088,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
             out["lines"] = strings_json(graph_break_lines(breaks));
             out["fixes"] = capped(fixes);
             out["toExists"] = toExists;
-            out["fixedByCommand"] = false;
-            out["note"] = "No command renames or moves a file and updates the references to it today. Each entry of "
-                          "`breaks` names the "
-                          "file and the pointer or line to edit (scene.set_component or fs.edit); run project.validate "
-                          "afterwards.";
+            out["fixedByCommand"] = true;
+            out["note"] = "assets.move {from, to} renames or moves and rewrites these references; its dryRun lists what "
+                          "it would write and what it cannot (a path built in code, a comment).";
             if (toExists && !caseOnlyRename)
                 warnings.push_back("'" + target + "' already exists in the project: a move would overwrite it.");
             if (caseOnlyRename)

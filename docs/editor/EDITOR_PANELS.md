@@ -35,6 +35,15 @@ and the count line says so when a project has more.
 - **Regenerate** makes the selected asset again from its recipe; with nothing made selected it becomes **Regenerate stale
   (N)**. When the source of an asset changes, a notice offers the same.
 - Thumbnails are decoded off the main thread, only for the files on screen, and at most 48 MB of them are kept.
+- **Rename and move** (files and folders), with every reference rewritten (`assets.move`, docs/ASSETS.md, "Renaming and
+  moving files"). **F2**, or **Rename** in the right-click menu, edits the name in place with the part before the extension
+  selected; Enter renames, Escape leaves it, and a name that cannot be used says why under the field (empty, `/`, another
+  extension, taken). **Drag** files or a folder onto a folder of the tree (**Project** is the root) to move them there; Ctrl/Cmd
+  and Shift select several files to drag together. A folder does not go into itself. When more than one other file would be
+  rewritten, the editor asks first and says how many. The panel then shows the file where it is, the open scene and the
+  open documents follow, one **Undo** takes it all back, and each mention that could not be rewritten goes to the Console.
+  Refused while the game runs and while a document that would be rewritten has unsaved changes. **Delete** still takes one
+  file at a time.
 - **Drag a file** (its project-relative path). Onto an Inspector file field: only a file of the field's type is taken (a
   picture on `Sprite.texture`; a sound there is refused) and it is written like picking it from the list. Onto the Viewport:
   a `.prefab.json` is spawned with `scene.spawn {prefab, position}` and the new entity is selected (one Undo step). The

@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <utility>
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
@@ -288,14 +289,34 @@ bool follow_move(Json& value, const AssetMove& move, int depth) {
     return changed;
 }
 
-// The reflected fields of `object` that hold a moved path, as a patch.
+// Whether follow_move would change `value`, without copying it.
+bool names_moved(const Json& value, const AssetMove& move, int depth) {
+    if (value.is_string()) return !move.moved_to(value.get_ref<const std::string&>()).empty();
+    if (value.is_structured() && depth < tooling_detail::kMaxJsonDepth)
+        for (const Json& item : value)
+            if (names_moved(item, move, depth + 1)) return true;
+    return false;
+}
+
+bool holds_text(const FieldInfo& f) {
+    return f.serialized && (f.kind == FieldKind::String || f.kind == FieldKind::Asset || f.kind == FieldKind::Json);
+}
+
+// The reflected fields of `object` that hold a moved path, as a patch; null when none does. It runs on every component of
+// the open scene on the main thread, so a field that holds no moved path allocates nothing.
 Json moved_fields(const TypeInfo& type, const void* object, const AssetMove& move) {
-    Json patch = Json::object();
+    Json patch;
     for (const FieldInfo& f : type.fields) {
-        if (!f.serialized || (f.kind != FieldKind::String && f.kind != FieldKind::Asset && f.kind != FieldKind::Json))
-            continue;
-        Json value = field_to_json(f, object);
-        if (follow_move(value, move, 0)) patch[f.name] = std::move(value);
+        if (!holds_text(f)) continue;
+        if (f.kind == FieldKind::Json) {
+            const Json& held = *static_cast<const Json*>(f.ptr(object));
+            if (!names_moved(held, move, 0)) continue;
+            Json value = held;
+            follow_move(value, move, 0);
+            patch[f.name] = std::move(value);
+        } else if (std::string to = move.moved_to(*static_cast<const std::string*>(f.ptr(object))); !to.empty()) {
+            patch[f.name] = std::move(to);
+        }
     }
     return patch;
 }
@@ -1457,8 +1478,9 @@ void check_engine_for_move(Engine& engine) {
 void apply_asset_move(Engine& engine, const AssetMove& move) {
     World& world = engine.world();
     for (const TypeInfo* type : TypeRegistry::global().all()) {
+        if (std::none_of(type->fields.begin(), type->fields.end(), holds_text)) continue;
         for (const Entity e : world.entities_with(type)) {
-            const void* component = world.get(e, *type);
+            const void* component = std::as_const(world).get(e, *type);
             if (!component) continue;
             const Json patch = moved_fields(*type, component, move);
             if (patch.empty()) continue;
@@ -1467,9 +1489,9 @@ void apply_asset_move(Engine& engine, const AssetMove& move) {
         }
     }
     for (const Entity e : world.entities_with(TypeRegistry::global().of<EntityInfo>())) {
-        EntityInfo* info = world.get<EntityInfo>(e);
+        const EntityInfo* info = std::as_const(world).get<EntityInfo>(e);
         if (!info || info->prefab.empty()) continue;
-        if (std::string to = move.moved_to(info->prefab); !to.empty()) info->prefab = std::move(to);
+        if (std::string to = move.moved_to(info->prefab); !to.empty()) world.get<EntityInfo>(e)->prefab = std::move(to);
     }
     if (const TypeInfo* settings = TypeRegistry::global().of<SceneSettings>()) {
         const Json patch = moved_fields(*settings, &world.settings(), move);

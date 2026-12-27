@@ -130,7 +130,7 @@ TEST_CASE("project.graph: rename and delete report what would point nowhere") {
     CHECK(r.result["breaks"]["total"] == 1);
     CHECK(r.result["breaks"]["items"][0]["path"] == "prefabs/hero.prefab.json");
     CHECK(r.result["breaks"]["items"][0]["pointer"] == "/entity/components/Sprite/texture");
-    CHECK(r.result["fixedByCommand"] == false);
+    CHECK(r.result["fixedByCommand"] == true);
     CHECK(r.result["toExists"] == false);
 
     // renaming onto the name a broken reference already uses fixes that reference
