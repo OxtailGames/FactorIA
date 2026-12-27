@@ -68,9 +68,12 @@ float fa_contact_shadow(int li, vec3 world, vec3 gn, vec3 l, float dist) {
 // lightmap a lightmapped fragment reads (0) and in the light probes a covered dynamic fragment reads (1 - coverage: fa_probe_sh[0].w);
 // every other light, and every fragment without lightmap or probes, keeps 1 without reading the light table.
 float fa_baked_keep(int li) {
-    if (!fa_light_reaches(li)) { return 0.0; }  // another light channel (M127.3): nothing of the light, no shadow lookup
     float keep = fa_lm.z > 0.5 ? 0.0 : 1.0 - clamp(fa_probe_sh[0].w, 0.0, 1.0);
-    return (keep < 1.0 && fa_light_baked(li)) ? keep : 1.0;
+    bool masked = fa_gi_px.y > 0.5;
+    if (keep >= 1.0 && !masked) { return 1.0; }
+    vec4 t3 = fa_light_texel(fa_light_base(li) + 3);
+    if (masked && (int(t3.y + 0.5) & (int(fa_gi_px.y + 0.5) - 1)) == 0) { return 0.0; }
+    return (keep < 1.0 && t3.w > 0.5) ? keep : 1.0;
 }
 
 // The cluster of the fragment (fa_cluster_begin, called at the start of main()): how many directional lights there are (they are
