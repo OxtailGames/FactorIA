@@ -1,4 +1,4 @@
-// A chat of the AI Assistant as the blocks its view shows (docs/editor/EDITOR_ASSISTANT.md, "The conversation as blocks"):
+// A chat of the AI Assistant as the blocks its view shows:
 // paragraphs, code, lists, tables, pictures, tool calls, the changes of a run, what is asked and errors. Built from the
 // chat's items (ai_chat.h) and kept up to date: a piece of a reply that arrives reads again only the end of the last
 // item, and every block before it stays as it was. No interface: tools/editor/tests/ai_conversation_tests.cpp.
