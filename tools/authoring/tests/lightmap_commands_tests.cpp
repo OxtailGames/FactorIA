@@ -1779,6 +1779,46 @@ TEST_CASE("lightmap.bake: a ProbeVolume with no mesh to lightmap is a bake, and 
     e.shutdown();
 }
 
+TEST_CASE("lightmap.bake: a bake that would have no lightmap and no probe is an error and writes nothing") {
+    auto scene_with = [](const std::string& volume) {
+        return std::string(R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "floor", "name": "floor", "components": { "Transform": { "position": [0, -0.1, 0], "scale": [6, 0.2, 6] }, "MeshRenderer": { "mesh": "cube", "lightmapScale": 0 } } },
+    { "id": "sun", "name": "sun", "components": { "Transform": { "rotation": [-50, 30, 0] }, "Light": { "type": "directional", "intensity": 2, "mode": "baked" } } })") +
+               volume_entity(volume) + "\n  ]\n}";
+    };
+    TempProject p("volumenothing", scene_with(R"("minSpacing": 2, "maxSpacing": 4)"));
+    std::string err;
+    {
+        Engine e;
+        REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+        auto r = e.commands().call("lightmap.bake", small());
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        e.shutdown();
+    }
+    const std::vector<std::string> files = p.files();
+    std::vector<std::string> bytes;
+    for (const std::string& f : files) bytes.push_back(p.read("scenes/" + f));
+    // The box is now far from everything.
+    std::ofstream(p.dir / "scenes/main.scene.json", std::ios::binary) << scene_with(
+        R"("minSpacing": 2, "maxSpacing": 4, "fitScene": false, "size": [4, 4, 4], "offset": [100, 0, 0])");
+    bytes[std::size_t(std::find(files.begin(), files.end(), "main.scene.json") - files.begin())] =
+        p.read("scenes/main.scene.json");
+    Engine e;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto r = e.commands().call("lightmap.bake", small());
+    CHECK_FALSE(r.ok);
+    const std::string said = r.error.dump();
+    CHECK_MESSAGE(said.find("probe volume 'gi': its box from [98.00, -2.00, -2.00] to [102.00, 2.00, 2.00]") !=
+                      std::string::npos,
+                  said);
+    CHECK_MESSAGE(said.find("Nothing was written") != std::string::npos, said);
+    REQUIRE(p.files() == files);
+    for (std::size_t i = 0; i < files.size(); ++i) CHECK(p.read("scenes/" + files[i]) == bytes[i]);
+    e.shutdown();
+}
+
 TEST_CASE("lightmap.bake and probes.preview: a ProbeVolume with a mistake is refused with its field and a hint") {
     const std::pair<const char*, const char*> cases[] = {
         {R"("hours": [12])", "/ProbeVolume/hours needs a day"},

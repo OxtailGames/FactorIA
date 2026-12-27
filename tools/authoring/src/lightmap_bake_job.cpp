@@ -834,7 +834,8 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
     }
     if (hasVolumes) {
         say("probes", groupsEnd, result.stats.rays);
-        auto baked = bake_probe_volumes(plan, scene, report, groupsEnd, 0.95, result.stats.rays, warnings);
+        auto baked = bake_probe_volumes(plan, scene, report, groupsEnd, 0.95, result.stats.rays, warnings,
+                                        !lightmapped && plan.probes.size() == 0);
         if (!baked) return baked.error();
         if (cancelled()) return cancelled_error();
         probeSet.volumes = std::move(baked->volumes);

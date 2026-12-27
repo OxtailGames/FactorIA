@@ -24,9 +24,11 @@ struct VolumeBake {
 };
 
 // Places and bakes the volumes of the plan against `scene` (its meshes are named by entity id). Progress goes from `from` to
-// `to`. A volume that gets no probe is left out, with a warning.
+// `to`. A volume that gets no probe is left out, with a warning. With `nothingElse` (the bake has no lightmap and no probe
+// group) and no volume with a probe it is an error that says why each one is empty: the caller has written nothing yet.
 Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, const ReportFn& report, double from,
-                                      double to, std::uint64_t raysBefore, std::vector<std::string>& warnings);
+                                      double to, std::uint64_t raysBefore, std::vector<std::string>& warnings,
+                                      bool nothingElse);
 
 // What a bake of the plan would place in its volumes, without tracing a ray (the probes.preview command): per volume the
 // bricks and probes by level, the bytes of the file, the most rays the bake may trace and the warnings.

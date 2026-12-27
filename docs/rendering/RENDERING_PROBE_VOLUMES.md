@@ -91,7 +91,8 @@ probes (2.4 MB) at `minSpacing` 1 and 28,501 (10 MB) at 0.5.
 ## Commands
 
 - `probes.preview` places the bricks and reports counts, bytes and warnings. No rays.
-- `lightmap.bake`, `lightmap.bake_start`: bake (deterministic: the same scene gives the same file, with any number of threads).
+- `lightmap.bake`, `lightmap.bake_start`: bake (deterministic: the same scene gives the same file, with any number of threads). A bake
+  that would have no lightmap and no probe (an empty box, say) is an error that says why, and writes nothing.
 - `render.light_probes`: `volumes: [{id, bricks, probes, invalid, moved, levels: [{spacing, bricks}], hours, bytes, enabled, stale}]` and
   `unbakedVolumes`.
 

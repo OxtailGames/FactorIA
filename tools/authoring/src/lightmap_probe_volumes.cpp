@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <map>
 #include <utility>
 
@@ -27,6 +28,23 @@ float finite_or_zero(float v) { return std::isfinite(v) ? std::max(0.0f, v) : 0.
 std::string hour_text(float hour) {
     const int tenths = int(std::lround(hour * 10.0f));
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+}
+
+// Why a volume has no brick, as a sentence.
+std::string empty_reason(const ProbeVolumeSpec& v, const std::map<std::string, std::size_t>& meshOf) {
+    const std::string name = "probe volume '" + v.id + "'";
+    if (v.receivers.empty())
+        return name + " has no static mesh to light (receiveGI and contributeGI on, not unlit, not moved by a body, "
+                      "passing its tags). ";
+    if (std::none_of(v.receivers.begin(), v.receivers.end(),
+                     [&](const std::string& id) { return meshOf.contains(id); }))
+        return name + ": the geometry of its meshes cannot be read (see each one in probes.preview). ";
+    const Vec3 lo = v.placement.boxMin, hi = v.placement.boxMax;
+    if (!v.placement.fitReceivers)
+        return std::format("{}: its box from [{:.2f}, {:.2f}, {:.2f}] to [{:.2f}, {:.2f}, {:.2f}] holds no static "
+                           "geometry that receives light. ",
+                           name, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+    return name + ": the meshes it lights have no triangle with an area. ";
 }
 
 }  // namespace
@@ -99,7 +117,8 @@ Result<void> plan_probe_volumes(World& world, Plan& plan,
 }
 
 Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, const ReportFn& report, double from,
-                                      double to, std::uint64_t raysBefore, std::vector<std::string>& warnings) {
+                                      double to, std::uint64_t raysBefore, std::vector<std::string>& warnings,
+                                      bool nothingElse) {
     VolumeBake out;
     std::map<std::string, std::size_t> meshOf;
     for (std::size_t i = 0; i < scene.meshes.size(); ++i) meshOf.emplace(scene.meshes[i].name, i);
@@ -120,6 +139,17 @@ Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, 
         for (const std::string& w : layout->warnings) warnings.push_back("probe volume '" + v.id + "': " + w);
         all += std::uint64_t(layout->probes.size()) * (2 + std::max<std::size_t>(1, v.hours.size()));
         layouts.push_back(std::move(layout.value()));
+    }
+    auto nothing = [&](const std::string& why) {
+        return make_error("nothing to bake: " + why + " Nothing was written.",
+                          "Move or enlarge the box (ProbeVolume.size and offset) or set fitScene true, and check that the "
+                          "static meshes it should light have receiveGI and contributeGI and pass showTags and hideTags "
+                          "(probes.preview shows what a volume would place).");
+    };
+    if (nothingElse && std::all_of(layouts.begin(), layouts.end(), [](const auto& l) { return l.probes.empty(); })) {
+        std::string why;
+        for (std::size_t k = 0; k < plan.volumes.size(); ++k) why += empty_reason(plan.volumes[k], meshOf);
+        return nothing(why);
     }
 
     std::uint64_t done = 0;
@@ -185,6 +215,8 @@ Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, 
                                " probes are inside geometry and too deep to move out: they light nothing.");
         out.volumes.push_back(std::move(data));
     }
+    if (nothingElse && out.volumes.empty())
+        return nothing("every brick of every probe volume is inside closed geometry.");
     for (const ProbeHourScene& h : plan.hourScenes)
         if (plan.options.sky == SkyChoice::Environment) {
             warnings.push_back("the sky is a picture, so it is the same at every hour of the probe volumes (hour " +
