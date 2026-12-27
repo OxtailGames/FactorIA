@@ -533,7 +533,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     hasProbes_ = probes != nullptr;
     // The ProbeVolumes follow the present hour and sky: read once here, for every mesh.
     const std::vector<ProbeVolumeRead> volumeReads =
-        probes ? probe_volume_reads(world, probes->volumes) : std::vector<ProbeVolumeRead>{};
+        probes ? probe_volume_reads(world, probes->volumes, &probeSkies_) : std::vector<ProbeVolumeRead>{};
     if (probes)
         probeLights_.assign(meshes_.size(), ProbeLight{});
     else

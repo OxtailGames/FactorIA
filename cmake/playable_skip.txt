@@ -129,6 +129,7 @@ case: floating origin: an additive load places what it loads at its absolute pos
 # test_probe_volume.cpp: the cases that put a ProbeVolume in a World (Feature::Lighting3D; the other cases bake plain triangles)
 case: probe volume: probe_light_at prefers a volume, leaves the rest to the groups and follows the present sky
 case: probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale
+case: probe volume: the sky tables are kept: a still frame computes none, a changed sky computes its one
 # test_gltf_check.cpp: 1 of 16 cases
 case: gltf limits: an Animator resolves its skeleton again when the limits change, in both directions
 # test_heightfield3d_scene.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type

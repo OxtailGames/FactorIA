@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <utility>
@@ -189,7 +190,8 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
     return out;
 }
 
-std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<ProbeVolumeData>& volumes) {
+std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<ProbeVolumeData>& volumes,
+                                                ProbeSkyCache* cache) {
     std::vector<ProbeVolumeRead> out(volumes.size());
     if (volumes.empty()) return out;
     const SceneSettings& ss = world.settings();
@@ -198,7 +200,9 @@ std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<
     world.each<ProbeVolumeComponent>([&](Entity e, ProbeVolumeComponent& c) {
         if (world.active_in_hierarchy(e)) present.emplace(world.id_of(e), &c);
     });
-    std::map<std::pair<ProbeSkySource, bool>, ShL2> skies;  // by source and colour space, so two volumes share the work
+    ProbeSkyCache once;  // without a cache of the caller, two volumes under one sky still share the work
+    ProbeSkyCache& skies = cache ? *cache : once;
+    std::vector<ProbeSkyCache::Entry> used;  // the next contents of the cache
     for (std::size_t i = 0; i < volumes.size(); ++i) {
         const ProbeVolumeData& v = volumes[i];
         ProbeVolumeRead& read = out[i];
@@ -217,27 +221,52 @@ std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<
             };
             return Vec3{one(c.r), one(c.g), one(c.b)};
         };
-        ShL2 sky;
+        if (v.skySource == ProbeSkySource::None) continue;  // no sky: the table stays zero
+        ProbeSkyCache::Entry want;
+        want.source = v.skySource;
+        want.linear = v.linear;
+        BakeSky flat;
+        ShL2 environment;
         if (v.skySource == ProbeSkySource::Environment) {
+            // The picture is the one of the bake (its SH is in the file), at the present intensity.
             const float k = std::isfinite(ss.environmentIntensity) ? std::max(0.0f, ss.environmentIntensity) : 1.0f;
-            for (std::size_t n = 0; n < 9; ++n) sky.c[n] = v.bakedSky.c[n] * k;
-        } else if (v.skySource != ProbeSkySource::None) {
-            const auto [made, isNew] = skies.try_emplace({v.skySource, v.linear});
-            if (isNew) {
-                BakeSky flat;
-                if (v.skySource == ProbeSkySource::Ambient) {
-                    flat.zenith = flat.horizon = flat.ground = rgb(ss.ambientLight);
-                } else {
-                    flat.zenith = rgb(ss.skyColor);
-                    flat.horizon = rgb(ss.horizonColor);
-                    flat.ground = flat.horizon * 0.55f;  // as lightmap.bake builds it
-                }
-                made->second = probe_sky_sh(flat);
+            for (std::size_t n = 0; n < 9; ++n) {
+                environment.c[n] = v.bakedSky.c[n] * k;
+                want.key[3 * n] = environment.c[n].x;
+                want.key[3 * n + 1] = environment.c[n].y;
+                want.key[3 * n + 2] = environment.c[n].z;
             }
-            sky = made->second;
+        } else {
+            if (v.skySource == ProbeSkySource::Ambient) {
+                flat.zenith = flat.horizon = flat.ground = rgb(ss.ambientLight);
+            } else {
+                flat.zenith = rgb(ss.skyColor);
+                flat.horizon = rgb(ss.horizonColor);
+                flat.ground = flat.horizon * 0.55f;  // as lightmap.bake builds it
+            }
+            want.key = {flat.zenith.x, flat.zenith.y, flat.zenith.z, flat.horizon.x, flat.horizon.y, flat.horizon.z};
         }
-        read.sky = probe_sky_transfer(sky);
+        // Bytes, not values: a NaN of a damaged file must not make every frame a new sky.
+        auto same = [&](const ProbeSkyCache::Entry& e) {
+            return e.source == want.source && e.linear == want.linear &&
+                   std::memcmp(e.key.data(), want.key.data(), sizeof(float) * want.key.size()) == 0;
+        };
+        if (const auto done = std::find_if(used.begin(), used.end(), same); done != used.end()) {
+            read.sky = done->transfer;
+            continue;
+        }
+        if (const auto kept = std::find_if(skies.entries.begin(), skies.entries.end(), same);
+            kept != skies.entries.end()) {
+            want.transfer = kept->transfer;
+        } else {
+            want.transfer = probe_sky_transfer(v.skySource == ProbeSkySource::Environment ? environment
+                                                                                          : probe_sky_sh(flat));
+            ++skies.computed;
+        }
+        read.sky = want.transfer;
+        used.push_back(want);
     }
+    skies.entries = std::move(used);
     return out;
 }
 

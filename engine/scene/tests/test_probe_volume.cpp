@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <set>
@@ -658,4 +659,44 @@ TEST_CASE("probe volume: the box of fitScene off is `size` around position plus 
     CHECK(box.boxMax.x == doctest::Approx(15));
     CHECK(box.boxMax.y == doctest::Approx(5));
     CHECK(box.boxMax.z == doctest::Approx(5));
+}
+
+TEST_CASE("probe volume: the sky tables are kept: a still frame computes none, a changed sky computes its one") {
+    BakeScene sc;
+    sc.meshes.push_back(box_mesh({-3, -0.5f, -3}, {3, 0, 3}));
+    sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {0.5f, 0.5f, 0.5f};
+    const ProbeVolumeData v = baked(sc, layout_of(sc, 2, 2), quick());
+    REQUIRE(v.skySeparate);
+    World world;
+    world.settings().ambientLight = {0.5f, 0.5f, 0.5f, 1.0f};
+    std::vector<ProbeVolumeData> volumes(3, v);
+    for (std::size_t i = 0; i < volumes.size(); ++i) {
+        volumes[i].id = "gi" + std::to_string(i);
+        world.add<ProbeVolumeComponent>(world.create(volumes[i].id, volumes[i].id));
+    }
+    volumes[0].skySource = volumes[1].skySource = ProbeSkySource::Ambient;
+    volumes[2].skySource = ProbeSkySource::Environment;
+    volumes[2].bakedSky = probe_sky_sh(sc.sky);
+    ProbeSkyCache cache;
+    const std::vector<ProbeVolumeRead> first = probe_volume_reads(world, volumes, &cache);
+    CHECK(cache.computed == 2);  // two volumes share the ambient one
+    const std::vector<ProbeVolumeRead> still = probe_volume_reads(world, volumes, &cache);
+    CHECK(cache.computed == 2);
+    for (std::size_t i = 0; i < volumes.size(); ++i)
+        CHECK(std::memcmp(first[i].sky.m, still[i].sky.m, sizeof first[i].sky.m) == 0);
+    world.settings().ambientLight = {0.1f, 0.2f, 0.3f, 1.0f};
+    const std::vector<ProbeVolumeRead> changed = probe_volume_reads(world, volumes, &cache);
+    CHECK(cache.computed == 3);
+    CHECK(changed[0].sky.m[0][0][2] != first[0].sky.m[0][0][2]);
+    // The same as without a cache.
+    const std::vector<ProbeVolumeRead> fresh = probe_volume_reads(world, volumes);
+    CHECK(std::memcmp(changed[0].sky.m, fresh[0].sky.m, sizeof fresh[0].sky.m) == 0);
+    world.settings().environmentIntensity = 0.5f;
+    probe_volume_reads(world, volumes, &cache);
+    CHECK(cache.computed == 4);
+    // Another picture (a new bake) is another table.
+    volumes[2].bakedSky.c[0].x += 0.25f;
+    probe_volume_reads(world, volumes, &cache);
+    CHECK(cache.computed == 5);
+    CHECK(cache.entries.size() == 2);  // the old ones are dropped
 }

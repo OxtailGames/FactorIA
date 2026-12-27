@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "geo_cache_draw.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world.h"
 #include "fa/render/billboard.h"
 #include "mesh_batch.h"
@@ -284,6 +285,7 @@ private:
     // Work buffers of build(), kept between frames.
     std::vector<ProbeLight> probeLights_;  // SceneMesh::probe points here; sized once per build, only with baked probes
     bool hasProbes_ = false;
+    ProbeSkyCache probeSkies_;  // the sky tables of the probe volumes: a frame with the same sky works out none
     std::vector<SortFields> fields_;
     std::vector<std::string_view> lodNames_;
     std::vector<std::uint64_t> keys_;
