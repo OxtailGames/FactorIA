@@ -294,3 +294,25 @@ TEST_CASE("inspector drawers: a closed file field costs the same with no files a
     };
     CHECK(cost(50000) == cost(1));
 }
+
+TEST_CASE("inspector drawers: an overridden texture is declared, and a vector param keeps its range") {
+    Draw d("MeshRenderer", "materialParams",
+           Json::object({{"bark", "art/b.png"}, {"wind", Json::array({0.5, 0.5})}, {"gone", 1}}));
+    d.siblings["material"] = "m.material.json";
+    d.host.info = Json::object(
+        {{"params", Json::array({Json::object({{"name", "wind"}, {"type", "vec2"}, {"default", Json::array({0, 0})},
+                                               {"min", 0.0}, {"max", 1.0}})})},
+         {"textures", Json::array({Json::object({{"name", "bark"}})})}});
+    d.settle();
+    std::string shown;
+    for (const toolui::Node& n : d.ui.nodes())
+        if (n.text.find("does not declare") != std::string::npos) shown = n.text;
+    CHECK(shown == "Overrides this material does not declare: gone");
+    const std::string wind = d.node("insp:MeshRenderer:matparam:wind");
+    // Outside the range: refused, or clamped to it.
+    const std::size_t before = d.changes.size();
+    if (toolui::registry_set(d.ui, wind, Json::array({5.0, 0.5}))) d.settle();
+    for (std::size_t i = before; i < d.changes.size(); ++i)
+        if (d.changes[i].value) CHECK((*d.changes[i].value)["wind"][0].get<double>() <= 1.0);
+    CHECK(d.no_errors());
+}

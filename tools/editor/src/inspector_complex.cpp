@@ -56,6 +56,29 @@ struct ElementDraft {
     std::string text, error;
 };
 
+// A vector as one row of numbers: its value while it is dragged or typed, and whether that is over.
+Edit draw_vector(toolui::Ui& ui, std::string_view key, const std::string& name, const Json& v,
+                 std::optional<double> min, std::optional<double> max, bool enabled, const std::string& reason) {
+    Edit out;
+    toolui::VectorFieldProps p;
+    p.name = literal_text(name);
+    p.count = int(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) p.values[i] = v[i].get<double>();
+    if (min) p.min = *min;
+    if (max) p.max = *max;
+    p.enabled = enabled;
+    p.reason = literal_text(reason);
+    p.layout = grow();
+    const auto r = toolui::vector_field(ui, key, p);
+    if (r.changed || r.cancelled) {
+        Json list = Json::array();
+        for (std::size_t i = 0; i < v.size(); ++i) list.push_back(inspector_number(r.values[i], false));
+        out.value = std::move(list);
+    }
+    out.done = r.committed || r.cancelled;
+    return out;
+}
+
 bool short_number_list(const Json& v) {
     return v.is_array() && v.size() >= 2 && v.size() <= 4 &&
            std::all_of(v.begin(), v.end(), [](const Json& n) { return n.is_number(); });
@@ -98,20 +121,7 @@ Edit draw_element(toolui::Ui& ui, std::string_view key, const std::string& name,
         const auto r = toolui::text_field(ui, key, p);
         if (r.committed && r.value != now) out = {Json(r.value), true};
     } else if (short_number_list(v)) {
-        toolui::VectorFieldProps p;
-        p.name = literal_text(name);
-        p.count = int(v.size());
-        for (std::size_t i = 0; i < v.size(); ++i) p.values[i] = v[i].get<double>();
-        p.enabled = enabled;
-        p.reason = literal_text(reason);
-        p.layout = grow();
-        const auto r = toolui::vector_field(ui, key, p);
-        if (r.changed || r.cancelled) {
-            Json list = Json::array();
-            for (std::size_t i = 0; i < v.size(); ++i) list.push_back(inspector_number(r.values[i], false));
-            out.value = std::move(list);
-        }
-        out.done = r.committed || r.cancelled;
+        out = draw_vector(ui, key, name, v, std::nullopt, std::nullopt, enabled, reason);
     } else {  // nested: its JSON in a line
         ElementDraft& draft = target_state<ElementDraft>(ui, ui.child_id(key));
         const std::string now = v.dump();
@@ -763,7 +773,7 @@ InspectorChange draw_material_params_field(InspectorField& f) {
                     const std::size_t k = std::size_t(i);
                     list.push_back(value.is_array() && k < value.size() && value[k].is_number() ? value[k] : Json(0.0));
                 }
-                e = draw_element(f.ui, "v", s.name, list, false, f.enabled, f.reason);
+                e = draw_vector(f.ui, "v", s.name, list, s.min, s.max, f.enabled, f.reason);
             } else {
                 f.ui.text("v", literal_text(s.type + " (not editable here)"), kNote);
             }
@@ -778,9 +788,16 @@ InspectorChange draw_material_params_field(InspectorField& f) {
         }
     }
     if (overriding) {
+        // A texture of the material is overridden under its name too: it has no row here, and it is declared.
+        std::vector<std::string> textures;
+        if (const auto it = info->find("textures"); it != info->end() && it->is_array())
+            for (const Json& t : *it)
+                if (t.is_object() && t.contains("name") && t["name"].is_string())
+                    textures.push_back(t["name"].get<std::string>());
         std::string unknown;
         for (const auto& [k, v] : overrides.items())
-            if (std::none_of(specs->begin(), specs->end(), [&](const MaterialParamSpec& s) { return s.name == k; }))
+            if (std::none_of(specs->begin(), specs->end(), [&](const MaterialParamSpec& s) { return s.name == k; }) &&
+                std::find(textures.begin(), textures.end(), k) == textures.end())
                 unknown += (unknown.empty() ? "" : ", ") + k;
         if (!unknown.empty())
             f.ui.text("unknown", literal_text("Overrides this material does not declare: " + unknown), kNote);
