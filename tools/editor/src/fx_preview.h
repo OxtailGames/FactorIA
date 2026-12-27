@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "fa/scene/world.h"
+
 namespace fa::editor {
 
 struct FxPreview {
@@ -34,6 +36,8 @@ struct FxPreview {
 inline constexpr double kRevealPreviewTail = 0.4;
 // The UiMotion field of each transition, in order (index = transition); -1 for any other field name.
 int fx_motion_transition_of(const std::string& field);
+// Whether `root` or anything below it has a preset for appear (has[0]) and for leave (has[1]).
+void fx_motion_targets(const World& w, Entity root, bool (&has)[2]);
 const char* fx_motion_transition_name(int transition);
 
 }  // namespace fa::editor

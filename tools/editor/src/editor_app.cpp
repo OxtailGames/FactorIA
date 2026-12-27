@@ -2838,6 +2838,7 @@ void Editor::build_ui() {
             declare_status_bar();
             declare_hierarchy_dialog();
             declare_files_dialogs();
+            declare_inspector_dialogs();
         }
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_interface_dialog();
@@ -2851,6 +2852,7 @@ void Editor::build_ui() {
         track_view_header();
         track_hierarchy();
         track_files();
+        track_inspector();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2870,7 +2872,6 @@ void Editor::build_ui() {
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
-        if (showInspector_) draw_inspector_panel();
         if (showConsole_) draw_console();
         if (showAi_) draw_ai_panel();
         if (showFeedback_) {

@@ -1,0 +1,451 @@
+#include "inspector_view.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+#include "fa/scene/world.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+
+namespace fa::editor {
+namespace {
+
+using toolui::operator""_k;
+using toolui::literal_text;
+
+constexpr std::string_view kDash = "\xE2\x80\x94";
+const toolui::TextLook kNote{.font = toolui::FontStep::Small, .wrap = true};
+
+toolui::Layout grow() {
+    toolui::Layout l;
+    l.grow = 1.0f;
+    l.minWidth = 0.0f;
+    return l;
+}
+
+toolui::Layout row_of(toolui::Space gap) {
+    toolui::Layout l;
+    l.direction = toolui::Direction::Row;
+    l.gap = gap;
+    l.align = toolui::Align::Center;
+    return l;
+}
+
+struct Pass {
+    toolui::Ui& ui;
+    InspectorModel& model;
+    const World& world;
+    const InspectorDrawers& drawers;
+    InspectorViewHost& host;
+    InspectorViewState& view;
+    const InspectorViewContext& context;
+    std::string needle;  // the search, folded
+
+    bool multi() const { return model.ids().size() > 1; }
+    bool found(const std::string& text) const {
+        return needle.empty() || toolui::fold_for_search(text).find(needle) != std::string::npos;
+    }
+
+    void error_of(const std::string& path) {
+        if (const std::string* why = host.error(path)) {
+            ui.text("error", literal_text(*why), kNote);
+            host.named("insp:error:" + path, ui.child_id("error"), true);
+        }
+    }
+
+    // The name, whether it is active and the tags, above the components. Several entities: how many, and which one the
+    // fields show.
+    void header() {
+        const InspectorHeader& h = model.header(world);
+        ui.column("head", [] {
+            toolui::Layout l;
+            l.gap = toolui::Space::X4;
+            return l;
+        }());
+        if (multi()) {
+            ui.text("count", literal_text(multi_selection_title(model.ids().size())),
+                    toolui::TextLook{.font = toolui::FontStep::Strong, .bold = true});
+            host.named("insp:title", ui.child_id("count"), true);
+            ui.text("primary", literal_text("primary: " + tree_label(h.name, h.id)), kNote);
+        }
+        const auto edit = [&](const char* field, Json value, bool done) {
+            InspectorChange change;
+            change.value = std::move(value);
+            change.done = done;
+            host.edit("EntityInfo", field, change);
+        };
+        ui.row("name", row_of(toolui::Space::X8));
+        {
+            host.named("insp:EntityInfo.active", ui.child_id("active"), true);
+            toolui::CheckboxProps active;
+            active.name = "editor.inspector.active"_k;
+            active.hideName = true;
+            active.value = h.mixedActive ? toolui::CheckState::Mixed
+                           : h.active    ? toolui::CheckState::On
+                                         : toolui::CheckState::Off;
+            active.tooltip = "editor.inspector.activeTip"_k;
+            const auto a = toolui::checkbox(ui, "active", active);
+            if (a.changed) edit("active", a.checked, true);
+
+            host.named("insp:EntityInfo.name", ui.child_id("text"), true);
+            toolui::TextFieldProps name;
+            name.name = "editor.inspector.name"_k;
+            const std::string now = h.mixedName ? std::string() : h.name;
+            name.value = now;
+            name.placeholder = h.mixedName ? literal_text(std::string(kDash)) : toolui::Text("editor.inspector.name"_k);
+            name.layout = grow();
+            const auto n = toolui::text_field(ui, "text", name);
+            if (n.committed && n.value != now) edit("name", n.value, true);
+        }
+        ui.close();
+        std::string tags;
+        if (!h.mixedTags)
+            for (const std::string& t : h.tags) tags += (tags.empty() ? "" : ", ") + t;
+        host.named("insp:EntityInfo.tags", ui.child_id("tags"), true);
+        toolui::TextFieldProps field;
+        field.name = "editor.inspector.tags"_k;
+        field.value = tags;
+        field.placeholder = h.mixedTags ? literal_text(std::string(kDash)) : toolui::Text("editor.inspector.tags"_k);
+        field.tooltip = "editor.inspector.tagsTip"_k;
+        const auto r = toolui::text_field(ui, "tags", field);
+        if (r.committed && r.value != tags) {
+            Json list = Json::array();
+            std::size_t from = 0;
+            while (from <= r.value.size()) {
+                const std::size_t comma = std::min(r.value.find(',', from), r.value.size());
+                std::string_view part = std::string_view(r.value).substr(from, comma - from);
+                while (!part.empty() && part.front() == ' ') part.remove_prefix(1);
+                while (!part.empty() && part.back() == ' ') part.remove_suffix(1);
+                if (!part.empty()) list.push_back(std::string(part));
+                from = comma + 1;
+            }
+            edit("tags", std::move(list), true);
+        }
+        if (!multi()) {
+            ui.row("who", row_of(toolui::Space::X8));
+            host.named("insp:EntityInfo.id", ui.child_id("id"), false);
+            toolui::LabelProps id;
+            id.text = literal_text(h.id);
+            id.selectable = true;
+            id.dim = true;
+            id.font = toolui::FontStep::Small;
+            id.tooltip = "editor.inspector.idTip"_k;
+            toolui::label(ui, "id", id);
+            if (!h.parent.empty()) {
+                toolui::LabelProps parent;
+                parent.text = literal_text("child of " + h.parent);
+                parent.link = true;
+                parent.dim = true;
+                parent.font = toolui::FontStep::Small;
+                parent.layout = grow();
+                if (toolui::label(ui, "parent", parent).clicked) host.show_entity(h.parent);
+            }
+            ui.close();
+        }
+        error_of("EntityInfo.name");
+        error_of("EntityInfo.active");
+        error_of("EntityInfo.tags");
+        ui.close();
+    }
+
+    void sections(bool above, const InspectorSelection& selection) {
+        for (const InspectorSection& s : drawers.sections()) {
+            if ((s.order < 0) != above || !s.draw || (s.applies && !s.applies(selection))) continue;
+            ui.column("section-" + s.id, [] {
+                toolui::Layout l;
+                l.gap = toolui::Space::X4;
+                return l;
+            }());
+            s.draw(ui, host, selection);
+            ui.close();
+        }
+    }
+
+    // What the row of a field shows: what the world has, but for the field the user is editing.
+    void field(InspectorBlock& block, InspectorRow& row) {
+        model.read(world, block, row);
+        const FieldInfo& info = *row.field;
+        const std::string& type = block.type->name;
+        const Json& value = view.editPath == row.path ? view.editValue : row.value;
+        std::string tip = row.tip;
+        if (!row.readOnly.empty()) tip += "\n" + row.readOnly;
+        if (row.overridden)
+            tip += "\nOverridden: the prefab has " + row.prefabValue + ". Right-click to revert it or apply it to the prefab.";
+        const std::string rowId = ui.child_id(info.name);
+        host.named("insp:label:" + row.path, rowId + "/name", true);
+        toolui::FormRowProps props;
+        props.name = literal_text(info.name);
+        props.changed = row.overridden;
+        props.tooltip = literal_text(tip);
+        toolui::form_row(ui, info.name, props, [&] {
+            InspectorField f{ui,
+                             host,
+                             row.path,
+                             *block.type,
+                             info,
+                             value,
+                             row.mix,
+                             row.readOnly.empty(),
+                             row.readOnly,
+                             tip,
+                             row.readAt};
+            f.sibling = [&](std::string_view name) -> const Json* {
+                for (InspectorRow& other : block.rows)
+                    if (other.field->name == name) return &model.read(world, block, other).value;
+                return nullptr;
+            };
+            InspectorChange change = draw_inspector_field(drawers, f);
+            if (change.value && row.readOnly.empty()) {
+                Json next = *change.value;
+                if (change.parts != 0 && next.is_array() && value.is_array() && value.size() == next.size())
+                    for (std::size_t i = 0; i < next.size(); ++i)
+                        if ((change.parts & (1u << i)) == 0) next[i] = value[i];
+                // A bit of a mask and one param of a material are not the whole value: the world's stands.
+                if (!next.is_object()) {
+                    view.editPath = row.path;
+                    view.editValue = std::move(next);
+                    view.editRebuilds = model.rebuilds();
+                }
+            }
+            if ((change.value || change.done) && row.readOnly.empty()) host.edit(type, info.name, change);
+            if (change.done && view.editPath == row.path) view.editPath.clear();
+        });
+        if (row.overridden) {
+            toolui::ContextMenuProps menu;
+            menu.target = rowId + "/name";
+            menu.name = literal_text(row.path);
+            menu.items.push_back(item("revert", "editor.inspector.revertField"_k));
+            menu.items.push_back(item("apply", "editor.inspector.applyField"_k, !context.playing,
+                                      "editor.inspector.applyWhilePlaying"_k));
+            for (toolui::menus::Item& i : menu.items) i.atName = "insp:ctx:" + i.key;
+            host.menu_declared(menu.items);
+            const auto chosen = toolui::context_menu(ui, "menu-" + info.name, menu);
+            if (!chosen.chosen.empty()) host.field_action(type, info.name, chosen.chosen);
+        }
+        error_of(row.path);
+    }
+
+    toolui::menus::Item item(std::string key, toolui::Text label, bool enabled = true, toolui::Text reason = {}) const {
+        toolui::menus::Item out;
+        out.key = std::move(key);
+        out.label = ui.strings().resolve(label);
+        out.enabled = enabled;
+        if (!enabled) out.reason = ui.strings().resolve(reason);
+        return out;
+    }
+
+    void component(InspectorBlock& block) {
+        const std::string& type = block.type->name;
+        const InspectorComponentDrawer* custom = drawers.component(type);
+        const bool named = found(type);
+        std::vector<InspectorRow*> rows;
+        for (InspectorRow& row : block.rows)
+            if (named || found(row.field->name) || found(row.field->doc)) rows.push_back(&row);
+        if (!needle.empty() && !named && rows.empty()) return;
+        const bool open = !needle.empty() || !view.closed.contains(type);
+
+        ui.column("c-" + type, [] {
+            toolui::Layout l;
+            l.gap = toolui::Space::X4;
+            return l;
+        }());
+        ui.row("title", row_of(toolui::Space::X4));
+        {
+            std::string name = type;
+            if (block.added)
+                name += " (added to the instance)";
+            else if (block.overrides > 0)
+                name += std::format(" ({} overridden)", block.overrides);
+            host.named("insp:hdr:" + type, ui.child_id("header"), true);
+            toolui::ButtonProps header;
+            header.name = literal_text(name);
+            header.icon = open ? toolui::Icon::ChevronDown : toolui::Icon::ChevronRight;
+            header.tooltip = literal_text(block.type->doc);
+            header.layout = grow();
+            if (toolui::button(ui, "header", header).clicked) {
+                if (!view.closed.erase(type)) view.closed.insert(type);
+                ui.invalidate();
+            }
+            host.named("insp:hdr:" + type + ":menu", ui.child_id("menu"), true);
+            toolui::MenuButtonProps menu;
+            menu.name = "editor.inspector.componentMenu"_k;
+            menu.icon = toolui::Icon::More;
+            menu.tooltip = "editor.inspector.componentMenu"_k;
+            menu.items.push_back(item("reset", "editor.inspector.reset"_k));
+            menu.items.push_back(item("copy", "editor.inspector.copy"_k));
+            menu.items.push_back(item("paste", "editor.inspector.paste"_k, host.can_paste(type),
+                                      "editor.inspector.pasteNothing"_k));
+            menu.items.push_back(
+                item("remove", "editor.inspector.remove"_k, block.removable, "editor.inspector.cannotRemove"_k));
+            if (context.instance && (block.added || block.overrides > 0)) {
+                menu.items.push_back(item("revert", block.added ? "editor.inspector.revertAdded"_k
+                                                                : "editor.inspector.revertComponent"_k));
+                menu.items.push_back(item("apply",
+                                          block.added ? "editor.inspector.applyAdded"_k
+                                                      : "editor.inspector.applyComponent"_k,
+                                          !context.playing, "editor.inspector.applyWhilePlaying"_k));
+            }
+            std::vector<toolui::menus::Item> items = menu.items;
+            const auto chosen = toolui::menu_button(ui, "menu", menu);
+            if (!chosen.chosen.empty()) host.component_action(type, chosen.chosen);
+            for (toolui::menus::Item& i : items) i.atName = "insp:hdrctx:" + i.key;
+            host.menu_declared(items);
+            toolui::ContextMenuProps rightClick;
+            rightClick.target = ui.child_id("header");
+            rightClick.name = literal_text(type);
+            rightClick.items = std::move(items);
+            const auto right = toolui::context_menu(ui, "header-menu", rightClick);
+            if (!right.chosen.empty()) host.component_action(type, right.chosen);
+            if (block.removable) {
+                host.named("insp:hdr:" + type + ":x", ui.child_id("x"), true);
+                toolui::ButtonProps x;
+                x.name = "editor.inspector.remove"_k;
+                x.icon = toolui::Icon::Close;
+                x.bare = true;
+                x.tooltip = "editor.inspector.removeTip"_k;
+                if (toolui::button(ui, "x", x).clicked) host.component_action(type, "remove");
+            }
+        }
+        ui.close();
+        error_of(type);
+        if (open) {
+            if (const std::string note = host.component_note(type); !note.empty()) {
+                ui.text("note", literal_text(note), kNote);
+                host.named("insp:note:" + type, ui.child_id("note"), true);
+            }
+            InspectorComponent about{ui, host, *block.type, block.rows, model.ids(), true};
+            if (custom && custom->body)
+                custom->body(about);
+            else
+                for (InspectorRow* row : rows) field(block, *row);
+            if (custom && custom->extra) custom->extra(about);
+        }
+        ui.close();
+    }
+
+    void partial() {
+        if (model.partial().empty()) return;
+        ui.column("partial");
+        ui.text("title", "editor.inspector.partial"_k, kNote);
+        for (const auto& [type, count] : model.partial()) {
+            toolui::LabelProps p;
+            p.text = literal_text(std::format("{}  ({} of {})", type->name, count, model.ids().size()));
+            p.dim = true;
+            p.tooltip = literal_text(type->doc + "\nOnly some of the selected entities have it: select one to edit it.");
+            toolui::label(ui, type->name, p);
+        }
+        ui.close();
+    }
+
+    // The search of components to add, with their categories and the ones added before.
+    void add() {
+        const std::uint64_t at = model.rebuilds() + 1;
+        if (view.addableAt != at) {
+            view.addableAt = at;
+            view.addable.clear();
+            std::vector<const TypeInfo*> types = TypeRegistry::global().all();
+            std::stable_sort(types.begin(), types.end(), [](const TypeInfo* a, const TypeInfo* b) {
+                return a->category != b->category ? a->category < b->category : a->name < b->name;
+            });
+            for (const TypeInfo* t : types) {
+                if (t->name == "EntityInfo" || t->name == "Transform") continue;
+                if (std::any_of(model.blocks().begin(), model.blocks().end(),
+                                [&](const InspectorBlock& b) { return b.type == t; }))
+                    continue;
+                std::string name = t->name;
+                for (const auto& [type, count] : model.partial())
+                    if (type == t) name += std::format(" ({} of {})", count, model.ids().size());
+                toolui::SearchEntry e;
+                e.key = t->name;
+                e.name = literal_text(name);
+                e.section = literal_text(t->category);
+                e.detail = literal_text(t->doc);
+                view.addable.push_back(std::move(e));
+            }
+        }
+        host.named("insp:add", ui.child_id("add"), true);
+        toolui::SearchBoxProps p;
+        p.name = "editor.inspector.addComponent"_k;
+        p.placeholder = "editor.inspector.addComponent"_k;
+        p.entries = view.addable;
+        p.revision = view.addableAt;
+        p.recent = &view.recent;
+        p.tooltip = multi() ? "editor.inspector.addManyTip"_k : "editor.inspector.addTip"_k;
+        p.reset = view.searchReset;
+        if (host.wants_names()) {  // the rows of the results, as the search box names them
+            const std::string rows = ui.child_id("add.results") + "/rows/o:";
+            for (const toolui::SearchEntry& e : view.addable)
+                host.named("insp:add:" + e.key, rows + e.key, true);
+        }
+        const auto r = toolui::search_box(ui, "add", p);
+        if (!r.chosen.empty()) {
+            ++view.searchReset;
+            host.add_component(r.chosen);
+        }
+    }
+
+    void run() {
+        const InspectorSelection selection{model.ids(), context.playing};
+        ui.column("inspector", [] {
+            toolui::Layout l = grow();
+            l.gap = toolui::Space::X4;
+            l.paddingX = l.paddingY = toolui::Space::X8;
+            return l;
+        }());
+        if (context.playing) {
+            host.named("insp:playing", ui.child_id("playing"), true);
+            toolui::BadgeProps banner;
+            banner.text = "editor.hierarchy.playBanner"_k;
+            banner.tone = toolui::Tone::Warning;
+            toolui::badge(ui, "playing", banner);
+            ui.text("lost", "editor.hierarchy.playBannerTip"_k, kNote);
+        }
+        const bool any = !model.entities().empty();
+        if (any) {
+            host.named("insp:search", ui.child_id("search"), true);
+            toolui::TextFieldProps search;
+            search.name = "editor.inspector.search"_k;
+            search.value = view.filter;
+            search.placeholder = "editor.inspector.search"_k;
+            search.tooltip = "editor.inspector.searchTip"_k;
+            search.search = true;
+            const auto s = toolui::text_field(ui, "search", search);
+            if (s.changed || s.committed) view.filter = s.value;
+            if (s.cancelled) view.filter.clear();
+        }
+        needle = any ? toolui::fold_for_search(view.filter) : std::string();
+        toolui::Layout body = grow();
+        body.gap = toolui::Space::X12;
+        body.shrink = 1.0f;
+        body.minHeight = 0.0f;
+        ui.scroll("body", body);
+        if (!any) {
+            ui.text("none", "editor.inspector.nothing"_k, toolui::TextLook{.wrap = true});
+            sections(true, selection);
+            sections(false, selection);
+        } else {
+            header();
+            sections(true, selection);
+            // An edit of a field that is no longer shown is over.
+            if (!view.editPath.empty() && view.editRebuilds != model.rebuilds()) view.editPath.clear();
+            for (InspectorBlock& block : model.blocks()) component(block);
+            partial();
+            add();
+            sections(false, selection);
+        }
+        ui.close();
+        ui.close();
+    }
+};
+
+}  // namespace
+
+void declare_inspector(toolui::Ui& ui, InspectorModel& model, const World& world, const InspectorDrawers& drawers,
+                       InspectorViewHost& host, InspectorViewState& view, const InspectorViewContext& context) {
+    Pass{ui, model, world, drawers, host, view, context, {}}.run();
+}
+
+}  // namespace fa::editor

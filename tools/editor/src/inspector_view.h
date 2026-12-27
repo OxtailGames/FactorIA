@@ -1,0 +1,59 @@
+#pragma once
+// The Inspector as it is declared on the engine's own toolkit: the header of the entity, one section per component with
+// the fields of its reflection, the search of components to add and the sections tools add. It reads an InspectorModel
+// and asks its host for everything else, so that it runs in a test with no editor and no window.
+#include <cstdint>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/toolui/widgets/menus.h"
+#include "inspector_drawers.h"
+
+namespace fa::editor {
+
+// What the panel asks the editor, besides what the drawers do.
+class InspectorViewHost : public InspectorHost {
+public:
+    virtual void add_component(const std::string& type) = 0;
+    // "remove", "reset", "copy", "paste", "revert" or "apply" (the last two of a prefab instance).
+    virtual void component_action(const std::string& type, std::string_view action) = 0;
+    virtual bool can_paste(const std::string& /*type*/) const { return false; }
+    // "revert" or "apply" of one overridden field.
+    virtual void field_action(const std::string& /*component*/, const std::string& /*field*/,
+                              std::string_view /*action*/) {}
+    // What to say under a component's name (a Transform that is not used), "": nothing.
+    virtual std::string component_note(const std::string& /*type*/) { return {}; }
+    // The entries of a menu that may be open, for whoever reaches them by name (menus::Item::atName).
+    virtual void menu_declared(const std::vector<toolui::menus::Item>& /*items*/) {}
+    // True: also name what costs a string each (every entry of the search of components).
+    virtual bool wants_names() const { return false; }
+    // Why the last edit of this field was refused; null: it was not.
+    virtual const std::string* error(const std::string& /*path*/) const { return nullptr; }
+};
+
+// What the panel remembers from build to build.
+struct InspectorViewState {
+    std::string filter;                        // the search of fields
+    std::set<std::string, std::less<>> closed;  // components whose section is folded
+    std::vector<std::string> recent;           // components added, the newest first
+    // The field being edited and what the user has in it: what the world says (a running game) does not reach it.
+    std::string editPath;
+    Json editValue;
+    std::uint64_t editRebuilds = 0;
+    std::vector<toolui::SearchEntry> addable;  // for the search of components, of `addableAt`
+    std::uint64_t addableAt = 0;
+    std::uint64_t searchReset = 0;
+};
+
+struct InspectorViewContext {
+    bool playing = false;   // the game runs
+    bool instance = false;  // the primary is part of a prefab instance
+};
+
+// `model` is synced to the selection and ticked by the caller.
+void declare_inspector(toolui::Ui& ui, InspectorModel& model, const World& world, const InspectorDrawers& drawers,
+                       InspectorViewHost& host, InspectorViewState& view, const InspectorViewContext& context);
+
+}  // namespace fa::editor

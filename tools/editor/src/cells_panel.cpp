@@ -9,6 +9,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <format>
 
 #include "editor_internal.h"
 
@@ -138,20 +139,17 @@ bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
     return true;
 }
 
-void Editor::cells_inspector_line(Entity e) {
+void Editor::cells_inspector_lines(Entity e, std::string& line, std::string& warning) {
+    line.clear();
+    warning.clear();
     std::int32_t i = 0, j = 0;
     if (!cells_.cell_of_entity(world(), e, i, j)) return;
     const bool isRoot = world().info(e).streamedCell;
-    ImGui::TextDisabled("%s %d,%d%s", isRoot ? "Cell root of" : "Cell", i, j,
-                        cells_.is_dirty(i, j) ? " (unsaved changes)" : "");
+    line = std::format("{} {},{}{}", isRoot ? "Cell root of" : "Cell", i, j,
+                       cells_.is_dirty(i, j) ? " (unsaved changes)" : "");
     std::int32_t ti = 0, tj = 0;
-    if (!isRoot && cells_.destination_of(world(), e, ti, tj) && (ti != i || tj != j)) {
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Its position is in cell %d,%d: Save moves it there.", ti,
-                           tj);
-        tip("The entity keeps its id and components. Save writes it into the file of the cell its position is in (the "
-            "cell is loaded, "
-            "or made and listed in the index when the index has none there).");
-    }
+    if (!isRoot && cells_.destination_of(world(), e, ti, tj) && (ti != i || tj != j))
+        warning = std::format("Its position is in cell {},{}: Save moves it there.", ti, tj);
 }
 
 void Editor::draw_cells_panel() {

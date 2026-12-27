@@ -355,9 +355,11 @@ void Editor::poll_files() {
         jobs::submit("editor.files.release", [old = std::make_shared<ProjectSnapshot>(std::move(got))] {});
         changed = true;
     }
-    if (shown && !pb.scanJob.valid() && (pb.stale || !pb.scanned || pb.kindsRevision != file_kinds_revision())) {
+    if ((shown || pb.wanted) && !pb.scanJob.valid() &&
+        (pb.stale || !pb.scanned || pb.kindsRevision != file_kinds_revision())) {
         pb.kindsRevision = file_kinds_revision();
         pb.stale = false;
+        pb.wanted = false;
         pb.recipesDirty = false;  // the read has the recipes too
         pb.scanJob.start("files scan", [dir = projectDir_, kinds = file_kinds()](const std::atomic<bool>& cancel) {
             return read_project(dir, *kinds, cancel);

@@ -336,6 +336,7 @@ RecipeCheck check_recipes(const std::string& projectDir, const std::vector<Asset
 
 // The panel's state (kept by the editor for the whole run). What a scan found is swapped in whole.
 struct ProjectBrowser {
+    bool wanted = false;  // the list is needed with the Files panel closed (the Inspector offers files to pick)
     ProjectListing listing;
     FolderNode tree;  // build_folder_tree(listing)
     FolderMap folders;

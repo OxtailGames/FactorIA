@@ -320,8 +320,11 @@ InspectorChange draw_asset(InspectorField& f) {
     }
     f.ui.close();
     if (!now.empty())
-        if (const std::string note = f.host.asset_note(type, now); !note.empty())
+        if (const std::string note = f.host.asset_note(type, now); !note.empty()) {
+            f.host.named(type == "material" ? std::string("insp:material:error") : "insp:note:" + f.path,
+                         f.ui.child_id("note"), true);
             f.ui.text("note", literal_text(note), toolui::TextLook{.font = toolui::FontStep::Small, .wrap = true});
+        }
     f.ui.close();
     return out;
 }

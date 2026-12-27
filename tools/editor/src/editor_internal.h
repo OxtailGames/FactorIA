@@ -830,9 +830,6 @@ public:
     // command is not read-only or could serialize entities (scene.*, entity.*, prefab.*), so none of them reads a preview's value.
     void fx_preview_before_command(const std::string& name);
     void fx_preview_stop();  // puts the pose / the Text back (no-op when nothing plays)
-    void draw_motion_preview_button(Entity e, const std::string& id, int transition);
-    void draw_motion_preview_all(Entity e, const std::string& id);
-    void draw_reveal_preview_button(Entity e, const std::string& id, bool revealing);
 
     // Dialogue panel (dialogue_panel.cpp; Panels > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
     // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
@@ -1263,7 +1260,8 @@ public:
     bool cells_view_point(double& a, double& b);  // the camera's position on the world's plane (absolute metres)
     bool cells_load_around_view(std::string* message);
     bool cells_save(bool only, std::int32_t i, std::int32_t j);
-    void cells_inspector_line(Entity e);  // "Cell: 1,0" under the entity's name (inspector_panel.cpp)
+    // "Cell 1,0" under the entity's name in the Inspector, and the warning that Save moves it ("": none).
+    void cells_inspector_lines(Entity e, std::string& line, std::string& warning);
     CellEdit cells_;
     CellsUi cellsUi_;
     bool showCells_ = false;
@@ -1632,7 +1630,13 @@ public:
     void track_hierarchy();           // the autotest's and the agents' handles on it, once the frame is built
     bool hierarchy_shows(const std::string& id) const;  // it has a row for this entity, on screen or not
     std::string hierarchy_search_text() const;          // what is typed in its search
-    void draw_inspector_panel();
+    // The toolkit's Inspector (inspector_panel.cpp): its body in the dock, what it asks over the whole window, and the
+    // autotest's and the agents' handles on it once the frame is built.
+    void declare_inspector_panel();
+    void declare_inspector_dialogs();
+    void track_inspector();
+    friend struct InspectorPanel;
+    std::shared_ptr<struct InspectorPanel> inspector_;
     void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
     void create_world_panel(const std::string& parentId);  // "Create world panel" (docs/UI_WORLD.md)
     // The items of a Hierarchy context menu that make a ready thing under `parentId` ("": at the top level): "Create soft
@@ -1657,17 +1661,11 @@ public:
     // as one undo step.
     void hierarchy_reparent(const std::string& dragged, const std::string& parentId);
     void attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone);
-    void draw_inspector_component(Entity e, const TypeInfo& type);
-    // Several entities selected (inspector_panel.cpp): the components all of them have, a field shows "—" where their values
-    // differ and an edit writes to all of them, as one undo step. `ents[0]` is the primary.
-    void draw_inspector_multi(const std::vector<Entity>& ents);
-    void draw_inspector_component_multi(const std::vector<Entity>& ents, const TypeInfo& type);
     // Draws the widget of one reflected field for the JSON `current`; returns true and sets `out` when the user changed it.
     // `mix` (several entities selected): where the other entities' values differ from `current`, the primary's (inspector_model.h).
     // `forced` (several selected, a number array): which numbers the user committed, even when the value typed is the primary's own.
     bool draw_field_widget(const std::string& key, const FieldInfo& f, const Json& current, bool disabled, Json& out,
                            const FieldMix* mix = nullptr, std::vector<bool>* forced = nullptr);
-    void draw_animator_clips(Entity e, const std::string& id, const Json& current);
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
     void draw_profiler_panel();
@@ -2558,19 +2556,18 @@ public:
     unsigned inspTypingId_ = 0;      // the ImGui id of the mixed number being typed into (see draw_field_widget)
     bool inspTypingEdited_ = false;  // ...and its text was changed since the box opened
     std::string inspEntity_;         // entity the inspector showed last frame (state resets when it changes)
-    // Prefab instances (inspector_panel.cpp): `prefab.overrides` of the selected entity, asked again twice a second and
+    // Prefab instances (inspector_panel.cpp): `prefab.overrides` of the selected entity, asked again every second and
     // after every edit the Inspector makes. `inspOvRoot_` is the instance's root ("" = not part of an instance).
     Json inspOv_;
     std::string inspOvId_, inspOvRoot_, inspOvPrefab_, inspOvWhy_;
     double inspOvAt_ = -1.0;
     std::uint64_t inspOvStamp_ = 0;
     bool inspOvStale_ = true, inspApplyAsk_ = false;
-    bool inspOvEditing_ = false;  // a field is being edited (dragged, typed into): ask the overrides when it ends
+    std::uint64_t inspOvAnswers_ = 0;  // goes up each time the overrides are asked again
     std::string inspApplyId_;
     long inspApplyDepth_ = -1;  // the undo depth right after the last prefab.apply (-1: none to watch)
     size_t inspApplyLost_ = 0;  // undo_.lost() then: a clear or a cap since means the depth no longer names that entry
     void inspector_prefab_refresh(Entity e);
-    void inspector_prefab_header(Entity e);
     // prefab.revert / prefab.apply through edit_command (one undo step); the Inspector reads the overrides again.
     void inspector_prefab_edit(const std::string& command, const std::string& id, const std::string& component,
                                const std::string& field);
@@ -2586,20 +2583,11 @@ public:
     const MaterialInfoEntry& material_info_for(const std::string& path);  // material.info of a material, cached
     Json assetReport_;  // Renderer::asset_report(), refreshed twice a second
     double assetReportAt_ = -1e9;
-    // MeshRenderer "Render cost" block (M73-P6b): the answer of render.material_cost for the inspected entity, asked at most twice a second.
-    // The editor only shows it: the one place that decides the cost is the renderer (material_cost.cpp).
+    // MeshRenderer "Render cost" block: the answer of render.material_cost for the inspected entity, asked at most twice
+    // a second. The editor only shows it: the one place that decides the cost is the renderer (material_cost.cpp).
     std::string renderCostId_;
     Json renderCost_;
     double renderCostAt_ = -1e9;
-    void draw_render_cost(const std::string& id);
-    // The "Physical value..." combo under a MeshRenderer or a Light: writes the preset to every entity of `ids` (`current` is
-    // each one's component JSON) as one undo step.
-    // BoneAttachment.bone: the names of the target's model to choose from (a text box while there is no model).
-    bool draw_bone_picker(Entity e, const std::string& key, const FieldInfo& f, const Json& cur, bool disabled,
-                          Json& out);
-    std::string inspBoneFilter_;
-    void draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
-                              const std::vector<Json>& current);
     std::map<std::string, std::pair<double, std::vector<std::string>>>
         assetFiles_;  // asset type -> files, refreshed every 2 s
 
