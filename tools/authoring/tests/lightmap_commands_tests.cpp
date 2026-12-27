@@ -1685,7 +1685,8 @@ std::string volume_entity(const std::string& fields = R"("minSpacing": 2, "maxSp
 
 }  // namespace
 
-TEST_CASE("lightmap.bake: a ProbeVolume is baked into the probe file, as probes.preview placed it, the same bytes again") {
+TEST_CASE(
+    "lightmap.bake: a ProbeVolume is baked into the probe file, as probes.preview placed it, the same bytes again") {
     TempProject p("volume", scene_text(volume_entity()));
     std::string firstFile, firstBytes;
     {

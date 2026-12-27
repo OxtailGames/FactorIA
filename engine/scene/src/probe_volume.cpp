@@ -286,9 +286,8 @@ Result<ProbeBrickLayout> place_probe_bricks(const ProbePlacement& in) {
         const std::uint64_t n = std::uint64_t(count[a]);
         total = total > kMaxVolumeBricks || n > kMaxVolumeBricks ? std::uint64_t(kMaxVolumeBricks) + 1 : total * n;
     }
-    const std::string tooMany =
-        "the probe volume needs more than 4096 bricks or 65536 probes even with every probe " +
-        number(in.maxSpacing) + " m apart";
+    const std::string tooMany = "the probe volume needs more than 4096 bricks or 65536 probes even with every probe " +
+                                number(in.maxSpacing) + " m apart";
     const std::string tooManyHint = "raise maxSpacing (and minSpacing), or make the volume smaller (fitScene false "
                                     "with a size)";
     if (total > kMaxVolumeBricks) return make_error(tooMany, tooManyHint);
@@ -370,11 +369,11 @@ std::int32_t ProbeVolumeData::brick_at(Vec3 p) const {
     for (int level = 0; level <= std::min(maxLevel, kMaxProbeLevel); ++level) {
         const std::int32_t s = brick_span(level);
         const ProbeCell at{floor_div(n[0], s) * s, floor_div(n[1], s) * s, floor_div(n[2], s) * s};
-        const auto it = std::lower_bound(
-            bricks.begin(), bricks.end(), std::pair<ProbeCell, int>{at, level},
-            [](const ProbeBrick& b, const std::pair<ProbeCell, int>& k) {
-                return b.at != k.first ? probe_cell_less(b.at, k.first) : int(b.level) < k.second;
-            });
+        const auto it =
+            std::lower_bound(bricks.begin(), bricks.end(), std::pair<ProbeCell, int>{at, level},
+                             [](const ProbeBrick& b, const std::pair<ProbeCell, int>& k) {
+                                 return b.at != k.first ? probe_cell_less(b.at, k.first) : int(b.level) < k.second;
+                             });
         if (it != bricks.end() && it->at == at && int(it->level) == level) return std::int32_t(it - bricks.begin());
     }
     return -1;

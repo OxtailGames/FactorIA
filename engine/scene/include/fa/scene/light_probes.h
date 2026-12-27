@@ -27,8 +27,8 @@ inline constexpr int kMaxProbes = 65536;          // probes of a scene
 inline constexpr int kMaxProbeGroups = 4096;
 inline constexpr float kProbePointRadius = 5.0f;               // metres a single probe reaches
 inline constexpr std::uint32_t kProbeFileMagic = 0x52504146u;  // "FAPR"
-inline constexpr std::uint32_t kProbeFileVersion = 1;        // groups only
-inline constexpr std::uint32_t kProbeVolumeFileVersion = 2;  // groups and ProbeVolumes
+inline constexpr std::uint32_t kProbeFileVersion = 1;          // groups only
+inline constexpr std::uint32_t kProbeVolumeFileVersion = 2;    // groups and ProbeVolumes
 
 enum class ProbeGroupKind : std::int32_t { Grid = 0, Points = 1 };
 
@@ -58,7 +58,7 @@ struct ProbeSet {
     // after changing groups or positions.
     std::vector<ProbeBounds> bounds;
     std::vector<ProbeVolumeData> volumes;  // the baked ProbeVolumes (fa/scene/probe_volume.h), sorted by id
-    std::size_t size() const { return positions.size(); }  // of the groups' probes; the volumes count their own
+    std::size_t size() const { return positions.size(); }     // of the groups' probes; the volumes count their own
     bool any() const { return baked() || !volumes.empty(); }  // something here lights objects
     bool baked() const {
         return !positions.empty() && sh.size() == positions.size() && valid.size() == positions.size();

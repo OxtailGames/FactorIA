@@ -102,11 +102,11 @@ BakeMesh mesh_of(const std::vector<Vec3>& corners, bool flip = false) {
 BakeMesh box_mesh(Vec3 lo, Vec3 hi, bool room = false) {
     const Vec3 d = hi - lo;
     std::vector<Vec3> v;
-    add_quad(v, lo, {0, d.y, 0}, {d.x, 0, 0});              // -Z
+    add_quad(v, lo, {0, d.y, 0}, {d.x, 0, 0});                  // -Z
     add_quad(v, {lo.x, lo.y, hi.z}, {d.x, 0, 0}, {0, d.y, 0});  // +Z
-    add_quad(v, lo, {d.x, 0, 0}, {0, 0, d.z});              // -Y
+    add_quad(v, lo, {d.x, 0, 0}, {0, 0, d.z});                  // -Y
     add_quad(v, {lo.x, hi.y, lo.z}, {0, 0, d.z}, {d.x, 0, 0});  // +Y
-    add_quad(v, lo, {0, 0, d.z}, {0, d.y, 0});              // -X
+    add_quad(v, lo, {0, 0, d.z}, {0, d.y, 0});                  // -X
     add_quad(v, {hi.x, lo.y, lo.z}, {0, d.y, 0}, {0, 0, d.z});  // +X
     return mesh_of(v, room);
 }
@@ -267,7 +267,8 @@ TEST_CASE("probe volume: the same layout with one and four threads, in any order
     in.maxSpacing = 4;
     add_quad(in.triangles, {-10, 0, -10}, {20, 0, 0}, {0, 0, 20});
     for (int i = 0; i < 6; ++i)
-        add_box_faces(in.triangles, {float(i * 3 - 9), 0, float(i % 3) * 2}, {float(i * 3 - 8), 2, float(i % 3) * 2 + 1});
+        add_box_faces(in.triangles, {float(i * 3 - 9), 0, float(i % 3) * 2},
+                      {float(i * 3 - 8), 2, float(i % 3) * 2 + 1});
     jobs::stop();
     REQUIRE(jobs::start(jobs::Settings::threads(1)).ok());
     const ProbeBrickLayout one = placed(in);
@@ -518,8 +519,8 @@ TEST_CASE("probe volume: a thin wall keeps the light on its side, both ways, on 
                 const ProbeVolumeSample s = sample_probe_volume(v, p, ProbeHourBlend{}, nullptr);
                 CHECK(s.coverage > 0);
                 float most = 0;
-                for (const Vec3 n : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1},
-                                     Vec3{0, 0, -1}})
+                for (const Vec3 n :
+                     {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}})
                     most = std::max(most, sh_irradiance(s.sh, n).x);
                 return most;
             };
@@ -571,7 +572,8 @@ TEST_CASE("probe volume: no step in the light where bricks of two levels meet") 
                     before[axis] -= 0.0005f;
                     after[axis] += 0.0005f;
                     if (before[1] < 0.6f) continue;  // next to the floor a probe's own view of it differs
-                    const ProbeVolumeSample in = sample_probe_volume(v, {before[0], before[1], before[2]}, hours, nullptr);
+                    const ProbeVolumeSample in =
+                        sample_probe_volume(v, {before[0], before[1], before[2]}, hours, nullptr);
                     const ProbeVolumeSample out =
                         sample_probe_volume(v, {after[0], after[1], after[2]}, hours, nullptr);
                     if (!(in.coverage > 0.99f) || !(out.coverage > 0.99f) || in.spacing == out.spacing) continue;

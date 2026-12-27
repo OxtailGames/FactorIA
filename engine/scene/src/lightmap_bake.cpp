@@ -1319,7 +1319,6 @@ Result<std::vector<ShL2>> sample_irradiance_sh(const BakeScene& scene, const std
     return out;
 }
 
-
 // ---- what the probe volumes use (bake_rays.h) --------------------------------------------------------------------------------------
 
 ShL2 probe_sky_sh(const BakeSky& sky) {
@@ -1338,11 +1337,11 @@ ShL2 probe_sky_sh(const BakeSky& sky) {
                 for (int j = y0; j < y1; ++j)
                     for (int i = x0; i < x1; ++i)
                         for (int c = 0; c < 3; ++c)
-                            sum[c] += double(sky.image.rgb[(std::size_t(j) * std::size_t(w) + std::size_t(i)) * 3 +
-                                                           std::size_t(c)]);
+                            sum[c] += double(
+                                sky.image.rgb[(std::size_t(j) * std::size_t(w) + std::size_t(i)) * 3 + std::size_t(c)]);
                 const double n = double(y1 - y0) * double(x1 - x0);
-                for (int c = 0; c < 3; ++c) averaged.image.rgb[std::size_t(y * 128 + x) * 3 + std::size_t(c)] =
-                    float(sum[c] / n);
+                for (int c = 0; c < 3; ++c)
+                    averaged.image.rgb[std::size_t(y * 128 + x) * 3 + std::size_t(c)] = float(sum[c] / n);
             }
         }
     }

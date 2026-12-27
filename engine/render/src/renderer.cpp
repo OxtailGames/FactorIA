@@ -1285,8 +1285,7 @@ void report_probe_volumes(World& world, const ProbeSet* set, Json& j) {
             Json levels = Json::array();
             for (std::size_t l = 0; l < perLevel.size(); ++l)
                 if (perLevel[l] > 0)
-                    levels.push_back(
-                        Json::object({{"spacing", rounded(v.spacing(int(l)))}, {"bricks", perLevel[l]}}));
+                    levels.push_back(Json::object({{"spacing", rounded(v.spacing(int(l)))}, {"bricks", perLevel[l]}}));
             Json hours = Json::array();
             for (float h : v.hours) hours.push_back(rounded(h));
             Json item = Json::object(

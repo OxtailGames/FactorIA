@@ -19,12 +19,12 @@ namespace {
 
 using bake_detail::Rays;
 
-constexpr int kSettleRays = 96;          // directions that decide whether a probe is inside geometry
-constexpr int kDepthSubsamples = 3;      // rays per axis of one depth texel
-constexpr float kClearance = 0.1f;       // of a cell: a probe is kept this far from a front face in front of it
-constexpr float kMaxClearance = 0.2f;    // metres
-constexpr float kExitMargin = 0.05f;     // of a cell: how far past the back face a probe is moved
-constexpr float kMaxExitMargin = 0.1f;   // metres
+constexpr int kSettleRays = 96;         // directions that decide whether a probe is inside geometry
+constexpr int kDepthSubsamples = 3;     // rays per axis of one depth texel
+constexpr float kClearance = 0.1f;      // of a cell: a probe is kept this far from a front face in front of it
+constexpr float kMaxClearance = 0.2f;   // metres
+constexpr float kExitMargin = 0.05f;    // of a cell: how far past the back face a probe is moved
+constexpr float kMaxExitMargin = 0.1f;  // metres
 constexpr float kRayFar = 1e30f;
 constexpr std::uint64_t kProbeSeed = 0x70726f6265766f6cull;
 
@@ -88,8 +88,8 @@ Settled settle(const Rays& rays, const std::vector<Vec3>& dirs, Vec3 home, float
 
 // Runs fn(i, rays) for i in [0, count) on the job pool in batches, with progress and cancel between them.
 template <class Fn>
-Result<std::uint64_t> batches(std::size_t count, std::uint64_t& done, std::uint64_t total, const BakeProgressFn& progress,
-                              std::uint64_t raysBefore, Fn&& fn) {
+Result<std::uint64_t> batches(std::size_t count, std::uint64_t& done, std::uint64_t total,
+                              const BakeProgressFn& progress, std::uint64_t raysBefore, Fn&& fn) {
     const std::atomic<bool>* flag = command_cancel_flag();
     auto is_cancelled = [flag] { return flag != nullptr && flag->load(std::memory_order_relaxed); };
     const std::size_t batch = std::max<std::size_t>(128, (count + 19) / 20);
@@ -162,8 +162,8 @@ void stitch_levels(ProbeVolumeData& v) {
             for (int k = 0; k < 8; ++k) {
                 const int x = at[0] + (k & 1), y = at[1] + ((k >> 1) & 1), z = at[2] + ((k >> 2) & 1);
                 from[k] = coarse->probes[std::size_t(x + kProbeBrickSide * (y + kProbeBrickSide * z))];
-                weight[k] = ((k & 1) ? f[0] : 1.0f - f[0]) * ((k & 2) ? f[1] : 1.0f - f[1]) *
-                            ((k & 4) ? f[2] : 1.0f - f[2]);
+                weight[k] =
+                    ((k & 1) ? f[0] : 1.0f - f[0]) * ((k & 2) ? f[1] : 1.0f - f[1]) * ((k & 4) ? f[2] : 1.0f - f[2]);
                 if (!v.valid[from[k]] || from[k] == i) weight[k] = 0;
                 sum += weight[k];
             }
@@ -203,9 +203,10 @@ std::uint64_t probe_volume_ray_estimate(const ProbeBrickLayout& layout, const Ba
                           fixed + saturating_mul(std::uint64_t(std::max<std::size_t>(sets, 1)), set));
 }
 
-Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours, const ProbeBrickLayout& layout,
-                               const BakeSettings& settings, const ProbeVolumeBakeSettings& volume,
-                               const BakeProgressFn& progress, ProbeVolumeData& out) {
+Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours,
+                               const ProbeBrickLayout& layout, const BakeSettings& settings,
+                               const ProbeVolumeBakeSettings& volume, const BakeProgressFn& progress,
+                               ProbeVolumeData& out) {
     if (!std::isfinite(volume.bounce) || volume.bounce < 0.0f || volume.bounce > 1.0f)
         return make_error("ProbeVolume.bounce must be 0..1", "1 keeps every bounce the bake traces");
     if (!(volume.backfaceTolerance >= 0.02f && volume.backfaceTolerance <= 0.9f))
@@ -245,9 +246,9 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
         return make_error("the probe volume needs up to " + std::to_string(estimate) + " rays, over the limit of " +
                               std::to_string(settings.maxRays) + " (/maxRays)",
                           "use a larger minSpacing, fewer samples or hours, or raise maxRays");
-    const std::uint64_t memory = saturating_mul(
-        std::uint64_t(layout.probes.size()),
-        std::uint64_t(sets) * sizeof(ShL2) + std::uint64_t(kProbeDepthFloats) * sizeof(float) + 160);
+    const std::uint64_t memory =
+        saturating_mul(std::uint64_t(layout.probes.size()),
+                       std::uint64_t(sets) * sizeof(ShL2) + std::uint64_t(kProbeDepthFloats) * sizeof(float) + 160);
     if (memory > settings.maxMemoryBytes)
         return make_error("the probe volume needs about " + std::to_string(memory >> 20) + " MB, over the budget of " +
                               std::to_string(settings.maxMemoryBytes >> 20) + " MB (/maxMemoryBytes)",
@@ -333,8 +334,8 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
             std::array<float, 9> sky{};
             for (std::uint32_t s = 0; s < samples; ++s) {
                 const Vec3 d = bake_detail::probe_direction(key, s, samples);
-                const bake_detail::ProbeRay ray = rays.probe_ray(p, d, bake_detail::key_of(key, 0x10000 + s),
-                                                                 volume.skySeparate, volume.bounce, n);
+                const bake_detail::ProbeRay ray =
+                    rays.probe_ray(p, d, bake_detail::key_of(key, 0x10000 + s), volume.skySeparate, volume.bounce, n);
                 float y[9];
                 sh_basis(d, y);
                 for (int k = 0; k < 9; ++k) {
@@ -361,10 +362,10 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
                 float sum = 0, squares = 0;
                 for (int sy = 0; sy < kDepthSubsamples; ++sy) {
                     for (int sx = 0; sx < kDepthSubsamples; ++sx) {
-                        const float u = (float(tx) + (float(sx) + 0.5f) / float(kDepthSubsamples)) /
-                                        float(kProbeDepthTexels);
-                        const float v = (float(ty) + (float(sy) + 0.5f) / float(kDepthSubsamples)) /
-                                        float(kProbeDepthTexels);
+                        const float u =
+                            (float(tx) + (float(sx) + 0.5f) / float(kDepthSubsamples)) / float(kProbeDepthTexels);
+                        const float v =
+                            (float(ty) + (float(sy) + 0.5f) / float(kDepthSubsamples)) / float(kProbeDepthTexels);
                         const Vec3 d = probe_oct_decode(Vec2{u * 2.0f - 1.0f, v * 2.0f - 1.0f});
                         float t = 0;
                         bool back = false;

@@ -12,9 +12,9 @@ namespace fa::bake_detail {
 
 // One ray from a probe.
 struct ProbeRay {
-    Vec3 radiance{};         // what comes back along it, without the part `sky` stands for
-    float sky = 0.0f;        // how much of the sky its direction sees: 1 for a miss, the albedo of the first surface when the
-                             // bounce off it reaches the sky
+    Vec3 radiance{};   // what comes back along it, without the part `sky` stands for
+    float sky = 0.0f;  // how much of the sky its direction sees: 1 for a miss, the albedo of the first surface when the
+                       // bounce off it reaches the sky
     float distance = -1.0f;  // of the first hit; -1 for none
     bool back = false;       // the first hit is a back face
 };

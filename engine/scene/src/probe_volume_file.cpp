@@ -382,8 +382,8 @@ Result<ProbeVolumeData> merge_chunks(const ProbeVolumeData& header, const std::v
     for (const ProbeVolumeData& part : parts) {
         for (ProbeBrick brick : part.bricks) {
             for (std::uint32_t& p : brick.probes)
-                p = std::uint32_t(
-                    std::lower_bound(v.cells.begin(), v.cells.end(), part.cells[p], probe_cell_less) - v.cells.begin());
+                p = std::uint32_t(std::lower_bound(v.cells.begin(), v.cells.end(), part.cells[p], probe_cell_less) -
+                                  v.cells.begin());
             v.bricks.push_back(brick);
         }
         v.chunks.insert(v.chunks.end(), part.chunks.begin(), part.chunks.end());
@@ -391,7 +391,8 @@ Result<ProbeVolumeData> merge_chunks(const ProbeVolumeData& header, const std::v
     std::sort(v.bricks.begin(), v.bricks.end(), brick_less);
     for (std::size_t b = 1; b < v.bricks.size(); ++b)
         if (!brick_less(v.bricks[b - 1], v.bricks[b])) return bad_file(file, where + " lists a brick twice");
-    if (v.bricks.size() != bricks || !v.consistent()) return bad_file(file, where + " does not hold the bricks it says");
+    if (v.bricks.size() != bricks || !v.consistent())
+        return bad_file(file, where + " does not hold the bricks it says");
     return v;
 }
 

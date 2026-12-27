@@ -439,10 +439,11 @@ void register_lightmap_commands(Engine& engine, Engine::Impl& I) {
          "\"gpu\" is a fast preview within a small tolerance, see `device`). The LightProbeGroups of the scene are "
          "baked by the same job (phase \"probes\") into `<name>.lightmap.<hash>.probes`, which the manifest lists: "
          "moving objects read them as their ambient light; a probe inside geometry is flagged invalid and counted. "
+         "ProbeVolumes are baked in the same phase into the same file (probes.preview says what they place). "
          "Result: {manifest, pages, entities, "
          "texels, rays, device {requested, used, name, note, process}, skipped, warnings, probes {file, count, "
          "invalid, "
-         "groups}, "
+         "groups, volumes [{id, bricks, probes, invalid, moved, hours}]}, "
          "applied}. Example: lightmap.bake {\"texelsPerMeter\":16,\"samples\":64}",
          request_schema(false), false, "assets",
          "Mapping. Light: Baked -> baked (direct light and bounces; in the probes too), Mixed -> indirect only (the "
@@ -636,10 +637,10 @@ void register_lightmap_commands(Engine& engine, Engine::Impl& I) {
         });
 
     I.commands.add(
-        {"probes.preview",
-         "Where the ProbeVolumes of the scene would put their probes, without baking.",
+        {"probes.preview", "Where the ProbeVolumes of the scene would put their probes, without baking.",
          "Places the bricks of every active ProbeVolume as lightmap.bake would, and traces nothing, so fields such as "
-         "minSpacing, maxSpacing and density can be tried in seconds. Reads the mesh files; needs no graphics and writes "
+         "minSpacing, maxSpacing and density can be tried in seconds. Reads the mesh files; needs no graphics and "
+         "writes "
          "nothing. Result: {volumes: [{id, bricks, probes, levels: [{spacing, bricks}], sets (one per hour), bytes (of "
          "the .probes file, before compression by anything), maxRays (the most the bake may trace with the default "
          "samples; most bakes trace far fewer), warnings}], probes, bytes, maxRays, warnings}. A warning names the "
@@ -651,7 +652,8 @@ void register_lightmap_commands(Engine& engine, Engine::Impl& I) {
          parse_schema(R"({"type":"object","properties":{}})"), true, "assets"},
         [&I](const Json& a) {
             if (a.is_object() && !a.empty())
-                throw CommandError("invalid_argument", "probes.preview takes no arguments, got '" + a.begin().key() + "'.",
+                throw CommandError("invalid_argument",
+                                   "probes.preview takes no arguments, got '" + a.begin().key() + "'.",
                                    "Call probes.preview {}: it previews every active ProbeVolume of the scene.");
             auto volumes = collect_probe_volumes(I.world);
             if (!volumes) throw CommandError("invalid_scene", volumes.error().message, volumes.error().hint);
@@ -661,8 +663,8 @@ void register_lightmap_commands(Engine& engine, Engine::Impl& I) {
                                           {"bytes", 0},
                                           {"maxRays", 0},
                                           {"warnings", Json::array()}}));
-            auto plan = lightmap_job::make_plan(I.world, I.currentScene, lightmap_job::Options{}, std::string(),
-                                                std::string());
+            auto plan =
+                lightmap_job::make_plan(I.world, I.currentScene, lightmap_job::Options{}, std::string(), std::string());
             if (!plan) throw CommandError("invalid_scene", plan.error().message, plan.error().hint);
             auto preview = lightmap_job::preview_probe_volumes(*plan);
             if (!preview) throw CommandError("invalid_scene", preview.error().message, preview.error().hint);

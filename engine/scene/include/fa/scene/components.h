@@ -1796,7 +1796,7 @@ struct RealtimeGI {
 enum class ProbeVolumeMode : std::int32_t { Baked };
 struct ProbeVolumeComponent {
     ProbeVolumeMode mode = ProbeVolumeMode::Baked;
-    bool fitScene = true;           // the box is that of the static geometry that receives light, grown by one coarse cell
+    bool fitScene = true;  // the box is that of the static geometry that receives light, grown by one coarse cell
     Vec3 size{20.0f, 6.0f, 20.0f};  // metres, the box when fitScene is false
     Vec3 offset{0.0f, 0.0f, 0.0f};  // metres: the box's centre relative to the entity's world position, fitScene false
     float minSpacing = 1.0f;        // metres between the probes of the finest bricks, 0.25..100

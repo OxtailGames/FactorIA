@@ -3650,15 +3650,17 @@ static void register_lighting3d(TypeRegistry& r) {
          "receives global illumination and has no lightmap of its own takes its ambient light from the probes around "
          "it, the way it does from a LightProbeGroup, and a probe behind a wall does not light it. The lattice is "
          "aligned with the world: the entity's rotation and scale do not turn it. Where several volumes cover a point "
-         "the one with the finer cells there wins, then the lower entity id. A volume has at most 4096 bricks and 65536 "
+         "the one with the finer cells there wins, then the lower entity id. A volume has at most 4096 bricks and "
+         "65536 "
          "probes. probes.preview says what a volume places without baking. docs/rendering/RENDERING_PROBE_VOLUMES.md.",
          "3D")
         .enum_field("mode", &ProbeVolumeComponent::mode, {"baked"},
                     "baked (default): the light is traced by lightmap.bake and stored in a file next to the lightmaps.")
-        .field("fitScene", &ProbeVolumeComponent::fitScene,
-               "true (default): the box of the volume is that of the static geometry that receives light, grown by "
-               "one coarse cell (maxSpacing); size and offset are ignored. false: the box is `size` around the entity's "
-               "world position + `offset`.")
+        .field(
+            "fitScene", &ProbeVolumeComponent::fitScene,
+            "true (default): the box of the volume is that of the static geometry that receives light, grown by "
+            "one coarse cell (maxSpacing); size and offset are ignored. false: the box is `size` around the entity's "
+            "world position + `offset`.")
         .field("size", &ProbeVolumeComponent::size,
                "[x, y, z] metres: the box of the volume when fitScene is false. Bricks are placed to cover it, so the "
                "probes can reach a little past it. Default [20, 6, 20].")
@@ -3669,9 +3671,10 @@ static void register_lighting3d(TypeRegistry& r) {
                "Metres between two probes near geometry, 0.25..100. Default 1. Halving it makes about four times the "
                "probes along walls and floors.")
         .range(0.25f, 100)
-        .field("maxSpacing", &ProbeVolumeComponent::maxSpacing,
-               "Metres between two probes in open air, default 8. It is minSpacing times a power of two (1, 2, 4, 8, 16, "
-               "32 or 64); another value is an error that names the two valid ones next to it.")
+        .field(
+            "maxSpacing", &ProbeVolumeComponent::maxSpacing,
+            "Metres between two probes in open air, default 8. It is minSpacing times a power of two (1, 2, 4, 8, 16, "
+            "32 or 64); another value is an error that names the two valid ones next to it.")
         .range(0.25f, 6400)
         .field("density", &ProbeVolumeComponent::density,
                "What counts as near geometry, 0..8, in cells: a brick is split in eight while a triangle of a static "
@@ -3699,13 +3702,13 @@ static void register_lighting3d(TypeRegistry& r) {
         .range(1, 1000)
         .field("showTags", &ProbeVolumeComponent::showTags,
                "Culling mask, the allow list: an array of tag names, default [] = everything. When it is not empty the "
-               "volume places its probes by, and its rays see, only the entities that have one of these tags or a "
-               "parent that does.")
+               "volume places its probes only around the entities that have one of these tags or a parent that does. "
+               "Every static mesh still blocks and bounces light.")
         .field("hideTags", &ProbeVolumeComponent::hideTags,
-               "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not seen by "
-               "this volume. Default [].")
+               "Culling mask, the deny list: no probes are placed around an entity with one of these tags (or a parent "
+               "that has); it still blocks and bounces light. Default [].")
         .field("showGizmo", &ProbeVolumeComponent::showGizmo,
-               "The editor draws the bricks of this volume. Not drawn in the game. Default true.")
+               "For the editor's drawing of the volume, which does not exist yet: nothing reads it. Default true.")
         .field("hours", &ProbeVolumeComponent::hours,
                "Hours of the day, numbers from 0 to under 24, at most 12, for example [6, 9, 12, 17, 20, 0]: the bake "
                "stores one set of light for each, with the scene's TimeOfDay put at that hour. Empty (default): one "

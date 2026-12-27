@@ -55,8 +55,9 @@ Result<void> plan_probe_volumes(World& world, Plan& plan,
             plan.cellOriginX = loaded->originA;
             plan.cellOriginZ = loaded->originB;
         } else if (!loaded) {
-            plan.warnings.push_back("StreamedWorld.world cannot be read, so the probe volumes are written as one piece: " +
-                                    loaded.error().message);
+            plan.warnings.push_back(
+                "StreamedWorld.world cannot be read, so the probe volumes are written as one piece: " +
+                loaded.error().message);
         }
     }
 
@@ -115,8 +116,7 @@ Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, 
             for (std::uint32_t i : m.indices) placement.triangles.push_back(m.positions[i]);
         }
         auto layout = place_probe_bricks(placement);
-        if (!layout)
-            return make_error("probe volume '" + v.id + "': " + layout.error().message, layout.error().hint);
+        if (!layout) return make_error("probe volume '" + v.id + "': " + layout.error().message, layout.error().hint);
         for (const std::string& w : layout->warnings) warnings.push_back("probe volume '" + v.id + "': " + w);
         all += std::uint64_t(layout->probes.size()) * (2 + std::max<std::size_t>(1, v.hours.size()));
         layouts.push_back(std::move(layout.value()));
@@ -156,7 +156,8 @@ Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, 
         done += mine;
         out.rays += rays;
         if (data.probe_count() == 0) {
-            warnings.push_back("probe volume '" + v.id + "': every brick is inside closed geometry, nothing was baked.");
+            warnings.push_back("probe volume '" + v.id +
+                               "': every brick is inside closed geometry, nothing was baked.");
             continue;
         }
         data.id = v.id;
@@ -211,8 +212,7 @@ Result<Json> preview_probe_volumes(const Plan& plan) {
             if (isNew) {
                 const PlanMesh& m = *mesh->second;
                 auto file = files.find(m.mesh);
-                if (file == files.end())
-                    file = files.emplace(m.mesh, render::lightmap_mesh_geometry(m.mesh)).first;
+                if (file == files.end()) file = files.emplace(m.mesh, render::lightmap_mesh_geometry(m.mesh)).first;
                 if (!file->second) {
                     warnings.push_back("entity '" + id + "' is left out: " + file->second.error().message);
                 } else {
@@ -224,22 +224,21 @@ Result<Json> preview_probe_volumes(const Plan& plan) {
             placement.triangles.insert(placement.triangles.end(), made->second.begin(), made->second.end());
         }
         auto layout = place_probe_bricks(placement);
-        if (!layout)
-            return make_error("probe volume '" + v.id + "': " + layout.error().message, layout.error().hint);
+        if (!layout) return make_error("probe volume '" + v.id + "': " + layout.error().message, layout.error().hint);
         std::vector<std::uint32_t> perLevel(std::size_t(layout->maxLevel) + 1, 0);
         for (const ProbeBrick& b : layout->bricks) ++perLevel[b.level];
         Json levels = Json::array();
         for (std::size_t l = 0; l < perLevel.size(); ++l)
             if (perLevel[l] > 0)
-                levels.push_back(Json::object({{"spacing", std::round(double(layout->spacing(int(l))) * 1000.0) / 1000.0},
-                                               {"bricks", perLevel[l]}}));
+                levels.push_back(
+                    Json::object({{"spacing", std::round(double(layout->spacing(int(l))) * 1000.0) / 1000.0},
+                                  {"bricks", perLevel[l]}}));
         const std::size_t sets = std::max<std::size_t>(1, v.hours.size());
         const std::uint64_t bytes =
             probe_volume_file_bytes(layout->bricks.size(), layout->probes.size(), sets, v.bake.skySeparate);
-        const std::uint64_t rays =
-            layout->probes.empty()
-                ? 0
-                : probe_volume_ray_estimate(*layout, plan.options.settings, plan.lights.size(), sets);
+        const std::uint64_t rays = layout->probes.empty() ? 0
+                                                          : probe_volume_ray_estimate(*layout, plan.options.settings,
+                                                                                      plan.lights.size(), sets);
         Json notes = Json::array();
         for (const std::string& w : layout->warnings) notes.push_back(w);
         if (layout->probes.empty())

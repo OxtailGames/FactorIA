@@ -822,7 +822,8 @@ std::optional<TimeOfDayPreview> preview_time_of_day(World& world, double hour) {
     auto travel = [&](Entity e, Vec3 towardBody) {
         Vec3 d = towardBody * -1.0f;
         if (!e.is_null())
-            if (const Entity parent = world.parent(e); !parent.is_null()) d = world.world_matrix(parent).transform_dir(d);
+            if (const Entity parent = world.parent(e); !parent.is_null())
+                d = world.world_matrix(parent).transform_dir(d);
         return length_sq(d) > 1e-12f ? normalize(d) : Vec3{0, -1, 0};
     };
     out.sunTravel = travel(out.sun, out.values.sky.sunDir);

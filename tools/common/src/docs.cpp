@@ -491,7 +491,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Rendering, part: LightProbeGroup, baked light for moving objects, and light mode against receiver.",
          aud({kGameAi})},
         {"rendering-probe-volumes",
-         "Rendering, part: ProbeVolume, probes that place themselves, baked bounce light that follows the sky and hour.",
+         "Rendering, part: ProbeVolume, probes that place themselves, baked bounce light that follows the sky and "
+         "hour.",
          aud({kGameAi})},
         {"rendering-lightmaps", "Rendering, part: lightmaps, baking, light probes and mixed lights (M73.4).",
          aud({kGameAi})},

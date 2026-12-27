@@ -132,8 +132,8 @@ ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const Pr
     int at[3];
     float f[3];
     for (int a = 0; a < 3; ++a) {
-        const float local = (pos[a] / v.minSpacing - kProbeLatticeShift - float(b.at[std::size_t(a)])) /
-                            float(1 << b.level);
+        const float local =
+            (pos[a] / v.minSpacing - kProbeLatticeShift - float(b.at[std::size_t(a)])) / float(1 << b.level);
         at[a] = std::clamp(int(std::floor(local)), 0, kProbeBrickCells - 1);
         f[a] = saturate(local - float(at[a]));
     }

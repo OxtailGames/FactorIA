@@ -263,7 +263,8 @@ Result<Plan> make_plan(World& world, const std::string& scene, const Options& op
     // The light probes (M73.4d): the groups of the active entities, in id order, as positions.
     if (auto r = collect_probe_groups(world, plan.probes); !r) return Error{r.error().message, r.error().hint};
     bool anyVolume = false;
-    world.each<ProbeVolumeComponent>([&](Entity e, ProbeVolumeComponent&) { anyVolume = anyVolume || world.active_in_hierarchy(e); });
+    world.each<ProbeVolumeComponent>(
+        [&](Entity e, ProbeVolumeComponent&) { anyVolume = anyVolume || world.active_in_hierarchy(e); });
     if (receivers == 0 && plan.probes.size() == 0 && !anyVolume)
         return make_error(
             "nothing to bake: the scene has no active MeshRenderer that receives light into a lightmap, no "

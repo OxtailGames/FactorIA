@@ -400,8 +400,7 @@ float volume_contribution(const ProbeSet& s, Vec3 p, const std::vector<ProbeVolu
     for (std::size_t i = 0; i < s.volumes.size() && i < reads.size() && count < found.size(); ++i) {
         if (!reads[i].enabled) continue;
         const std::int32_t brick = s.volumes[i].brick_at(p);
-        if (brick >= 0)
-            found[count++] = {s.volumes[i].spacing(s.volumes[i].bricks[std::size_t(brick)].level), i};
+        if (brick >= 0) found[count++] = {s.volumes[i].spacing(s.volumes[i].bricks[std::size_t(brick)].level), i};
     }
     std::sort(found.begin(), found.begin() + std::ptrdiff_t(count));
     float left = 1.0f;

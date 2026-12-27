@@ -22,15 +22,15 @@ namespace fa {
 
 constexpr int kProbeBrickSide = 4;  // probes per axis of a brick
 constexpr int kProbeBrickProbes = 64;
-constexpr int kProbeBrickCells = 3;                  // cells per axis of a brick
-constexpr int kMaxProbeLevel = 6;                    // maxSpacing is at most minSpacing * 2^6
-constexpr std::uint32_t kMaxVolumeProbes = 65536;    // of one volume
-constexpr std::uint32_t kMaxVolumeBricks = 4096;     // of one volume
-constexpr std::uint32_t kMaxProbeVolumes = 64;       // of one scene
-constexpr std::size_t kMaxProbeHours = 12;           // sets of light of one volume
-constexpr float kProbeLatticeShift = 0.375f;         // where the lattice starts, in minSpacing: floors and walls miss it
-constexpr float kProbeMoveLimit = 0.45f;             // how far a probe inside geometry may be moved, in its cells
-constexpr int kProbeDepthTexels = 8;                 // the octahedral depth map of a probe, as gi.h's
+constexpr int kProbeBrickCells = 3;                // cells per axis of a brick
+constexpr int kMaxProbeLevel = 6;                  // maxSpacing is at most minSpacing * 2^6
+constexpr std::uint32_t kMaxVolumeProbes = 65536;  // of one volume
+constexpr std::uint32_t kMaxVolumeBricks = 4096;   // of one volume
+constexpr std::uint32_t kMaxProbeVolumes = 64;     // of one scene
+constexpr std::size_t kMaxProbeHours = 12;         // sets of light of one volume
+constexpr float kProbeLatticeShift = 0.375f;       // where the lattice starts, in minSpacing: floors and walls miss it
+constexpr float kProbeMoveLimit = 0.45f;           // how far a probe inside geometry may be moved, in its cells
+constexpr int kProbeDepthTexels = 8;               // the octahedral depth map of a probe, as gi.h's
 constexpr int kProbeDepthFloats = 2 * kProbeDepthTexels * kProbeDepthTexels;  // mean distance, mean squared distance
 
 using ProbeCell = std::array<std::int32_t, 3>;  // a lattice coordinate
@@ -56,8 +56,8 @@ struct ProbeBrick {
 
 struct ProbeBrickLayout {
     float minSpacing = 1.0f;
-    int maxLevel = 0;     // the level of the coarsest bricks
-    int finestLevel = 0;  // the finest level the limits allow: above 0 when minSpacing did not fit
+    int maxLevel = 0;                   // the level of the coarsest bricks
+    int finestLevel = 0;                // the finest level the limits allow: above 0 when minSpacing did not fit
     std::vector<ProbeBrick> bricks;     // sorted by first probe (z, y, x), then level
     std::vector<ProbeCell> probes;      // lattice coordinate of each probe, sorted by (z, y, x)
     std::vector<std::uint8_t> levels;   // the finest level of the bricks that use each probe
@@ -71,7 +71,7 @@ struct ProbeBrickLayout {
 struct ProbePlacement {
     float minSpacing = 1.0f;
     float maxSpacing = 8.0f;
-    float density = 1.0f;  // a brick splits while a triangle is within density of its own cells
+    float density = 1.0f;      // a brick splits while a triangle is within density of its own cells
     bool fitReceivers = true;  // true: the box is the receivers' grown by one coarse cell, boxMin / boxMax are ignored
     Vec3 boxMin{}, boxMax{};   // the volume's box in the world, when fitReceivers is false
     // Three corners per triangle of the static geometry that receives light. Triangles with a corner that is not finite are
@@ -104,24 +104,24 @@ struct ProbeVolumeData {
     int finestLevel = 0;
     float intensity = 1.0f;     // of the component at the bake; a reader with the world uses the present one
     float maxDistance = 30.0f;  // what the depth moments are divided by
-    double cellSize = 0.0;  // metres of the world cells the chunks follow, 0 = one chunk
+    double cellSize = 0.0;      // metres of the world cells the chunks follow, 0 = one chunk
     double cellOriginX = 0.0, cellOriginZ = 0.0;  // the corner of cell [0, 0]
-    bool skySeparate = true;    // `sky` holds how much sky each probe sees and the light leaves the sky out
-    bool linear = true;         // the colour space the scene's colours were converted to
+    bool skySeparate = true;  // `sky` holds how much sky each probe sees and the light leaves the sky out
+    bool linear = true;       // the colour space the scene's colours were converted to
     ProbeSkySource skySource = ProbeSkySource::None;
     ShL2 bakedSky;             // the sky of the bake (its first hour) as radiance SH; Environment: at intensity 1
     std::vector<float> hours;  // the hours of the sets of light; empty = one set
     std::uint64_t hash = 0;    // of everything the bake of this volume used
 
     std::vector<ProbeBrick> bricks;
-    std::vector<ProbeCell> cells;                 // lattice coordinate of each probe
-    std::vector<std::uint8_t> levels;             // finest level of the bricks that use it
-    std::vector<Vec3> offsets;                    // metres a probe was moved from its lattice point
-    std::vector<std::uint8_t> valid;              // 0 = inside geometry: not used
-    std::vector<ShL2> sh;                         // probes * sets()
-    std::vector<std::array<float, 9>> sky;        // per probe, when skySeparate
-    std::vector<float> depth;                     // probes * kProbeDepthFloats, distance / maxDistance
-    std::vector<ProbeChunkInfo> chunks;           // filled by the file decoder
+    std::vector<ProbeCell> cells;           // lattice coordinate of each probe
+    std::vector<std::uint8_t> levels;       // finest level of the bricks that use it
+    std::vector<Vec3> offsets;              // metres a probe was moved from its lattice point
+    std::vector<std::uint8_t> valid;        // 0 = inside geometry: not used
+    std::vector<ShL2> sh;                   // probes * sets()
+    std::vector<std::array<float, 9>> sky;  // per probe, when skySeparate
+    std::vector<float> depth;               // probes * kProbeDepthFloats, distance / maxDistance
+    std::vector<ProbeChunkInfo> chunks;     // filled by the file decoder
 
     std::size_t probe_count() const { return cells.size(); }
     std::size_t sets() const { return hours.empty() ? 1 : hours.size(); }
@@ -142,7 +142,7 @@ Vec2 probe_oct_encode(Vec3 direction);
 // ---- the bake -----------------------------------------------------------------------------------------------------------------------
 
 struct ProbeVolumeBakeSettings {
-    float bounce = 1.0f;             // share of the light beyond the first bounce
+    float bounce = 1.0f;  // share of the light beyond the first bounce
     float backfaceTolerance = 0.25f;
     float maxDistance = 30.0f;
     bool skySeparate = true;
@@ -161,13 +161,14 @@ struct ProbeHourScene {
 // A probe's random numbers come from its lattice coordinate and BakeSettings.seed: same input, same bytes, with any thread
 // count. Fills the lattice, probes, bricks, hours and light of `out` (the caller sets id, intensity and the sky description).
 // Progress and cancel as sample_probes (BakePhase::Probes, done / total in probe steps).
-Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours, const ProbeBrickLayout& layout,
-                               const BakeSettings& settings, const ProbeVolumeBakeSettings& volume,
-                               const BakeProgressFn& progress, ProbeVolumeData& out);
+Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours,
+                               const ProbeBrickLayout& layout, const BakeSettings& settings,
+                               const ProbeVolumeBakeSettings& volume, const BakeProgressFn& progress,
+                               ProbeVolumeData& out);
 
 // The rays a bake of this layout may trace at most (BakeSettings.maxRays is checked against it).
-std::uint64_t probe_volume_ray_estimate(const ProbeBrickLayout& layout, const BakeSettings& settings, std::size_t lights,
-                                        std::size_t sets);
+std::uint64_t probe_volume_ray_estimate(const ProbeBrickLayout& layout, const BakeSettings& settings,
+                                        std::size_t lights, std::size_t sets);
 // The bytes a volume of so many bricks and probes takes in the .probes file (chunks share probes, so a streamed scene takes a
 // little more).
 std::uint64_t probe_volume_file_bytes(std::size_t bricks, std::size_t probes, std::size_t sets, bool skySeparate);
