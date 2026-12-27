@@ -23,7 +23,8 @@ so cut a long road where the ground ends. Within a terrain's composed meshes, th
 their `sortOrder`.
 
 These are drawn by themselves, as before, even when marked: a mesh that is unlit, glows, is blended, is skinned, has
-levels of detail, a custom material or a virtual texture, and a mesh or decal over no terrain with a ground texture.
+levels of detail (its own, or those of a `LodGroup` above it), a custom material or a virtual texture, and a mesh or
+decal over no terrain with a ground texture.
 A ground decal paints only the ground: it no longer projects onto other meshes, and `layers` is not read.
 
 ## Resolution and close views
