@@ -44,7 +44,7 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `maxCrowdAgents` (agents a frame draws, the nearest stay) | 500 | 2000 | 10000 | no limit (100000) |
 | `bakedAnimationTexels` (RGBA32F texels the baked clips keep, 16 bytes each) | 262144 | 1048576 | 2097152 | no limit (4194304) |
 | `textureBudgetMB` (video memory of the streamed textures; only with `render.textureStreaming`) | 192 | 384 | 768 | no limit |
-| `realtimeGiProbesPerFrame` (the raster captures' rate; the rays' budget is not capped by it) | 2 | 4 | 8 | 32 |
+| `realtimeGiProbesPerFrame` (the raster captures' rate of `RealtimeGI` and realtime `ProbeVolume`; the rays' budget is not capped by it) | 2 | 4 | 8 | 32 |
 | `probeVolumeBlocks` (`ProbeVolume` probes on the GPU at once; 2048 at most on mobile and web) | 2048 | 4096 | 8192 | 8192 |
 | `rtShadows` (the most ray traced shadows may be) | off | off | hard | no limit (soft) |
 | `rtAo` / `rtReflections` / `rtTranslucency` | off / off / off | off / off / off | on / off / off | no limit (on / on / on) |
