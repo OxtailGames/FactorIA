@@ -1076,12 +1076,35 @@ TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as 
         CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);
         CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).withCascades == 0);  // the glass is walked, not mapped
 
+        // A cut-out receiver takes no mask while the image is tinted: its programs hold no code for the glass's colour,
+        // so the maps, where glass is solid, shade it.
+        const int masked = RendererTestAccess::rt_shadow_draws(r.renderer).mask;
+        MeshInput leaf;
+        leaf.positions = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+        leaf.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        leaf.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        leaf.indices = {0, 1, 2, 0, 2, 3};
+        leaf.hasIndices = true;
+        MeshMaterial cut;
+        cut.name = "leaf";
+        cut.clip = true;
+        leaf.submeshes = {{cut, 0, 6}};
+        const auto leafMesh = w.meshes().create(leaf);
+        REQUIRE(leafMesh.ok());
+        auto& leafRenderer = w.add<MeshRenderer>(make(w, "leaf", {0, 1.5f, 3}));
+        leafRenderer.mesh = *leafMesh;
+        leafRenderer.castShadows = false;
+        warm(r, w, 5);
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked);
+
         w.get<MeshRenderer>(pane)->solidShadow = true;
         warm(r, w, 5);
         r.dev->clear_commands();
         r.frame(w);
         CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
         for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);  // no glass walk: it takes the mask
 
         w.get<MeshRenderer>(pane)->solidShadow = false;
         w.get<MeshRenderer>(pane)->castShadows = false;

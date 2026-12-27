@@ -163,9 +163,9 @@ caster loses its shadow ("Soft shadows", below).
 **Glass throws a coloured shadow.** A mesh that transmits (`transmission` above 0) and casts shadows does not block the shadow rays. A second
 pass, `rt-shadows-tint`, walks each pixel's ray to the sun and to each traced local light through up to 8 layers of glass: each thin sheet keeps
 colour x `transmission` x (1 - `metallic`) x (1 - F0), a volume the same with Beer-Lambert over the distance inside and F0 at both faces. The
-light is multiplied by the result (the image is twice as wide). The ray is not bent (no caustics); the colour is taken toward the light's centre
-and not denoised (sharp edges even in `soft`); its textures do not count; there the shadow map is not read.
-`MeshRenderer.solidShadow: true` keeps it solid, as does a backend without the kernel. The path tracer tints too; reflections and `gi` do not.
+light is multiplied by the result. The ray is not bent (no caustics); the colour is taken toward the light's centre and not denoised (sharp
+edges even in `soft`); its textures do not count. `MeshRenderer.solidShadow: true` keeps it solid, as does a backend without the kernel.
+Cut-outs, impostor cards and shells are shadowed by the maps meanwhile (solid under glass). The path tracer tints too; reflections, `gi` do not.
 
 ### Soft shadows
 

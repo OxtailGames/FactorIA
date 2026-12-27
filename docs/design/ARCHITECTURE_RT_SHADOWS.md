@@ -94,7 +94,7 @@ in the way). For each pixel and light that the solid casters do not already shad
 `kRtMaxShadowLayers` = 8 surfaces, with the stack of media of the refraction: a sheet multiplies `albedo * transmission * (1 - metalness) *
 (1 - F0)`, a volume the albedo and transmission where the ray enters, `1 - F0` at both faces and Beer-Lambert over the distance inside. One ray to
 the light's centre, no noise, no denoiser. The lit pass reads it with `fa_ct_b.y` / `.w` = 2 (`fa_rt_tint`, multiplied into the light's colour);
-a texel with glass in the way does not take the shadow map, where the glass is solid. The same walk colours the sun at the hits of the refraction
+a texel with glass in the way does not take the shadow map, where the glass is solid. The programs that cut fragments (`FA_ALPHA_CLIP`: cut-out materials and parts, impostor cards, shells) hold none of that code, because Apple's pipeline compiler fails on them with it; while the image is tinted the renderer gives their draws no mask (`cuts_fragments`, `renderer_draw.cpp`; a mesh with one cut-out part counts whole) and draws the local lights' maps for them, so under glass they are shadowed as if it were solid. The same walk colours the sun at the hits of the refraction
 and the path tracer (`FA_RT_TINT`); the other kernels that shade hits test `CastsShadow | Tint` and take glass as solid. A scene without such
 glass declares no pass and keeps the one-width image.
 

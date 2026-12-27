@@ -4692,6 +4692,18 @@ static bool gi_pixel_receiver_for(const MeshItem& mi, const SubMesh& part, const
 }
 
 // The fragment parameters (fa_mesh_fs_params) of one part (reads ctx.fuScene, or ctx.fuBlend for a blended part, ctx.doShadows).
+// Whether a draw of `it` uses a program that cuts fragments (FA_ALPHA_CLIP: a cut-out material or part, an impostor's card,
+// shells). Those hold no code for the colour glass lets through (mesh_common.glsl fa_shadow_factor), so while the traced
+// image is tinted they take their shadows from the maps.
+static bool cuts_fragments(const MeshItem& it) {
+    if (it.impostor || it.shell) return true;
+    if (it.material && it.material->ok) return it.material->alphaMode == "clip";
+    if (it.mesh)
+        for (const SubMesh& part : it.mesh->parts)
+            if (part.alphaClip) return true;
+    return false;
+}
+
 mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshItem& mi, const SubMesh& part,
                                                  const PartDraw& d, const MeshBufferUse& mbu, bool blended) {
     const mesh_fa_mesh_fs_params_t& fuScene = blended ? ctx.fuBlend : ctx.fuScene;
@@ -4737,7 +4749,7 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     // The sun's shadow from the ray traced mask (view 28 holds the kernel's image, set by main_pass when it ran): the same draws take it.
     const bool rtImageOk = ctx.rtShadow.img && ctx.rtShadow.img->ran &&
                            ctx.screenView.id == ctx.rtShadow.img->texture.id && !blended && mr.receiveShadows &&
-                           !(d.mat && d.mat->full);
+                           !(d.mat && d.mat->full) && !(ctx.rtShadow.tinted && cuts_fragments(mi));
     // 2: the image also holds the colour the glass lets through (rt_shadow_tint).
     const float traced = ctx.rtShadow.tinted ? 2.0f : 1.0f;
     fu.fa_ct_b[1] = rtImageOk && ctx.rtShadow.sunTraced ? traced : 0.0f;
@@ -5234,7 +5246,8 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
         !ctx.xmit.want && !ctx.sssOn) {
         bool onlyEngineMaterials = true;
         for (const MeshItem& it : ctx.opaque)
-            onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full);
+            onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full) &&
+                                  !(ctx.rtShadow.tinted && cuts_fragments(it));
         if (onlyEngineMaterials) {
             ctx.rtLocal.skipView.assign(ctx.viewProj.size(), 0);
             // The volumetric fog's march reads the local maps too (vol_shadow_local): the map of a traced light that the march lights (the fog is on for this

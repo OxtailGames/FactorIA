@@ -1525,7 +1525,8 @@ float fa_rt_slope = 0.0;
 //
 // Glass (M125): the traced rays do not see the casters that let light through; their colour is in the image's right half
 // (rt_shadow_tint.hlsl) and lands in fa_rt_tint, which the caller multiplies into the light. Such a texel never takes the
-// cascades, where the glass is solid.
+// cascades, where the glass is solid. The alpha-clip programs read none of it (Apple's pipeline compiler fails on them with
+// the extra code): while the image is tinted the renderer gives their draws no mask, so glass shades them as a solid caster.
 vec3 fa_rt_tint = vec3(1.0);  // of the light the last fa_shadow_factor / fa_shadow_local_rt answered for
 vec3 fa_rt_unpack(float v) { return vec3(mod(v, 256.0), mod(floor(v / 256.0), 256.0), floor(v / 65536.0)) / 255.0; }
 
@@ -1549,6 +1550,7 @@ float fa_shadow_factor(vec3 n, vec3 l) {
                 if (rt.a > 0.5 && abs(d - rt.r) <= 0.002 * d + 0.01 + slope) {
                     rt_hit = true;
                     rt_vis = rt.g;
+#ifndef FA_ALPHA_CLIP
                     if (mode > 1.5) {
                         float packed = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px + ivec2(int(fa_ct_a.z), 0), 0).r;
                         if (packed < 16777214.5) {
@@ -1556,6 +1558,7 @@ float fa_shadow_factor(vec3 n, vec3 l) {
                             fa_rt_tint = fa_rt_unpack(packed);
                         }
                     }
+#endif
                 }
             }
         }
@@ -1626,6 +1629,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                         best = fa_rt_local_tap(px0 + ivec2(0, 1), size, d, tol, div, best);
                         best = fa_rt_local_tap(px0 + ivec2(1, 1), size, d, tol, div, best);
                     }
+#ifndef FA_ALPHA_CLIP
                     if (fa_ct_b.w > 1.5 && best <= 1.0) {
                         vec4 glass = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_tap_px + ivec2(size.x, 0), 0);
                         float packed = slot < 1.5 ? glass.g : (slot < 2.5 ? glass.b : glass.a);
@@ -1634,6 +1638,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                             fa_rt_tint = fa_rt_unpack(packed);
                         }
                     }
+#endif
                 }
             }
         }

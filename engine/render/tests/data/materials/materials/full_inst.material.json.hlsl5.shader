@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.81.0",
-  "template": "9f40897f054d2d691b0af6a4342bcc6d2ad6bb6f0c40c4dd7791f79749617bfc",
+  "template": "7dadc366aba52a25277102a56a9d82b1581c0e0eaf1916366382730d391c27bf",
   "slang": "hlsl5",
   "params": [
     "boost"
