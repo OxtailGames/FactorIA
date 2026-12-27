@@ -5230,8 +5230,8 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
     ctx.rtLocal.skipView.clear();
     if (ctx.rtLocal.traced && ctx.rtShadow.img && ctx.rtShadow.img->ran && rtScene.tlas().valid() &&
         rtScene.stats().untracedCasters == 0 && (rtScene.stats().tintCasters == 0 || ctx.rtShadow.tinted) &&
-        rtEffects.failure().empty() && ctx.blended.empty() &&
-        ctx.decals.empty() && ctx.terrainDraws.empty() && !ctx.xmit.want && !ctx.sssOn) {
+        rtEffects.failure().empty() && ctx.blended.empty() && ctx.decals.empty() && ctx.terrainDraws.empty() &&
+        !ctx.xmit.want && !ctx.sssOn) {
         bool onlyEngineMaterials = true;
         for (const MeshItem& it : ctx.opaque)
             onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full);

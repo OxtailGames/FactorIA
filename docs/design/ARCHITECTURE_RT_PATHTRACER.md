@@ -80,10 +80,12 @@ One thread per pixel, `m` samples per dispatch, each sample one path of at most 
 4. **Scatter.** With probability `pSpec` the ray goes into the GGX lobe (a visible-normal sample, `ggx_vndf_reflect`, weighted by the environment
    BRDF), else cosine-weighted into the Lambert lobe (weighted by the diffuse colour). **Russian roulette** from the third bounce keeps the
    survival probability from the throughput, so a dark path ends early without bias.
-5. **Glass.** An instance flagged refractive (a closed volume, `thickness` above 0, the same record P3b uses) reflects with Schlick's Fresnel or
-   refracts with Snell's law with the material's `ior`; inside, the throughput is tinted by Beer-Lambert absorption (`attenuationColor`,
-   `attenuationDistance`); a total internal reflection stays inside. At most `kMaxGlass` = 8 interfaces per path; a thin sheet (`thickness` 0)
-   is passed through unbent.
+5. **Glass.** An instance flagged refractive (the same record P3b uses) reflects with Schlick's Fresnel or refracts with Snell's law; the
+   indices on both sides and the Beer-Lambert absorption (`attenuationColor`, `attenuationDistance`) come from the stack of media of
+   ARCHITECTURE_RT_TRANSLUCENCY.md (nested volumes by priority, a camera inside one); a total internal reflection stays inside. At most
+   `kMaxGlass` = 32 surfaces of glass per path; a thin sheet (`thickness` 0) is passed through unbent. **Shadow rays** to the sun and to the
+   punctual lights carry the colour the glass lets through (`rt_ray_visibility`, the walk of `rt_glass_shadow`); rays to emissive surfaces take
+   glass as solid.
 6. **Environment.** A ray that leaves the scene adds the environment gradient (the sky) **plus the ambient light**: the ambient acts as a dome of
    light over the scene, so an interior with no light still gets what the raster's ambient term gives it.
 7. **Firefly clamp and NaN guard.** A sample with a NaN or an infinity in any channel is dropped (zero), tested on the bits (`0x7F800000`

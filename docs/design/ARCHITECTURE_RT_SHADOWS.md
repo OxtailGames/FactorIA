@@ -84,6 +84,20 @@ The order makes the decision sound: `build_graph` adds the pass `<job>/shadow` *
 shadow pass executes, whether the pack pass ran is known and a frame where it did not draws the maps of those lights (no frame has a traced light with
 neither its ray image nor its map).
 
+## Coloured shadows
+
+Glass that transmits and casts shadows is kept out of the `CastsShadow` mask (it takes `Tint`, 0x80) unless `MeshRenderer.solidShadow` is set or
+`rt_shadow_tint` has no code for the backend (`rt_effect_kernel_ready`). So the trace, denoise and pack kernels above are as they were and do not
+see it. While `RtSceneStats::tintCasters` is above 0, one more pass, `rt-shadows-tint`, runs after them: an image **twice as wide**, the left half
+a copy of the finished shadow image, the right half one packed RGB8 per light (`r` the sun, `g`, `b`, `a` the three local lights; white: nothing
+in the way). For each pixel and light that the solid casters do not already shadow, `rt_glass_shadow` walks closest hits of `Tint` for at most
+`kRtMaxShadowLayers` = 8 surfaces, with the stack of media of the refraction: a sheet multiplies `albedo * transmission * (1 - metalness) *
+(1 - F0)`, a volume the albedo and transmission where the ray enters, `1 - F0` at both faces and Beer-Lambert over the distance inside. One ray to
+the light's centre, no noise, no denoiser. The lit pass reads it with `fa_ct_b.y` / `.w` = 2 (`fa_rt_tint`, multiplied into the light's colour);
+a texel with glass in the way does not take the shadow map, where the glass is solid. The same walk colours the sun at the hits of the refraction
+and the path tracer (`FA_RT_TINT`); the other kernels that shade hits test `CastsShadow | Tint` and take glass as solid. A scene without such
+glass declares no pass and keeps the one-width image.
+
 ## Fallbacks and cost
 
 - Off, or a device that cannot trace: no pass, no image, no kernel, the raster maps; the frame is the one of ray tracing off.

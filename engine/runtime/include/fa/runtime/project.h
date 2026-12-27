@@ -141,7 +141,7 @@ struct ProjectSettings {
     // Off (the default) is the swapchain of every earlier version.
     render::FrameGenSettings frameGeneration;
     // "render": {"rayTracing": {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "raysPerPixel", "maxInstances", "lightRays",
-    // "maxCustomMaterials"}} (M79,
+    // "maxCustomMaterials", "glassLayers"}} (M79,
     // docs/RAY_TRACING.md): the ray traced effects a run asks for. Off (the default) is the renderer of every earlier version and costs
     // nothing. The renderer reads them where the GPU can trace rays (the command render.ray_tracing changes them at run time).
     render::RayTracingSettings rayTracing;

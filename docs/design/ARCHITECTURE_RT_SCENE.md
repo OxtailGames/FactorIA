@@ -118,7 +118,7 @@ One mesh with several submeshes counts one instance per submesh (each is an inst
 | 0x10 | `kRtMaskFoliage` | an instance of a `Foliage` |
 | 0x20 | `kRtMaskEmissive` | emissive colour times strength above 0 |
 | 0x40 | `kRtMaskRefractive` | a glass the translucency kernel bends rays at (blended, lit, no full shader, transmission above 0; M79-P3b) |
-| 0x80 | reserved | the effects of later packages; a kernel never sets or tests it |
+| 0x80 | `Tint` | casters that let light through: in place of `CastsShadow`; the walk of coloured shadows |
 
 Every instance has exactly one of the first three. `kRtMaskSurfaces` (0x07) is what a ray that wants every visible surface uses.
 The instance's `opaque` is true except for a cutout; `cullDisable` is true for a double-sided mesh or material.
@@ -142,7 +142,9 @@ constants and the `CustomMaterial` flag, so the kernel knows the colour is an ap
 The flags (`kRtFlag*`, the same values in `rt_records.hlsli`): `Opaque` 1<<0, `Cutout` 1<<1, `TwoSided` 1<<2, `Blended` 1<<3, `Unlit` 1<<4,
 `Foliage` 1<<5, `CastsShadow` 1<<6, `CustomMaterial` 1<<7, `Skinned` 1<<8 (the BLAS is the instance's own and holds the pose of this frame), `Refractive` 1<<9 (the mask's 0x40 bit; the
 `volume` row is meaningful: ior, thickness, tint distance, transmission). A glass instance is traced from both sides (`cullDisable`), so its back faces
-are what shadow and reflection rays hit too: it casts a solid shadow and is a solid in a reflection. Details: [ARCHITECTURE_RT_TRANSLUCENCY.md](ARCHITECTURE_RT_TRANSLUCENCY.md).
+are what shadow and reflection rays hit too: it is a solid in a reflection. A caster that transmits takes the mask bit `Tint` (0x80) instead of
+`CastsShadow` (coloured shadows, [ARCHITECTURE_RT_SHADOWS.md](ARCHITECTURE_RT_SHADOWS.md)), and bits 24..31 of the flags hold its
+`volumePriority`. Details: [ARCHITECTURE_RT_TRANSLUCENCY.md](ARCHITECTURE_RT_TRANSLUCENCY.md).
 
 Buffers: the records buffer (`storageBuffer` + `writeTransient`, grown by powers of two, at least 256 records) is written with one
 `write_buffer` before the TLAS build; the TLAS is made again when its capacity grows; the scratch buffer (`accelScratch`) is the larger of

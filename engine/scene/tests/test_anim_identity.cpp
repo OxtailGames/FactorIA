@@ -306,8 +306,10 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
-    CHECK(hex(hashAt) == "b7e60d33abd2611c 71822bddfddef74b 0dabdee1ea509638 a0712cf50dc89e1e "
-                         "e71aa40b360ddb50 8f3fdd884ae6088f d00fca0f1b6153a3 c5e2218e0a2b05d6");
+    // hashAt recorded again, on purpose, when MeshRenderer got volumePriority and solidShadow: the state hash covers
+    // every reflected field of the entity. Events, machine, motion and poses did not move.
+    CHECK(hex(hashAt) == "ad53bfc3c16f2ff1 11b6f24f81b83876 950f5b0f687524f4 2dfebd906246a806 "
+                         "92320a937f6e9822 16286c28e3cf0a89 b5a5d11f5cc67c1a a4fef4380df954a7");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -425,6 +427,8 @@ TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
     CHECK(hex({events.h}) == "c32933a37462ef8b");
     CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
                          "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
-    CHECK(hex(hashAt) == "a7eefe517a10c7a0 8f298ef1733d59ee 3407604ba6dc3b48 13e538c4c5596621 "
-                         "f66e566bfa2332ac 8f3573f41e00f644 5b662ea3da8f7368 03bc6759c83332fd");
+    // hashAt recorded again, on purpose, when MeshRenderer got volumePriority and solidShadow: the state hash covers
+    // every reflected field of the entity. Events, machine, motion and poses did not move.
+    CHECK(hex(hashAt) == "595a987a401d34b7 1c6afb90e85f9a44 a9a2cf5907372104 ca946424deff2220 "
+                         "e13ed0f3400459b1 8e76e211541f040e 3df641dca5a113bc 906bb5e04e085e5c");
 }

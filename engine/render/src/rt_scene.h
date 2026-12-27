@@ -71,7 +71,8 @@ struct RtSceneStats {
     // alpha texture). A count of parts, but only whether it is zero matters: the lit pass then takes the cascades' shadow too (min), so none of
     // them loses its shadow (docs/design/ARCHITECTURE_RT_EFFECTS.md, "No caster loses its shadow").
     std::uint32_t untracedCasters = 0;
-    std::uint32_t tintCasters = 0;    // parts that cast a tinted shadow (kRtMaskTint): 0 without glass, or while set_tint_shadows is off
+    std::uint32_t tintCasters =
+        0;  // parts that cast a tinted shadow (kRtMaskTint): 0 without glass, or while set_tint_shadows is off
     std::uint32_t blasLive = 0;       // BLASes alive
     std::uint32_t blasBuilt = 0;      // BLASes built by the last record()
     std::uint32_t blasCompacted = 0;  // compaction copies the last record() made

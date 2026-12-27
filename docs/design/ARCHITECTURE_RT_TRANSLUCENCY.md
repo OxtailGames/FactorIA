@@ -32,8 +32,9 @@ else the glTF part's; `ior` 1 to 3, `thickness` 0 to 1000 m, `attenuationDistanc
 
 **What the other rays do with glass.**
 
-- *Opaque and shadow rays.* Glass **casts a solid shadow** (the mask's `CastsShadow` bit follows `MeshRenderer.castShadows`, as the shadow map does), so
-  "no caster loses its shadow" holds: the raster cascades see the same mesh. Coloured shadows are not made.
+- *Shadow rays.* Glass that transmits is not in the `CastsShadow` mask: with `MeshRenderer.castShadows` on it takes the bit `Tint` (0x80) and
+  `rt_shadow_tint` walks it for the colour of the shadow (ARCHITECTURE_RT_SHADOWS.md, "Coloured shadows"). `MeshRenderer.solidShadow`, or a
+  backend without that kernel, keeps it a solid caster.
 - *Ambient occlusion.* It traces the mask `Opaque | Cutout`: glass occludes nothing, as before.
 - *Reflections.* They trace `Opaque | Cutout | Blended` (`kRtMaskSurfaces`): they hit glass as a solid surface of its own colour, as they did.
 - *Refraction rays.* They trace `Refractive` for the primary ray and `Opaque | Cutout | Blended` for the rest.
@@ -47,23 +48,29 @@ One thread per pixel of the prepass (`{"rt_refract", usesRecords, usesHit, usesT
 
 1. **Primary ray.** From the camera through the pixel's centre, `tmin = 0`, `tmax` = the opaque depth along the ray (the prepass; `user0.w` where
    it holds none), mask `0x40`. A pixel whose ray meets no refractive surface in front of the opaque picture writes `0` and is not traced.
-2. **Up to six segments** (`kMaxSegments = 6`, a count, not a time: two glass walls enter and leave, and a bounce or two more). At each hit:
+2. **The walk** (at most `4 * glassLayers + 4` surfaces, `render.rayTracing.glassLayers` in `user1.x`, 1 to 16, default 4: a count, not a time).
+   The throughput is first multiplied by what the medium the ray travelled in absorbed (Beer-Lambert over the distance). Then, at each hit:
    - the record is not refractive: shade the hit with `rt_shade_hit` and stop;
-   - the record is refractive and its `thickness > 0` (a closed volume): **Snell**. Entering (`inside` false) the ray is refracted with
-     `eta = 1 / ior`, the tint coefficient `-ln(attenuation) / attenuationDistance` is read and `inside` becomes true; leaving it is refracted with
-     `eta = ior`, and where that is total internal reflection the ray reflects and stays inside. Inside, the throughput is multiplied by
-     `exp(-coef * t)` over every segment (Beer-Lambert);
-   - the record is refractive and `thickness == 0` (a thin sheet: a window pane, a bottle's label): the ray passes straight through, untinted and not bent;
+   - a closed volume (`thickness > 0`): the **stack of media** (below) says the indices on both sides; **Snell** with `n1 / n2`, and a total
+     internal reflection stays where it was;
+   - a thin sheet (`thickness == 0`: a window pane, a bottle's label): the ray passes straight. Past the first surface (which the raster draws
+     over this picture) it adds its own shading for the share it does not let through and tints the rest by `albedo * transmission`;
+   - a ray that has already entered `glassLayers` sheets and volumes goes through the next ones untouched;
    - a miss: `rt_miss_color` (the environment gradient).
+
+**The stack of media** (`rt_media.msli` / `.hlsli`, shared with the path tracer and the shadow walk): the volumes the ray is inside, at most
+four. The one that is there is the one of highest priority (`MeshRenderer.volumePriority`, bits 24..31 of the record's flags), the last entered
+among equals. An interface bends only where it changes which medium is there, so water in a glass has the right index at each face, a volume of
+lower priority inside another is not there, and no stretch is absorbed twice. A camera inside volumes (`user1.y` 1, set by the renderer) finds
+them first with a ray that looks for the ways out it has no way in for.
+
 3. **Roughness** widens the refracted ray once, at the first interface: a cone sample of tangent `roughness * user0.z * saturate(2 * ior - 2)`
    (no spread at ior 1), the direction from PCG hashing `frame.y` (a seed from the frame serial), `x` and `y` of the pixel: **deterministic**. One
    sample per pixel and frame.
 4. **Result.** `radiance * throughput` and the encoding below.
 
-Limits (documented, not hidden): volumes are **not nested** (a glass inside a glass is two entries; the second `inside` replaces the first's tint);
-the six segments cap what a ray can do (a segment 7 is shaded as a miss: the environment in the direction the ray has); the result is for
-the **nearest refractive surface of the pixel** (a pane behind it is not traced for the same pixel, and the draw of that pane, which is blended over, may
-tint twice); a ray of the flat kernel sees the sun only. `rt_refract_full` bends by the smooth and mapped normal of the interface; the flat kernel sees the flat
+Limits (documented, not hidden): four nested media; a volume left out of the stack reads its way out as a way in; the result is for the
+**nearest refractive surface of the pixel** (the draws of glass behind it are blended over and may tint twice); a ray of the flat kernel sees the sun only. `rt_refract_full` bends by the smooth and mapped normal of the interface; the flat kernel sees the flat
 colour of a material and a faceted normal (rt_hit's): where the three rays of that normal meet different
 triangles (an edge, a silhouette) the surface faces the ray and the ray passes **unbent** there: a thin line of unrefracted pixels at the edge
 of a box is the cost.

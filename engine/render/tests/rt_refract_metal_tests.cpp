@@ -892,7 +892,7 @@ void check_tint(Rig& rig, const char* what, const std::vector<Pane>& panes) {
             prepass[i] = 8.0f;  // the wall's view depth; its normal (g, b) = (0, 0) looks at the camera
             prepass[i + 3] = 1.0f;
             src[i] = 8.0f;
-            src[i + 1] = y < 8 ? 0.0f : 1.0f;       // the top band: already in solid shadow from the sun
+            src[i + 1] = y < 8 ? 0.0f : 1.0f;         // the top band: already in solid shadow from the sun
             src[i + 2] = y < 16 ? 255.0f : 65535.0f;  // the top two bands: the second light does not reach
             src[i + 3] = y >= kH - 8 ? 0.0f : 1.0f;   // the bottom band: sky
         }
@@ -1007,8 +1007,8 @@ void check_tint(Rig& rig, const char* what, const std::vector<Pane>& panes) {
                 }
             for (int s = 0; s < 3; ++s) {
                 const Vec3 g = unpack_tint(right[s]);
-                const float err = std::max(
-                    {std::fabs(g.x - want[s].x), std::fabs(g.y - want[s].y), std::fabs(g.z - want[s].z)});
+                const float err =
+                    std::max({std::fabs(g.x - want[s].x), std::fabs(g.y - want[s].y), std::fabs(g.z - want[s].z)});
                 worst = std::max(worst, err);
                 if (err > 0.01f) {
                     if (wrong++ % 97 == 0)

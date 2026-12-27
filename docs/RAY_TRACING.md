@@ -35,7 +35,8 @@ default) writes nothing to `factoria.json`.
 | `shadows` | `off`, `hard`, `soft` | `off` | `off` = the shadow maps of the lighting. `hard` = one ray per pixel towards the sun, the shadow of the directional light that has `castShadows`, and of up to three point, spot and area lights (a sharp edge; "Shadows", below). `soft` = `raysPerPixel` rays towards points of the sun's disc, denoised (the edge softens with the distance to the caster; "Soft shadows", below). |
 | `ao` | `true`, `false` | `false` | Ambient occlusion traced with rays, instead of the screen-space one ("Ambient occlusion", below). |
 | `reflections` | `true`, `false` | `false` | Reflections traced with rays: a surface smoother than roughness 0.25 gets one mirror ray per pixel; one from 0.25 to 0.65 gets `raysPerPixel` rays spread by its roughness, denoised, and fades into the screen-space reflections and the probes towards 0.65 ("Reflections" below). Rougher surfaces keep the old reflections. |
-| `translucency` | `true`, `false` | `false` | Refraction through glass and liquids traced with rays: a ray bent at every interface of the closed mesh, tinted by the volume, instead of the screen-space refraction ("Translucency", below). Coloured shadows are not made. |
+| `translucency` | `true`, `false` | `false` | Refraction through glass and liquids traced with rays: a ray bent at every interface of the closed mesh, tinted by the volume, instead of the screen-space refraction ("Translucency", below). |
+| `glassLayers` | 1 to 16 | `4` | How many panes and volumes a refracted ray goes through ("Translucency"). |
 | `gi` | `off`, `probes`, `perPixel` | `off` | Global illumination. `off` = the engine's own (light probes and the ambient). `probes` = the probes of the `RealtimeGI` grids updated with rays instead of raster captures ("Global illumination", below). `perPixel` = one bounce traced for every pixel of the main camera, denoised, in place of the probes' and the ambient light of the lit meshes (the most expensive: `raysPerPixel` rays per pixel; "Global illumination", below). |
 | `surfaces` | `flat`, `full` | `full` | What a ray sees where it lands. `full`: the surface as the mesh draws it: smooth and normal mapped shading, the base colour, roughness, metallic, emission and occlusion textures, and the holes of cutouts (alpha clip). `flat`: the material's flat colour and factors on faceted triangles, and no cutout is alpha tested ("What a ray sees", below); cheaper, for a slow GPU. The path tracer reads it too, also with `enabled` false. |
 | `raysPerPixel` | whole number, 1 to 16 | `1` | Rays of each effect per pixel and frame; the denoiser makes up the rest. A value outside the range is **clamped**, not an error. |
@@ -158,6 +159,13 @@ cost of one ray per pixel and one image (RGBA32F, the size of the camera: 16 byt
 What casts: every traced mesh whose `MeshRenderer.castShadows` is on (the scene's acceleration structures, "Which objects are traced"). A **blended**
 (translucent) mesh casts a solid shadow, as it does in the shadow map; a cutout casts the shadow of its opaque texels ("What a ray sees"). No
 caster loses its shadow ("Soft shadows", below).
+
+**Glass throws a coloured shadow.** A mesh that transmits (`transmission` above 0) and casts shadows does not block the shadow rays. A second
+pass, `rt-shadows-tint`, walks each pixel's ray to the sun and to each traced local light through up to 8 layers of glass: each thin sheet keeps
+colour x `transmission` x (1 - `metallic`) x (1 - F0), a volume the same with Beer-Lambert over the distance inside and F0 at both faces. The
+light is multiplied by the result (the image is twice as wide). The ray is not bent (no caustics); the colour is taken toward the light's centre
+and not denoised (sharp edges even in `soft`); its textures do not count; there the shadow map is not read.
+`MeshRenderer.solidShadow: true` keeps it solid, as does a backend without the kernel. The path tracer tints too; reflections and `gi` do not.
 
 ### Soft shadows
 
@@ -304,10 +312,12 @@ factoria call --no-graphics --project my_game render.ray_tracing '{"enabled":tru
 What the renderer does each frame, for a camera that draws glass:
 
 1. One compute pass, `rt-translucency`, casts for every pixel one ray along the view ray as far as the opaque picture (the nearest surface of the
-   scene that is not glass). If it meets a glass first, the ray is **bent by Snell's law** with the material's `ior` where it enters, goes through
-   the **closed volume** and is bent again where it leaves (a total internal reflection stays inside), up to **six interfaces**. Inside, the light is
-   tinted by **Beer-Lambert absorption** with `attenuationColor` and `attenuationDistance`; a surface with `thickness` 0 is a thin sheet that the ray
-   passes straight through, unbent and untinted.
+   scene that is not glass). If it meets a glass first, the ray is **bent by Snell's law** with the material's `ior` at every face, and goes on
+   through the glass behind, up to `glassLayers` panes and volumes (past that, glass is passed straight and untinted). Inside a **closed volume**
+   the light is absorbed by **Beer-Lambert** (`attenuationColor`, `attenuationDistance`) over the distance travelled; a total internal reflection
+   stays inside. A surface with `thickness` 0 is a thin sheet, passed straight: behind the first, each tints the ray by its colour and
+   `transmission`. Volumes **nest** (water in a glass, ice in water): where two overlap, the one with the higher `MeshRenderer.volumePriority`
+   is there (equal: the one entered last), so no stretch counts twice. A camera inside a volume sees out through it.
 2. Where the ray ends on a surface, it takes that surface's colour from the picture the camera already drew, if the picture shows the same surface
    at the point (textures, lights and shadows included); otherwise the kernel shades the hit, as it sees a ray that leaves the scene ("What a
    ray sees").
@@ -315,16 +325,13 @@ What the renderer does each frame, for a camera that draws glass:
    sequence that depends on the frame and the pixel only, so the same frame draws the same image. The glass's own shader averages a few neighbours
    (a box of up to 5 x 5 pixels, wider with the roughness): there is no denoiser for this effect.
 
-Glass **casts a solid shadow** when `castShadows` is on (as the shadow map has always done) and a traced reflection sees glass as a solid surface
-with its own colour; the ambient occlusion ignores it. Coloured shadows are not made.
+A traced reflection sees glass as a solid surface with its own colour; the ambient occlusion ignores it. Its shadow: "Shadows".
 
 **Falls back, per pixel, to the screen-space refraction** (then the probes or the sky) where the kernel traced nothing: a device that cannot trace,
 a pixel whose ray meets no glass, a camera that cannot make the refraction images, a mesh left out of the traced scene (terrain, impostors,
 meshes over `maxInstances`, a mesh whose structure is not built yet). The engine warns once when the device refuses the kernel.
 
-Limits of this version: the pixel shows the **nearest** glass surface along its ray (a second pane behind it is the screen-space blend over it);
-two volumes inside one another are not nested; a shell thinner than 2 cm (the offset a ray starts at after an interface) is not refracted
-correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; with `surfaces` `flat` the glass is faceted. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
+Limits: a shell thinner than 2 cm (the offset a ray starts at after an interface) is not refracted correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; with `surfaces` `flat` the glass is faceted. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
 size) and the acceleration structures.
 
 ## Global illumination
@@ -421,7 +428,7 @@ A number outside its range is **clamped**; a wrong name or type is an error with
 **What it draws.** The same BRDF as the raster (Lambert plus GGX), the sun with a shadow ray, the lights and emissive surfaces around each point
 (`surfaces` `full`; with `flat`, one of up to 8 point and spot lights per bounce), emission, the sky (and the ambient, when the sky has no
 picture of its own), the fog, and **glass** that reflects and refracts (Fresnel,
-Snell's law, the tint of `attenuationColor`). The pixels where the rays hit nothing keep the raster's sky, and a surface the raster draws and the rays
+Snell's law, the tint of `attenuationColor`, nested volumes, coloured shadows). The pixels where the rays hit nothing keep the raster's sky, and a surface the raster draws and the rays
 do not trace (terrain, impostors, meshes over `maxInstances`) stays as the raster drew it. The post stack and the tonemap apply to the result as to
 the raster's picture.
 
