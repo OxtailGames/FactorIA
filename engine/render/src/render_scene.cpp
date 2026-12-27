@@ -184,11 +184,28 @@ void MaterialHashCache::hashes(Entity e, const Json* params, const Json* colors,
 }
 
 namespace {
-// The probes are read at the sample point snapped to this lattice (metres, round to the nearest node), so meshes within a
-// quarter of a metre of each other get the same light, the same key and one instanced draw (a coin field is a few draws, not
-// one per coin). A moving object's light steps by at most the gradient over this distance.
+// LightProbeGroups are read at the sample point snapped to this lattice (metres, round to the nearest node), so meshes
+// within a quarter of a metre of each other get the same light, the same key and one instanced draw (a coin field is a few
+// draws, not one per coin). A moving object's light steps by at most the gradient over this distance.
 constexpr float kProbeSnap = 0.25f;
-float probe_snap(float v) { return std::floor(v / kProbeSnap + 0.5f) * kProbeSnap; }
+float probe_snap(float v, float step = kProbeSnap) { return std::floor(v / step + 0.5f) * step; }
+// With ProbeVolumes the node keeps the mesh's height to 1/32 m: a node 12 cm below what rests on a floor is in the floor.
+constexpr float kProbeHeightSnap = 1.0f / 32.0f;
+// Where there are ProbeVolumes the node's light is drawn for a mesh only when it differs from the light at the mesh's own
+// point by at most this share of the brightest that light is from the six axes (plus kProbeNearFloor, the step of
+// probe_light_key), and the coverage by at most the share: across a wall it differs by far more.
+constexpr float kProbeNearShare = 1.0f / 16.0f, kProbeNearFloor = 1.0f / 1024.0f;
+bool probe_light_near(const ProbeLight& node, const ProbeLight& own) {
+    if (std::fabs(node.coverage - own.coverage) > kProbeNearShare) return false;
+    static constexpr Vec3 kAxes[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    float peak = 0.0f, apart = 0.0f;
+    for (const Vec3& n : kAxes) {
+        const Vec3 a = sh_irradiance(node.sh, n), b = sh_irradiance(own.sh, n);
+        peak = std::max({peak, std::fabs(b.x), std::fabs(b.y), std::fabs(b.z)});
+        apart = std::max({apart, std::fabs(a.x - b.x), std::fabs(a.y - b.y), std::fabs(a.z - b.z)});
+    }
+    return apart <= peak * kProbeNearShare + kProbeNearFloor;
+}
 }  // namespace
 
 // A missing or disabled anchor entity is the same as none. A point that is not finite reads nothing (NaN: coverage 0).
@@ -197,7 +214,20 @@ Vec3 probe_point(const World& world, const MeshRenderer& mr, const Mat4& model, 
     if (mr.probeAnchor != kNullEntity && world.alive(mr.probeAnchor) && world.active_in_hierarchy(mr.probeAnchor))
         p = world.drawn_matrix(mr.probeAnchor).translation();
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return {NAN, NAN, NAN};
-    return {probe_snap(p.x), probe_snap(p.y), probe_snap(p.z)};
+    return p;
+}
+
+Vec3 probe_node(Vec3 at, bool volumes) {
+    const float height = volumes ? kProbeHeightSnap : kProbeSnap;
+    return {probe_snap(at.x), probe_snap(at.y, height), probe_snap(at.z)};
+}
+
+ProbeLight probe_drawn_light(const ProbeSet& set, Vec3 at, const std::vector<ProbeVolumeRead>& reads,
+                             const ProbeLight& node) {
+    if (set.volumes.empty()) return node;
+    ProbeLight own = probe_light_at(set, at, &reads);
+    if (probe_light_near(node, own)) return node;
+    return own;
 }
 
 // The LodGroups (M75.1): for each active group, which meshes sit under each of its children, and the sphere around all of them (the
@@ -617,8 +647,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         }
     });
     rjobs::run("render.mesh_cull", split, [&](const jobs::Chunk& c) {
-        std::unordered_map<std::uint64_t, std::size_t>
-            probeCache;  // snapped node -> the mesh of this chunk that read it
+        std::unordered_map<std::uint64_t, ProbeLight> probeCache;  // the light of the lattice nodes this chunk read
         constexpr std::size_t kProbeCacheMax = 4096;
         for (std::size_t i = c.begin; i < c.end; ++i) {
             SceneMesh& sm = meshes_[i];
@@ -666,27 +695,31 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 // parts that do not read it.
                 // A mesh without a lightmap (a moving object, lightmapScale 0, a skinned mesh) receives the baked probes at the centre of its
                 // box, or at the MeshRenderer.probeAnchor entity.
-                const Vec3 at = probe_point(world, mr, sm.model, sm.bmin, sm.bmax);
-                if (std::isfinite(at.x)) {
-                    // probe_light_at is a pure function of the snapped point, so a mesh on a node an earlier mesh of this chunk
+                const Vec3 own = probe_point(world, mr, sm.model, sm.bmin, sm.bmax);
+                if (std::isfinite(own.x)) {
+                    // The light of a node is a pure function of it, so a mesh on a node an earlier mesh of this chunk
                     // already read gets that result (a field of coins is a few lookups): the same value, whatever the order.
+                    const Vec3 at = probe_node(own, !probes->volumes.empty());
                     const bool cacheable =
                         std::fabs(at.x) < 1.0e5f && std::fabs(at.y) < 1.0e5f && std::fabs(at.z) < 1.0e5f;
                     std::uint64_t key = 0;
                     if (cacheable) {  // llround of a huge value is undefined, so only a point in range is snapped
                         const std::int64_t kx = std::int64_t(std::llround(at.x / kProbeSnap)),
-                                           ky = std::int64_t(std::llround(at.y / kProbeSnap)),
+                                           ky = std::int64_t(std::llround(at.y / kProbeHeightSnap)),
                                            kz = std::int64_t(std::llround(at.z / kProbeSnap));
                         key = (std::uint64_t(kx & 0x1fffff) << 42) | (std::uint64_t(ky & 0x1fffff) << 21) |
                               std::uint64_t(kz & 0x1fffff);
                     }
                     auto hit = cacheable ? probeCache.find(key) : probeCache.end();
+                    ProbeLight node;
                     if (hit != probeCache.end()) {
-                        probeLights_[i] = probeLights_[hit->second];
+                        node = hit->second;
                     } else {
-                        probeLights_[i] = probe_light_at(*probes, at, &volumeReads);
-                        if (cacheable && probeCache.size() < kProbeCacheMax) probeCache.emplace(key, i);
+                        node = probe_light_at(*probes, at, &volumeReads);
+                        if (cacheable && probeCache.size() < kProbeCacheMax) probeCache.emplace(key, node);
                     }
+                    // With ProbeVolumes the node may be across a wall from the mesh: it reads its own point too.
+                    probeLights_[i] = probe_drawn_light(*probes, own, volumeReads, node);
                 } else {
                     probeLights_[i] = ProbeLight{};
                 }

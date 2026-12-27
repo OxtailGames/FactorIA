@@ -402,3 +402,118 @@ TEST_CASE("light probes: render.light_probes lists a ProbeVolume, tells when it 
     REQUIRE(r["unbakedVolumes"].size() == 1);
     CHECK(r["unbakedVolumes"][0] == w.id_of(extra));
 }
+
+namespace {
+
+// A solid box of the bake scene (and of the placement), its faces wound to look outwards.
+void add_bake_box(BakeScene& scene, ProbePlacement& placement, Vec3 lo, Vec3 hi) {
+    BakeMesh m;
+    m.name = "box";
+    m.atlas = -1;
+    const Vec3 c[6][4] = {{{hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {hi.x, lo.y, hi.z}},
+                          {{lo.x, lo.y, lo.z}, {lo.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {lo.x, hi.y, lo.z}},
+                          {{lo.x, hi.y, lo.z}, {lo.x, hi.y, hi.z}, {hi.x, hi.y, hi.z}, {hi.x, hi.y, lo.z}},
+                          {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z}},
+                          {{lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}},
+                          {{lo.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, lo.y, lo.z}}};
+    for (const auto& face : c) {
+        const std::uint32_t base = std::uint32_t(m.positions.size());
+        m.positions.insert(m.positions.end(), std::begin(face), std::end(face));
+        for (std::uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            m.indices.push_back(base + k);
+            placement.triangles.push_back(face[k]);
+        }
+    }
+    scene.meshes.push_back(std::move(m));
+}
+
+// A dark closed room (x < 0.18) next to open ground under a grey sky (x > 0.28), a 10 cm wall between them, with a ProbeVolume over
+// both baked as `scenes/<name>`. The world holds the volume only: what the tests draw is what they add.
+void write_two_rooms(World& w, const char* name) {
+    Entity gi = make(w, "gi", {0.5f, 1.25f, 0});
+    auto& v = w.add<ProbeVolumeComponent>(gi);
+    v.fitScene = false;
+    v.size = {5, 2.5f, 4};
+    v.minSpacing = 0.5f;
+    v.skyOcclusion = false;
+    auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    REQUIRE(specs.value().size() == 1);
+    const ProbeVolumeSpec& spec = specs.value()[0];
+    BakeScene scene;
+    ProbePlacement placement = spec.placement;
+    add_bake_box(scene, placement, {-2, -0.2f, -2}, {3, 0, 2});              // ground
+    add_bake_box(scene, placement, {-1.9f, 0, -1.6f}, {-1.8f, 2, 1.6f});     // the dark room: back,
+    add_bake_box(scene, placement, {-1.9f, 0, -1.6f}, {0.28f, 2, -1.5f});    // sides,
+    add_bake_box(scene, placement, {-1.9f, 0, 1.5f}, {0.28f, 2, 1.6f});      //
+    add_bake_box(scene, placement, {-1.9f, 2, -1.6f}, {0.28f, 2.1f, 1.6f});  // ceiling,
+    add_bake_box(scene, placement, {0.18f, 0, -1.5f}, {0.28f, 2, 1.5f});     // and the wall to the lit side
+    scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {1, 1, 1};
+    auto layout = place_probe_bricks(placement);
+    REQUIRE(layout);
+    BakeSettings st;
+    st.samples = 64;
+    st.bounces = 0;
+    ProbeSet set;
+    set.volumes.resize(1);
+    REQUIRE(bake_probe_volume(scene, {}, layout.value(), st, spec.bake, {}, set.volumes[0]));
+    set.volumes[0].id = spec.id;
+    set.volumes[0].hash = spec.hash;
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    const std::string base = std::string("scenes/") + name + ".lightmap";
+    REQUIRE(fs::write_bytes(base + ".probes", bytes.data(), bytes.size()));
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.probes.file = base + ".probes";
+    REQUIRE(fs::write_text(base + ".json", lightmap_manifest_to_json(m).dump(2)));
+    w.settings().lightmaps = base + ".json";
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+}
+
+}  // namespace
+
+TEST_CASE("light probes: a mesh 5 cm from a thin wall gets the light of its side of a ProbeVolume") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    // The grey of a small ball as the camera sees it, the camera on the same side of the wall as the ball.
+    auto seen = [&](Vec3 at, float camX) {
+        g.renderer.clear_asset_cache();
+        World w;
+        write_two_rooms(w, "rooms");
+        add_camera(w, {camX, at.y, at.z}, at);
+        add_mesh(w, "sphere", at, Color::white(), {0.06f, 0.06f, 0.06f});
+        const Image img = g.render(w);
+        return img.pixel(img.width / 2, img.height / 2).r;
+    };
+    // 0.13 and 0.33 are 5 cm from the faces of the wall (0.18 and 0.28). Their points rounded to 0.25 m are both 0.25: inside it.
+    const float dark = seen({0.13f, 1, 0}, -0.6f);
+    const float farDark = seen({-0.6f, 1, 0}, -1.4f);
+    const float lit = seen({0.33f, 1, 0}, 1.2f);
+    MESSAGE("dark " << dark << ", far dark " << farDark << ", lit " << lit);
+    CHECK(lit > 0.5f);
+    CHECK(farDark < 0.1f);
+    CHECK(dark < farDark + 0.015f);  // as dark as in the middle of its room
+}
+
+TEST_CASE("light probes: equal meshes in even light of a ProbeVolume share draws") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    // 100 coins 10 cm apart: on open ground (even light), along the lit face of the wall and in the dark room (dim, uneven).
+    auto draws = [&](Vec3 corner) {
+        g.renderer.clear_asset_cache();
+        World w;
+        write_two_rooms(w, "coins");
+        add_camera(w, corner + Vec3{0.45f, 2.5f, 2}, corner + Vec3{0.45f, 0, 0.45f});
+        for (int i = 0; i < 100; ++i)
+            add_mesh(w, "cube", corner + Vec3{0.1f * float(i % 10), 0, 0.1f * float(i / 10)}, Color::white(),
+                     {0.04f, 0.04f, 0.04f});
+        g.render(w);
+        return g.renderer.stats().drawCalls;
+    };
+    const int open = draws({1.5f, 0.1f, -0.5f}), atWall = draws({0.3f, 0.1f, -0.5f}), dim = draws({-1.0f, 0.1f, -0.5f});
+    MESSAGE("draws of 100 coins: open " << open << ", at the wall " << atWall << ", dark room " << dim);
+    CHECK(open < 100 / 2);
+}

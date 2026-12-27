@@ -67,11 +67,15 @@ for the lights a moving object should cast and receive shadows from: the direct 
 
 ## Cost
 
-The probes are read on the CPU once per mesh and frame in the culling job (a few dozen float operations); on the GPU the nine coefficients are
+The probes are read on the CPU in the culling job (a few dozen float operations a read); on the GPU the nine coefficients are
 uniforms of the mesh pass, so no texture unit and no extra pass. The probes are read at the sample point rounded to a 0.25 m lattice, so
 meshes within that distance of each other get the same light and are drawn in one instanced draw (equal light to 1/1024 batches too);
 meshes with different light are separate draws, so objects spread over a big grid with a strong gradient cost more draws than a
-cluster. Shadow draws ignore the probe light and batch as without probes. `probeAnchor` on a group of objects lets them share one
+cluster. With a `ProbeVolume` in the file a rounded point can lie in or past a thin wall, so every mesh also reads its own point: it
+takes the light of the shared one (the height kept to 1/32 m) only where the two differ by at most 1/16 of the brightest side of its
+own light, else its own. Equal meshes in even light still share draws and split by a wall or in a dim room (100 cubes 10 cm apart in
+the engine's test: 28 draws on open ground, about 40 by a wall or indoors, 26 if the rounded point alone were used). That read is per
+mesh and frame. Shadow draws ignore the probe light and batch as without probes. `probeAnchor` on a group of objects lets them share one
 value. A disabled or missing anchor entity counts as none.
 
 ## Realtime global illumination

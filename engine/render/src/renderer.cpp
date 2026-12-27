@@ -1370,7 +1370,9 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     mesh_cull_bounds(*mesh, world.get<Animator>(entity), bmin, bmax, anim, world.get<MorphWeights>(entity), &morphed);
     const Mat4 model = world.drawn_matrix(entity);
     const Vec3 at = probe_point(world, *mr, model, bmin, bmax);
-    e["position"] = vec3_json(at);
+    // Groups alone are read at the lattice node; ProbeVolumes at the point itself (probe_drawn_light).
+    const bool volumes = set && !set->volumes.empty();
+    e["position"] = vec3_json(volumes ? at : probe_node(at, false));
     // The materials the parts are drawn with (MeshRenderer.materials), as render_scene and split_by_material pick them.
     const bool perPart = mr->materials.is_object() && !mr->materials.empty();
     MaterialAsset* material = mr->material.empty() ? nullptr : assets.material(mr->material);
@@ -1397,7 +1399,7 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     ProbeLight light;
     if (eligible) {
         const std::vector<ProbeVolumeRead> reads = probe_volume_reads(world, set->volumes);
-        light = probe_light_at(*set, at, &reads);
+        light = probe_drawn_light(*set, at, reads, probe_light_at(*set, probe_node(at, volumes), &reads));
     }
     e["source"] = lm.mesh ? "lightmap" : (eligible && light.coverage > 0.0f ? "probes" : "sky");
     e["coverage"] = rounded(light.coverage);
