@@ -180,6 +180,12 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
                                const ProbeVolumeBakeSettings& volume, const BakeProgressFn& progress,
                                ProbeVolumeData& out);
 
+// The lattice of a bake without its light, for a volume that is captured while the game runs: the probes moved out of
+// the geometry of `scene` (or flagged invalid) and the bricks wholly inside closed geometry dropped, as bake_probe_volume
+// does. The light and the depth moments are zero and no sky is kept apart. Lights, sky and atlases of `scene` are not used.
+Result<ProbeVolumeData> settle_probe_volume(const BakeScene& scene, const ProbeBrickLayout& layout,
+                                            const ProbeVolumeBakeSettings& volume);
+
 // The rays a bake of this layout may trace at most (BakeSettings.maxRays is checked against it).
 std::uint64_t probe_volume_ray_estimate(const ProbeBrickLayout& layout, const BakeSettings& settings,
                                         std::size_t lights, std::size_t sets);

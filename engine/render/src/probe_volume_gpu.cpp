@@ -608,7 +608,7 @@ void PvResidency::reset_streamed(int tables, int pool) {
     for (int i = 0; i < pool_; ++i) free_[std::size_t(i)] = pool_ - 1 - i;
 }
 
-void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
+void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool, const std::vector<std::uint8_t>& live) {
     reset_streamed(int(volumes.size()), pool);
     // The coarse level: the finest whose lattice points hold a quarter of the pool at most, so all of it can stay resident
     // with room for the fine one; the volumes' coarsest where none is that small.
@@ -623,15 +623,16 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
         }
         if (n <= std::uint64_t(pool_ / 4)) break;
     }
-    for (std::size_t vi = 0; vi < volumes.size(); ++vi) add_whole(int(vi), volumes[vi], coarse);
+    for (std::size_t vi = 0; vi < volumes.size(); ++vi)
+        add_whole(int(vi), volumes[vi], coarse, vi < live.size() && live[vi] != 0);
 }
 
-int PvResidency::add_whole(int table, const ProbeVolumeData& data, int coarse) {
-    return add_part(table, &data, build_cells(data, coarse), probe_sight(data), nullptr);
+int PvResidency::add_whole(int table, const ProbeVolumeData& data, int coarse, bool live) {
+    return add_part(table, &data, build_cells(data, coarse), probe_sight(data), nullptr, live);
 }
 
 int PvResidency::add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::vector<float> sight,
-                          std::shared_ptr<const void> owner) {
+                          std::shared_ptr<const void> owner, bool live) {
     int at = 0;
     if (freeParts_.empty()) {
         at = int(parts_.size());
@@ -650,6 +651,7 @@ int PvResidency::add_part(int table, const ProbeVolumeData* data, std::vector<Pv
     v.refs.assign(data->probe_count(), 0);
     v.slot.assign(data->probe_count(), -1);
     v.up.assign(data->probe_count(), 0);
+    v.live = live;
     for (std::size_t c = 0; c < v.cells.size(); ++c) order_.emplace_back(at, int(c));
     planned_ = false;
     return at;
@@ -796,7 +798,15 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads, int coarse) {
         const int vi = int(&v - parts_.data());
         bool complete = true;
         for (std::uint32_t p : probes_of(c, c.held)) {
-            if (v.up[p]) continue;
+            if (v.up[p] >= (v.live ? 2 : 1)) continue;
+            if (v.live) {  // given out here, drawn by the captures
+                complete = false;
+                if (v.slot[p] < 0) v.slot[p] = acquire();
+                if (v.slot[p] < 0) break;
+                if (v.up[p] == 0) uploads.push_back({v.table, p, v.slot[p], vi});
+                v.up[p] = std::max<std::uint8_t>(v.up[p], 1);
+                continue;
+            }
             if (budget <= 0) {
                 complete = false;
                 break;
@@ -813,6 +823,11 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads, int coarse) {
         if (complete && c.shown != c.held) {
             c.shown = c.held;
             touch(v);
+        } else if (v.live && c.shown == PvDetail::None && c.held != PvDetail::None &&
+                   std::all_of(c.coarse.begin(), c.coarse.end(), [&](std::uint32_t p) { return v.up[p] == 2; }) &&
+                   !c.coarse.empty()) {
+            c.shown = PvDetail::Coarse;  // the fine level is still being captured
+            touch(v);
         }
     };
     // The coarse level of every cell that shows nothing comes before the fine level of any.
@@ -821,15 +836,35 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads, int coarse) {
         if (pass == 0)  // what was just loaded or streamed in has its own allowance besides the budget
             budget = int(std::min<std::int64_t>(std::int64_t(left) + coarse, std::numeric_limits<int>::max()));
         for (auto [vi, ci] : order_) {
-            if (budget <= 0) break;
             Part& v = parts_[std::size_t(vi)];
             PvCell& c = v.cells[std::size_t(ci)];
+            if (budget <= 0 && !v.live) continue;
             if (c.shown == c.target || (pass == 0 && c.shown != PvDetail::None)) continue;
             advance(v, c, pass == 0 ? PvDetail::Coarse : c.target);
         }
         if (pass == 0) budget = std::min(left, budget);  // of the budget, only what went past the allowance
     }
     if (changed) ++version_;
+}
+
+bool PvResidency::captured(int part, std::uint32_t probe) {
+    if (part < 0 || std::size_t(part) >= parts_.size()) return false;
+    Part& v = parts_[std::size_t(part)];
+    if (!v.live || probe >= v.slot.size() || v.slot[probe] < 0) return false;
+    v.up[probe] = 2;
+    return true;
+}
+
+void PvResidency::urgent(std::vector<int>& slots) const {
+    slots.clear();
+    for (const Part& v : parts_) {
+        if (!v.live) continue;
+        for (const PvCell& c : v.cells) {
+            if (c.shown != PvDetail::None || c.held == PvDetail::None) continue;
+            for (std::uint32_t p : c.coarse)
+                if (v.slot[p] >= 0 && v.up[p] < 2) slots.push_back(v.slot[p]);
+        }
+    }
 }
 
 bool PvResidency::settled() const {

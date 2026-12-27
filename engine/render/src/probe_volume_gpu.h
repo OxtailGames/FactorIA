@@ -164,16 +164,17 @@ int probe_coarse_level(const std::vector<ProbeVolumeData>& volumes, int pool);
 class PvResidency {
 public:
     // Every volume of a set as one whole part each (part i is volume i), nothing resident. The volumes must outlive this.
-    void reset(const std::vector<ProbeVolumeData>& volumes, int pool);
+    // `live` (one per volume, or empty): the volumes whose blocks are captured while the game runs, not uploaded.
+    void reset(const std::vector<ProbeVolumeData>& volumes, int pool, const std::vector<std::uint8_t>& live = {});
     // `tables` volumes and no part yet (add_part).
     void reset_streamed(int tables, int pool);
     // A part of volume `table`: `data`, `cells` and `sight` (prepare_probe_part), which `owner` keeps alive. Returns the part's
     // number.
     int add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::vector<float> sight,
-                 std::shared_ptr<const void> owner);
+                 std::shared_ptr<const void> owner, bool live = false);
     // A whole volume as a part of table `table`, without a copy of it: `data` must outlive the part. `coarse`: the coarse
     // level of the set (probe_coarse_level).
-    int add_whole(int table, const ProbeVolumeData& data, int coarse);
+    int add_whole(int table, const ProbeVolumeData& data, int coarse, bool live = false);
     // Gives a part's blocks back and forgets it.
     void remove_part(int part);
     void clear();
@@ -190,7 +191,15 @@ public:
         int slot = 0;
         int part = 0;  // whose data the probe is in (data(part)); the volume's own number after reset()
     };
+    // A probe of a live part that gets a block is listed once, so the capture of that block starts anew; it takes
+    // nothing of the budget, and a cell shows it only once captured() has been told.
     void step(int budget, std::vector<Upload>& uploads, int coarse = 0);
+
+    // The block of this probe of a live part holds a capture. False when the probe has no block.
+    bool captured(int part, std::uint32_t probe);
+    // The blocks a cell that shows nothing waits for before it can show its coarse level.
+    void urgent(std::vector<int>& slots) const;
+    bool live(int part) const { return parts_[std::size_t(part)].live; }
 
     std::uint64_t version() const { return version_; }                               // changes with what is shown
     std::uint64_t version(int table) const { return shownAt_[std::size_t(table)]; }  // with what that table shows
@@ -221,7 +230,8 @@ private:
         std::vector<float> sight;         // probe_sight
         std::vector<std::uint16_t> refs;  // cells that hold each probe
         std::vector<std::int32_t> slot;   // -1 = none
-        std::vector<std::uint8_t> up;     // its block has been uploaded
+        std::vector<std::uint8_t> up;     // 1: its block has been given out (uploaded); 2: a live one is captured
+        bool live = false;
     };
     const std::vector<std::uint32_t>& probes_of(const PvCell& c, PvDetail d) const;
     void release(Part& v, const std::vector<std::uint32_t>& probes);

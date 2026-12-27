@@ -211,6 +211,51 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
     return out;
 }
 
+void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& volumes, BakeScene& scene,
+                           std::vector<std::vector<Vec3>>& triangles) {
+    scene = BakeScene{};
+    triangles.assign(volumes.size(), {});
+    // By id: the receivers of a spec are ids.
+    std::vector<std::pair<std::string, Entity>> meshes;
+    world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
+        if (!world.active_in_hierarchy(e) || !mr.contributeGI) return;
+        if (!(mr.receiveGI && !mr.unlit) && !mr.castShadows) return;
+        if (moves(world, e)) return;
+        meshes.emplace_back(world.id_of(e), e);
+    });
+    std::sort(meshes.begin(), meshes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const ImportLimits& limits = world.import_limits();
+    for (const auto& [id, e] : meshes) {
+        const MeshRenderer& mr = *world.get<MeshRenderer>(e);
+        const auto loaded = load_mesh_geometry(mr.mesh.empty() ? std::string("cube") : mr.mesh, limits);
+        if (!loaded) continue;  // a script's mesh or a missing file: the bake does not see it either
+        const MeshGeometry& g = *loaded.value();
+        const Mat4 m = world.world_matrix(e);
+        BakeMesh out;
+        out.name = id;
+        out.positions.reserve(g.positions.size());
+        for (const Vec3& p : g.positions) out.positions.push_back(m.transform_point(p));
+        out.indices = g.indices;
+        // Front faces as drawn: a mirrored node of the model and a mirrored entity each turn the winding round.
+        const bool flipped = mirrors_winding(m);
+        std::size_t range = 0;
+        for (std::size_t i = 0; i + 2 < out.indices.size(); i += 3) {
+            while (range < g.mirrored.size() && i >= g.mirrored[range].second) ++range;
+            const bool mirrored = range < g.mirrored.size() && i >= g.mirrored[range].first;
+            if (mirrored != flipped) std::swap(out.indices[i + 1], out.indices[i + 2]);
+        }
+        out.atlas = -1;
+        out.castsShadow = mr.castShadows;
+        for (std::size_t v = 0; v < volumes.size(); ++v) {
+            if (!std::binary_search(volumes[v].receivers.begin(), volumes[v].receivers.end(), id)) continue;
+            triangles[v].reserve(triangles[v].size() + out.indices.size());
+            for (std::uint32_t i : out.indices)
+                if (i < out.positions.size()) triangles[v].push_back(out.positions[i]);
+        }
+        scene.meshes.push_back(std::move(out));
+    }
+}
+
 std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<ProbeVolumeData>& volumes,
                                                 ProbeSkyCache* cache) {
     std::vector<ProbeVolumeRead> out(volumes.size());

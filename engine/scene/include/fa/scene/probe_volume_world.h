@@ -31,6 +31,13 @@ struct ProbeVolumeSpec {
 // one moves (on the entity or an ancestor), and that the volume's showTags / hideTags keep.
 Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world);
 
+// The static geometry of the world as a bake of its volumes sees it, for a volume that is placed while the game runs:
+// `scene` gets one mesh (world space; no lights, materials or atlases) for each static renderer that blocks or receives
+// light, and `triangles[i]` the corners, three per triangle, of the receivers of volumes[i]. A mesh that cannot be read is
+// left out. `volumes` are those of collect_probe_volumes.
+void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& volumes, BakeScene& scene,
+                           std::vector<std::vector<Vec3>>& triangles);
+
 // The sky tables probe_volume_reads has worked out, by what each was made of (source, colour space and the colours, or the
 // baked sky times environmentIntensity). Whoever reads every frame keeps one: a frame in which no sky changed works out nothing.
 // It holds what the last call used, so a sky that moves every frame does not grow it.
