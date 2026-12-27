@@ -31,7 +31,7 @@ void Renderer::Impl::pv_capture_plan(World& world) {
     }
     ps.pvChanges.everywhere = false;
     ps.pvChanges.boxes.clear();
-    ps.pvLive.changes(world, ps.pvChanges);
+    ps.pvLive.changes(world, ps.pvChanges, ps.pv.exact());
     if (ps.pvChanges.any()) ps.pv.changed(ps.pvChanges);
     if (!ps.pv.capturing() || !ps.atlas.valid()) return;
 

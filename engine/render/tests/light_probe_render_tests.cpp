@@ -1669,6 +1669,27 @@ TEST_CASE("probe volumes in real time: a mesh that moves out of the way lets the
     CHECK(centre(open) > centre(closed) + 0.1f);
 }
 
+TEST_CASE("probe volumes in real time: a MeshRenderer written by code wakes a settled volume") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    live_scene(w);
+    const Entity lamp = add_mesh(w, "cube", {1.4f, 0.5f, 0}, Color::white(), {0.5f, 0.5f, 0.5f});
+    w.get<MeshRenderer>(lamp)->emissive = Color::white();
+    w.get<MeshRenderer>(lamp)->emissiveStrength = 0.0f;
+    const Image off = until_settled(g, w, 16);
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending == 0);
+
+    w.get<MeshRenderer>(lamp)->emissiveStrength = 5.0f;  // no command, no Transform: nothing else says so
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image on = until_settled(g, w, 16);
+    MESSAGE("underside with the lamp off " << centre(off) << ", on " << centre(on));
+    CHECK(centre(on) > centre(off) + 0.02f);
+}
+
 TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU that cannot capture shows the bake") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
