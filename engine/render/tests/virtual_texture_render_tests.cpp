@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <thread>
@@ -171,7 +172,7 @@ TEST_CASE("virtual texture: after a camera cut nothing is missing, and it sharpe
     const Image first = g.draw(paged.w);
     const Difference cut = difference(expected, first);
     INFO("first frame: mean " << cut.mean << " off " << cut.off);
-    CHECK(cut.mean < 0.2);  // blurrier (a coarser page stands in), never black or another picture
+    CHECK(cut.mean < 0.05);  // blurrier at worst (a coarser page stands in), never black or another picture
     const Image later = settle(g, paged.w, 40);
     const Difference d = difference(expected, later);
     INFO("later: mean " << d.mean << " off " << d.off);
@@ -703,4 +704,62 @@ TEST_CASE("virtual texture: a device that cannot page streams the whole copy fro
     const Difference d = difference(got, expected);
     MESSAGE("unpaged streamed against whole: mean ", d.mean, ", off ", d.off);
     CHECK(d.mean < 0.01);
+}
+
+// The budgets of docs/performance/PERFORMANCE_AREAS.md, "Virtual textures".
+TEST_CASE("virtual texture: streaming pages keeps to its time and memory budget") {
+    struct Jobs {  // the engine streams on job threads; before the device, so that they outlive it
+        Jobs() { REQUIRE(jobs::start(jobs::Settings::threads(2)).ok()); }
+        ~Jobs() { jobs::stop(); }
+    } workers;
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    render::TextureStreamingSettings settings;
+    settings.budgetMB = settings.mobileBudgetMB = settings.webBudgetMB = 64;
+    g.renderer.set_texture_streaming(settings, 16.0);
+    World w;
+    const Entity cam = make(w, "cam", {-24, 0.3f, 2});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-50, 0, 0};  // close over the ground: the finest pages
+    w.settings().ambientLight = Color{1, 1, 1, 1};
+    for (int i = 0; i < 4; ++i) {
+        const Entity e = make(w, ("floor" + std::to_string(i)).c_str(), {float(i * 16 - 24), 0, 0});
+        w.get<Transform>(e)->scale = {16, 1, 16};
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "plane";
+        m.texture = put_picture(g, "budget" + std::to_string(i), 2048, "on");
+    }
+    render::AssetVirtual* vt = RendererTestAccess::virtual_textures(g.renderer);
+    const auto frame = [&] {
+        g.renderer.begin_frame();
+        g.renderer.render_world(w, 1.0f / 60.0f);
+        g.renderer.end_frame();
+        g.gpu.end_frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));  // a frame's worth of time for the reads
+    };
+    // The pictures are loaded and their page files made on the job threads.
+    for (int i = 0; i < 5000 && g.renderer.virtual_texture_stats().textures < 4; ++i) frame();
+    REQUIRE(g.renderer.virtual_texture_stats().textures == 4);
+    const std::uint64_t first = g.renderer.virtual_texture_stats().uploads;
+    std::uint64_t before = first, most = 0;
+    double ms = 0.0;
+    constexpr int kFrames = 240;
+    for (int i = 0; i < kFrames; ++i) {
+        w.get<Transform>(cam)->position = {-24.0f + 48.0f * float(i) / kFrames, 0.3f, 2.0f};
+        frame();
+        const std::uint64_t uploads = g.renderer.virtual_texture_stats().uploads;
+        most = std::max(most, uploads - before);
+        before = uploads;
+        ms += vt->last_update_ms();
+    }
+    const render::VirtualTextureStats s = g.renderer.virtual_texture_stats();
+    MESSAGE("uploads ", s.uploads - first, ", most in a frame ", most, ", update mean ms ", ms / kFrames, ", atlas ",
+            s.atlasBytes, ", coarse ", s.coarseBytes);
+    CHECK(s.uploads > first);  // the view moved, so pages came
+    CHECK(most <= std::uint64_t(render::kVtUploadsPerFrame));
+    CHECK(ms / kFrames < 10.0);  // 2 ms is the budget: a safety net for a loaded machine
+    CHECK(s.atlasBytes <= (64u << 20) / 4);
+    CHECK(s.coarseBytes <= 4u * 1024 * 1024 * 6);  // four copies of 1024 with their mips
+    CHECK(s.residentPages <= s.capacityPages);
 }

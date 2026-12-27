@@ -121,6 +121,8 @@ public:
     // What virtual textures take of the texture budget: the atlases and the whole copies.
     std::uint64_t budget_bytes() const { return atlas_bytes() + coarseBytes_; }
     VirtualTextureStats stats() const;
+    // Main thread CPU time of the last update() that had pages to look after (the budget test).
+    double last_update_ms() const { return updateMs_; }
 
 private:
     struct Entry {
@@ -229,6 +231,7 @@ private:
     bool any_ = false;
     bool paging_ = false;
     bool refused_ = false;  // refuse_paging()
+    double updateMs_ = 0.0;
     std::uint64_t budget_ = 0;
     std::uint64_t frame_ = 2;
     std::uint64_t uploads_ = 0;

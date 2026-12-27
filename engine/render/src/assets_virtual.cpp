@@ -12,6 +12,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
+#include "fa/core/perf.h"
 #include "fa/core/virtual_texture_file.h"
 #include "assets_streaming.h"
 #include "fa/render/ktx2.h"
@@ -754,6 +755,7 @@ void AssetVirtual::want_areas() {
 }
 
 void AssetVirtual::update() {
+    const double start = thread_cpu_seconds();
     update_builds(false);
     if (sources_.empty()) return;
     collect(false);
@@ -764,6 +766,7 @@ void AssetVirtual::update() {
     last_ = cache_.stats();
     if (last_.wanted > 0) missing_ = last_.missing > 0;  // a frame without feedback says nothing
     cache_.begin_frame(++frame_);
+    updateMs_ = (thread_cpu_seconds() - start) * 1000.0;
 }
 
 int AssetVirtual::complete() {
@@ -775,8 +778,10 @@ int AssetVirtual::complete() {
         start_loads(kVtUploadsPerFrame);
         if (loading_.empty()) break;
         collect(true);
+        const bool read = !ready_.empty();
         changed += upload(ready_);
         ready_.clear();
+        if (read && stageBytes_ == 0) break;  // no staging buffer: what is missing stays missing
     }
     last_ = cache_.stats();
     cache_.begin_frame(++frame_);
