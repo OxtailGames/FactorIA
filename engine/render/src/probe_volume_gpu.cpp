@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <tuple>
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -491,6 +492,19 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
     free_.resize(std::size_t(pool_));
     for (int i = 0; i < pool_; ++i) free_[std::size_t(i)] = pool_ - 1 - i;
     volumes_.resize(volumes.size());
+    // The coarse level: the finest whose lattice points hold a quarter of the pool at most, so all of it can stay resident
+    // with room for the fine one; the volumes' coarsest where none is that small.
+    int coarse = 0;
+    for (; coarse < kMaxProbeLevel; ++coarse) {
+        const std::int32_t mask = (std::int32_t(1) << coarse) - 1;
+        std::uint64_t n = 0;
+        for (const ProbeVolumeData& data : volumes) {
+            if (!data.consistent()) continue;
+            for (std::size_t i = 0; i < data.probe_count(); ++i)
+                n += data.valid[i] && ((data.cells[i][0] | data.cells[i][1] | data.cells[i][2]) & mask) == 0 ? 1 : 0;
+        }
+        if (n <= std::uint64_t(pool_ / 4)) break;
+    }
     for (std::size_t vi = 0; vi < volumes.size(); ++vi) {
         const ProbeVolumeData& data = volumes[vi];
         Volume& v = volumes_[vi];
@@ -499,26 +513,30 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
         v.slot.assign(data.probe_count(), -1);
         v.up.assign(data.probe_count(), 0);
         if (!data.consistent()) continue;
-        const int top = std::clamp(data.maxLevel, 0, kMaxProbeLevel);
-        const std::int32_t size = span_of(top), step = std::int32_t(1) << top;
+        const int top = std::min(std::clamp(data.maxLevel, 0, kMaxProbeLevel), coarse);
         std::map<ProbeCell, std::uint32_t> at;  // lattice point -> probe
         for (std::size_t i = 0; i < data.probe_count(); ++i) at.emplace(data.cells[i], std::uint32_t(i));
-        std::map<ProbeCell, Cell> cells;
+        std::map<std::pair<ProbeCell, int>, Cell> cells;  // (first lattice point, level): a coarser brick is its own
         for (std::size_t i = 0; i < data.bricks.size(); ++i) {
             const ProbeBrick& b = data.bricks[i];
+            const int level = std::max(top, int(b.level));
+            const std::int32_t size = span_of(level);
             const ProbeCell key{floor_to(b.at[0], size), floor_to(b.at[1], size), floor_to(b.at[2], size)};
-            Cell& c = cells[key];
+            Cell& c = cells[{key, level}];
             c.at = key;
+            c.level = level;
             c.bricks.push_back(std::uint32_t(i));
         }
-        for (auto& [key, c] : cells) {
+        for (auto& [id, c] : cells) {
+            const ProbeCell& key = id.first;
+            const std::int32_t size = span_of(c.level), step = std::int32_t(1) << c.level;
             for (std::uint32_t bi : c.bricks) {
                 for (std::uint32_t p : data.bricks[bi].probes)
                     if (data.valid[p]) c.fine.push_back(p);
             }
             std::sort(c.fine.begin(), c.fine.end());
             c.fine.erase(std::unique(c.fine.begin(), c.fine.end()), c.fine.end());
-            c.single = c.bricks.size() == 1 && int(data.bricks[c.bricks[0]].level) == top;
+            c.single = c.bricks.size() == 1 && int(data.bricks[c.bricks[0]].level) == c.level;
             for (int k = 0; k < kProbeBrickProbes; ++k) {
                 const ProbeCell point{key[0] + (k % 4) * step, key[1] + (k / 4 % 4) * step, key[2] + (k / 16) * step};
                 const auto found = at.find(point);
@@ -572,11 +590,13 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
         }
         byDistance.emplace_back(best, i);
     }
-    // A cell that is fine now counts as nearer, by a fifth of its distance and half a metre.
-    std::vector<std::pair<float, std::size_t>> wanted = byDistance;
-    for (auto& [d, i] : wanted) {
+    // A cell that is fine now counts as a metre nearer, so it does not flip with a camera going to and fro. Never nearer
+    // than the eye itself: of two at zero, the one the eye is really in wins.
+    std::vector<std::tuple<float, float, std::size_t>> wanted;  // (distance it counts as, distance, index)
+    wanted.reserve(byDistance.size());
+    for (const auto& [d, i] : byDistance) {
         const Cell& c = volumes_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
-        if (c.target == PvDetail::Fine) d = d * 0.8f - 0.5f;
+        wanted.emplace_back(c.target == PvDetail::Fine ? std::max(0.0f, d - 1.0f) : d, d, i);
     }
     std::sort(byDistance.begin(), byDistance.end());
     std::sort(wanted.begin(), wanted.end());
@@ -598,7 +618,7 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     };
     for (const auto& [vi, ci] : order_) volumes_[std::size_t(vi)].cells[std::size_t(ci)].target = PvDetail::None;
     for (const auto& [d, i] : byDistance) take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
-    for (const auto& [d, i] : wanted) take(i, PvDetail::Fine);
+    for (const auto& w : wanted) take(std::get<2>(w), PvDetail::Fine);
     std::vector<std::pair<int, int>> nearest;  // the order step() uploads in
     nearest.reserve(order_.size());
     for (const auto& [d, i] : byDistance) nearest.push_back(order_[i]);
@@ -700,7 +720,7 @@ std::vector<PvBrick> PvResidency::shown(int volume) const {
         if (c.shown == PvDetail::Coarse && !c.single) {
             PvBrick b;
             b.at = c.at;
-            b.level = std::clamp(v.data->maxLevel, 0, kMaxProbeLevel);
+            b.level = c.level;
             for (std::size_t k = 0; k < std::size_t(kProbeBrickProbes); ++k) b.blocks[k] = block(c.corner[k]);
             out.push_back(b);
             continue;

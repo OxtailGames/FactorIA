@@ -10,8 +10,9 @@
 // The pixel finds its brick in a TABLE in the light data texture: a grid of root cells, under each an octree down to the brick (its
 // header and the atlas blocks of its 64 probes), and where no brick is but one is within a cell, the list of those bricks.
 //
-// A streamed or oversized volume is kept by ROOT CELL (the box of a brick of the coarsest level): either all its bricks, or the
-// one coarse brick that covers it, whose probes are among theirs.
+// A streamed or oversized volume is kept by CELL, the box of a brick of the coarse level: the finest whose lattice points take a
+// quarter of the pool at most (a brick coarser than that is a cell of its own). A cell holds either all its bricks, or the one
+// coarse brick that covers it, whose probes are among theirs.
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -32,7 +33,7 @@ inline constexpr int kPvMaxNearList = 8;            // bricks a leaf outside eve
 inline constexpr int kPvMaxRootCells = 4096;        // of the table's root grid
 inline constexpr int kPvBlockFloats = kGiBlockW * kGiBlockH * 4;
 inline constexpr int kPvBrickTexels = 1 + kProbeBrickProbes / 4;  // header, then the blocks of the 64 probes
-inline constexpr int kPvVolumeTexels = 3;                         // of a volume's header in a view's light data
+inline constexpr int kPvVolumeTexels = 5;                         // of a volume's header in a view's light data
 inline constexpr int kPvSourceWidth = kGiBlocksPerRow * kGiBlockW;
 
 // The limit of this build's platform, `asked` (a graphics preset) lowering it.
@@ -117,7 +118,7 @@ PvSample probe_tables_sample(const std::vector<PvVolumeView>& volumes, const PvB
 
 enum class PvDetail : std::uint8_t { None, Coarse, Fine };
 
-// Which root cells of the loaded volumes hold blocks, and which block each probe has.
+// Which cells of the loaded volumes hold blocks, and which block each probe has.
 class PvResidency {
 public:
     // Every volume of a set, nothing resident. The volumes must outlive this.
@@ -157,7 +158,8 @@ private:
         std::vector<std::uint32_t> fine;    // their probes, unique and valid
         std::vector<std::uint32_t> coarse;  // the probes of the coarse brick (valid)
         std::array<std::int32_t, kProbeBrickProbes> corner{};  // the coarse brick: probe of each point, -1 = none
-        bool single = false;                                   // the cell is one brick of the coarsest level
+        int level = 0;        // of the coarse brick: the cell is one brick of that level across
+        bool single = false;  // the cell is one brick of its own level, so coarse and fine are the same
         Vec3 lo, hi;
         PvDetail target = PvDetail::None, held = PvDetail::None, shown = PvDetail::None;
     };

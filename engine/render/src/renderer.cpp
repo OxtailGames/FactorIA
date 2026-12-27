@@ -1672,6 +1672,9 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
+    return r.impl_ ? r.impl_->probes.pv.counters() : render::PvCounters{};
+}
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];

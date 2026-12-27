@@ -364,3 +364,36 @@ a noisy variance and may leak a little or darken a little. A grid answers for up
 - The GPU tests ran on Metal (the hardware of the developer's Mac), the RGBA8 fallback only forced on Metal. OpenGL, D3D11 and the
   software backends (llvmpipe, WARP) are checked by CI; the read-back flip of the face jobs on GL (`flipH`) is the part with the
   least cover on this host.
+
+## Probe volumes on the GPU (M126.2b)
+
+The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_BAKING.md), "Probe volumes"; the user's side in
+[RENDERING_PROBE_VOLUMES.md](../rendering/RENDERING_PROBE_VOLUMES.md). Code, all in `engine/render`:
+
+| What | File |
+|---|---|
+| Pure: the block of a probe, the table that finds it, which probes are resident, and the CPU twin of the pixel's reading | `src/probe_volume_gpu.{h,cpp}` |
+| The GPU side: source image, uploads, resolve, the view's region in the light data | `src/renderer_probe_volumes.{h,cpp}`, `Renderer::Impl::pv_frame` (`renderer_probes.cpp`) |
+| The pixel's reading | `shaders/pv_read.glsl` (lit programs), `shaders/volumetric.glsl` (fog) |
+
+- **Pool.** Slots are blocks of `gi.h` (10 x 11 texels) in the band of the probe atlas (view 14), after the RealtimeGI grids'
+  (`kPvFirstBlock`). The pool is the next step of 1,024 that holds every probe, up to the preset's `probeVolumeBlocks`; the atlas is
+  made as tall as it needs. No texture unit and no sampler is added.
+- **Two images.** A block is uploaded once into a source image (the depth map and one SH row with the sky visibility in alpha; a second block holds the
+  rows of the other hour sets);
+  a draw resolves it into the atlas: the blend of the two hours plus the sky the probe sees times the present sky's SH. The parameters
+  of the hour and the sky are one row per volume of the source, so a change of them redraws SH rows and uploads no block.
+- **Residency** (`PvResidency`). By cell: the box of a brick of the coarse level, the finest whose lattice points take a quarter of the
+  pool at most. A cell holds all its bricks or the one coarse brick that covers it. The coarse brick of every cell comes first, then
+  whole cells nearest to any eye (a fine one counts a metre nearer). A cell shows a level once all its probes are up. The first frame of
+  a bake uploads all the plan asks, later frames 128 blocks at most.
+- **Table.** Per volume, in the view's light data texture (view 24): a grid of root cells, under each an octree down to the brick (its
+  level, corner and the 64 slots); a leaf outside every brick lists the bricks within one cell. Built from the bricks the residency
+  shows, so the pixel never sees a slot that is not uploaded. `probe_table_sample` walks it as the shader does, and the tests compare it
+  with `sample_probe_volume`.
+- **Pixel.** `fa_pv_apply` takes at most 8 volumes, one brick each, the finest first, each the part of the fragment the ones before
+  left. It shares no call with `fa_gi_grid`: its result is the grid chain's first value (see the Metal note above `fa_indirect_diffuse`).
+  The `render.debug_view` view `probeVolumes` paints what it read.
+- **Fog.** `vol_pv` reads the finest volume alone at four points of the part of the ray inside the volumes' boxes, without the backface
+  weight and the bias.
+- **Not done.** The renderer reads the whole `.probes` file with the scene: chunks by world cell are not loaded one by one.

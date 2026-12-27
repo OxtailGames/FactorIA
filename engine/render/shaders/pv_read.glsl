@@ -3,10 +3,11 @@
 // uses (fa_light_texel, fa_gi_fetch, fa_oct_encode). fa_pv_find needs fa_light_texel alone: volumetric.glsl reads the tables too.
 //
 // fa_gi_px.y = the first texel of the view's volume region in the light data texture, .z = how many volumes it has (0 = none: nothing
-// here runs), .w = 1 for the probeVolumes debug view. The region is three texels a volume, then their tables (probe_volume_gpu.h):
+// here runs), .w = 1 for the probeVolumes debug view. The region is five texels a volume, then their tables (probe_volume_gpu.h):
 //   [0] the world position of the table's first lattice point (xyz), the spacing of level 0 (w)
 //   [1] the root cells per axis (xyz), the level of a root cell (w)
 //   [2] where its table starts, in texels from the region's start (x), maxDistance (y), intensity (z)
+//   [3], [4] the box of its bricks, in the world as [0] (volumetric.glsl clips its ray to it)
 // probe_table_sample / probe_tables_sample (probe_volume_gpu.cpp) are the CPU twin of this file: change them together.
 
 @block fa_pv_globals
@@ -41,9 +42,9 @@ int fa_pv_find(int base, vec3 rel, vec3 dims, int rootLevel) {
 vec4 fa_pv_volume(int region, int vol, vec3 n, vec3 v, out float spacing, out vec3 info) {
     spacing = 0.0;
     info = vec3(0.0);
-    vec4 h0 = fa_light_texel(region + 3 * vol);
-    vec4 h1 = fa_light_texel(region + 3 * vol + 1);
-    vec4 h2 = fa_light_texel(region + 3 * vol + 2);
+    vec4 h0 = fa_light_texel(region + 5 * vol);
+    vec4 h1 = fa_light_texel(region + 5 * vol + 1);
+    vec4 h2 = fa_light_texel(region + 5 * vol + 2);
     float minSpacing = max(h0.w, 1.0e-4);
     vec3 g = (fa_world_pos - h0.xyz) / minSpacing;  // lattice units
     int base = region + int(h2.x + 0.5);

@@ -300,6 +300,13 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
         out.push_back(v.maxDistance);
         out.push_back(reads_[i].intensity);
         out.push_back(0.0f);
+        // The box of its bricks, where the fog's march samples it; inside out (no sample) for a volume without one.
+        const bool boxed = v.lo.x <= v.hi.x;
+        const float lo[3] = {v.lo.x, v.lo.y, v.lo.z}, hi[3] = {v.hi.x, v.hi.y, v.hi.z};
+        for (std::size_t a = 0; a < 3; ++a) out.push_back(boxed ? float(double(lo[a]) - origin[a]) : 1.0f);
+        out.push_back(0.0f);
+        for (std::size_t a = 0; a < 3; ++a) out.push_back(boxed ? float(double(hi[a]) - origin[a]) : 0.0f);
+        out.push_back(0.0f);
         table += t.texels.size() / 4;
     }
     for (const auto& [distance, i] : picks)

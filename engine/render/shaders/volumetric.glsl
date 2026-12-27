@@ -117,9 +117,9 @@ vec4 vol_pv(vec3 p) {
     float finest = 1.0e30;
     for (int vol = 0; vol < 8; ++vol) {
         if (vol >= count) { break; }
-        vec4 h0 = fa_light_texel(region + 3 * vol);
-        vec4 h1 = fa_light_texel(region + 3 * vol + 1);
-        vec4 h2 = fa_light_texel(region + 3 * vol + 2);
+        vec4 h0 = fa_light_texel(region + 5 * vol);
+        vec4 h1 = fa_light_texel(region + 5 * vol + 1);
+        vec4 h2 = fa_light_texel(region + 5 * vol + 2);
         float minSpacing = max(h0.w, 1.0e-4);
         vec3 g = (p - h0.xyz) / minSpacing;
         int base = region + int(h2.x + 0.5);
@@ -298,11 +298,34 @@ void main() {
 
     // Ambient light and the directional lights: `steps` samples along the whole ray, each the part of the medium it stands for.
     float dt = len / float(max(steps, 1));
-    // With ProbeVolumes the ambient part follows them: read at four points of the ray and taken linearly between them.
+    // With ProbeVolumes the ambient part follows them: read at four points of the part of the ray inside their boxes and taken
+    // linearly between them.
     vec3 around[4] = vec3[4](amb.rgb, amb.rgb, amb.rgb, amb.rgb);
+    float near_t = len;
+    float far_t = 0.0;
     if (pvv.y > 0.5) {
+        int region = int(pvv.x + 0.5);
+        int count = int(pvv.y + 0.5);
+        vec3 inv = vec3(1.0) / mix(r, vec3(1.0e-6), vec3(lessThan(abs(r), vec3(1.0e-6))));
+        for (int vol = 0; vol < 8; vol++) {
+            if (vol >= count) { break; }
+            vec3 lo = fa_light_texel(region + 5 * vol + 3).xyz;
+            vec3 hi = fa_light_texel(region + 5 * vol + 4).xyz;
+            if (lo.x > hi.x) { continue; }
+            vec3 ta = (lo - eye.xyz) * inv;
+            vec3 tb = (hi - eye.xyz) * inv;
+            vec3 tmin = min(ta, tb);
+            vec3 tmax = max(ta, tb);
+            float t0 = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+            float t1 = min(min(tmax.x, tmax.y), min(tmax.z, len));
+            if (t1 > t0) {
+                near_t = min(near_t, t0);
+                far_t = max(far_t, t1);
+            }
+        }
         for (int k = 0; k < 4; k++) {
-            vec4 inside = vol_pv(eye.xyz + r * (len * (float(k) + 0.5) * 0.25));
+            if (!(far_t > near_t)) { break; }
+            vec4 inside = vol_pv(eye.xyz + r * mix(near_t, far_t, (float(k) + 0.5) * 0.25));
             around[k] = mix(amb.rgb, inside.rgb * pvv.z, clamp(inside.a, 0.0, 1.0));
         }
     }
@@ -316,9 +339,14 @@ void main() {
         float tr_a = exp(-tau_at(t_a, r.y));
         float absorb = tr_a - exp(-tau_at(t_a + dt, r.y));
         if (absorb < 1e-6) { continue; }
-        float along = clamp(t / max(len, 1.0e-4) * 4.0 - 0.5, 0.0, 3.0);
-        int seg = int(min(along, 2.0));
-        vec3 lit = mix(around[seg], around[seg + 1], along - float(seg));
+        // The part of the stretch inside the volumes' boxes takes their light, at the nearest point of it to the sample.
+        vec3 lit = amb.rgb;
+        float covered = min(t_a + dt, far_t) - max(t_a, near_t);
+        if (covered > 0.0) {
+            float along = clamp((t - near_t) / max(far_t - near_t, 1.0e-4) * 4.0 - 0.5, 0.0, 3.0);
+            int seg = int(min(along, 2.0));
+            lit = mix(amb.rgb, mix(around[seg], around[seg + 1], along - float(seg)), clamp(covered / dt, 0.0, 1.0));
+        }
         for (int k = 0; k < 4; k++) {
             if (k >= nd) { break; }
             vec4 d0 = dirs[2 * k];
