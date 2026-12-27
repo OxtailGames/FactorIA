@@ -111,7 +111,8 @@ TEST_CASE("live device commands: each command of the list runs in the linked gam
         {"scene.set_components",
          Json::object({{"component", "Transform"},
                        {"entities",
-                        Json::array({Json::object({{"id", "crate"}, {"fields", Json::object({{"rotation", 5}})}})})}})},
+                        Json::array({Json::object(
+                            {{"id", "crate"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 5})}})}})})}})},
         {"scene.set_element",
          Json::object({{"id", "crate"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 1}, {"value", 3}})},
         {"scene.destroy", Json::object({{"id", "crate"}})},
