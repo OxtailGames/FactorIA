@@ -429,11 +429,17 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   the residency like a baked one. Its blocks are captured into a second image the size of the source (`pvCaptured`) and
   resolved from it with a zero parameter row; a brick is shown once all its probes are captured (`PvResidency::captured`),
   and the coarse bricks are `urgent`.
-- **Budget.** `gi` jobs of the frame are taken from `kGiMaxFrameProbes` first; a volume gets the rest up to
-  `probesPerFrame` and the preset. The queue's counts are deterministic; `kPvPlanMs` is a safety net outside exact runs.
+- **Budget.** `gi` jobs of the frame are taken from `kGiMaxFrameProbes` first (all but one of it while a volume has
+  probes pending); a volume gets the rest up to `probesPerFrame` and the preset. A quarter of that goes to the probes that
+  have waited longest (`PvCaptureQueue::pick`). The queue's counts are deterministic; `kPvPlanMs` is a safety net outside
+  exact runs.
 - **Settling.** `probe_settle_captures(hysteresis)` captures, the last one replacing the block, so a light switched off
   leaves nothing behind. A change marks every captured probe pending, those in the changed box first. With none pending
   nothing is picked, uploaded or resolved.
+- **Waking.** The meshes are walked when the world's revision, hierarchy version or entity count moves; otherwise
+  `PvLive::fields_moved` compares a slice of them with the fields of the last walk (all of them in an exact run), since a
+  write of a mesh field through a mutable reference (a script's field assignment, animation, C++) moves none of the three.
+- **Placement** is not redone when a streamed cell arrives: a new placement is a new set, which starts the pool over.
 - **Without captures** (no RGBA16F blending, or `ProbeSystem::pvCapturesDenied` in tests) the volume is the baked file's.
 - **Advice.** `fa::light_advice` (`scene/light_advice.h`) is read by `project.validate` and `render.light_probes`.
 

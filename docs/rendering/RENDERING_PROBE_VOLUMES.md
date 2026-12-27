@@ -66,21 +66,29 @@ run and the editor wait for it), or taken from the scene's `.probes` file when i
 stale (in a streamed world, whenever the file holds it). The renderer then captures them as it captures a `RealtimeGI` grid: six small faces of the scene around each
 probe, with the lights and the sky of that frame, and the light of the picture before for the next bounce.
 
-- **One budget** with `RealtimeGI`: 32 probes a frame for both at most, the grids first; `probesPerFrame` and the graphics
-  preset's `realtimeGiProbesPerFrame` cap a volume's share (2 low, 4 medium, 8 high). A run that is not exact also stops
-  planning captures for a frame when planning them has taken too long.
+- **One budget** with `RealtimeGI`: 32 probes a frame for both at most, the grids first, but while a volume has probes
+  waiting they leave it one; `probesPerFrame` and the graphics preset's `realtimeGiProbesPerFrame` cap a volume's share
+  (2 low, 4 medium, 8 high). A run that is not exact also stops planning captures for a frame when planning them has taken
+  too long.
 - **Order:** probes never captured first (the coarse bricks before the rest), then those a camera sees near by, then those
-  near a change, then the rest, the longest waiting first. A brick is shown once all its probes have been captured: until
+  near a change, then the rest, the longest waiting first. With more waiting than a frame takes, a quarter of its captures
+  goes to whoever has waited longest wherever it is, so a clock that runs does not leave the probes out of sight behind for
+  good. A brick is shown once all its probes have been captured: until
   then the coarser brick over it shows, and before the first one the volume gives nothing and the sky and ambient light
   answer.
-- **Changes.** A `Light` (where it is, type, colour, intensity, range, cone, size, shadows), the sky fields of the scene
-  and a mesh (where it is, its mesh and material, colour, emissive, shadows) make every probe capture again, those near
-  the change first. A probe blends each capture by `hysteresis` and settles after the captures that leave less than 1/64 of
+- **Changes.** A `Light` (where it is, type, colour, intensity, range, cone, size, shadows), the sky fields of the scene,
+  a mesh (where it is, its mesh, material and texture, colour, tint, emissive, shadows) and a volume's `bounce` or
+  `resolution` make every probe capture again, those near the change first. A volume's `intensity` needs no capture: the
+  next frame shows it. A mesh field that a script, an animation or C++ code assigns in place (no command, no `entity.set`)
+  is found within a few frames: 4,096 meshes are compared a frame, all of them in an exact run. A probe blends each capture by `hysteresis` and settles after the captures that leave less than 1/64 of
   the old value (40 at 0.9, 6 at 0.5); the last one replaces it.
 - **A still scene** settles, and then captures and uploads nothing. Something that always moves keeps the captures running.
   (A `RealtimeGI` grid never settles: it captures every frame.)
 - **Placement** follows the component and the scene, not the geometry: a wall that goes gets new light from the probes
   already there, and one that appears leaves the probes inside it dark until the scene is loaded or the volume edited.
+  In a streamed world with no `.probes` file this is a limit to plan for: the probes are placed round the meshes that are
+  loaded then, and a cell that arrives later gets none for its own. Bake such a volume (`lightmap.bake`): the file holds
+  the probes of every cell, and its light is still captured while the game runs.
 - **Snapshots and replays** keep no capture, as with `RealtimeGI`: it is picture state, rebuilt by the frames drawn after.
   A test reads `render.light_probes` after each step until `captures.settled` before it compares a picture; a screenshot
   does not wait for captures.
