@@ -44,7 +44,10 @@ WINDOWS_SECONDS = {
     "editor_autotest_1": 218.0,
     "example_larkspur-lodge_test": 180.9,
     "tooling_3": 178.8,
-    "runtime": 175.7,
+    "runtime_1": 104.5,
+    "runtime_2": 104.5,
+    "runtime_3": 104.5,
+    "runtime_4": 104.5,
     "tooling_5": 170.3,
     "tooling_6": 170.3,
     "tooling_7": 170.3,
@@ -105,7 +108,7 @@ WINDOWS_SECONDS = {
 # longest test (JOBS). A table that is far off does harm: one that counted `render` as 35 s (it takes ~20 min on llvmpipe
 # under ASan) put four heavy processes on one machine at once, and its runner kept dying (lost communication about 6 minutes
 # into the tests); one that counted 865 s for the 3485 s of the old `tooling_5` left it alone at the end of its shard, where
-# it reached the time limit of a test on `main`. `render` and `runtime` also take two of the four slots each in an ASan build
+# it reached the time limit of a test on `main`. `render` and each `runtime_<n>` also take two of the four slots each in an ASan build
 # (PROCESSORS 2, in their CMakeLists.txt).
 ASAN_SECONDS = {
     "render": 1192.4,
@@ -113,7 +116,10 @@ ASAN_SECONDS = {
     "tooling_6": 871.4,
     "tooling_7": 871.4,
     "tooling_8": 871.4,
-    "runtime": 788.7,
+    "runtime_1": 330.0,
+    "runtime_2": 330.0,
+    "runtime_3": 330.0,
+    "runtime_4": 330.0,
     "authoring": 731.8,
     "tooling_2": 436.8,
     "editor_autotest_1": 435.4,
