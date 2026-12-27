@@ -310,6 +310,10 @@ public:
     std::string_view scope() const {
         return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back());
     }
+    // How many nodes are open and how many scopes pushed: for a host that calls code which may leave them open (a
+    // drawer that throws) and closes them down to what there was.
+    std::size_t depth() const { return stack_.size(); }
+    std::size_t scope_depth() const { return scopes_.size(); }
     // Which way the open node lays out its children (Column while there is none).
     Direction direction() const;
     // While on, every node declared says it came from data (build_from_data).
