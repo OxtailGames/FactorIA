@@ -8,9 +8,12 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/components.h"
+#include "fa/scene/gltf_mesh.h"
+#include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 #include "fa/tooling/assets_move.h"
 #include "fa/tooling/checkpoint.h"
+#include "fa/tooling/project_graph.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
 #include "test_helpers.h"
@@ -378,6 +381,160 @@ TEST_CASE("assets.move: a host's check stops it before anything is written") {
     CHECK(tree(p.tmp) == before);
 }
 
+TEST_CASE("assets.move: two files that would land on one name are refused, both named, before anything is written") {
+    Project p;
+    put(p.tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    const char* const gltf = R"({"asset":{"version":"2.0"},"buffers":[{"uri":"scene.bin","byteLength":4}]})";
+    put(p.tmp, "a/x.gltf", gltf);
+    put(p.tmp, "a/scene.bin", "aaaa");
+    put(p.tmp, "b/y.gltf", gltf);
+    put(p.tmp, "b/scene.bin", "bbbb");
+    put(p.tmp, "a/hero.png", "a");
+    put(p.tmp, "a/hero.image.json", "{}");
+    put(p.tmp, "b/hero.jpg", "b");
+    put(p.tmp, "b/hero.image.json", "{}");
+    put(p.tmp, "pack/note.txt", "1");
+    put(p.tmp, "other/pack/keep.txt", "k");
+    put(p.tmp, "pack.txt", "2");
+    put(p.tmp, "models/keep.txt", "k");
+    const auto before = tree(p.tmp);
+    const auto both = [&](const Json& args, const std::string& first, const std::string& second) {
+        const auto r = p.move(args);
+        CHECK(error_code(r) == "already_exists");
+        CHECK_MESSAGE(error_text(r).find("'" + first + "'") != std::string::npos, error_text(r));
+        CHECK_MESSAGE(error_text(r).find("'" + second + "'") != std::string::npos, error_text(r));
+        CHECK(tree(p.tmp) == before);
+    };
+    both({{"from", Json::array({"a/x.gltf", "b/y.gltf"})}, {"to", "models"}}, "a/scene.bin", "b/scene.bin");
+    both({{"from", Json::array({"a/hero.png", "b/hero.jpg"})}, {"to", "models"}}, "a/hero.image.json",
+         "b/hero.image.json");
+    // Into the place a folder of the same move takes, whatever the case.
+    both({{"from", Json::array({"pack", "pack.txt"})}, {"to", Json::array({"moved", "Moved/pack.txt"})}}, "pack.txt",
+         "pack");
+}
+
+TEST_CASE("assets.move: what appears or is saved while it writes is not overwritten") {
+    for (const std::string step : {"rename", "replace"}) {
+        CAPTURE(step);
+        const auto tmpPath = std::make_shared<stdfs::path>();
+        auto done = std::make_shared<bool>(false);
+        AssetMoveHooks hooks;
+        hooks.fault = [step, tmpPath, done](std::string_view at, const std::string& path) {
+            if (at != step || *done) return false;
+            *done = true;  // another program writes, right before the step
+            testing::write_all(*tmpPath / fs::path_from_utf8(step == "rename" ? "assets/knight.png" : path), "theirs");
+            return false;
+        };
+        Project p(hooks);
+        *tmpPath = p.tmp.path;
+        make_project(p.tmp);
+        auto expected = tree(p.tmp);
+        const auto r = p.move("assets/hero.png", "assets/knight.png");
+        CHECK(error_code(r) == "io_error");
+        CHECK(error_text(r).find(step == "rename" ? "appeared" : "was saved") != std::string::npos);
+        const auto after = tree(p.tmp);
+        std::size_t theirs = 0;
+        for (const auto& [path, text] : after) {
+            if (text == "theirs") {
+                ++theirs;
+                continue;
+            }
+            CHECK_MESSAGE((expected.count(path) && expected.at(path) == text), path);
+        }
+        CHECK(theirs == 1);
+    }
+}
+
+TEST_CASE("assets.move: undoing also follows what named the new path since, and redo puts it back") {
+    Project p;
+    make_project(p.tmp);
+    put(p.tmp, "assets/hero.image.json", "{}");
+    const auto original = tree(p.tmp);
+    const auto moved = p.move(
+        {{"from", Json::array({"assets/hero.png", "assets/heroine.png"})}, {"to", Json::array({"art/hero.png", "art/queen.png"})}});
+    REQUIRE_MESSAGE(moved.ok, error_text(moved));
+    // Since the move: a scene that names a new path, a sidecar beside a moved file, a file that shares a name.
+    put(p.tmp, "scenes/second.scene.json",
+        R"({"format":"factoria.scene/1","entities":[{"id":"q","components":{"Sprite":{"texture":"art/queen.png"}}}]})");
+    put(p.tmp, "art/queen.png.import.json", "{}");
+    put(p.tmp, "art/hero.jpg", "another");
+    const auto changed = tree(p.tmp);
+    const auto undone = p.move(moved.result["undo"]["args"]);
+    REQUIRE_MESSAGE(undone.ok, error_text(undone));
+    CHECK(get(p.tmp, "scenes/second.scene.json").find("\"assets/heroine.png\"") != std::string::npos);
+    CHECK(there(p.tmp, "assets/heroine.png.import.json"));
+    CHECK(there(p.tmp, "assets/hero.image.json"));  // what went along comes back
+    for (const auto& [path, text] : original)
+        if (text != "<folder>") CHECK_MESSAGE(get(p.tmp, path) == text, path);
+    const auto redone = p.move(undone.result["undo"]["args"]);
+    REQUIRE_MESSAGE(redone.ok, error_text(redone));
+    for (const auto& [path, text] : changed)
+        if (text != "<folder>") CHECK_MESSAGE(get(p.tmp, path) == text, path);
+}
+
+TEST_CASE("assets.move: a file with more references than project.graph lists has all of them rewritten") {
+    Project p;
+    make_project(p.tmp);
+    std::string big = "[";
+    for (int i = 0; i < 25000; ++i) big += "\"assets/hero.png\",";
+    big += "\"end\"]";
+    put(p.tmp, "data/big.json", big);
+    const auto graph = build_project_graph(p.root());
+    REQUIRE(graph.ok());
+    CHECK(graph->cut == "data/big.json");
+    const auto r = p.move("assets/hero.png", "assets/knight.png");
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(get(p.tmp, "data/big.json").find("hero") == std::string::npos);
+}
+
+TEST_CASE("assets.move: a name, a tag or a shown text that reads like a path stays on disk") {
+    // Every process that runs the command has the component types (an engine registers them); they say what a field holds.
+    if (!TypeRegistry::global().find("Text")) register_builtin_components(TypeRegistry::global());
+    Project p;
+    put(p.tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(p.tmp, "assets/a.png", "a");
+    const auto doc = [](const std::string& texture) {
+        return R"({"format":"factoria.scene/1","entities":[{"id":"e","name":"assets/a.png","tags":["assets/a.png"],)"
+               R"("components":{"Sprite":{"texture":")" +
+               texture + R"("},"Text":{"text":"assets/a.png"}}}]})";
+    };
+    put(p.tmp, "scenes/main.scene.json", doc("assets/a.png"));
+    const auto r = p.move("assets/a.png", "assets/b.png");
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(get(p.tmp, "scenes/main.scene.json") == doc("assets/b.png"));
+}
+
+TEST_CASE("assets.move: a non-ASCII letter changes case, and what is not searched is said") {
+    Project p;
+    put(p.tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(p.tmp, "assets/\xC3\xA9.png", "e");
+    const auto r = p.move("assets/\xC3\xA9.png", "assets/\xC3\x89.png");
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(tree(p.tmp).count("assets/\xC3\x89.png") == 1);
+    CHECK_FALSE(r.result.contains("note"));
+    Json many = Json::array();
+    for (int i = 0; i < 80; ++i) {
+        put(p.tmp, "assets/f" + std::to_string(i) + ".txt", "x");
+        many.push_back("assets/f" + std::to_string(i) + ".txt");
+    }
+    put(p.tmp, "data/keep.txt", "k");
+    const auto all = p.move({{"from", many}, {"to", "data"}});
+    REQUIRE_MESSAGE(all.ok, error_text(all));
+    CHECK(all.result.value("note", "").find("of 80 renamed paths") != std::string::npos);
+}
+
+TEST_CASE("assets.move: a model whose buffer moved out of its folder still loads") {
+    Project p;
+    put(p.tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(p.tmp, "models/a.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"a.bin","byteLength":4}]})");
+    put(p.tmp, "models/a.bin", "abcd");
+    const auto r = p.move("models/a.bin", "data/a.bin");
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(get(p.tmp, "models/a.gltf").find("\"../data/a.bin\"") != std::string::npos);
+    const auto nodes = read_gltf_nodes(p.root() + "/models/a.gltf");
+    CHECK_MESSAGE(nodes.ok(), (nodes.ok() ? std::string() : nodes.error().message));
+}
+
 TEST_CASE("assets.move: the open scene of a running engine follows, and its file is not loaded over it") {
     testing::TempDir tmp;
     const stdfs::path dir = tmp.path / "game";
@@ -415,6 +572,24 @@ TEST_CASE("assets.move: the open scene of a running engine follows, and its file
         REQUIRE_MESSAGE(s.ok, error_text(s));
         CHECK(engine.world().scene_path() == "scenes/first.scene.json");
         CHECK(engine.project().mainScene == "scenes/first.scene.json");
+
+        // A folder, with names, tags and shown texts that say its name or the path of a file in it.
+        testing::write_all(dir / "enemies" / "orc.png", "x");
+        REQUIRE(commands
+                    .call("scene.spawn", Json::parse(R"({"id":"orc","name":"enemies","tags":["enemies"],
+                            "components":{"Sprite":{"texture":"enemies/orc.png"},"Text":{"text":"enemies"}}})"))
+                    .ok);
+        REQUIRE(commands
+                    .call("scene.spawn", Json::parse(R"({"id":"sign","name":"enemies/orc.png",
+                            "components":{"Text":{"text":"enemies/orc.png"}}})"))
+                    .ok);
+        REQUIRE(commands.call("scene.save", Json::object()).ok);
+        const auto folder = commands.call("assets.move", {{"from", "enemies"}, {"to", "foes"}});
+        REQUIRE_MESSAGE(folder.ok, error_text(folder));
+        CHECK(engine.world().get<Sprite>(engine.world().find("orc"))->texture == "foes/orc.png");
+        const Json followed = save_scene(engine.world());
+        REQUIRE(commands.call("scene.load", {{"path", engine.world().scene_path()}}).ok);
+        CHECK(save_scene(engine.world()) == followed);
 
         engine.set_play_world(true);
         CHECK(error_code(commands.call("assets.move", {{"from", "assets/knight.png"}, {"to", "assets/x.png"}})) ==

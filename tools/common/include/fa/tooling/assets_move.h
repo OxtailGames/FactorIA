@@ -36,6 +36,9 @@ public:
     // Where `path` (a file or a folder) ends up, "" when the move does not move it. A folder that moves takes every path
     // under it, existing or not.
     std::string moved_to(const std::string& path) const;
+    // The new path for a string a component holds that names a moved file, as the files on disk are rewritten; nullptr
+    // for any other string (a folder, a name).
+    const std::string* followed(const std::string& written) const;
     // Every rename: whole folders and single files, sidecars included.
     const std::vector<std::pair<std::string, std::string>>& renames() const;
     // The files whose content the move rewrites, by the name they had before and by the one they have after.
@@ -67,6 +70,20 @@ Json run_asset_move(const std::string& projectDir, const Json& args, const Asset
 
 // Registers assets.move (or replaces its handler: a host adds its own hooks).
 void register_asset_move_command(CommandRegistry& registry, const std::string& projectDir, AssetMoveHooks hooks = {});
+
+// The open world following a move, a piece at a time: its components' paths and its prefab links.
+class AssetMoveFollow {
+public:
+    // Moves the watch of the files and the scene's own path at once (Engine::files_moved).
+    AssetMoveFollow(Engine& engine, const AssetMove& move);
+    ~AssetMoveFollow();
+    // Goes on for about `budgetMs` (0: to the end). True once every component has been looked at.
+    bool step(double budgetMs);
+
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
 
 // The hooks of a running engine. check: refuses while the world is a Play session's. apply: the open world's paths, the
 // scene's own path and the watch of the files follow the move, so hot reload sees no file deleted and created.

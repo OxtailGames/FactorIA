@@ -4,6 +4,7 @@
 #include "fa/tooling/assets_move.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -41,6 +42,7 @@ constexpr std::size_t kMaxListedRewrites = 500;
 constexpr std::size_t kMaxListedMentions = 100;
 constexpr std::size_t kMaxListedFiles = 2000;
 constexpr std::size_t kMaxNeedles = 200;
+constexpr std::size_t kMaxReferencesPerFile = 200000;  // a move rewrites all of a file's references, or none
 constexpr std::uintmax_t kMaxMentionBytes = 1u << 20;
 constexpr std::size_t kMaxJournalEntries = 32;
 constexpr std::size_t kMaxJournalBytes = 256u << 20;
@@ -57,6 +59,7 @@ struct Rewrite {
     std::string before, after;
     std::vector<std::pair<std::size_t, std::size_t>> replaced;  // byte ranges of `after` that hold new paths
     std::size_t references = 0;
+    bool restored = false;  // `after` is the file as it was before the move this one reverses
 };
 
 struct Mention {
@@ -274,13 +277,51 @@ void check_writable_path(const std::string& projectDir, const std::string& rel, 
                pointer + ": " + r.error().message, r.error().hint);
 }
 
-// Every string of a component's field that is a moved path (or under a moved folder) takes the new one.
+// A field that holds a name or words to show (EntityInfo's, Text.text, a label): a move never rewrites it, on disk or in
+// memory, even when what it says is the path of a file that moves.
+bool holds_words(std::string_view type, const FieldInfo& f) {
+    if (f.kind == FieldKind::Asset) return false;
+    if (type == "EntityInfo") return true;  // id, name, tags (`prefab` is followed by hand)
+    for (const char* name : {"text", "label", "tooltip", "placeholder", "format", "prefix", "suffix"})
+        if (f.name == name) return true;
+    return false;
+}
+
+// The same for the place of a string in a scene or a prefab: under .../<Component>/<field>, or an entity's id, name or tags.
+bool words_at(const std::string& pointer) {
+    const std::vector<std::string> parts = split(pointer, '/');
+    bool component = false;
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        component = component || parts[i] == "components";
+        const TypeInfo* type = TypeRegistry::global().find(parts[i]);
+        if (!type) continue;
+        for (const FieldInfo& f : type->fields)
+            if (f.name == parts[i + 1]) return holds_words(type->name, f);
+    }
+    if (component || parts.empty()) return false;
+    if (parts.back() == "id" || parts.back() == "name") return true;
+    return parts.size() > 1 && parts[parts.size() - 2] == "tags";
+}
+
+// A field of the open scene that can hold the path of a file.
+bool holds_path(std::string_view type, const FieldInfo& f) {
+    return f.serialized && !holds_words(type, f) &&
+           (f.kind == FieldKind::String || f.kind == FieldKind::Asset || f.kind == FieldKind::Json);
+}
+
+// The new path for `text` when it names a moved file, as the rewrite on disk reads it: a string of a document names a
+// file only when it has a '.', an asset field always.
+const std::string* followed_text(const std::string& text, bool assetField, const AssetMove& move) {
+    if (!assetField && (text.size() < 3 || text.size() > 512 || text.find('.') == std::string::npos)) return nullptr;
+    return move.followed(text);
+}
+
+// Every string of a component's field that names a moved file takes the new one.
 bool follow_move(Json& value, const AssetMove& move, int depth) {
     bool changed = false;
     if (value.is_string()) {
-        const std::string to = move.moved_to(value.get_ref<const std::string&>());
-        if (!to.empty()) {
-            value = to;
+        if (const std::string* to = followed_text(value.get_ref<const std::string&>(), false, move)) {
+            value = *to;
             changed = true;
         }
     } else if (value.is_structured() && depth < tooling_detail::kMaxJsonDepth) {
@@ -291,31 +332,28 @@ bool follow_move(Json& value, const AssetMove& move, int depth) {
 
 // Whether follow_move would change `value`, without copying it.
 bool names_moved(const Json& value, const AssetMove& move, int depth) {
-    if (value.is_string()) return !move.moved_to(value.get_ref<const std::string&>()).empty();
+    if (value.is_string()) return followed_text(value.get_ref<const std::string&>(), false, move) != nullptr;
     if (value.is_structured() && depth < tooling_detail::kMaxJsonDepth)
         for (const Json& item : value)
             if (names_moved(item, move, depth + 1)) return true;
     return false;
 }
 
-bool holds_text(const FieldInfo& f) {
-    return f.serialized && (f.kind == FieldKind::String || f.kind == FieldKind::Asset || f.kind == FieldKind::Json);
-}
-
-// The reflected fields of `object` that hold a moved path, as a patch; null when none does. It runs on every component of
-// the open scene on the main thread, so a field that holds no moved path allocates nothing.
+// The reflected fields of `object` that name a moved file, as a patch; null when none does. It runs on every component of
+// the open scene on the main thread, so a field that names no moved file allocates nothing.
 Json moved_fields(const TypeInfo& type, const void* object, const AssetMove& move) {
     Json patch;
     for (const FieldInfo& f : type.fields) {
-        if (!holds_text(f)) continue;
+        if (!holds_path(type.name, f)) continue;
         if (f.kind == FieldKind::Json) {
             const Json& held = *static_cast<const Json*>(f.ptr(object));
             if (!names_moved(held, move, 0)) continue;
             Json value = held;
             follow_move(value, move, 0);
             patch[f.name] = std::move(value);
-        } else if (std::string to = move.moved_to(*static_cast<const std::string*>(f.ptr(object))); !to.empty()) {
-            patch[f.name] = std::move(to);
+        } else if (const std::string* to = followed_text(*static_cast<const std::string*>(f.ptr(object)),
+                                                         f.kind == FieldKind::Asset, move)) {
+            patch[f.name] = *to;
         }
     }
     return patch;
@@ -338,6 +376,8 @@ struct AssetMove::Data {
     std::vector<Mention> mentions;
     std::size_t mentionTotal = 0;
     std::map<std::string, std::size_t> folderFiles;  // moved folder -> files in it
+    std::map<std::string, std::string> literals;     // a string that names a moved file -> its new path
+    std::size_t searched = 0;                        // the renames whose mentions were looked for
     std::map<std::string, std::string> fileMoves;
     std::vector<std::pair<std::string, std::string>> folderMoves;
     std::vector<std::pair<std::string, std::string>> pairs;  // every rename, as hosts read them
@@ -397,7 +437,7 @@ struct AssetMoveBuilder {
     }
 
     void read_project() {
-        auto g = build_project_graph(d.project, cancel);
+        auto g = build_project_graph(d.project, cancel, kMaxReferencesPerFile);
         cancelled();
         if (!g) refuse("io_error", g.error().message, g.error().hint);
         graph = std::move(*g);
@@ -406,6 +446,11 @@ struct AssetMoveBuilder {
                    "The project has more than " + std::to_string(kMaxGraphFiles) +
                        " files: not every reference could be found, so nothing was moved.",
                    "Take generated files out of the project folder (or into build/) and try again.");
+        if (!graph.cut.empty())
+            refuse("limit_exceeded",
+                   "'" + graph.cut + "' names more than " + std::to_string(kMaxReferencesPerFile) +
+                       " files or paths: not every reference could be rewritten, so nothing was moved.",
+                   "Split that file into smaller ones and try again.");
         for (const std::string& f : graph.files) {
             files.insert(f);
             for (std::string p = fs::parent(f); !p.empty(); p = fs::parent(p))
@@ -501,12 +546,13 @@ struct AssetMoveBuilder {
         return kept;
     }
 
-    void check_source(const Pair& p) {
+    // `reverses`: a move this process made is being undone, and gave the folder that name.
+    void check_source(const Pair& p, bool reverses) {
         const std::string lower = to_lower(p.from);
         if (lower == to_lower(kProjectFileName) || lower == to_lower(kFeedbackFileName) || lower == kManifestName)
             refuse("protected_path", p.pointer + ": the engine finds " + p.from + " by that name; it cannot move.",
                    "Move other files; this one stays at the project root.");
-        if (p.folder && convention_folder(p.from))
+        if (p.folder && !reverses && convention_folder(p.from))
             refuse("protected_path", p.pointer + ": the engine looks for the folder '" + p.from + "/' by that name.",
                    "Move what is inside it instead.");
         check_writable_path(d.project, p.from, p.pointer);
@@ -718,6 +764,7 @@ struct AssetMoveBuilder {
     void rewrite_json(const std::string& file, const std::string& text, const std::vector<const GraphEdge*>& edges,
                       std::vector<Edit>& edits, std::size_t& references) {
         const bool gltf = ends_with(to_lower(file), ".gltf");
+        const bool entities = ends_with(to_lower(file), ".scene.json") || ends_with(to_lower(file), ".prefab.json");
         const std::string newFile = d.new_name(file);
         std::multimap<std::string, const GraphEdge*> byPointer;
         for (const GraphEdge* e : edges) byPointer.emplace(e->pointer, e);
@@ -748,6 +795,7 @@ struct AssetMoveBuilder {
                         value = percent_encode_uri(newUri);
                     } else {
                         if (s != e.written || e.kind == "localization") continue;
+                        if (entities && e.kind == "string" && words_at(at)) continue;
                         value = d.moved_to(e.to);
                         if (value.empty()) continue;
                         if (isKey && manifestKeys.count(value)) {
@@ -980,6 +1028,7 @@ struct AssetMoveBuilder {
         for (const std::string& f : graph.files) ++names[to_lower(name_of(f))];
         for (const Rename& r : d.renames) {
             if (out.size() >= kMaxNeedles) break;
+            ++d.searched;
             if (r.folder) {
                 out.push_back({r.from + "/", false, true});
                 for (const char q : {'"', '\'', '`'}) out.push_back({q + r.from + q, false, false});
@@ -1016,6 +1065,7 @@ struct AssetMoveBuilder {
             if (!textual || file == kFeedbackFileName) continue;
             if ((++scanned & 255) == 0) cancelled();
             const auto w = rewritten.find(file);
+            if (w != rewritten.end() && w->second->restored) continue;  // the bytes it had before
             std::string text;
             if (w != rewritten.end()) {
                 text = w->second->after;
@@ -1078,46 +1128,95 @@ struct AssetMoveBuilder {
 
     // ---- planning ----------------------------------------------------------------------------------------------------
 
-    // The reverse of a move this process made, with every file as that move left it: the bytes from before come back.
-    bool restore(const std::vector<Pair>& asked) {
-        std::shared_ptr<const JournalEntry> entry;
-        {
-            const std::lock_guard<std::mutex> lock(journal_mutex());
-            for (auto it = journal().rbegin(); it != journal().rend(); ++it) {
-                const JournalEntry& e = **it;
-                if (e.project != d.project || e.requested.size() != asked.size()) continue;
-                std::set<std::pair<std::string, std::string>> reverse;
-                for (const auto& [from, to] : e.requested) reverse.emplace(to, from);
-                bool same = true;
-                for (const Pair& p : asked) same = same && reverse.count({p.from, p.to}) > 0;
-                if (same) {
-                    entry = *it;
-                    break;
-                }
-            }
+    // The newest move this process made that `asked` reverses, when there is one.
+    std::shared_ptr<const JournalEntry> reversed(const std::vector<Pair>& asked) const {
+        const std::lock_guard<std::mutex> lock(journal_mutex());
+        for (auto it = journal().rbegin(); it != journal().rend(); ++it) {
+            const JournalEntry& e = **it;
+            if (e.project != d.project || e.requested.size() != asked.size()) continue;
+            std::set<std::pair<std::string, std::string>> reverse;
+            for (const auto& [from, to] : e.requested) reverse.emplace(to, from);
+            bool same = true;
+            for (const Pair& p : asked) same = same && reverse.count({p.from, p.to}) > 0;
+            if (same) return *it;
         }
-        if (!entry) return false;
-        std::vector<Rename> renames;
-        for (const Rename& r : entry->renames) {
-            const bool there = r.folder ? disk.folder(r.to) : disk.file(r.to);
-            if (!there || !destination_free(r.from, r.to)) return false;
-            renames.push_back({r.to, r.from, r.folder, r.sidecar});
+        return nullptr;
+    }
+
+    // What went along then comes back, also where the plan from the disk would not take it (a file that shares its name
+    // has appeared beside it since).
+    void journal_sidecars(const JournalEntry& entry, std::vector<Rename>& out) {
+        for (const Rename& r : entry.renames) {
+            if (!r.sidecar || moving(out, r.to) || !(r.folder ? disk.folder(r.to) : disk.file(r.to))) continue;
+            if (destination_free(r.from, r.to)) out.push_back({r.to, r.from, r.folder, true});
         }
-        std::vector<Rewrite> back;
-        for (const JournalEntry::File& f : entry->files) {
+    }
+
+    // A file that is as that move left it gets the very bytes it had. One saved since keeps the plan's rewrite, which
+    // only touches the references.
+    void journal_bytes(const JournalEntry& entry) {
+        for (const JournalEntry::File& f : entry.files) {
+            if (d.new_name(f.newPath) != f.oldPath) continue;
             auto now = d.read(f.newPath);
-            if (!now || sha256_hex(now->data(), now->size()) != f.afterHash) return false;
-            Rewrite w;
-            w.oldPath = f.newPath;
-            w.newPath = f.oldPath;
-            w.before = std::move(*now);
-            w.after = f.before;
-            w.references = 1;
-            back.push_back(std::move(w));
+            if (!now || sha256_hex(now->data(), now->size()) != f.afterHash) continue;
+            auto w = std::find_if(d.rewrites.begin(), d.rewrites.end(),
+                                  [&](const Rewrite& r) { return r.oldPath == f.newPath; });
+            if (w == d.rewrites.end()) {
+                d.rewrites.push_back({f.newPath, f.oldPath, {}, {}, {}, 1, false});
+                w = d.rewrites.end() - 1;
+            }
+            w->before = std::move(*now);
+            w->after = f.before;
+            w->replaced.clear();
+            w->restored = true;
         }
-        d.renames = std::move(renames);
-        d.rewrites = std::move(back);
-        return true;
+    }
+
+    // One set of every place a file or a folder goes to, ignoring case: two that would land on one are refused.
+    void collisions() {
+        std::map<std::u32string, std::string> taken;  // destination -> what goes there
+        auto claim = [&](const std::string& to, const std::string& from) {
+            const auto [it, added] = taken.emplace(fs::ignore_case_key(to), from);
+            if (!added)
+                refuse("already_exists",
+                       "/to: '" + it->second + "' and '" + from + "' would both become '" + to + "'.",
+                       "Move them into different folders, or rename one of them first.");
+        };
+        for (const Rename& r : d.renames) {
+            claim(r.to, r.from);
+            if (!r.folder) continue;
+            for (auto it = files.lower_bound(r.from + "/"); it != files.end() && under(*it, r.from); ++it)
+                claim(r.to + it->substr(r.from.size()), *it);
+        }
+        // Anything else that goes inside the new place of a folder would be merged with it.
+        for (const Rename& folder : d.renames) {
+            if (!folder.folder) continue;
+            const std::u32string inside = fs::ignore_case_key(folder.to + "/");
+            for (const Rename& r : d.renames)
+                if (&r != &folder && fs::ignore_case_key(r.to).starts_with(inside))
+                    refuse("already_exists",
+                           "/to: '" + r.from + "' would go into '" + r.to + "', where the folder '" + folder.from +
+                               "' moves.",
+                           "Move them in two steps.");
+        }
+    }
+
+    // What the open scene's strings are compared with: the same references the files on disk are rewritten by.
+    void literals() {
+        auto moves = [&](const std::string& written, const std::string& file) {
+            if (std::string to = d.moved_to(file); !to.empty()) d.literals.emplace(written, std::move(to));
+        };
+        for (const Rename& r : d.renames) {
+            if (!r.folder) {
+                moves(r.from, r.from);
+                continue;
+            }
+            for (auto it = files.lower_bound(r.from + "/"); it != files.end() && under(*it, r.from); ++it)
+                moves(*it, *it);
+        }
+        for (const GraphEdge& e : graph.edges)  // written with another case
+            if (e.exists && e.caseOnly && e.kind != "localization" && ends_with(to_lower(e.from), ".json"))
+                moves(e.written, e.to);
     }
 
     void build(const Json& args) {
@@ -1130,37 +1229,33 @@ struct AssetMoveBuilder {
         if (moves.empty())
             refuse("invalid_argument", "/to: everything is already there.", "Give a new name or another folder.");
         for (const Pair& p : moves) d.requested.emplace_back(p.from, p.to);
-        const bool restored = restore(moves);
-        if (!restored) {
-            std::set<std::string> taken;
-            for (const Pair& p : moves) {
-                check_source(p);
-                check_destination(p, "/to");
-                check_locale(p.from);
-                if (!taken.insert(to_lower(p.to)).second)
-                    refuse("already_exists", "/to: two of the paths would both become '" + p.to + "'.",
-                           "Move them into different folders, or rename one first.");
-                for (const Pair& other : moves)
-                    if (other.folder && (p.to == other.from || under(p.to, other.from)))
-                        refuse("invalid_argument", "/to: '" + p.to + "' is inside '" + other.from + "', which moves.",
-                               "Move them in two steps.");
-                d.renames.push_back({p.from, p.to, p.folder, false});
-            }
-            sidecars(d.renames);
-            model_files(d.renames);
-            voices(d.renames);
+        const std::shared_ptr<const JournalEntry> earlier = reversed(moves);
+        for (const Pair& p : moves) {
+            check_source(p, earlier != nullptr);
+            check_destination(p, "/to");
+            check_locale(p.from);
+            for (const Pair& other : moves)
+                if (other.folder && (p.to == other.from || under(p.to, other.from)))
+                    refuse("invalid_argument", "/to: '" + p.to + "' is inside '" + other.from + "', which moves.",
+                           "Move them in two steps.");
+            d.renames.push_back({p.from, p.to, p.folder, false});
         }
+        if (earlier) journal_sidecars(*earlier, d.renames);
+        sidecars(d.renames);
+        model_files(d.renames);
+        voices(d.renames);
         d.index();
+        collisions();
         for (const Rename& r : d.renames) {
             if (!r.folder) continue;
             std::size_t n = 0;
             for (auto it = files.lower_bound(r.from + "/"); it != files.end() && under(*it, r.from); ++it) ++n;
             d.folderFiles[r.from] = n;
         }
-        if (!restored) {
-            rewrites();
-            mentions();
-        }
+        rewrites();
+        if (earlier) journal_bytes(*earlier);
+        mentions();
+        literals();
     }
 
     // ---- writing -----------------------------------------------------------------------------------------------------
@@ -1180,7 +1275,8 @@ struct AssetMoveBuilder {
         for (const Rename& r : d.renames) {
             if (r.folder ? !disk.folder(r.from) : !disk.file(r.from)) changed(r.from);
             std::error_code ec;
-            if (to_lower(r.from) != to_lower(r.to) && stdfs::exists(disk.os(r.to), ec)) changed(r.to);
+            if (stdfs::exists(disk.os(r.to), ec) && !stdfs::equivalent(disk.os(r.from), disk.os(r.to), ec))
+                changed(r.to);
             const stdfs::path held = r.folder ? fs::find_file_in_use(disk.os(r.from), {}, kMaxGraphFiles)
                                               : (fs::file_in_use(disk.os(r.from)) ? disk.os(r.from) : stdfs::path());
             if (!held.empty())
@@ -1207,6 +1303,13 @@ struct AssetMoveBuilder {
         auto fails = [&](std::string_view step, const std::string& path) {
             if (!fault || !fault(step, path)) return false;
             failure = "writing '" + path + "' failed (" + std::string(step) + ")";
+            return true;
+        };
+        // Looked at again right before each replacement, which would overwrite.
+        auto taken = [&](const std::string& to) {
+            std::error_code ec;
+            if (!stdfs::exists(stdfs::symlink_status(disk.os(to), ec))) return false;
+            failure = "'" + to + "' appeared while the files were being moved";
             return true;
         };
         auto rename = [&](const std::string& from, const std::string& to) {
@@ -1247,10 +1350,10 @@ struct AssetMoveBuilder {
                         return false;
                     }
                 }
-                if (to_lower(r.from) == to_lower(r.to)) {  // only the case changes: through another name
+                if (fs::same_name_ignoring_case(r.from, r.to)) {  // only the case changes: through another name
                     const std::string via = r.from + ".fa-tmp" + std::to_string(batch) + "_0";
-                    if (!rename(r.from, via) || !rename(via, r.to)) return false;
-                } else if (!rename(r.from, r.to)) {
+                    if (!rename(r.from, via) || taken(r.to) || !rename(via, r.to)) return false;
+                } else if (taken(r.to) || !rename(r.from, r.to)) {
                     return false;
                 }
                 // A temporary inside a folder that just moved went with it.
@@ -1260,6 +1363,10 @@ struct AssetMoveBuilder {
             }
             for (auto& [temp, w] : temps) {
                 if (fails("replace", w->newPath)) return false;
+                if (const auto now = d.read(w->newPath); !now || *now != w->before) {
+                    failure = "'" + w->newPath + "' was saved while the files were being moved";
+                    return false;
+                }
                 std::error_code ec;
                 fs::replace_file(disk.os(temp), disk.os(w->newPath), ec);
                 if (ec) {
@@ -1283,6 +1390,10 @@ struct AssetMoveBuilder {
                 stuck.push_back(w->newPath + " (still has the new paths)");
         for (auto it = renamed.rbegin(); it != renamed.rend(); ++it) {
             std::error_code ec;
+            if (stdfs::exists(stdfs::symlink_status(disk.os(it->from), ec))) {  // something new has that name
+                stuck.push_back(it->to + " (was " + it->from + ", which exists again)");
+                continue;
+            }
             fs::replace_file(disk.os(it->to), disk.os(it->from), ec);
             if (ec) stuck.push_back(it->to + " (was " + it->from + ")");
             for (auto& [temp, w] : temps)
@@ -1352,6 +1463,11 @@ bool AssetMove::dry_run() const { return d_->dryRun; }
 
 std::string AssetMove::moved_to(const std::string& path) const { return d_->moved_to(path); }
 
+const std::string* AssetMove::followed(const std::string& written) const {
+    const auto it = d_->literals.find(written);
+    return it == d_->literals.end() ? nullptr : &it->second;
+}
+
 const std::vector<std::pair<std::string, std::string>>& AssetMove::renames() const { return d_->pairs; }
 
 std::vector<std::pair<std::string, std::string>> AssetMove::rewrites() const {
@@ -1401,6 +1517,9 @@ Json AssetMove::result() const {
                 {"scripts", std::move(scripts)},
                 {"notRewritten", std::move(mentions)},
                 {"notRewrittenTotal", d.mentionTotal}};
+    if (d.searched < d.renames.size())
+        out["note"] = "Mentions were only looked for for the first " + std::to_string(d.searched) + " of " +
+                      std::to_string(d.renames.size()) + " renamed paths: search the project for the others (fs.search).";
     if (!d.committed) return out;
     Json touched = Json::array();
     for (const Rename& r : d.renames) {
@@ -1474,33 +1593,79 @@ void check_engine_for_move(Engine& engine) {
                "Stop the game first, then move the files.");
 }
 
-void apply_asset_move(Engine& engine, const AssetMove& move) {
-    World& world = engine.world();
-    for (const TypeInfo* type : TypeRegistry::global().all()) {
-        if (std::none_of(type->fields.begin(), type->fields.end(), holds_text)) continue;
-        for (const Entity e : world.entities_with(type)) {
-            const void* component = std::as_const(world).get(e, *type);
+struct AssetMoveFollow::State {
+    Engine& engine;
+    AssetMove move;
+    std::vector<const TypeInfo*> types;  // the components with a field that can hold a path, then EntityInfo (its prefab)
+    std::vector<Entity> entities;        // of types[type]
+    std::size_t type = 0, at = 0;
+    bool listed = false, done = false;
+};
+
+AssetMoveFollow::AssetMoveFollow(Engine& engine, const AssetMove& move) : s_(new State{engine, move, {}, {}}) {
+    for (const TypeInfo* type : TypeRegistry::global().all())
+        if (std::any_of(type->fields.begin(), type->fields.end(),
+                        [&](const FieldInfo& f) { return holds_path(type->name, f); }))
+            s_->types.push_back(type);
+    s_->types.push_back(TypeRegistry::global().of<EntityInfo>());
+    // First: the watch of the files follows before the next frame looks at them.
+    std::vector<std::string> rewritten;
+    for (const auto& [before, after] : move.rewrites()) rewritten.push_back(after);
+    engine.files_moved([&](const std::string& path) { return move.moved_to(path); }, rewritten);
+}
+
+AssetMoveFollow::~AssetMoveFollow() = default;
+
+bool AssetMoveFollow::step(double budgetMs) {
+    State& s = *s_;
+    if (s.done) return true;
+    // Editor work, not the simulation: a wall clock decides how much of it one frame does.
+    const auto start = std::chrono::steady_clock::now();
+    const auto spent = [&] {
+        return budgetMs > 0 &&
+               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs;
+    };
+    World& world = s.engine.world();
+    std::size_t visited = 0;
+    for (; s.type < s.types.size(); ++s.type, s.listed = false) {
+        const TypeInfo& type = *s.types[s.type];
+        const bool prefab = s.type + 1 == s.types.size();
+        if (!s.listed) {
+            if (spent()) return false;
+            s.entities = world.entities_with(&type);
+            s.at = 0;
+            s.listed = true;
+        }
+        while (s.at < s.entities.size()) {
+            if ((++visited & 31) == 0 && spent()) return false;
+            const Entity e = s.entities[s.at++];
+            if (prefab) {
+                const EntityInfo* info = std::as_const(world).get<EntityInfo>(e);
+                if (!info || info->prefab.empty()) continue;
+                if (const std::string* to = s.move.followed(info->prefab)) world.get<EntityInfo>(e)->prefab = *to;
+                continue;
+            }
+            const void* component = std::as_const(world).get(e, type);
             if (!component) continue;
-            const Json patch = moved_fields(*type, component, move);
+            const Json patch = moved_fields(type, component, s.move);
             if (patch.empty()) continue;
-            if (auto ok = patch_component(world, e, *type, patch, PatchSource::File); !ok)
-                FA_WARN("assets", "assets.move: {}: {}", type->name, ok.error().message);
+            if (auto ok = patch_component(world, e, type, patch, PatchSource::File); !ok)
+                FA_WARN("assets", "assets.move: {}: {}", type.name, ok.error().message);
         }
     }
-    for (const Entity e : world.entities_with(TypeRegistry::global().of<EntityInfo>())) {
-        const EntityInfo* info = std::as_const(world).get<EntityInfo>(e);
-        if (!info || info->prefab.empty()) continue;
-        if (std::string to = move.moved_to(info->prefab); !to.empty()) world.get<EntityInfo>(e)->prefab = std::move(to);
-    }
     if (const TypeInfo* settings = TypeRegistry::global().of<SceneSettings>()) {
-        const Json patch = moved_fields(*settings, &world.settings(), move);
+        const Json patch = moved_fields(*settings, &world.settings(), s.move);
         if (!patch.empty())
             if (auto ok = patch_settings(world, patch); !ok)
                 FA_WARN("assets", "assets.move: scene settings: {}", ok.error().message);
     }
-    std::vector<std::string> rewritten;
-    for (const auto& [before, after] : move.rewrites()) rewritten.push_back(after);
-    engine.files_moved([&](const std::string& path) { return move.moved_to(path); }, rewritten);
+    s.done = true;
+    return true;
+}
+
+void apply_asset_move(Engine& engine, const AssetMove& move) {
+    AssetMoveFollow follow(engine, move);
+    follow.step(0);
 }
 
 }  // namespace fa
