@@ -2196,6 +2196,12 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             gg.complete = completeGrounds;
             ctx.ground =
                 gather_ground(gg, ctx.terrainDraws, meshes, meshBlended, ownMeshes, ctx.composedDecals);
+            if (ctx.ground) {
+                const GroundStats gs = grounds.stats();
+                stats.groundPages = gs.residentPages;
+                stats.groundPagesComposed = gs.composedFrame;
+                stats.groundBytes = gs.bytes;
+            }
         }
     }
     // The Water surfaces (plane, spline and mesh shapes; renderer_water.h): blended items, sorted far to near with the other blended meshes.

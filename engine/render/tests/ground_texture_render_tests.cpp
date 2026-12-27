@@ -1,0 +1,319 @@
+// The ground texture of a terrain (M128.3, renderer_ground.h): its layers, roads and decals composed into pages that the
+// terrain reads with one lookup.
+#include "test_util.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "fa/scene/terrain.h"
+
+using namespace fa;
+using namespace fa::test;
+
+namespace {
+
+constexpr float kSide = 128.0f;
+
+std::string write_heights(const char* name, bool wavy) {
+    GrayImage16 g;
+    g.width = g.height = 129;
+    g.sixteenBit = true;
+    g.samples.resize(std::size_t(129) * 129);
+    for (int r = 0; r < 129; ++r)
+        for (int c = 0; c < 129; ++c) {
+            const double v = wavy ? 0.3 + 0.1 * std::sin(c * 0.11) * std::cos(r * 0.08) : 0.25;
+            g.samples[std::size_t(r) * 129 + std::size_t(c)] = std::uint16_t(v * 65535.0);
+        }
+    const auto png = encode_png_gray16(g);
+    const std::string file = fs::path_to_utf8(gfx().projectDir / name);
+    REQUIRE(fs::write_bytes(file, png.data(), png.size()).ok());
+    return file;
+}
+
+// A picture of `size` texels with squares of two colours, so a layer shows where it is and at what scale.
+std::string write_checks(const char* name, int size, int square, const Color& a, const Color& b) {
+    Image img;
+    img.width = img.height = size;
+    img.rgba.resize(std::size_t(size) * std::size_t(size) * 4);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            const Color& c = ((x / square) + (y / square)) % 2 ? b : a;
+            std::uint8_t* p = &img.rgba[(std::size_t(y) * std::size_t(size) + std::size_t(x)) * 4];
+            p[0] = std::uint8_t(c.r * 255.0f);
+            p[1] = std::uint8_t(c.g * 255.0f);
+            p[2] = std::uint8_t(c.b * 255.0f);
+            p[3] = 255;
+        }
+    const auto png = encode_png(img);
+    const std::string file = fs::path_to_utf8(gfx().projectDir / name);
+    REQUIRE(fs::write_bytes(file, png.data(), png.size()).ok());
+    return file;
+}
+
+void add_camera(World& w, Vec3 pos, float pitchDeg, bool ortho, float orthoSize = 60.0f) {
+    Entity cam = make(w, "cam", pos);
+    auto& c = w.add<Camera>(cam);
+    c.projection = ortho ? Projection::Orthographic : Projection::Perspective;
+    c.fov = 60;
+    c.orthoSize = orthoSize;
+    c.farPlane = 2000.0f;
+    w.get<Transform>(cam)->rotation = {pitchDeg, 0, 0};
+}
+
+void add_sun(World& w) {
+    Entity sun = make(w, "sun", {0, 50, 0});
+    w.get<Transform>(sun)->rotation = {-60, 35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 1.4f;
+    l.castShadows = false;
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.3f, 1};
+}
+
+// A terrain of three layers, painted in three bands along x.
+Entity add_terrain(World& w, const std::string& heightmap, const Vec3& at = {0, 0, 0}) {
+    Entity e = make(w, "ground", at);
+    auto& t = w.add<Terrain3D>(e);
+    t.heightmap = heightmap;
+    t.size = {kSide, kSide};
+    t.heightScale = 40.0f;
+    t.layers = Json::array();
+    t.layers.push_back(Json{{"albedo", write_checks("gt_green.png", 64, 8, {0.2f, 0.5f, 0.15f, 1}, {0.3f, 0.6f, 0.2f, 1})},
+                            {"tileSize", 8.0}});
+    t.layers.push_back(Json{{"albedo", write_checks("gt_red.png", 64, 16, {0.6f, 0.2f, 0.1f, 1}, {0.7f, 0.3f, 0.2f, 1})},
+                            {"tileSize", 12.0}});
+    t.layers.push_back(Json{{"albedo", write_checks("gt_blue.png", 64, 32, {0.15f, 0.2f, 0.6f, 1}, {0.2f, 0.3f, 0.7f, 1})},
+                            {"tileSize", 16.0}});
+    std::string problem;
+    auto heights = w.terrain().heights(w, e, &problem);
+    REQUIRE(heights);
+    TerrainSplat& map = heights->splat[0];
+    map.size = 64;
+    map.rgba.assign(std::size_t(64) * 64 * 4, 0);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) map.rgba[std::size_t(y * 64 + x) * 4 + std::size_t(x < 22 ? 0 : x < 42 ? 1 : 2)] = 255;
+    map.mark_dirty({0, 0, 63, 63});
+    return e;
+}
+
+void set_ground(World& w, Entity e, bool on, float texelsPerMetre = 8.0f) {
+    auto& t = *w.get<Terrain3D>(e);
+    t.groundTexture = on ? GroundTextureMode::On : GroundTextureMode::Off;
+    t.groundTexelsPerMetre = texelsPerMetre;
+}
+
+// Draws until the layers are in and a frame composes no page.
+Image settled(Gfx& g, World& w) {
+    g.render(w);
+    g.renderer.wait_terrain_loaded();
+    Image img;
+    for (int i = 0; i < 80; ++i) {
+        img = g.render(w);
+        if (g.renderer.stats().groundPagesComposed == 0) return img;
+    }
+    FAIL("the ground texture still composes pages after 80 frames");
+    return img;
+}
+
+// The mean difference of the colours of two pictures, 0..1, and the share of pixels further apart than `over`.
+std::pair<float, float> differences(const Image& a, const Image& b, float over = 0.1f) {
+    REQUIRE(a.width == b.width);
+    REQUIRE(a.height == b.height);
+    double sum = 0.0;
+    int far_apart = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            const float d = std::max({std::fabs(p.r - q.r), std::fabs(p.g - q.g), std::fabs(p.b - q.b)});
+            sum += d;
+            if (d > over) ++far_apart;
+        }
+    const double n = double(a.width) * a.height;
+    return {float(sum / n), float(far_apart / n)};
+}
+
+}  // namespace
+
+TEST_CASE("ground texture: the composed picture matches the layered one, from above, oblique and far") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_wavy.png", true);
+    struct Shot {
+        const char* name;
+        Vec3 camera;
+        float pitch;
+        bool ortho;
+    };
+    for (const Shot& shot : {Shot{"above", {0, 100, 0}, -90.0f, true}, Shot{"oblique", {0, 30, 55}, -28.0f, false},
+                             Shot{"far", {0, 120, 220}, -28.0f, false}}) {
+        CAPTURE(shot.name);
+        World w;
+        add_camera(w, shot.camera, shot.pitch, shot.ortho, 80.0f);
+        add_sun(w);
+        const Entity ground = add_terrain(w, heightmap);
+        const Image layered = settled(g, w);
+        CHECK(g.renderer.stats().groundPages == 0);
+        set_ground(w, ground, true);
+        const Image composed = settled(g, w);
+        CHECK(g.renderer.stats().groundPages > 0);
+        CHECK(g.renderer.stats().groundBytes > 0);
+        const auto [mean, apart] = differences(layered, composed);
+        CAPTURE(mean);
+        CAPTURE(apart);
+        CHECK(mean < 0.03f);
+        CHECK(apart < 0.12f);  // the edges of the checks and of the bands
+        // Off again: the picture is the layered one, byte for byte.
+        set_ground(w, ground, false);
+        CHECK(settled(g, w).rgba == layered.rgba);
+    }
+}
+
+TEST_CASE("ground texture: a still view composes nothing, a paint stroke only its pages, and never past the budget") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat.png", false);
+    World w;
+    add_camera(w, {0, 60, 0}, -90.0f, true, 20.0f);  // 71 x 40 m: some twenty pages of 16 texels a metre
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);
+    set_ground(w, ground, true, 16.0f);
+    g.render(w);
+    g.renderer.wait_terrain_loaded();
+    int frames = 0;
+    for (; frames < 80; ++frames) {
+        g.render(w);
+        const int composed = g.renderer.stats().groundPagesComposed;
+        CHECK(composed <= 16);  // the frame's budget
+        if (composed == 0) break;
+    }
+    REQUIRE(frames < 80);
+    const int resident = g.renderer.stats().groundPages;
+    CHECK(resident > 8);
+    for (int i = 0; i < 5; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().groundPagesComposed == 0);
+    }
+    const Image before = settled(g, w);
+    // One stroke near the middle: a few pages, not all of them, and the picture changes where it was painted.
+    std::string problem;
+    auto heights = w.terrain().heights(w, ground, &problem);
+    REQUIRE(heights);
+    TerrainSplat& map = heights->splat[0];
+    for (int y = 30; y < 34; ++y)
+        for (int x = 30; x < 34; ++x) {
+            std::uint8_t* px = &map.rgba[std::size_t(y * 64 + x) * 4];
+            px[0] = px[1] = 0;
+            px[2] = 255;
+        }
+    map.mark_dirty({30, 30, 33, 33});
+    g.render(w);
+    const int redrawn = g.renderer.stats().groundPagesComposed;
+    CHECK(redrawn > 0);
+    CHECK(redrawn < resident / 2 + 1);
+    const Image after = settled(g, w);
+    CHECK(after.pixel(160, 90).b > after.pixel(160, 90).r);
+    CHECK(before.pixel(160, 90).r > before.pixel(160, 90).b);
+    CHECK(differences(before, after).second < 0.05f);
+    // The same pages as composing from nothing: the old content is replaced, not blended with.
+    set_ground(w, ground, false);
+    const Image layered = settled(g, w);
+    CHECK(differences(layered, after).first < 0.03f);
+}
+
+TEST_CASE("ground texture: a road and a ground decal are composed, follow their moves and are not drawn again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat_road.png", false);
+    World w;
+    add_camera(w, {0, 60, 0}, -90.0f, true, 30.0f);
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);  // flat at y = 10
+    set_ground(w, ground, true);
+    const Entity road = make(w, "road", {0, 10.0f, -10.0f});
+    {
+        auto& m = w.add<MeshRenderer>(road);
+        m.mesh = "cube";
+        m.color = Color{0.9f, 0.9f, 0.1f, 1};
+        m.inGroundTexture = true;
+        w.get<Transform>(road)->scale = {40.0f, 0.05f, 4.0f};
+    }
+    const Entity paint = make(w, "paint", {0, 10.0f, 12.0f});
+    {
+        auto& d = w.add<Decal>(paint);
+        d.color = Color{0.05f, 0.9f, 0.9f, 1};
+        d.inGroundTexture = true;
+        w.get<Transform>(paint)->rotation = {-90.0f, 0, 0};  // a decal projects along its forward
+        w.get<Transform>(paint)->scale = {8.0f, 8.0f, 4.0f};
+    }
+    // The camera looks down: 3 pixels per metre, -z is up.
+    auto at = [](const Image& img, float x, float z) {
+        return img.pixel(int(std::floor(160.0f + x * 3.0f)), int(std::floor(90.0f + z * 3.0f)));
+    };
+    auto yellow = [](const Color& c) { return c.r > 0.5f && c.g > 0.5f && c.b < 0.3f; };
+    auto cyan = [](const Color& c) { return c.g > 0.5f && c.b > 0.5f && c.r < 0.3f; };
+    Image img = settled(g, w);
+    CHECK(g.renderer.stats().groundPages > 0);
+    CHECK(g.renderer.stats().meshes == 0);  // the road is the ground's now
+    CHECK(g.renderer.stats().decals == 0);
+    CHECK(yellow(at(img, -5.0f, -10.0f)));
+    CHECK(cyan(at(img, 0.0f, 12.0f)));
+    // Both move: the old places are the ground again, the new ones have them.
+    w.get<Transform>(road)->position = {0, 10.0f, 0.0f};
+    w.get<Transform>(paint)->position = {20.0f, 10.0f, 12.0f};
+    img = settled(g, w);
+    CHECK(yellow(at(img, -5.0f, 0.0f)));
+    CHECK_FALSE(yellow(at(img, -5.0f, -10.0f)));
+    CHECK(cyan(at(img, 20.0f, 12.0f)));
+    CHECK_FALSE(cyan(at(img, 0.0f, 12.0f)));
+    // Without the ground texture both are drawn as ever.
+    set_ground(w, ground, false);
+    img = settled(g, w);
+    CHECK(g.renderer.stats().meshes == 1);
+    CHECK(g.renderer.stats().decals == 1);
+    CHECK(yellow(at(img, -5.0f, 0.0f)));
+    CHECK(cyan(at(img, 20.0f, 12.0f)));
+    // And removed: nothing of them is left in the pages.
+    set_ground(w, ground, true);
+    w.destroy(road);
+    w.destroy(paint);
+    img = settled(g, w);
+    CHECK_FALSE(yellow(at(img, -5.0f, 0.0f)));
+    CHECK_FALSE(cyan(at(img, 20.0f, 12.0f)));
+}
+
+TEST_CASE("ground texture: two terrains, two cameras and a hole") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat_two.png", false);
+    World w;
+    add_camera(w, {0, 100, 0}, -90.0f, true, 80.0f);
+    add_sun(w);
+    const Entity left = add_terrain(w, heightmap, {-70.0f, 0, 0});
+    const Entity right = add_terrain(w, heightmap, {70.0f, 0, 0});
+    const Entity second = make(w, "cam2", {-70.0f, 40.0f, 30.0f});
+    {
+        auto& c = w.add<Camera>(second);
+        c.fov = 60;
+        c.viewport = {0.6f, 0.0f, 0.4f, 0.4f};
+        w.get<Transform>(second)->rotation = {-50.0f, 0, 0};
+    }
+    std::string problem;
+    auto heights = w.terrain().heights(w, right, &problem);
+    REQUIRE(heights);
+    const auto cells = std::size_t(heights->cells());
+    heights->holes.assign(cells * cells, 0);
+    for (std::size_t r = 50; r < 80; ++r)
+        for (std::size_t c = 50; c < 80; ++c) heights->holes[r * cells + c] = 1;
+    heights->holes_replaced();
+    const Image layered = settled(g, w);
+    set_ground(w, left, true);
+    set_ground(w, right, true);
+    const Image composed = settled(g, w);
+    CHECK(g.renderer.stats().groundPages >= 2);
+    const auto [mean, apart] = differences(layered, composed);
+    CHECK(mean < 0.03f);
+    CHECK(apart < 0.12f);
+    // One on, one off: the other keeps its layers.
+    set_ground(w, left, false);
+    CHECK(differences(layered, settled(g, w)).first < 0.03f);
+}

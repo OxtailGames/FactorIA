@@ -351,6 +351,11 @@ struct RenderStats {
         0;  // M75-P1c: cards of MeshRenderer.impostor drawn in the main pass (not in `meshes`; a fading card counts)
     int terrainTiles = 0;      // M75.5: Terrain tiles drawn in the main pass (after the LOD selection and the culling)
     int terrainTriangles = 0;  // M75.5: triangles of those tiles (also in `triangles`; the tiles are not in `meshes`)
+    // Ground textures (M128.3, Terrain.groundTexture): the pages resident, the pages composed this frame and the memory of
+    // the two atlases. All 0 while no terrain with one is drawn.
+    int groundPages = 0;
+    int groundPagesComposed = 0;
+    std::uint64_t groundBytes = 0;
     int foliageInstances = 0;  // M75.6: Foliage instances drawn (after the density, the fade and the culling)
     int foliageInstancesCulled =
         0;  // M75.6: Foliage instances left out by the frustum, the occlusion or the fade distance
