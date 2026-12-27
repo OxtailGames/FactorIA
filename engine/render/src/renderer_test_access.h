@@ -146,7 +146,8 @@ struct RendererTestAccess {
     // M79-P2a-2: the draws of the last frame that read the sun's shadow from the ray traced image, and those that took
     // min(image, cascades).
     struct RtShadowDraws {
-        int mask = 0, withCascades = 0, local = 0;
+        int mask = 0, withCascades = 0, local = 0,
+            many = 0;  // M125.3b: the draws lit by the reservoirs' image
     };
     static RtShadowDraws rt_shadow_draws(Renderer& r);
     // M79-P4b-1: the opaque draws of the last frame that read the per-pixel GI image (`on`) and those drawn with it

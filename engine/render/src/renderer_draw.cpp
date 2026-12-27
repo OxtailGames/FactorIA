@@ -273,8 +273,12 @@ struct Renderer::Impl::DrawContext {
         const RtEffectImage* img = nullptr;
         std::vector<char> glassOut;  // per shadow view, set by shadow_pass: drawn without the glass the rays colour
         const RtEffectImage* plain = nullptr;  // while tinted: the image the tint pass reads, without the colour
-        // A driver may refuse the tint kernel only when its pass runs: the frame then keeps its traced shadows, with solid glass.
+        // M125.3b: the image of the many-lights pack pass while it is `img`, and what was `img` before it.
+        const RtEffectImage *many = nullptr, *unpacked = nullptr;
+        // A driver may refuse a kernel only when its pass runs: the frame then keeps what it had (the lights' raster loop,
+        // the traced shadows with solid glass).
         void settle() {
+            if (many && img == many && !many->ran) img = unpacked;
             if (tinted && img && !img->ran && plain && plain->ran) {
                 img = plain;
                 tinted = false;
@@ -290,6 +294,11 @@ struct Renderer::Impl::DrawContext {
         RtLocalParams params{};
         std::vector<char> skipView;
     } rtLocal;
+    // M125.3b: shadows from every light (rayTracing.localShadows "many", ARCHITECTURE_RT_MANY_LIGHTS.md). plan_job sets `want`; build_graph
+    // declares the passes (rt_many_passes), whose image then stands in rtShadow.img.
+    struct {
+        bool want = false;
+    } rtMany;
     // M79-P3a: ray traced reflections (sharp and glossy). plan_job sets `want` (the setting is on, the scene is this job's, the prepass and the G-buffer are
     // made); build_graph declares the pass, sets `img` and the PostPlan's rtReflectImg for the screen-space reflections' composite.
     struct {
@@ -1384,6 +1393,10 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // The temporal upscalers also reproject with the motion of the objects (M76-P1a), where the GPU can make the image: asked before
     // cull_and_batch, which decides whether the draws collect their previous models.
     if (draws && upscaleTaa.on && !plan.view) ctx.postPlan.request_velocity();
+    // Shadows from every light (M125.3b) find a moved surface's reservoir with the motion vectors.
+    const bool manyLights = draws && raytracing_on() && plan.eye < 0 && !plan.view && !fr.cam.studio &&
+                            render::rt_many_lights_wanted(rtSettings);
+    if (manyLights) ctx.postPlan.request_velocity();
     // DLSS Ray Reconstruction (M78-P4c) is told the albedo, the roughness and the normal of every pixel: this frame has them from the G-buffer when
     // the setting is on and the machine and the frame can run it (run_rr_guides decides again, with the frame's size and format).
     if (upscalers_on() && draws && upscaleTaa.on && !plan.view && upscaler.rayReconstruction && !rrFailed &&
@@ -1494,6 +1507,12 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     const bool wantRtLocal = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.doShadows &&
                              !ctx.localInputs.empty() && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtLocal) ctx.postPlan.needsDepth = true;
+    // Shadows from every light (M125.3b): the camera that has the scene's meshes, on a backend that has the kernels.
+    const bool wantRtMany = manyLights && ctx.rtCollected && fr.wantWorld && rt_many_ready();
+    if (wantRtMany) {
+        ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
+        ctx.postPlan.request_gbuffer();
+    }
     // Ray traced reflections (M79-P3a-1) read the prepass and the thin G-buffer's roughness, metalness and albedo.
     const bool wantRtReflect = rtView && draws && !fr.cam.studio && ctx.rtCollected && rtSettings.reflections;
     if (wantRtReflect) {
@@ -1543,8 +1562,13 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     if (!ctx.water3d.on) ctx.water3d.copy = false;  // no depth: no effect, so no copy of the picture for it either
     ctx.rtShadow = {};
     ctx.rtShadow.want = wantRtShadow && ctx.doPrepass;
+    ctx.rtMany = {};
+    ctx.rtMany.want = wantRtMany && ctx.doPrepass && ctx.doGbuffer && rtScene.active();
+    if (wantRtMany && !ctx.rtMany.want)
+        rtManyFrame.why = !rtScene.active() ? "this device cannot trace rays here (render.supports raytracing says why)"
+                                            : "this camera has no prepass or G-buffer (the GPU cannot make their images)";
     ctx.rtLocal = {};
-    ctx.rtLocal.want = wantRtLocal && ctx.doPrepass && rtScene.active();
+    ctx.rtLocal.want = wantRtLocal && ctx.doPrepass && rtScene.active() && !ctx.rtMany.want;
     if (ctx.rtLocal.want) {
         // The lights that asked for a map are the candidates; the best of them (by brightness, range and distance, the order the maps' budget uses) up to
         // the cap are traced, and a light keeps its slot from frame to frame (the denoiser's history is the slot's).
@@ -1629,7 +1653,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
     if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
-        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want);
+        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want,
+                                 ctx.rtMany.want);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
             ctx.rr = r;
             rrSignalsFrame = r;
@@ -4051,6 +4076,217 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     }
 }
 
+// ---- shadows from every light (M125.3b, rayTracing.localShadows "many", docs/design/ARCHITECTURE_RT_MANY_LIGHTS.md) ----
+
+bool Renderer::Impl::rt_many_ready() {
+    if (!gpu.has_device()) return false;
+    for (const char* kernel : {"rt_many_gather", "rt_many_shade", "rt_many_pack"}) {
+        if (render::rt_effect_kernel_ready(gpu.device().backend(), kernel)) continue;
+        rtManyFrame.why = std::string("this graphics backend has no code for the kernel ") + kernel;
+        if (!rtWarnedMany) {
+            rtWarnedMany = true;
+            FA_WARN("render",
+                    "rayTracing.localShadows is \"many\" but {}: the lights keep their shadow maps and the other traced "
+                    "shadows. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
+                    rtManyFrame.why);
+        }
+        return false;
+    }
+    return true;
+}
+
+// The maps of the local lights the reservoirs light are drawn only for a receiver that keeps the raster loop: a blended
+// mesh, the transmissive and subsurface draws, a part rt_many_takes refuses. The volumetric fog's march reads them too.
+// A caster the rays do not see casts no shadow from these lights.
+void Renderer::Impl::rt_many_skip_maps(DrawContext& ctx) {
+    if (!ctx.rtShadow.many->ran || !rtScene.tlas().valid() || !rtEffects.failure().empty() || !ctx.blended.empty() ||
+        ctx.xmit.want || ctx.sssOn)
+        return;
+    for (const MeshItem& it : ctx.opaque) {
+        if (!it.visible || !it.mr->receiveShadows || !it.mesh) continue;
+        for (const SubMesh& part : it.lm.mesh ? it.lm.mesh->parts : it.mesh->parts)
+            if (!rt_many_takes(it, part, false, ctx.fr.linear)) return;
+    }
+    ctx.rtLocal.skipView.assign(ctx.viewProj.size(), 0);
+    for (const render::LocalShadowLight& l : ctx.localPlan.lights) {
+        const LightData& ld = ctx.lights[std::size_t(l.light)];
+        if (!ld.baked && !(ctx.postPlan.vol.on && ld.volumetric > 0.0f))
+            for (int f = 0; f < l.tiles; ++f) ctx.rtLocal.skipView[std::size_t(l.firstTile + f)] = 1;
+    }
+}
+
+// The reservoir passes of the camera that has the scene's meshes: gather (candidates from the world grid and the
+// reservoir of the frame before), shade (neighbours, the shadow rays), the denoiser on the diffuse and the specular
+// light, and the pack pass whose image takes ctx.rtShadow.img's place. A pass the device refuses leaves what was there.
+void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, ResourceId& unpackedRes) {
+    Frame& fr = ctx.fr;
+    const std::string& job = ctx.plan.name;
+    PostPlan& pp = ctx.postPlan;
+    const std::uint64_t camKey = fr.cam.entity.bits();
+    const std::uint64_t sceneKey =
+        std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
+    const int width = ctx.camPx.w, height = ctx.camPx.h;
+    // A camera's history is the reservoir image of the frame just before, of the same size, job, scene and origin.
+    RtManyHistory& hist = rtManyHistory[camKey];
+    const RtEffectImage* before = nullptr;
+    if (pp.prevValid && hist.postSerial + 1 == postSerial && hist.width == width && hist.height == height &&
+        hist.job == job && hist.sceneKey == sceneKey && hist.originShifts == originShifts)
+        before = rtEffects.find_image(job, hist.second ? "many-res-b" : "many-res-a");
+    if (before && !(before->ran && before->width == 2 * width && before->height == height)) before = nullptr;
+    const bool second = !hist.second;
+    hist.second = second;
+    hist.postSerial = postSerial;
+    hist.lastUsed = frameSerial;
+    hist.width = width;
+    hist.height = height;
+    hist.job = job;
+    hist.sceneKey = sceneKey;
+    hist.originShifts = originShifts;
+
+    RtEffectRequest req;
+    req.kernel = "rt_many_gather";
+    req.effect = second ? "many-res-b" : "many-res-a";
+    req.job = job;
+    req.after = job + "/rt-accel";
+    req.width = width;
+    req.height = height;
+    req.camera = &fr.cam;
+    req.zeroToOne = ctx.z01;
+    req.frameSerial = frameSerial;
+    req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 2);
+    fill_rt_hit_request(*this, ctx, req);  // the lights of the grid and what reads them, the sun and the rays' limits
+    req.prepass = pp.prepass;
+    req.gbufferAlbedo = pp.gbufferAlbedo;
+    req.gbufferMaterial = pp.gbufferMaterial;
+    req.user0[0] = 0.02f;  // the shadow ray's offset along the normal, in metres and per metre of view depth
+    req.user0[1] = 0.002f;
+    req.user0[2] = 0.03f;  // it stops this short of the light (metres), at most this share of the way
+    req.user0[3] = 0.25f;
+    std::uint32_t flags = 0;
+    // With "gi" on, the probes or the per-pixel image carry what emissive meshes give.
+    if (rtSettings.gi == render::RtGi::Off) flags |= kRtManyEmitters;
+    if (rtSettings.shadows == render::RtShadows::Soft) flags |= kRtManySoft;
+    if (req.raysPerPixel >= 2) flags |= kRtManyTwoRays;
+    if (before) {
+        flags |= kRtManyHistory;
+        req.auxImage = before;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) req.many.prevViewProj[r][c] = pp.prevViewProj.at(c, r);
+    } else {
+        req.aux = pp.prepass;  // not read without the history flag
+    }
+    if (before && pp.velocity.valid()) {
+        flags |= kRtManyVelocity;
+        req.aux2 = PrepassRef{pp.velocity.res, pp.velocity.targets};
+    } else {
+        req.aux2 = pp.prepass;  // not read without the velocity flag
+    }
+    req.many.cfg[0] = kRtManyCandidates;
+    req.many.cfg[1] = flags;
+    req.many.cfg[2] = kRtManyHistoryCap;
+    req.many.cfg[3] = kRtManyNeighbours;
+    req.many.reuse[0] = std::max(8.0f, 30.0f * float(height) / 1080.0f);  // the neighbours' radius in pixels
+    req.many.reuse[1] = 0.05f;    // the depth two surfaces may differ by, of the depth
+    req.many.reuse[2] = 0.906f;   // the least cosine between their normals (25 degrees)
+    req.many.reuse[3] = 0.04f;    // the specular light is divided by the surface's f0, at least this
+    req.scene = &rtScene;
+    req.drawCalls = &stats.drawCalls;
+
+    auto failed = [&](const std::string& why) {
+        rtManyFrame.why = why;
+        if (rtWarnedMany) return;
+        rtWarnedMany = true;
+        FA_WARN("render",
+                "rayTracing.localShadows is \"many\" but its passes cannot run on this device ({}): the lights keep the "
+                "raster loop and their shadow maps. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
+                why);
+    };
+    const RtEffectOutput gathered = rtEffects.add_pass(graph, gpu, req);
+    if (!gathered.valid) return failed(gathered.why);
+
+    RtEffectRequest shade = req;
+    shade.kernel = "rt_many_shade";
+    shade.effect = "many-shade";
+    shade.after.clear();
+    shade.aux = PrepassRef{};
+    shade.aux2 = PrepassRef{};
+    shade.auxImage = gathered.out;
+    shade.auxRes = gathered.res;
+    const RtEffectOutput lit = rtEffects.add_pass(graph, gpu, shade);
+    if (!lit.valid) return failed(lit.why);
+
+    RtEffectRequest pack;
+    pack.kernel = "rt_many_pack";
+    pack.effect = "many-pack";
+    pack.job = job;
+    pack.width = width;
+    pack.height = height;
+    pack.camera = &fr.cam;
+    pack.zeroToOne = ctx.z01;
+    pack.frameSerial = frameSerial;
+    pack.scene = &rtScene;
+    pack.drawCalls = &stats.drawCalls;
+    // Who denoises: DLSS Ray Reconstruction takes the raw light with the frame, else the engine's denoiser.
+    const bool denoise = !ctx.rr.many;
+    const DenoiseCamera dcam =
+        make_denoise_camera(fr.cam, camKey, postSerial, sceneKey, originShifts, pp.prevViewProj, pp.prevValid);
+    DenoiseInputs din;
+    din.prepass.res = pp.prepass.res;
+    din.prepass.targets = pp.prepass.targets;
+    if (pp.velocity.valid()) {
+        din.velocity.res = pp.velocity.res;
+        din.velocity.targets = pp.velocity.targets;
+    }
+    din.roughness.res = pp.gbufferMaterial.res;
+    din.roughness.targets = pp.gbufferMaterial.targets;
+    din.width = width;
+    din.height = height;
+    const RtEffectImage* images[2] = {lit.out, lit.out2};
+    const ResourceId raw[2] = {lit.res, lit.res2};
+    for (int k = 0; k < 2; ++k) {
+        DenoiseSignal sig;
+        sig.kind = k == 0 ? DenoiseKind::Diffuse : DenoiseKind::Specular;
+        sig.id = k == 0 ? kRtManyDiffuseSignalId : kRtManySpecularSignalId;
+        sig.name = k == 0 ? "many-diffuse" : "many-specular";
+        sig.enabled = denoise;  // false: the signal's history is freed
+        din.noisy.res = raw[k];
+        din.noisy.view = images[k]->texture;
+        const DenoiseOutput den =
+            rtDenoiser.add_passes(graph, transient_targets(), gpu, dcam, sig, din, &stats.drawCalls, job);
+        PrepassRef& into = k == 0 ? pack.aux : pack.aux2;
+        if (den.valid) {
+            into = PrepassRef{den.res, &transient_targets()};
+        } else {
+            if (denoise) return failed("the denoiser could not be used: " + den.why);
+            if (k == 0) {
+                pack.auxImage = lit.out;
+                pack.auxRes = lit.res;
+            } else {
+                pack.aux2Image = lit.out2;
+                pack.aux2Res = lit.res2;
+            }
+        }
+    }
+    if (ctx.rtShadow.img && shadowRes.valid()) {
+        pack.srcImage = ctx.rtShadow.img;  // the sun's image: its depth, visibility and glass tint are kept
+        pack.srcRes = shadowRes;
+        pack.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+        pack.user1[1] = ctx.rtShadow.tinted ? 1.0f : 0.0f;
+    } else {
+        pack.prepass = pp.prepass;
+    }
+    const RtEffectOutput packed = rtEffects.add_pass(graph, gpu, pack);
+    if (!packed.valid) return failed(packed.why);
+    ctx.rtShadow.unpacked = ctx.rtShadow.img;
+    unpackedRes = shadowRes;
+    ctx.rtShadow.img = ctx.rtShadow.many = packed.out;
+    shadowRes = packed.res;
+    graph.add_after(job + "/shadow", job + "/rt-many-pack");  // it asks whether this ran
+    rtManyFrame.imgs.push_back(packed.out);
+    rtManyFrame.raysPerPixel = req.raysPerPixel;
+    rtManyFrame.denoiser = denoise ? "engine" : "rayReconstruction";
+}
+
 // ---- the scene's uniforms: shared by the main pass and the shadow pass of alphaMode "clip" materials ----
 // Reads: world (settings, time), fr.cam, ctx.lights, the shadow plan (ctx.cascades, fits, atlas, shadowTgt), gpu. Writes: ctx.ss, ctx.white,
 // ctx.lightView, ctx.shadowU, ctx.vuScene, ctx.fuScene.
@@ -4154,7 +4390,7 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // forward axis, the prepass's size and the distance where the shadows are gone. fa_ct_a.x, which turns them on, is set per draw (fill_fs). The
     // subsurface draw reads the same view for its visibility test against the prepass.
     if (ctx.contactOn || ctx.sssOn || ctx.xmit.want || ctx.water3d.on || ctx.rtShadow.want || ctx.rtLocal.want ||
-        ctx.giPixel.want) {
+        ctx.rtMany.want || ctx.giPixel.want) {
         const Mat4& vp = fr.cam.drawViewProj;
         const Vec3& fwd = fr.cam.forward;
         for (int c = 0; c < 4; ++c) {
@@ -4681,6 +4917,21 @@ void Renderer::Impl::fill_probe_fs(const DrawContext& ctx, const MeshItem& mi, b
     }
 }
 
+// The standard shading of a surface the prepass and the G-buffer hold: what the kernels light the same way the lit pass
+// does. A part with a layer (coat, sheen, anisotropy, hair, leaf light, a changed specular term), with a material of its
+// own, with subsurface scattering, an impostor card or water keeps the raster's lights and their maps.
+bool Renderer::Impl::rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const {
+    if (mi.impostor || mi.water || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi))) return false;
+    mesh_fa_mesh_fs_params_t fu{};
+    fill_layers(fu, *mi.mr, part, mi.material != nullptr, linear,
+                !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);
+    const bool sheen = fu.fa_layers_b[0] > 0.0f || fu.fa_layers_b[1] > 0.0f || fu.fa_layers_b[2] > 0.0f;
+    const bool specular = fu.fa_layers_c[0] != 1.0f || fu.fa_layers_c[1] != 1.5f || fu.fa_layers_d[0] != 1.0f ||
+                          fu.fa_layers_d[1] != 1.0f || fu.fa_layers_d[2] != 1.0f;
+    return fu.fa_layers_a[0] <= 0.0f && fu.fa_layers_a[2] == 0.0f && !sheen && !specular && fu.fa_layers_e[0] <= 0.0f &&
+           fu.fa_leaf_a[0] <= 0.0f;
+}
+
 // Whether the prepass draws this part (prepass_pass and gi_pixel_receiver ask it, so the two never differ): a full shader that keeps out of the
 // depth and normal image, a mesh whose buffers failed, and a draw from GPU buffers with no prepass program of the material (the engine's program
 // cannot place what the buffers place) are not in the image. `mbu` is resolve_mesh_buffers of the mesh.
@@ -4829,6 +5080,13 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         else
             ++giPixelDraws.off;
     }
+    // Shadows from every light (M125.3b): the image holds what the local lights give the surface at each pixel, so the
+    // lit pass leaves them out of its loop.
+    fu.fa_gi_px[1] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
+                             rt_many_takes(mi, part, ctx.sssOn, linear) && prepass_draws_part(mi, part, d, mbu)
+                         ? 1.0f
+                         : 0.0f;
+    rtShadowDraws.many += fu.fa_gi_px[1] > 0.5f ? 1 : 0;
     if (mi.flash.a > 0.0f && !d.error) {
         // A flash (feel.h) needs no shader change: the surface colour fades to nothing and the emission, which both the lit
         // and the unlit path add at the end (fog comes after), carries the flash colour. Lit meshes keep a little
@@ -5240,6 +5498,7 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
     // receiver of the job takes its shadow from the image (no blended mesh, decal, terrain, full-shader material, transmissive or subsurface draw: those
     // draws read the map). The atlas is still allocated and cleared (the sun's cascades and the lights beyond the cap use it).
     ctx.rtLocal.skipView.clear();
+    if (ctx.rtShadow.many && ctx.rtShadow.img == ctx.rtShadow.many) rt_many_skip_maps(ctx);
     if (ctx.rtLocal.traced && ctx.rtShadow.img && ctx.rtShadow.img->ran && rtScene.tlas().valid() &&
         rtScene.stats().untracedCasters == 0 && (rtScene.stats().tintCasters == 0 || ctx.rtShadow.tinted) &&
         rtEffects.failure().empty() && ctx.blended.empty() && ctx.decals.empty() && ctx.terrainDraws.empty() &&
@@ -7878,7 +8137,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // RtDenoiser's passes (Visibility) and a pack pass that puts the denoised visibility in the layout the lit pass reads. A kernel, an image or a
     // denoiser the device refuses is said once and leaves the cascades in place.
     ctx.rtShadow.img = nullptr;
-    ResourceId rtShadowRes;
+    ResourceId rtShadowRes, rtShadowUnpackedRes;
     if (raytracing_on() && ctx.rtShadow.want && ctx.postPlan.prepass.valid() && rtScene.active()) {
         const bool soft = rtSettings.shadows == render::RtShadows::Soft;
         RtEffectRequest req;
@@ -8132,6 +8391,9 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             "the ray traced shadows cannot take the colour of the glass on this graphics backend (it has no code for "
             "the kernel rt_shadow_tint): glass keeps a solid shadow.");
     }
+    if (ctx.rtMany.want && ctx.postPlan.prepass.valid() && ctx.postPlan.gbufferAlbedo.valid() &&
+        ctx.postPlan.gbufferMaterial.valid() && rtScene.active())
+        rt_many_passes(ctx, rtShadowRes, rtShadowUnpackedRes);
     // Ray traced reflections (M79-P3a-1/2, rt_reflect.hlsl): one compute pass after the TLAS, the prepass and the G-buffer (a mirror ray under the sharp
     // cutoff, raysPerPixel glossy rays up to the limit, then the denoiser); the screen-space
     // reflections' trace pass (planned in plan_job, declared with the post stack) composites the images. A device that refuses the kernel or the
@@ -8638,6 +8900,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
         if (rtShadowPlainRes.valid()) reads.push_back(rtShadowPlainRes);
+        if (rtShadowUnpackedRes.valid()) reads.push_back(rtShadowUnpackedRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);
         if (ctx.waterRt.res.valid()) reads.push_back(ctx.waterRt.res);  // M109-W2e: the water's traced mirror
         if (ctx.pathTrace.res.valid()) reads.push_back(ctx.pathTrace.res);

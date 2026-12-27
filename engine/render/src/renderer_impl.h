@@ -445,9 +445,10 @@ struct Renderer::Impl {
         bool asked = false;        // render.upscaler rayReconstruction is on and an effect that makes a signal is on
         bool reflections = false;  // the reflections (Specular and Coverage) go to Ray Reconstruction
         bool gi = false;           // the per-pixel GI (Diffuse) goes to Ray Reconstruction
+        bool many = false;         // M125.3b: the light of rayTracing.localShadows "many" goes to Ray Reconstruction
         std::string why;           // asked and not (fully) taken: what stops it
     };
-    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi);
+    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi, bool wantMany);
     // The conditions of one frame that stop Ray Reconstruction, shared by the decision above and by vendor_upscale: empty when none does.
     std::string rr_refusal(bool linear, bool dynamicResolution, bool perspective, bool* permanent);
     RrSignals rrSignalsFrame;
@@ -894,8 +895,8 @@ struct Renderer::Impl {
     // them that also took the cascades' (the scene had casters the rays do not see). Reset by rt_begin_frame.
     struct RtShadowDraws {
         int mask = 0, withCascades = 0,
-            local =
-                0;  // local (M79-P2a-3): the draws that took a point, spot or area light's shadow from the traced image
+            local = 0,  // local (M79-P2a-3): the draws that took a point, spot or area light's shadow from the traced image
+            many = 0;   // M125.3b: the draws whose local lights came from the reservoirs' image
     } rtShadowDraws;
     // Tests (RendererTestAccess::rt_gi_pixel_draws): while the per-pixel GI image is bound, the opaque draws that read it (`on`) and those that keep the
     // probes and the ambient light (`off`: baked light, no prepass image of their own, a terrain node, an impostor card). Reset by rt_begin_frame.
@@ -957,6 +958,28 @@ struct Renderer::Impl {
     bool rtWarnedTranslucency = false;  // M79-P3b: the one-time message of the translucency kernel
     bool rtWarnedAo = false;            // M79-P2b: the one-time message of the occlusion kernel
     bool rtWarnedSurfaces = false;      // M125: rayTracing.surfaces is full and the hits are flat
+    // M125.3b (rayTracing.localShadows "many"): the reservoir history of a camera (by entity bits): which of its two
+    // images holds the last frame's, and what that frame was.
+    struct RtManyHistory {
+        std::uint64_t postSerial = 0, sceneKey = 0, originShifts = 0, lastUsed = 0;
+        int width = 0, height = 0;
+        bool second = false;
+        std::string job;
+    };
+    std::map<std::uint64_t, RtManyHistory> rtManyHistory;
+    // What build_graph did for it this frame (reset by rt_begin_frame); rt_gi_pixel_finish writes rtManyStatus from it.
+    struct RtManyFrame {
+        std::vector<const RtEffectImage*> imgs;  // the pack images declared
+        std::string why, denoiser;
+        int raysPerPixel = 0;
+    } rtManyFrame;
+    bool rtWarnedMany = false;
+    static constexpr std::uint32_t kRtManyCandidates = 16, kRtManyHistoryCap = 128, kRtManyNeighbours = 5;
+    static constexpr std::uint32_t kRtManyDiffuseSignalId = 8, kRtManySpecularSignalId = 9;
+    bool rt_many_ready();
+    bool rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const;
+    void rt_many_skip_maps(DrawContext& ctx);
+    void rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, ResourceId& unpackedRes);
     static constexpr std::uint32_t kRtShadowSignalId = 1;
     static constexpr std::uint32_t kRtAoSignalId =
         2;  // DenoiseSignal::id of the occlusion (a camera denoises several signals)

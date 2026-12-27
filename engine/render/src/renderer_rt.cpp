@@ -126,6 +126,7 @@ void Renderer::Impl::rt_begin_frame() {
     rtLocalCandidatesShown = rtLocalFrame.candidates;
     rtLocalTracedShown = rtLocalFrame.traced;
     rtLocalFrame = {};
+    rtManyFrame = {};
     // The path tracer asks for the scene as the effects do (it is its own setting, render.pathTracer): either on is enough.
     const bool wantsScene = render::rt_any_effect(rtSettings) || ptSettings.enabled;
     const bool wanted = wantsScene && gpu.has_device();
@@ -154,6 +155,7 @@ void Renderer::Impl::rt_begin_frame() {
         rtWarnedAo = false;
         rtWarnedLocal = false;
         rtWarnedTint = false;
+        rtWarnedMany = false;
         rtWarnedTranslucency = false;
         rtWarnedSurfaces = false;
     }
@@ -168,6 +170,7 @@ void Renderer::Impl::rt_begin_frame() {
     if (!on) {
         lightGrid.release();
         rtLocalSlots.clear();
+        rtManyHistory.clear();
         if (gpu.has_device() && !rtEffects.empty()) rtEffects.release(gpu);
         if (gpu.has_device() && !rtGi.empty()) rtGi.release(gpu);
         if (gpu.has_device() && (rtDenoiser.shaders_made() || rtDenoiser.history_image_count() > 0))
@@ -175,6 +178,7 @@ void Renderer::Impl::rt_begin_frame() {
     } else {
         rtEffects.sweep(gpu, frameSerial + 1);
         render::sweep_rt_local_slots(rtLocalSlots, frameSerial + 1);  // a camera that is gone keeps no slots
+        std::erase_if(rtManyHistory, [this](const auto& e) { return e.second.lastUsed + 2 < frameSerial + 1; });
         if (rtSettings.gi != render::RtGi::Probes && gpu.has_device() && !rtGi.empty())
             rtGi.release(gpu);
         else
@@ -275,7 +279,7 @@ void Renderer::Impl::rt_gi_pixel_finish() {
         ds.giRr = rrSignalsFrame.gi && drew && ds.giTraced;
         // A refused frame (rrFailed) or a provider that failed the frame for good (vendorFailed) never gives the signals back this run.
         const bool forRun = rrFailed || vendorFailed[0];
-        if (!drew && (rrSignalsFrame.reflections || rrSignalsFrame.gi))
+        if (!drew && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many))
             ds.reason =
                 "DLSS Ray Reconstruction did not draw the frame the signals were left to it for (" +
                 (rrFailed ? (rrFailedWhy.empty() ? std::string("no reason given") : rrFailedWhy)
@@ -305,13 +309,32 @@ void Renderer::Impl::rt_gi_pixel_finish() {
     // A frame whose signals were left to Ray Reconstruction and that it did not draw (the decision looked at what it could, the frame had another
     // answer) is not tried again at once: the engine's denoiser keeps the signals, from a reset history, until the decision and DLSS have agreed
     // for kRrRecoverFrames frames in a row (rr_recovery_step). A frame DLSS refused for good (rrFailed) never recovers: rr_refusal keeps refusing.
-    if (rrSignalsDeclared && (rrSignalsFrame.reflections || rrSignalsFrame.gi) && !rrDrewFrame) {
+    if (rrSignalsDeclared && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many) && !rrDrewFrame) {
         rrSignalsLost = true;
         rrAgreeFrames = 0;
     } else if (rrSignalsLost && render::rr_recovery_step(rrAgreeFrames, rrWouldTake, rrDrewFrame)) {
         rrSignalsLost = false;
     }
+    render::RtManyStatus many;
+    many.wanted = render::rt_many_lights_wanted(rtSettings);
+    if (many.wanted) {
+        for (const RtEffectImage* im : rtManyFrame.imgs) many.active = many.active || (im && im->ran);
+        many.active = many.active && rtShadowDraws.many > 0;
+        const render::LightGridStats& g = lightGrid.grid.stats();
+        many.lights = int(g.lights - g.directional - g.emitters);
+        many.emitters = rtSettings.gi == render::RtGi::Off ? int(g.emitters) : 0;
+        if (many.active) {
+            many.raysPerPixel = rtManyFrame.raysPerPixel;
+            many.denoiser = rtManyFrame.denoiser;
+        } else {
+            many.reason = !rtManyFrame.why.empty()  ? rtManyFrame.why
+                          : rtManyFrame.imgs.empty() ? std::string("no camera drew the scene this frame")
+                                                     : std::string("nothing drawn read the traced light (no light, "
+                                                                   "or only surfaces that keep the raster's lights)");
+        }
+    }
     std::lock_guard<std::mutex> lock(rtGiStatusMutex);
+    rtManyStatus = std::move(many);
     rtGiPixelStatus = std::move(st);
     rtDenoiserStatus = std::move(ds);
 }

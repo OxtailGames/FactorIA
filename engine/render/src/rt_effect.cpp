@@ -787,6 +787,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     graph.add_pass(std::move(pass));
     result.valid = true;
     result.out = &img;
+    result.out2 = second;
     return result;
 }
 
