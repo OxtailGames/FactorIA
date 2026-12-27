@@ -377,3 +377,39 @@ TEST_CASE("rt many picture: two runs give the same pictures, and neither a camer
     MESSAGE("two cameras: block difference " << difference(both, reference));
     CHECK(difference(both, reference) < 0.04f);
 }
+
+TEST_CASE("rt many picture: two levels of detail cross-fading are both lit by the reservoirs") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    g.renderer.set_ray_tracing(many_settings());
+    ManyScene s;
+    s.lights = 10;
+    World w;
+    fill_world(w, s);
+    // Both levels are the same cube, so the picture of a fade is the picture of a settled frame: the discard program's
+    // fragments read the reservoirs' light like the others.
+    Entity box = w.find("box");
+    auto& m = *w.get<MeshRenderer>(box);
+    m.lods = Json::array({Json{{"mesh", "cube"}, {"distance", 30.0f}}});
+    m.lodCrossFade = 4.0f;
+    const Blocks settled = average(g, w, 64, 16);
+    CHECK(g.renderer.stats().lodCrossFades == 0);
+    const int plain = RendererTestAccess::rt_shadow_draws(g.renderer).many;
+    CHECK(plain > 0);
+    w.get<MeshRenderer>(box)->lods = Json::array({Json{{"mesh", "cube"}, {"distance", 2.0f}}});
+    Blocks fading;
+    int frames = 0;
+    for (int i = 0; i < 12; ++i) {
+        const Image img = one_frame(g, w);
+        if (g.renderer.stats().lodCrossFades == 0) continue;
+        add_blocks(img, fading, 1.0f);
+        ++frames;
+        CHECK(RendererTestAccess::rt_shadow_draws(g.renderer).many > plain);  // the box left its batch, as two draws
+    }
+    REQUIRE(frames > 0);
+    for (float& v : fading) v /= float(frames);
+    MESSAGE("block difference during a cross-fade: " << difference(fading, settled) << " over " << frames << " frames");
+    CHECK(difference(fading, settled) < 0.02f);
+}

@@ -16,6 +16,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fa/core/log.h"
@@ -1121,4 +1122,54 @@ TEST_CASE("rt local shadows: the volumetric fog's march reads the maps, so a tra
     CHECK(shining == raster);  // every map is drawn: the march reads them
     CHECK(dark < shining);     // no light shines in the fog: the maps are not drawn
     CHECK(noFog < shining);    // no fog: the same
+}
+
+TEST_CASE("rt many: the mode adds its passes and draws no map of the lights the rays shadow; other modes have nothing of it") {
+    const auto frame_of = [](render::RtLocalShadows mode, bool enabled) {
+        Rig r;
+        render::RayTracingSettings s;
+        s.enabled = enabled;
+        s.shadows = render::RtShadows::Hard;
+        s.ao = false;
+        s.localShadows = mode;
+        r.renderer.set_ray_tracing(s);
+        World w;
+        make_room(w);
+        add_lights(w, 5);
+        r.frames(w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        INFO(r.errors());
+        CHECK(r.errors().empty());
+        const std::vector<std::string> lines = r.lines();
+        const render::RtManyStatus st = r.renderer.ray_tracing_many_status();
+        const RendererTestAccess::RtShadowDraws draws = RendererTestAccess::rt_shadow_draws(r.renderer);
+        return std::tuple<std::vector<std::string>, render::RtManyStatus, RendererTestAccess::RtShadowDraws>{lines, st, draws};
+    };
+    {
+        const auto [lines, st, draws] = frame_of(render::RtLocalShadows::Many, true);
+        CHECK(st.wanted);
+        CHECK(st.active);
+        CHECK(st.reason.empty());
+        CHECK(st.lights == 5);
+        CHECK(st.raysPerPixel >= 1);
+        CHECK(draws.many > 0);
+        CHECK(draws.local == 0);
+        CHECK(count_of(lines, "many") > 0);
+        CHECK(index_of(lines, "rt-shadows-local") < 0);
+        // Five point lights and no sun: the shadow pass has no map left to draw.
+        const int at = index_of(lines, "begin_pass 'shadow'");
+        if (at >= 0) CHECK(lines[std::size_t(at) + 1].find("end_pass") != std::string::npos);
+    }
+    for (const bool enabled : {true, false}) {
+        CAPTURE(enabled);
+        const auto [lines, st, draws] =
+            frame_of(enabled ? render::RtLocalShadows::Traced : render::RtLocalShadows::Many, enabled);
+        CHECK_FALSE(st.active);
+        CHECK(draws.many == 0);
+        CHECK(count_of(lines, "many") == 0);
+        const int at = index_of(lines, "begin_pass 'shadow'");
+        REQUIRE(at >= 0);
+        CHECK(lines[std::size_t(at) + 1].find("end_pass") == std::string::npos);  // the maps are drawn
+    }
 }
