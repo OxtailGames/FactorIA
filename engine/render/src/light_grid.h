@@ -155,6 +155,18 @@ struct GridCandidate {
     bool listed = false;  // in the cell's short list
 };
 
+// Who a light of the grid is from one build to the next, where its index moves as others come and go.
+struct GridLightKey {
+    std::uint64_t id = 0;
+    std::uint32_t type = 0;  // GridLightType
+    bool operator==(const GridLightKey&) const = default;
+};
+// For each light of `before`, its index in `now`; -1 when it is gone. Both in the grid's order (the directional ones by id,
+// then the others by id). Lights of one id (a Light and the emitter of one entity, the emissive parts of a mesh) are matched
+// by type, in their order.
+void light_grid_remap(std::span<const GridLightKey> before, std::span<const GridLightKey> now,
+                      std::vector<std::int32_t>& out);
+
 class LightGrid {
 public:
     // The input of the next build(). Order does not matter: the grid sorts by id.
@@ -184,6 +196,8 @@ public:
     const LightGridStats& stats() const { return stats_; }
     // For each of lights(): which input light it is, counting what add() and add_emitter() took since begin().
     std::span<const std::uint32_t> light_order() const { return order_; }
+    // For each of lights(): who it is (light_grid_remap).
+    std::span<const GridLightKey> light_keys() const { return keys_; }
 
 private:
     struct Source {
@@ -224,6 +238,7 @@ private:
 
     RtGridParams params_{};
     std::vector<RtGridLight> lights_;
+    std::vector<GridLightKey> keys_;
     std::vector<RtGridTriangle> triangles_;
     std::vector<RtGridCell> table_;
     std::vector<RtGridEntry> entries_;

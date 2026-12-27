@@ -119,9 +119,17 @@ kernel void rt_many_gather(texture2d<float, access::write> out_img [[texture(0)]
             if (best.x >= 0) {
                 const RtManyReservoir was = rt_many_load(history.read(uint2(best)));
                 const uint before = min(was.count, cap);
-                count += before;
-                if (was.light >= 0 && was.weight > 0.0) {
-                    const int now = rt_many_find(gridLights, grid.lightCount, was.light, was.id);
+                // Where its light is among this frame's: user1.x lights had an index then (0: none of them can be told,
+                // the history is dropped), and user1.y says where the table to the new ones starts in the entries (< 0:
+                // the lights are the same). A light that is gone weighs nothing and still counts its candidates, as any
+                // sample that gives nothing now: without them its share would go to the others for many frames.
+                int now = -1;
+                if (params.user1.x > 0.0) {
+                    count += before;
+                    if (was.light >= 0 && was.light < int(params.user1.x))
+                        now = params.user1.y < 0.0 ? was.light : int(gridEntries[uint(params.user1.y) + uint(was.light)].light);
+                }
+                if (now >= 0 && was.weight > 0.0) {
                     const RtLightSample l =
                         rt_many_eval(sceneLight, lightAtlas, gridLights, gridTriangles, now, p.shade, was.seed, soft);
                     const float target = rt_scene_lum(l.value);
@@ -141,5 +149,5 @@ kernel void rt_many_gather(texture2d<float, access::write> out_img [[texture(0)]
     float weight = 0.0;
     if (chosen >= 0 && chosenTarget > 0.0 && count > 0u) weight = weights / (float(count) * chosenTarget);
     if (!isfinite(weight)) weight = 0.0;
-    out_img.write(rt_many_store(chosen, chosenSeed, min(count, cap), weight, chosen >= 0 ? gridLights[chosen].id : 0u), id);
+    out_img.write(rt_many_store(chosen, chosenSeed, min(count, cap), weight), id);
 }

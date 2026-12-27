@@ -121,17 +121,16 @@ float3 rt_many_unpack_material(float v) {
     return float3(float(b & 255u), float((b >> 8u) & 255u), float(b >> 16u)) * (1.0 / 255.0);
 }
 
-// ---- the reservoir texel: x the light's index + 1 (0: none), y its seed (16 bits) + 65536 * M, z the weight W, w its id
+// ---- the reservoir texel: x the light's index + 1 (0: none), y its seed (16 bits) + 65536 * M, z the weight W, w 0
 struct RtManyReservoir {
     int light;
     uint seed;
     uint count;  // M: how many candidates it stands for
     float weight;
-    uint id;
 };
 
-float4 rt_many_store(int light, uint seed, uint count, float weight, uint id) {
-    return float4(float(light + 1), float((seed & 0xffffu) + min(count, 255u) * 65536u), weight, float(id & 0xffffffu));
+float4 rt_many_store(int light, uint seed, uint count, float weight) {
+    return float4(float(light + 1), float((seed & 0xffffu) + min(count, 255u) * 65536u), weight, 0.0);
 }
 
 RtManyReservoir rt_many_load(float4 t) {
@@ -141,19 +140,7 @@ RtManyReservoir rt_many_load(float4 t) {
     r.seed = y & 0xffffu;
     r.count = y >> 16u;
     r.weight = isfinite(t.z) && t.z > 0.0 ? t.z : 0.0;
-    r.id = uint(max(t.w, 0.0));
     return r;
-}
-
-// Where the light a reservoir of an earlier frame chose is now: lights added or removed before it move it a few places.
-// -1 when it is gone.
-int rt_many_find(uint count, int index, uint id) {
-    for (uint k = 0u; k < 9u; ++k) {
-        const int off = (k & 1u) != 0u ? -int((k + 1u) / 2u) : int(k / 2u);
-        const int i = index + off;
-        if (i >= 0 && uint(i) < count && (g_gridLights[i].id & 0xffffffu) == id) return i;
-    }
-    return -1;
 }
 
 uint rt_many_seed(uint2 id, uint frame) { return rt_scene_pcg(id.x ^ rt_scene_pcg(id.y ^ rt_scene_pcg(frame))); }

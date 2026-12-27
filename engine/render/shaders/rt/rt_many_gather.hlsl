@@ -115,9 +115,17 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (best.x >= 0) {
                 const RtManyReservoir was = rt_many_load(g_history.Load(int3(best, 0)));
                 const uint before = min(was.count, cap);
-                count += before;
-                if (was.light >= 0 && was.weight > 0.0) {
-                    const int now = rt_many_find(grid.lightCount, was.light, was.id);
+                // Where its light is among this frame's: user1.x lights had an index then (0: none of them can be told,
+                // the history is dropped), and user1.y says where the table to the new ones starts in the entries (< 0:
+                // the lights are the same). A light that is gone weighs nothing and still counts its candidates, as any
+                // sample that gives nothing now: without them its share would go to the others for many frames.
+                int now = -1;
+                if (g_params.user1.x > 0.0) {
+                    count += before;
+                    if (was.light >= 0 && was.light < int(g_params.user1.x))
+                        now = g_params.user1.y < 0.0 ? was.light : int(g_gridEntries[uint(g_params.user1.y) + uint(was.light)].light);
+                }
+                if (now >= 0 && was.weight > 0.0) {
                     const RtLightSample l = rt_many_eval(now, p.shade, was.seed, soft);
                     const float target = rt_scene_lum(l.value);
                     const float w = target * was.weight * float(before);
@@ -136,7 +144,5 @@ void main(uint3 id : SV_DispatchThreadID) {
     float weight = 0.0;
     if (chosen >= 0 && chosenTarget > 0.0 && count > 0u) weight = weights / (float(count) * chosenTarget);
     if (!isfinite(weight)) weight = 0.0;
-    uint chosenId = 0u;  // no light: the buffer must not be read at -1
-    if (chosen >= 0) chosenId = g_gridLights[chosen].id;
-    g_out[id.xy] = rt_many_store(chosen, chosenSeed, min(count, cap), weight, chosenId);
+    g_out[id.xy] = rt_many_store(chosen, chosenSeed, min(count, cap), weight);
 }

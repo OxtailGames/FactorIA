@@ -251,6 +251,69 @@ TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
     }
 }
 
+TEST_CASE("rt many picture: eight lights that come or go leave what the others light alone") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    g.renderer.set_ray_tracing(many_settings());
+    // 8 blue lights, made first so that every other light comes after them in the grid's list, and 16 red ones: the red
+    // channel is what the others light. The blue ones are switched off at once, or come on at once.
+    for (const bool adds : {false, true}) {
+        CAPTURE(adds);
+        ManyScene none;
+        none.lights = 0;
+        World w;
+        fill_world(w, none);
+        std::vector<Entity> blue;
+        for (int i = 0; i < 24; ++i) {
+            const int at = i < 8 ? i * 3 : (i - 8) + (i - 8) / 2 + 1;  // every third place of the grid is a blue one
+            const Vec3 p{-5.0f + 2.0f * float(at % 6), 3.0f, -4.5f + 3.0f * float(at / 6)};
+            Entity e = make(w, ("lamp" + std::to_string(i)).c_str(), p);
+            if (i < 8) {
+                blue.push_back(e);
+                if (adds) continue;
+            }
+            auto& l = w.add<Light>(e);
+            l.type = LightType::Point;
+            l.range = 14.0f;
+            l.intensity = 0.4f;
+            l.color = i < 8 ? Color{0, 0, 1, 1} : Color{1, 0, 0, 1};
+        }
+        for (int i = 0; i < 96; ++i) one_frame(g, w);
+        Blocks before;
+        for (int i = 0; i < 32; ++i) add_blocks(one_frame(g, w), before, 1.0f / 32.0f, 0);
+        const float had = mean_of(before);
+        CHECK(had > 0.02f);
+        CHECK(g.renderer.ray_tracing_many_status().lights == (adds ? 16 : 24));
+        for (const Entity e : blue) {
+            if (!adds) {
+                w.get<Light>(e)->intensity = 0.0f;
+                continue;
+            }
+            auto& l = w.add<Light>(e);
+            l.type = LightType::Point;
+            l.range = 14.0f;
+            l.intensity = 0.4f;
+            l.color = Color{0, 0, 1, 1};
+        }
+        float least = 1e9f, most = 0.0f;
+        for (int k = 1; k <= 8; ++k) {
+            Blocks now;
+            add_blocks(one_frame(g, w), now, 1.0f, 0);
+            const float share = mean_of(now) / had;
+            CAPTURE(k);
+            CHECK(share > 0.9f);
+            least = std::min(least, share);
+            most = std::max(most, share);
+        }
+        CHECK(g.renderer.ray_tracing_many_status().lights == (adds ? 24 : 16));
+        MESSAGE("8 lights " << std::string(adds ? "on" : "off")
+                            << ": in the next 8 frames the others' light is between " << least << " and " << most
+                            << " of what it was");
+    }
+}
+
 TEST_CASE("rt many picture: a moved box leaves no trail, and a still scene does not boil") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

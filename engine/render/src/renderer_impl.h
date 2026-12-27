@@ -966,6 +966,7 @@ struct Renderer::Impl {
         int width = 0, height = 0;
         bool second = false;
         std::string job;
+        std::uint64_t gridSerial = 0;  // LightGridScene::serial() of the lights the reservoirs name
     };
     std::map<std::uint64_t, RtManyHistory> rtManyHistory;
     // What build_graph did for it this frame (reset by rt_begin_frame); rt_gi_pixel_finish writes rtManyStatus from it.

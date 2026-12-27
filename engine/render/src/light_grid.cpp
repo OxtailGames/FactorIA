@@ -191,6 +191,36 @@ std::int32_t LightGrid::add_emitter(std::uint64_t id, const Vec3& radiance, bool
     return std::int32_t(input_.size() - 1);
 }
 
+void light_grid_remap(std::span<const GridLightKey> before, std::span<const GridLightKey> now,
+                      std::vector<std::int32_t>& out) {
+    constexpr std::size_t kTypes = std::size_t(GridLightType::Emitter) + 1;
+    const auto place = [](const GridLightKey& k) {
+        return std::pair(k.type != std::uint32_t(GridLightType::Directional), k.id);
+    };
+    out.assign(before.size(), -1);
+    std::size_t i = 0, j = 0;
+    while (i < before.size() && j < now.size()) {
+        const auto a = place(before[i]), b = place(now[j]);
+        if (a < b) {
+            ++i;
+        } else if (b < a) {
+            ++j;
+        } else {
+            std::size_t end = j;
+            while (end < now.size() && place(now[end]) == a) ++end;
+            // Where each type looks next among the lights of this id: each walks them once.
+            std::size_t next[kTypes];
+            std::fill(std::begin(next), std::end(next), j);
+            for (; i < before.size() && place(before[i]) == a; ++i) {
+                std::size_t& c = next[std::min(std::size_t(before[i].type), kTypes - 1)];
+                while (c < end && now[c].type != before[i].type) ++c;
+                if (c < end) out[i] = std::int32_t(c++);
+            }
+            j = end;
+        }
+    }
+}
+
 void LightGrid::clear() { *this = LightGrid{}; }
 
 std::uint32_t LightGrid::build_cell(std::int32_t x, std::int32_t y, std::int32_t z, std::uint32_t level) {
@@ -358,6 +388,7 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
 
     // ---- the records ----
     lights_.resize(order_.size());
+    keys_.resize(order_.size());
     triangles_.clear();
     for (std::size_t n = 0; n < order_.size(); ++n) {
         const Source& s = input_[order_[n]];
@@ -373,6 +404,7 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         r.shape = l.shape;
         r.power = rank_power(luminance(l.color));
         r.id = std::uint32_t(l.id);
+        keys_[n] = {l.id, std::uint32_t(l.type)};
         r.flags = l.flags;
         if (l.type != GridLightType::Emitter) {
             r.first = l.cookie;

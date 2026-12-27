@@ -4135,6 +4135,7 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
         hist.job == job && hist.sceneKey == sceneKey && hist.originShifts == originShifts)
         before = rtEffects.find_image(job, hist.second ? "many-res-b" : "many-res-a");
     if (before && !(before->ran && before->width == 2 * width && before->height == height)) before = nullptr;
+    const std::uint64_t madeWith = hist.gridSerial;  // the lights the reservoirs of `before` name by their index
     const bool second = !hist.second;
     hist.second = second;
     hist.postSerial = postSerial;
@@ -4204,10 +4205,19 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
             "raster loop and their shadow maps. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
             why);
     };
+    RtEffectRequest shade = req;
+    // Asked when the pass runs: the grid's buffers are those of this frame's upload only then.
+    req.prepare = [this, camKey, madeWith](RtEffectParams& params, const RtEffectImage&) {
+        const std::uint64_t now = lightGrid.serial();
+        const bool same = madeWith == now, moved = madeWith + 1 == now;
+        params.user1[0] = float(same ? lightGrid.params().lightCount : moved ? lightGrid.remap_count() : 0u);
+        params.user1[1] = moved ? float(lightGrid.remap_offset()) : -1.0f;
+        rtManyHistory[camKey].gridSerial = now;
+        return RtPrepare::Dispatch;
+    };
     const RtEffectOutput gathered = rtEffects.add_pass(graph, gpu, req);
     if (!gathered.valid) return failed(gathered.why);
 
-    RtEffectRequest shade = req;
     shade.kernel = "rt_many_shade";
     shade.effect = "many-shade";
     shade.after.clear();
