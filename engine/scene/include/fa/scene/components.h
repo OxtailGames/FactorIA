@@ -943,6 +943,7 @@ struct ParticleEmitter {
         Json::object();  // per-entity overrides of the material's params, as MeshRenderer.materialParams
     float reactive =
         1.0f;  // 0..1: how much the temporal antialiasing / upscaler trusts these particles over their history (M76)
+    bool castShadow = false;  // M127.2: the particles darken (and colour) the light under them, with shadow maps
 };
 
 // -------------------------------------------------------------------- UI ---
@@ -1683,8 +1684,10 @@ struct MeshRenderer {
     float attenuationDistance = 0.0f;  // metres until attenuationColor is reached; 0 = the light is not tinted inside
     std::int32_t volumePriority =
         0;                     // M125: ray tracing, 0..255: of two glass volumes that overlap the higher one is there
-    bool solidShadow = false;  // M125: ray traced shadows treat this glass as solid (no light through it)
-    float subsurface = 0.0f;   // M73.5: screen-space subsurface scattering, for skin and wax (the strength)
+    bool solidShadow = false;  // M125, M127.2: the shadows treat this mesh as solid (no light through it)
+    bool translucentShadow = false;  // M127.2: a blended mesh lets light through its shadow-map shadow, in its colour
+    CutoutShadow cutoutShadow = CutoutShadow::Hard;  // M127.2: how the holes of a cut-out mesh cut its shadow
+    float subsurface = 0.0f;         // M73.5: screen-space subsurface scattering, for skin and wax (the strength)
     float subsurfaceRadius = 0.01f;  // M73.5: metres the diffuse light spreads (of the widest colour channel)
     Color subsurfaceColor{1.0f, 0.4f, 0.25f, 1.0f};  // M73.5: the spread of each colour channel, relative to the radius
     bool receiveDecals = true;                       // M73.5b: Decal components project onto this mesh

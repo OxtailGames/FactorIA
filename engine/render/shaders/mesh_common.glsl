@@ -2227,6 +2227,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;  // object space, for the soft cut-out shadow (shadow_fs)
 #endif
 void main() {
     mat4 model = FA_INST_MODEL;
@@ -2242,6 +2243,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -2277,6 +2279,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;  // object space, for the soft cut-out shadow (shadow_fs)
 #endif
 void main() {
     mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
@@ -2292,6 +2295,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -2302,9 +2306,34 @@ void main() {
 
 // With alphaMode "clip" this also runs the material's surface() and discards below alphaCutoff, so the shadow has the
 // cutout's holes; without it the pass writes depth only and none of the material is part of the program.
+// MeshRenderer.cutoutShadow "soft" (M127.2; the renderer sets fa_layers_c.w = 2 in the shadow pass) replaces the hard cut
+// with a threshold that varies over the caster's surface, so the shadow's filter averages kept and dropped texels into
+// a soft shadow that follows the alpha.
 @fs shadow_fs
 #ifdef FA_ALPHA_CLIP
 @include_block fa_fs_surface
+in vec3 fa_hash_pos;
+float fa_shadow_hash3(highp vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+// 0..1, uniform, fixed to the caster's surface (object space): neither the camera nor the light carries the pattern with
+// it. Its cell is the size of one shadow-map texel on the surface, taken between the two powers of two around that size
+// and blended, so a change of the map's resolution does not jump from one pattern to another.
+float fa_shadow_threshold() {
+    highp vec3 p = fa_hash_pos;
+    float level = log2(max(max(length(dFdx(p)), length(dFdy(p))), 1e-6));
+    float blend = fract(level);
+    float fine = exp2(-floor(level));
+    // 0.37: a flat card at a whole coordinate is in the middle of its cells, not on their border.
+    float x = mix(fa_shadow_hash3(floor(p * fine + 0.37)), fa_shadow_hash3(floor(p * fine * 0.5 + 0.37)), blend);
+    // The blend of two uniform values is not uniform: put it back (its cumulative distribution).
+    float a = clamp(min(blend, 1.0 - blend), 1e-4, 0.5);
+    if (x < a) { return x * x / (2.0 * a * (1.0 - a)); }
+    if (x < 1.0 - a) { return (x - 0.5 * a) / (1.0 - a); }
+    return 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+}
 #endif
 out vec4 fa_frag_color;
 void main() {
@@ -2321,7 +2350,14 @@ void main() {
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     Surface s = fa_standard_surface(i);
     surface(i, s);
-    if (s.alpha < alphaCutoff) { discard; }
+    float threshold = alphaCutoff;
+    float varied = fa_shadow_threshold();  // outside the branch: it takes derivatives
+    // Around alphaCutoff, as wide as it can be without cutting alpha 0 or keeping alpha 1: at 0.5 the shadow's coverage
+    // is the alpha itself.
+    if (fa_layers_c.w > 1.5) {
+        threshold += (varied * 0.998 + 0.001 - 0.5) * 2.0 * min(alphaCutoff, 1.0 - alphaCutoff);
+    }
+    if (s.alpha < threshold) { discard; }
 #endif
     fa_frag_color = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }

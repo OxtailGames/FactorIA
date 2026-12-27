@@ -2393,6 +2393,12 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("layer", &ParticleEmitter::layer, "Draw order. Higher layers draw on top.")
         .enum_field("blend", &ParticleEmitter::blend, {"alpha", "additive", "multiply"},
                     "Compositing of particles: additive is ideal for sparks, fire, magic and neon effects.")
+        .field("castShadow", &ParticleEmitter::castShadow,
+               "The particles cast a shadow with shadow maps (no ray tracing): each one takes its alpha of the sun's "
+               "light and of up to three point, spot or area lights from the opaque surfaces and terrain under it, "
+               "and keeps its colour of the rest. For smoke, dust, steam. False (default): no shadow. An additive or "
+               "screen-space emitter casts none; trails cast none; lights traced with rays ignore it. A sub-emitter "
+               "has its own castShadow.")
         .field("autoDestroy", &ParticleEmitter::autoDestroy,
                "Destroy the entity automatically once it is not emitting and all its particles died. Use with "
                "burst > 0 and emitting = false for one-shot effects (explosions, pickups).")
@@ -3125,9 +3131,23 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "overlap them a little, so no gap of air shows between them. Translucency and path tracer only.")
         .range(0, 255)
         .field("solidShadow", &MeshRenderer::solidShadow,
-               "Ray traced shadows: true makes this transmissive mesh block the light whole, like an opaque one. False "
-               "(default) lets the light through in the colour of the glass (baseColor times transmission, and the "
-               "attenuation of a volume). Nothing changes for a mesh with transmission 0, nor in shadow maps.")
+               "true makes this transmissive or translucentShadow mesh block the light whole, like an opaque one, with "
+               "ray traced shadows and with shadow maps. False (default) lets the light of the sun and of 3 local "
+               "lights through glass in its colour (baseColor times transmission, and the attenuation of a volume). "
+               "Nothing changes for a mesh with transmission 0 and no translucentShadow.")
+        .field("translucentShadow", &MeshRenderer::translucentShadow,
+               "With shadow maps (no ray tracing), a blended mesh (its material's alphaMode \"blend\", or an alpha "
+               "below 1 without a material) casts a shadow that lets light through: its colour times its alpha are "
+               "taken from the light, so several multiply in any order. False (default): a solid shadow. It needs "
+               "castShadows; opaque meshes and glass (transmission above 0, which does this by itself) ignore it.")
+        .enum_field("cutoutShadow", &MeshRenderer::cutoutShadow, {"hard", "soft", "auto"},
+                    "The shadow-map shadow of a cut-out mesh (leaves, hair cards, fences: alphaMode \"clip\", glTF "
+                    "MASK). hard (default) = the holes are cut at alphaCutoff. soft = the cut varies over the mesh's "
+                    "surface around alphaCutoff and the light's shadow filter averages it, so the shadow follows the "
+                    "alpha and does not crawl as the camera moves; it is smoothest with soft shadows. auto = soft "
+                    "where the picture smooths the edges with alpha to coverage (a model's own cut-out parts with "
+                    "MSAA), hard elsewhere. Nothing changes for a mesh without cut-out parts, nor for a light traced "
+                    "with rays.")
         .field("subsurface", &MeshRenderer::subsurface,
                "Strength 0..1 of the screen-space subsurface scattering (skin, wax, marble): the diffuse light "
                "of the surface is blurred over subsurfaceRadius metres, so light that enters the lit side leaves "

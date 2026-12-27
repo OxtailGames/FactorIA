@@ -278,6 +278,18 @@ struct Renderer::Impl::DrawContext {
     // (view 28) of the opaque meshes; screenView is that image, set by main_pass (the transient exists from the graph's execution on).
     bool contactOn = false;
     gpu::View screenView{};
+    // M127.2, shadows of what is not solid (shadow_tint.h). tint_mark: the job can write the image (`candidate`) and the translucent casters it saw;
+    // tint_plan: the views, the lights and the draws (`plan.on`). shadow_bounds keeps the box of the casters for the sun's own maps of a paged sun.
+    struct {
+        bool candidate = false;
+        bool meshes = false;    // one of the casters is a mesh (tint_mark)
+        bool glassOut = false;  // the pages of the virtual shadow maps leave those meshes out (tint_plan)
+        std::vector<render::TintCaster> casters;
+        render::ShadowTintPlan plan;
+        Vec3 boxMin{}, boxMax{};
+        ResourceId res;    // the image's transient (build_graph)
+        gpu::View view{};  // the image, set by main_pass when its pass is in the graph: view 28 of the opaque meshes
+    } tint;
     // M79-P2a-1: ray traced hard shadows. plan_job sets `want` (the sun's shadow is asked of the kernel: ray tracing on, the scene collected by this
     // job, a sun that casts, the prepass); build_graph declares the pass and sets `img` (rt_effect.h: valid until the next sweep). The lit pass
     // reads the mask only while `img->ran` is true when it draws (the scene had a TLAS this frame), else the cascades answer.
@@ -1671,6 +1683,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 ctx.lights[std::size_t(ctx.rtLocal.pick.light[std::size_t(s)])].rtSlot = s + 1;
         rtLocalFrame.candidates = std::max(rtLocalFrame.candidates, ctx.rtLocal.pick.candidates);
     }
+    tint_plan(ctx);  // before upload_lights: it gives the tinted lights their slots
     ctx.rtReflect = {};
     ctx.rtReflect.want = wantRtReflect && ctx.doPrepass && ctx.doGbuffer && rtScene.active();
     if (wantRtReflect && ctx.doPrepass && !ctx.doGbuffer && rtScene.active() && !rtWarnedReflectGbuffer) {
@@ -2868,9 +2881,15 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     ctx.shadowSample = Target{};
     ctx.vsm = false;
     ctx.vsmJob = nullptr;
+    ctx.tint.casters.clear();
     bool anyLocal = false;
     for (const LightData& ld : ctx.lights) anyLocal = anyLocal || (ld.rank == 2 && ld.shadow.casts);
     if (!haveSun && !anyLocal) return;
+    // M127.2: the particles that cast a shadow. They are in the maps of the coloured shadows alone, but their box counts for
+    // the lights that take a map and for the fit of the sun's.
+    if (tint_wanted(ctx)) render::gather_tint_particles(ctx.world, ctx.fr, ctx.tint.casters);
+    if (!ctx.tint.casters.empty() && (!gpu.prepass_ready() || !shadowTint.ready(gpu.device())))
+        ctx.tint.casters.clear();
     // The world box of each caster's parts as jobs, joined here in the order of the items.
     Vec3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f};
     bool any = false;
@@ -2923,9 +2942,23 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
             any = true;
         }
     }
+    // The box of the solid casters (the pages keep to it: particles that move would draw them all again), then with the
+    // particles'.
+    const Vec3 solidMin = bmin, solidMax = bmax;
+    const bool solid = any;
+    for (const render::TintCaster& c : ctx.tint.casters) {
+        bmin = min(bmin, c.bmin);
+        bmax = max(bmax, c.bmax);
+        any = true;
+    }
     if (!any) return;
     const Frame& fr = ctx.fr;
     const SceneSettings& settings = ctx.world.settings();
+    // How far the sun's shadows reach: the light's distance, else the scene's, else what the solid casters need (0: what all of
+    // them need, see plan_cascades). Smoke that spreads must not move the solid shadows' cascades.
+    float shadowDist = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
+    if (shadowDist <= 0.0f && solid && !ctx.tint.casters.empty())
+        shadowDist = render::auto_shadow_far(fr.cam.position, solidMin, solidMax);
     // The sun's tiles: texels per side of a cascade's map: the light's shadowResolution, else 2048 for one cascade and 1024 for several
     // (the atlas stays 2048 x 2048 for four).
     // Pages (SceneSettings.shadowMethod "virtual"): the sun has no cascades and the point, spot and area lights no tiles; all
@@ -3010,11 +3043,9 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         tileSizes.push_back(atlas.tiles[tileSizes.size()].size);
     const int count = int(tileSizes.size());
     if (count > 0) {
-        // The camera's slice of the world: from its near plane to the shadow distance (the light's, else the scene's, else what the
-        // casters need, see plan_cascades).
+        // The camera's slice of the world: from its near plane to the shadow distance.
         const render::CameraFrustum cf =
             render::camera_frustum(fr.cam.invViewProj, ctx.z01, fr.cam.position, normalize(fr.cam.forward));
-        const float shadowDist = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
         const render::CascadePlan plan = render::plan_cascades(
             cf, bmin, bmax, normalize(ctx.lightDirForShadow), shadowDist, settings.shadowCascadeSplit,
             settings.shadowCascadeBlend, tileSizes, ctx.z01, ctx.world.origin());
@@ -3070,9 +3101,11 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     in.pixelsHigh = float(ctx.camPx.h);
     in.lightDir = ctx.lightDirForShadow;
     in.distance = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
-    in.boxMin = bmin;
-    in.boxMax = bmax;
+    in.boxMin = solid ? solidMin : bmin;
+    in.boxMax = solid ? solidMax : bmax;
     in.sun = sunPaged;
+    ctx.tint.boxMin = bmin;
+    ctx.tint.boxMax = bmax;
     // The lights in pages, the most important first (the order the atlas gives its tiles in): the last to lose detail.
     std::vector<render::VsmLightIn>& pagedLights = vsm->lightIn;
     pagedLights.clear();
@@ -3242,12 +3275,17 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
                 cl.set_viewport(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
                 cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
                 copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()));
+                // M127.2: the pages of a light with a coloured shadow hold only its solid casters.
+                bool tinted = ctx.tint.glassOut && rect.light == 0;
+                for (const render::VsmJobLight& l : job.lights)
+                    if (ctx.tint.glassOut && rect.light == l.number)
+                        tinted = ctx.lights[std::size_t(l.index)].rtSlot > 0;
                 for (const render::VsmRun& run : job.runs) {
                     if (run.rect != int(r)) continue;
                     const bool blend = run.list != 0;
                     draw_shadow_run(ctx, cl, u, blend ? ctx.blended : ctx.opaque,
                                     (blend ? ctx.blendedBatches : ctx.opaqueBatches)[run.batch], run.first, run.count,
-                                    run.extra, job.inst, job.extraBuf);
+                                    run.extra, job.inst, job.extraBuf, tinted ? run.glass : 0, run.glassParts);
                 }
             }
             cl.end_pass();
@@ -3260,6 +3298,113 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
 // Reads: ctx.doShadows, ctx.cascades, ctx.fits, ctx.z01, items' visible flags. Writes: ctx.opaque / ctx.blended (culled), item `casts` and
 // `castMask` (the cascades whose map holds the item), ctx.opaqueBatches / ctx.blendedBatches, ctx.mainMats / ctx.shadowMats (instance
 // matrices), stats.meshesCulled / shadowCasters.
+// M127.2, shadows of what is not solid without rays (shadow_tint.h).
+bool Renderer::Impl::tint_wanted(const DrawContext& ctx) const {
+    const Frame& fr = ctx.fr;
+    // Where the rays trace the shadows they write the image themselves (and mark their own glass, gather_meshes).
+    const bool traced = raytracing_on() && ctx.rtCollected && rtScene.active() &&
+                        (rtSettings.shadows != render::RtShadows::Off || render::rt_many_lights_wanted(rtSettings));
+    return !traced && !ctx.plan.gi && !ctx.plan.view && ctx.plan.eye < 0 && fr.wantWorld && !fr.cam.studio;
+}
+
+// The particle casters are in ctx.tint.casters already (shadow_bounds): the meshes join them here.
+void Renderer::Impl::tint_mark(DrawContext& ctx) {
+    ctx.tint.candidate = false;
+    if (!ctx.doShadows || !tint_wanted(ctx)) return;
+    const Frame& fr = ctx.fr;
+    TextureAsset* white = assets->white();  // (ctx.white is set later)
+    for (MeshItem& mi : ctx.blended) {
+        const std::uint64_t mask = render::gather_tint_casters(mi, fr.linear, white, ctx.tint.casters);
+        if (!mask) continue;
+        mi.rtGlass = mask;  // last in its shadow runs, which the solid maps leave out
+        ctx.tint.meshes = true;
+    }
+    if (ctx.tint.casters.empty() || !gpu.prepass_ready() || !shadowTint.ready(gpu.device())) return;
+    ctx.tint.candidate = true;
+    ctx.postPlan.needsDepth = true;
+}
+
+// Virtual shadow maps keep pages from frame to frame: the pages of a light are drawn again when its casters of a coloured
+// shadow move in or out of them (the next frame: this one's pages were chosen before). Particles are in no page, and whether
+// a mesh is in view this frame does not count: neither a puff of smoke nor a turn of the camera draws the pages again.
+void Renderer::Impl::tint_pages(DrawContext& ctx) {
+    if (!ctx.vsm || !ctx.vsmJob) return;
+    render::VsmView& view = vsm->views[std::size_t(ctx.vsmJob->view)];
+    const bool sun = ctx.tint.glassOut;
+    if (view.sunTinted != sun) {
+        vsm->pool.dirty_light(0, view.id, false);
+        view.sunTinted = sun;
+    }
+    for (const render::VsmJobLight& l : ctx.vsmJob->lights) {
+        const bool tinted = ctx.tint.glassOut && ctx.lights[std::size_t(l.index)].rtSlot > 0;
+        for (render::VsmViewLight& drawn : view.lights)
+            if (drawn.number == l.number && drawn.tinted != tinted) {
+                vsm->pool.dirty_light(l.number, view.id, false);
+                drawn.tinted = tinted;
+            }
+    }
+}
+
+void Renderer::Impl::tint_plan(DrawContext& ctx) {
+    ctx.tint.plan = render::ShadowTintPlan{};
+    ctx.tint.glassOut = ctx.tint.candidate && ctx.tint.meshes && ctx.doPrepass && ctx.doShadows;
+    if (!ctx.tint.candidate || !ctx.doPrepass || !ctx.doShadows) return tint_pages(ctx);
+    const Frame& fr = ctx.fr;
+    render::TintViewsIn in;
+    in.eye = fr.cam.position;
+    in.forward = fr.cam.forward;
+    in.zeroToOne = ctx.z01;
+    in.isGl = gpu.is_gl();
+    in.width = ctx.camPx.w;
+    in.height = ctx.camPx.h;
+    // The sun's maps are its cascades; a paged sun has none, so two are fitted here for its translucent casters.
+    render::CascadePlan paged;
+    std::array<Mat4, 2> pagedViews;
+    if (ctx.sun_shadowed()) {
+        in.sunDirection = normalize(ctx.lightDirForShadow) * -1.0f;
+        if (ctx.cascades > 0) {
+            in.sunCascades = ctx.cascades;
+            in.sunViewProj = ctx.viewProj.data();
+            in.sunSplits = ctx.splits.data() + 1;
+            in.sunTile = std::min(ctx.atlas.tiles[0].size, 1024);
+        } else {
+            const render::CameraFrustum cf =
+                render::camera_frustum(fr.cam.invViewProj, ctx.z01, fr.cam.position, normalize(fr.cam.forward));
+            const SceneSettings& settings = ctx.world.settings();
+            paged = render::plan_cascades(cf, ctx.tint.boxMin, ctx.tint.boxMax, normalize(ctx.lightDirForShadow),
+                                          ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance,
+                                          settings.shadowCascadeSplit, settings.shadowCascadeBlend, {1024, 1024},
+                                          ctx.z01, ctx.world.origin());
+            if (paged.ok) {
+                for (std::size_t c = 0; c < pagedViews.size(); ++c) pagedViews[c] = paged.fits[c].viewProj;
+                in.sunCascades = int(pagedViews.size());
+                in.sunViewProj = pagedViews.data();
+                in.sunSplits = paged.splits.data() + 1;
+            }
+        }
+    }
+    for (const render::LocalShadowInput& input : ctx.localInputs) {
+        bool mapped = ctx.vsm;  // in pages: every light that asked
+        for (const render::LocalShadowLight& l : ctx.localPlan.lights) mapped = mapped || l.light == input.light;
+        if (!mapped) continue;
+        const LightData& ld = ctx.lights[std::size_t(input.light)];
+        render::TintLight t;
+        t.light = input.light;
+        t.position = input.position;
+        t.direction = Vec3{ld.dir.x, ld.dir.y, ld.dir.z};
+        t.range = ld.pos.w + ld.extent;
+        t.spotAngle = ld.shadow.spotAngle;
+        t.cube = render::local_light_is_cube(input);
+        t.importance =
+            render::local_shadow_importance(input.brightness, input.range, length(input.position - fr.cam.position));
+        in.lights.push_back(t);
+    }
+    render::plan_tint_views(ctx.tint.plan, in, ctx.tint.casters);
+    for (int i = 0; i < ctx.tint.plan.locals; ++i)
+        ctx.lights[std::size_t(ctx.tint.plan.localLight[std::size_t(i)])].rtSlot = i + 1;
+    tint_pages(ctx);
+}
+
 void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     const bool z01 = ctx.z01;
     auto& opaque = ctx.opaque;
@@ -3292,6 +3437,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             }
         }
     }
+    tint_mark(ctx);
     ctx.shadowRuns.clear();
     // M76: the previous model of every drawn instance, for the motion vectors of a camera that asks for them (a GI capture face never does).
     const bool askVelocity = !ctx.plan.gi && ctx.fr.wantWorld &&
@@ -3313,7 +3459,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     if (ctx.vsm) {
         vsm_receiver_pages(ctx);
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
-                            vsmFrame);
+                            gpu.scene_a2c(false), vsmFrame);
     }
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
@@ -4141,6 +4287,9 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
     ctx.shadowInst = upload(ctx.shadowMats.data(), ctx.shadowMats.size() * kMeshInstanceBytes);
     ctx.mainExtra = upload(ctx.mainExtraData.data(), ctx.mainExtraData.size() * sizeof(float));
     ctx.shadowExtra = upload(ctx.shadowExtraData.data(), ctx.shadowExtraData.size() * sizeof(float));
+    if (ctx.tint.plan.on)
+        ctx.tint.plan.instances =
+            upload(ctx.tint.plan.instanceData.data(), ctx.tint.plan.instanceData.size() * kMeshInstanceBytes);
     if (ctx.vsm) {
         render::VsmJob& job = *ctx.vsmJob;
         job.inst = upload(job.mats.data(), job.mats.size() * kMeshInstanceBytes);
@@ -4851,7 +5000,7 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // forward axis, the prepass's size and the distance where the shadows are gone. fa_ct_a.x, which turns them on, is set per draw (fill_fs). The
     // subsurface draw reads the same view for its visibility test against the prepass.
     if (ctx.contactOn || ctx.sssOn || ctx.xmit.want || ctx.water3d.on || ctx.rtShadow.want || ctx.rtLocal.want ||
-        ctx.rtMany.want || ctx.giPixel.want) {
+        ctx.rtMany.want || ctx.giPixel.want || ctx.tint.plan.on) {
         const Mat4& vp = fr.cam.drawViewProj;
         const Vec3& fwd = fr.cam.forward;
         for (int c = 0; c < 4; ++c) {
@@ -5573,6 +5722,14 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     rtShadowDraws.mask += fu.fa_ct_b[1] > 0.5f ? 1 : 0;
     rtShadowDraws.withCascades += fu.fa_ct_b[2] > 0.5f ? 1 : 0;
     rtShadowDraws.local += fu.fa_ct_b[3] > 0.5f ? 1 : 0;
+    // M127.2: without rays, the image made from the shadow maps of the translucent casters (shadow_tint.h): the same draws take
+    // it, always on top of the maps (which leave those casters out).
+    if (ctx.tint.view.id && ctx.screenView.id == ctx.tint.view.id && !blended && mr.receiveShadows &&
+        !(d.mat && d.mat->full)) {
+        fu.fa_ct_b[1] = ctx.tint.plan.sun ? 2.0f : 0.0f;
+        fu.fa_ct_b[3] = ctx.tint.plan.locals > 0 ? 2.0f : 0.0f;
+        fu.fa_ct_b[2] = 1.0f;
+    }
     bool authoredPart = false;
     const Color partColor = d.error ? Color{} : part_base_color(mr, part, &authoredPart);
     const Color base = d.error ? Color{1, 0, 1, 1}
@@ -5772,7 +5929,7 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     // transmissive draw, the refraction atlas (renderer_xmit.h); a white image otherwise (no fragment reads it).
     gpu::View screenSlot = white->view;
     if (!shadowPass) {
-        if (opaquePhase && (ctx.contactOn || ctx.rtShadow.img) && ctx.screenView.id)
+        if (opaquePhase && (ctx.contactOn || ctx.rtShadow.img || ctx.tint.view.id) && ctx.screenView.id)
             screenSlot = ctx.screenView;
         else if (!opaquePhase && ctx.xmit.on && ctx.xmit.atlasView.id)
             screenSlot = ctx.xmit.atlasView;
@@ -6088,6 +6245,16 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
     // that reads no colour is lit as if the glass were not there. A view without the image (another camera's job, a pass
     // that did not run) draws the glass as ever.
     ctx.rtShadow.glassOut.clear();
+    if (ctx.tint.plan.on) {
+        // M127.2: the same for the casters that are in the maps of the translucent ones.
+        ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
+        if (ctx.tint.plan.sun)
+            for (int view = 0; view < ctx.sunViews && view < int(ctx.viewProj.size()); ++view)
+                ctx.rtShadow.glassOut[std::size_t(view)] = 1;
+        for (const render::LocalShadowLight& l : ctx.localPlan.lights)
+            if (ctx.lights[std::size_t(l.light)].rtSlot > 0)
+                for (int f = 0; f < l.tiles; ++f) ctx.rtShadow.glassOut[std::size_t(l.firstTile + f)] = 1;
+    }
     if (ctx.rtShadow.tinted && ctx.rtShadow.img && ctx.rtShadow.img->ran) {
         ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
         if (ctx.rtShadow.sunTraced)
@@ -6257,6 +6424,10 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
             if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
                 mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
                 fu.fa_env_horizon[3] = 0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
+                // MeshRenderer.cutoutShadow (M127.2): 2 tells shadow_fs to vary the cut over the surface.
+                const CutoutShadow cutout = rep.mr->cutoutShadow;
+                if (cutout == CutoutShadow::Soft || (cutout == CutoutShadow::Auto && pd.clip && gpu.scene_a2c(false)))
+                    fu.fa_layers_c[3] = 2.0f;
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
             }
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -7919,6 +8090,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
         ctx.rtShadow.settle();
         if (ctx.rtShadow.img && ctx.rtShadow.img->ran && ctx.rtShadow.img->texture.id)
             ctx.screenView = ctx.rtShadow.img->texture;
+        ctx.tint.view = gpu::View{};
+        if (ctx.tint.res.valid())
+            if (const Target* tt = transient_targets().get(pc.handle(ctx.tint.res)))
+                ctx.screenView = ctx.tint.view = tt->texView;
         // The per-pixel GI image (M79-P4b-1), only when its kernel ran this frame (it had a TLAS): the denoised transient, else the kernel's own image.
         ctx.giPixel.view = gpu::View{};
         if (ctx.giPixel.on && ctx.giPixel.img && ctx.giPixel.img->ran) {
@@ -9203,6 +9378,52 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     if (ctx.rtMany.want && ctx.postPlan.prepass.valid() && ctx.postPlan.gbufferAlbedo.valid() &&
         ctx.postPlan.gbufferMaterial.valid() && rtScene.active())
         rt_many_passes(ctx, rtShadowRes, rtShadowUnpackedRes);
+    // M127.2: without rays, the image of the coloured shadows is made from the prepass and the maps of the translucent casters
+    // (shadow_tint.h).
+    ctx.tint.res = ResourceId{};
+    ctx.tint.view = gpu::View{};
+    if (ctx.tint.plan.on && ctx.postPlan.prepass.valid() && ctx.doMainPass) {
+        render::ShadowTintPlan& tint = ctx.tint.plan;
+        const Mat4 unproject = fr.cam.drawViewProj.inverse();
+        std::memcpy(tint.screen.invViewProj, unproject.m, sizeof tint.screen.invViewProj);
+        TransientDesc md;
+        md.width = tint.width;
+        md.height = tint.height;
+        md.format = render::ShadowTint::maps_format();
+        md.label = plan.name + "/shadow-tint-maps";
+        const ResourceId mapsRes = graph.create_transient(md);
+        TransientDesc sd;
+        sd.width = ctx.camPx.w * 2;
+        sd.height = ctx.camPx.h;
+        sd.format = render::ShadowTint::screen_format();
+        sd.label = plan.name + "/shadow-tint";
+        const ResourceId tintRes = ctx.tint.res = graph.create_transient(sd);
+        for (const render::TintDraw& d : tint.draws) stats.translucentShadowCasters += d.instances;
+        stats.translucentShadowBytes += std::uint64_t(md.width) * std::uint64_t(md.height) * 8u +
+                                        std::uint64_t(sd.width) * std::uint64_t(sd.height) * 16u;
+        add("shadow-tint-maps", {}, {mapsRes}, [this, &ctx, mapsRes](const PassContext& c) {
+            const Target* maps = transient_targets().get(c.handle(mapsRes));
+            if (!maps) return;
+            gpu::CommandList& cl = gpu.commands();
+            auto pass = render::pass_into(*maps, "shadow-tint-maps");
+            pass.colorLoad = gpu::LoadAction::Clear;
+            cl.begin_pass(pass);
+            shadowTint.draw_maps(cl, ctx.tint.plan, gpu.sampler(SamplerKind::LinearRepeat), stats.drawCalls);
+            cl.end_pass();
+        });
+        add("shadow-tint", {mapsRes, ctx.postPlan.prepass.res}, {tintRes},
+            [this, &ctx, mapsRes, tintRes](const PassContext& c) {
+                const Target* maps = transient_targets().get(c.handle(mapsRes));
+                const Target* image = transient_targets().get(c.handle(tintRes));
+                const Target* pre = ctx.postPlan.prepass.target(c);
+                if (!maps || !image || !pre) return;
+                gpu::CommandList& cl = gpu.commands();
+                cl.begin_pass(render::pass_into(*image, "shadow-tint"));
+                shadowTint.draw_screen(cl, ctx.tint.plan, gpu.fullscreen_triangle(), pre->texView, maps->texView,
+                                       gpu.sampler(SamplerKind::Nearest), stats.drawCalls);
+                cl.end_pass();
+            });
+    }
     // Ray traced reflections (M79-P3a-1/2, rt_reflect.hlsl): one compute pass after the TLAS, the prepass and the G-buffer (a mirror ray under the sharp
     // cutoff, raysPerPixel glossy rays up to the limit, then the denoiser); the screen-space
     // reflections' trace pass (planned in plan_job, declared with the post stack) composites the images. A device that refuses the kernel or the
@@ -9709,6 +9930,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         std::vector<ResourceId> reads;
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
+        if (ctx.tint.res.valid()) reads.push_back(ctx.tint.res);
         if (rtShadowPlainRes.valid()) reads.push_back(rtShadowPlainRes);
         if (rtShadowUnpackedRes.valid()) reads.push_back(rtShadowUnpackedRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);

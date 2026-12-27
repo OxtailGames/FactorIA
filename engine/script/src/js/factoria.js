@@ -7062,8 +7062,9 @@
     // Crowd agents handed to the frame in each tier (Full and Baked also in meshes, the cards also in impostors), crowdDropped the agents
     // left out (past QualityLimits.maxCrowdAgents or of a Crowd that cannot be drawn) and crowdDrawCalls the crowd draw calls.
     // geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold
-    // and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. Throws
-    // without graphics. The same numbers as the game.render_stats command and the perf.measure render fields.
+    // and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. translucentShadowCasters counts the
+    // instances and particles drawn into the maps of the coloured shadows made without ray tracing, translucentShadowBytes
+    // their memory. Throws without graphics. The same numbers as the game.render_stats command and the perf.measure render fields.
     renderStats() {
       const s = N.renderStatsNow();
       if (s === null) throw new Error("game.renderStats(): this run has no renderer, so nothing is drawn. Run the tests with graphics (headless needs Mesa/EGL on Linux)");

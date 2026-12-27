@@ -45,7 +45,7 @@ void forget_view(gpu::Device& device, VsmView& v) {
 }
 
 // Everything that shapes the shadow of an item but its box.
-std::uint64_t caster_signature(const MeshItem& mi) {
+std::uint64_t caster_signature(const MeshItem& mi, bool alphaToCoverage) {
     std::uint64_t h = mix(0x51ull, std::uint64_t(reinterpret_cast<std::uintptr_t>(mi.mesh)));
     h = mix(h, mi.mesh ? mi.mesh->geometryVersion : 0);
     if (mi.mesh)
@@ -62,6 +62,10 @@ std::uint64_t caster_signature(const MeshItem& mi) {
     }
     h = mix(h, mi.paramsHash);
     h = mix(h, mi.colorsHash);
+    h = mix(h, mi.rtGlass);  // the parts a coloured shadow may leave out of the pages (M127.2)
+    // MeshRenderer.cutoutShadow: "auto" follows the alpha to coverage of the picture.
+    const CutoutShadow cutout = mi.mr->cutoutShadow;
+    h = mix(h, std::uint64_t(cutout) * 2 + std::uint64_t(cutout == CutoutShadow::Auto && alphaToCoverage));
     if (mi.material) {
         h = mix(h, std::uint64_t(reinterpret_cast<std::uintptr_t>(mi.material)));
         h = mix(h, std::uint64_t(mi.material->generation));
@@ -653,7 +657,7 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
 }
 
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
-                 std::uint64_t frame) {
+                 bool alphaToCoverage, std::uint64_t frame) {
     VsmView& view = s.views[std::size_t(job.view)];
     const std::size_t total = opaque.size() + blended.size();
     job.boxes.resize(total);
@@ -679,7 +683,7 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
             mi.material && mi.material->ok &&
             (mi.material->programs[kProgShadow].shader.id || mi.material->programs[kProgShadowSkin].shader.id);
         const bool always = windy || mi.geoAnim || shaded || (mi.tex && mi.tex->live);
-        job.signatures[i] = always ? 0 : caster_signature(mi);
+        job.signatures[i] = always ? 0 : caster_signature(mi, alphaToCoverage);
         job.kinds[i] = always ? 2 : 1;
     };
     // One reference for the workers: std::function keeps that inside itself, so a still frame allocates nothing here.
@@ -819,13 +823,21 @@ void vsm_gather(VsmJob& job, const std::vector<MeshItem>& opaque, const std::vec
                 const std::size_t end = group.shadowEnd;
                 VsmRun run{int(r), list, bi, std::uint32_t(job.mats.size()), 0, std::uint32_t(job.extra.size())};
                 MaterialAsset* mat = items[group.rep].material;
-                for (std::size_t i = group.rep; i < end; ++i) {
-                    const MeshItem& mi = items[i];
-                    if (!mi.casts || mi.vsmBox < 0 || !vsm_reaches(job, r, mi.vsmBox)) continue;
-                    job.mats.push_back(mi.model);
-                    job.refs.push_back({list, i});
-                    if (mat && mat->ok && mat->instanceVec4 > 0) append_instance_extra(job.extra, mi, *mat, cache);
-                }
+                // The casters of a coloured shadow go last, so that a run can be drawn without them.
+                std::uint64_t glassParts = ~std::uint64_t(0);
+                for (int pass = 0; pass < 2; ++pass)
+                    for (std::size_t i = group.rep; i < end; ++i) {
+                        const MeshItem& mi = items[i];
+                        if ((mi.rtGlass != 0) != (pass == 1)) continue;
+                        if (!mi.casts || mi.vsmBox < 0 || !vsm_reaches(job, r, mi.vsmBox)) continue;
+                        job.mats.push_back(mi.model);
+                        job.refs.push_back({list, i});
+                        if (mat && mat->ok && mat->instanceVec4 > 0) append_instance_extra(job.extra, mi, *mat, cache);
+                        if (pass == 0) continue;
+                        ++run.glass;
+                        glassParts &= mi.rtGlass;
+                    }
+                if (run.glass > 0) run.glassParts = glassParts;
                 run.count = std::uint32_t(job.mats.size()) - run.first;
                 if (run.count > 0) job.runs.push_back(run);
                 ++bi;

@@ -322,6 +322,11 @@ std::vector<FeatureDef> build_table() {
          "Vulkan, Metal, OpenGL 4.3) and read back. GLES3 and WebGL2 draw the whole copy of the texture, at most 4096 "
          "texels a side, whose levels texture streaming (factoria.json render.textureStreaming) takes in and out.",
          nullptr},
+        {"translucentShadows", "half+float32+depth",
+         "Coloured shadows from shadow maps (M127.2): glass, and blended meshes with MeshRenderer.translucentShadow, "
+         "throw the shadow of the sun and of 3 local lights in their own colour, without ray tracing. Where it is "
+         "missing they cast a solid shadow (docs/rendering/RENDERING_TINTED_SHADOWS.md).",
+         nullptr},
         {"contactShadows", "depth",
          "Contact shadows: a short screen-space ray toward the light, marched against the depth prepass, adds fine "
          "shadows "
@@ -808,6 +813,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"cascadedShadows", Feature::Lighting3D},
     {"virtualShadows", Feature::Lighting3D},
     {"virtualTextures", Feature::Mesh3D},
+    {"translucentShadows", Feature::Lighting3D},
     {"pointShadows", Feature::Lighting3D},
     {"spotShadows", Feature::Lighting3D},
     {"reflectionProbes", Feature::Lighting3D},

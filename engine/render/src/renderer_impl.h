@@ -85,6 +85,7 @@
 #include "occlusion.h"
 #include "render_scene.h"
 #include "renderer_ssao.h"
+#include "shadow_tint.h"
 #include "renderer_ssgi.h"
 #include "font_set.h"
 #include "frame_graph.h"
@@ -252,7 +253,8 @@ struct Renderer::Impl {
     WaterFx
         waterFx;  // the copy of the picture and the shaders of Water2D, DistortionZone2D and fa_scene_color (water2d.h)
     Ssao ssao;    // PostProcess.ssao*: the ambient occlusion passes of each camera (renderer_ssao.h)
-    Ssgi ssgi;    // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
+    render::ShadowTint shadowTint;  // the coloured shadows without rays (M127.2, shadow_tint.h)
+    Ssgi ssgi;  // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
     SceneFx
         sceneFx;  // depth of field and motion blur (renderer_dof.h): its shaders, pipelines and the autofocus of each camera
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
@@ -1637,6 +1639,12 @@ struct Renderer::Impl {
     std::vector<std::pair<const std::string*, std::vector<int>>> materialGroups;  // split_by_material's scratch
     void collect_lights(DrawContext& ctx);
     void shadow_bounds(DrawContext& ctx);
+    // Shadows of what is not solid, without rays (M127.2). tint_mark, before the casters are batched: the parts of the translucent casters of a job that can
+    // write the image (they go last in their shadow runs). tint_plan, once the prepass is planned: the views, the lights and the draws.
+    bool tint_wanted(const DrawContext& ctx) const;  // whether this job may write the image at all
+    void tint_mark(DrawContext& ctx);
+    void tint_plan(DrawContext& ctx);
+    void tint_pages(DrawContext& ctx);  // called by tint_plan
     void cull_and_batch(DrawContext& ctx);
     void plan_transmission(DrawContext& ctx);
     void plan_water3d(DrawContext& ctx, bool draws);

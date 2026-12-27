@@ -327,7 +327,7 @@ private:
         // subsurface (M73.5, subsurface_of: strength, radius, colour rgb), then the hair (M82): hair, hairShift, hairSecondaryShift,
         // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of, then the leaf light (M111.2): leafTransmission,
         // leafTransmissionColor rgb, leafBacklightFalloff
-        std::array<float, 45> shading;
+        std::array<float, 46> shading;
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
         int lightChannels = 1;          // light_channels_of()

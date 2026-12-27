@@ -156,6 +156,12 @@ the frames before it. A fast, bright particle would blend with that history and 
 draws, and a particle writes no motion vector of its own. The mask holds the pixels a particle covers now: it does not clear the trail it left earlier
 ([UPSCALING.md](UPSCALING.md), "Temporal antialiasing").
 
+## Shadows: `castShadow`
+
+`ParticleEmitter.castShadow` (default false) lets smoke, dust or steam darken and colour what is under it, with shadow
+maps: the sun and up to three local lights ([RENDERING_TINTED_SHADOWS.md](rendering/RENDERING_TINTED_SHADOWS.md),
+"Shadows of particles").
+
 ## Determinism and `seed`
 
 The random numbers of an emitter come from its own generator, seeded from the entity's id (never `world.rng()`), so the same scene
@@ -415,5 +421,6 @@ The loop for a good effect: `vfx.create`, edit, `vfx.check`, `vfx.budget` (phone
 (error), a `subEmitters` with an unknown event or key, or none (or two) of `emitter`, `prefab` and `entity` (error), a zero
 `collisionPlane` normal (error), and settings that do nothing (warning): collision without `worldSpace` or on a screen-space
 emitter, a flipbook without a `texture`, `shape: "mesh"` without a `shapeMesh`, a `trail` of `"emitter"` without `worldSpace`, too many
-flipbook frames, sub-emitters nested too deep, a sub-emitter that sets `worldSpace`. What only shows at run time (a prefab that cannot be read, an
+flipbook frames, sub-emitters nested too deep, a sub-emitter that sets `worldSpace`, `castShadow` on an `additive` or screen-space
+emitter. What only shows at run time (a prefab that cannot be read, an
 `"entity"` that has no emitter, a mesh that cannot be loaded) is logged once with the emitter's entity id.

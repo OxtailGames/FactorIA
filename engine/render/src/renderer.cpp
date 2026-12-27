@@ -97,6 +97,8 @@ Json RenderStats::to_json() const {
              {"geometryCaches", geometryCaches},
              {"geometryCacheVertices", geometryCacheVertices},
              {"geometryCacheBytes", geometryCacheBytes},
+             {"translucentShadowCasters", translucentShadowCasters},
+             {"translucentShadowBytes", translucentShadowBytes},
              {"materials", materials},
              {"materialFallbacks", materialFallbacks},
              {"materialResolves", materialResolves},
@@ -859,6 +861,7 @@ void Renderer::shutdown() {
         im.underwaterFx.release();
         im.volFx.release();
         im.sssFx.release();
+        im.shadowTint.release();
         im.ramps.destroy();
         im.terrains.destroy();
         im.waters.destroy();

@@ -369,6 +369,10 @@ struct RenderStats {
     int geometryCaches = 0;
     int geometryCacheVertices = 0;
     std::uint64_t geometryCacheBytes = 0;
+    // Coloured shadows from shadow maps (M127.2), summed over the cameras: the instances (meshes and particles, once per
+    // view of the maps that holds them) drawn into the maps of what goes through the translucent ones, and the memory of those maps and of the images made from them. 0 with none in view.
+    int translucentShadowCasters = 0;
+    std::uint64_t translucentShadowBytes = 0;
     // Subsurface scattering (M73.5), summed over the cameras of the frame.
     int subsurfaceCameras =
         0;  // cameras that scattered the light of MeshRenderer.subsurface (0 when none could: no prepass, no RGBA16F)
