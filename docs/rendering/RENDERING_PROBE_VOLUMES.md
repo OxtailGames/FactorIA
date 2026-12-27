@@ -129,8 +129,12 @@ first), a checker of the probe cells, magenta where probes are not used (inside 
 - `render.light_probes`: `volumes: [{id, bricks, probes, invalid, moved, levels: [{spacing, bricks}], hours, bytes, enabled, stale}]` and
   `unbakedVolumes`.
 
+## In the editor
+
+With View > Show light probes on, the viewport draws the bricks of a baked volume as wire boxes, coloured by level as the debug view is,
+where the component's `showGizmo` is on and its entity is active (512 boxes at most: a scene with more shows every second, third... one).
+
 ## Not done yet
 
-Loading a streamed world's chunks one by one (the whole file is read with the scene), probes that update while the game runs, and editor
-gizmos (`showGizmo` is stored for them). A baked volume does not change when a wall breaks or a lamp moves: use a `RealtimeGI` grid for
-that.
+Loading a streamed world's chunks one by one (the whole file is read with the scene) and probes that update while the game runs. A baked
+volume does not change when a wall breaks or a lamp moves: use a `RealtimeGI` grid for that.
