@@ -14,6 +14,7 @@
 #include "editor_internal.h"
 #include "fa/runtime/engine.h"
 #include "fa/toolui/widgets/lists.h"
+#include "files_rows.h"
 #include "imgui.h"
 
 using namespace fa;
@@ -89,7 +90,9 @@ struct Rig {
 
     toolui::Ui& ui() { return ed->shell_->ui(); }
     void frame() {
+        ed->projBrowser_.wanted = true;  // as while the panel is in front: it reads the project when something changed
         ed->poll_files();
+        ed->projBrowser_.windowFocused = true;  // the dock is not built here: the panel was not "just come back to"
         ed->shell_->begin(1000, 700, 1.0f, 0.0f);
         ui().column("area", toolui::Layout{.minHeight = 0.0f, .grow = 1.0f});
         ed->declare_files_panel();
@@ -160,6 +163,33 @@ struct Rig {
 };
 
 }  // namespace
+
+TEST_CASE("files move: what the panel refuses as a name, and what a drop asks to move") {
+    ProjectBrowser pb;
+    for (const char* path : {"assets/a.wav", "assets/b.wav", "assets/hero.anim.json"}) {
+        BrowserFile f;
+        f.path = path;
+        pb.listing.files.push_back(f);
+    }
+    const auto problem = [&](const char* value) {
+        return !rename_problem(pb, "assets/a.wav", false, value).empty();
+    };
+    CHECK_FALSE(problem("a.wav"));  // as it was
+    CHECK_FALSE(problem("A.wav"));  // only the case
+    CHECK_FALSE(problem("c.wav"));
+    CHECK_FALSE(problem("c.WAV"));
+    for (const char* bad : {"", "x/y.wav", "x\\y.wav", "a?.wav", ".c.wav", "c.wav.", "c.wav ", "B.wav", "c.ogg", "c"})
+        CHECK_MESSAGE(problem(bad), bad);
+    CHECK(stem_bytes("hero.anim.json") == 4);
+    CHECK(stem_bytes("a.wav") == 1);
+    CHECK(stem_bytes("LICENSE") == 0);
+
+    CHECK_FALSE(move_into_args({"assets"}, "assets"));       // onto itself
+    CHECK_FALSE(move_into_args({"assets"}, "assets/deep"));  // into its child
+    CHECK_FALSE(move_into_args({"assets/a.wav"}, "assets"));  // there already
+    CHECK(*move_into_args({"assets/a.wav", "art/c.wav"}, "art") == Json{{"from", "assets/a.wav"}, {"to", "art/a.wav"}});
+    CHECK(*move_into_args({"art/c.wav"}, "") == Json{{"from", "art/c.wav"}, {"to", "c.wav"}});
+}
 
 TEST_CASE("files move: the open scene follows, one undo step takes it back and redo moves it again") {
     Rig r;
@@ -257,7 +287,9 @@ TEST_CASE("files move: F2 renames the file, asks when more than one other file c
 
     r.frame();
     r.click(r.file("assets/a.wav"));
-    r.press(UiKey::F2);
+    r.ed->rename_menu_item("assets/a.wav", false).action();
+    r.frame();
+    r.frame();
     r.type("hero");
     r.press(UiKey::Enter);
     REQUIRE(r.until([&] { return r.has("/buttons/move"); }));
@@ -303,4 +335,14 @@ TEST_CASE("files move: files and folders dragged onto a folder move there, and o
     REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
     CHECK(r.exists("scripts/art/keep.txt"));
     CHECK_FALSE(r.exists("art/keep.txt"));
+
+    // F2 on a folder of the tree: nothing else names what is in it, so it does not ask.
+    REQUIRE(r.settled());
+    r.click(r.folder("scripts/art"));
+    r.press(UiKey::F2);
+    r.type("pictures");
+    r.press(UiKey::Enter);
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
+    CHECK(r.exists("scripts/pictures/keep.txt"));
+    CHECK(r.ed->projBrowser_.query.folder == "scripts/pictures");
 }

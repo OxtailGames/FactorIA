@@ -168,10 +168,14 @@ std::string spliced(const std::string& source, std::vector<Edit>& edits,
 std::string kind_suffix(const std::string& path) {
     const std::string lower = to_lower(name_of(path));
     for (const char* s :
-         {".scene.json", ".prefab.json", ".material.json", ".vfx.json", ".timeline.json", ".daycycle.json",
-          ".weather.json", ".visemes.json", ".moods.json", ".animgraph.json", ".worldmap.json", ".biomes.json",
-          ".table.json", ".song.json", ".level.json", ".voxel.json", ".rewrite.json", ".import.json", ".image.json",
-          ".terrains.json", ".impostor.json"})
+         {".anim.json",       ".anim.js",    ".animgraph.json", ".archive.json",  ".audio.json",    ".biomes.json",
+          ".daycycle.json",   ".image.json", ".impostor.json",  ".import.json",   ".kit.json",      ".level.json",
+          ".levelbake.json",  ".lightmap.json",                 ".material.json", ".mcp.js",        ".model.json",
+          ".moods.json",      ".motiondb.json",                 ".note.json",     ".perf.json",     ".prefab.json",
+          ".probe.json",      ".rewrite.json",                  ".rig.json",      ".scene.json",    ".scriptmap.json",
+          ".sfx.json",        ".song.json",  ".table.json",     ".terrains.json", ".test.js",       ".tileset.json",
+          ".timeline.json",   ".vfx.json",   ".visemes.json",   ".voxel.json",    ".weather.json",  ".world.json",
+          ".worldmap.json"})
         if (ends_with(lower, s)) return s;
     return fs::extension(lower);
 }

@@ -254,7 +254,11 @@ TEST_CASE("assets.move: names the engine reads by convention follow (tables, dia
 }
 
 TEST_CASE("assets.move: a rename that only changes the case, under the Windows file rules") {
-    fs::set_windows_rules(true);
+    struct Rules {
+        const bool was = fs::windows_rules();
+        Rules() { fs::set_windows_rules(true); }
+        ~Rules() { fs::set_windows_rules(was); }
+    } rules;
     Project p;
     make_project(p.tmp);
     const auto r = p.move("assets/hero.png", "assets/Hero.png");
@@ -290,6 +294,7 @@ TEST_CASE("assets.move: what it refuses, with a way out") {
         R"({"format":"factoria.project/1","name":"g","localization":{"languages":["en"]}})");
     put(p.tmp, "build/out.txt", "o");
     put(p.tmp, "assets/sub/x.txt", "x");
+    put(p.tmp, "assets/walk.anim.json", "{}");
     const auto before = tree(p.tmp);
     const auto missing = p.move("assets/hero.pgn", "assets/x.png");
     CHECK(error_code(missing) == "not_found");
@@ -300,6 +305,7 @@ TEST_CASE("assets.move: what it refuses, with a way out") {
     CHECK(error_code(p.move("assets/hero.png", "../hero.png")) == "invalid_argument");
     CHECK(error_code(p.move("assets/hero.png", "assets/hero.jpg")) == "invalid_argument");
     CHECK(error_code(p.move("scenes/main.scene.json", "scenes/main.json")) == "invalid_argument");
+    CHECK(error_code(p.move("assets/walk.anim.json", "assets/walk.json")) == "invalid_argument");
     CHECK(error_code(p.move("assets/hero.png", ".git/hero.png")) != "ok");
     CHECK(error_code(p.move("assets/hero.png", "build/hero.png")) == "protected_path");
     CHECK(error_code(p.move("build/out.txt", "assets/out.txt")) == "protected_path");
