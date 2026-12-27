@@ -38,8 +38,8 @@ else the glTF part's; `ior` 1 to 3, `thickness` 0 to 1000 m, `attenuationDistanc
 - *Ambient occlusion.* It traces the mask `Opaque | Cutout`: glass occludes nothing, as before.
 - *Reflections.* They trace `Opaque | Cutout | Blended` (`kRtMaskSurfaces`): they hit glass as a solid surface of its own colour, as they did.
 - *Refraction rays.* They trace `Refractive` for the primary ray and `Opaque | Cutout | Blended` for the rest.
-- *Starting surface.* A ray never hits the surface it starts from: it starts at `position + dir * (user0.x + user0.y * t)`, 2 cm plus 2 mm per metre of
-  the segment it ended. A shell thinner than that offset is not refracted correctly (the ray starts behind it).
+- *Starting surface.* A ray never hits the surface it starts from: it starts at `position + dir * (user0.x + user0.y * t)`, 1 mm plus 0.1 mm per metre of
+  the segment it ended (the walls of nested volumes are millimetres apart). A shell thinner than that offset is not refracted correctly (the ray starts behind it).
 
 ## The kernel (`rt_refract`)
 

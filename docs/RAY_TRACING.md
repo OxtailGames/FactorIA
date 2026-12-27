@@ -158,14 +158,14 @@ cost of one ray per pixel and one image (RGBA32F, the size of the camera: 16 byt
 
 What casts: every traced mesh whose `MeshRenderer.castShadows` is on (the scene's acceleration structures, "Which objects are traced"). A **blended**
 (translucent) mesh casts a solid shadow, as it does in the shadow map; a cutout casts the shadow of its opaque texels ("What a ray sees"). No
-caster loses its shadow ("Soft shadows", below).
+caster loses its shadow ("Soft shadows", below; glass can, see next).
 
 **Glass throws a coloured shadow.** A mesh that transmits (`transmission` above 0) and casts shadows does not block the shadow rays. A second
-pass, `rt-shadows-tint`, walks each pixel's ray to the sun and to each traced local light through up to 8 layers of glass: each thin sheet keeps
-colour x `transmission` x (1 - `metallic`) x (1 - F0), a volume the same with Beer-Lambert over the distance inside and F0 at both faces. The
-light is multiplied by the result. The ray is not bent (no caustics); the colour is taken toward the light's centre and not denoised (sharp
-edges even in `soft`); its textures do not count. `MeshRenderer.solidShadow: true` keeps it solid, as does a backend without the kernel.
-Cut-outs, impostor cards and shells are shadowed by the maps meanwhile (solid under glass). The path tracer tints too; reflections, `gi` do not.
+pass, `rt-shadows-tint`, walks each pixel's ray to the sun and to each traced local light through up to 8 layers of glass: a thin sheet keeps
+colour x `transmission` x (1 - `metallic`) x (1 - F0), a volume the same with Beer-Lambert inside and F0 at each face, also from within. The light is multiplied by the result: no bending (no caustics), no textures, not denoised (sharp in `soft`).
+`MeshRenderer.solidShadow: true` keeps it solid, as do a backend without the kernel, a light that is not traced and a view with no traced
+shadows. Terrain, cut-outs, full materials, blended surfaces, impostors, shells and fog get a traced light as if it were not there.
+The path tracer tints too, reflections and `gi` not.
 
 ### Soft shadows
 
@@ -331,7 +331,7 @@ A traced reflection sees glass as a solid surface with its own colour; the ambie
 a pixel whose ray meets no glass, a camera that cannot make the refraction images, a mesh left out of the traced scene (terrain, impostors,
 meshes over `maxInstances`, a mesh whose structure is not built yet). The engine warns once when the device refuses the kernel.
 
-Limits: a shell thinner than 2 cm (the offset a ray starts at after an interface) is not refracted correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; with `surfaces` `flat` the glass is faceted. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
+Limits: a shell thinner than 1 mm (the offset after an interface, plus 0.1 mm per metre) is not refracted correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; with `surfaces` `flat` the glass is faceted. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
 size) and the acceleration structures.
 
 ## Global illumination

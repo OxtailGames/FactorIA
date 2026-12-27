@@ -92,11 +92,23 @@ see it. While `RtSceneStats::tintCasters` is above 0, one more pass, `rt-shadows
 a copy of the finished shadow image, the right half one packed RGB8 per light (`r` the sun, `g`, `b`, `a` the three local lights; white: nothing
 in the way). For each pixel and light that the solid casters do not already shadow, `rt_glass_shadow` walks closest hits of `Tint` for at most
 `kRtMaxShadowLayers` = 8 surfaces, with the stack of media of the refraction: a sheet multiplies `albedo * transmission * (1 - metalness) *
-(1 - F0)`, a volume the albedo and transmission where the ray enters, `1 - F0` at both faces and Beer-Lambert over the distance inside. One ray to
-the light's centre, no noise, no denoiser. The lit pass reads it with `fa_ct_b.y` / `.w` = 2 (`fa_rt_tint`, multiplied into the light's colour);
-a texel with glass in the way does not take the shadow map, where the glass is solid. The programs that cut fragments (`FA_ALPHA_CLIP`: cut-out materials and parts, impostor cards, shells) hold none of that code, because Apple's pipeline compiler fails on them with it; while the image is tinted the renderer gives their draws no mask (`cuts_fragments`, `renderer_draw.cpp`; a mesh with one cut-out part counts whole) and draws the local lights' maps for them, so under glass they are shadowed as if it were solid. The same walk colours the sun at the hits of the refraction
-and the path tracer (`FA_RT_TINT`); the other kernels that shade hits test `CastsShadow | Tint` and take glass as solid. A scene without such
-glass declares no pass and keeps the one-width image.
+(1 - F0)`, a volume the albedo and transmission where the ray enters, `1 - F0` at both faces and Beer-Lambert over the distance inside the
+medium that wins there. While the scene has tinted volumes (`RtSceneStats::tintVolumes`; `user1.z`, and `sunDir.w` = 2 for the hit kernels) the
+walk first finds those that hold its origin (`rt_media_at_origin`, mask `Tint`): a point under water starts in the water, and the way out of
+such a volume takes its colour as well, since the ray never went in. That is one more walk per pixel and light. One ray to the light's centre,
+no noise, no denoiser. The same walk colours the sun at the hits of the refraction and the path tracer (`FA_RT_TINT`); the other kernels that
+shade hits test `CastsShadow | Tint` and take glass as solid. A scene without such glass declares no pass and keeps the one-width image.
+
+**The maps lose the traced glass.** While the pass runs, the parts in `Tint` are not drawn into the maps of the lights the image carries (the
+sun's cascades and the traced local lights) of the cameras that have the image (`RtScene::mark_glass`, `MeshItem::rtGlass`; `build_batches` puts
+them last in each run, so a run is drawn short). The lit pass then treats a tinted texel as any other: the darker of the mask and the map (where
+it reads the maps at all, "No caster loses its shadow"), times the colour (`fa_ct_b.y` / `.w` = 2, `fa_rt_tint`; the built-in light loop puts
+it in the light's factor, `light()` materials get it in `LightSample.color`). So a caster the rays do not see keeps its shadow behind glass, and
+no dark rim forms. The other side of the rule: a receiver that does not read the colour gets the light as if that glass were not there. Those are
+terrain, fog, full materials, blended surfaces (other glass included), and the programs that cut fragments (`FA_ALPHA_CLIP`: cut-out materials
+and parts, impostor cards, shells), which hold none of the code because Apple's pipeline compiler fails on them with it. A light that is not
+traced, a view without the image (render textures, probes, captures) and a frame whose pass did not run draw the glass in the maps, solid. The
+choice is made for each view before its maps are drawn, and the maps are drawn every frame, so nothing stale is left when it changes.
 
 ## Fallbacks and cost
 
