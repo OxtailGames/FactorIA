@@ -82,16 +82,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint cap = g_many.cfg.z;
     if ((g_many.cfg.y & kRtManyHistory) != 0u) {
         const float4 world = float4(p.shade.position, 1.0);
-        const float4 clip = float4(dot(g_many.prevViewProj0, world), dot(g_many.prevViewProj1, world), dot(g_many.prevViewProj2, world),
+        const float4 prevClip = float4(dot(g_many.prevViewProj0, world), dot(g_many.prevViewProj1, world), dot(g_many.prevViewProj2, world),
                                    dot(g_many.prevViewProj3, world));
-        if (clip.w > 1.0e-6) {
-            float2 uv = (clip.xy / clip.w) * float2(0.5, -0.5) + 0.5;
+        if (prevClip.w > 1.0e-6) {
+            float2 uv = (prevClip.xy / prevClip.w) * float2(0.5, -0.5) + 0.5;
             if ((g_many.cfg.y & kRtManyVelocity) != 0u) {
                 const float2 mv = g_velocity.Load(int3(id.xy, 0)).rg;
                 if (abs(mv.x) < 512.0 && abs(mv.y) < 512.0) uv = (float2(id.xy) + 0.5) * g_params.image.zw + mv;
             }
             // The previous camera's view depth of the point: w for a perspective camera, this frame's for an orthographic one.
-            const float expected = g_params.camera.w > 0.5 ? p.depth : clip.w;
+            const float expected = g_params.camera.w > 0.5 ? p.depth : prevClip.w;
             const float2 q = uv * g_params.image.xy - 0.5;
             const int2 base = int2(clamp(floor(q), -1.0e6, 1.0e6));
             const float2 f = q - floor(q);
@@ -136,5 +136,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float weight = 0.0;
     if (chosen >= 0 && chosenTarget > 0.0 && count > 0u) weight = weights / (float(count) * chosenTarget);
     if (!isfinite(weight)) weight = 0.0;
-    g_out[id.xy] = rt_many_store(chosen, chosenSeed, min(count, cap), weight, chosen >= 0 ? g_gridLights[chosen].id : 0u);
+    uint chosenId = 0u;  // no light: the buffer must not be read at -1
+    if (chosen >= 0) chosenId = g_gridLights[chosen].id;
+    g_out[id.xy] = rt_many_store(chosen, chosenSeed, min(count, cap), weight, chosenId);
 }
