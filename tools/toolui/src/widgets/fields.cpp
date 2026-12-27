@@ -124,7 +124,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     if ((response.focused || response.focusGained) && !state.active) {
         state.active = true;
         state.before = edit.text;
-        text_edit::select_all(edit);
+        if (!response.focusResumed) text_edit::select_all(edit);
         state.keepSelection = response.pressed || response.clicked();
     }
 

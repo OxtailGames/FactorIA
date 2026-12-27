@@ -256,6 +256,11 @@ void Ui::set_focus(std::string_view id) {
     move_focus(std::string(id), io.focusVisible);
 }
 
+void Ui::give_back_focus(std::string_view id) {
+    set_focus(id);
+    if (!focus_.empty() && focus_ == id) io_->pending[focus_].focusResumed = true;
+}
+
 void Ui::move_hot(const std::string& id) {
     if (id == hot_) return;
     hot_ = id;

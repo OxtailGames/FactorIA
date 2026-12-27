@@ -367,6 +367,9 @@ public:
     // set_focus() moves the keyboard from code: the node may be declared later in the build in progress. A node behind a
     // dialog does not get it, and during a build neither does one that the build ends up not declaring.
     void set_focus(std::string_view id);
+    // set_focus() for a node that had the keyboard and lent it (to a search over the window): a text field finds its
+    // caret and selection where they were instead of selecting all of its text.
+    void give_back_focus(std::string_view id);
     void set_hot(std::string_view id) { hot_ = id; }
     void set_pressed(std::string_view id) { pressed_ = id; }
     const std::string& focus() const { return focus_; }
