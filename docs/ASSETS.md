@@ -253,7 +253,7 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
 - `factoria validate` warns about a stale asset (`assets.json` pointer `/assets/<path>/provenance/recipe`, with the exact
   `factoria call assets.regenerate '{"path":"..."}'` in the hint) and about an input that no longer exists or cannot be
   read (restore it, or run the maker again with the new path).
-- In the editor, the Project panel marks a stale made asset with a "stale" badge ("no src" when an input is gone), has a
+- In the editor, the Project panel marks a stale made asset with the word "stale" on its tile ("no source" when an input is gone), has a
   Regenerate button (the selected asset, else every stale one) and a Regenerate item in the right-click menu; when a
   source of a made asset is saved a banner offers Regenerate or Not now.
 

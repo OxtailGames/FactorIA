@@ -6,13 +6,19 @@ The lightmap, terrain, cells, scene settings and graph panels are on [Editor: wo
 
 ## Project panel
 
-Panels > Project (a tab next to Console; the Panels button reopens it). A folder tree on the left (**Project** is every file; hidden
-folders, `build`, `node_modules`, `dist` and `export` are left out) and the files on the right: a thumbnail for pictures, a
-badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its path, type and size.
+Panels > Project (a tab next to Console; the Panels button reopens it). A folder tree on the left, with the number of files
+of each folder (**Project** is every file; hidden folders, `build`, `node_modules`, `dist` and `export` are left out), and
+on the right a grid of tiles: a thumbnail for pictures, a badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest, and a
+mark in the corner of an asset made by a recipe that is out of date or whose source is gone. Hover a file for its path,
+type and size. The project is read off the editor's main thread, so the window never stops; up to 50,000 files are listed,
+and the count line says so when a project has more.
 
 - **Type filter** (all, texture, audio, font, mesh, script, scene, prefab, material; the same types as `assets.list` and the
   Inspector's file lists, one classifier: `asset_type_of`) and **search** (case-insensitive part of the path; a search looks
-  through the whole project, not only the chosen folder). **Sort** by name, type or size.
+  through the whole project, not only the chosen folder). **Sort** by name, type or size, and **Desc** to reverse it.
+- **Keyboard.** The folders and the files work like the Hierarchy: the arrows move, Home, End and the page keys jump,
+  typing goes to the name that starts with those letters, left and right close and open a folder, Enter opens the file and
+  Delete asks to delete it.
 - **Meaning** (the checkbox next to the search box): the search box then takes a description, `a red potion`, `footstep
   on gravel`, `short loud sound`, and the panel runs `assets.search` (the command the AI uses) instead of matching the
   path. The first search measures the pictures, sounds and models that have no features yet, on its own thread (the
@@ -22,21 +28,29 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
   show their right-click menu like the tiles. The chosen folder is ignored: it searches the whole project. It searches again when the query, the type or the project's files
   change. `(some files not measured yet: search again)` means the project has more new files than one search measures
   (1500): the next search measures the rest. See docs/ASSETS.md, "Finding an asset: assets.search".
-- The listing is cached: the panel does not read the disk every frame. It reads again on **Refresh**, when you click into the
-  panel and after the editor itself writes or deletes a file (a command that changes files, such as `fs.write`, `fs.delete`,
-  `prefab.save` or `scene.save`, from you, the Console or the AI; or Save). A file another program adds shows up on Refresh.
-- **Drag a file** (the payload `FA_ASSET` is its project-relative path). Onto an Inspector file field: only a file of the field's
-  type is taken (a picture on `Sprite.texture`; a sound there is refused) and it is written like picking it from the list.
-  Onto the Viewport: a `.prefab.json` is spawned with `scene.spawn {prefab, position}` and the new entity is selected (one Undo
-  step). The position is the world point under the mouse: in 2D on the z = 0 plane; in 3D where the mouse ray meets the
-  ground plane (y = 0), and 10 units in front of the camera when it misses it (the ray points up or the ground is farther than
-  1000 units). Other types do nothing on the Viewport (the tooltip says only prefabs).
+- The list is read again on **Refresh**, when the window gains focus and after the editor itself writes or deletes a file (a
+  command that changes files, such as `fs.write`, `fs.delete`, `prefab.save` or `scene.save`, from you, the Console or the
+  AI; or Save). A file another program adds shows up on Refresh or when you come back to the window. The chosen folder, the
+  selected file and the scroll stay.
+- **Regenerate** makes the selected asset again from its recipe; with nothing made selected it becomes **Regenerate stale
+  (N)**. When the source of an asset changes, a notice offers the same.
+- Thumbnails are decoded off the main thread, only for the files on screen, and at most 48 MB of them are kept.
+- **Drag a file** (its project-relative path). Onto an Inspector file field: only a file of the field's type is taken (a
+  picture on `Sprite.texture`; a sound there is refused) and it is written like picking it from the list. Onto the Viewport:
+  a `.prefab.json` is spawned with `scene.spawn {prefab, position}` and the new entity is selected (one Undo step). The
+  position is the world point under the mouse: in 2D on the z = 0 plane; in 3D where the mouse ray meets the ground plane
+  (y = 0), and 10 units in front of the camera when it misses it (the ray points up or the ground is farther than 1000
+  units). Other types do nothing on the Viewport (the tooltip says only prefabs).
+- **Drag an entity from the Hierarchy onto a folder** to save it as a prefab there (`prefab.save`,
+  `<folder>/<entity id>.prefab.json`; onto **Project** it goes to `prefabs/`). One entity at a time, not while the game
+  runs, and never over a file that exists: the pointer says why. Undo deletes the file, unless it changed since.
 - **Double-click** a `.scene.json` to open it (with the same "Unsaved changes" question as File > Open Scene).
 - **Sprite sheets.** Select a picture that has a `sheet` entry in `assets.json` and a strip appears under the file list: a menu
   of its clips ("(all frames)" first) and the chosen clip playing, frame by frame at the clip's `fps`, the way a
   `SpriteAnimator` plays it (same code: padding and a non-looping clip's last frame included), with the frame number and
   range. A picture without a `sheet` entry shows no strip.
-- **Right-click** a file: **Show in Finder** (Explorer, file manager), **Copy path**, **Delete...** (asks first, then `fs.delete`;
+- **Right-click** a file (or the menu key): **Show in Finder** (Explorer, file manager), **Copy path**, **Regenerate** (a
+  made asset; off, with the reason, when an input is gone), **Check art** (a picture), **Delete...** (asks first, then `fs.delete`;
   it is not an Undo step, the file is gone from disk; the question lists up to ten references that would point nowhere, from
   `project.graph` ("Checking what uses it..." while it reads the project, "and N more" past ten), and the art actions of its type, each a popup with the main options of
   the command, **Preview** (the command's `dryRun`: it lists what it would do and writes nothing) and a button that runs it:

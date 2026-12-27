@@ -1,4 +1,4 @@
-// Autotest section P5: the Project panel's art actions (project_browser_actions.cpp).
+// Autotest section P5: the Project panel's art actions (files_actions.cpp).
 // Editor::at_section_P5(AtScript&) adds its steps to the script, called by at_build_tools_script in the order of the full run
 // (autotest_sections.h). The commands run in a child `factoria` process (child_command_job.h): with no factoria next to the editor
 // the section checks the error the popup shows instead and says so in the log.

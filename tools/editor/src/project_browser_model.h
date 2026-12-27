@@ -120,7 +120,7 @@ Vec3 drop_point_3d(Vec3 rayOrigin, Vec3 rayDir, float fallbackDistance = 10.0f, 
 // ------------------------------------------------------------------------------------------------ file actions (right-click menu)
 // The art commands the right-click menu runs on one file: a video becomes a sprite sheet, a picture's sheet is fixed, a picture is
 // traced to a vector, a dense mesh is retopologised. Which of them a file gets, the arguments each popup builds and the lines its result shows are decided here (no
-// ImGui, no engine), so tools/editor/tests/project_browser_tests.cpp covers them; project_browser_actions.cpp draws the popup and
+// ImGui, no engine), so tools/editor/tests/project_browser_tests.cpp covers them; files_actions.cpp draws the dialog and
 // runs the command in a child process.
 enum class BrowserAction { SheetFromVideo, FixSheet, TraceToVector, Retopologise };
 // The actions of a file, by its extension (any case): .mpg/.mpeg -> SheetFromVideo; .png -> FixSheet and TraceToVector; the other
