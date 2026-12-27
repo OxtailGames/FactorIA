@@ -1005,6 +1005,7 @@ void Engine::Impl::render(double dt) {
     ProfSystemScope prof(ProfSystem::Render);
     dt *= scripts.time_scale();
     update_visuals(*renderer, world);
+    renderer->set_streamed_cells(world, probe_cells());
     // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
     if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
@@ -2878,7 +2879,8 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     } caches{*I.renderer, I.renderer->geometry_cache_wait()};
     const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
     I.renderer->set_geometry_cache_wait(true);
-    if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
+    I.renderer->set_streamed_cells(I.world, I.probe_cells());  // a load that no frame has followed yet
+    if (I.renderStale) I.draw(I.lastRenderDt);                 // OnDemand: draw the state of the current frame
     // Also show changes made since the last draw without stepping (a test or script_eval opening a panel right after an
     // earlier screenshot). A game window presents its own frames: there only the initial state is drawn here.
     else if (canDraw || cachesBehind)
@@ -2894,6 +2896,8 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderer->wait_foliage_loaded();
         I.draw(0.0);
     }
+    // Probe volumes: the picture asked for has every chunk of the loaded cells and every block its view reads.
+    if (canDraw && I.renderer->complete_probe_volumes() > 0) I.draw(0.0);
     // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.
     if (canDraw && I.renderer->complete_texture_streaming() > 0) I.draw(0.0);
     // Virtual shadow maps: the picture asked for has every page its pixels ask for.

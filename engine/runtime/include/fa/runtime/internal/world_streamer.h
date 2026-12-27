@@ -86,6 +86,9 @@ public:
     // True while a cell is loading, waiting to be applied or to be unloaded, or a proxy is prepared: the engine ticks the streamer even when
     // the loader is idle.
     bool busy() const { return !tracked_.empty() || !proxies_.empty(); }
+    // The cells of the index and the ones in the world or on their way in, for what streams along with them (the chunks of
+    // the probe volumes). Null while no enabled StreamedWorld streams. Reads the index when it has not been read yet.
+    const WorldCellSet* cell_set();
 
     // What a network session adds to what is streamed (replication sets it every step; by default nothing).
     struct Session {
@@ -175,7 +178,9 @@ private:
     std::string failedPath_;         // a path whose index was wrong (not read again until the path changes)
     std::vector<CellState> cells_;   // parallel to index_.cells
     std::set<std::size_t> tracked_;  // cells that are not Unloaded
-    std::set<std::size_t> failed_;   // cells with `failed` set
+    WorldCellSet cellSet_;           // cell_set()'s answer, rebuilt after a change (cellSetDirty_)
+    bool cellSetDirty_ = true;
+    std::set<std::size_t> failed_;  // cells with `failed` set
     std::set<std::size_t>
         proxies_;  // cells whose proxy is not None (a Failed one stays until its retry or until the cell is out of range)
     Settings settings_;

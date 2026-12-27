@@ -6,7 +6,9 @@
 #include <cstring>
 #include <limits>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/scene/light_probes.h"
 #include "fa/scene/world.h"
 #include "renderer_env.h"
 #include "renderer_probes.h"
@@ -21,6 +23,8 @@ constexpr int kBytesPerTexel = 8;        // RGBA16F
 constexpr int kBlockRowBytes = 256;      // a block's row in a staging buffer: the alignment every backend accepts
 constexpr int kParamTexels = 1 + 9 * 9;  // the sets and their blend, then the sky transfer (fs_pv_resolve)
 constexpr int kParamRowBytes = (kParamTexels * kBytesPerTexel + 255) / 256 * 256;
+constexpr int kPvReadsInFlight = 4;   // chunk jobs at once
+constexpr int kPvChunksPerFrame = 2;  // chunks taken into the residency a frame
 
 std::uint16_t half_of(float f) {
     if (!std::isfinite(f)) return 0;
@@ -72,16 +76,22 @@ int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAs
         std::uint64_t total = 0;
         for (const ProbeVolumeData& v : volumes) {
             total += v.probe_count();
+            for (const ProbeChunkInfo& c : v.chunks) total += v.probe_count() == 0 ? c.probes : 0;
             hours_ = hours_ || v.sets() > 1;
         }
         const int pool = probe_volume_pool_size(total, limit);
-        residency_.reset(volumes, pool);
+        if (set->probesStreamed)
+            reset_chunks(*set, pool);
+        else
+            residency_.reset(volumes, pool);
         filling_ = true;
         filled_.assign(std::size_t(pool), 0);
         dirty_.assign(std::size_t(pool), 0);
         params_.assign(volumes.size(), {});
     }
     set_ = set;
+    lastEyes_.assign(eyes.begin(), eyes.end());
+    if (filling_) stream(world);  // a streamed set's first reads start with the frame that finds it
     residency_.plan(eyes);
     active_ = true;
     return probe_volume_atlas_height(residency_.pool());
@@ -135,11 +145,12 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     Batch batch;
     uploads_.clear();
     // The first frame of a set takes all the pool holds: it is part of loading the scene. Later changes are spread out.
-    residency_.step(filling_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_);
+    residency_.step(filling_ || everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_);
     filling_ = false;
+    everyUpload_ = false;
     std::array<float, kPvBlockFloats> block{};
     for (const PvResidency::Upload& u : uploads_) {
-        const ProbeVolumeData& v = volumes[std::size_t(u.volume)];
+        const ProbeVolumeData& v = residency_.data(u.part);
         probe_volume_block(v, u.probe, block.data());
         block[4 * ((kGiBlockH - 1) * kGiBlockW + 9) + 3] = float(u.volume + 1);  // the meta texel: whose parameters
         const GiTexel at = probe_volume_source_origin(u.slot, pool, false);
@@ -258,7 +269,9 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
         shapes_.resize(volumes.size());
         for (std::size_t i = 0; i < volumes.size(); ++i) {
             tables_[i] = build_probe_table(residency_.shown(int(i)), volumes[i].maxLevel);
-            shapes_[i] = {volumes[i].boundsLo, volumes[i].boundsHi, volumes[i].minSpacing, volumes[i].maxDistance};
+            // Inside out when nothing of the volume is in (a streamed one with every chunk out).
+            shapes_[i] = {Vec3{1, 1, 1}, Vec3{}, volumes[i].minSpacing, volumes[i].maxDistance};
+            residency_.bounds(int(i), shapes_[i].lo, shapes_[i].hi);
         }
     }
 }
@@ -312,6 +325,166 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
     return int(picks.size());
 }
 
+void PvSystem::reset_chunks(const LightmapSetAsset& set, int pool) {
+    const std::vector<ProbeVolumeData>& volumes = set.probes.volumes;
+    residency_.reset_streamed(int(volumes.size()), pool);
+    coarseLevel_ = probe_coarse_level(volumes, pool);
+    file_ = set.probesFile;
+    if (!io_) io_ = std::make_unique<IoQueue>(nullptr, LoadTrace::kNoOwner);
+    for (std::size_t i = 0; i < volumes.size(); ++i) {
+        const ProbeVolumeData& v = volumes[i];
+        if (v.probe_count() > 0) {  // bricks of no world cell: whole, as in a scene that is not streamed
+            std::shared_ptr<PvPart> part = prepare_probe_part(v, coarseLevel_);
+            residency_.add_part(int(i), &part->data, std::move(part->cells), part);
+            continue;
+        }
+        const auto header = std::make_shared<const ProbeVolumeData>(v);
+        for (const ProbeChunkInfo& info : v.chunks) {
+            Chunk c;
+            c.volume = int(i);
+            c.info = info;
+            c.header = header;
+            c.centre = Vec3{float(v.cellOriginX + (double(info.cell[0]) + 0.5) * v.cellSize), 0.0f,
+                            float(v.cellOriginZ + (double(info.cell[1]) + 0.5) * v.cellSize)};
+            chunks_.push_back(std::move(c));
+        }
+    }
+}
+
+void PvSystem::drop_chunks() {
+    if (io_) io_->cancel_all();
+    chunks_.clear();
+    file_.clear();
+    cellsVersion_ = 0;
+}
+
+void PvSystem::set_cells(const WorldCellSet* cells) {
+    hasCells_ = cells != nullptr;
+    if (cells && cells->version != cells_.version) cells_ = *cells;
+}
+
+void PvSystem::want_chunks() {
+    const std::uint64_t version = hasCells_ ? cells_.version : 0;
+    if (version != cellsVersion_ || version == 0) {
+        cellsVersion_ = version;
+        for (Chunk& c : chunks_) c.wanted = !hasCells_ || cells_.wanted(c.info.cell[0], c.info.cell[1]);
+    }
+    for (Chunk& c : chunks_) {
+        if (c.wanted) continue;
+        if (c.state == Chunk::State::Reading) io_->cancel(c.ticket);  // the cell left before its chunk was in
+        if (c.state == Chunk::State::In) residency_.remove_part(c.part);
+        c.state = Chunk::State::Out;  // a failed one is tried again when its cell comes back
+        c.part = -1;
+    }
+}
+
+void PvSystem::submit_chunk(Chunk& c) {
+    auto read = [file = file_, offset = c.info.offset, size = c.info.size]() -> Result<IoFile> {
+        auto bytes = fs::read_range(file, offset, size);
+        if (!bytes) return bytes.error();
+        return IoFile{file, fs::FileView(std::move(*bytes))};
+    };
+    auto decode = [header = c.header, info = c.info, file = file_, coarse = coarseLevel_](IoFile& f) -> IoResult {
+        IoResult r;
+        auto data = decode_probe_chunk(*header, info, f.view.data(), f.view.size(), file);
+        if (!data) {
+            r.error = data.error().message;
+            r.hint = data.error().hint;
+            return r;
+        }
+        r.ok = true;
+        r.bytes = f.view.size();
+        r.value = prepare_probe_part(std::move(*data), coarse);
+        return r;
+    };
+    c.ticket = io_->submit(std::move(read), std::move(decode));
+    c.state = Chunk::State::Reading;
+}
+
+void PvSystem::take_chunk(Chunk& c) {
+    IoResult result = io_->take(c.ticket);
+    if (!result.ok || !result.value) {
+        c.state = Chunk::State::Failed;
+        FA_WARN(
+            "render",
+            "{}: the chunk of cell {},{} of volume '{}' could not be read: {} The cell is lit without its probes. {}",
+            file_, c.info.cell[0], c.info.cell[1], c.header->id, result.error,
+            result.hint.empty() ? "Bake the lightmap again (lightmap.bake)." : result.hint);
+        return;
+    }
+    const std::shared_ptr<PvPart> part = std::static_pointer_cast<PvPart>(result.value);
+    c.part = residency_.add_part(c.volume, &part->data, std::move(part->cells), part);
+    c.state = Chunk::State::In;
+}
+
+void PvSystem::stream(const World& world) {
+    if (chunks_.empty()) return;
+    if (&world != world_ || world.scene_generation() != sceneGeneration_) {
+        drop_chunks();  // another scene: the next plan() starts over
+        return;
+    }
+    want_chunks();
+    // What the jobs have read, in the order of the chunks. Without job threads take() reads here, one chunk a frame.
+    int reading = 0, taken = 0;
+    for (Chunk& c : chunks_) {
+        if (c.state != Chunk::State::Reading) continue;
+        if (taken < (io_->threaded() ? kPvChunksPerFrame : 1) && (!io_->threaded() || io_->ready(c.ticket))) {
+            take_chunk(c);
+            ++taken;
+        } else {
+            ++reading;
+        }
+    }
+    // The next reads, the cells nearest to the eyes first.
+    while (reading < kPvReadsInFlight) {
+        Chunk* next = nullptr;
+        float best = 0.0f;
+        for (Chunk& c : chunks_) {
+            if (!c.wanted || c.state != Chunk::State::Out) continue;
+            float d = lastEyes_.empty() ? 0.0f : std::numeric_limits<float>::max();
+            for (const Vec3& e : lastEyes_) {
+                const float dx = e.x - c.centre.x, dz = e.z - c.centre.z;
+                d = std::min(d, dx * dx + dz * dz);
+            }
+            if (!next || d < best) {
+                next = &c;
+                best = d;
+            }
+        }
+        if (!next) break;
+        submit_chunk(*next);
+        ++reading;
+    }
+}
+
+int PvSystem::complete() {
+    if (!active_) return 0;
+    int missing = 0;
+    if (!chunks_.empty()) {
+        want_chunks();
+        for (Chunk& c : chunks_) {
+            if (!c.wanted || (c.state != Chunk::State::Out && c.state != Chunk::State::Reading)) continue;
+            if (c.state == Chunk::State::Out) submit_chunk(c);
+            take_chunk(c);
+            ++missing;
+        }
+    }
+    residency_.plan(lastEyes_);
+    if (missing > 0 || !residency_.settled()) {
+        everyUpload_ = true;
+        ++missing;
+    }
+    return missing;
+}
+
+bool PvSystem::ready(const World& world, bool drawn) const {
+    if (!active_ || &world != world_ || world.scene_generation() != sceneGeneration_) return true;
+    for (const Chunk& c : chunks_)
+        if (c.wanted && (c.state == Chunk::State::Out || c.state == Chunk::State::Reading)) return false;
+    if (!chunks_.empty() && hasCells_ && cells_.version != cellsVersion_) return false;
+    return !drawn || residency_.settled();
+}
+
 PvCounters PvSystem::counters() const {
     PvCounters c;
     if (!active_) return c;
@@ -321,6 +494,13 @@ PvCounters PvSystem::counters() const {
     c.resolved = lastResolved_;
     for (const PvTable& t : tables_) c.bricks += t.bricks;
     c.settled = residency_.settled();
+    c.chunks = int(chunks_.size());
+    for (const Chunk& k : chunks_) {
+        c.chunksIn += k.state == Chunk::State::In ? 1 : 0;
+        c.pending += k.wanted && (k.state == Chunk::State::Out || k.state == Chunk::State::Reading) ? 1 : 0;
+        c.failed += k.wanted && k.state == Chunk::State::Failed ? 1 : 0;
+    }
+    c.queued = io_ ? int(io_->queued()) : 0;
     return c;
 }
 
@@ -338,6 +518,7 @@ void PvSystem::release_gpu(gpu::Device& device) {
 
 void PvSystem::release(gpu::Device& device) {
     release_gpu(device);
+    drop_chunks();
     residency_.clear();
     set_ = nullptr;
     serial_ = 0;

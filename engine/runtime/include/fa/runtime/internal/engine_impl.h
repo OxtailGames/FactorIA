@@ -554,6 +554,12 @@ struct Engine::Impl {
     void auto_rebase_origin();
     // The local world position of the project's anchor ("camera": the first rendering camera; "entity:<id>"). False when there is none.
     bool origin_anchor_position(Vec3& out);
+    // The cells the world streaming has, for the probe volumes of a streamed world; null when nothing streams them (an
+    // editor that is not playing, a player without the feature).
+    const WorldCellSet* probe_cells() {
+        if (!player_features().has(Feature::Terrain) || !streamer || (cfg.editorMode && !playWorld)) return nullptr;
+        return streamer->cell_set();
+    }
     void render(double dt);  // per-frame: draws in Always mode, only simulates visuals in OnDemand
     void draw(double dt,
               bool settled = false);  // draws the world now; settled = settle_visuals() already ran since the last step

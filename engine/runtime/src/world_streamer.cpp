@@ -3,6 +3,7 @@
 #include "fa/runtime/internal/world_streamer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -179,6 +180,7 @@ void WorldStreamer::load_index(const std::string& path) {
     }
     index_ = std::move(r.value());
     indexPath_ = path;
+    cellSetDirty_ = true;
     failedPath_.clear();
     lastError_.clear();
     lastErrorCell_.clear();
@@ -193,6 +195,26 @@ void WorldStreamer::load_index(const std::string& path) {
         minJ_ = std::min<std::int64_t>(minJ_, c.j);
         maxJ_ = std::max<std::int64_t>(maxJ_, c.j);
     }
+}
+
+const WorldCellSet* WorldStreamer::cell_set() {
+    if (indexPath_.empty() && !ensure_index()) return nullptr;
+    if (!settings_.found || !settings_.enabled) return nullptr;
+    if (cellSetDirty_) {
+        static std::atomic<std::uint64_t> versions{0};
+        cellSetDirty_ = false;
+        cellSet_.all.clear();
+        cellSet_.in.clear();
+        cellSet_.all.reserve(index_.cells.size());
+        for (const WorldCell& c : index_.cells) cellSet_.all.push_back({c.i, c.j});
+        for (std::size_t idx : tracked_) {  // ascending, the index's own order
+            const State s = cells_[idx].state;
+            if (s != State::Queued && s != State::Unloaded)
+                cellSet_.in.push_back({index_.cells[idx].i, index_.cells[idx].j});
+        }
+        cellSet_.version = ++versions;
+    }
+    return &cellSet_;
 }
 
 bool WorldStreamer::ensure_index() {
@@ -236,6 +258,8 @@ std::vector<std::size_t> WorldStreamer::candidates(double a, double b, double ra
 }
 
 void WorldStreamer::set_state(std::size_t idx, State s) {
+    auto in = [](State v) { return v == State::Loading || v == State::Loaded || v == State::Unloading; };
+    cellSetDirty_ = cellSetDirty_ || in(cells_[idx].state) != in(s);
     cells_[idx].state = s;
     if (s == State::Unloaded)
         tracked_.erase(idx);
@@ -341,6 +365,7 @@ void WorldStreamer::drop_everything(bool sendEvents) {
     cellOf_.clear();
     index_ = WorldIndex{};
     indexPath_.clear();
+    cellSetDirty_ = true;
     minI_ = 0;
     maxI_ = -1;
     minJ_ = 0;
@@ -361,6 +386,7 @@ void WorldStreamer::reset() {
     cellOf_.clear();
     index_ = WorldIndex{};
     indexPath_.clear();
+    cellSetDirty_ = true;
     failedPath_.clear();
     lastError_.clear();
     lastErrorCell_.clear();

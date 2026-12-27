@@ -66,6 +66,8 @@ public:
     bool ready(Gpu& gpu);
     gpu::PixelFormat format() const { return format_; }
     bool rgba8() const { return format_ == gpu::PixelFormat::Rgba8; }
+    // True once ready() or pv_ready() found that this GPU cannot light by probe volumes.
+    bool pv_unusable() const { return state_ < 0 || pvState_ < 0 || (state_ > 0 && rgba8()); }
     gpu::Sampler sampler() const { return sampler_; }
     // Tests only: the next ready() makes RGBA8 images (call before ready()).
     static void force_rgba8_for_tests(bool force);

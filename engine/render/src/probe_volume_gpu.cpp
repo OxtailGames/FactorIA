@@ -479,22 +479,100 @@ PvSample probe_tables_sample(const std::vector<PvVolumeView>& volumes, const PvB
 
 // ---- residency ------------------------------------------------------------------------------------------------------------------
 
+namespace {
+
+// The cells of (a part of) a volume, `coarse` being the coarse level of the set.
+std::vector<PvCell> build_cells(const ProbeVolumeData& data, int coarse) {
+    std::vector<PvCell> out;
+    if (!data.consistent()) return out;
+    const int top = std::min(std::clamp(data.maxLevel, 0, kMaxProbeLevel), coarse);
+    std::map<ProbeCell, std::uint32_t> at;  // lattice point -> probe
+    for (std::size_t i = 0; i < data.probe_count(); ++i) at.emplace(data.cells[i], std::uint32_t(i));
+    std::map<std::pair<ProbeCell, int>, PvCell> cells;  // (first lattice point, level): a coarser brick is its own
+    for (std::size_t i = 0; i < data.bricks.size(); ++i) {
+        const ProbeBrick& b = data.bricks[i];
+        const int level = std::max(top, int(b.level));
+        const std::int32_t size = span_of(level);
+        const ProbeCell key{floor_to(b.at[0], size), floor_to(b.at[1], size), floor_to(b.at[2], size)};
+        PvCell& c = cells[{key, level}];
+        c.at = key;
+        c.level = level;
+        c.bricks.push_back(std::uint32_t(i));
+    }
+    out.reserve(cells.size());
+    for (auto& [id, c] : cells) {
+        const ProbeCell& key = id.first;
+        const std::int32_t size = span_of(c.level), step = std::int32_t(1) << c.level;
+        for (std::uint32_t bi : c.bricks) {
+            for (std::uint32_t p : data.bricks[bi].probes)
+                if (data.valid[p]) c.fine.push_back(p);
+        }
+        std::sort(c.fine.begin(), c.fine.end());
+        c.fine.erase(std::unique(c.fine.begin(), c.fine.end()), c.fine.end());
+        c.single = c.bricks.size() == 1 && int(data.bricks[c.bricks[0]].level) == c.level;
+        for (int k = 0; k < kProbeBrickProbes; ++k) {
+            const ProbeCell point{key[0] + (k % 4) * step, key[1] + (k / 4 % 4) * step, key[2] + (k / 16) * step};
+            const auto found = at.find(point);
+            // One of the cell's own, so going back to the coarse brick never needs an upload.
+            const bool has = found != at.end() && std::binary_search(c.fine.begin(), c.fine.end(), found->second);
+            c.corner[std::size_t(k)] = has ? std::int32_t(found->second) : -1;
+            if (has) c.coarse.push_back(found->second);
+        }
+        const float m = data.minSpacing;
+        c.lo = Vec3{float(key[0]) + kProbeLatticeShift, float(key[1]) + kProbeLatticeShift,
+                    float(key[2]) + kProbeLatticeShift} *
+               m;
+        c.hi = c.lo + Vec3{m, m, m} * float(size);
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+}  // namespace
+
+std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel) {
+    auto part = std::make_shared<PvPart>();
+    part->data = std::move(data);
+    if (part->data.boundsLo.x > part->data.boundsHi.x) part->data.find_bounds();
+    part->cells = build_cells(part->data, coarseLevel);
+    return part;
+}
+
+int probe_coarse_level(const std::vector<ProbeVolumeData>& volumes, int pool) {
+    int level = 0;
+    for (; level < kMaxProbeLevel; ++level) {
+        std::uint64_t n = 0;
+        for (const ProbeVolumeData& v : volumes) {
+            std::uint64_t probes = v.probe_count();
+            for (const ProbeChunkInfo& c : v.chunks) probes += v.probe_count() == 0 ? c.probes : 0;
+            n += probes >> std::min(3 * std::max(0, level - v.finestLevel), 63);
+        }
+        if (n <= std::uint64_t(std::max(pool, 0) / 4)) break;
+    }
+    return level;
+}
+
 void PvResidency::clear() {
-    volumes_.clear();
+    parts_.clear();
+    freeParts_.clear();
     order_.clear();
     free_.clear();
     plannedFor_.clear();
     planned_ = false;
-    pool_ = used_ = 0;
+    tables_ = pool_ = used_ = 0;
     ++version_;
 }
 
-void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
+void PvResidency::reset_streamed(int tables, int pool) {
     clear();
+    tables_ = std::max(tables, 0);
     pool_ = std::max(pool, 0);
     free_.resize(std::size_t(pool_));
     for (int i = 0; i < pool_; ++i) free_[std::size_t(i)] = pool_ - 1 - i;
-    volumes_.resize(volumes.size());
+}
+
+void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
+    reset_streamed(int(volumes.size()), pool);
     // The coarse level: the finest whose lattice points hold a quarter of the pool at most, so all of it can stay resident
     // with room for the fine one; the volumes' coarsest where none is that small.
     int coarse = 0;
@@ -508,59 +586,51 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
         }
         if (n <= std::uint64_t(pool_ / 4)) break;
     }
-    for (std::size_t vi = 0; vi < volumes.size(); ++vi) {
-        const ProbeVolumeData& data = volumes[vi];
-        Volume& v = volumes_[vi];
-        v.data = &data;
-        v.refs.assign(data.probe_count(), 0);
-        v.slot.assign(data.probe_count(), -1);
-        v.up.assign(data.probe_count(), 0);
-        if (!data.consistent()) continue;
-        const int top = std::min(std::clamp(data.maxLevel, 0, kMaxProbeLevel), coarse);
-        std::map<ProbeCell, std::uint32_t> at;  // lattice point -> probe
-        for (std::size_t i = 0; i < data.probe_count(); ++i) at.emplace(data.cells[i], std::uint32_t(i));
-        std::map<std::pair<ProbeCell, int>, Cell> cells;  // (first lattice point, level): a coarser brick is its own
-        for (std::size_t i = 0; i < data.bricks.size(); ++i) {
-            const ProbeBrick& b = data.bricks[i];
-            const int level = std::max(top, int(b.level));
-            const std::int32_t size = span_of(level);
-            const ProbeCell key{floor_to(b.at[0], size), floor_to(b.at[1], size), floor_to(b.at[2], size)};
-            Cell& c = cells[{key, level}];
-            c.at = key;
-            c.level = level;
-            c.bricks.push_back(std::uint32_t(i));
-        }
-        for (auto& [id, c] : cells) {
-            const ProbeCell& key = id.first;
-            const std::int32_t size = span_of(c.level), step = std::int32_t(1) << c.level;
-            for (std::uint32_t bi : c.bricks) {
-                for (std::uint32_t p : data.bricks[bi].probes)
-                    if (data.valid[p]) c.fine.push_back(p);
-            }
-            std::sort(c.fine.begin(), c.fine.end());
-            c.fine.erase(std::unique(c.fine.begin(), c.fine.end()), c.fine.end());
-            c.single = c.bricks.size() == 1 && int(data.bricks[c.bricks[0]].level) == c.level;
-            for (int k = 0; k < kProbeBrickProbes; ++k) {
-                const ProbeCell point{key[0] + (k % 4) * step, key[1] + (k / 4 % 4) * step, key[2] + (k / 16) * step};
-                const auto found = at.find(point);
-                // One of the cell's own, so going back to the coarse brick never needs an upload.
-                const bool has = found != at.end() && std::binary_search(c.fine.begin(), c.fine.end(), found->second);
-                c.corner[std::size_t(k)] = has ? std::int32_t(found->second) : -1;
-                if (has) c.coarse.push_back(found->second);
-            }
-            const float m = data.minSpacing;
-            c.lo = Vec3{float(key[0]) + kProbeLatticeShift, float(key[1]) + kProbeLatticeShift,
-                        float(key[2]) + kProbeLatticeShift} *
-                   m;
-            c.hi = c.lo + Vec3{m, m, m} * float(size);
-            v.cells.push_back(std::move(c));
-        }
-    }
-    for (std::size_t vi = 0; vi < volumes_.size(); ++vi)
-        for (std::size_t c = 0; c < volumes_[vi].cells.size(); ++c) order_.emplace_back(int(vi), int(c));
+    for (std::size_t vi = 0; vi < volumes.size(); ++vi)
+        add_part(int(vi), &volumes[vi], build_cells(volumes[vi], coarse), nullptr);
 }
 
-const std::vector<std::uint32_t>& PvResidency::probes_of(const Cell& c, PvDetail d) const {
+int PvResidency::add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells,
+                          std::shared_ptr<const void> owner) {
+    int at = 0;
+    if (freeParts_.empty()) {
+        at = int(parts_.size());
+        parts_.emplace_back();
+    } else {
+        at = freeParts_.back();
+        freeParts_.pop_back();
+    }
+    Part& v = parts_[std::size_t(at)];
+    v.table = table;
+    v.data = data;
+    v.owner = std::move(owner);
+    v.cells = std::move(cells);
+    v.refs.assign(data->probe_count(), 0);
+    v.slot.assign(data->probe_count(), -1);
+    v.up.assign(data->probe_count(), 0);
+    for (std::size_t c = 0; c < v.cells.size(); ++c) order_.emplace_back(at, int(c));
+    planned_ = false;
+    return at;
+}
+
+void PvResidency::remove_part(int part) {
+    if (part < 0 || std::size_t(part) >= parts_.size() || parts_[std::size_t(part)].table < 0) return;
+    Part& v = parts_[std::size_t(part)];
+    bool showed = false;
+    for (const PvCell& c : v.cells) {
+        if (c.held != PvDetail::None) release(v, probes_of(c, c.held));
+        showed = showed || c.shown != PvDetail::None;
+    }
+    order_.erase(
+        std::remove_if(order_.begin(), order_.end(), [part](const std::pair<int, int>& o) { return o.first == part; }),
+        order_.end());
+    v = Part{};
+    freeParts_.push_back(part);
+    planned_ = false;
+    if (showed) ++version_;
+}
+
+const std::vector<std::uint32_t>& PvResidency::probes_of(const PvCell& c, PvDetail d) const {
     static const std::vector<std::uint32_t> none;
     if (d == PvDetail::None) return none;
     return d == PvDetail::Fine || c.single ? c.fine : c.coarse;
@@ -576,16 +646,16 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     planned_ = true;
     plannedFor_ = eyes;
     std::uint64_t all = 0;
-    for (const Volume& v : volumes_) all += v.data->probe_count();
+    for (const Part& v : parts_) all += v.data ? v.data->probe_count() : 0;
     if (all <= std::uint64_t(pool_)) {  // everything fits: the camera does not matter
-        for (Volume& v : volumes_)
-            for (Cell& c : v.cells) c.target = PvDetail::Fine;
+        for (Part& v : parts_)
+            for (PvCell& c : v.cells) c.target = PvDetail::Fine;
         return;
     }
     std::vector<std::pair<float, std::size_t>> byDistance;  // (distance, index in order_)
     byDistance.reserve(order_.size());
     for (std::size_t i = 0; i < order_.size(); ++i) {
-        const Cell& c = volumes_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
+        const PvCell& c = parts_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
         float best = 1e30f;
         for (const Vec3& e : eyes) {
             const Vec3 q{std::clamp(e.x, c.lo.x, c.hi.x), std::clamp(e.y, c.lo.y, c.hi.y),
@@ -599,17 +669,17 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     std::vector<std::tuple<float, float, std::size_t>> wanted;  // (distance it counts as, distance, index)
     wanted.reserve(byDistance.size());
     for (const auto& [d, i] : byDistance) {
-        const Cell& c = volumes_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
+        const PvCell& c = parts_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
         wanted.emplace_back(c.target == PvDetail::Fine ? std::max(0.0f, d - 1.0f) : d, d, i);
     }
     std::sort(byDistance.begin(), byDistance.end());
     std::sort(wanted.begin(), wanted.end());
-    std::vector<std::vector<std::uint8_t>> taken(volumes_.size());
-    for (std::size_t v = 0; v < volumes_.size(); ++v) taken[v].assign(volumes_[v].data->probe_count(), 0);
+    std::vector<std::vector<std::uint8_t>> taken(parts_.size());
+    for (std::size_t v = 0; v < parts_.size(); ++v) taken[v].assign(parts_[v].refs.size(), 0);
     int left = pool_;
     auto take = [&](std::size_t i, PvDetail d) {
         const int vi = order_[i].first;
-        Cell& c = volumes_[std::size_t(vi)].cells[std::size_t(order_[i].second)];
+        PvCell& c = parts_[std::size_t(vi)].cells[std::size_t(order_[i].second)];
         std::vector<std::uint8_t>& t = taken[std::size_t(vi)];
         const std::vector<std::uint32_t>& probes = probes_of(c, d);
         int cost = 0;
@@ -620,7 +690,7 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
         c.target = d;
         return true;
     };
-    for (const auto& [vi, ci] : order_) volumes_[std::size_t(vi)].cells[std::size_t(ci)].target = PvDetail::None;
+    for (const auto& [vi, ci] : order_) parts_[std::size_t(vi)].cells[std::size_t(ci)].target = PvDetail::None;
     for (const auto& [d, i] : byDistance)
         take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
     for (const auto& w : wanted) take(std::get<2>(w), PvDetail::Fine);
@@ -630,7 +700,7 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     order_ = std::move(nearest);
 }
 
-void PvResidency::release(Volume& v, const std::vector<std::uint32_t>& probes) {
+void PvResidency::release(Part& v, const std::vector<std::uint32_t>& probes) {
     for (std::uint32_t p : probes) {
         if (--v.refs[p] > 0 || v.slot[p] < 0) continue;
         free_.push_back(v.slot[p]);
@@ -652,8 +722,8 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
     bool changed = false;
     // What goes, first: its blocks are what the rest takes.
     for (auto [vi, ci] : order_) {
-        Volume& v = volumes_[std::size_t(vi)];
-        Cell& c = v.cells[std::size_t(ci)];
+        Part& v = parts_[std::size_t(vi)];
+        PvCell& c = v.cells[std::size_t(ci)];
         if (!(c.target < c.held)) continue;
         for (std::uint32_t p : probes_of(c, c.target)) ++v.refs[p];  // among the ones held: they keep their blocks
         release(v, probes_of(c, c.held));
@@ -664,13 +734,13 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
         }
     }
     // Takes the blocks of `goal` for a cell and uploads what is missing; it shows the level once all of it is there.
-    auto advance = [&](Volume& v, Cell& c, PvDetail goal) {
+    auto advance = [&](Part& v, PvCell& c, PvDetail goal) {
         if (c.held < goal) {
             for (std::uint32_t p : probes_of(c, goal)) ++v.refs[p];
             release(v, probes_of(c, c.held));
             c.held = goal;
         }
-        const int vi = int(&v - volumes_.data());
+        const int vi = int(&v - parts_.data());
         bool complete = true;
         for (std::uint32_t p : probes_of(c, c.held)) {
             if (v.up[p]) continue;
@@ -683,7 +753,7 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
                 complete = false;
                 break;
             }
-            uploads.push_back({vi, p, v.slot[p]});
+            uploads.push_back({v.table, p, v.slot[p], vi});
             v.up[p] = 1;
             --budget;
         }
@@ -696,8 +766,8 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
     for (int pass = 0; pass < 2; ++pass) {
         for (auto [vi, ci] : order_) {
             if (budget <= 0) break;
-            Volume& v = volumes_[std::size_t(vi)];
-            Cell& c = v.cells[std::size_t(ci)];
+            Part& v = parts_[std::size_t(vi)];
+            PvCell& c = v.cells[std::size_t(ci)];
             if (c.shown == c.target || (pass == 0 && c.shown != PvDetail::None)) continue;
             advance(v, c, pass == 0 ? PvDetail::Coarse : c.target);
         }
@@ -706,64 +776,101 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads) {
 }
 
 bool PvResidency::settled() const {
-    for (const Volume& v : volumes_)
-        for (const Cell& c : v.cells)
+    for (const Part& v : parts_)
+        for (const PvCell& c : v.cells)
             if (c.shown != c.target) return false;
     return true;
 }
 
-std::vector<PvBrick> PvResidency::shown(int volume) const {
+std::vector<PvBrick> PvResidency::shown(int table) const {
     std::vector<PvBrick> out;
-    if (volume < 0 || volume >= volumes()) return out;
-    const Volume& v = volumes_[std::size_t(volume)];
-    auto block = [&v](std::int32_t probe) {
+    auto block = [](const Part& v, std::int32_t probe) {
         if (probe < 0 || v.slot[std::size_t(probe)] < 0) return std::int32_t(-1);
         return std::int32_t(kPvFirstBlock) + v.slot[std::size_t(probe)];
     };
-    for (const Cell& c : v.cells) {
-        if (c.shown == PvDetail::None) continue;
-        if (c.shown == PvDetail::Coarse && !c.single) {
-            PvBrick b;
-            b.at = c.at;
-            b.level = c.level;
-            for (std::size_t k = 0; k < std::size_t(kProbeBrickProbes); ++k) b.blocks[k] = block(c.corner[k]);
-            out.push_back(b);
-            continue;
-        }
+    auto fine = [&](const Part& v, const PvCell& c) {
         for (std::uint32_t bi : c.bricks) {
             const ProbeBrick& from = v.data->bricks[bi];
             PvBrick b;
             b.at = from.at;
             b.level = int(from.level);
             for (std::size_t k = 0; k < std::size_t(kProbeBrickProbes); ++k)
-                b.blocks[k] = block(std::int32_t(from.probes[k]));
+                b.blocks[k] = block(v, std::int32_t(from.probes[k]));
             out.push_back(b);
         }
+    };
+    std::vector<std::pair<const Part*, const PvCell*>> cells;
+    int parts = 0;
+    for (const Part& v : parts_) {
+        if (v.table != table) continue;
+        ++parts;
+        for (const PvCell& c : v.cells)
+            if (c.shown != PvDetail::None) cells.emplace_back(&v, &c);
+    }
+    // With one part every cell has a box of its own. With more, the same box can come from two chunks: they go together.
+    if (parts > 1)
+        std::stable_sort(cells.begin(), cells.end(), [](const auto& a, const auto& b) {
+            return std::make_pair(a.second->at, a.second->level) < std::make_pair(b.second->at, b.second->level);
+        });
+    for (std::size_t i = 0, next = 0; i < cells.size(); i = next) {
+        const PvCell& first = *cells[i].second;
+        bool allFine = true;
+        for (next = i; next < cells.size(); ++next) {
+            const PvCell& c = *cells[next].second;
+            if (next > i && (parts == 1 || c.at != first.at || c.level != first.level)) break;
+            allFine = allFine && (c.shown == PvDetail::Fine || c.single);
+        }
+        if (allFine) {
+            for (std::size_t k = i; k < next; ++k) fine(*cells[k].first, *cells[k].second);
+            continue;
+        }
+        PvBrick b;
+        b.at = first.at;
+        b.level = first.level;
+        b.blocks.fill(-1);
+        for (std::size_t k = i; k < next; ++k)
+            for (std::size_t n = 0; n < std::size_t(kProbeBrickProbes); ++n)
+                if (b.blocks[n] < 0) b.blocks[n] = block(*cells[k].first, cells[k].second->corner[n]);
+        out.push_back(b);
     }
     return out;
+}
+
+bool PvResidency::bounds(int table, Vec3& lo, Vec3& hi) const {
+    bool any = false;
+    for (const Part& v : parts_) {
+        if (v.table != table || v.data->boundsLo.x > v.data->boundsHi.x) continue;
+        const Vec3 a = v.data->boundsLo, b = v.data->boundsHi;
+        lo = any ? Vec3{std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)} : a;
+        hi = any ? Vec3{std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)} : b;
+        any = true;
+    }
+    return any;
 }
 
 std::size_t PvResidency::cells() const { return order_.size(); }
 
 std::size_t PvResidency::cells_at(PvDetail d) const {
     std::size_t n = 0;
-    for (const Volume& v : volumes_)
-        for (const Cell& c : v.cells) n += c.shown == d ? 1 : 0;
+    for (const Part& v : parts_)
+        for (const PvCell& c : v.cells) n += c.shown == d ? 1 : 0;
     return n;
 }
 
-std::vector<int> PvResidency::slots(int volume) const {
+std::vector<int> PvResidency::slots(int table) const {
     std::vector<int> out;
-    if (volume < 0 || volume >= volumes()) return out;
-    for (std::int32_t s : volumes_[std::size_t(volume)].slot)
-        if (s >= 0) out.push_back(s);
+    for (const Part& v : parts_) {
+        if (v.table != table) continue;
+        for (std::int32_t s : v.slot)
+            if (s >= 0) out.push_back(s);
+    }
     std::sort(out.begin(), out.end());
     return out;
 }
 
-int PvResidency::slot_of(int volume, std::uint32_t probe) const {
-    if (volume < 0 || volume >= volumes() || probe >= volumes_[std::size_t(volume)].slot.size()) return -1;
-    return volumes_[std::size_t(volume)].slot[probe];
+int PvResidency::slot_of(int part, std::uint32_t probe) const {
+    if (part < 0 || std::size_t(part) >= parts_.size() || probe >= parts_[std::size_t(part)].slot.size()) return -1;
+    return parts_[std::size_t(part)].slot[probe];
 }
 
 }  // namespace fa::render

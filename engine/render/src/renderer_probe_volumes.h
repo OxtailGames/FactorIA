@@ -4,9 +4,13 @@
 // blend plus the sky each probe sees), and the tables go into each view's light data texture.
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
+#include "fa/core/background_io.h"
 #include "fa/scene/probe_volume_world.h"
+#include "fa/scene/world_index.h"
 #include "probe_volume_gpu.h"
 #include "render_internal.h"
 
@@ -28,6 +32,12 @@ struct PvCounters {
     int resolved = 0;        // rectangles of blocks resolved by the last update
     int bricks = 0;          // in the tables
     bool settled = false;    // every cell shows what the cameras ask
+    // A streamed set (chunks of the file by world cell).
+    int chunks = 0;    // in the file's directory
+    int chunksIn = 0;  // read and in the residency
+    int pending = 0;   // wanted and not read yet
+    int failed = 0;    // wanted and unreadable (warned once; tried again when their cell comes back)
+    int queued = 0;    // reads in flight
 };
 
 class PvSystem {
@@ -44,13 +54,43 @@ public:
     // returns the number of volumes, 0 when there is none. `eye` is the camera in the world being drawn, `origin` what that world
     // was moved by (World::origin).
     int view_region(const Vec3& eye, double originX, double originY, double originZ, std::vector<float>& out) const;
+    // The cells the chunks of a streamed set follow (copied when they change); null: every chunk is wanted.
+    void set_cells(const WorldCellSet* cells);
+    // Once a frame, drawn or not, with no GPU work: the chunks whose cell left give their blocks back (their read is
+    // cancelled), the ones whose cell came in are read on a job, and what the jobs have read is taken. Another scene than the
+    // one planned for cancels everything.
+    void stream(const World& world);
+    // For a picture that is asked for: reads every wanted chunk now, waiting for the jobs, and has the next update() upload all
+    // the plan asks. Returns how much was missing (0: the next picture would be the same).
+    int complete();
+    // True when no chunk of a wanted cell is still to be read and (`drawn`) every block the plan asks is up.
+    bool ready(const World& world, bool drawn) const;
+    bool failed() const { return failed_; }
     bool active() const { return active_; }
     PvCounters counters() const;
     void release(gpu::Device& device);
     void release_gpu(gpu::Device& device);
 
 private:
+    // A chunk of a volume whose bricks follow world cells.
+    struct Chunk {
+        enum class State : std::uint8_t { Out, Reading, In, Failed };
+        int volume = 0;
+        ProbeChunkInfo info;
+        std::shared_ptr<const ProbeVolumeData> header;
+        Vec3 centre{};  // of its world cell, at the height the eyes are not asked about
+        State state = State::Out;
+        bool wanted = false;
+        IoQueue::Ticket ticket = 0;
+        int part = -1;
+    };
+
     bool ensure_images(gpu::Device& device);
+    void reset_chunks(const LightmapSetAsset& set, int pool);
+    void drop_chunks();
+    void want_chunks();           // `wanted` of each chunk from cells_, and the ones no longer wanted go
+    void submit_chunk(Chunk& c);  // the job that reads it
+    void take_chunk(Chunk& c);    // its result, waiting for it
 
     const LightmapSetAsset* set_ = nullptr;  // of this frame: the residency points into it
     std::uint64_t serial_ = 0;
@@ -62,6 +102,15 @@ private:
     bool failed_ = false;   // the source image or a buffer was refused (logged once)
     bool hours_ = false;    // a volume has more than one set of light
     PvResidency residency_;
+    std::vector<Chunk> chunks_;
+    std::unique_ptr<IoQueue> io_;  // made with the first streamed set
+    std::string file_;             // the .probes file of the chunks
+    int coarseLevel_ = 0;
+    WorldCellSet cells_;
+    bool hasCells_ = false;
+    std::uint64_t cellsVersion_ = 0;  // of the cells the chunks' `wanted` answer
+    bool everyUpload_ = false;        // the next update() has no budget (complete())
+    std::vector<Vec3> lastEyes_;      // the order the chunks are read in
     ProbeSkyCache skies_;
     std::vector<ProbeVolumeRead> reads_;
 

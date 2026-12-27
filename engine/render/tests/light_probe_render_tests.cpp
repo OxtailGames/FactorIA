@@ -8,12 +8,14 @@
 #include <vector>
 
 #include "fa/core/image_float.h"
+#include "fa/core/jobs.h"
 #include "fa/render/lightmap_geometry.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
+#include "fa/scene/world_index.h"
 #include "render_internal.h"
 #include "render_scene.h"
 #include "renderer_probe_volumes.h"
@@ -447,7 +449,9 @@ void write_probe_bake(World& w, const char* name, const ProbeSet& set) {
 
 // A dark closed room (x < 0.18) next to open ground under a grey sky (x > 0.28), a 10 cm wall between them, with a ProbeVolume over
 // both baked as `scenes/<name>`. The world holds the volume only: what the tests draw is what they add.
-ProbeSet write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySource::None, float ground = 0.2f) {
+// `cellSize` above 0: the chunks of the file follow world cells that wide, from the origin.
+ProbeSet write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySource::None, float ground = 0.2f,
+                         double cellSize = 0.0) {
     Entity gi = make(w, "gi", {0.5f, 1.25f, 0});
     auto& v = w.add<ProbeVolumeComponent>(gi);
     v.fitScene = false;
@@ -478,6 +482,7 @@ ProbeSet write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeS
     set.volumes[0].id = spec.id;
     set.volumes[0].hash = spec.hash;
     set.volumes[0].skySource = sky;
+    set.volumes[0].cellSize = cellSize;
     write_probe_bake(w, name, set);
     return set;
 }
@@ -738,6 +743,138 @@ TEST_CASE("probe volumes on the GPU: a RealtimeGI or a ReflectionProbe that goes
         grid ? w.remove<RealtimeGI>(gi) : w.remove<ReflectionProbe>(probe);
         frames(1);
     }
+}
+
+TEST_CASE("probe volumes on the GPU: cells of a streamed world come and go, memory and pool flat, no job left") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    struct JobsGuard {
+        bool started = jobs::threads_supported() && jobs::start(jobs::Settings::threads(2)).ok();
+        ~JobsGuard() {
+            if (started) jobs::stop();
+        }
+    } jobsGuard;
+    g.renderer.clear_asset_cache();
+    World w;
+    const ProbeSet baked = write_two_rooms(w, "streamed", ProbeSkySource::None, 0.2f, 2.0);
+    black_sky(w);
+    add_camera(w, {1.6f, 1.4f, 1.0f}, {1.2f, 0, 0});
+    add_two_rooms_meshes(w);
+
+    // The world's cells: everything in, the lit side alone (x >= 0), nothing.
+    WorldCellSet all, lit, none;
+    for (std::int32_t j = -4; j <= 4; ++j)  // sorted by j, then i; past every brick of the volume
+        for (std::int32_t i = -4; i <= 4; ++i) {
+            all.all.push_back({i, j});
+            all.in.push_back({i, j});
+            if (i >= 0) lit.in.push_back({i, j});
+        }
+    lit.all = none.all = all.all;
+    std::uint64_t version = 1;
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    const Image whole = g.render(w);
+    REQUIRE(counters().chunks == 0);
+
+    const WorldCellSet* cells = nullptr;
+    auto frame = [&] {
+        g.renderer.set_streamed_cells(w, cells);
+        return g.render(w);
+    };
+    auto use = [&](WorldCellSet& set) {
+        set.version = ++version;
+        cells = &set;
+    };
+    auto until_ready = [&] {
+        Image img = frame();
+        for (int i = 0; i < 1000 && !g.renderer.probe_volumes_ready(w, true); ++i) img = frame();
+        REQUIRE(g.renderer.probe_volumes_ready(w, true));
+        return frame();
+    };
+    auto floor_red = [](const Image& img) {
+        return min_red(img, img.width / 2 - 10, img.height / 2 - 10, img.width / 2 + 10, img.height / 2 + 10);
+    };
+
+    use(all);
+    const Image streamed = until_ready();
+    CHECK(diff_images(streamed, whole, 0.0f).maxError <= 2.0 / 255.0);
+    const render::PvCounters full = counters();
+    CHECK(full.chunks == int(baked.volumes[0].chunks.empty() ? full.chunks : baked.volumes[0].chunks.size()));
+    CHECK(full.chunks > 1);
+    CHECK(full.chunksIn == full.chunks);
+    CHECK(full.used > 0);
+    // Reports still see every probe of the file.
+    const ProbeSet* seen = g.renderer.light_probes(w);
+    REQUIRE(seen);
+    REQUIRE(seen->volumes.size() == 1);
+    CHECK(seen->volumes[0].probe_count() == baked.volumes[0].probe_count());
+
+    use(lit);
+    until_ready();
+    const render::PvCounters half = counters();
+    CHECK(half.chunksIn < full.chunksIn);
+    CHECK(half.chunksIn > 0);
+    CHECK(half.used < full.used);
+    CHECK(half.used > 0);
+
+    for (int round = 0; round < 100; ++round) {
+        INFO("round " << round);
+        WorldCellSet& next = round % 2 == 0 ? all : lit;
+        use(next);
+        float darkest = 1.0f;
+        for (int i = 0; i < 1000; ++i) {
+            darkest = std::min(darkest, floor_red(frame()));
+            if (g.renderer.probe_volumes_ready(w, true)) break;
+        }
+        CHECK(darkest > 0.2f);  // the lit floor's cell stays: never black while the others come and go
+        const render::PvCounters c = counters();
+        const render::PvCounters& want = &next == &all ? full : half;
+        CHECK(c.pool == full.pool);
+        CHECK(c.used == want.used);
+        CHECK(c.chunksIn == want.chunksIn);
+        CHECK(c.pending == 0);
+        CHECK(c.failed == 0);
+        CHECK(c.queued == 0);
+    }
+
+    // A cell that leaves before its chunk is in: the read is cancelled.
+    use(none);
+    until_ready();
+    CHECK(counters().used == 0);
+    use(all);
+    frame();
+    CHECK(!g.renderer.probe_volumes_ready(w, true));
+    use(none);
+    frame();
+    CHECK(counters().queued == 0);
+    CHECK(counters().pending == 0);
+    CHECK(counters().chunksIn == 0);
+    CHECK(counters().used == 0);
+
+    // The scene goes while chunks are being read: everything of it is dropped at once.
+    use(all);
+    frame();
+    w.bump_scene_generation();
+    g.renderer.set_streamed_cells(w, cells);
+    CHECK(counters().chunks == 0);
+    CHECK(counters().queued == 0);
+    CHECK(until_ready().width > 0);
+    CHECK(counters().chunksIn == full.chunks);
+
+    // A picture that is asked for waits for every chunk.
+    use(lit);
+    frame();
+    use(all);
+    g.renderer.set_streamed_cells(w, cells);
+    CHECK(g.renderer.complete_probe_volumes() > 0);
+    const Image asked = g.render(w);
+    CHECK(counters().pending == 0);
+    CHECK(diff_images(asked, streamed, 0.0f).maxError <= 2.0 / 255.0);
+
+    // No world streaming: the whole file again.
+    cells = nullptr;
+    CHECK(diff_images(frame(), whole, 0.0f).maxError <= 2.0 / 255.0);
+    CHECK(counters().chunks == 0);
 }
 
 TEST_CASE("probe volumes on the GPU: a change of the sky uses the same bake and uploads nothing") {

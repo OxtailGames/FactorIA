@@ -1260,7 +1260,9 @@ Json Renderer::supports_report() const {
 const ProbeSet* Renderer::light_probes(World& world) {
     if (!initialized() || !impl_->assets || world.settings().lightmaps.empty()) return nullptr;
     const LightmapSetAsset* set = impl_->assets->lightmaps(world.settings().lightmaps);
-    return set && set->probes.any() ? &set->probes : nullptr;
+    if (!set) return nullptr;
+    const ProbeSet& probes = impl_->assets->whole_probes(*set);  // a streamed world's chunks too
+    return probes.any() ? &probes : nullptr;
 }
 
 namespace {
@@ -2280,6 +2282,24 @@ int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->asset
 
 bool Renderer::shadow_pages_cut() const {
     return impl_ && impl_->vsm && impl_->vsm->cut && impl_->vsm->frame == impl_->vsmFrame;
+}
+
+void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    // Cell by cell only where the pixels read the volumes: the per-object fallback reads whole sets.
+    const bool pixels = cells && initialized() && feature_on(player_features(), Feature::Lighting3D) &&
+                        feature_on(player_features(), Feature::Mesh3D) && !im.probes.gpu.pv_unusable() &&
+                        !im.probes.pv.failed();
+    im.assets->set_probe_streaming(pixels);
+    im.probes.pv.set_cells(cells);
+    im.probes.pv.stream(world);
+}
+
+int Renderer::complete_probe_volumes() { return impl_ && initialized() ? impl_->probes.pv.complete() : 0; }
+
+bool Renderer::probe_volumes_ready(const World& world, bool drawn) const {
+    return !impl_ || impl_->probes.pv.ready(world, drawn);
 }
 
 int Renderer::complete_shadow_pages() {

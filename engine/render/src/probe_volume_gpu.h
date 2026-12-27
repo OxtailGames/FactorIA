@@ -12,9 +12,12 @@
 //
 // A streamed or oversized volume is kept by CELL, the box of a brick of the coarse level: the finest whose lattice points take a
 // quarter of the pool at most (a brick coarser than that is a cell of its own). A cell holds either all its bricks, or the one
-// coarse brick that covers it, whose probes are among theirs.
+// coarse brick that covers it, whose probes are among theirs. In a streamed world the cells are made chunk by chunk, as the
+// chunks of the file come in and go with their world cells.
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "fa/core/types.h"
@@ -118,64 +121,95 @@ PvSample probe_tables_sample(const std::vector<PvVolumeView>& volumes, const PvB
 
 enum class PvDetail : std::uint8_t { None, Coarse, Fine };
 
-// Which cells of the loaded volumes hold blocks, and which block each probe has.
+// A cell of the residency: the box of a brick of the coarse level, with the bricks of one part of a volume that lie in it.
+struct PvCell {
+    ProbeCell at{};
+    std::vector<std::uint32_t> bricks;                     // of the part
+    std::vector<std::uint32_t> fine;                       // their probes, unique and valid
+    std::vector<std::uint32_t> coarse;                     // the probes of the coarse brick (valid)
+    std::array<std::int32_t, kProbeBrickProbes> corner{};  // the coarse brick: probe of each point, -1 = none
+    int level = 0;        // of the coarse brick: the cell is one brick of that level across
+    bool single = false;  // the cell is one brick of its own level, so coarse and fine are the same
+    Vec3 lo, hi;
+    PvDetail target = PvDetail::None, held = PvDetail::None, shown = PvDetail::None;
+};
+
+// What one chunk of a streamed volume's file brought, made ready for the residency by the job that read it.
+struct PvPart {
+    ProbeVolumeData data;
+    std::vector<PvCell> cells;
+};
+std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel);
+
+// The coarse level of volumes of which only the header and the directory are read (and of whole ones beside them): the finest
+// whose probes are a quarter of the pool at most, a level holding an eighth of the one below. It depends on the file and the
+// pool alone, never on which chunks happen to be in.
+int probe_coarse_level(const std::vector<ProbeVolumeData>& volumes, int pool);
+
+// Which cells of the loaded volumes hold blocks, and which block each probe has. A volume is one TABLE and one or more PARTS:
+// the whole volume, or one for each chunk of its file that is in.
 class PvResidency {
 public:
-    // Every volume of a set, nothing resident. The volumes must outlive this.
+    // Every volume of a set as one whole part each (part i is volume i), nothing resident. The volumes must outlive this.
     void reset(const std::vector<ProbeVolumeData>& volumes, int pool);
+    // `tables` volumes and no part yet (add_part).
+    void reset_streamed(int tables, int pool);
+    // A part of volume `table`: `data` and `cells` (prepare_probe_part), which `owner` keeps alive. Returns the part's number.
+    int add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::shared_ptr<const void> owner);
+    // Gives a part's blocks back and forgets it.
+    void remove_part(int part);
     void clear();
 
     // What every cell should be, by the distance of its box to the nearest of `eyes` (a cell that is fine now counts as nearer,
     // so it does not flip): the coarse brick of every cell first, then whole cells, nearest first, while they fit.
     void plan(const std::vector<Vec3>& eyes);
     // Releases what the plan drops, then gives blocks to what it adds, `budget` uploads at most. A cell shows its new detail once
-    // all its probes are up. `uploads` gets (volume, probe, slot).
+    // all its probes are up. `uploads` gets (volume, probe of the part, slot, part).
     struct Upload {
         int volume = 0;
         std::uint32_t probe = 0;
         int slot = 0;
+        int part = 0;  // whose data the probe is in (data(part)); the volume's own number after reset()
     };
     void step(int budget, std::vector<Upload>& uploads);
 
     std::uint64_t version() const { return version_; }  // changes with what is shown
     bool settled() const;                               // every cell shows what the plan asks
-    // The bricks volume `volume` shows.
-    std::vector<PvBrick> shown(int volume) const;
+    // The bricks volume `table` shows. Cells of two parts with one box (a coarse cell across a world cell's border) show the
+    // fine bricks of both, or one coarse brick with the corners of both: the bricks never overlap.
+    std::vector<PvBrick> shown(int table) const;
+    // The box of the bricks of the parts of a table that are in; false when there is none.
+    bool bounds(int table, Vec3& lo, Vec3& hi) const;
 
     int pool() const { return pool_; }
     int used() const { return used_; }
-    int volumes() const { return int(volumes_.size()); }
+    int tables() const { return tables_; }
+    int table_of(int part) const { return parts_[std::size_t(part)].table; }
+    const ProbeVolumeData& data(int part) const { return *parts_[std::size_t(part)].data; }
     std::size_t cells() const;
     std::size_t cells_at(PvDetail d) const;
     // The slots in use of one volume, ascending.
-    std::vector<int> slots(int volume) const;
-    int slot_of(int volume, std::uint32_t probe) const;
+    std::vector<int> slots(int table) const;
+    int slot_of(int part, std::uint32_t probe) const;
 
 private:
-    struct Cell {
-        ProbeCell at{};
-        std::vector<std::uint32_t> bricks;                     // of the volume
-        std::vector<std::uint32_t> fine;                       // their probes, unique and valid
-        std::vector<std::uint32_t> coarse;                     // the probes of the coarse brick (valid)
-        std::array<std::int32_t, kProbeBrickProbes> corner{};  // the coarse brick: probe of each point, -1 = none
-        int level = 0;        // of the coarse brick: the cell is one brick of that level across
-        bool single = false;  // the cell is one brick of its own level, so coarse and fine are the same
-        Vec3 lo, hi;
-        PvDetail target = PvDetail::None, held = PvDetail::None, shown = PvDetail::None;
-    };
-    struct Volume {
+    struct Part {
+        int table = -1;  // -1: a free entry
         const ProbeVolumeData* data = nullptr;
-        std::vector<Cell> cells;
+        std::shared_ptr<const void> owner;
+        std::vector<PvCell> cells;
         std::vector<std::uint16_t> refs;  // cells that hold each probe
         std::vector<std::int32_t> slot;   // -1 = none
         std::vector<std::uint8_t> up;     // its block has been uploaded
     };
-    const std::vector<std::uint32_t>& probes_of(const Cell& c, PvDetail d) const;
-    void release(Volume& v, const std::vector<std::uint32_t>& probes);
+    const std::vector<std::uint32_t>& probes_of(const PvCell& c, PvDetail d) const;
+    void release(Part& v, const std::vector<std::uint32_t>& probes);
     int acquire();
 
-    std::vector<Volume> volumes_;
-    std::vector<std::pair<int, int>> order_;  // (volume, cell), nearest first
+    std::vector<Part> parts_;
+    std::vector<int> freeParts_;
+    int tables_ = 0;
+    std::vector<std::pair<int, int>> order_;  // (part, cell), nearest first
     std::vector<int> free_;                   // free slots, the next one last
     int pool_ = 0, used_ = 0;
     std::uint64_t version_ = 1;

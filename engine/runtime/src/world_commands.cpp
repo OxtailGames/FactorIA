@@ -230,9 +230,11 @@ void register_world_commands(Engine& engine, Engine::Impl& I) {
          "range), hlodProxyLoadsStarted (proxy reads started since the scene loaded), "
          "budget: {mode: \"units\" (exact, the same on every machine) | \"timed\", units | ms}, pending: [ids of the "
          "cells loading, then "
-         "the queued ones, in the order they will be applied], lastError}. A game or a test waits until the cells "
+         "the queued ones, in the order they will be applied], lastError, probesReady (false while the probe volumes "
+         "of a "
+         "loaded cell are still coming in)}. A game or a test waits until the cells "
          "around the player are in "
-         "(pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}",
+         "(pending empty, cellsUnloading 0 and probesReady). Read-only. Example: world.stream_status {}",
          parse_schema(R"({"type":"object","properties":{}})"), true, "world"},
         [&I](const Json&) -> Json {
             if (!I.streamer)
@@ -242,6 +244,8 @@ void register_world_commands(Engine& engine, Engine::Impl& I) {
             const bool exact = I.replaying || !((I.windowed && !I.cfg.editorMode) || I.cfg.timedLoads);
             out["budget"] = exact ? Json::object({{"mode", "units"}, {"units", BackgroundLoader::kFixedUnitsPerFrame}})
                                   : Json::object({{"mode", "timed"}, {"ms", I.project.loadBudgetMs}});
+            const bool drawn = !(I.cfg.renderMode == RenderMode::OnDemand && !I.windowed);
+            out["probesReady"] = !I.renderer || I.renderer->probe_volumes_ready(I.world, drawn);
             return out;
         });
     declare_command_capabilities(I.commands, {{"world.origin", capability_sets::reads()},
