@@ -459,7 +459,7 @@ std::string layer_label(const World& w, Entity e) {
 
 bool Editor::tilemap_tool_active() {
     if (!showTilemapTool_ || tilemap_.mode == TilemapMode::Off || !engine_ || play_ != PlayState::Edit) return false;
-    if (!primary_is_ortho()) return false;  // the tool picks cells on the 2D plane
+    if (!view_is_flat()) return false;  // the tool picks cells on the 2D plane
     const Entity e = selected();
     return !e.is_null() && world().alive(e) && world().has<Tilemap>(e);
 }
@@ -624,7 +624,7 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     const bool over = hovered || t.stroke.active;
     t.hasCell = false;
     if (over) {
-        const Vec3 wp = r.screen_to_world(map.design(io.MousePos), 0.0f);
+        const Vec3 wp = r.view_screen_to_world(map.design(io.MousePos), 0.0f);
         const Mat4 m = w.world_matrix(e);
         int c = 0, rw = 0;
         if (tilemap_cell_at_world(*tm, m, Vec2{wp.x, wp.y}, m.translation().z, c, rw)) {
@@ -889,7 +889,7 @@ void Editor::draw_tilemap_tool_panel() {
         ImGui::End();
         return;
     }
-    if (!primary_is_ortho()) {
+    if (!view_is_flat()) {
         ImGui::TextWrapped("The tool picks cells on the 2D plane: look at the map with an orthographic camera.");
         ImGui::End();
         return;

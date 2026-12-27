@@ -774,6 +774,16 @@ struct Renderer::Impl {
     // The same cameras seen from their REAL pose, filled only while render interpolation blends a camera (it or an ancestor): scripts, picking and UI
     // hit tests ask these (camera_for), so an answer never depends on alpha. Empty = lastCams.
     std::vector<CameraInfo> logicCams;
+    // Another point of view than the game's (renderer_view.cpp): the editor's (set_view) from one frame to the next, a capture's
+    // own while it is taken (begin_capture_view). While one is drawn, lastCams is that single camera and logicCams the game's.
+    std::optional<ViewCamera> heldView, shotView;
+    bool viewCapturing = false;
+    std::optional<CameraInfo> viewShown;  // the editor's view as last built: what its view_* questions are asked of
+    std::uint64_t shotSerial = 0, viewCutDrawn = 0, viewCuts = 0;
+    const ViewCamera* drawn_view() const;  // the view this frame draws, or null
+    CameraInfo build_view_camera(World& world, const ViewCamera& view);
+    // A new point of view restarts what is kept from frame to frame. Returns the scene generation the LOD fades compare.
+    std::uint64_t cut_view_histories(const World& world);
     bool warnedNoLight = false;
     bool warnedLightsDropped = false;   // one warning when a view has more lights than it can light
     bool warnedClusterClipped = false;  // one warning when a cluster or view list ran over its limit
@@ -1376,7 +1386,7 @@ struct Renderer::Impl {
     void destroy_light_resources();
     // `view` (a CameraView's rectangle in design pixels) makes the camera fill an image of that size instead of its viewport.
     CameraInfo build_camera(World& world, Entity entity, const Vec2* viewSize = nullptr, bool renderTarget = false,
-                            bool blended = true, const Mat4* place = nullptr);
+                            bool blended = true, const Mat4* place = nullptr, const CameraLens* lens = nullptr);
     std::vector<CameraInfo> collect_cameras(World& world, bool blended = true);
     void refresh_logic_cameras(World& world);
     Vec2 logic_camera_xy() const;  // the first camera's real position: lastCams, or logicCams while a camera is blended

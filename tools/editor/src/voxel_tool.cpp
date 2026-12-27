@@ -192,7 +192,7 @@ bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
 
     const bool opposite = io.KeyShift && voxel_tool_has_opposite(u.toolMode);
     Vec3 o, d;
-    r.screen_ray(map.design(io.MousePos), o, d);
+    r.view_screen_ray(map.design(io.MousePos), o, d);
     u.hasPick = hovered || u.tool.active();
     if (u.hasPick) {
         u.pick = voxel_tool_pick(o, d);
@@ -213,7 +213,7 @@ bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
         for (int i = 1; i <= steps; ++i) {
             const float t = float(i) / float(steps);
             Vec3 so, sd;
-            r.screen_ray(map.design(ImVec2(u.lastMouseX + dx * t, u.lastMouseY + dy * t)), so, sd);
+            r.view_screen_ray(map.design(ImVec2(u.lastMouseX + dx * t, u.lastMouseY + dy * t)), so, sd);
             voxel_tool_drag(so, sd);
         }
         u.lastMouseX = io.MousePos.x;
@@ -260,15 +260,15 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
     dl->PushClipRect(imgMin, ImVec2(imgMin.x + size.x, imgMin.y + size.y), true);
 
     Vec3 eye, forward;
-    r.screen_ray(Vec2{float(r.target_width()) * 0.5f, float(r.target_height()) * 0.5f}, eye, forward);
-    const bool ortho = primary_is_ortho();
+    r.view_screen_ray(Vec2{float(r.target_width()) * 0.5f, float(r.target_height()) * 0.5f}, eye, forward);
+    const bool ortho = !view_is_perspective();
 
     // ---- the mesh, back to front
     if (!pv.tooBig && !pv.indices.empty()) {
         std::vector<ImVec2> screen(pv.positions.size());
         std::vector<char> front(pv.positions.size());
         for (std::size_t i = 0; i < pv.positions.size(); ++i) {
-            front[i] = r.in_front_of_camera(pv.positions[i]) ? 1 : 0;
+            front[i] = r.view_in_front(pv.positions[i]) ? 1 : 0;
             if (front[i]) screen[i] = map.to_screen(pv.positions[i]);
         }
         struct Item {
@@ -305,7 +305,7 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         static const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                      {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto& pair : e) {
-            if (!r.in_front_of_camera(c[pair[0]]) || !r.in_front_of_camera(c[pair[1]])) continue;
+            if (!r.view_in_front(c[pair[0]]) || !r.view_in_front(c[pair[1]])) continue;
             dl->AddLine(map.to_screen(c[pair[0]]), map.to_screen(c[pair[1]]), col, width);
         }
     };
@@ -363,7 +363,7 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
                     for (int i = 0; i < 4; ++i) area += q[i].x * q[(i + 1) % 4].y - q[(i + 1) % 4].x * q[i].y;
                     if (area < 0.0f) std::swap(q[1], q[3]);
                     bool all = true;
-                    for (int i = 0; i < 4; ++i) all = all && r.in_front_of_camera(b[idx[i]]);
+                    for (int i = 0; i < 4; ++i) all = all && r.view_in_front(b[idx[i]]);
                     if (all) dl->AddConvexPolyFilled(q, 4, with_alpha(col, 90));
                 }
             }

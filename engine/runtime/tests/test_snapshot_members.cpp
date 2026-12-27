@@ -126,7 +126,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "xrPlay xrStartPending xrOffPending xrReturnButton"},
          {"left: the session's say on who may take a thing (Engine::set_xr_ownership), not state", "xrOwnership"},
          {"left: how this run draws for the headset: its images, a screenshot's switch and a warning already said",
-          "xrGraphics xrPrepared xrImagesApi flatPicture warnedFlatHead"},
+          "xrGraphics xrPrepared xrImagesApi flatPicture warnedFlatHead captureView"},
          {"left: what the run was started as (a replay) and how it ends, not state", "xrReplay xrRequiredFailure"},
          {"left: the ring and the named snapshots themselves, and the switches that are on only while a step is played "
           "again or while a step of a match runs",

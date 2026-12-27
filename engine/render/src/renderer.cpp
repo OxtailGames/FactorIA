@@ -182,7 +182,7 @@ float Renderer::Impl::mip_bias(const CameraInfo& ci, bool mainFrameCamera, int p
 }
 
 CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* viewSize, bool renderTarget,
-                                        bool blended, const Mat4* place) {
+                                        bool blended, const Mat4* place, const CameraLens* lens) {
     CameraTarget target;
     target.width = targetW;
     target.height = targetH;
@@ -192,7 +192,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
     target.zeroToOne = gpu.depth_zero_to_one();
     CameraInfo ci;
     static_cast<CameraGeometry&>(ci) =
-        camera_geometry(world, best, target, warnedViewport, viewSize, renderTarget, blended, place);
+        camera_geometry(world, best, target, warnedViewport, viewSize, renderTarget, blended, place, lens);
     Camera cam;  // defaults when no camera exists
     if (best) {
         cam = *world.get<Camera>(best);
@@ -201,7 +201,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
         ci.studioIntensity = std::isfinite(cam.studioIntensity) ? std::clamp(cam.studioIntensity, 0.0f, 8.0f) : 1.0f;
     }
     ci.clearColor = cam.clearColor;
-    ci.clear = cam.clear || viewSize != nullptr;
+    ci.clear = cam.clear || viewSize != nullptr || lens != nullptr;
     // The editor's A/B switch (set_post_bypass): the picture as the scene draws it, with no stack, to compare it with the stack on.
     if (!postBypass && world.any<PostProcess>()) {
         auto stack = std::make_shared<PostStack>(resolve_post_stack(world, ci));
@@ -245,6 +245,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
 // Every active camera with primary = true, ascending Camera.depth (equal depths keep the order of creation); a world without
 // one gets a default camera.
 std::vector<CameraInfo> Renderer::Impl::collect_cameras(World& world, bool blended) {
+    if (const ViewCamera* v = blended ? drawn_view() : nullptr) return {build_view_camera(world, *v)};
     std::size_t total = 0;
     const std::vector<Entity> found = rendering_cameras(world, &total);
     if (total > found.size() && !warnedCameras) {
@@ -265,6 +266,10 @@ std::vector<CameraInfo> Renderer::Impl::collect_cameras(World& world, bool blend
 // view and a second collect_cameras would repeat it.
 void Renderer::Impl::refresh_logic_cameras(World& world) {
     logicCams.clear();
+    if (drawn_view()) {  // the game's cameras keep answering while another point of view is drawn
+        logicCams = collect_cameras(world, false);
+        return;
+    }
     const InterpState& ip = world.interp();
     if (ip.poseCount == 0) return;
     bool blended = false;
@@ -1533,7 +1538,7 @@ Vec3 Renderer::screen_to_world(Vec2 s, float depth, Entity camera) const {
 std::vector<Entity> Renderer::cameras() const {
     std::vector<Entity> out;
     if (impl_)
-        for (const CameraInfo& c : impl_->lastCams)
+        for (const CameraInfo& c : impl_->logicCams.empty() ? impl_->lastCams : impl_->logicCams)
             if (c.entity) out.push_back(c.entity);
     return out;
 }
@@ -2323,7 +2328,7 @@ void Renderer::Impl::render(World& world, float dt) {
         gpuFrames.clear();
     }
     stats = RenderStats{};
-    lodFades.begin_frame(&world, world.scene_generation());
+    lodFades.begin_frame(&world, cut_view_histories(world));
     materialsCounted.clear();
     anyFrameRendered = true;
     transient_targets().pool.begin_frame();  // the bloom levels of the frame graphs below come from this pool
@@ -2505,7 +2510,7 @@ void Renderer::Impl::render(World& world, float dt) {
             Frame& fr = frames[i];
             fr.cam = specs[i].cam;
             fr.wantWorld = specs[i].world;
-            fr.wantScreen = specs[i].screen && screenItems;
+            fr.wantScreen = specs[i].screen && screenItems && (!drawn_view() || drawn_view()->hud);
             setup(fr);
             if (twoEyes && fr.wantWorld) {  // the eyes' design size is their own pixels
                 fr.targetW = stereoView->width;

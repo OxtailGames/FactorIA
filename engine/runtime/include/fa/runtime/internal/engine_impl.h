@@ -412,7 +412,8 @@ struct Engine::Impl {
     void xr_drop();               // the headset is off at once, and nothing is told to the game
     bool flatPicture = false;     // an .exr: the head camera's own view, not the eyes
     bool warnedFlatHead = false;  // the headset is on and the head camera is orthographic: said once
-    void sync_stereo();           // before a picture: the two eyes of the headset, or one view
+    std::optional<ViewCamera> captureView;  // Engine::set_capture_view: where the next captures look from
+    void sync_stereo();                     // before a picture: the two eyes of the headset, or one view
     // Why XROrigin.uiDistance's panel is not a layer of the runtime's own ("" = it can be).
     std::string ui_layer_block(const XROrigin& origin) const;
     int xr_foveation_level() const;  // factoria.json xr.foveation as 0 (off) to 3 (high), now

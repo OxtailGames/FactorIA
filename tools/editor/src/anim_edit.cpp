@@ -487,7 +487,7 @@ void Editor::anim_draw_onion(ImDrawList* dl, Renderer& r) {
     if (!anim_.onion || anim_.ghosts.empty()) return;
     const float tw = float(r.target_width()), th = float(r.target_height());
     auto to_vp = [&](Vec2 world) {
-        const Vec2 d = r.world_to_screen(Vec3{world.x, world.y, 0});
+        const Vec2 d = r.view_world_to_screen(Vec3{world.x, world.y, 0});
         return ImVec2(vpImageMin_.x + d.x / tw * vpImageSize_.x, vpImageMin_.y + d.y / th * vpImageSize_.y);
     };
     const int maxSide = std::max(1, std::max(anim_.onionBefore, anim_.onionAfter));

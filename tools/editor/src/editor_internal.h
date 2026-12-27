@@ -45,6 +45,7 @@
 #include "vehicle_panel_model.h"
 #include "timebar_model.h"
 #include "dressup_ui.h"
+#include "editor_camera_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
@@ -238,6 +239,11 @@ bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, cons
 bool quad_in_front(const std::array<Vec3, 4>& quad, Vec3 eye, Vec3 forward);
 // The ray's distance to the quad (both sides hit); false for a miss.
 bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float& t);
+// The flat side of an entity, for a view head on to the XY plane: pick_bounds without what such a view takes by its ray. A mesh,
+// a geometry cache and a billboard sprite are 3D things: they have no handle of their own, and a billboard's Sprite no flat box
+// (the result is then not valid when nothing else is left). `handle`: the result is the handle of an entity that draws nothing
+// at all (the small square of an empty, light or camera; the outline of a Collider2D or a SoftBody2D counts as drawn).
+PickBounds flat_pick_bounds(const World& w, Entity e, const VisualMeasure& measure, bool& handle);
 
 // One thing in memory that closing the project would lose (Editor::unsaved_things).
 struct UnsavedThing {
@@ -464,7 +470,32 @@ public:
     void mesh_local_box(Entity e, Vec3& lo,
                         Vec3& hi);  // the selection box of a MeshRenderer in its own space (viewport.cpp)
     Entity pick_at(Vec2 designPos);
-    bool primary_is_ortho();
+    // Two questions, two answers: whether the game is a 2D one (its camera's projection), and whether the picture in the
+    // viewport is drawn in perspective (the free camera can look at a 3D scene from the top).
+    bool scene_is_2d();
+    bool view_is_perspective();
+    bool view_is_flat();  // orthographic and head on to the XY plane: where the 2D tools work
+    // The game's HUD is in the picture: always with the game's camera, which is also what shows outside Edit.
+    bool hud_shown() const { return play_ != PlayState::Edit || !viewCam_.free || viewCam_.hud; }
+    // The viewport's own camera (editor_camera_ui.cpp).
+    Entity game_camera();
+    EditorCamera view_camera_of_game(Renderer& r);
+    bool view_bounds(const std::vector<Entity>& entities, bool points, DVec3& lo, DVec3& hi);
+    void view_camera_sync();  // before the engine draws: the renderer is given the view, or none
+    void view_camera_follow_scene();
+    // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
+    bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
+    void view_camera_bar();
+    void view_camera_set_free(bool on);
+    void view_camera_begin_gesture(Renderer& r);
+    void view_camera_preset(CameraPreset preset);
+    void view_camera_frame(bool selectionOnly);
+    bool view_camera_place_game();
+    void view_camera_set_trackpad(bool on);
+    void view_camera_touched();
+    void view_camera_save();
+    void view_camera_rest();
+    ViewportCameraUi viewCam_;
     // Transform gizmos of the viewport (viewport_gizmo.cpp). gizmo_frame runs once per viewport frame (edit and paused): keys,
     // layout, hover, starting / updating / ending a drag. It returns true when the click was taken by a handle (so it must not
     // select). gizmo_draw paints the handles with the draw list. Every change is a scene.set_component call on Transform through
@@ -1134,8 +1165,10 @@ public:
     // loads / unloads / selects them, and the viewport draws their grid (cells_overlay) in the colours of the list. Edit mode only: Play
     // streams by distance and the editor's cells are put back at Stop.
     struct CellsUi {
-        int radiusCells = 1;              // "Load around": how many cells out from the camera's cell
-        bool overlay = true;              // draw the grid in the viewport
+        int radiusCells = 1;  // "Load around": how many cells out from the camera's cell
+        bool overlay = true;  // draw the grid in the viewport
+        bool follow = false;  // load around the free camera each time it stops
+
         std::int32_t askI = 0, askJ = 0;  // the dirty cell the "unload?" question is about
         bool ask = false;
         std::string status;         // the last result line of the panel
@@ -2886,6 +2919,7 @@ public:
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
+    void at_section_CM(AtScript& at);  // autotest_editor_camera.cpp: the viewport's own camera
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp

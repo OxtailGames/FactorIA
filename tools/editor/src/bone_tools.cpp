@@ -24,9 +24,9 @@ struct VpMap {
         return Vec2{(m.x - imgMin.x) / size.x * float(r->target_width()),
                     (m.y - imgMin.y) / size.y * float(r->target_height())};
     }
-    Vec3 to_world(ImVec2 m, float z) const { return r->screen_to_world(design(m), z); }
+    Vec3 to_world(ImVec2 m, float z) const { return r->view_screen_to_world(design(m), z); }
     ImVec2 to_screen(Vec3 w) const {
-        const Vec2 d = r->world_to_screen(w);
+        const Vec2 d = r->view_world_to_screen(w);
         return ImVec2(imgMin.x + d.x / float(r->target_width()) * size.x,
                       imgMin.y + d.y / float(r->target_height()) * size.y);
     }
@@ -460,8 +460,9 @@ void Editor::draw_bone_tools_panel() {
         ImGui::End();
         return;
     }
-    if (!primary_is_ortho()) {
-        ImGui::TextWrapped("The bone tools draw in the 2D view. This scene's main camera is not orthographic.");
+    if (!view_is_flat()) {
+        ImGui::TextWrapped(
+            "The bone tools draw in the 2D view: look at the scene head on with an orthographic camera.");
         draw_bone_autorig();  // rig2d.create writes a prefab and needs no camera
         if (!bone_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", bone_.error.c_str());
         ImGui::End();

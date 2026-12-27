@@ -217,7 +217,7 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
 
     const ImGuiIO& io = ImGui::GetIO();
     const ViewMap map{&r, imgMin, size};
-    const CameraMask mask = CameraMask::of(w, r.camera_at(map.design(io.MousePos)));
+    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(io.MousePos)));
     if (!mask.draws(w, e)) return false;  // the camera of the viewport does not draw it
     s.place = PaintPlacement::of(w.world_matrix(e), session->origin_offset());
 
@@ -235,7 +235,7 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const PaintHitAt hit_at = [&](float x, float y) -> std::optional<PaintHit> {
         behind.clear();
         Vec3 origin, direction;
-        r.screen_ray(map.design(ImVec2(x, y)), origin, direction);
+        r.view_screen_ray(map.design(ImVec2(x, y)), origin, direction);
         const auto mine = raycast_painted(session->canvas(), session->mesh(), *s.place, origin, direction);
         if (!mine) return std::nullopt;
         const float nearer = mine->t * (1.0f - 1e-4f);
@@ -274,7 +274,7 @@ void Editor::scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
     const ViewMap map{&r, imgMin, size};
     const PaintToScreen project = [&](Vec3 point, float& x, float& y) {
         const Vec3 at = place.to_world(point);
-        if (!r.in_front_of_camera(at)) return false;
+        if (!r.view_in_front(at)) return false;
         const ImVec2 screen = map.to_screen(at);
         x = screen.x;
         y = screen.y;

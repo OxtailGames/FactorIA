@@ -207,7 +207,7 @@ void Editor::create_world_panel(const std::string& parentId) {
             {"name":"Button","components":{"Button":{"anchor":[0.5,0.65],"pivot":[0.5,0.5],"size":[360,100],
                 "text":"OK","fontSize":36}}}]})");
     // A 2D scene has no depth: without it the world's sprites are drawn over the panel.
-    if (primary_is_ortho()) spec["components"]["WorldCanvas"]["onTop"] = true;
+    if (scene_is_2d()) spec["components"]["WorldCanvas"]["onTop"] = true;
     Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
     if (!parentId.empty()) args["parent"] = parentId;
     std::string err;

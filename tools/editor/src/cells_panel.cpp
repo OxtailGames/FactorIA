@@ -3,7 +3,8 @@
 //
 // The panel lists the cells nearest the camera (and every loaded one) with their state (not loaded, loaded, unsaved), loads the cells around
 // the camera or one picked cell, unloads (a cell with unsaved changes asks first), selects a cell's root entity in the Hierarchy and saves.
-// There is no free editor camera: the view is the scene's camera, so "around the view" is around that camera.
+// "Around the view" is around what the viewport's free camera is looking at when it is on (editor_camera_ui.cpp), else around the
+// game's camera.
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -37,15 +38,19 @@ ImU32 state_color(const CellRow& r, int alpha) {
 
 }  // namespace
 
-// The camera's position on the world's plane, in absolute metres: what "around the view" means. The renderer's main camera when there is
+// The camera's position on the world's plane, in absolute metres: what "around the view" means. The free camera's pivot (what it
+// looks at) when it is on. Else the renderer's main camera when there is
 // one (its eye is in the engine's local space, so the floating origin is added back), else the first Camera entity.
 bool Editor::cells_view_point(double& a, double& b) {
     if (!engine_ || !cells_.has_index()) return false;
     DVec3 abs{0, 0, 0};
     bool have = false;
-    if (Renderer* r = engine_->renderer(); r && r->initialized() && r->target_width() > 0) {
+    if (viewCam_.free && play_ == PlayState::Edit) {
+        abs = viewCam_.camera.pivot;
+        have = true;
+    } else if (Renderer* r = engine_->renderer(); r && r->initialized() && r->target_width() > 0) {
         Vec3 eye, forward;
-        r->screen_ray(Vec2{float(r->target_width()) * 0.5f, float(r->target_height()) * 0.5f}, eye, forward);
+        r->view_screen_ray(Vec2{float(r->target_width()) * 0.5f, float(r->target_height()) * 0.5f}, eye, forward);
         abs = world().origin() + DVec3{double(eye.x), double(eye.y), double(eye.z)};
         have = true;
     }
@@ -206,6 +211,9 @@ void Editor::draw_cells_panel() {
     }
     at_track("cells:around");
     tip("Load, as editable entities, the cells whose area is within that many cells of the camera, nearest first.");
+    ImGui::Checkbox("Follow the view", &cellsUi_.follow);
+    at_track("cells:follow");
+    tip("While the free camera is on, load around it each time it stops. Cells stay loaded until you unload them.");
     ImGui::SameLine();
     if (ImGui::Button("Unload clean")) {
         const int n = cells_.unload_clean(world());
@@ -359,8 +367,8 @@ void Editor::draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function
     const bool d3 = idx.dimension == WorldDimension::D3;
     const float tw = float(r.target_width()), th = float(r.target_height());
     Vec3 eye, forward;
-    r.screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-    const bool ortho = primary_is_ortho();
+    r.view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+    const bool ortho = !view_is_perspective();
     std::int32_t selI = 0, selJ = 0;
     const bool hasSel = !selected().is_null() && cells_.cell_of_entity(world(), selected(), selI, selJ);
     for (const CellRow& row : cellsUi_.rows) {

@@ -592,6 +592,7 @@ void Editor::on_init() {
 }
 
 void Editor::on_cleanup() {
+    view_camera_save();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
@@ -662,6 +663,7 @@ bool Editor::open_project(const std::string& dir) {
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
     trust_check_join();         // a trust check of the project that closes ends first, and its answer is dropped
+    view_camera_save();         // while the project it belongs to is still the open one
     write_project_cover(true);  // the game's last frame is this project's cover on the "My games" wall
     coverPending_ = false;  // a cover a save asked for was just written (or is refused): it is never the next project's
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
@@ -1504,6 +1506,7 @@ void Editor::on_frame(double dt) {
         if (Renderer* r =
                 engine_->renderer())  // SpriteFx's wave, wobble, glitch, hologram and wind move in the edit view too
             r->set_fx_clock(animateFx_ && play_ == PlayState::Edit ? time_ : -1.0);
+        view_camera_sync();  // the free camera's view, or none: what the frame below draws
         if (stepPending_ > 0) {
             --stepPending_;
             engine_->step(1);

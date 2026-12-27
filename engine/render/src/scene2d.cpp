@@ -1783,7 +1783,7 @@ void Scene2D::gather(World& world, Frame& f) {
     if (f.wantWorld) {
         // The layers are drawn shifted for THIS camera; the caller puts the first camera's offset back after its gathers (the rule
         // of a run with no renderer, see Renderer::update).
-        update_parallax(world, f.cam.position.xy());
+        update_parallax(world, f.cam.parallaxFrom ? *f.cam.parallaxFrom : f.cam.position.xy());
         gather_lights(world, f);
     }
 

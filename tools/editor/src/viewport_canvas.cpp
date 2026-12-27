@@ -27,11 +27,11 @@ struct CanvasView {
 
     CanvasView(Renderer& renderer, ImVec2 min, ImVec2 sz)
         : r(&renderer), imgMin(min), size(sz), tw(float(renderer.target_width())), th(float(renderer.target_height())) {
-        renderer.screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+        renderer.view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
     }
     bool seen(Vec3 p) const { return dot(p - eye, forward) > kCanvasNear; }
     Vec2 project(Vec3 p) const {
-        const Vec2 d = r->world_to_screen(p);
+        const Vec2 d = r->view_world_to_screen(p);
         return {imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y};
     }
 };
@@ -73,7 +73,7 @@ bool Editor::canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
     CanvasDrag& d = canvasDrag_;
     canvasHandles_ = uiFrame_;
     canvasHover_ = 0;
-    if (!engine_ || r.target_width() <= 0 || r.target_height() <= 0 || primary_is_ortho()) {
+    if (!engine_ || r.target_width() <= 0 || r.target_height() <= 0 || !view_is_perspective()) {
         canvas_end_drag(false);
         return false;
     }
@@ -165,7 +165,7 @@ bool Editor::canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
 }
 
 void Editor::canvas_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
-    if (!engine_ || r.target_width() <= 0 || r.target_height() <= 0 || primary_is_ortho()) return;
+    if (!engine_ || r.target_width() <= 0 || r.target_height() <= 0 || !view_is_perspective()) return;
     World& w = world();
     const Entity e = selected();
     const WorldCanvas* c = e.is_null() ? nullptr : w.get<WorldCanvas>(e);

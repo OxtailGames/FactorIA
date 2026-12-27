@@ -331,7 +331,7 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     const ImVec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
     std::size_t drawn = 0;
     auto project = [&](Vec3 w, ImVec2& out) {
-        if (!r.in_front_of_camera(w)) return false;
+        if (!r.view_in_front(w)) return false;
         out = map.to_screen(w);
         return true;
     };
@@ -387,7 +387,7 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 // off screen: an arrow at the edge of the view that points at it (down when the spot is behind the camera)
                 const ImVec2 centre((imgMin.x + imgMax.x) * 0.5f, (imgMin.y + imgMax.y) * 0.5f);
                 ImVec2 dir(0.0f, 1.0f);
-                if (r.in_front_of_camera(at)) {
+                if (r.view_in_front(at)) {
                     dir = ImVec2(sp.x - centre.x, sp.y - centre.y);
                     const float l = std::sqrt(dir.x * dir.x + dir.y * dir.y);
                     dir = l > 1.0e-3f ? ImVec2(dir.x / l, dir.y / l) : ImVec2(0.0f, 1.0f);
@@ -401,7 +401,7 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 dl->AddTriangleFilled(tip, ImVec2(back.x + side.x, back.y + side.y),
                                       ImVec2(back.x - side.x, back.y - side.y), col);
                 const std::string text =
-                    std::string(level_check_kind_name(f.kind)) + (r.in_front_of_camera(at) ? "" : " (behind)");
+                    std::string(level_check_kind_name(f.kind)) + (r.view_in_front(at) ? "" : " (behind)");
                 dl->AddText(ImVec2(back.x - 20.0f, back.y + (dir.y > 0 ? -18.0f : 6.0f)), col, text.c_str());
             }
         }
@@ -414,7 +414,7 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         if (!lg.is_null()) {
             const ImGuiIO& io = ImGui::GetIO();
             Vec3 wo, wd;
-            r.screen_ray(map.design(io.MousePos), wo, wd);
+            r.view_screen_ray(map.design(io.MousePos), wo, wd);
             wd = unit3(wd, Vec3{0, 0, -1});
             // the cells are collected again only when the document, the hierarchy or a cell changed (not on every frame)
             std::uint64_t key = 1469598103934665603ull;

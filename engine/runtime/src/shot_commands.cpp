@@ -10,6 +10,7 @@
 #include <format>
 
 #include "engine_impl.h"
+#include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -167,6 +168,81 @@ Image side_by_side(const Image& a, const Image& b) {
     return out;
 }
 
+[[noreturn]] void bad_view(const std::string& pointer, const std::string& what) {
+    throw CommandError("invalid_argument", what + " (at " + pointer + ").",
+                       "3D: {\"view\":{\"from\":[4,6,8],\"to\":[0,1,0],\"fov\":60}}. 2D: "
+                       "{\"view\":{\"center\":[640,360],\"height\":720}}.");
+}
+
+// A point of `view`: exactly `count` numbers, kept in double (a world far from the origin), bounded so that the camera's own
+// arithmetic stays finite.
+DVec3 view_point(const Json& view, const char* key, std::size_t count) {
+    const std::string pointer = std::string("/view/") + key;
+    const Json& v = view[key];
+    const std::string shape = std::string(key) + " must be " + std::to_string(count) + " numbers";
+    if (!v.is_array() || v.size() != count) bad_view(pointer, shape);
+    double n[3] = {0, 0, 0};
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!v[i].is_number()) bad_view(pointer, shape);
+        n[i] = v[i].get<double>();
+        if (!(std::fabs(n[i]) <= 1e9)) bad_view(pointer, std::string(key) + " must stay within 1e9");
+    }
+    return {n[0], n[1], n[2]};
+}
+
+// game.screenshot's `view`: a camera of its own for the picture. from/to(/fov) looks at a place in perspective, center/height
+// frames a rectangle of the XY plane head on.
+ViewCamera parse_view(const Json& view) {
+    if (!view.is_object()) bad_view("/view", "view must be an object");
+    const std::vector<std::string> known{"from", "to", "fov", "center", "height", "hud"};
+    for (auto it = view.begin(); it != view.end(); ++it)
+        if (std::find(known.begin(), known.end(), it.key()) == known.end())
+            bad_view("/view/" + it.key(), "unknown key '" + it.key() + "' in view. " + did_you_mean(it.key(), known));
+    const bool flat = view.contains("center") || view.contains("height");
+    const bool deep = view.contains("from") || view.contains("to") || view.contains("fov");
+    if (flat && deep) bad_view("/view", "view takes from/to/fov or center/height, not both");
+    ViewCamera out;
+    out.hud = false;
+    if (view.contains("hud")) {
+        if (!view["hud"].is_boolean()) bad_view("/view/hud", "hud must be true or false");
+        out.hud = view["hud"].get<bool>();
+    }
+    if (flat) {
+        if (!view.contains("center") || !view.contains("height")) bad_view("/view", "center and height go together");
+        const DVec3 c = view_point(view, "center", 2);
+        const double height = view["height"].is_number() ? view["height"].get<double>() : 0.0;
+        if (!(height >= 1e-3 && height <= 1e7)) bad_view("/view/height", "height must be a number from 0.001 to 1e7");
+        out.orthographic = true;
+        out.position = c;
+        out.halfHeight = static_cast<float>(height * 0.5);
+        out.farPlane = static_cast<float>(std::max(1000.0, height * 4.0));
+        return out;
+    }
+    if (!view.contains("from") || !view.contains("to"))
+        bad_view("/view", "view needs from and to, or center and height");
+    const DVec3 from = view_point(view, "from", 3), to = view_point(view, "to", 3);
+    const double dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(distance >= 1e-4)) bad_view("/view/to", "to must be another point than from");
+    if (view.contains("fov")) {
+        const double fov = view["fov"].is_number() ? view["fov"].get<double>() : 0.0;
+        if (!(fov >= 1.0 && fov <= 170.0)) bad_view("/view/fov", "fov must be a number from 1 to 170 degrees");
+        out.fov = static_cast<float>(fov);
+    }
+    // Yaw about the world's up and then pitch, never a roll. Straight up or down the picture's top points to -Z.
+    const double flatLength = std::sqrt(dx * dx + dz * dz);
+    const double yaw = flatLength > distance * 1e-9 ? det::f64::atan2(-dx, -dz) : 0.0;
+    const double pitch = det::f64::atan2(dy, flatLength);
+    constexpr double kDegrees = 57.29577951308232;
+    out.orthographic = false;
+    out.position = from;
+    out.rotation =
+        Quat::from_euler_deg(Vec3{static_cast<float>(pitch * kDegrees), static_cast<float>(yaw * kDegrees), 0.0f});
+    out.nearPlane = static_cast<float>(std::clamp(distance * 0.005, 0.01, 1.0));
+    out.farPlane = static_cast<float>(std::max(1000.0, distance * 8.0));
+    return out;
+}
+
 }  // namespace
 
 void register_shot_commands(Engine& engine, Engine::Impl& I) {
@@ -188,7 +264,18 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "\n"
              "Examples: game.screenshot {\"path\":\"shots/start.png\",\"scale\":1.5}; game.screenshot "
              "{\"region\":[600,0,80,720],\"zoom\":8}; game.screenshot "
-             "{\"frames\":48,\"everyFrames\":4,\"region\":[400,200,480,300]}" FA_COMMAND_DETAILS
+             "{\"frames\":48,\"everyFrames\":4,\"region\":[400,200,480,300]}. `view` looks from another place without "
+             "touching the game's camera." FA_COMMAND_DETAILS
+             "`view` draws this picture (or every tile of the filmstrip) from a camera of its own: {from: [x,y,z], to: "
+             "[x,y,z], fov?} looks from `from` at `to` in perspective (fov: vertical degrees, default 60), {center: "
+             "[x,y], "
+             "height} frames that rectangle of the XY plane head on (2D). The points are scene coordinates: a root "
+             "entity's Transform position (with a floating origin, the absolute position). The scene, the game's "
+             "Camera, "
+             "what scripts see and the state hash stay as they are; clear colour, post processing, studio and "
+             "showTags/hideTags are the game camera's. The HUD and the touch controls are left out unless `hud` is "
+             "true. "
+             "Not with `eye`.\n"
              "`keep` (1 to 32 characters of a-z 0-9 _ -) keeps the picture as `.factoria/screenshots/keep_<name>.png` "
              "(the result has `path` and `kept`): nobody deletes it after showing it and it needs no writeProject, so "
              "a "
@@ -234,6 +321,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "`frames` or .exr. See docs/XR.md.",
              parse_schema(R"({"type":"object","properties":{
                "eye":{"type":"string","enum":["left","right","both"],"description":"Capture an eye of the headset (simulated or real) instead of the window: left, right, or both side by side. Needs a stereo frame: xr.simulate, step, then this."},
+               "view":{"type":"object","description":"Look from another place without touching the game's camera: {from:[x,y,z], to:[x,y,z], fov?} (perspective) or {center:[x,y], height} (2D, head on), plus hud (boolean, default false: draw the HUD flat over it). Scene coordinates."},
                "path":{"type":"string","x-fa-path":"write","description":"Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary PNG that the client deletes after reading it."},
                "format":{"type":"string","enum":["png","exr"],"description":"png = the picture as shown, 8 bits. exr = OpenEXR half floats of the scene's linear light before exposure, tone mapping, colour grading and the interface, so bright areas stay above 1; needs `path` ending in .exr, a linear colour space and float render targets, and returns no image to look at. Default: what the extension of `path` says, else png."},
                "keep":{"type":"string","pattern":"^[a-z0-9_-]{1,32}$","description":"Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or \"keep:<name>\") to game.screenshot_diff. Not together with path."},
@@ -249,7 +337,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
             [&engine, &I](const Json& a) {
                 check_args_known(a,
                                  {"path", "format", "keep", "scale", "region", "zoom", "frames", "everyFrames",
-                                  "columns", "simulate", "forceTouch", "eye"},
+                                  "columns", "simulate", "forceTouch", "eye", "view"},
                                  "game.screenshot");
                 std::optional<bool> forceTouch;
                 if (a.contains("forceTouch")) {
@@ -332,9 +420,35 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     throw CommandError(
                         "invalid_argument", "everyFrames and columns belong to a filmstrip.",
                         "Add `frames` (the number of frames to cover), e.g. {\"frames\":48,\"everyFrames\":4}.");
+                std::optional<ViewCamera> from;
+                if (a.contains("view")) {
+                    if (!eye.empty())
+                        throw CommandError("invalid_argument", "eye and view were both given (at /view).",
+                                           "An eye picture is what the headset sees: leave one of the two out.");
+                    from = parse_view(a["view"]);
+                    if (forceTouch.value_or(false) && !from->hud)
+                        throw CommandError("invalid_argument",
+                                           "forceTouch shows touch controls, which a view leaves out (at /forceTouch).",
+                                           "Add \"hud\":true inside view, or leave out forceTouch.");
+                }
                 if (!I.renderer)  // the same message as before: no renderer, no picture
                     throw CommandError("unavailable", "No renderer: the engine runs with graphics=false.",
                                        "Screenshots need graphics (headless needs Mesa/EGL).");
+                // Set around each capture only: a filmstrip steps the game between its tiles, and a script that asks for a
+                // picture in that step gets one.
+                struct CaptureViewScope {
+                    Engine& engine;
+                    bool set;
+                    CaptureViewScope(Engine& e, const std::optional<ViewCamera>& view)
+                        : engine(e), set(view.has_value()) {
+                        if (set) engine.set_capture_view(view);
+                    }
+                    ~CaptureViewScope() {
+                        if (set) engine.set_capture_view(std::nullopt);
+                    }
+                    CaptureViewScope(const CaptureViewScope&) = delete;
+                    CaptureViewScope& operator=(const CaptureViewScope&) = delete;
+                };
                 // Applied only now that every argument is valid, and put back when the call ends (this command is read-only).
                 struct ForceTouchScope {
                     Engine& engine;
@@ -362,6 +476,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                         std::clamp(std::min(zoom, 8192.0 / std::max(view.x, view.y)), double(Renderer::kMinRenderScale),
                                    double(Renderer::kMaxRenderScale));
                     ImageF linear;
+                    const CaptureViewScope viewScope(engine, from);
                     if (!engine.capture_linear(linear, native, &err))
                         throw CommandError("unavailable", err, "A .png screenshot needs neither.");
                     if (region.w > 0 || a.contains("zoom"))
@@ -372,6 +487,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     return j;
                 }
                 if (!filmstrip) {
+                    const CaptureViewScope viewScope(engine, from);
                     const double zoom = a.contains("zoom") ? a.value("zoom", 1.0) : scale;
                     const auto plan = Engine::plan_region(view, region, zoom);
                     if (!plan.error.empty())
@@ -453,6 +569,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     for (int i = 0; i < count; ++i) {
                         if (i > 0) engine.step(every);
                         Image tile;
+                        const CaptureViewScope viewScope(engine, from);
                         if (!engine.capture_region(tile, region, zoom, &err))
                             throw CommandError("unavailable", err,
                                                "Screenshots need graphics (headless needs Mesa/EGL).");
@@ -1788,6 +1905,14 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     I.renderStale = true;
                 }
             } restore{engine, I, previous, previousScale, previousPlayer};
+            // The game's camera, never the view the editor's viewport has (Renderer::set_view), which comes back after.
+            struct GameViewScope {
+                Renderer* r;
+                ~GameViewScope() {
+                    if (r) r->end_capture_view();
+                }
+            } gameView{I.renderer->has_view() ? I.renderer.get() : nullptr};
+            if (gameView.r) gameView.r->begin_capture_view(std::nullopt);
             std::string err;
             if (!engine.hold_render_scale(scale, &err))
                 throw CommandError("invalid_argument", err, "Use a smaller scale.");

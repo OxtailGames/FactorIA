@@ -149,6 +149,26 @@ PickBounds pick_bounds(const World& w, Entity e, const VisualMeasure& measure) {
     return b;
 }
 
+PickBounds flat_pick_bounds(const World& w, Entity e, const VisualMeasure& measure, bool& handle) {
+    PickBounds b = pick_bounds(w, e, measure);
+    const std::string_view first = b.parts.empty() ? "" : b.parts.front().component;
+    const bool invisible = first.empty() || first == "Collider2D" || first == "SoftBody2D";
+    handle = first.empty();  // the outline of a trigger over a 3D backdrop is still what a click means there
+    std::array<Vec3, 4> quad;
+    const bool billboard =
+        billboard_quad(w, e, measure, BillboardView{}, quad);  // whether, not where: any view will do
+    if (!billboard && !w.has<MeshRenderer>(e) && !w.has<GeometryCache>(e)) return b;
+    if (invisible) b.parts.clear();
+    if (billboard)
+        std::erase_if(b.parts, [](const VisualFootprint& v) { return std::string_view(v.component) == "Sprite"; });
+    b.valid = !b.parts.empty();
+    if (b.valid) {
+        b.layer = b.parts.front().layer;
+        for (const VisualFootprint& v : b.parts) b.layer = std::max(b.layer, int(v.layer));
+    }
+    return b;
+}
+
 std::vector<PickOutline> pick_outlines(const World& w, Entity e, const PickBounds& b, Vec2 designSize) {
     std::vector<PickOutline> out;
     for (const VisualFootprint& part : b.parts) {

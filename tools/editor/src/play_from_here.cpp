@@ -36,7 +36,7 @@ struct SurfaceUnderMouse {
 std::optional<SurfaceUnderMouse> surface_under(World& w, Renderer& r, ImVec2 imgMin, ImVec2 size, ImVec2 mouse) {
     const ViewMap map{&r, imgMin, size};
     Vec3 o, d;
-    r.screen_ray(map.design(mouse), o, d);
+    r.view_screen_ray(map.design(mouse), o, d);
     d = unit3(d, Vec3{0, 0, -1});
     if (!std::isfinite(o.x + o.y + o.z + d.x + d.y + d.z)) return std::nullopt;
     float best = 1.0e30f;

@@ -30,14 +30,14 @@ struct SoftView {
     ImVec2 imgMin{0, 0}, size{1, 1};
     float z = 0;
     Vec2 to_panel(Vec2 world) const {
-        const Vec2 d = r->world_to_screen(Vec3{world.x, world.y, z});
+        const Vec2 d = r->view_world_to_screen(Vec3{world.x, world.y, z});
         return {imgMin.x + d.x / float(r->target_width()) * size.x,
                 imgMin.y + d.y / float(r->target_height()) * size.y};
     }
     Vec2 to_world(Vec2 m) const {
         const Vec2 d{(m.x - imgMin.x) / size.x * float(r->target_width()),
                      (m.y - imgMin.y) / size.y * float(r->target_height())};
-        const Vec3 p = r->screen_to_world(d, z);
+        const Vec3 p = r->view_screen_to_world(d, z);
         return {p.x, p.y};
     }
 };
