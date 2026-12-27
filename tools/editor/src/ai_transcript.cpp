@@ -811,7 +811,8 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
     }
     for (const Shown& one : shown_) declare_block(ui, conversation, host, one);
     ui.close();
-    ui.set_scroll(rootId_ + "/body", {0.0f, shown_.empty() ? 0.0f : float(-shown_.front().top)});
+    // In logical units: the first block starts above the view by what is left of it.
+    ui.set_scroll(rootId_ + "/body", {0.0f, shown_.empty() ? 0.0f : float(-shown_.front().top) / s});
 
     NodeDesc track;
     track.kind = "scrollBar";

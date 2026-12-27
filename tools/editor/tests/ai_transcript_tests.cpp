@@ -50,6 +50,7 @@ struct Window {
     std::array<bool*, fa::editor::kShellPanels> flags{};
     std::vector<std::string> opened;
     double time = 0.0;
+    float scale = 1.0f;
     static constexpr float kWidth = 1024.0f, kHeight = 642.0f;
 
     explicit Window(const char* name)
@@ -70,7 +71,7 @@ struct Window {
     void frame() {
         conversation.sync(items);
         shell.sync(flags);
-        shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
+        shell.begin(int(kWidth * scale), int(kHeight * scale), scale, 0.0f);
         toolui::Ui& ui = shell.ui();
         toolui::NodeDesc area;
         area.layout.width = 420.0f;
@@ -277,5 +278,61 @@ TEST_CASE("the conversation view: copying a code block, unfolding a tool call an
     CHECK_FALSE(window.said_node("arguments"));
     window.click(*fold);
     CHECK(window.said_node("arguments"));
+    CHECK(window.still());
+}
+
+TEST_CASE("the conversation view: at any scale the newest is at the bottom and the oldest at the top") {
+    for (const float scale : {1.0f, 2.0f}) {
+        Window window("fa_ai_view_scale");
+        window.scale = scale;
+        window.talk(40);
+        window.settle();
+        const toolui::Node* view = window.find(toolui::Role::Group, "Conversation");
+        const toolui::Node* last = window.said_node("message 39");
+        REQUIRE(view);
+        REQUIRE(last);
+        const fa::Rect in = view->rect;
+        // The last block of the last message is its second paragraph: the view ends there.
+        float bottom = 0.0f;
+        for (const toolui::Node& n : window.shell.ui().nodes())
+            if (n.kind == "aiText") bottom = std::max(bottom, n.rect.y + n.rect.h);
+        CHECK(bottom <= in.y + in.h + 1.0f);
+        CHECK(bottom >= in.y + in.h - 24.0f * scale);
+        window.click(100.0f * scale, 200.0f * scale);
+        window.press(UiKey::Home);
+        const toolui::Node* first = window.said_node("message 0");
+        REQUIRE(first);
+        CHECK(first->rect.y >= in.y - 1.0f);
+        CHECK(first->rect.y <= in.y + 80.0f * scale);
+    }
+}
+
+TEST_CASE("the conversation view: a picture is small, and large when pressed") {
+    Window window("fa_ai_view_picture");
+    window.host.picture = [](const std::string& path) -> std::optional<toolui::Thumbnail> {
+        if (path != "a.png") return std::nullopt;
+        toolui::Thumbnail t;
+        t.view = 7;
+        t.size = {640.0f, 480.0f};
+        return t;
+    };
+    ChatItem said_with = said(ChatItem::Kind::User, "look");
+    said_with.images = {"a.png", "gone.png"};
+    window.items = {said_with};
+    window.settle();
+    const toolui::Node* small = window.find(toolui::Role::Button, "a.png");
+    REQUIRE(small);
+    CHECK(small->rect.w <= AiTranscript::kThumb + 1.0f);
+    const toolui::Node* missing = window.find(toolui::Role::Button, "image");
+    REQUIRE(missing);
+    CHECK_FALSE(missing->enabled);
+    window.click(*small);
+    const toolui::Node* close = window.find(toolui::Role::Button, "Close");
+    REQUIRE(close);
+    window.press(UiKey::Escape);
+    CHECK_FALSE(window.find(toolui::Role::Button, "Close"));
+    window.click(*window.find(toolui::Role::Button, "a.png"));
+    window.click(*window.find(toolui::Role::Button, "Close"));
+    CHECK_FALSE(window.find(toolui::Role::Button, "Close"));
     CHECK(window.still());
 }
