@@ -197,8 +197,9 @@ lights anything knows about it.
 ## Light channels
 
 `lightChannels & 255` of a light travels in texel +3 `.y` of its record, and of a mesh in `fa_gi_px.y` of the fragment block (1 + the
-mask; 0 = no test, when every light of the view has channel 0 and the mesh's mask is 1). `fa_light_reaches` (`light_data.glsl`) is the one
-test: in `fa_baked_keep` (the engine's loops) and in a full shader's `fa_light`. No instance data grows: the mask is in the material
+mask; 0 = no test, when every light of the view has channel 0 and the mesh's mask is 1). The test is `fa_light_reaches` (`light_data.glsl`)
+in a full shader's `fa_light`, and written out in `fa_baked_keep` (the engine's loops), behind the same branch as the lightmap and the
+probes, so it costs nothing when unused. No instance data grows: the mask is in the material
 key of the batches, so meshes of different masks are separate draws. Shadow batches ignore it.
 
 ## The feature rows
