@@ -135,6 +135,7 @@ case: probe volume: probe_light_at prefers a volume, leaves the rest to the grou
 case: probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale
 case: probe volume: the sky tables are kept: a still frame computes none, a changed sky computes its one
 case: probe volume: stale sees what a mesh file holds and whether a mesh casts shadows
+case: probe volume: the geometry gathered for a volume captured at run time keeps the drawn front faces
 # test_gltf_check.cpp: 1 of 16 cases
 case: gltf limits: an Animator resolves its skeleton again when the limits change, in both directions
 # test_heightfield3d_scene.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
