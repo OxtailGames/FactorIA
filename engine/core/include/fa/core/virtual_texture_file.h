@@ -1,0 +1,94 @@
+// The page file of a virtual texture (.fvt, docs/assets/ASSETS_VIRTUAL_TEXTURES.md): every mip level of one big picture cut
+// into pages of 128 x 128 texels, each stored with a border of 4 texels of its neighbours (the picture repeats), a directory
+// at the front so one page is one range read. Written by the dev cache and by exports, read by the renderer.
+//
+// Why a border of 4: a bilinear tap reaches half a texel out of the page and 4x anisotropy, whose level comes from the short
+// axis, reaches 2 more; 4 covers both and keeps the page (136) a multiple of the 4x4 block of compressed formats.
+//
+// Layout (little-endian): "FAVT", u32 version, u32 width, u32 height, u32 encoding, u32 flags (1: sRGB), u32 noteLength,
+// u32 pageCount; the note; pageCount entries of (u64 offset, u32 length), level 0 first, row-major inside a level; the pages.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/ktx2_file.h"
+#include "fa/core/types.h"
+
+namespace fa {
+
+inline constexpr int kVtPageSize = 128;                              // texels of the picture a page holds, each way
+inline constexpr int kVtBorder = 4;                                  // texels of the neighbours around them
+inline constexpr int kVtPageTexels = kVtPageSize + 2 * kVtBorder;    // side of a stored page
+inline constexpr std::size_t kVtPageBytes = std::size_t(kVtPageTexels) * kVtPageTexels * 4;  // one page as RGBA8
+inline constexpr int kVtMaxSide = 32768;                             // of the whole picture
+inline constexpr const char* kVirtualTextureExtension = ".fvt";
+
+enum class VtEncoding : std::uint32_t {
+    Rgba8Zstd = 0,  // RGBA8 pixels packed with zstd (the dev cache, and exports without texture compression)
+    Ktx2 = 1,       // one small Basis Universal KTX2 file a page, transcoded to the GPU's block format when loaded
+};
+
+// The levels and pages of a picture: level L is max(1, side >> L) on each side (as mip_chain halves it); the last level is
+// the first that fits in one page.
+struct VtGeometry {
+    int width = 0, height = 0;
+    int levels() const;
+    int level_width(int level) const { return width >> level > 1 ? width >> level : 1; }
+    int level_height(int level) const { return height >> level > 1 ? height >> level : 1; }
+    int pages_x(int level) const { return (level_width(level) + kVtPageSize - 1) / kVtPageSize; }
+    int pages_y(int level) const { return (level_height(level) + kVtPageSize - 1) / kVtPageSize; }
+    int first_page(int level) const;  // the index of page (0, 0) of a level
+    int page_count() const { return first_page(levels()); }
+    int page_index(int level, int x, int y) const { return first_page(level) + y * pages_x(level) + x; }
+};
+
+struct VtInfo : VtGeometry {
+    VtEncoding encoding = VtEncoding::Rgba8Zstd;
+    bool srgb = false;
+    std::string source;  // what the file was made from (tells a stale cache file apart)
+    struct Page {
+        std::uint64_t offset = 0;
+        std::uint32_t length = 0;
+    };
+    std::vector<Page> pages;  // page_count() of them
+};
+
+// The header, note and directory of a file of `fileSize` bytes. Every size and offset is checked against the file before
+// anything is allocated for it. `name`: what the user knows the texture by.
+Result<VtInfo> read_vt_info(const Ktx2Reader& read, std::uint64_t fileSize, std::string_view name);
+// Page `index` of the file: kVtPageBytes of RGBA8 (Rgba8Zstd), or the bytes of its KTX2 file (Ktx2). Any thread.
+Result<std::vector<std::uint8_t>> read_vt_page(const Ktx2Reader& read, const VtInfo& info, int index,
+                                               std::string_view name);
+
+// Row `y` of the picture (width * 4 bytes of RGBA8) into `out`; asked for once each, in order from 0.
+using VtRowSource = std::function<Result<void>(int y, std::uint8_t* out)>;
+// The bytes a page of kVtPageBytes of RGBA8 is stored as. Called from job threads.
+using VtPageEncoder = std::function<Result<std::vector<std::uint8_t>>(const std::vector<std::uint8_t>& rgba)>;
+
+struct VtWriteOptions {
+    bool srgb = false;  // average the mips in linear light (mip_chain)
+    std::string source;
+    VtEncoding encoding = VtEncoding::Rgba8Zstd;
+    VtPageEncoder encoder;  // for VtEncoding::Ktx2; empty: zstd of the pixels
+};
+
+// A whole page file of a `width` x `height` picture, its mips as mip_chain makes them. Holds a few hundred rows of the
+// picture at a time and the packed pages. The same rows and options give the same bytes.
+Result<std::vector<std::uint8_t>> encode_virtual_texture(int width, int height, const VtRowSource& rows,
+                                                         const VtWriteOptions& options = {});
+// The same, of a picture in memory.
+Result<std::vector<std::uint8_t>> encode_virtual_texture(const Image& image, const VtWriteOptions& options = {});
+
+// Level `level` of the picture put together from its pages (the whole texture of a device without virtual texturing, and
+// the coarse copy shadows and rays read). Rgba8Zstd only.
+Result<Image> assemble_vt_level(const Ktx2Reader& read, const VtInfo& info, int level, std::string_view name);
+// The finest level whose sides are both at most `maxSide` (the last level when none is).
+int vt_level_within(const VtGeometry& g, int maxSide);
+
+}  // namespace fa
