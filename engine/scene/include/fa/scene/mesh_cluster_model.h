@@ -1,0 +1,45 @@
+#pragma once
+// The clusters of a glTF model (M129.2; docs/assets/ASSETS_MESH_CLUSTERS.md): whether it can have them, and the .fclu
+// file in the project's cache, made again only when the model, the builder or the file format changed. One file holds
+// every node and primitive of the model as the nodes place them; its parts are the model's materials.
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/import_limits.h"
+#include "fa/core/json.h"
+#include "fa/scene/mesh_cluster_file.h"
+
+namespace fa::clusters {
+
+// The import setting "clusters" of a model (assets.json).
+enum class Mode { Auto, On, Off };
+// "auto" clusters a model from this many triangles: below it the whole mesh and its levels of detail are cheap.
+inline constexpr std::uint64_t kAutoTriangles = 100'000;
+
+// The mode an asset's merged import settings ask for. A value that is none of the three gives Auto and `warning`.
+Mode mode_of(const Json& importSettings, std::string* warning = nullptr);
+
+struct ModelClusters {
+    std::string why, fix;  // why the model has no clusters and how to change that; both empty when it can have them
+    std::string file;      // the cache file (project-relative); empty when nothing was made
+    std::uint64_t triangles = 0;  // as the model's nodes place them
+    std::uint64_t clusters = 0, coarsestTriangles = 0, fileBytes = 0;
+    std::uint32_t levels = 0, rootClusters = 0, pages = 0;
+    bool built = false;  // false: the cache had it, or nothing was made
+    std::vector<std::string> warnings;
+};
+
+// Where a model's file is kept.
+std::string cache_path(std::string_view model);
+
+// `model` is a project-relative path. With `make` false only the reasons are looked for: nothing is loaded, built or
+// written. A model that cannot have clusters is an answer (`why`), not an error. Reads through fa::fs; the build runs
+// on the job workers and the calling thread, so it is not for the main thread of a running game.
+Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const ImportLimits& limits,
+                                    const BuildOptions& options = {}, bool make = true);
+
+}  // namespace fa::clusters

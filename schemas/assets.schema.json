@@ -41,7 +41,7 @@
       "properties": {
         "import": {
           "type": "object",
-          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
+          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, clusters, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
         },
         "provenance": { "$ref": "#/$defs/provenance" },
         "sheet": { "$ref": "#/$defs/sheet" },
@@ -92,7 +92,7 @@
     "modelImport": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Export settings of a glTF model (.glb, .gltf); the export reads them, the importers ignore them. They override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\").",
+      "description": "Settings of a glTF model (.glb, .gltf). quantize and compress are read by the export and override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\"); clusters is read by the export, assets.import and model.check.",
       "properties": {
         "quantize": {
           "type": "string",
@@ -105,6 +105,12 @@
           "enum": ["auto", "on", "off"],
           "default": "auto",
           "description": "EXT_meshopt_compression on the exported copy (lossless). auto: every platform compresses."
+        },
+        "clusters": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "The model's cluster file (.fclu, docs/assets/ASSETS_MESH_CLUSTERS.md): the mesh cut into small clusters at every level of detail. auto: a still, opaque model of 100,000 triangles or more. on: any still, opaque model of more than 128 triangles. off: none. A skinned, morphed, animated, wind-weighted or blended model never has one; model.check says why. Made and shipped when render.meshClusters of factoria.json is on; nothing draws it yet."
         }
       }
     },

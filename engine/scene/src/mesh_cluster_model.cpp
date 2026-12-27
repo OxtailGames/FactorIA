@@ -1,0 +1,378 @@
+// The clusters of a glTF model: eligibility, the builder's input and the cache (mesh_cluster_model.h). The geometry is
+// read as the renderer reads it (engine/render/src/assets.cpp, read_primitive).
+
+#include "fa/scene/mesh_cluster_model.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <memory>
+#include <utility>
+
+#include "fa/core/fs.h"
+#include "fa/core/hash.h"
+#include "fa/core/strings.h"
+#include "fa/scene/gltf_file.h"
+#include "mesh_attributes.h"
+
+namespace fa::clusters {
+namespace {
+
+struct FreeGltf {
+    void operator()(cgltf_data* data) const { cgltf_free(data); }
+};
+using Gltf = std::unique_ptr<cgltf_data, FreeGltf>;
+
+struct Reason {
+    std::string why, fix;
+};
+
+constexpr std::string_view kNever = "Set the import setting \"clusters\" of the model to \"off\" to leave it as it is.";
+
+const cgltf_accessor* attribute(const cgltf_primitive& prim, cgltf_attribute_type type, int index) {
+    for (cgltf_size a = 0; a < prim.attributes_count; ++a)
+        if (prim.attributes[a].type == type && prim.attributes[a].index == index) return prim.attributes[a].data;
+    return nullptr;
+}
+
+bool drawn(const cgltf_primitive& prim) {
+    return prim.type == cgltf_primitive_type_triangles && attribute(prim, cgltf_attribute_type_position, 0) != nullptr;
+}
+
+std::uint64_t triangles_of(const cgltf_data& data) {
+    std::uint64_t triangles = 0;
+    for (cgltf_size n = 0; n < data.nodes_count; ++n) {
+        const cgltf_mesh* mesh = data.nodes[n].mesh;
+        if (!mesh) continue;
+        for (cgltf_size p = 0; p < mesh->primitives_count; ++p) {
+            const cgltf_primitive& prim = mesh->primitives[p];
+            if (!drawn(prim)) continue;
+            const cgltf_accessor* position = attribute(prim, cgltf_attribute_type_position, 0);
+            triangles += std::uint64_t(prim.indices ? prim.indices->count : position->count) / 3;
+        }
+    }
+    return triangles;
+}
+
+// True when an animation moves the node or one it hangs from.
+bool animated(const cgltf_data& data, const cgltf_node* node) {
+    std::size_t steps = 0;
+    for (; node && steps <= data.nodes_count; node = node->parent, ++steps)
+        for (cgltf_size a = 0; a < data.animations_count; ++a)
+            for (cgltf_size c = 0; c < data.animations[a].channels_count; ++c)
+                if (data.animations[a].channels[c].target_node == node) return true;
+    return false;
+}
+
+// What keeps a model from being drawn as still clusters, from its JSON alone.
+Reason reason_of(const cgltf_data& data) {
+    for (cgltf_size n = 0; n < data.nodes_count; ++n) {
+        const cgltf_node& node = data.nodes[n];
+        if (!node.mesh) continue;
+        const std::string mesh = node.mesh->name ? node.mesh->name : "?";
+        if (node.skin) return {std::format("it is skinned (mesh '{}')", mesh), std::string(kNever)};
+        if (node.has_mesh_gpu_instancing)
+            return {std::format("it uses EXT_mesh_gpu_instancing (mesh '{}')", mesh),
+                    "Export the model with each copy as a node of its own, or place the copies as entities."};
+        for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
+            const cgltf_primitive& prim = node.mesh->primitives[p];
+            if (!drawn(prim)) continue;
+            if (prim.targets_count > 0)
+                return {std::format("it has morph targets (mesh '{}')", mesh),
+                        "Remove the morph targets in the tool that made it if the mesh does not change shape."};
+            if (attribute(prim, cgltf_attribute_type_color, 1))
+                return {std::format("it has wind weights, COLOR_1 (mesh '{}')", mesh),
+                        "Export the model without the second colour set if it should not move in the wind."};
+            if (prim.material && prim.material->alpha_mode == cgltf_alpha_mode_blend)
+                return {std::format("it has a blended material ('{}')",
+                                    prim.material->name ? prim.material->name : "unnamed"),
+                        "Set the material's alphaMode to OPAQUE or MASK, or move the see-through surfaces to a model "
+                        "of their own."};
+        }
+        if (animated(data, &node))
+            return {std::format("an animation moves it (mesh '{}')", mesh),
+                    "Export the model without animations if it stands still."};
+    }
+    return {};
+}
+
+// The geometry of every node, one part per material.
+Source source_of(const cgltf_data& data) {
+    struct Gathered {
+        const cgltf_material* material = nullptr;
+        std::vector<std::uint32_t> indices;
+    };
+    std::vector<Gathered> gathered;
+    bool anyUv0 = false, anyUv1 = false, anyColor = false, anyTangent = false;
+    for (cgltf_size n = 0; n < data.nodes_count; ++n) {
+        const cgltf_mesh* mesh = data.nodes[n].mesh;
+        if (!mesh) continue;
+        for (cgltf_size p = 0; p < mesh->primitives_count; ++p) {
+            const cgltf_primitive& prim = mesh->primitives[p];
+            if (!drawn(prim)) continue;
+            anyUv0 = anyUv0 || attribute(prim, cgltf_attribute_type_texcoord, 0);
+            anyUv1 = anyUv1 || attribute(prim, cgltf_attribute_type_texcoord, 1);
+            anyColor = anyColor || attribute(prim, cgltf_attribute_type_color, 0);
+            anyTangent = anyTangent || attribute(prim, cgltf_attribute_type_tangent, 0);
+        }
+    }
+    const bool tangents = anyUv0 || anyTangent;
+
+    Source s;
+    for (cgltf_size n = 0; n < data.nodes_count; ++n) {
+        const cgltf_node& node = data.nodes[n];
+        if (!node.mesh) continue;
+        Mat4 world;
+        cgltf_node_transform_world(&node, world.m);
+        const Mat4 normalMat = world.inverse().transposed();
+        const bool mirrored = dot(cross(Vec3{world.at(0, 0), world.at(0, 1), world.at(0, 2)},
+                                        Vec3{world.at(1, 0), world.at(1, 1), world.at(1, 2)}),
+                                  Vec3{world.at(2, 0), world.at(2, 1), world.at(2, 2)}) < 0.0f;
+        for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
+            const cgltf_primitive& prim = node.mesh->primitives[p];
+            if (!drawn(prim)) continue;
+            const cgltf_accessor* position = attribute(prim, cgltf_attribute_type_position, 0);
+            const cgltf_accessor* normal = attribute(prim, cgltf_attribute_type_normal, 0);
+            const cgltf_accessor* uv0 = attribute(prim, cgltf_attribute_type_texcoord, 0);
+            const cgltf_accessor* uv1 = attribute(prim, cgltf_attribute_type_texcoord, 1);
+            const cgltf_accessor* color = attribute(prim, cgltf_attribute_type_color, 0);
+            const cgltf_accessor* tangent = attribute(prim, cgltf_attribute_type_tangent, 0);
+            if (tangent && tangent->type != cgltf_type_vec4) tangent = nullptr;
+            if (color && color->type != cgltf_type_vec3 && color->type != cgltf_type_vec4) color = nullptr;
+            const std::size_t count = position->count;
+
+            std::vector<std::uint32_t> idx;
+            const std::size_t corners = (prim.indices ? prim.indices->count : count) / 3 * 3;
+            idx.resize(corners);
+            for (std::size_t i = 0; i < corners; ++i)
+                idx[i] = std::uint32_t(prim.indices ? cgltf_accessor_read_index(prim.indices, i) : i);
+            if (mirrored)
+                for (std::size_t i = 0; i + 2 < corners; i += 3) std::swap(idx[i + 1], idx[i + 2]);
+
+            std::vector<float> pos(count * 3), nrm, uv(count * 2, 0.0f);
+            for (std::size_t i = 0; i < count; ++i) {
+                float v[3] = {0, 0, 0};
+                cgltf_accessor_read_float(position, i, v, 3);
+                const Vec3 w = world.transform_point({v[0], v[1], v[2]});
+                pos[i * 3] = w.x;
+                pos[i * 3 + 1] = w.y;
+                pos[i * 3 + 2] = w.z;
+            }
+            if (normal) {
+                nrm.resize(count * 3);
+                for (std::size_t i = 0; i < count; ++i) {
+                    float v[3] = {0, 1, 0};
+                    gltf_read_vec3(normal, i, v);
+                    const Vec3 w = normalize(normalMat.transform_dir({v[0], v[1], v[2]}));
+                    nrm[i * 3] = w.x;
+                    nrm[i * 3 + 1] = w.y;
+                    nrm[i * 3 + 2] = w.z;
+                }
+            } else {
+                mesh_attributes::compute_normals(pos, idx, nrm);
+            }
+            if (uv0)
+                for (std::size_t i = 0; i < count && i < uv0->count; ++i)
+                    cgltf_accessor_read_float(uv0, i, &uv[i * 2], 2);
+            std::vector<float> tan;
+            if (tangents && !tangent) mesh_attributes::compute_tangents(pos, nrm, uv, idx, tan);
+
+            const std::uint32_t first = std::uint32_t(s.positions.size());
+            for (std::size_t i = 0; i < count; ++i) {
+                s.positions.push_back({pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]});
+                s.normals.push_back({nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]});
+                if (anyUv0) s.uv0.push_back({uv[i * 2], uv[i * 2 + 1]});
+                if (anyUv1) {
+                    float t[2] = {0, 0};
+                    if (uv1 && i < uv1->count) cgltf_accessor_read_float(uv1, i, t, 2);
+                    s.uv1.push_back({t[0], t[1]});
+                }
+                if (anyColor) {
+                    float c[4] = {1, 1, 1, 1};
+                    if (color && i < color->count)
+                        cgltf_accessor_read_float(color, i, c, color->type == cgltf_type_vec3 ? 3 : 4);
+                    std::uint32_t packed = 0;
+                    for (int k = 0; k < 4; ++k)
+                        packed |= std::uint32_t(std::lround(std::fmin(std::fmax(c[k], 0.0f), 1.0f) * 255.0f))
+                                  << (8 * k);
+                    s.colors.push_back(packed);
+                }
+                if (!tangents) continue;
+                if (tangent) {
+                    float t[4] = {1, 0, 0, 1};
+                    cgltf_accessor_read_float(tangent, i, t, 4);
+                    const Vec3 w = normalize(world.transform_dir({t[0], t[1], t[2]}));
+                    s.tangents.push_back({w.x, w.y, w.z, (t[3] < 0.0f) != mirrored ? -1.0f : 1.0f});
+                } else {
+                    s.tangents.push_back({tan[i * 4], tan[i * 4 + 1], tan[i * 4 + 2], tan[i * 4 + 3]});
+                }
+            }
+            auto at = std::find_if(gathered.begin(), gathered.end(),
+                                   [&](const Gathered& g) { return g.material == prim.material; });
+            if (at == gathered.end()) {
+                gathered.push_back({prim.material, {}});
+                at = gathered.end() - 1;
+            }
+            for (const std::uint32_t i : idx) at->indices.push_back(first + i);
+        }
+    }
+    for (const Gathered& g : gathered) {
+        SourcePart part;
+        if (g.material) {
+            part.material = std::int32_t(g.material - data.materials);
+            part.name = g.material->name ? g.material->name : std::format("material {}", part.material);
+            part.doubleSided = g.material->double_sided != 0;
+            part.alphaClip = g.material->alpha_mode == cgltf_alpha_mode_mask;
+        } else {
+            part.name = "no material";
+        }
+        part.firstIndex = std::uint32_t(s.indices.size());
+        part.indexCount = std::uint32_t(g.indices.size());
+        s.indices.insert(s.indices.end(), g.indices.begin(), g.indices.end());
+        s.parts.push_back(std::move(part));
+    }
+    return s;
+}
+
+// What the file is made from: the builder, the format and every byte of the model.
+Key content_key(const std::vector<std::uint8_t>& bytes, const cgltf_data& data) {
+    Sha256 hash;
+    hash.update(std::format("fclu {} {} {};", kFileVersion, kBuilderVersion, kPageBytes));
+    auto add = [&](const void* at, std::size_t size) {
+        const std::uint64_t length = size;
+        hash.update(&length, sizeof length);
+        hash.update(at, size);
+    };
+    add(bytes.data(), bytes.size());
+    for (cgltf_size b = 0; b < data.buffers_count; ++b) {
+        const cgltf_buffer& buffer = data.buffers[b];
+        // Data URIs and a .glb's own chunk are part of the bytes above.
+        if (buffer.uri && std::strncmp(buffer.uri, "data:", 5) != 0 && buffer.data) add(buffer.data, buffer.size);
+    }
+    return hash.finish();
+}
+
+void take_numbers(const FileInfo& info, ModelClusters& out) {
+    out.clusters = info.clusters.size();
+    out.levels = info.levels;
+    out.coarsestTriangles = info.coarsestTriangles;
+    out.fileBytes = info.fileBytes;
+    out.pages = std::uint32_t(info.pages.size());
+    out.rootClusters = std::uint32_t(
+        std::count_if(info.clusters.begin(), info.clusters.end(), [](const Cluster& c) { return c.parent < 0; }));
+}
+
+// The cache holds this model's file, whole and undamaged.
+bool cached(const Key& key, ModelClusters& out, const std::string& file) {
+    if (!fs::exists(file)) return false;
+    const std::uint64_t size = fs::file_size(file);
+    const Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+    const auto info = read_cluster_info(read, size, file);
+    if (!info || info->key != key) return false;
+    for (std::uint32_t p = 0; p < info->pages.size(); ++p)
+        if (!read_cluster_page(read, *info, p, file)) return false;
+    take_numbers(*info, out);
+    return true;
+}
+
+}  // namespace
+
+Mode mode_of(const Json& importSettings, std::string* warning) {
+    if (!importSettings.is_object() || !importSettings.contains("clusters")) return Mode::Auto;
+    const Json& value = importSettings.at("clusters");
+    const std::string text = value.is_string() ? value.get<std::string>() : value.dump();
+    if (text == "on") return Mode::On;
+    if (text == "off") return Mode::Off;
+    if (text != "auto" && warning) {
+        const std::vector<std::string> known{"auto", "on", "off"};
+        *warning = std::format("the import setting \"clusters\" is \"{}\", and \"auto\" is used. {}", text,
+                               did_you_mean(text, known));
+    }
+    return Mode::Auto;
+}
+
+std::string cache_path(std::string_view model) {
+    return ".factoria/cache/clusters/" + sha256_hex(fs::normalize(model)).substr(0, 32) + ".fclu";
+}
+
+Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const ImportLimits& limits,
+                                    const BuildOptions& options, bool make) {
+    ModelClusters out;
+    if (mode == Mode::Off) {
+        out.why = "the import setting \"clusters\" is \"off\"";
+        out.fix = "Set it to \"auto\" or \"on\" in assets.json.";
+        return out;
+    }
+    const std::string extension = to_lower(fs::extension(model));
+    if (extension != ".glb" && extension != ".gltf") {
+        out.why = "it is not a glTF model (meshes made at run time are not clustered)";
+        out.fix = "Import or export it as .glb.";
+        return out;
+    }
+    auto bytes = fs::read_bytes(model);
+    if (!bytes) return bytes.error();
+    if (auto fit = gltf_check_limits(bytes->data(), bytes->size(), model, limits); !fit) return fit.error();
+    cgltf_options opts{};
+    gltf_use_fs(opts);
+    cgltf_data* parsed = nullptr;
+    if (cgltf_parse(&opts, bytes->data(), bytes->size(), &parsed) != cgltf_result_success)
+        return Error{std::format("cannot parse '{}'", model), "The file must be a valid glTF 2.0 (.gltf or .glb) file."};
+    const Gltf data(parsed);
+    out.triangles = triangles_of(*data);
+    Reason reason = reason_of(*data);
+    if (reason.why.empty()) {
+        if (out.triangles > kMaxSourceTriangles)
+            reason = {std::format("it has {} triangles, more than the {} the builder takes", out.triangles,
+                                  kMaxSourceTriangles),
+                      "Split it into several models."};
+        else if (out.triangles <= kMaxClusterTriangles)
+            reason = {std::format("it has too few triangles ({}): one cluster holds {}", out.triangles,
+                                  kMaxClusterTriangles),
+                      std::string(kNever)};
+        else if (mode == Mode::Auto && out.triangles < kAutoTriangles)
+            reason = {std::format("it has too few triangles ({}) for \"auto\", which starts at {}", out.triangles,
+                                  kAutoTriangles),
+                      "Set the import setting \"clusters\" of the model to \"on\" to cluster it anyway."};
+    }
+    if (!reason.why.empty()) {
+        out.why = std::move(reason.why);
+        out.fix = std::move(reason.fix);
+        return out;
+    }
+    if (!make) return out;
+
+    if (auto sizes = gltf_check_buffer_sizes(data.get(), model); !sizes) return sizes.error();
+    if (cgltf_load_buffers(&opts, data.get(), model.c_str()) != cgltf_result_success)
+        return Error{std::format("cannot load the buffers of '{}'", model),
+                     "External .bin files must sit next to the .gltf and inside the project."};
+    const Key key = content_key(*bytes, *data);
+    const std::string file = cache_path(model);
+    if (cached(key, out, file)) {
+        out.file = file;
+        return out;
+    }
+    if (auto packed = gltf_decode_compressed(data.get(), model, limits); !packed) return packed.error();
+    if (auto sound = gltf_check(data.get(), model); !sound) return sound.error();
+    Source source = source_of(*data);
+    auto built = build(source, options);
+    if (!built) return Error{std::format("{}: {}", model, built.error().message), built.error().hint};
+    source = {};
+    auto written = write_cluster_file(*built, key);
+    if (!written) return Error{std::format("{}: {}", model, written.error().message), written.error().hint};
+    if (auto saved = fs::write_bytes(file, written->data(), written->size()); !saved) return saved.error();
+    const auto info = read_cluster_info(ktx2_memory_reader(written->data(), written->size()), written->size(), file);
+    if (!info) return info.error();
+    take_numbers(*info, out);
+    out.file = file;
+    out.built = true;
+    if (built->droppedTriangles > 0)
+        out.warnings.push_back(std::format("{}: {} triangles with two corners in one place were left out", model,
+                                           built->droppedTriangles));
+    if (built->clampedUvs > 0)
+        out.warnings.push_back(std::format("{}: {} texture coordinates were out of range and clamped", model,
+                                           built->clampedUvs));
+    return out;
+}
+
+}  // namespace fa::clusters
