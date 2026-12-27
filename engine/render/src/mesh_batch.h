@@ -133,7 +133,9 @@ struct MeshItem {
     // The LOD cross-fade of the item (M75.1, lod_fade_amount): 0 = none, +a = a level fading in, -a = a level fading out; the shader
     // dithers with it (mesh_common.glsl fa_lod_dither). Items with different values never share a draw; the shadow pass ignores it.
     float lodFade = 0.0f;
-    bool hlod = false;    // the HLOD proxy mesh of a LodGroup (M75 P1d; RenderStats::hlodProxies counts the ones drawn)
+    bool lodChild =
+        false;          // one of the children a LodGroup picks among: which one is drawn differs from camera to camera
+    bool hlod = false;  // the HLOD proxy mesh of a LodGroup (M75 P1d; RenderStats::hlodProxies counts the ones drawn)
     bool canvas = false;  // the rectangle of a WorldCanvas: front faces only, its image sampled clamped
     // Lit by a baked lightmap (M73.4a): drawn with `lm.mesh->parts` and the page rectangle of its entity, so never batched with another.
     LightmapUse lm;
@@ -147,6 +149,10 @@ struct MeshItem {
     // A node of a Terrain (renderer_terrain.h): the draw it belongs to (its material block and textures) and the eight floats of
     // instance data the terrain program reads (first column, first row, step, level, morph start and end).
     const TerrainDraw* terrain = nullptr;
+    // MeshRenderer.groundBlend (M128.3): the ground-textured terrain under the mesh and its entity bits (0 = none), which
+    // tell it apart in the batch keys.
+    const TerrainDraw* groundUnder = nullptr;
+    std::uint64_t groundKey = 0;
     // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS twelve
     // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w) and
     // (M115.2) the moments of an animated atlas: the sheet, the next sheet, how much of the next, the tint of a crowd's agent (kInstTintWhite minus pack_instance_tint; 0 = white). A terrain node and a shells layer fill the

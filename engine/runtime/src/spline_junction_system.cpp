@@ -247,6 +247,7 @@ struct SplineJunctionSystem {
         mr.texture = !sj.texture.empty() ? sj.texture : (first ? first->texture : std::string());
         mr.color = sj.color;
         mr.castShadows = sj.castShadows;
+        mr.inGroundTexture = sj.inGroundTexture;
         world.bump_revision(st.child);
         if (sj.collider && World::type_of_or_null<RigidBody3D>() && World::type_of_or_null<Collider3D>()) {
             err = put_mesh(world, st.colliderMeshId, collision_input(r.mesh));

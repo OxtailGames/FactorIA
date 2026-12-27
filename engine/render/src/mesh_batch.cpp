@@ -60,7 +60,8 @@ auto material_key(const MeshItem& a, bool main = true) {
         a.paramsHash, a.colorsHash, a.flash.r, a.flash.g, a.flash.b, a.flash.a,
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), decal_recv(r), subsurface_of(r),
         main ? light_channels_of(r) : 0, main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage,
-        weather_response_of(r), a.mirrored, r.cutoutShadow);
+        weather_response_of(r), a.mirrored, r.cutoutShadow, main ? a.groundKey : std::uint64_t(0),
+        main && a.groundKey ? r.groundBlend : 0.0f);
 }
 
 // The order of the batches: the same values, with each asset by its name (path or key) and a skinned item by its
@@ -94,7 +95,8 @@ auto order_key(const MeshItem& a) {
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), layout_of(a.skinLayout, a.anim),
         name_of(a.material), a.paramsHash, a.colorsHash, order_float(a.flash.r), order_float(a.flash.g),
         order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), light_channels_of(r),
-        a.probeKey, a.mirrored, order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)), r.cutoutShadow);
+        a.probeKey, a.mirrored, order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)), r.cutoutShadow,
+        a.groundKey, order_float(a.groundKey ? r.groundBlend : 0.0f));
 }
 
 // Items that can share one instanced draw have the same mesh, textures and every MeshRenderer value the shader reads.

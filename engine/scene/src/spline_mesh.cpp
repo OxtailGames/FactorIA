@@ -449,7 +449,10 @@ void register_spline_mesh_components(TypeRegistry& r) {
                "spline is "
                "longer than 64 pieces (128 segments) would cover.")
         .range(0.1f, 10000)
-        .field("castShadows", &SplineMesh::castShadows, "false: the mesh casts no shadow. Default true.");
+        .field("castShadows", &SplineMesh::castShadows, "false: the mesh casts no shadow. Default true.")
+        .field("inGroundTexture", &SplineMesh::inGroundTexture,
+               "For a road or a path lying on a terrain with groundTexture on: the mesh is composed into the terrain's "
+               "texture instead of drawn over it (MeshRenderer.inGroundTexture of the generated mesh). Default false.");
 }
 
 }  // namespace fa

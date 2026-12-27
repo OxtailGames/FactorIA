@@ -3171,6 +3171,21 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "0..15: the layer of this mesh for decals. A Decal draws on it when bit decalLayer of its `layers` "
                "mask is set (a `layers` of 0 matches every layer). Drawn since M73.5b.")
         .range(0, 15)
+        .field("inGroundTexture", &MeshRenderer::inGroundTexture,
+               "For a static mesh lying on a terrain with groundTexture on (a road, a path, a painted patch): it is "
+               "composed once into the terrain's texture, seen from above, instead of drawn by itself. The faces that "
+               "look down are not composed; its colour, normal, roughness, metallic and occlusion are. A composed "
+               "mesh casts no shadow and rays (shadows, reflections, GI) do not see it, as they do not see the "
+               "terrain. An unlit, glowing, blended, skinned or virtual textured mesh, one with levels of detail or a "
+               "custom material and one whose centre is over no such terrain are drawn by themselves as before. Moving "
+               "or changing it "
+               "recomposes the pages under it. Default false (docs/rendering/RENDERING_GROUND.md).")
+        .field("groundBlend", &MeshRenderer::groundBlend,
+               "Metres: for a mesh standing on a terrain with groundTexture on, its colour, normal and roughness fade "
+               "into the ground's over this height above it, so a rock or a wall meets the ground without a hard "
+               "edge. 0 (default) = off. Not with a custom material, blending or an emissive texture "
+               "(docs/rendering/RENDERING_GROUND.md).")
+        .range(0, 100)
         .field(
             "lightChannels", &MeshRenderer::lightChannels,
             "Bit mask of the light channels of this mesh, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = channel 2 ..."
@@ -3494,7 +3509,13 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("layers", &Decal::layers,
                "Bit mask 0..65535 of the MeshRenderer.decalLayer values this decal draws on: bit 0 is layer 0, bit 1 "
                "layer 1, up to bit 15. 0 (default) = every layer.")
-        .range(0, 65535);
+        .range(0, 65535)
+        .field("inGroundTexture", &Decal::inGroundTexture,
+               "For a static mark on the ground: over a terrain with groundTexture on, the decal is composed once into "
+               "the terrain's texture instead of projected in every pixel every frame, so it costs nothing to draw "
+               "however many there are. It then paints only the terrain (and what is composed before it), not other "
+               "meshes, and `layers` is not read. Moving or changing it recomposes the pages under it. Elsewhere it is "
+               "drawn as any decal. Default false.");
 }
 
 // Feature::Lighting3D

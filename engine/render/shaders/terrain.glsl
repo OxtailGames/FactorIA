@@ -44,7 +44,14 @@ layout(binding=5) uniform fa_material {
     vec4 fa_t_m0; vec4 fa_t_m1; vec4 fa_t_m2; vec4 fa_t_m3;
     vec4 fa_t_cam; vec4 fa_t_grid; vec4 fa_t_tex; vec4 fa_t_nrm;
     vec4 fa_t_layer[8];
+    // The ground texture (M128.3, renderer_ground.cpp): g0 = (first texel of the page table in fa_light_tex, or -1: none, the virtual
+    // width, height, the atlas side in pixels), g1 = (1 / size x, 1 / size z, texels per metre along x, levels), g2 = (texels per
+    // metre along z, 1 = linear scene).
+    vec4 fa_t_g0; vec4 fa_t_g1; vec4 fa_t_g2; vec4 fa_t_g3;
 };
+// With a ground texture the standard maps' slots hold its atlases: surface() replaces what is read there, so every pixel
+// reads one texel of them, which stays in the cache (the terrain's uv is in metres: it would fetch all over the atlas).
+#define FA_STD_UV(uv) ((uv) * (fa_t_g0.x >= 0.0 ? 0.0 : 1.0))
 layout(binding=6) uniform texture2D fa_t_height;
 layout(binding=2) uniform sampler fa_t_height_smp;
 layout(binding=7) uniform texture2DArray fa_t_albedo;
@@ -176,8 +183,9 @@ void fa_t_shade(in SurfaceInput i, inout Surface s, vec2 duvx, vec2 duvy, vec2 c
         // The weight of each layer: the splat maps (bilinear), normalised over the layers there are; layer 0 alone without maps.
         vec4 w0 = vec4(1.0, 0.0, 0.0, 0.0), w1 = vec4(0.0);
         if (nSplat > 0 && nLayers > 1) {
-            vec4 c0 = texture(sampler2DArray(fa_t_control, fa_t_control_smp), vec3(cuv, 0.0));
-            vec4 c1 = nSplat > 1 ? texture(sampler2DArray(fa_t_control, fa_t_control_smp), vec3(cuv, 1.0)) : vec4(0.0);
+            // (the maps have one level: textureLod reads what texture would, and this code may run in a branch)
+            vec4 c0 = textureLod(sampler2DArray(fa_t_control, fa_t_control_smp), vec3(cuv, 0.0), 0.0);
+            vec4 c1 = nSplat > 1 ? textureLod(sampler2DArray(fa_t_control, fa_t_control_smp), vec3(cuv, 1.0), 0.0) : vec4(0.0);
             vec4 lim = vec4(float(nLayers));
             c0 *= vec4(lessThan(vec4(0.0, 1.0, 2.0, 3.0), lim));
             c1 *= vec4(lessThan(vec4(4.0, 5.0, 6.0, 7.0), lim));
@@ -211,6 +219,78 @@ void fa_t_shade(in SurfaceInput i, inout Surface s, vec2 duvx, vec2 duvy, vec2 c
     }
     s.normal = n;
 }
+// Where the page of `level` of the ground texture that holds the terrain's `uv` is in the atlases (as fa_vt_page of
+// mesh_common.glsl, whose table it shares): xy = the atlas uv of one atlas, zw = atlas uv per uv of the terrain.
+vec4 fa_t_page(vec2 uv, int level) {
+    int base = int(fa_t_g0.x + 0.5);
+    int at = base + (level >> 1);
+    vec4 head = texelFetch(sampler2D(fa_light_tex, fa_shadow_smp), ivec2(at & 1023, at >> 10), 0);
+    vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
+    vec2 size = max(floor(fa_t_g0.yz * exp2(-float(level))), vec2(1.0));
+    vec2 page = min(floor(uv * size / 128.0), ceil(size / 128.0) - 1.0);
+    int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
+    int t = base + 8 + (index >> 2);
+    vec4 four = texelFetch(sampler2D(fa_light_tex, fa_shadow_smp), ivec2(t & 1023, t >> 10), 0);
+    int c = index & 3;
+    float value = c == 0 ? four.x : (c == 1 ? four.y : (c == 2 ? four.z : four.w));
+    float entry = max(value - 1.0, 0.0);
+    float held = floor(entry / 4096.0);
+    float rest = entry - held * 4096.0;
+    float slot_y = floor(rest / 64.0);
+    vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
+    vec2 held_size = max(floor(fa_t_g0.yz * exp2(-held)), vec2(1.0));
+    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    vec2 inside = clamp(uv * held_size - held_page * 128.0, vec2(-3.5), vec2(131.5));
+    return vec4((slot * 136.0 + 4.0 + inside) / fa_t_g0.w, held_size / fa_t_g0.w);
+}
+// One level of the ground texture: the three records of its page (ground.glsl). The atlas of the first two is twice as wide.
+void fa_t_taps(vec2 uv, vec2 dx, vec2 dy, int level, out vec4 a, out vec4 b, out vec4 c) {
+    vec4 at = fa_t_page(uv, level);
+    vec2 gx = dx * at.zw, gy = dy * at.zw;
+    vec2 half_x = vec2(0.5, 1.0);
+    a = textureGrad(sampler2D(fa_tex, fa_smp), at.xy * half_x, gx * half_x, gy * half_x);
+    b = textureGrad(sampler2D(fa_tex, fa_smp), at.xy * half_x + vec2(0.5, 0.0), gx * half_x, gy * half_x);
+    c = textureGrad(sampler2D(fa_mr_tex, fa_smp), at.xy, gx, gy);
+}
+// The point's look from the ground texture into `g`. Returns the share of the look the layers must still be blended for:
+// past the finest level (magnified) they fade back in over one level, so there is no step where the pages' resolution ends.
+// What a road or a decal covered keeps the pages: the layers must not show through it.
+float fa_t_ground(in SurfaceInput i, inout Surface g, float biasScale) {
+    vec2 uv = i.uv * fa_t_g1.xy + 0.5;
+    // uv of the terrain per pixel, and the same in texels of level 0.
+    vec2 dx = dFdx(i.uv) * fa_t_g1.xy * biasScale, dy = dFdy(i.uv) * fa_t_g1.xy * biasScale;
+    vec2 a = dx * fa_t_g0.yz, b = dy * fa_t_g0.yz;
+    float la = dot(a, a), lb = dot(b, b);
+    float level = 0.5 * log2(max(max(min(la, lb), max(la, lb) / 16.0), 1.0e-8));
+    float lv = clamp(level, 0.0, fa_t_g1.w - 1.0);
+    float low = floor(lv);
+    float w = lv - low;
+    vec4 ra, rb, rc;
+    fa_t_taps(clamp(uv, vec2(0.0), vec2(1.0)), dx, dy, int(low), ra, rb, rc);
+    if (w > 0.0) {
+        vec4 ha, hb, hc;
+        fa_t_taps(clamp(uv, vec2(0.0), vec2(1.0)), dx, dy, int(low) + 1, ha, hb, hc);
+        ra = mix(ra, ha, w);
+        rb = mix(rb, hb, w);
+        rc = mix(rc, hc, w);
+    }
+    vec2 n = rb.xy * 2.0 - 1.0;
+    // To the tangent frame of the patch, as the layered normal (fa_t_shade).
+    g.normal = fa_tangent_normal(i, normalize(vec3(n.x, -n.y, sqrt(max(1.0 - dot(n, n), 0.0)))));
+    g.albedo = fa_t_g2.y > 0.5 ? fa_t_fix(ra.rgb, 1.0) : ra.rgb;
+    g.roughness = rb.z;
+    g.metallic = rc.x;
+    g.occlusion = rc.y;
+    if (fa_t_g3.x > 0.0) {  // the virtualPages debug view: the colour of the level, black along the edges of its pages
+        vec2 inside = mod(clamp(uv, vec2(0.0), vec2(1.0)) * fa_t_g0.yz * exp2(-low), 128.0);
+        vec2 to_edge = min(inside, 128.0 - inside);
+        vec3 hue = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + low * 0.19));
+        g.albedo = min(to_edge.x, to_edge.y) < 2.0 ? vec3(0.0) : hue;
+        return 0.0;
+    }
+    return clamp(-level, 0.0, 1.0) * (1.0 - rc.z);
+}
+
 void surface(in SurfaceInput i, inout Surface s) {
     // The derivatives of the position first: the layers' textures are read inside branches (textureGrad).
     // The texture LOD bias of the frame (fa_mip_bias, mesh_common.glsl): the derivatives scale by 2^bias, which is a bias of the level
@@ -221,7 +301,28 @@ void surface(in SurfaceInput i, inout Surface s) {
     vec2 cuv = i.uv / (fa_t_grid.xy * fa_t_cam.w) + 0.5;
     int nLayers = int(fa_t_nrm.w + 0.5);
     int nSplat = int(fa_t_tex.x + 0.5);
-    fa_t_shade(i, s, duvx, duvy, cuv, nLayers, nSplat);
+    float layered = 1.0;
+    Surface ground = s;
+    if (fa_t_g0.x >= 0.0) {
+        // The standard surface read its maps from the ground's atlases (they are bound in their place): start over.
+        s.albedo = fa_base_color.rgb;
+        s.alpha = fa_base_color.a;
+        s.roughness = fa_pbr.y;
+        s.metallic = fa_pbr.x;
+        ground = s;
+        layered = fa_t_ground(i, ground, biasScale);
+    }
+    // One call: the blend is big, and Apple's compiler builds it once.
+    if (layered > 0.0) fa_t_shade(i, s, duvx, duvy, cuv, nLayers, nSplat);
+    if (layered <= 0.0) {
+        s = ground;
+    } else if (layered < 1.0) {
+        s.albedo = mix(ground.albedo, s.albedo, layered);
+        s.normal = normalize(mix(ground.normal, s.normal, layered));
+        s.roughness = mix(ground.roughness, s.roughness, layered);
+        s.metallic = mix(ground.metallic, s.metallic, layered);
+        s.occlusion = mix(ground.occlusion, s.occlusion, layered);
+    }
 }
 #endif
 @end

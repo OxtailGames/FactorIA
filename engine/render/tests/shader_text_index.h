@@ -21,6 +21,7 @@
 #include "shaders/exposure.glsl.h"
 #include "shaders/fog.glsl.h"
 #include "shaders/gi2d.glsl.h"
+#include "shaders/ground.glsl.h"
 #include "shaders/hdri.glsl.h"
 #include "shaders/hiz.glsl.h"
 #include "shaders/impostor.glsl.h"
@@ -81,6 +82,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &fog_glsl430_pack_texts,
     &gi2d_glsl300es_pack_texts,
     &gi2d_glsl430_pack_texts,
+    &ground_glsl300es_pack_texts,
+    &ground_glsl430_pack_texts,
     &hdri_glsl300es_pack_texts,
     &hdri_glsl430_pack_texts,
     &hiz_glsl430_pack_texts,
@@ -183,6 +186,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &gi2d_jfa_shader_desc,
     &gi2d_seed_shader_desc,
     &gi2d_seed_emit_shader_desc,
+    &ground_decal_shader_desc,
+    &ground_layers_shader_desc,
+    &ground_mesh_shader_desc,
     &hdri_hdri_shader_desc,
     &hiz_hiz_shader_desc,
     &impostor_gbuffer_shader_desc,

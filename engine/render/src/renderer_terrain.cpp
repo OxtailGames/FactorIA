@@ -1307,6 +1307,21 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         hash = mix(hash, d.holes->gpu_view().id);
         d.hash = std::size_t(hash);
         d.contents = mix(en->seenVersion, en->holesSeen);
+        if (t.groundTexture == GroundTextureMode::On) {
+            GroundSource& s = d.source;
+            s.entity = e.bits();
+            s.draw = &d;
+            s.model = model;
+            s.sizeX = t.size.x;
+            s.sizeZ = t.size.y;
+            s.texelsPerMetre = t.groundTexelsPerMetre;
+            s.lowest = std::min(t.heightOffset, t.heightOffset + t.heightScale);
+            s.highest = std::max(t.heightOffset, t.heightOffset + t.heightScale);
+            s.heightOffset = t.heightOffset;
+            s.heightScale = t.heightScale;
+            s.heights = en->heights.get();
+            s.bounds = &en->bounds;
+        }
         j.draw = &d;
         jobs.push_back(std::move(j));
     });

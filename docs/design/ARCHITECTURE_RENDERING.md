@@ -10,7 +10,8 @@ from sokol_gfx's calls), [the Vulkan backend](ARCHITECTURE_RENDERING_VULKAN.md),
 (shadow views on job threads, the depth pyramid on async compute),
 [device hooks for vendor SDKs](ARCHITECTURE_RENDERING_HOOKS.md), ray tracing (M79:
 [the seam](ARCHITECTURE_RENDERING_RAYTRACING.md), [the kernels](ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md),
-[the G-buffer](ARCHITECTURE_RENDERING_GBUFFER.md)) and [texture pages](ARCHITECTURE_RENDERING_VIRTUAL.md).
+[the G-buffer](ARCHITECTURE_RENDERING_GBUFFER.md)), [texture pages](ARCHITECTURE_RENDERING_VIRTUAL.md) and
+[the ground texture](ARCHITECTURE_RENDERING_GROUND.md).
 
 ## Coordinates & units
 Right-handed, +Y up, angles in degrees, colors 0..1. 2D world units = design

@@ -326,6 +326,13 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
             fragment = std::move(many);
             changed = true;
         }
+        // MeshRenderer.groundBlend: eight texels of an image and the page table, in every lit program.
+        std::string ground;
+        if (metal_out_of_line(changed ? std::string_view(fragment) : std::string_view(desc.fragmentFunc.source),
+                              "fa_ground_blend", ground)) {
+            fragment = std::move(ground);
+            changed = true;
+        }
         if (changed) copy.fragmentFunc.source = fragment.c_str();
         shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {

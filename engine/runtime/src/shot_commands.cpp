@@ -2275,7 +2275,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "`virtualPages` colours the base colour of every mesh that reads a virtual texture by the mip level it reads, "
          "with black lines between pages (docs/assets/ASSETS_VIRTUAL_TEXTURES.md); a page still coarse shows the "
          "colour "
-         "of its coarser level. "
+         "of its coarser level. It does the same for the pages of a ground texture (Terrain.groundTexture, "
+         "docs/rendering/RENDERING_GROUND.md). "
          "`motionVectors` paints the per-pixel motion image the prepass "
          "writes for temporal antialiasing (the direction "
          "of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the "
@@ -2322,7 +2323,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
          debug_view_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none) or virtualPages (virtual textures coloured by the level they read, lines between pages). Omitted: report the current view."}}})"),
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none) or virtualPages (virtual and ground textures coloured by the level they read, lines between pages). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");

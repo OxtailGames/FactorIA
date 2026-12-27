@@ -1004,11 +1004,11 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = bits per colour channel of the lit colour (0 = off), y = 1 for the 4x4
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
-    vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
+    vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = the terrain record of MeshRenderer.groundBlend (fa_ground_blend), 0 = none
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
     vec4 fa_leaf_a;             // the light through leaves (M111.2; light_loop.glsl, block fa_light_loop): x transmission (0 = off: nothing of it runs), y the falloff of the glow off the light's axis
-    vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w unused
+    vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w = MeshRenderer.groundBlend in metres
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_vt[5];              // virtual textures (fa_virtual): base, normal, mr, occlusion, emissive; z = 0 = a plain one
@@ -1157,12 +1157,17 @@ vec3 fa_retro_depth(vec3 c) {
 }
 float fa_fix_of(float packed, float scale) { return mod(floor(packed / scale + 0.01), 4.0); }
 
+// Where the standard maps are read. A program whose surface() replaces them defines it (terrain.glsl).
+#ifndef FA_STD_UV
+#define FA_STD_UV(uv) (uv)
+#endif
+
 // What a MeshRenderer without a material draws: texture * color, normal map, metallic/roughness maps, occlusion,
 // emissive. surface() starts from it.
 Surface fa_standard_surface(in SurfaceInput i) {
     Surface s;
     vec4 base_t;
-    FA_VT_READ(base_t, fa_tex, fa_vt[0], i.uv)
+    FA_VT_READ(base_t, fa_tex, fa_vt[0], FA_STD_UV(i.uv))
     base_t.rgb = fa_tex_fix(base_t.rgb, fa_fix_of(fa_maps.w, 1.0));
     vec4 albedo4 = base_t * fa_base_color * i.vertex_color;
     s.albedo = albedo4.rgb;
@@ -1181,7 +1186,7 @@ Surface fa_standard_surface(in SurfaceInput i) {
         }
     }
     vec4 mrt;
-    FA_VT_READ(mrt, fa_mr_tex, fa_vt[2], i.uv)
+    FA_VT_READ(mrt, fa_mr_tex, fa_vt[2], FA_STD_UV(i.uv))
     mrt.rgb = fa_tex_fix(mrt.rgb, fa_fix_of(fa_maps.w, 64.0));
     s.metallic = clamp(fa_pbr.x * mrt.b, 0.0, 1.0);
     s.roughness = clamp(fa_pbr.y * mrt.g, 0.05, 1.0);
@@ -1191,6 +1196,7 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.occlusion = 1.0 + fa_maps.y * (occ_f.r - 1.0);
     vec4 emissive_t;
     FA_VT_READ(emissive_t, fa_emissive_tex, fa_vt[4], i.uv)
+    if (fa_retro_b.w > 0.0) { emissive_t = vec4(1.0); }  // the slot holds the ground's atlas (fa_ground_blend)
     s.emission = fa_emissive.rgb + fa_model_emissive.rgb * fa_tex_fix(emissive_t.rgb, fa_fix_of(fa_maps.w, 4.0));
     // The material layers: the factors of the MeshRenderer / glTF material, times the textures the importer packed into the maps.
     s.clearcoat = fa_layers_a.x;
@@ -2010,6 +2016,76 @@ vec3 fa_indirect_diffuse(vec3 n) {
     return fa_realtime_or_ambient(n);
 }
 
+// A mesh that fades into the ground at its base (M128.3, MeshRenderer.groundBlend): the ground texture of the terrain under
+// it (renderer_ground.cpp), whose atlas of colour, normal, roughness and height is bound in the place of the emissive map (no
+// unit is free; a mesh with an emissive map does not blend). fa_leaf_b.w is the metres of the fade and fa_retro_b.w is 1 +
+// the first of the six texels of the terrain's record in the light data texture, 0 = none. Out of line in Metal: one call.
+vec4 fa_ground_page(vec4 g0, int base_levels, vec2 uv, int level) {
+    int at = base_levels + (level >> 1);
+    vec4 head = fa_light_texel(at);
+    vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
+    vec2 size = max(floor(g0.yz * exp2(-float(level))), vec2(1.0));
+    vec2 page = min(floor(uv * size / 128.0), ceil(size / 128.0) - 1.0);
+    int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
+    vec4 four = fa_light_texel(base_levels + 8 + (index >> 2));
+    int c = index & 3;
+    float value = c == 0 ? four.x : (c == 1 ? four.y : (c == 2 ? four.z : four.w));
+    float entry = max(value - 1.0, 0.0);
+    float held = floor(entry / 4096.0);
+    float rest = entry - held * 4096.0;
+    float slot_y = floor(rest / 64.0);
+    vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
+    vec2 held_size = max(floor(g0.yz * exp2(-held)), vec2(1.0));
+    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    vec2 inside = clamp(uv * held_size - held_page * 128.0, vec2(-3.0), vec2(131.0));
+    return vec4(slot * 136.0 + 4.0 + inside, held_size);  // xy = the texel of the atlas, zw = texels of that level
+}
+void fa_ground_blend(vec3 world, inout Surface s) {
+    int rec = int(fa_retro_b.w + 0.5) - 1;
+    vec4 rx = fa_light_texel(rec), ry = fa_light_texel(rec + 1), rz = fa_light_texel(rec + 2);
+    vec4 g0 = fa_light_texel(rec + 3), g1 = fa_light_texel(rec + 4), g2 = fa_light_texel(rec + 5);
+    vec4 w = vec4(world, 1.0);
+    vec3 p = vec3(dot(rx, w), dot(ry, w), dot(rz, w));
+    vec3 dpx = dFdx(world), dpy = dFdy(world);
+    vec2 uv = p.xz * g1.xy + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { return; }
+    vec2 a = vec2(dot(rx.xyz, dpx), dot(rz.xyz, dpx)) * g1.xy * g0.yz;
+    vec2 b = vec2(dot(rx.xyz, dpy), dot(rz.xyz, dpy)) * g1.xy * g0.yz;
+    float la = dot(a, a), lb = dot(b, b);
+    float level = 0.5 * log2(max(max(min(la, lb), max(la, lb) / 16.0), 1.0e-8));
+    int l = int(clamp(level + 0.5, 0.0, g1.z - 1.0));
+    vec4 at = fa_ground_page(g0, int(g0.x + 0.5), uv, l);
+    vec2 t = at.xy - 0.5;
+    ivec2 i = ivec2(floor(t)), right = ivec2(int(g0.w + 0.5), 0);
+    vec2 f = t - floor(t);
+    vec4 a00 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i, 0);
+    vec4 a10 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + ivec2(1, 0), 0);
+    vec4 a01 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + ivec2(0, 1), 0);
+    vec4 a11 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + ivec2(1, 1), 0);
+    vec4 b00 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right, 0);
+    vec4 b10 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right + ivec2(1, 0), 0);
+    vec4 b01 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right + ivec2(0, 1), 0);
+    vec4 b11 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right + ivec2(1, 1), 0);
+    // The heights are 16 bits in two bytes: 65280 = 255 * 256.
+    float h00 = (a00.a * 65280.0 + b00.a * 255.0) / 65535.0, h10 = (a10.a * 65280.0 + b10.a * 255.0) / 65535.0;
+    float h01 = (a01.a * 65280.0 + b01.a * 255.0) / 65535.0, h11 = (a11.a * 65280.0 + b11.a * 255.0) / 65535.0;
+    float height = g2.x + mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) * g2.y;
+    float k = 1.0 - smoothstep(0.0, fa_leaf_b.w, (p.y - height) * g2.z);
+    if (k <= 0.0) { return; }
+    vec4 albedo = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
+    vec4 surf = mix(mix(b00, b10, f.x), mix(b01, b11, f.x), f.y);
+    // The slope from the same four heights (metres of a texel of the level that holds the point), then the detail normal on it.
+    vec2 texel = 1.0 / max(g1.xy * at.zw, vec2(1.0e-6));
+    float dhdx = mix(h10 - h00, h11 - h01, f.y) * g2.y / texel.x;
+    float dhdz = mix(h01 - h00, h11 - h10, f.x) * g2.y / texel.y;
+    vec2 n = surf.xy * 2.0 - 1.0;
+    vec3 local = normalize(vec3(-dhdx, 1.0, -dhdz)) * sqrt(max(1.0 - dot(n, n), 0.0)) + vec3(n.x, 0.0, n.y);
+    vec3 ground_n = normalize(rx.xyz * local.x + ry.xyz * local.y + rz.xyz * local.z);
+    s.albedo = mix(s.albedo, g1.w > 0.5 ? fa_tex_fix(albedo.rgb, 1.0) : albedo.rgb, k);
+    s.normal = normalize(mix(s.normal, ground_n, k));
+    s.roughness = mix(s.roughness, surf.z, k);
+}
+
 #ifdef FA_SSS
 // The subsurface variant (M73.5, docs/design/ARCHITECTURE_SUBSURFACE.md): two outputs instead of the lit colour. Target 0: rgb = the DIFFUSE
 // light the surface sends toward the camera (no specular, no sky reflection, no emission), a = the linear view depth of the fragment (what the
@@ -2043,6 +2119,7 @@ void main() {
     fa_cluster_begin(fa_world_pos);
     Surface s = fa_standard_surface(i);
     surface(i, s);
+    if (fa_retro_b.w > 0.0) { fa_ground_blend(i.world_pos, s); }  // MeshRenderer.groundBlend
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
     if (fa_emissive.w < 0.5) { fa_apply_weather(s, i.world_normal); }  // an unlit surface shows its colour as it is

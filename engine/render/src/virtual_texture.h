@@ -54,6 +54,8 @@ public:
     // Its coarsest page is resident: it can be drawn, whatever else is missing.
     bool ready(std::uint32_t id) const;
     bool resident(std::uint32_t id, int level, int x, int y) const;
+    // The atlas slot of a resident page, -1 when it is not resident.
+    int slot(std::uint32_t id, int level, int x, int y) const;
 
     // Starts frame `frame` (more than the last one).
     void begin_frame(std::uint64_t frame);
