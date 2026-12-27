@@ -55,6 +55,10 @@ public:
     // What the pointer resting on the row says ("": nothing). A tooltip on a row's content would take its clicks.
     virtual std::string tip(std::size_t) const { return {}; }
     virtual std::optional<Icon> icon(std::size_t) const { return std::nullopt; }
+    // Of a grid's tile with no picture: a short word in the icon's place ("": the icon).
+    virtual std::string badge(std::size_t) const { return {}; }
+    // Of a grid's tile: a word in its corner saying that something is wrong with it ("": none).
+    virtual std::string mark(std::size_t) const { return {}; }
     virtual bool can_rename(std::size_t) const { return true; }
     // Rows of different heights: then height() of every row is read once per revision() and count().
     virtual bool mixed_heights() const { return false; }

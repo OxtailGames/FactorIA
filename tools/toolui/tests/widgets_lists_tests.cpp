@@ -1048,6 +1048,37 @@ struct Gridded {
 
 }  // namespace
 
+TEST_CASE("grid: a tile with no picture shows the model's word, and any tile says what is wrong with it") {
+    struct Marked : VectorModel {
+        std::string badge(std::size_t row) const override { return row < 2 ? "WAV" : ""; }
+        std::string mark(std::size_t row) const override { return row == 0 ? "stale" : ""; }
+    };
+    Marked model;
+    model.items = numbered(3).items;
+    Selection selection;
+    Pictures pictures;
+    Stage s([&](Ui& ui) {
+        GridProps props;
+        props.name = literal_text("Assets");
+        props.model = &model;
+        props.selection = &selection;
+        props.thumbnails = &pictures;
+        props.tile = 48;
+        props.layout = toolui_test::sized(56 * 4 + 8 * 3 + 8, 200);
+        grid(ui, "g", props);
+    });
+    s.frame();
+    s.frame();
+    CHECK(s.ui.errors().empty());
+    const std::string k0 = Gridded::tile("k0"), k1 = Gridded::tile("k1"), k2 = Gridded::tile("k2");
+    CHECK(s.ui.find("test/" + k0 + "/picture/mark") != nullptr);
+    CHECK(s.ui.find("test/" + k0 + "/picture/word") == nullptr);  // it has a picture
+    CHECK(s.ui.find("test/" + k1 + "/picture/mark") == nullptr);
+    CHECK(s.at(k1 + "/picture/word").text == "WAV");
+    CHECK(s.at(k1 + "/picture").decor.icon == std::nullopt);
+    CHECK(s.ui.find("test/" + k2 + "/picture/word") == nullptr);
+}
+
 TEST_CASE("grid: as many tiles to a line as fit, moved through by the four arrows") {
     Gridded g(10);
     CHECK(g.stage.ui.errors().empty());
