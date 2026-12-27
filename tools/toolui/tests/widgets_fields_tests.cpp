@@ -578,3 +578,29 @@ TEST_CASE("toolui widgets: a dialog gives the keyboard to its field, not to a bo
     mark = true;
     CHECK(opened() == "test/dialog/kind/b");
 }
+
+TEST_CASE("toolui widgets: a field given the keyboard back has its caret where it was") {
+    Field f;
+    f.value = "abcd";
+    f.props.name = literal_text("Name");
+    Stage s([&](Ui& ui) {
+        f.declare(ui, "f");
+        ui.leaf("after", toolui_test::button());
+    });
+    s.focus("f");
+    s.press(UiKey::End);
+    s.press(UiKey::Left);
+    s.ui.set_focus("test/after");  // a search over the window takes the keyboard
+    s.frame();
+    s.ui.give_back_focus("test/f");
+    s.frame();
+    s.type("Z");
+    CHECK(f.value == "abcZd");
+    // A focus that is not given back selects all of the text, as before.
+    s.ui.set_focus("test/after");
+    s.frame();
+    s.ui.set_focus("test/f");
+    s.frame();
+    s.type("new");
+    CHECK(f.value == "new");
+}

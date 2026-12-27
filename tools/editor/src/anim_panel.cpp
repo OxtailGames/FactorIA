@@ -930,7 +930,7 @@ void Editor::draw_anim_time_area(const std::shared_ptr<const ClipAsset>& clipPtr
     }
 
     // ---- keyboard (the panel has the focus and nobody is typing)
-    const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput;
+    const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !typing();
     if (focused) {
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
             if (!u.playing && u.playhead >= double(clip.duration) - 1e-6) anim_set_playhead(0);

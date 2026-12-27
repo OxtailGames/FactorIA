@@ -329,6 +329,7 @@ void register_spline_mesh_components(TypeRegistry& r) {
             "extrude: your own cross-section, a list of [x, y] in metres: x towards the right of the direction of the "
             "curve, y up (a ribbon facing up lists its points from left to right). 2 to 256 points. [] (default) = use "
             "`profile`. Example, a road with a raised edge: [[-2, 0.1], [-1.9, 0], [1.9, 0], [2, 0.1]].")
+        .elements("vec2")
         .field(
             "closedProfile", &SplineMesh::closedProfile,
             "Only with `profilePoints`: true = the outline is a solid (a wall, a pipe); its faces look outwards. false "

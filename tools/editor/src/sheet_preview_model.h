@@ -1,4 +1,4 @@
-// What the Project panel shows for a sprite sheet (project_browser_panel.cpp, "Sheet preview"): one clip of the sheet's `sheet`
+// What the Project panel shows for a sprite sheet (files_panel.cpp, declare_sheet_preview): one clip of the sheet's `sheet`
 // entry (or every frame) played the way a SpriteAnimator plays it, so the preview and the game agree. No ImGui: tested in
 // tests/project_browser_tests.cpp.
 #pragma once

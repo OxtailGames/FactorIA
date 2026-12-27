@@ -1,5 +1,7 @@
 #include "frame_router.h"
 
+#include "fa/toolui/drag.h"
+
 namespace fa::editor {
 
 using toolui::EventType;
@@ -23,6 +25,28 @@ Under under(const toolui::Ui& ui, float x, float y) {
 }  // namespace
 
 Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSide& panels) {
+    Routed out = to_side(ui, event, panels);
+    const toolui::DragData* drag = ui.drag_data();
+    const bool known = drag && toolui::panel_payload(*drag).has_value();
+    if (!carrying_) {
+        carrying_ = out.pressPanels = known && event.type == EventType::PointerMove;
+    } else if (event.type == EventType::PointerUp && event.button == toolui::PointerButton::Primary) {
+        carrying_ = false;  // ImGui gets the release, and its target under the pointer the file
+        out.toPanels = true;
+        out.leavePanels = false;
+        return out;
+    } else if (!known) {
+        carrying_ = false;  // given up: Escape, the window lost the keyboard
+        out.releasePanels = true;
+    }
+    if (carrying_ && event.type == EventType::PointerMove) {
+        out.toPanels = true;
+        out.leavePanels = false;
+    }
+    return out;
+}
+
+Routed FrameRouter::to_side(toolui::Ui& ui, const InputEvent& event, const PanelSide& panels) {
     Routed out;
     const unsigned bit = 1u << unsigned(event.button);
     switch (event.type) {
@@ -52,6 +76,8 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
             if ((panels.popupOpen || panels.over) && at != Under::Overlay && !ui.pointer_down()) {
                 // ImGui's popup closes and nothing under it is pressed; a menu of the toolkit's closes too.
                 if (!ui.closed_by_press(toolui::kNoNode).empty()) (void)ui.feed(event);
+                // The keyboard goes with the press: a list of the toolkit's must not keep taking Delete from there.
+                ui.set_focus({});
                 held_ |= bit;
                 out.toPanels = true;
                 return out;
@@ -103,7 +129,11 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
             // group; Shift+F6 still goes round them all.
             const bool playPause =
                 event.type == EventType::KeyDown && event.key == toolui::UiKey::F6 && event.modifiers == 0;
-            if (panels.popupOpen || panels.textActive || playPause) {
+            // What a tool of the viewport takes is not the toolkit's as well, unless a text is being typed there.
+            const bool tool = event.type == EventType::KeyDown && !ui.text_input().wanted &&
+                              ((panels.toolDelete && event.key == toolui::UiKey::Delete) ||
+                               (panels.toolBackspace && event.key == toolui::UiKey::Backspace));
+            if (panels.popupOpen || panels.textActive || playPause || tool) {
                 out.toPanels = true;
             } else {
                 const InputResult r = ui.feed(event);

@@ -62,7 +62,7 @@ void QuickField::leave(toolui::Ui& ui) {
         data_->search.set_query({});  // a search under way has nobody waiting for it
         data_->search.stop_index();
     }
-    ui.set_focus(previous_);
+    ui.give_back_focus(previous_);
     left_ = true;
     ui.invalidate();
 }

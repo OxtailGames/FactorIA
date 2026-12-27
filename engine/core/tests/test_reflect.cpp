@@ -208,3 +208,46 @@ TEST_CASE("reflect: schema and description") {
     CHECK(sawMode);
     CHECK(sawTimer);
 }
+
+TEST_CASE("reflect: a part of an array is read and one element written, without the rest") {
+    struct Lists {
+        TypedArray<std::int32_t> ints;
+        Json free = Json::array();
+    };
+    auto& reg = TypeRegistry::global();
+    if (!reg.of<Lists>())
+        reg.add<Lists>("ListsTest", "A test component with arrays.", "Test")
+            .field("ints", &Lists::ints, "Numbers.")
+            .field("free", &Lists::free, "Words.")
+            .elements("string");
+    const TypeInfo& t = *reg.of<Lists>();
+    Lists v;
+    v.ints = TypedArray<std::int32_t>(100);
+    for (int i = 0; i < 100; ++i) v.ints.set(std::size_t(i), i);
+    v.free = Json::array({"a", "b", "c"});
+
+    const FieldRange part = field_range(*t.field("ints"), &v, 98, 8);
+    CHECK(part.total == 100);
+    CHECK(part.elements == Json::array({98, 99}));
+    CHECK(field_range(*t.field("ints"), &v, 500, 8).elements.empty());
+    CHECK(field_range(*t.field("free"), &v, 1, 1).elements == Json::array({"b"}));
+
+    REQUIRE(field_element_from_json(*t.field("ints"), &v, 3, 42).ok());
+    CHECK(v.ints[3] == 42);
+    CHECK_FALSE(field_element_from_json(*t.field("ints"), &v, 100, 1).ok());
+    CHECK_FALSE(field_element_from_json(*t.field("ints"), &v, 0, "x").ok());
+    CHECK_FALSE(field_element_from_json(*t.field("ints"), &v, 0, 1.5).ok());
+    CHECK(v.ints[0] == 0);
+    REQUIRE(field_element_from_json(*t.field("free"), &v, 2, "d").ok());
+    CHECK(v.free == Json::array({"a", "b", "d"}));
+
+    bool saw = false;
+    const Json described = type_describe(t);
+    for (const Json& f : described["fields"])
+        if (f["name"] == "free") {
+            saw = true;
+            CHECK(f["element"] == "string");
+        }
+    CHECK(saw);
+    CHECK(type_json_schema(t)["properties"]["free"]["items"]["type"] == "string");
+}

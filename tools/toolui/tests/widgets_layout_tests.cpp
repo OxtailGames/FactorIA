@@ -402,3 +402,15 @@ TEST_CASE("toolui: the state that is kept is bounded, and never loses what the l
     for (std::size_t i = 0; i < kMaxKept + 5; ++i) left += w.ui.has_state("many" + std::to_string(i)) ? 1 : 0;
     CHECK(left == kMaxKept - 2);
 }
+
+TEST_CASE("toolui layout: the name of a form row with a menu takes the keyboard and the menu key") {
+    for (const bool menu : {false, true}) {
+        INFO(menu);
+        Stage s([&](Ui& ui) {
+            form_row(ui, "r", {.name = literal_text("Speed"), .menu = menu},
+                     [&] { ui.leaf("v", toolui_test::box(40, 20)); });
+        });
+        CHECK(s.at("r/name").input.context == menu);
+        CHECK(s.at("r/name").input.focus == menu);
+    }
+}

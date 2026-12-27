@@ -409,7 +409,7 @@ void Editor::draw_particle_toolbar(ParticleModel& m) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", m.status().c_str());
     }
-    if (u.focused && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+    if (u.focused && !typing() && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
         u.playing = !u.playing;
         if (u.playing && u.preview->time() >= u.preview->timeline_length()) u.preview->seek(0.0);
     }

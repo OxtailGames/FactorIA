@@ -1094,8 +1094,7 @@ void Editor::draw_timeline_toolbar() {
         "timeline.check: lists every problem of the file with its JSON pointer and the fix; click one to select it");
 
     // The Delete key, Space, Home and the arrows work while the panel has the focus and nobody is typing.
-    const ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !typing()) {
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
             if (!u.playing && u.playhead >= duration - 1e-6) timeline_set_playhead(0);
             u.playing = !u.playing;

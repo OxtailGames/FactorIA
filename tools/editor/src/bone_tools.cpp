@@ -251,7 +251,7 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     bone_.ikHandles = 0;
 
     if (bone_.tool == BoneTool::Chain) {
-        const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+        const bool keys = (vpHovered_ || vpFocused_) && !typing();
         if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) bone_cancel_chain();
         if (keys && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
             bone_finish_chain();

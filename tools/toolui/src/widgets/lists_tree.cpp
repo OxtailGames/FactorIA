@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "clip.h"
+#include "fa/core/jobs.h"
 #include "fa/core/strings.h"
 #include "widgets/lists_core.h"
 #include "widgets/widget.h"
@@ -120,6 +121,10 @@ public:
     // While the old rows are shown, one of a node that left the model is not asked about.
     bool gone(std::size_t i) const { return shows_old() && !model->parent(rows[i].key); }
     std::string text(std::size_t i) const override { return gone(i) ? std::string() : model->text(rows[i].key); }
+    std::string edit_text(std::size_t i) const override {
+        return gone(i) ? std::string() : model->edit_text(rows[i].key);
+    }
+    std::string tip(std::size_t i) const override { return gone(i) ? std::string() : model->tip(rows[i].key); }
     std::optional<Icon> icon(std::size_t i) const override { return gone(i) ? std::nullopt : model->icon(rows[i].key); }
     bool can_rename(std::size_t i) const override { return !gone(i) && model->can_rename(rows[i].key); }
     std::uint64_t revision() const override { return built; }
@@ -178,13 +183,21 @@ public:
             rows.swap(job.rows);
             index.swap(job.index);
         }
-        if (const std::unique_ptr<Job> was = std::move(job_); was->stale)
-            start(*was->open, was->startOpen, was->filter, false);
+        const std::unique_ptr<Job> was = std::move(job_);
+        if (!was->first) release(std::move(was->rows), std::move(was->index));  // the rows that were shown
+        if (was->stale) start(*was->open, was->startOpen, was->filter, false);
         ++built;
         return true;
     }
 
 private:
+    // A long list is freed on a job: its hundred thousand names take the milliseconds a build has.
+    static void release(std::vector<Row>&& old, Index&& at) {
+        if (old.size() <= kSyncNodes) return;
+        auto held = std::make_shared<std::pair<std::vector<Row>, Index>>(std::move(old), std::move(at));
+        jobs::submit("toolui.tree.release", [held = std::move(held)]() mutable { held.reset(); });
+    }
+
     struct Job {
         explicit Job(const TreeModel& model) : walk(model) {}
         TreeWalk walk;
@@ -512,6 +525,8 @@ ListResult tree(Ui& ui, std::string_view key, const TreeProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.typeToFind = props.typeToFind;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

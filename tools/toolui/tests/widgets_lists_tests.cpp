@@ -197,6 +197,17 @@ TEST_CASE("list: the same letter goes through the rows that start with it") {
     CHECK(selection.cursor == "a");
 }
 
+TEST_CASE("list: typeToFind off leaves the selection where it was") {
+    VectorModel model({{"a", "apple", {}}, {"b", "banana", {}}});
+    Selection selection;
+    Stage s([&](Ui& ui) {
+        list(ui, "l", {.name = literal_text("Fruit"), .model = &model, .selection = &selection, .typeToFind = false});
+    });
+    s.focus("l");
+    s.type("b");
+    CHECK(selection.cursor.empty());
+}
+
 TEST_CASE("list: the selection holds by key while the model is sorted, filtered and read again") {
     Listed l(200);
     l.stage.focus("l");
@@ -1036,6 +1047,37 @@ struct Gridded {
 };
 
 }  // namespace
+
+TEST_CASE("grid: a tile with no picture shows the model's word, and any tile says what is wrong with it") {
+    struct Marked : VectorModel {
+        std::string badge(std::size_t row) const override { return row < 2 ? "WAV" : ""; }
+        std::string mark(std::size_t row) const override { return row == 0 ? "stale" : ""; }
+    };
+    Marked model;
+    model.items = numbered(3).items;
+    Selection selection;
+    Pictures pictures;
+    Stage s([&](Ui& ui) {
+        GridProps props;
+        props.name = literal_text("Assets");
+        props.model = &model;
+        props.selection = &selection;
+        props.thumbnails = &pictures;
+        props.tile = 48;
+        props.layout = toolui_test::sized(56 * 4 + 8 * 3 + 8, 200);
+        grid(ui, "g", props);
+    });
+    s.frame();
+    s.frame();
+    CHECK(s.ui.errors().empty());
+    const std::string k0 = Gridded::tile("k0"), k1 = Gridded::tile("k1"), k2 = Gridded::tile("k2");
+    CHECK(s.ui.find("test/" + k0 + "/picture/mark") != nullptr);
+    CHECK(s.ui.find("test/" + k0 + "/picture/word") == nullptr);  // it has a picture
+    CHECK(s.ui.find("test/" + k1 + "/picture/mark") == nullptr);
+    CHECK(s.at(k1 + "/picture/word").text == "WAV");
+    CHECK(s.at(k1 + "/picture").decor.icon == std::nullopt);
+    CHECK(s.ui.find("test/" + k2 + "/picture/word") == nullptr);
+}
 
 TEST_CASE("grid: as many tiles to a line as fit, moved through by the four arrows") {
     Gridded g(10);
@@ -2798,4 +2840,70 @@ TEST_CASE("list: two rows with one key are told once, and each is pressed where 
     l.click("a~~2");
     l.click("c", mods::kShift);
     CHECK(l.chosen() == "a c");  // the range starts at the third row, so "b" is not in it
+}
+
+namespace {
+
+// A model whose rows show one text and offer another to be renamed.
+struct Titled : VectorModel {
+    std::string edit_text(std::size_t i) const override { return "new " + items[i].key; }
+    std::string tip(std::size_t i) const override { return "key " + items[i].key; }
+};
+
+}  // namespace
+
+TEST_CASE("list: the owner asks for a rename, and the field starts with the model's text for it") {
+    Titled model;
+    model.items.push_back({"a", "Door (wood)", {}});
+    model.items.push_back({"b", "Wall", {}});
+    Selection selection;
+    std::optional<std::string> ask;
+    ListResult last;
+    std::string field;
+    Stage stage([&](Ui& ui) {
+        ListProps props;
+        props.name = literal_text("Things");
+        props.model = &model;
+        props.selection = &selection;
+        props.renamable = true;
+        props.rename = std::exchange(ask, std::nullopt);
+        props.layout = toolui_test::sized(200, 240);
+        const ListResult r = list(ui, "l", props);
+        field = r.renameField;
+        if (r.renamed) last = r;
+    });
+    stage.frame();
+    CHECK(field.empty());
+    // A row with a tip is still pressed as a whole.
+    toolui_test::click(stage, "l/view/rows/b/label");
+    stage.frame();
+    CHECK(selection.keys.contains("b"));
+    ask = "a";
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    CHECK(field == "test/l/view/rows/a/rename");
+    CHECK(stage.ui.focus() == field);
+    stage.press(UiKey::End);
+    stage.type("x");  // typed after the model's text, which is what the field started with
+    stage.press(UiKey::Enter);
+    stage.frame();
+    REQUIRE(last.renamed);
+    CHECK(last.renamed->key == "a");
+    CHECK(last.renamed->value == "new ax");
+    CHECK(field.empty());
+}
+
+TEST_CASE("list: a click beside the rows with Shift or the command key takes nothing away") {
+    Listed l(3);
+    l.click("k1");
+    const Node& rows = l.stage.at("l/view/rows");
+    const fa::Vec2 below{rows.rect.x + 10, rows.rect.y + rows.rect.h - 5};
+    for (const std::uint8_t held : {std::uint8_t(mods::kShift), l.stage.mod()}) {
+        l.stage.ui.feed(InputEvent::down(below.x, below.y, l.time, PointerButton::Primary, held));
+        l.stage.ui.feed(InputEvent::up(below.x, below.y, l.time, PointerButton::Primary, held));
+        l.time += 1.0;
+        l.stage.frame();
+        CHECK(l.chosen() == "k1");
+    }
 }

@@ -407,6 +407,14 @@ void AgentUi::fail(Job& job, const std::string& code, const std::string& message
 
 std::optional<AgentUi::Target> AgentUi::resolve(const std::string& id) const {
     toolui::Ui* ui = host_.window_ui();
+    // The Inspector's row was listed by its own id while it was off the screen: now that it has a control, that is it.
+    if (const toolui::Node* row = ui ? ui->find(id) : nullptr; row && row->kind == "formRow") {
+        const std::span<const toolui::Node> nodes = ui->nodes();
+        if (const toolui::Node* control = ui->find(id + "/control"))
+            for (auto i = std::size_t(control - nodes.data()) + 1; i < nodes.size() && nodes[i].depth > control->depth;
+                 ++i)
+                if (nodes[i].input.focus || nodes[i].input.text) return Target{id, std::string(nodes[i].id), nullptr};
+    }
     if (ui && (ui->find(id) || !toolui::registry_find(*ui, id).is_null())) return Target{id, id, nullptr};
     const auto& aliases = host_.node_aliases();
     if (const auto alias = aliases.find(id); ui && alias != aliases.end() && ui->find(alias->second))
@@ -426,6 +434,9 @@ std::vector<std::string> known_names(const AgentHost& host, toolui::Ui* ui) {
             if (node.role != toolui::Role::None) out.emplace_back(node.id);
     for (const auto& [name, widget] : host.panel_widgets())
         if (widget.frame == host.frame()) out.push_back(name);
+    if (ui)  // a ported panel's widgets also answer to the names they were recorded under
+        for (const auto& [legacy, node] : host.node_aliases())
+            if (ui->find(node)) out.push_back(legacy);
     return out;
 }
 
@@ -799,6 +810,10 @@ bool AgentUi::advance_action(Job& job) {
                  "Leave \"\\n\" out.");
             return true;
         }
+        // A row off the screen has no control yet: it comes into view first, and the next look finds the control.
+        if (node && node->kind == "lightRow" && job.looks++ < kFindFrames &&
+            toolui::registry_scroll_to(*ui, target->nodeId))
+            return false;
     } else if (!target && job.stage < 3 && !job.down) {
         fail(job, "not_found", head + "it left the screen before it could be pressed", "Repeat the call.");
         return true;

@@ -23,8 +23,8 @@ inline constexpr std::size_t kMaxRowKey = 100;    // a longer key is hashed in t
 inline constexpr std::size_t kMaxFind = 128;      // bytes typed to find a row
 inline constexpr std::size_t kManyRows = 4096;    // a range of this many is held as a list, not as a set
 inline constexpr std::size_t kSyncRows = 8192;    // sorted at once; more are sorted a part per build
-inline constexpr std::size_t kSyncNodes = 8192;   // of a tree, read in a build whatever the clock says
-inline constexpr std::size_t kFindRows = 20000;   // looked at in a build for the row that was typed
+inline constexpr std::size_t kSyncNodes = 4096;   // of a tree, read in a build whatever the clock says
+inline constexpr std::size_t kFindRows = 8192;    // looked at in a build for the row that was typed
 inline constexpr std::chrono::microseconds kSliceTime{1500};  // of a slow operation, in a build
 inline constexpr std::size_t kMaxSuggested = 1000;            // rows a "did you mean" is looked for in
 inline constexpr double kFindSeconds = 1.0;                   // after this long, typing starts a new search
@@ -113,11 +113,13 @@ struct ViewSpec {
     Role role = Role::List, rowRole = Role::ListItem;
     Selection* selection = nullptr;
     bool multiple = true, renamable = false, dropBetween = true, dropInto = false;
+    bool typeToFind = true;
     Text name, placeholder;
     const DragSource* drag = nullptr;
     const DropCheck* accept = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* content = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* tail = nullptr;
+    const std::string* rename = nullptr;  // the row whose rename starts at this build
     Text tooltip, reason;
     bool enabled = true, shown = true;
     Layout layout;
@@ -164,7 +166,9 @@ protected:
         return rowId + "/rename";
     }
     virtual bool can_rename(std::size_t row) const { return model_->can_rename(row); }
-    virtual std::string rename_value(std::size_t row, const std::string& /*column*/) const { return model_->text(row); }
+    virtual std::string rename_value(std::size_t row, const std::string& /*column*/) const {
+        return model_->edit_text(row);
+    }
     virtual std::string rename_column() const { return {}; }
     // The model the caller gave, or what stands for it: its stamp, and whether it has a row for the key of a node.
     virtual Stamp source_stamp() const;

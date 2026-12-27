@@ -206,6 +206,7 @@ void register_spline_components(TypeRegistry& r) {
             "(bezier handle offsets from the position, default [0, 0, 0])}. At most 1024. Default: two points 10 m "
             "apart along +X. Change it with scene.set_component or entity.set, or in the editor; whoever caches the "
             "curve rebuilds it when World::entity_revision of the entity changes.")
+        .elements("object")
         .field("closed", &Spline::closed,
                "true: the last point joins the first (a loop: a ring road, a lake shore). Needs at least 3 points to "
                "enclose anything. Default false.")

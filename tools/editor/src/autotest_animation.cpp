@@ -158,7 +158,11 @@ void Editor::at_section_Y(AtScript& at) {
             projBrowser_.stale = true;
             projBrowser_.inputsPolled = -100;
         });
-        step(30, [this, png] {
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return projBrowser_.settled(); };
+        });
+        step(2, [this, png] {
             const AssetRecipeStatus* st = recipe_of_file(projBrowser_.listing, png);
             at_check(st && !st->missing.empty(), "a deleted source is a missing input");
             at_check(!at_enabled("proj:regenerate"), "...and Regenerate is off (it cannot be made again)");

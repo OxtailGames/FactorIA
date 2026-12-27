@@ -286,7 +286,8 @@ void Editor::at_section_SB(AtScript& at) {
         at_check(at_visible("tree:ctx:softbody"), "the menu of the empty tree offers Create soft body");
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tree:ctx:softbody"));
     });
-    step(8, [this] { at_check(at_visible("tree:ctx:softbody:jelly"), "its submenu lists the ready bodies"); });
+    // The toolkit opens a submenu when the pointer has rested on its item, so the number of frames is not fixed.
+    wait_until([this] { return at_visible("tree:ctx:softbody:jelly"); }, "the submenu to list the ready bodies");
     click("tree:ctx:softbody:jelly");
     step(3, [this, m] {
         const Entity e = selected();

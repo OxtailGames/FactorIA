@@ -238,7 +238,7 @@ void Editor::draw_sound_panel() {
         return;
     }
     if (play_ != PlayState::Edit) ImGui::TextColored(kWarn, "The game is running: stop it to edit the sound.");
-    if (u.focused && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) sound_toggle_play();
+    if (u.focused && !typing() && ImGui::IsKeyPressed(ImGuiKey_Space, false)) sound_toggle_play();
 
     draw_sound_transport(m);
     draw_sound_wave(m);

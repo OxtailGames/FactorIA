@@ -62,6 +62,9 @@ struct NumberFieldProps {
     bool shown = true;
     Layout layout;             // as wide as a text field unless a width is given
     bool reportsEdits = true;  // false: a part of a bigger widget, which reports the edit: take_edits() is silent
+    // False: a typed or set number beyond min..max is given as it is, for a host that refuses it and says why. A drag
+    // and the keys still keep to the limits.
+    bool limitsTyped = true;
 };
 struct NumberFieldResult : WidgetResult {
     double value = 0.0;
@@ -108,6 +111,7 @@ struct VectorFieldProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool limitsTyped = true;  // as NumberFieldProps::limitsTyped
 };
 struct VectorFieldResult : WidgetResult {
     std::array<double, 4> values{};

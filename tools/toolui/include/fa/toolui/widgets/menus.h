@@ -183,6 +183,7 @@ struct DialogButton {
     bool danger = false;   // destroys something: Enter does not press it, and the keyboard starts on the way out
     bool enabled = true;
     Text reason;
+    Text tooltip{};
 };
 
 // A window over the window that holds the pointer and the keyboard in until it is answered. Its buttons are placed the

@@ -115,7 +115,10 @@ struct NodeDesc {
     Role role = Role::None;
     Text name;   // what it is called; with no name a node with a text takes the text
     Json value;  // what it holds now (a bool, a number, a string), null when it holds nothing
-    Text text;   // drawn inside it
+    // Instead of `value`, for one that costs something to read and that nothing draws: asked by the registry when
+    // somebody reads the node. It is called between builds, so it keeps nothing that the next build may take away.
+    std::function<Json()> valueOnRequest;
+    Text text;  // drawn inside it
     TextLook look;
     bool enabled = true;
     Text reason;   // why it is disabled: what a tooltip shows
@@ -142,7 +145,8 @@ struct Node {
     std::string name;  // in the language in use
     std::string text;  // drawn inside, in the language in use
     Json value;
-    std::string reason;  // why it is disabled
+    std::function<Json()> valueOnRequest;  // NodeDesc::valueOnRequest
+    std::string reason;                    // why it is disabled
     std::string tooltip;
     bool secret = false;  // NodeDesc::secret
     Decor decor;
@@ -310,6 +314,10 @@ public:
     std::string_view scope() const {
         return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back());
     }
+    // How many nodes are open and how many scopes pushed: for a host that calls code which may leave them open (a
+    // drawer that throws) and closes them down to what there was.
+    std::size_t depth() const { return stack_.size(); }
+    std::size_t scope_depth() const { return scopes_.size(); }
     // Which way the open node lays out its children (Column while there is none).
     Direction direction() const;
     // While on, every node declared says it came from data (build_from_data).
@@ -361,8 +369,12 @@ public:
 
     // Which node the keyboard is on, the pointer is over and is held: set by the input handling, read in the flags.
     // set_focus() moves the keyboard from code: the node may be declared later in the build in progress. A node behind a
-    // dialog does not get it, and during a build neither does one that the build ends up not declaring.
+    // dialog does not get it, and during a build neither does one that the build ends up not declaring. During a build,
+    // a node that takes no keys (a row, a column) gives it to the first one inside it that does.
     void set_focus(std::string_view id);
+    // set_focus() for a node that had the keyboard and lent it (to a search over the window): a text field finds its
+    // caret and selection where they were instead of selecting all of its text.
+    void give_back_focus(std::string_view id);
     void set_hot(std::string_view id) { hot_ = id; }
     void set_pressed(std::string_view id) { pressed_ = id; }
     const std::string& focus() const { return focus_; }

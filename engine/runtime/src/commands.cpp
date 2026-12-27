@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <unordered_set>
 
 #include "engine_impl.h"
 #include "fa/core/fs.h"
@@ -220,6 +222,115 @@ Json set_component(World& world, const Json& a) {
     return Json::object({{"id", world.id_of(e)},
                          {"component", t.name},
                          {"value", component_to_json(world, e, t, true, true)},
+                         {"revision", world.entity_revision(e)}});
+}
+
+// scene.set_components on `world`: `a` is {component, entities: [{id, fields?, expectedRevision?}], merge?}. One component
+// of several entities, all of them or none.
+Json set_components(World& world, const Json& a) {
+    const TypeInfo& t = need_component_type(a["component"].get<std::string>());
+    if (t.name == "SceneSettings")
+        throw CommandError("invalid_argument", "/component: SceneSettings belongs to the scene, not to entities.",
+                           "Use scene.set_component with no `id`.");
+    const bool merge = a.value("merge", false), info = t.name == "EntityInfo";
+    const Json& list = a["entities"];
+    // What can be told before writing is told first: every entity is there, listed once, and as it was read.
+    std::vector<Entity> targets;
+    targets.reserve(list.size());
+    std::unordered_set<std::uint64_t> seen;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        try {
+            const Entity e = need_entity(world, list[i], "id");
+            if (!seen.insert(e.bits()).second)
+                throw CommandError("invalid_argument", "the entity '" + world.id_of(e) + "' is listed twice.",
+                                   "List each entity once, with all its fields.");
+            if (info && list[i].contains("fields") && list[i]["fields"].contains("id"))
+                throw CommandError("invalid_argument", "fields/id: ids are renamed one at a time.",
+                                   "Use scene.set_component for the entity whose id changes.");
+            check_expected_revision(world, e, list[i], &t);
+            targets.push_back(e);
+        } catch (const CommandError& error) {
+            throw CommandError(error.code, "/entities/" + std::to_string(i) + ": " + error.what(), error.hint,
+                               error.data);
+        }
+    }
+    // What each entity had, to put back when a later one refuses: the component (null: it had none), of EntityInfo the
+    // named values.
+    std::vector<std::unique_ptr<DefaultObject>> had;
+    std::vector<Json> named;
+    had.reserve(targets.size());
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const Entity e = targets[i];
+        Json fields = list[i].contains("fields") ? list[i]["fields"] : Json::object();
+        const void* current = std::as_const(world).get(e, t);
+        if (merge) fields = merge_fields(current, t, fields);
+        had.emplace_back();
+        if (info) {
+            const Json all = component_to_json(world, e, t, true, false);
+            Json old = Json::object();
+            for (auto it = fields.begin(); it != fields.end(); ++it)
+                if (all.contains(it.key())) old[it.key()] = all[it.key()];
+            named.push_back(std::move(old));
+        } else if (current) {
+            had.back() = std::make_unique<DefaultObject>(t);
+            t.copy_assign(had.back()->get(), current);
+        }
+        if (auto r = patch_component(world, e, t, fields); !r.ok()) {
+            // EntityInfo is written key by key, so the entity that refused may hold some of them already.
+            for (std::size_t j = info ? i + 1 : i; j-- > 0;) {
+                if (info)
+                    (void)patch_component(world, targets[j], t, named[j]);
+                else if (had[j])
+                    t.copy_assign(world.get(targets[j], t), had[j]->get());
+                else
+                    world.remove(targets[j], t);
+            }
+            throw CommandError("invalid_argument", "/entities/" + std::to_string(i) + "/fields: " + r.error().message,
+                               r.error().hint.empty() ? "Use api.components to see the fields of " + t.name + "."
+                                                      : r.error().hint);
+        }
+    }
+    Json revisions = Json::array();
+    for (const Entity e : targets) revisions.push_back(world.entity_revision(e));
+    return Json::object({{"component", t.name}, {"count", targets.size()}, {"revisions", std::move(revisions)}});
+}
+
+// scene.set_element on `world`: `a` is {id, component, field, index, value}. One element of an array field is written where
+// it is: a long array (a tile map, a weight list) is never built as JSON.
+Json set_element(World& world, const Json& a) {
+    Entity e = need_entity(world, a);
+    const TypeInfo& t = need_component_type(a["component"].get<std::string>());
+    check_expected_revision(world, e, a, &t);
+    const std::string name = a["field"].get<std::string>();
+    const FieldInfo* f = t.field(name);
+    if (!f) {
+        std::vector<std::string> names;
+        for (const FieldInfo& each : t.fields) names.push_back(each.name);
+        throw CommandError("invalid_argument", "/field: " + t.name + " has no field '" + name + "'.",
+                           did_you_mean(name, names));
+    }
+    if (f->readOnly)
+        throw CommandError("invalid_argument", "/field: " + t.name + "." + f->name + " is read-only.",
+                           "The engine maintains this value.");
+    if (!std::as_const(world).get(e, t))
+        throw CommandError("not_found", "/component: entity '" + world.id_of(e) + "' has no " + t.name + ".",
+                           "Add it first: scene.set_component {\"id\": ..., \"component\": \"" + t.name + "\"}.");
+    const std::int64_t index = a["index"].get<std::int64_t>();
+    if (index < 0) throw CommandError("invalid_argument", "/index: must be 0 or more.", "The first element is 0.");
+    const std::size_t at = static_cast<std::size_t>(std::min<std::uint64_t>(std::uint64_t(index), SIZE_MAX));
+    void* object = world.get(e, t);
+    FieldRange previous = field_range(*f, object, at, 1);
+    if (auto r = field_element_from_json(*f, object, at, a["value"]); !r)
+        throw CommandError("invalid_argument", "/index, /value: " + r.error().message,
+                           r.error().hint.empty() ? "scene.get_entity shows what the field holds." : r.error().hint);
+    world.bump_revision(e);
+    FieldRange now = field_range(*f, object, at, 1);
+    return Json::object({{"id", world.id_of(e)},
+                         {"component", t.name},
+                         {"field", f->name},
+                         {"index", index},
+                         {"value", std::move(now.elements[0])},
+                         {"previous", std::move(previous.elements[0])},
                          {"revision", world.entity_revision(e)}});
 }
 
@@ -646,6 +757,52 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          false, "scene"},
         [&I](const Json& a) {
             return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_component(I.world, a); });
+        });
+
+    I.commands.add(
+        {"scene.set_components", "Set fields of one component on several entities at once, all of them or none.",
+         "What scene.set_component does to one entity, done to each of `entities` in one call: each has its own "
+         "`fields` (a partial object, as there) and, when you read it before, its `expectedRevision`. The component is "
+         "added where it is missing. Everything is checked as scene.set_component checks it; one entity that is not "
+         "there, is listed twice, changed since you read it or refuses a value fails the call with its place in the "
+         "list (/entities/3) and nothing is written. In the editor the call is one undo step. Not for SceneSettings. "
+         "Example: scene.set_components {\"component\":\"Transform\",\"entities\":[{\"id\":\"a\",\"fields\":"
+         "{\"position\":[1,0,0]}},{\"id\":\"b\",\"fields\":{\"position\":[2,0,0]}}]}. The result has `count` and "
+         "the new `revisions`, in the order of the list.",
+         parse_schema(R"({"type":"object","required":["component","entities"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff."},
+               "component":{"type":"string","description":"Component name, e.g. Transform, Sprite."},
+               "entities":{"type":"array","description":"The entities to write, each once.","items":{"type":"object","required":["id"],"properties":{
+                   "id":{"type":"string","description":"Entity id (or name)."},
+                   "fields":{"type":"object","description":"Field name -> value, for this entity."},
+                   "expectedRevision":{"type":"integer","minimum":0,"description":"This entity's `revision` from scene.get_entity; different now: nothing is written (stale_revision)."}}}},
+               "merge":{"type":"boolean","default":false,"description":"true = read every `fields` as an RFC 7386 JSON merge-patch, as scene.set_component does."}}})"),
+         false, "scene"},
+        [&I](const Json& a) {
+            return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_components(I.world, a); });
+        });
+
+    I.commands.add(
+        {"scene.set_element", "Set one element of an array field of a component.",
+         "For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where "
+         "it "
+         "is, where scene.set_component takes the whole array again. The value is checked as scene.set_component "
+         "checks "
+         "it, the array keeps its size (an index past the end is refused) and a bad value changes nothing. Example: "
+         "scene.set_element "
+         "{\"id\":\"level\",\"component\":\"Tilemap\",\"field\":\"tiles\",\"index\":12,\"value\":3}. The result has "
+         "the `value` now there, the `previous` one and the new `revision`.",
+         parse_schema(R"({"type":"object","required":["id","component","field","index","value"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff."},
+               "id":{"type":"string","description":"Entity id (or name)."},
+               "component":{"type":"string","description":"Component name, e.g. Tilemap."},
+               "field":{"type":"string","description":"An array field of it, or a field that holds a JSON list."},
+               "index":{"type":"integer","minimum":0,"description":"The element, from 0."},
+               "value":{"description":"Its new value: a number for a number array, any JSON for a JSON list."},
+               "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision. Omitted: no check."}}})"),
+         false, "scene"},
+        [&I](const Json& a) {
+            return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_element(I.world, a); });
         });
 
     I.commands.add({"scene.remove_component", "Remove a component from an entity.",
@@ -2674,6 +2831,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"scene.destroy", capability_sets::changes_state()},
             {"scene.set_parent", capability_sets::changes_state()},
             {"scene.set_component", capability_sets::changes_state()},
+            {"scene.set_components", capability_sets::changes_state()},
+            {"scene.set_element", capability_sets::changes_state()},
             {"scene.remove_component", capability_sets::changes_state()},
             {"scene.load", capability_sets::changes_state()},
             {"scene.reload", capability_sets::changes_state()},

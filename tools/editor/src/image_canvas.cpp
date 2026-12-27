@@ -381,7 +381,7 @@ void Editor::image_canvas_input(ImageModel& m, bool hovered, bool editable) {
     const bool inside = f.x >= 0 && f.y >= 0 && f.x < float(m.width()) && f.y < float(m.height());
     u.mouseImageX = hovered && inside ? std::floor(f.x) : -1;
     u.mouseImageY = hovered && inside ? std::floor(f.y) : -1;
-    const bool keys = (u.focused || hovered) && !io.WantTextInput;
+    const bool keys = (u.focused || hovered) && !typing();
     const bool mod = io.KeyCtrl || io.KeySuper;
 
     // ---- the view: wheel, pan
@@ -568,7 +568,7 @@ void Editor::image_canvas_input(ImageModel& m, bool hovered, bool editable) {
             }
         }
     }
-    if (keys && mod && !io.WantTextInput && editable && u.drag == ImageUi::Drag::None) {
+    if (keys && mod && !typing() && editable && u.drag == ImageUi::Drag::None) {
         if (ImGui::IsKeyPressed(ImGuiKey_A, false)) image_edited(m.select_all());
         if (ImGui::IsKeyPressed(ImGuiKey_D, false)) image_edited(m.deselect());
     }

@@ -348,7 +348,7 @@ void AnimGraphPanel::poll_file() {
             checkWanted_ = true;
             checkAt_ = ed_.time_ + 0.5;
         }
-    } else if (!ImGui::GetIO().WantTextInput && ed_.play_ == PlayState::Edit) {
+    } else if (!ed_.typing() && ed_.play_ == PlayState::Edit) {
         // An Animator's inline fields: the Inspector or a tool may have changed them.
         readOnly_ = false;
         // animator.get judges the whole machine: ask only when what it reads is not what it was.
@@ -976,7 +976,7 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
 
 void AnimGraphPanel::canvas_keys() {
     const ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput || !focused_) return;
+    if (ed_.typing() || !focused_) return;
     if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
     const auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
     const Vec2 mouse = to_graph(io.MousePos.x, io.MousePos.y);

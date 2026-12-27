@@ -356,7 +356,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         return false;
     }
     const ImGuiIO& io = ImGui::GetIO();
-    const bool typing = io.WantTextInput;
+    const bool inText = typing();
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     const bool toolDrag =
         gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() || foliage_.stroke.active() ||
@@ -382,7 +382,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             start = Drag::Pan;
             button = ImGuiMouseButton_Middle;
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            if (ImGui::IsKeyDown(ImGuiKey_Space) && !typing)  // a space typed into a field is text
+            if (ImGui::IsKeyDown(ImGuiKey_Space) && !inText)  // a space typed into a field is text
                 start = Drag::Pan;
             else if (io.KeyAlt && !toolUsesAlt)
                 start = flat ? Drag::Pan : Drag::Orbit;
@@ -413,7 +413,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                 v.moved = true;
                 delta = ImVec2(io.MousePos.x - v.pressX, io.MousePos.y - v.pressY);
             }
-            if (v.drag == Drag::Look && !typing && !popup) {
+            if (v.drag == Drag::Look && !inText && !popup) {
                 auto key = [](ImGuiKey k) { return ImGui::IsKeyDown(k) ? 1.0f : 0.0f; };
                 const float ahead = key(ImGuiKey_W) - key(ImGuiKey_S);
                 const float side = key(ImGuiKey_D) - key(ImGuiKey_A);
@@ -471,7 +471,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         }
     }
 
-    if ((hovered || vpFocused_) && !typing && !popup && !toolDrag && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
+    if ((hovered || vpFocused_) && !inText && !popup && !toolDrag && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
         !io.KeyShift && v.drag == Drag::None && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
         view_camera_frame(true);
         view_camera_save();

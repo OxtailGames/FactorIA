@@ -246,27 +246,17 @@ void Editor::at_section_W2(AtScript& at) {
         const Entity plain = world().create("w2 plain", "w2_plain");
         (void)plain;
     });
-    // hierRows_ is filled only when the Hierarchy window is drawn: a docked-behind or collapsed panel would show no rows and fail the
-    // check below for the wrong reason, so wait (the script's own 60 s cap names it) until the panel was drawn with the new entity listed.
+    // The Hierarchy reads the scene only while it is on screen, and declares only the rows in view: wait (the script's own
+    // 60 s cap names it) until it was drawn and its tree has the new entity, then ask the tree which of the two it lists.
     step(1, [this] {
         atWaitCount_ = 0;
         atWaitWhat_ =
-            "the Hierarchy panel to be on screen and list the new entity (a collapsed or hidden panel draws no rows)";
-        atWaitUntil_ = [this] {
-            const auto listed = [](const std::vector<std::string>& rows) {
-                return std::find(rows.begin(), rows.end(), "w2_plain") != rows.end();
-            };
-            return at_visible("tree:filter") && (listed(hierRows_) || listed(hierRowsPrev_));
-        };
+            "the Hierarchy panel to be on screen and list the new entity (a collapsed or hidden panel reads nothing)";
+        atWaitUntil_ = [this] { return at_visible("tree:filter") && hierarchy_shows("w2_plain"); };
     });
     step(3, [this] {
-        bool proxyRow = false, plainRow = false;
-        for (const std::string& id : hierRows_) {
-            proxyRow = proxyRow || id == "w2_hlod_proxy";
-            plainRow = plainRow || id == "w2_plain";
-        }
-        at_check(plainRow, "an ordinary new entity is listed in the Hierarchy");
-        at_check(!proxyRow, "...and the streamer's HLOD proxy is not");
+        at_check(hierarchy_shows("w2_plain"), "an ordinary new entity is listed in the Hierarchy");
+        at_check(!hierarchy_shows("w2_hlod_proxy"), "...and the streamer's HLOD proxy is not");
         world().destroy(world().find_by_id("w2_hlod_proxy"));
         world().destroy(world().find_by_id("w2_plain"));
         world().flush();

@@ -1248,7 +1248,7 @@ std::string Editor::ai_editing_note() {
 // start from the loaded roles whenever aiRolesOpen_ is set (the window opening, "Roles..." in the AI menu, Save, Revert).
 void Editor::draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::ProviderStatus>& status) {
     if (aiRolesOpen_) {
-        std::set<std::string> typing;
+        std::set<std::string> stillTyping;
         std::map<std::string, ai::RoleConfig> restarted;
         if (aiRolesKeepEdits_ &&
             aiRolesBase_) {  // the files changed under the window: the rows the person changed stay as typed
@@ -1256,13 +1256,13 @@ void Editor::draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::Pr
             for (const std::string& name : aiRolesTyping_) {
                 const auto was = aiRolesEdit_.find(name);
                 if (was != aiRolesEdit_.end() && !ai_same_role(was->second, aiRolesBase_->role(name)))
-                    typing.insert(name);
+                    stillTyping.insert(name);
             }
         } else {
             for (const char* name : kRoleNames) restarted[name] = cfg.role(name);
         }
         aiRolesEdit_ = std::move(restarted);
-        aiRolesTyping_ = std::move(typing);
+        aiRolesTyping_ = std::move(stillTyping);
         aiRolesBase_ = cfg;
         aiRolesKeepEdits_ = false;
         aiRolesOpen_ = false;

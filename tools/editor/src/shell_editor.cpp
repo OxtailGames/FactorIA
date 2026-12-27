@@ -15,6 +15,7 @@
 #include "fa/platform/accessibility.h"
 #include "fa/platform/appearance.h"
 #include "fa/tooling/user_config.h"
+#include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
 #include "ui_backend.h"
 
@@ -89,6 +90,8 @@ void Editor::build_shell() {
     const std::array<bool*, kShellPanels> flags = panel_flags();
     for (std::size_t i = 0; i < kShellPanels; ++i) *flags[i] = shell_->layout().contains(shell_panels()[i].id);
     shell_->sync(flags);
+    // The text fields of the toolkit's copy and paste through the system's clipboard, as ImGui's do.
+    shell_->ui().set_clipboard(&toolkit_clipboard());
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
     std::vector<std::string> wrong;
@@ -97,6 +100,9 @@ void Editor::build_shell() {
     for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
     apply_interface();
     shell_->set_view_header([this] { declare_view_header(); });
+    shell_->set_panel_body("hierarchy", [this] { declare_hierarchy_panel(); });
+    shell_->set_panel_body("project", [this] { declare_files_panel(); });
+    shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -462,6 +468,11 @@ void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
     atWidgetEnabled_[name] = node->enabled;
     atWidgetShown_[name] = node->shown && x >= node->clip.x && y >= node->clip.y && x < node->clip.x + node->clip.w &&
                            y < node->clip.y + node->clip.h;
+    // The script waits for it (at_widget), or an agent asked: scroll what is around it until it can be seen.
+    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
+        toolui::NodeIndex clipped = toolui::kNoNode;
+        if (shell_->ui().scroll_into_view(nodeId, &clipped) && clipped == toolui::kNoNode) shell_->ui().invalidate();
+    }
 }
 
 // ---- Events ----------------------------------------------------------------------------------------------------------
@@ -523,9 +534,9 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
 
 void Editor::note_panel_field() {
     const ImGuiContext& g = *ImGui::GetCurrentContext();
-    const bool typing = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
-    panelField_ = typing ? g.ActiveId : 0;
-    panelFieldNumber_ = typing && g.TempInputId == g.ActiveId;
+    const bool inField = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
+    panelField_ = inField ? g.ActiveId : 0;
+    panelFieldNumber_ = inField && g.TempInputId == g.ActiveId;
 }
 
 void Editor::return_panel_field() {
@@ -538,6 +549,26 @@ void Editor::return_panel_field() {
     panelField_ = 0;
     panelFieldReturning_ = 2;  // the frame that draws it, and the one in which ImGui says text is wanted
     wake_in(0.0, "panels");
+}
+
+// The toolkit's drag as ImGui's own, so that the panels still drawn with ImGui take a file from the Project panel
+// without knowing where it comes from. The router sends ImGui the pointer and the button meanwhile
+// (FrameRouter::carrying). All of it goes with the last of those panels (M165.8).
+void Editor::carry_panel_drag() {
+    if (const toolui::DragData* data = shell_->ui().drag_data())
+        if (auto payload = toolui::panel_payload(*data)) panelDrag_ = std::move(*payload);
+    if (!panelDrag_) return;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (shell_->router().carrying())
+            wake_in(0.0, "panels");  // ImGui has not read the press yet
+        else
+            panelDrag_.reset();
+        return;
+    }
+    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+        ImGui::SetDragDropPayload(panelDrag_->type.c_str(), panelDrag_->bytes.data(), panelDrag_->bytes.size());
+        ImGui::EndDragDropSource();
+    }
 }
 
 bool Editor::route_event(const sapp_event& e) {
@@ -572,6 +603,13 @@ bool Editor::route_event(const sapp_event& e) {
     PanelSide side;
     side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
     side.textActive = ImGui::GetIO().WantTextInput || panelFieldReturning_ > 0;
+    const bool chorded = (e.modifiers & (SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER)) != 0;
+    if (e.type == SAPP_EVENTTYPE_KEY_DOWN && vpHovered_ && !chorded) {
+        const auto drawn = [this](std::uint64_t frame) { return frame != 0 && frame + 1 >= uiFrame_; };
+        side.toolDelete = drawn(spline_.pickedFrame) || drawn(softTool_.pickedFrame);
+        side.toolBackspace =
+            side.toolDelete || (level_.gesture.active && level_.gesture.mode == LevelToolMode::Polygon);
+    }
     if (e.type == SAPP_EVENTTYPE_MOUSE_MOVE || e.type == SAPP_EVENTTYPE_MOUSE_DOWN ||
         e.type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
         ImGuiWindow *hovered = nullptr, *under = nullptr;
@@ -588,6 +626,14 @@ bool Editor::route_event(const sapp_event& e) {
     const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
     if ((e.type == SAPP_EVENTTYPE_MOUSE_DOWN || tab) && !to.toPanels && !inField) note_panel_field();
     if (to.dropPanelFocus) ImGui::ClearActiveID();
+    if (to.pressPanels || to.releasePanels) {
+        if (to.releasePanels) ImGui::ClearDragDrop();
+        sapp_event button = e;
+        button.type = to.pressPanels ? SAPP_EVENTTYPE_MOUSE_DOWN : SAPP_EVENTTYPE_MOUSE_UP;
+        button.mouse_button = SAPP_MOUSEBUTTON_LEFT;
+        button.mouse_x = button.mouse_y = -1.0e7f;
+        ui::handle_event(&button);
+    }
     if (to.leavePanels) {
         sapp_event away = e;
         away.mouse_x = away.mouse_y = -1.0e7f;

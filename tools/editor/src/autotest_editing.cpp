@@ -302,6 +302,7 @@ void Editor::at_section_K(AtScript& at) {
             showOverlay_ = false;  // no selection outline in the pictures compared below
             select_id("gem");      // the Inspector shows the build error under MeshRenderer.material
         });
+        step(2, [this] { inspScrollTo_ = "MeshRenderer.material"; });  // a row off the screen carries no note
         step(1, [this, ms] {  // the Inspector reads the renderer's report twice a second: wait for it (bounded)
             atWaitCount_ = 0;
             atWaitUntil_ = [this, ms] { return ms->skip || at_visible("insp:material:error"); };
@@ -432,7 +433,7 @@ void Editor::at_section_L(AtScript& at) {
         step(2, [this, he] { he->undo = undo_depth(); });
         click("insp:Transform.position.0");
         step(4, [this] {
-            at_check(ImGui::GetIO().WantTextInput, "clicking a number in the Inspector opens it for typing");
+            at_check(shell_->ui().text_input().wanted, "clicking a number in the Inspector opens it for typing");
         });
         type_text("300");
         press_enter();
@@ -562,6 +563,8 @@ void Editor::at_section_L(AtScript& at) {
 
         // 4. Add and remove a component.
         click("insp:add");
+        step(2, [] {});
+        type_text("Sprite");  // a search box: a long list shows what is in sight
         step(3, [this] {
             at_check(at_visible("insp:add:Sprite"), "the Add Component list offers the components the entity lacks");
         });
@@ -1793,6 +1796,24 @@ void Editor::at_section_N(AtScript& at) {
                      "a sound dropped on a texture field is refused (the field keeps its value)");
         });
 
+        // An entity of the Hierarchy dropped on a folder is saved there as a prefab; over a file that exists it is refused.
+        wait_until([this] { return at_visible("tree:coin_1") && at_visible("proj:folder:assets"); });
+        step(2, [this, bz] { bz->undo = undo_depth(); });
+        drag_to("tree:coin_1", [this] { return at_widget("proj:folder:assets"); });
+        step(5, [this, bz] {
+            at_check(stdfs::exists(projectDir_ + "/assets/coin_1.prefab.json") && undo_depth() == bz->undo + 1,
+                     "an entity dropped on a folder is saved there as a prefab, as one undo step");
+        });
+        drag_to("tree:coin_1", [this] { return at_widget("proj:folder:assets"); });
+        step(5, [this, bz] {
+            at_check(undo_depth() == bz->undo + 1, "...a second drop over the file that exists does nothing");
+        });
+        ctrl_z();
+        step(5, [this, bz] {
+            at_check(!stdfs::exists(projectDir_ + "/assets/coin_1.prefab.json") && undo_depth() == bz->undo,
+                     "...and Undo deletes the file");
+        });
+
         // Delete: the right-click menu, a confirmation, fs.delete; the listing follows without Refresh.
         search_for("autotest_trash");
         wait_until([this] { return at_visible("proj:file:assets/autotest_trash.txt"); });
@@ -2122,8 +2143,9 @@ void Editor::at_section_M4(AtScript& at) {
         });
         snap("editor_multi_inspector.png");
         click("insp:Transform.position.0");
-        step(3,
-             [this] { at_check(ImGui::GetIO().WantTextInput, "a number of a field that differs opens for typing"); });
+        step(3, [this] {
+            at_check(shell_->ui().text_input().wanted, "a number of a field that differs opens for typing");
+        });
         step(3, [this] {
             for (char c : std::string("100")) inject_char(unsigned(static_cast<unsigned char>(c)));
         });
@@ -2185,6 +2207,10 @@ void Editor::at_section_M4(AtScript& at) {
         // 5. Add Component with several selected: added to each entity that lacks it, one undo step.
         step(2, [this, m] { m->undo = undo_depth(); });
         click("insp:add");
+        step(2, [] {});
+        step(3, [this] {  // a search box: a long list shows what is in sight
+            for (const char c : std::string("Sprite")) inject_char(unsigned(static_cast<unsigned char>(c)));
+        });
         step(3, [this] {
             at_check(at_visible("insp:add:Sprite"), "Add Component lists what some of the selected entities lack");
         });
@@ -2344,6 +2370,53 @@ void Editor::at_section_M5(AtScript& at) {
             at_check(selection_peek().size() == 2 && selected_id() == "coin_2", "...and keeps the selection");
         });
 
+        // 1b. In a text field of the toolkit's the same chord pastes text and no entities: sokol_app sends the key and
+        // CLIPBOARD_PASTED, which reaches Dear ImGui.
+        auto right_click = [this, &step](const std::string& name) {
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
+            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
+        };
+        auto press_enter = [this, &step] {
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ENTER); });
+            step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ENTER); });
+        };
+        auto system_paste = [this, &step, hold_ctrl, paste_key] {
+            hold_ctrl(true);
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V); });
+            paste_key();
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V); });
+            hold_ctrl(false);
+        };
+        click("tree:filter");
+        system_paste();
+        step(4, [this, m] {
+            at_check(hierarchy_search_text().find("factoria.entities") != std::string::npos,
+                     "Ctrl+V in the search of the Hierarchy puts the text in the field");
+            at_check(world().entities().size() == m->entities && undo_depth() == m->undo, "...and pastes no entity");
+        });
+        chord(SAPP_KEYCODE_A);
+        step(3, [this] {
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_BACKSPACE);
+            inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_BACKSPACE);
+        });
+        right_click("tree:coin_1");
+        step(3, [] {});
+        click("tree:ctx:rename");
+        step(4, [this] { at_check(at_visible("tree:rename:text"), "a row's name is being typed"); });
+        system_paste();
+        step(4, [this, m] {
+            at_check(world().entities().size() == m->entities && undo_depth() == m->undo,
+                     "Ctrl+V while a name is typed pastes no entity");
+        });
+        press_enter();
+        step(4, [this, m] {
+            at_check(world().info(world().find_by_id("coin_1")).name.find("factoria.entities") != std::string::npos,
+                     "...and the text arrives in the name");
+            undo();
+            at_check(undo_depth() == m->undo, "Undo takes the name back");
+        });
+
         // 2. Select the player and paste: two copies next to it, one undo step, the copy of coin_2 is the primary.
         click("tree:player");
         paste_key();
@@ -2467,11 +2540,6 @@ void Editor::at_section_M5(AtScript& at) {
         step(4, [] {});
 
         // 6. The context menu has Copy and Paste too.
-        auto right_click = [this, &step](const std::string& name) {
-            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
-            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
-            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
-        };
         click("tree:coin_2");
         right_click("tree:coin_2");
         step(3, [this] {

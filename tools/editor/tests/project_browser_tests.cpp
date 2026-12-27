@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <thread>
 
 #include "doctest.h"
@@ -10,6 +11,13 @@
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
 #include "fa/core/math.h"
+#include "fa/core/strings.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/tree.h"
+#include "fa/toolui/widgets/lists.h"
+#include "file_kinds.h"
+#include "file_thumbnails.h"
+#include "files_rows.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
 
@@ -20,7 +28,7 @@ namespace {
 
 ProjectListing sample() {
     ProjectListing l;
-    auto add = [&](const char* p, const char* t, std::uint64_t s) { l.files.push_back(BrowserFile{p, t, s}); };
+    auto add = [&](const char* p, const char* t, std::uint64_t s) { l.files.push_back(BrowserFile{p, t, s, 0}); };
     add("assets/Hero.png", "texture", 4000);
     add("assets/audio/jump.wav", "audio", 90000);
     add("assets/audio/Music.ogg", "audio", 2000000);
@@ -618,4 +626,362 @@ TEST_CASE("project browser: the retopology popup builds model.retopo arguments a
     CHECK(file == "assets/models/hero_retopo.model.json");
     CHECK(browser_action_done(BrowserAction::Retopologise, Json::object(), file) == "Nothing was written.");
     CHECK(file.empty());
+}
+
+TEST_CASE("project browser: the index answers like a fresh sort, with ties kept in path order") {
+    ProjectListing l = sample();
+    l.files.push_back(BrowserFile{"zz/b.png", "texture", 4000, 0});
+    l.files.push_back(BrowserFile{"zz/A.png", "texture", 4000, 0});
+    const FileIndex index = index_files(l);
+    std::vector<std::uint32_t> found;
+    auto run = [&](const BrowserQuery& q) {
+        query_files(l, index, q, found);
+        return paths(l, std::vector<std::size_t>(found.begin(), found.end()));
+    };
+    BrowserQuery q;
+    q.type = "texture";
+    q.sort = BrowserSort::Size;
+    q.descending = true;
+    CHECK(run(q) == std::vector<std::string>{"assets/Hero.png", "zz/A.png", "zz/b.png"});
+    q.sort = BrowserSort::Name;
+    CHECK(run(q) == std::vector<std::string>{"zz/b.png", "zz/A.png", "assets/Hero.png"});
+    q = BrowserQuery{};
+    q.sort = BrowserSort::Type;
+    q.descending = true;
+    CHECK(run(q) == std::vector<std::string>{"assets/Hero.png", "zz/A.png", "zz/b.png", "scenes/main.scene.json",
+                                             "prefabs/enemy.prefab.json", "factoria.json", "assets/audio/jump.wav",
+                                             "assets/audio/Music.ogg"});
+    q = BrowserQuery{};
+    q.folder = "zz";
+    CHECK(run(q) == std::vector<std::string>{"zz/A.png", "zz/b.png"});
+    q.search = "JUMP";  // a search looks through the whole project
+    CHECK(run(q) == std::vector<std::string>{"assets/audio/jump.wav"});
+    q = BrowserQuery{};
+    q.type = "font";  // a type no file has
+    CHECK(run(q).empty());
+    q = BrowserQuery{};
+    q.folder = "assets/empty";
+    CHECK(run(q).empty());
+}
+
+TEST_CASE("project browser: folders whose names share a start keep their own children") {
+    ProjectListing l;
+    l.folders = {"a", "a-b", "a/c", "B"};
+    l.files.push_back(BrowserFile{"a/c/x.png", "texture", 1, 0});
+    l.files.push_back(BrowserFile{"a-b/y.png", "texture", 1, 0});
+    const FolderNode root = build_folder_tree(l);
+    REQUIRE(root.children.size() == 3);
+    CHECK(root.fileCount == 2);
+    CHECK(root.children[0].path == "a");
+    CHECK(root.children[1].path == "a-b");
+    CHECK(root.children[2].path == "B");
+    const FolderMap at = folder_map(root);
+    CHECK(at.size() == 4);
+    REQUIRE(at.count("a/c") == 1);
+    CHECK(at.at("a/c")->fileCount == 1);
+    CHECK(at.at("a")->children.size() == 1);
+}
+
+TEST_CASE("project browser: a scan stops at its limit or when cancelled, and a read holds everything built from it") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = fa::fs::make_temp_dir_until_exit("fa_browser_read_test").value();
+    stdfs::create_directories(dir / "assets");
+    for (const char* name : {"a.png", "b.png", "c.png", "d.png"}) std::ofstream(dir / "assets" / name) << "x";
+    std::ofstream(dir / u8"assets" / u8"canción.wav") << "x";
+    const std::string at = fa::fs::path_to_utf8(dir);
+    const ProjectListing cut = scan_project(at, 3);
+    CHECK(cut.truncated);
+    CHECK(cut.files.size() == 3);
+    std::atomic<bool> cancel{true};
+    CHECK(scan_project(at, kMaxProjectFiles, &cancel).files.empty());
+    cancel = false;
+    const ProjectSnapshot read = read_project(at, *file_kinds(), cancel);
+    CHECK_FALSE(read.listing.truncated);
+    REQUIRE(read.listing.files.size() == 5);
+    CHECK(read.listing.files[3].path == "assets/canción.wav");
+    CHECK(read.listing.files[3].type == "audio");
+    CHECK(read.listing.files[3].size == 1);
+    CHECK(read.listing.files[3].modified != 0);
+    CHECK(read.index.byName.size() == 5);
+    CHECK(read.tree.fileCount == 5);
+    CHECK(read.folders.count("assets") == 1);
+    CHECK(read.stale.empty());
+
+    const RecipeCheck same = check_recipes(at, read.listing.recipes, read.inputsStamp, false);
+    CHECK_FALSE(same.changed);
+    const RecipeCheck again = check_recipes(at, read.listing.recipes, read.inputsStamp, true);
+    CHECK(again.changed);
+    CHECK(again.recipes.empty());
+}
+
+TEST_CASE("file kinds: a tool adds a kind of its own and takes it away") {
+    const std::uint64_t before = file_kinds_revision();
+    const auto built = file_kinds();
+    REQUIRE(kind_of_file(*built, "a/b.PREFAB.json") != nullptr);
+    CHECK(kind_of_file(*built, "a/b.PREFAB.json")->id == "prefab");
+    CHECK(kind_of_file(*built, "a/b.animgraph.json")->id == "animGraph");
+    CHECK(kind_of_file(*built, "a/b.anim.json")->id == "clip3d");
+    CHECK(kind_of_file(*built, "factoria.json") == nullptr);
+    CHECK(file_type_of(*built, "a/b.png") == "texture");
+
+    FileKind note;
+    note.id = "note";
+    note.endings = {".note.json"};
+    note.name = "Note";
+    note.type = "note";
+    CHECK(add_file_kind(note).ok());
+    CHECK(file_kinds_revision() == before + 1);
+    CHECK(file_type_of(*file_kinds(), "a/b.note.json") == "note");
+    CHECK(file_type_filters(*file_kinds()).back() == "note");
+    CHECK(kind_of_file(*built, "a/b.note.json") == nullptr);  // a table given out does not change
+
+    CHECK_FALSE(add_file_kind(note).ok());  // the id is taken
+    FileKind other = note;
+    other.id = "other";
+    CHECK_FALSE(add_file_kind(other).ok());  // the ending is taken
+    other.endings = {"txt"};
+    CHECK_FALSE(add_file_kind(other).ok());  // no dot
+    other.endings = {".TXT"};
+    CHECK_FALSE(add_file_kind(other).ok());  // not lower case
+    other.endings.clear();
+    CHECK_FALSE(add_file_kind(other).ok());
+    CHECK(file_kinds_revision() == before + 1);
+
+    CHECK(remove_file_kind("note"));
+    CHECK_FALSE(remove_file_kind("note"));
+    CHECK(file_type_of(*file_kinds(), "a/b.note.json") == "other");
+    CHECK(file_type_filters(*file_kinds()) == browser_type_filters());
+}
+
+namespace {
+
+// Textures that are only numbers, and pictures of the size the path says ("name_<width>x<height>"; "bad": none).
+struct FakePictures {
+    std::uint32_t made = 0;
+    std::set<std::uint32_t> alive;
+    FileThumbnails thumbs;
+
+    FakePictures() {
+        FileThumbnails::Textures textures;
+        textures.make = [this](const Image&, std::uint32_t& texture, std::uint32_t& view) {
+            texture = view = ++made;
+            alive.insert(texture);
+            return true;
+        };
+        textures.drop = [this](std::uint32_t texture, std::uint32_t) { CHECK(alive.erase(texture) == 1); };
+        thumbs.set_functions(std::move(textures), [](const std::string& path) {
+            Image out;
+            const std::size_t at = path.find_last_of('_');
+            if (path.starts_with("bad") || at == std::string::npos) return out;
+            out.width = std::atoi(path.c_str() + at + 1);
+            out.height = std::atoi(path.c_str() + path.find('x', at) + 1);
+            out.rgba.assign(std::size_t(out.width) * std::size_t(out.height) * 4u, 128);
+            return out;
+        });
+    }
+    // Until nothing is on its way; false: it took far too long.
+    bool settle() {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        do {
+            thumbs.pump();
+            if (!thumbs.busy()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < until);
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("files panel: pictures are read on their own thread, scaled, kept and read again when the file changes") {
+    FakePictures p;
+    CHECK(p.thumbs.get("a_200x100", 1, 64) == nullptr);  // asking is what reads it
+    CHECK(p.thumbs.busy());
+    CHECK(p.thumbs.get("bad_1x1", 1, 64) == nullptr);
+    REQUIRE(p.settle());
+    const ThumbnailPicture* a = p.thumbs.get("a_200x100", 1, 64);
+    REQUIRE(a != nullptr);
+    CHECK(a->width == 200);  // of the file
+    CHECK(a->height == 100);
+    CHECK(p.thumbs.bytes() == 64u * 32u * 4u);  // of the texture, scaled to the side asked for
+    CHECK(p.thumbs.failed("bad_1x1"));
+    CHECK_FALSE(p.thumbs.failed("a_200x100"));
+    const int reads = p.thumbs.reads();
+    CHECK(p.thumbs.get("a_200x100", 1, 64) != nullptr);
+    CHECK(p.thumbs.get("bad_1x1", 1, 64) == nullptr);
+    CHECK_FALSE(p.thumbs.busy());  // neither is read again
+    CHECK(p.thumbs.reads() == reads);
+
+    // Another stamp: the old picture stays until the new one is made, and the old texture is dropped.
+    const std::uint32_t old = p.thumbs.get("a_200x100", 1, 64)->view;
+    const ThumbnailPicture* meanwhile = p.thumbs.get("a_200x100", 2, 64);
+    REQUIRE(meanwhile != nullptr);
+    CHECK(meanwhile->view == old);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.get("a_200x100", 2, 64)->view != old);
+    CHECK(p.alive.size() == 1);
+    CHECK(p.thumbs.held() == 1);
+
+    // A large picture of the same file is kept apart from its tile.
+    CHECK(p.thumbs.get("a_200x100", 2, 1024) == nullptr);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.held() == 2);
+    CHECK(p.thumbs.bytes() == 64u * 32u * 4u + 200u * 100u * 4u);
+    p.thumbs.clear();
+    CHECK(p.alive.empty());
+    CHECK(p.thumbs.bytes() == 0);
+}
+
+TEST_CASE("files panel: pictures not looked at make room, those on screen stay") {
+    FakePictures p;
+    // 256 x 256 x 4 bytes each: the budget holds 192.
+    const int fit = int(FileThumbnails::kBudget / (256u * 256u * 4u));
+    const auto name = [](int i) { return "p" + std::to_string(i) + "_256x256"; };
+    for (int i = 0; i < fit; ++i) p.thumbs.get(name(i), 1, 256);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.held() == std::size_t(fit));
+    for (int i = 0; i < 10; ++i) p.thumbs.release(name(i));
+    for (int i = fit; i < fit + 4; ++i) p.thumbs.get(name(i), 1, 256);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.bytes() <= FileThumbnails::kBudget);
+    CHECK(p.thumbs.held() == std::size_t(fit));
+    CHECK(p.thumbs.get(name(fit + 3), 1, 256) != nullptr);
+    CHECK(p.thumbs.get(name(20), 1, 256) != nullptr);  // on screen: kept
+
+    // Released before it was read: it is not read at all.
+    const int reads = p.thumbs.reads();
+    p.thumbs.get("later_8x8", 1, 64);
+    p.thumbs.release("later_8x8");
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.reads() == reads);
+    CHECK(p.alive.size() == p.thumbs.held());
+}
+
+TEST_CASE("files panel: a build lets go of the tiles it no longer asks for") {
+    FakePictures p;
+    p.thumbs.get("a_8x8", 1, 64);
+    p.thumbs.get("b_8x8", 1, 64);
+    p.thumbs.end_build();
+    p.thumbs.get("a_8x8", 1, 64);
+    p.thumbs.end_build();  // b is no longer shown: still waiting, so it is not read
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.reads() == 1);
+    CHECK(p.thumbs.held() == 1);
+
+    // A whole folder left while no grid is declared (a search shows a list instead): its pictures may make room.
+    const int fit = int(FileThumbnails::kBudget / (256u * 256u * 4u));
+    const auto name = [](int i) { return "p" + std::to_string(i) + "_256x256"; };
+    for (int i = 0; i < fit; ++i) p.thumbs.get(name(i), 1, 256);
+    p.thumbs.end_build();
+    REQUIRE(p.settle());
+    p.thumbs.end_build();  // a build that asks for none
+    for (int i = fit; i < fit + 8; ++i) p.thumbs.get(name(i), 1, 256);
+    p.thumbs.end_build();
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.bytes() <= FileThumbnails::kBudget);
+}
+
+TEST_CASE("files panel: the prefab an entity dropped on a folder is saved as") {
+    CHECK(fa::editor::prefab_path_in("", "enemy") == "prefabs/enemy.prefab.json");
+    CHECK(fa::editor::prefab_path_in("prefabs/foes", "enemy_2") == "prefabs/foes/enemy_2.prefab.json");
+    // No character of a file name's place, and never a hidden file.
+    CHECK(fa::editor::prefab_path_in("art", "a/b:c*d?\"e<f>g|h\\i") == "art/a_b_c_d__e_f_g_h_i.prefab.json");
+    CHECK(fa::editor::prefab_path_in("", ".dot") == "prefabs/entity.dot.prefab.json");
+    CHECK(fa::editor::prefab_path_in("", "") == "prefabs/entity.prefab.json");
+    CHECK(fa::editor::prefab_path_in("", std::string(500, 'x')).size() < 150);
+    // A long id is cut between characters, never inside one.
+    const std::string accented = "a" + std::string(reinterpret_cast<const char*>(u8"ññññññññññññññññññññññññññññññ")) +
+                                 std::string(reinterpret_cast<const char*>(u8"ññññññññññññññññññññññññññññññ"));
+    CHECK(fa::is_valid_utf8(fa::editor::prefab_path_in("", accented + accented)));
+}
+
+TEST_CASE("files panel: 50,000 files: a build reads what is on screen, and a still one asks for no frame") {
+    ProjectBrowser pb;
+    for (int folder = 0; folder < 500; ++folder) {
+        char name[64];
+        std::snprintf(name, sizeof name, "assets/f%03d", folder);
+        pb.listing.folders.push_back(name);
+        for (int i = 0; i < 100; ++i) {
+            char file[96];
+            std::snprintf(file, sizeof file, "%s/p%02d.png", name, i);
+            pb.listing.files.push_back(BrowserFile{file, "texture", 100, 0});
+        }
+    }
+    REQUIRE(pb.listing.files.size() == kMaxProjectFiles);
+    pb.listing.folders.insert(pb.listing.folders.begin(), "assets");
+    pb.tree = build_folder_tree(pb.listing);
+    pb.folders = folder_map(pb.tree);
+    pb.index = index_files(pb.listing);
+    pb.scanned = true;
+
+    // Every read of a row by the grid, counted.
+    struct CountingRows : FileRows {
+        mutable std::size_t reads = 0;
+        std::string key(std::size_t i) const override { return ++reads, FileRows::key(i); }
+        std::string text(std::size_t i) const override { return ++reads, FileRows::text(i); }
+        std::string badge(std::size_t i) const override { return ++reads, FileRows::badge(i); }
+        std::string mark(std::size_t i) const override { return ++reads, FileRows::mark(i); }
+    } rows;
+    rows.browser = &pb;
+    FolderRows folders;
+    folders.browser = &pb;
+    CHECK(rows.answer(false));
+    CHECK_FALSE(rows.answer(false));  // the same question: the list stands
+    REQUIRE(rows.count() == kMaxProjectFiles);
+
+    toolui::Strings strings;
+    toolui::Ui ui{"test", strings};
+    const toolui::Theme theme = toolui::Theme::graphite();
+    toolui::Selection view, folderView;
+    toolui::OpenKeys open;
+    open.set(kRootFolder, true, false);
+    double now = 0.0;
+    std::size_t tiles = 0;
+    const auto build = [&] {
+        ui.begin({800, 600, 1.0f}, theme);
+        toolui::TreeProps tree;
+        tree.name = toolui::literal_text("Folders");
+        tree.model = &folders;
+        tree.selection = &folderView;
+        tree.open = &open;
+        tree.layout.width = 200.0f;
+        tree.layout.height = 250.0f;
+        (void)toolui::tree(ui, "folders", tree);
+        rows.answer(false);
+        toolui::GridProps grid;
+        grid.name = toolui::literal_text("Files");
+        grid.model = &rows;
+        grid.selection = &view;
+        grid.tile = 72.0f;
+        grid.layout.width = 800.0f;
+        grid.layout.height = 300.0f;
+        tiles = toolui::grid(ui, "grid", grid).declared;
+        ui.end();
+    };
+    int builds = 0;
+    while (builds < 100 && ui.next_frame(now += 5.0, {800, 600, 1.0f}).build) {
+        build();
+        ++builds;
+    }
+    CHECK(builds < 20);
+    CHECK(ui.errors().empty());
+    CHECK(tiles > 0);
+    CHECK(tiles < 200);
+    CHECK(ui.find(toolui::Role::TreeItem, "f000").size() <= 1);
+
+    rows.reads = 0;
+    ui.invalidate();
+    build();
+    CHECK(rows.reads < 1000);
+    while (builds < 120 && ui.next_frame(now += 5.0, {800, 600, 1.0f}).build) {
+        build();
+        ++builds;
+    }
+    CHECK_FALSE(ui.next_frame(now += 5.0, {800, 600, 1.0f}).build);  // still: nothing asks for a frame
+
+    // Another question is answered once.
+    pb.query.search = "p07";
+    CHECK(rows.answer(false));
+    CHECK_FALSE(rows.answer(false));
+    CHECK(rows.count() == 500);
 }

@@ -57,6 +57,8 @@
 #include "fa/mcp/http_server.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_session.h"
+#include "fa/toolui/drag.h"
+#include "fa/toolui/widgets/menus.h"
 #include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
@@ -307,6 +309,7 @@ public:
     // autotest (unless a section turns it on: atCoverOn_) and for a flat (blank) frame.
     void write_project_cover(bool always);
     bool boot(const std::string& dir);  // immediate (tears down and rebuilds graphics)
+    void forget_project();              // of boot(): what was of the project that closes
     bool has_project() const { return engine_ != nullptr; }
     World& world() { return engine_->world(); }
     // The project's importLimits (factoria.json), for the panels that decode a project picture; the defaults with no project.
@@ -400,8 +403,6 @@ public:
     // What a delete, a duplicate, a reparent or a gizmo drag of the selection acts on: the selected entities that exist and have
     // no selected ancestor, in the order the Hierarchy shows them (the tree order of the scene). Prunes the set first.
     std::vector<std::string> selection_roots();
-    // A click on a Hierarchy row (hierarchy_panel.cpp) with the modifier keys of the moment.
-    void hier_click(const std::string& id);
     // Records an undo snapshot (coalesced per key) and marks the scene dirty. Call BEFORE mutating.
     // Returns true when it pushed a new snapshot entry (false: coalesced into the last one, or not in edit mode).
     bool begin_edit(const std::string& key);
@@ -461,7 +462,7 @@ public:
 private:
     void step_history(bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
-    bool run_undo_commands(const std::vector<UndoCommand>& cmds, bool forward);
+    bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
 public:
     // ---------------------------------------------------------------- UI helpers
@@ -583,6 +584,8 @@ public:
     // with its text and caret (shell_editor.cpp).
     void note_panel_field();
     void return_panel_field();
+    void carry_panel_drag();  // shell_editor.cpp: what the toolkit drags, offered to ImGui's targets
+    std::optional<toolui::PanelPayload> panelDrag_;
     ImGuiID panelField_ = 0;
     bool panelFieldNumber_ = false;  // it is a number's box, opened to be typed in
     int panelFieldReturning_ = 0;    // frames until it has the keyboard again: its keys act on nothing else meanwhile
@@ -828,9 +831,6 @@ public:
     // command is not read-only or could serialize entities (scene.*, entity.*, prefab.*), so none of them reads a preview's value.
     void fx_preview_before_command(const std::string& name);
     void fx_preview_stop();  // puts the pose / the Text back (no-op when nothing plays)
-    void draw_motion_preview_button(Entity e, const std::string& id, int transition);
-    void draw_motion_preview_all(Entity e, const std::string& id);
-    void draw_reveal_preview_button(Entity e, const std::string& id, bool revealing);
 
     // Dialogue panel (dialogue_panel.cpp; Panels > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
     // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
@@ -1261,7 +1261,8 @@ public:
     bool cells_view_point(double& a, double& b);  // the camera's position on the world's plane (absolute metres)
     bool cells_load_around_view(std::string* message);
     bool cells_save(bool only, std::int32_t i, std::int32_t j);
-    void cells_inspector_line(Entity e);  // "Cell: 1,0" under the entity's name (inspector_panel.cpp)
+    // "Cell 1,0" under the entity's name in the Inspector, and the warning that Save moves it ("": none).
+    void cells_inspector_lines(Entity e, std::string& line, std::string& warning);
     CellEdit cells_;
     CellsUi cellsUi_;
     bool showCells_ = false;
@@ -1584,29 +1585,38 @@ public:
     bool soft_tool_step(Entity e, const std::optional<std::vector<Vec2>>& points, const char* what);
     void soft_tool_delete_point(Entity e);
     SoftBodyUi softTool_;
-    // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
-    void draw_project_panel();
-    void draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit = nullptr);
+    // Files panel (files_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
+    void poll_files();          // every frame: takes what the jobs read and starts what is due; reads no file
+    bool poll_files_meaning();  // its "Meaning" search; true: what it shows changed
+    bool files_busy() const;    // a read, a search or a thumbnail is on its way
+    // An entity dragged from the Hierarchy onto a folder of the panel is saved there as a prefab: one undo step, which
+    // deletes the file again.
+    toolui::DropVerdict prefab_verdict(const toolui::DragData& data, const std::string& folder) const;
+    void save_prefab_into(const toolui::DragData& data, const std::string& folder);
+    void declare_files_panel();    // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();  // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();            // the autotest's and the agents' handles on it, once the frame is built
+    std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
-    void poll_recipe_sources();           // every frame (project_browser_panel.cpp): a recipe input saved on disk?
-    // The right-click menu's art actions on a file (project_browser_actions.cpp): a popup with the command's options, Preview
+    // The right-click menu's art actions on a file (files_actions.cpp): a dialog with the command's options, Preview
     // (dryRun) and Run, the command in a child process so the UI never waits for it.
     void open_browser_action(BrowserAction a, const std::string& path);
-    void draw_browser_action_popup();
+    void declare_browser_action_dialog(std::vector<std::pair<std::string, std::string>>& nodes);
+    void track_browser_action(const std::string& name);  // what agents are told besides a widget's place
     void start_browser_action(bool dryRun);
-    void poll_browser_action();   // every frame: the child's result
-    void reset_browser_action();  // project switch: stops the child, drops the popup and its result
-    void draw_recipe_notice();    // "N assets out of date  [Regenerate] [Not now]"
-    void draw_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
-    // Project panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
+    void poll_browser_action();    // every frame: the child's result
+    void reset_browser_action();   // project switch: stops the child, drops the dialog and its result
+    void declare_recipe_notice();  // "N assets out of date  [Regenerate] [Not now]"
+    void declare_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
+    // Files panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
     std::string sheetPreviewPath_, sheetPreviewChoice_;
     double sheetPreviewStart_ = 0.0;
     int sheetPreviewFrame_ = -1;
     void
     viewport_accept_drop(Renderer& r,
                          Vec2 design);  // a prefab dropped on the Viewport: scene.spawn at the point under the mouse
-    void project_files_changed();       // the editor wrote or deleted a file: the Project panel rescans
+    void project_files_changed();       // the editor wrote or deleted a file: the Files panel reads again
     // Hierarchy (hierarchy_panel.cpp) and Inspector (inspector_panel.cpp): hand editing. Every change is a command call
     // (scene.set_component, scene.set_parent, scene.spawn, scene.destroy...) through edit_command(), the Console's path.
     // A command with an inverse builder (undo_inverse.h) becomes one Command undo entry after it succeeded (one per `key`
@@ -1616,15 +1626,28 @@ public:
     // field edit into a key of the Animation panel's record mode: the Console and the AI edit the scene itself.
     CommandResult edit_command(const std::string& key, const std::string& name, const Json& args,
                                std::string* error = nullptr, bool snapshot = false, bool record = true);
-    void draw_hierarchy_panel();
-    void draw_inspector_panel();
-    void draw_hierarchy_node(Entity e, const std::string& filter);
+    void declare_hierarchy_panel();   // the toolkit's Hierarchy, in its room in the dock
+    void declare_hierarchy_dialog();  // "Attach to bone...": declared over the whole window, after the dock
+    void track_hierarchy();           // the autotest's and the agents' handles on it, once the frame is built
+    bool hierarchy_shows(const std::string& id) const;  // it has a row for this entity, on screen or not
+    std::string hierarchy_search_text() const;          // what is typed in its search
+    // The toolkit's Inspector (inspector_panel.cpp): its body in the dock, what it asks over the whole window, and the
+    // autotest's and the agents' handles on it once the frame is built.
+    void sync_inspector();
+    void
+    check_inspector_layout();  // asks for a build when the last layout brought rows into sight  // once a frame, before the panels declare
+    void declare_inspector_panel();
+    void declare_inspector_dialogs();
+    void track_inspector();
+    friend struct InspectorPanel;
+    std::shared_ptr<struct InspectorPanel> inspector_;
     void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
-    void hierarchy_interaction_menu(const std::string& parentId);  // "Create interaction": the kit of XR_INTERACTION.md
-    void hierarchy_world_panel_item(const std::string& parentId);
-    void create_world_panel(const std::string& parentId);  // what the item above does
-    void hierarchy_soft_body_menu(
-        const std::string& parentId);      // "Create soft body": jelly, slime, balloon and tyre with no asset
+    void create_world_panel(const std::string& parentId);  // "Create world panel" (docs/UI_WORLD.md)
+    // The items of a Hierarchy context menu that make a ready thing under `parentId` ("": at the top level): "Create soft
+    // body" (jelly, slime, balloon and tyre with no asset), "Create interaction" (the kit of XR_INTERACTION.md) and
+    // "Create world panel".
+    void hierarchy_create_items(const std::string& parentId, std::vector<toolui::menus::Item>& out);
+    std::vector<toolui::menus::Item> entity_menu_items(const std::string& id);  // the menu of a row
     void hierarchy_duplicate_selection();  // one copy of every selected entity (and its children), one undo step
     // Copy, Cut and Paste of entities (entity_clipboard.cpp). Copy puts the selected entities and their children on the system
     // clipboard as scene.copy_entities text and returns whether it did; Cut is a Copy and a delete (one undo step); Paste
@@ -1635,23 +1658,18 @@ public:
     // True when Ctrl+C, X and V (Cmd on macOS) are the entity clipboard's: in Edit mode, with the Hierarchy or the Viewport holding
     // the keyboard (the Animation, Image... panels use those keys for their own) and no text box.
     bool entity_clipboard_keys_active() const;
+    // True while a text field has the keyboard, ImGui's or the toolkit's: no shortcut of the editor or of a tool acts.
+    bool typing() const;
     void hierarchy_destroy_selection();  // every selected entity, one undo step
     // Moves `dragged` under `parentId` ("" = the top level); when `dragged` is selected the whole selection moves, in tree order,
     // as one undo step.
     void hierarchy_reparent(const std::string& dragged, const std::string& parentId);
-    void draw_attach_popup();  // "Attach to bone...": a character and one of its bones, roles or sockets
     void attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone);
-    void draw_inspector_component(Entity e, const TypeInfo& type);
-    // Several entities selected (inspector_panel.cpp): the components all of them have, a field shows "—" where their values
-    // differ and an edit writes to all of them, as one undo step. `ents[0]` is the primary.
-    void draw_inspector_multi(const std::vector<Entity>& ents);
-    void draw_inspector_component_multi(const std::vector<Entity>& ents, const TypeInfo& type);
     // Draws the widget of one reflected field for the JSON `current`; returns true and sets `out` when the user changed it.
     // `mix` (several entities selected): where the other entities' values differ from `current`, the primary's (inspector_model.h).
     // `forced` (several selected, a number array): which numbers the user committed, even when the value typed is the primary's own.
     bool draw_field_widget(const std::string& key, const FieldInfo& f, const Json& current, bool disabled, Json& out,
                            const FieldMix* mix = nullptr, std::vector<bool>* forced = nullptr);
-    void draw_animator_clips(Entity e, const std::string& id, const Json& current);
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
     void draw_profiler_panel();
@@ -2037,7 +2055,8 @@ public:
     // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
     ImVec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
-    float vpScale_ = 1.0f;  // the zoom the game view is shown at in the Scene panel
+    float vpScale_ = 1.0f;               // the zoom the game view is shown at in the Scene panel
+    std::uint64_t filesFocusFrame_ = 0;  // the uiFrame_ the Files panel last had the keyboard
     std::uint64_t hierFocusFrame_ =
         0;  // the uiFrame_ the Hierarchy window last had the keyboard (the shortcuts run before it is drawn)
     bool vpFocusNext_ = false;  // focus the Viewport window on its next draw (set when Play starts)
@@ -2519,18 +2538,9 @@ public:
 
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
-    std::string hierFilter_;
-    std::string hierRenameId_, hierRenameText_;                     // the entity being renamed (popup)
-    bool hierRenameOpen_ = false;                                   // request to open the rename popup this frame
-    std::string hierAttachId_, hierAttachHost_, hierAttachFilter_;  // "Attach to bone...": the thing, the character
-    bool hierAttachOpen_ = false;                                   // request to open that popup this frame
-    std::string hierLastSelected_;  // selection the tree last scrolled to (a viewport click moves the tree)
-    std::string hierRevealId_;      // entity whose ancestors open and which scrolls into view next frame
-    std::vector<std::string> hierRows_,
-        hierRowsPrev_;        // the rows drawn this frame / last frame, in the order shown (Shift range)
-    std::string hierAnchor_;  // the row a Shift click selects from (the last one clicked without Shift)
-    std::string
-        hierClickPending_;  // a plain click on a selected row of a multi-selection waits for the mouse release (a drag moves them all)
+    std::shared_ptr<struct HierarchyPanel> hierarchy_;  // what the toolkit's Hierarchy remembers (hierarchy_panel.cpp)
+    std::shared_ptr<struct FilesPanel> files_;          // and the Files panel (files_panel.cpp)
+    std::string hierRevealId_;  // entity whose ancestors open and which scrolls into view at the next build
     // The rectangle dragged on empty space in the viewport (viewport.cpp): `pending` from the press, `active` once the mouse moved
     // far enough, in panel pixels.
     struct Marquee {
@@ -2550,19 +2560,18 @@ public:
     unsigned inspTypingId_ = 0;      // the ImGui id of the mixed number being typed into (see draw_field_widget)
     bool inspTypingEdited_ = false;  // ...and its text was changed since the box opened
     std::string inspEntity_;         // entity the inspector showed last frame (state resets when it changes)
-    // Prefab instances (inspector_panel.cpp): `prefab.overrides` of the selected entity, asked again twice a second and
+    // Prefab instances (inspector_panel.cpp): `prefab.overrides` of the selected entity, asked again every second and
     // after every edit the Inspector makes. `inspOvRoot_` is the instance's root ("" = not part of an instance).
     Json inspOv_;
     std::string inspOvId_, inspOvRoot_, inspOvPrefab_, inspOvWhy_;
     double inspOvAt_ = -1.0;
     std::uint64_t inspOvStamp_ = 0;
     bool inspOvStale_ = true, inspApplyAsk_ = false;
-    bool inspOvEditing_ = false;  // a field is being edited (dragged, typed into): ask the overrides when it ends
+    std::uint64_t inspOvAnswers_ = 0;  // goes up each time the overrides are asked again
     std::string inspApplyId_;
     long inspApplyDepth_ = -1;  // the undo depth right after the last prefab.apply (-1: none to watch)
     size_t inspApplyLost_ = 0;  // undo_.lost() then: a clear or a cap since means the depth no longer names that entry
     void inspector_prefab_refresh(Entity e);
-    void inspector_prefab_header(Entity e);
     // prefab.revert / prefab.apply through edit_command (one undo step); the Inspector reads the overrides again.
     void inspector_prefab_edit(const std::string& command, const std::string& id, const std::string& component,
                                const std::string& field);
@@ -2578,20 +2587,11 @@ public:
     const MaterialInfoEntry& material_info_for(const std::string& path);  // material.info of a material, cached
     Json assetReport_;  // Renderer::asset_report(), refreshed twice a second
     double assetReportAt_ = -1e9;
-    // MeshRenderer "Render cost" block (M73-P6b): the answer of render.material_cost for the inspected entity, asked at most twice a second.
-    // The editor only shows it: the one place that decides the cost is the renderer (material_cost.cpp).
+    // MeshRenderer "Render cost" block: the answer of render.material_cost for the inspected entity, asked at most twice
+    // a second. The editor only shows it: the one place that decides the cost is the renderer (material_cost.cpp).
     std::string renderCostId_;
     Json renderCost_;
     double renderCostAt_ = -1e9;
-    void draw_render_cost(const std::string& id);
-    // The "Physical value..." combo under a MeshRenderer or a Light: writes the preset to every entity of `ids` (`current` is
-    // each one's component JSON) as one undo step.
-    // BoneAttachment.bone: the names of the target's model to choose from (a text box while there is no model).
-    bool draw_bone_picker(Entity e, const std::string& key, const FieldInfo& f, const Json& cur, bool disabled,
-                          Json& out);
-    std::string inspBoneFilter_;
-    void draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
-                              const std::vector<Json>& current);
     std::map<std::string, std::pair<double, std::vector<std::string>>>
         assetFiles_;  // asset type -> files, refreshed every 2 s
 
@@ -3207,6 +3207,8 @@ std::vector<std::uint8_t> system_clipboard_image_png();
 // Whether the system clipboard holds text (what Ctrl+V pastes into a text box); always true for the private clipboard.
 bool clipboard_has_text();
 bool system_clipboard_has_text();
+// The same clipboard, as the toolkit's text fields reach it.
+Clipboard& toolkit_clipboard();
 // The editor's text clipboard (clipboard.cpp): the system clipboard, except under the editor autotest, which switches
 // to a clipboard that lives in this process (clipboard_use_private) so that other programs cannot change what it copies
 // and pastes. Every copy and paste of the editor, ImGui's included, goes through these two.

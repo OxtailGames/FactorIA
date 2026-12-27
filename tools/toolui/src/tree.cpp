@@ -238,6 +238,7 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     strings_.resolve_into(desc.text, n.text);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
+    n.valueOnRequest = desc.valueOnRequest;
     n.secret = desc.secret;
     n.look = desc.look;
     n.layout = desc.layout;

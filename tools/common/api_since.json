@@ -3031,6 +3031,8 @@
     "scene.remove_component": "0.1.0",
     "scene.save": "0.1.0",
     "scene.set_component": "0.1.0",
+    "scene.set_components": "unreleased",
+    "scene.set_element": "unreleased",
     "scene.set_parent": "0.2.0",
     "scene.spawn": "0.1.0",
     "screen.set_safe_area": "0.2.0",

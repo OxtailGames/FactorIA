@@ -262,7 +262,8 @@ struct FieldInput {
 struct Response {
     bool hovered = false, pressed = false, focused = false;  // now
     bool focusGained = false, focusLost = false;
-    int clicks = 0;  // times it was pressed: pointer, Enter, Space, its shortcut
+    bool focusResumed = false;  // it came back with give_back_focus(): a text field keeps its caret
+    int clicks = 0;             // times it was pressed: pointer, Enter, Space, its shortcut
     bool doubleClicked = false;
     bool context = false;        // its context menu was asked for
     std::uint8_t modifiers = 0;  // mods:: bits held at the press of the last click, context menu or start of a drag

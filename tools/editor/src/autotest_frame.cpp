@@ -91,6 +91,39 @@ void Editor::at_section_FR(AtScript& at) {
         at_check(engine_ && !e.is_null() && world().info(e).name == "Platform 1xZy",
                  "Cmd/Ctrl+K and Escape give the keyboard back to a name in the Inspector, the caret where it was");
     });
+    // A drag given up with Escape is no change: no undo step, and a saved scene stays saved.
+    step(2, [this] { at_check(save_scene_now() && !dirty(), "the scene saves before a drag that is given up"); });
+    auto depth = std::make_shared<std::size_t>(0);
+    auto grab = std::make_shared<Vec2>();
+    step(2, [this, depth, grab] {
+        *depth = undo_depth();
+        *grab = at_widget("insp:Transform.position.0");
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, *grab);
+    });
+    step(2, [this, grab] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, *grab); });
+    step(2, [this, grab] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{grab->x + 30, grab->y}); });
+    step(3, [this] { at_check(dirty(), "...the drag writes while it goes"); });
+    press(SAPP_KEYCODE_ESCAPE, 0);
+    step(2, [this, grab] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{grab->x + 30, grab->y}); });
+    step(6, [this, depth] {
+        at_check(undo_depth() == *depth && !dirty(),
+                 "a drag given up with Escape leaves no undo step and the scene saved");
+    });
+    // A click that selects another in the same frame it takes the keyboard away: what was typed is the old one's.
+    click("insp:EntityInfo.name");
+    press(SAPP_KEYCODE_END, 0);
+    type("Q");
+    click("tree:player");
+    step(8, [this] {
+        const Entity old = engine_ ? world().find_by_id("platform_1") : kNullEntity;
+        const Entity now = engine_ ? world().find_by_id("player") : kNullEntity;
+        at_check(!old.is_null() && world().info(old).name == "Platform 1xZyQ",
+                 "a name half typed goes to the entity it was typed for when the click selects another");
+        at_check(!now.is_null() && selected() == now && world().info(now).name == "Player",
+                 "...and never to the one the click selects");
+    });
+    click("tree:platform_1");
+    step(8, [] {});
     press(SAPP_KEYCODE_K, command);
     type("zzz make it rain");
     press(SAPP_KEYCODE_ENTER, 0);

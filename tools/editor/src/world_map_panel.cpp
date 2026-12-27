@@ -484,7 +484,7 @@ bool Editor::worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool h
     ImGuiIO& io = ImGui::GetIO();
     const bool mine = W.stroke.active() && W.strokeFrom3d;
     if (vpHovered_ || vpFocused_) {
-        if (!io.WantTextInput) {
+        if (!typing()) {
             auto steps = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, true) ? 1 : 0; };
             const int up = steps(ImGuiKey_RightBracket), down = steps(ImGuiKey_LeftBracket);
             if (up || down) {

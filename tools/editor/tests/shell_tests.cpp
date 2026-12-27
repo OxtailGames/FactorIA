@@ -34,6 +34,7 @@ struct FrameWindow {
     toolui::Theme theme = toolui::Theme::graphite();
     FrameRouter router;
     bool menu = false;
+    bool rows = false;  // something in the toolbar that takes Delete, as a list of rows does
 
     static toolui::NodeDesc control(toolui::Role role, const char* name, float width, float height) {
         toolui::NodeDesc desc;
@@ -68,6 +69,14 @@ struct FrameWindow {
         groups.input.shortcut = {UiKey::F6, false, 0};
         ui.open("groups", groups);
         ui.close();
+        if (rows) {
+            toolui::NodeDesc list = control(toolui::Role::Button, "Rows", 40, 40);
+            list.kind = "button";
+            list.input.click = true;
+            list.input.shortcut = {UiKey::Delete, false, 0};
+            ui.open("rows", list);
+            ui.close();
+        }
         ui.close();
         toolui::NodeDesc panel = control(toolui::Role::None, "Inspector", 800, 500);
         panel.kind = "panelArea";
@@ -184,6 +193,92 @@ TEST_CASE("the frame's router: a drag stays with the side it started on") {
     CHECK(w.down(panel).toPanels);
     w.router.route(w.ui, InputEvent::window_focus(false), {});
     CHECK_FALSE(w.router.panels_hold());
+}
+
+TEST_CASE("the frame's router: a file the toolkit drags takes ImGui's pointer and button with it") {
+    FrameWindow w;
+    w.build();
+    w.build();
+    const fa::Vec2 from = w.middle("bar/name");  // the field: a node of this window that can be dragged
+    const fa::Vec2 to = w.middle("panel");
+    const auto send = [&](const InputEvent& e) { return w.router.route(w.ui, e, {}); };
+    const auto drag = [&](const char* kind) {
+        (void)send(InputEvent::down(from.x, from.y, 1.0));
+        (void)send(InputEvent::move(from.x + 8.0f, from.y, 1.05));
+        w.build();
+        fa::toolui::DragData data;
+        data.kind = kind;
+        data.data = "art/hero.png";
+        w.ui.start_drag("editor/bar/name", data);
+        REQUIRE(w.ui.drag_data() != nullptr);
+    };
+
+    drag("asset");
+    Routed r = send(InputEvent::move(to.x, to.y, 1.1));
+    CHECK(r.pressPanels);  // once
+    CHECK(r.toPanels);
+    CHECK_FALSE(r.leavePanels);
+    r = send(InputEvent::move(to.x + 5.0f, to.y, 1.2));
+    CHECK_FALSE(r.pressPanels);
+    CHECK(r.toPanels);
+    r = send(InputEvent::up(to.x + 5.0f, to.y, 1.3));
+    CHECK(r.toPanels);
+    CHECK_FALSE(r.releasePanels);
+    CHECK_FALSE(w.router.carrying());
+
+    drag("asset");
+    (void)send(InputEvent::move(to.x, to.y, 2.1));
+    r = send(InputEvent::key_down(UiKey::Escape, 0, 2.2));
+    CHECK(r.releasePanels);
+    CHECK_FALSE(w.router.carrying());
+    (void)send(InputEvent::up(to.x, to.y, 2.3));
+
+    drag("paintSwatch");  // nothing ImGui's panels know: the drag stays the toolkit's
+    r = send(InputEvent::move(to.x, to.y, 3.1));
+    CHECK_FALSE(r.pressPanels);
+    CHECK_FALSE(r.toPanels);
+}
+
+TEST_CASE("the frame's router: a press over a floating ImGui window takes the keyboard from the toolkit") {
+    FrameWindow w;
+    w.build();
+    const fa::Vec2 name = w.middle("bar/name"), panel = w.middle("panel");
+    w.move(name);
+    w.down(name);
+    w.up(name);
+    w.build();
+    REQUIRE(w.ui.text_input().wanted);
+    PanelSide floating;
+    floating.over = true;
+    w.move(panel, floating);
+    CHECK(w.down(panel, floating).toPanels);
+    CHECK(w.up(panel, floating).toPanels);
+    w.build();
+    CHECK(w.ui.focus().empty());
+    CHECK_FALSE(w.ui.text_input().wanted);
+}
+
+TEST_CASE("the frame's router: what a viewport tool has picked takes Delete from a list of the toolkit's") {
+    FrameWindow w;
+    w.rows = true;
+    w.build();
+    CHECK_FALSE(w.key(UiKey::Delete).toPanels);
+    w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), {});
+    PanelSide picked;
+    picked.toolDelete = picked.toolBackspace = true;
+    CHECK(w.key(UiKey::Delete, 0, picked).toPanels);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), picked).toPanels);  // never half a key
+    CHECK(w.key(UiKey::Backspace, 0, picked).toPanels);
+    // A text being typed keeps both.
+    w.build();
+    const fa::Vec2 name = w.middle("bar/name");
+    w.move(name);
+    w.down(name);
+    w.up(name);
+    w.build();
+    REQUIRE(w.ui.text_input().wanted);
+    CHECK_FALSE(w.key(UiKey::Delete, 0, picked).toPanels);
+    CHECK_FALSE(w.key(UiKey::Backspace, 0, picked).toPanels);
 }
 
 TEST_CASE("the frame's router: the keyboard moves between an ImGui text field and the toolkit's") {

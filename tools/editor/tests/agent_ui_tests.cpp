@@ -292,6 +292,9 @@ TEST_CASE("editor.ui.list: the toolkit's nodes and the panels' widgets in one li
     CHECK(e.ok("editor.ui.list", {{"name", "save ALL"}})["total"].get<int>() == 1);
     CHECK(e.ok("editor.ui.list", {{"id", "insp:b"}})["total"].get<int>() == 1);
     CHECK(has(e.refused("editor.ui.list", {{"cursor", "x"}}), "invalid_argument"));
+
+    // A mistyped recorded name of a toolkit widget is answered with that name.
+    CHECK(has(e.refused("editor.ui.press", {{"id", "toolbar:sav"}}), "Did you mean 'toolbar:save'"));
 }
 
 TEST_CASE("editor.ui.press: the toolkit's and the panels' widgets, through the pointer") {
@@ -403,6 +406,61 @@ TEST_CASE("editor.ui: what only a person does is refused") {
     e.ok("editor.ui.press", {{"id", cancel}});
     e.host.next_frame();
     CHECK(chosen == "cancel");
+}
+
+TEST_CASE("editor.ui: a row that is light off the screen comes into view and its control does the work") {
+    // As the Inspector declares its rows: only a name while off the screen, whole once in sight.
+    Editor_ e;
+    std::string value = "sword";
+    bool on = false, whole = false;
+    e.host.declare = [&](toolui::Ui& ui) {
+        ui.scroll("area", {.height = 200.0f});
+        toolui::NodeDesc space;
+        space.layout.height = 2000.0f;
+        space.layout.shrink = 0.0f;
+        ui.leaf("space", space);
+        whole = ui.scroll_offset("editor/area").y > 1700.0f;
+        for (const char* key : {"name", "flag"}) {
+            toolui::NodeDesc row;
+            row.kind = whole ? "formRow" : "lightRow";
+            row.input.focus = !whole;
+            row.layout.height = 24.0f;
+            row.layout.shrink = 0.0f;
+            ui.open(key, row);
+            if (whole) {
+                ui.column("control", {});
+                if (std::string_view(key) == "name") {
+                    const auto r = toolui::text_field(ui, "v", {.name = toolui::literal_text("Name"), .value = value});
+                    if (r.changed) value = r.value;
+                } else if (toolui::checkbox(ui, "v",
+                                            {.name = toolui::literal_text("Flag"),
+                                             .value = on ? toolui::CheckState::On : toolui::CheckState::Off})
+                               .changed) {
+                    on = !on;
+                }
+                ui.close();
+            }
+            ui.close();
+        }
+        ui.close();
+    };
+    e.host.next_frame();
+    SUBCASE("type") {
+        e.ok("editor.ui.type", {{"id", "editor/area/name"}, {"text", "shield"}, {"clear", true}});
+        e.host.next_frame();
+        CHECK(value == "shield");
+    }
+    SUBCASE("set") {
+        e.ok("editor.ui.set", {{"id", "editor/area/name"}, {"value", "shield"}});
+        e.host.next_frame();
+        CHECK(value == "shield");
+    }
+    SUBCASE("press") {
+        e.ok("editor.ui.press", {{"id", "editor/area/flag"}});
+        e.host.next_frame();
+        CHECK(on);
+    }
+    CHECK(whole);
 }
 
 TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters") {

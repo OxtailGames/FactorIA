@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <map>
 #include <thread>
+#include <unordered_map>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -90,7 +91,7 @@ MeaningResult run_meaning_search(const std::string& projectDir, const std::strin
     for (const assets_search::Hit& h : r->hits) {
         MeaningHit m;
         m.file.path = h.path;
-        m.file.type = asset_type_of(h.path);
+        m.file.type = file_type_of(*file_kinds(), h.path);
         if (type != "all" && m.file.type != type) continue;
         std::error_code ec;
         const auto sz = stdfs::file_size(fs::path_from_utf8(projectDir) / fs::path_from_utf8(h.path), ec);
@@ -141,36 +142,43 @@ MeaningSearchHandle::~MeaningSearchHandle() {
     state_.reset();  // a search that outlasted the wait ends by itself: the thread holds its own share of the state
 }
 
-ProjectListing scan_project(const std::string& projectDir, std::size_t limit) {
+ProjectListing scan_project(const std::string& projectDir, std::size_t limit, const std::atomic<bool>* cancel,
+                            const FileKinds* kinds) {
     ProjectListing out;
     if (projectDir.empty()) return out;
+    const std::shared_ptr<const FileKinds> now = kinds ? nullptr : file_kinds();
+    const FileKinds& table = kinds ? *kinds : *now;
     std::error_code ec;
     const stdfs::path root(projectDir);
     stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
+        if (cancel && cancel->load(std::memory_order_relaxed)) return out;
+        const std::string name = fs::path_to_utf8(it->path().filename());
         std::error_code e2;
-        if (it->is_directory(e2)) {
-            if (skip_project_dir(name)) {
-                it.disable_recursion_pending();
-                continue;
-            }
-            const std::string rel = stdfs::relative(it->path(), root, e2).generic_string();
-            if (!e2 && !rel.empty()) out.folders.push_back(rel);
+        const bool folder = it->is_directory(e2);
+        if (folder && skip_project_dir(name)) {
+            it.disable_recursion_pending();
             continue;
         }
-        if (!it->is_regular_file(e2)) continue;
-        const std::string rel = stdfs::relative(it->path(), root, e2).generic_string();
-        if (e2 || rel.empty()) continue;
+        if (!folder && !it->is_regular_file(e2)) continue;
+        // lexically: the walk only gives paths under the root, and relative() would ask the disk about every file.
+        std::string rel = fs::path_to_utf8(it->path().lexically_relative(root));
+        if (rel.empty()) continue;
+        if (folder) {
+            out.folders.push_back(std::move(rel));
+            continue;
+        }
         if (out.files.size() >= limit) {
             out.truncated = true;
             break;
         }
         BrowserFile f;
-        f.path = rel;
-        f.type = asset_type_of(rel);
-        const auto sz = it->file_size(e2);
-        f.size = e2 ? 0 : std::uint64_t(sz);
+        f.type = file_type_of(table, rel);
+        f.path = std::move(rel);
+        const auto size = it->file_size(e2);
+        f.size = e2 ? 0 : std::uint64_t(size);
+        const auto time = it->last_write_time(e2);
+        f.modified = e2 ? 0 : std::int64_t(time.time_since_epoch().count());
         out.files.push_back(std::move(f));
     }
     std::sort(out.files.begin(), out.files.end(),
@@ -208,6 +216,20 @@ std::string recipe_inputs_stamp(const std::string& projectDir, const ProjectList
     return out;
 }
 
+RecipeCheck check_recipes(const std::string& projectDir, const std::vector<AssetRecipeStatus>& known,
+                          const std::string& stamp, bool reread) {
+    RecipeCheck out;
+    ProjectListing listing;
+    listing.recipes = known;
+    if (!reread && recipe_inputs_stamp(projectDir, listing) == stamp) return out;
+    listing.recipes = asset_recipe_statuses(projectDir);
+    out.changed = true;
+    out.stale = stale_assets(listing);
+    out.stamp = recipe_inputs_stamp(projectDir, listing);
+    out.recipes = std::move(listing.recipes);
+    return out;
+}
+
 std::string folder_of(std::string_view path) {
     const auto slash = path.rfind('/');
     return slash == std::string_view::npos ? std::string() : std::string(path.substr(0, slash));
@@ -219,36 +241,67 @@ std::string file_name_of(std::string_view path) {
 }
 
 FolderNode build_folder_tree(const ProjectListing& listing) {
-    FolderNode root;
-    root.name = "Project";
-    auto child_of = [](FolderNode& parent, const std::string& name, const std::string& path) -> FolderNode& {
-        for (FolderNode& c : parent.children)
-            if (c.name == name) return c;
-        parent.children.push_back(FolderNode{name, path, 0, {}});
-        return parent.children.back();
-    };
-    // Walks (and creates) the chain of `folder`; the callback sees each node on the way.
-    auto ensure = [&](const std::string& folder, bool countFile) {
-        FolderNode* node = &root;
-        if (countFile) ++node->fileCount;
-        std::size_t pos = 0;
-        while (pos < folder.size()) {
-            std::size_t next = folder.find('/', pos);
-            if (next == std::string::npos) next = folder.size();
-            node = &child_of(*node, folder.substr(pos, next - pos), folder.substr(0, next));
-            if (countFile) ++node->fileCount;
-            pos = next + 1;
+    // Every folder and every folder a file is in, with the files in it and below. A parent sorts before its children.
+    std::map<std::string, int> counts;
+    auto count = [&](std::string_view folder, int files) {
+        while (!folder.empty()) {
+            counts[std::string(folder)] += files;
+            const auto slash = folder.rfind('/');
+            folder = slash == std::string_view::npos ? std::string_view() : folder.substr(0, slash);
         }
     };
-    for (const std::string& f : listing.folders) ensure(f, false);
-    for (const BrowserFile& f : listing.files) ensure(folder_of(f.path), true);
-    auto sort_rec = [](auto&& self, FolderNode& n) -> void {
-        std::sort(n.children.begin(), n.children.end(),
-                  [](const FolderNode& a, const FolderNode& b) { return to_lower(a.name) < to_lower(b.name); });
-        for (FolderNode& c : n.children) self(self, c);
+    for (const std::string& f : listing.folders) count(f, 0);
+    std::map<std::string, int> direct;
+    for (const BrowserFile& f : listing.files) ++direct[folder_of(f.path)];
+    for (const auto& [folder, files] : direct) count(folder, files);
+
+    struct Made {
+        const std::string* path = nullptr;
+        int files = 0;
+        std::vector<std::size_t> children;
     };
-    sort_rec(sort_rec, root);
-    return root;
+    std::vector<Made> made(1);  // the root
+    made[0].files = int(listing.files.size());
+    std::unordered_map<std::string_view, std::size_t> at;
+    for (const auto& [path, files] : counts) {
+        const auto slash = path.rfind('/');
+        const std::size_t parent = slash == std::string::npos ? 0 : at[std::string_view(path).substr(0, slash)];
+        at[path] = made.size();
+        made[parent].children.push_back(made.size());
+        made.push_back(Made{&path, files, {}});
+    }
+    auto node = [&](auto&& self, std::size_t i) -> FolderNode {
+        FolderNode out;
+        out.name = made[i].path ? file_name_of(*made[i].path) : std::string("Project");
+        if (made[i].path) out.path = *made[i].path;
+        out.fileCount = made[i].files;
+        out.children.reserve(made[i].children.size());
+        for (const std::size_t c : made[i].children) out.children.push_back(self(self, c));
+        std::vector<std::pair<std::string, std::size_t>> order;
+        order.reserve(out.children.size());
+        for (std::size_t k = 0; k < out.children.size(); ++k) order.emplace_back(to_lower(out.children[k].name), k);
+        std::sort(order.begin(), order.end());
+        std::vector<FolderNode> sorted;
+        sorted.reserve(out.children.size());
+        for (const auto& entry : order) sorted.push_back(std::move(out.children[entry.second]));
+        out.children = std::move(sorted);
+        return out;
+    };
+    return node(node, 0);
+}
+
+FolderMap folder_map(const FolderNode& root) {
+    FolderMap out;
+    std::vector<const FolderNode*> rest{&root};
+    while (!rest.empty()) {
+        const FolderNode* n = rest.back();
+        rest.pop_back();
+        for (const FolderNode& c : n->children) {
+            out.emplace(c.path, &c);
+            rest.push_back(&c);
+        }
+    }
+    return out;
 }
 
 const std::vector<std::string>& browser_type_filters() {
@@ -257,37 +310,112 @@ const std::vector<std::string>& browser_type_filters() {
     return v;
 }
 
-std::vector<std::size_t> query_files(const ProjectListing& listing, const BrowserQuery& q) {
-    std::vector<std::size_t> out;
-    const std::string needle = to_lower(q.search);
-    for (std::size_t i = 0; i < listing.files.size(); ++i) {
-        const BrowserFile& f = listing.files[i];
-        if (q.type != "all" && !q.type.empty() && f.type != q.type) continue;
-        if (!needle.empty()) {
-            if (to_lower(f.path).find(needle) == std::string::npos) continue;
-        } else if (!q.folder.empty() && folder_of(f.path) != q.folder) {
-            continue;
-        }
-        out.push_back(i);
+namespace {
+
+// The distinct values of `of`, sorted, and which of them each entry has.
+void number_values(const std::vector<std::string>& of, std::vector<std::string>& values,
+                   std::vector<std::uint32_t>& which) {
+    std::map<std::string_view, std::uint32_t> seen;
+    for (const std::string& v : of) seen.emplace(v, 0);
+    values.clear();
+    values.reserve(seen.size());
+    for (auto& [value, id] : seen) {
+        id = std::uint32_t(values.size());
+        values.emplace_back(value);
     }
-    auto less = [&](std::size_t a, std::size_t b) {
-        const BrowserFile& x = listing.files[a];
-        const BrowserFile& y = listing.files[b];
-        int c = 0;
-        if (q.sort == BrowserSort::Type)
-            c = x.type.compare(y.type);
-        else if (q.sort == BrowserSort::Size)
-            c = x.size < y.size ? -1 : x.size > y.size ? 1 : 0;
-        if (c == 0) {
-            const std::string lx = to_lower(x.path), ly = to_lower(y.path);
-            c = lx.compare(ly);
-            if (c == 0) c = x.path.compare(y.path);
-            if (q.descending && q.sort == BrowserSort::Name) return c > 0;
-            return c < 0;  // ties keep path order whichever way the main key goes
-        }
-        return q.descending ? c > 0 : c < 0;
+    which.resize(of.size());
+    for (std::size_t i = 0; i < of.size(); ++i) which[i] = seen.find(of[i])->second;
+}
+
+}  // namespace
+
+FileIndex index_files(const ProjectListing& listing) {
+    FileIndex out;
+    const std::size_t count = listing.files.size();
+    std::vector<std::string> folders, types;
+    out.folded.reserve(count);
+    folders.reserve(count);
+    types.reserve(count);
+    for (const BrowserFile& f : listing.files) {
+        out.folded.push_back(to_lower(f.path));
+        folders.push_back(folder_of(f.path));
+        types.push_back(f.type);
+    }
+    number_values(folders, out.folders, out.folder);
+    number_values(types, out.types, out.type);
+    out.byName.resize(count);
+    for (std::size_t i = 0; i < count; ++i) out.byName[i] = std::uint32_t(i);
+    std::sort(out.byName.begin(), out.byName.end(), [&](std::uint32_t a, std::uint32_t b) {
+        const int c = out.folded[a].compare(out.folded[b]);
+        return c != 0 ? c < 0 : listing.files[a].path < listing.files[b].path;
+    });
+    out.byType = out.byName;
+    std::stable_sort(out.byType.begin(), out.byType.end(),
+                     [&](std::uint32_t a, std::uint32_t b) { return out.type[a] < out.type[b]; });
+    out.bySize = out.byName;
+    std::stable_sort(out.bySize.begin(), out.bySize.end(),
+                     [&](std::uint32_t a, std::uint32_t b) { return listing.files[a].size < listing.files[b].size; });
+    return out;
+}
+
+void query_files(const ProjectListing& listing, const FileIndex& index, const BrowserQuery& q,
+                 std::vector<std::uint32_t>& out) {
+    out.clear();
+    if (index.byName.size() != listing.files.size()) return;
+    const std::string needle = to_lower(q.search);
+    constexpr std::uint32_t kAny = 0xffffffffu, kNone = 0xfffffffeu;
+    auto number = [](const std::vector<std::string>& values, const std::string& value) {
+        const auto it = std::lower_bound(values.begin(), values.end(), value);
+        return it != values.end() && *it == value ? std::uint32_t(it - values.begin()) : kNone;
     };
-    std::stable_sort(out.begin(), out.end(), less);
+    const std::uint32_t type = q.type == "all" || q.type.empty() ? kAny : number(index.types, q.type);
+    const std::uint32_t folder = !needle.empty() || q.folder.empty() ? kAny : number(index.folders, q.folder);
+    auto take = [&](std::uint32_t i) {
+        if (type != kAny && index.type[i] != type) return;
+        if (folder != kAny && index.folder[i] != folder) return;
+        if (!needle.empty() && index.folded[i].find(needle) == std::string::npos) return;
+        out.push_back(i);
+    };
+    const std::vector<std::uint32_t>& order = q.sort == BrowserSort::Type   ? index.byType
+                                              : q.sort == BrowserSort::Size ? index.bySize
+                                                                            : index.byName;
+    if (!q.descending) {
+        for (const std::uint32_t i : order) take(i);
+        return;
+    }
+    if (q.sort == BrowserSort::Name) {
+        for (auto it = order.rbegin(); it != order.rend(); ++it) take(*it);
+        return;
+    }
+    // Descending by type or size: the groups of equal keys from last to first, each still in path order.
+    auto same = [&](std::uint32_t a, std::uint32_t b) {
+        return q.sort == BrowserSort::Type ? index.type[a] == index.type[b]
+                                           : listing.files[a].size == listing.files[b].size;
+    };
+    for (std::size_t end = order.size(); end > 0;) {
+        std::size_t begin = end - 1;
+        while (begin > 0 && same(order[begin - 1], order[end - 1])) --begin;
+        for (std::size_t i = begin; i < end; ++i) take(order[i]);
+        end = begin;
+    }
+}
+
+std::vector<std::size_t> query_files(const ProjectListing& listing, const BrowserQuery& q) {
+    std::vector<std::uint32_t> found;
+    query_files(listing, index_files(listing), q, found);
+    return std::vector<std::size_t>(found.begin(), found.end());
+}
+
+ProjectSnapshot read_project(const std::string& projectDir, const FileKinds& kinds, const std::atomic<bool>& cancel,
+                             std::size_t limit) {
+    ProjectSnapshot out;
+    out.listing = scan_project(projectDir, limit, &cancel, &kinds);
+    if (cancel.load()) return out;
+    out.tree = build_folder_tree(out.listing);
+    out.folders = folder_map(out.tree);
+    out.index = index_files(out.listing);
+    out.stale = stale_assets(out.listing);
+    out.inputsStamp = recipe_inputs_stamp(projectDir, out.listing);
     return out;
 }
 
@@ -728,6 +856,19 @@ std::string browser_action_done(BrowserAction a, const Json& r, std::string& fil
         }
     }
     return "Done.";
+}
+
+std::string prefab_path_in(const std::string& folder, const std::string& entityId) {
+    std::size_t length = std::min<std::size_t>(entityId.size(), 120);
+    // Not in the middle of a character: a byte 10xxxxxx continues the one before it.
+    while (length > 0 && length < entityId.size() && (static_cast<unsigned char>(entityId[length]) & 0xC0) == 0x80)
+        --length;
+    std::string name = entityId.substr(0, length);
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
+            c = '_';
+    if (name.empty() || name.front() == '.') name.insert(0, "entity");
+    return (folder.empty() ? std::string("prefabs") : folder) + "/" + name + ".prefab.json";
 }
 
 }  // namespace fa::editor

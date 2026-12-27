@@ -11,8 +11,6 @@ namespace fa::editor {
 
 void Editor::select_ids(const std::vector<std::string>& ids, const std::string& primary) {
     selection_.set(ids, primary);
-    hierAnchor_ = selection_.primary();  // the next Shift click selects from here, and the tree scrolls to it
-    hierLastSelected_ = selection_.primary();
 }
 
 namespace {
@@ -30,7 +28,7 @@ std::string count_text(std::size_t n) { return std::to_string(n) + (n == 1 ? " e
 }  // namespace
 
 bool Editor::entity_clipboard_keys_active() const {
-    if (!engine_ || play_ != PlayState::Edit || ImGui::GetIO().WantTextInput) return false;
+    if (!engine_ || play_ != PlayState::Edit || typing()) return false;
     return vpFocused_ || (hierFocusFrame_ != 0 && hierFocusFrame_ + 1 >= uiFrame_);
 }
 

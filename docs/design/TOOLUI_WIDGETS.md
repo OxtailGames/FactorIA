@@ -262,20 +262,22 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
 - **Models.** `ListModel` gives the count, the key and the text of a row and the row of a key; `VectorModel` is one over
   a vector (call `changed()` after changing it). `TableModel` adds the text of a cell and the order of two rows by a
   column. `TreeModel` gives the children and the parent of a key. Keys are not empty and no two rows share one.
+  `tip()` is the tooltip of a row, given to the whole row: a tooltip on a row's content would take its presses.
 - **Rows** are of one height, or of their own (`mixed_heights()`, then every height is read once for each
   `revision()`). The rows seen stay where they are when the model changes above them. A row is a whole number of pixels
   tall at any scale.
 - **Selection is by key** (`Selection`, kept by the caller or by the view): it stays when the model is filtered, sorted
   or read again. A click selects one; Cmd/Ctrl adds or removes one; Shift takes the range from the anchor; a click on
-  the empty space clears it. `multiple = false` keeps to one. Every row needs a key of its own: an error names one that
+  the empty space clears it (not with Cmd/Ctrl or Shift held). `multiple = false` keeps to one. Every row needs a key of its own: an error names one that
   two rows have, both show and do what the key says (selected as one), and a press or the cursor stays on the row it was
   put on.
 - **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
   the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
-  not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
+  not count; `typeToFind = false` turns that off), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
   Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view changes no model: `activated`,
   `renamed`, `remove` and `context` say what was asked.
-- **A rename** starts from the row's text each time. Enter, leaving the field or scrolling the row out of sight
+- **A rename** starts from the model's `edit_text()` of the row (its text, unless it says otherwise) each time; the owner
+  may ask for one (`rename` in the view's props). Enter, leaving the field or scrolling the row out of sight
   confirms; Escape, or the row leaving the model, gives it up and its edit ends in `cancel`. Rows added, removed or
   reordered meanwhile keep the renamed one in view.
 - **Inside a row** `content` declares what it holds instead of its icon and text, and `tail` small buttons at its right

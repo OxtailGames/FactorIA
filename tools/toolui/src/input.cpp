@@ -123,9 +123,11 @@ bool Ui::focus_blocked() const {
     return n && blocking_modal(NodeIndex(n - nodes_.data())) != kNoNode;
 }
 
+static bool takes_keys(const Node& n) { return n.input.focus || n.input.text || n.input.foreign; }
+
 bool Ui::can_focus(NodeIndex i, NodeIndex modal) const {
     const Node& n = nodes_[i];
-    if (!(n.input.focus || n.input.text || n.input.foreign)) return false;
+    if (!takes_keys(n)) return false;
     if (!n.shown || !n.enabled || n.order == kNotPainted || n.rect.w <= 0 || n.rect.h <= 0 || !allowed(i, modal))
         return false;
     if (n.visible()) return true;
@@ -256,6 +258,11 @@ void Ui::set_focus(std::string_view id) {
     move_focus(std::string(id), io.focusVisible);
 }
 
+void Ui::give_back_focus(std::string_view id) {
+    set_focus(id);
+    if (!focus_.empty() && focus_ == id) io_->pending[focus_].focusResumed = true;
+}
+
 void Ui::move_hot(const std::string& id) {
     if (id == hot_) return;
     hot_ = id;
@@ -290,9 +297,19 @@ void Ui::end_input() {
 
     // What set_focus() asked for. Refused, it changes nothing: a build that asks every time must come to rest.
     if (std::exchange(io.codeFocus, false)) {
-        const std::string to = std::exchange(focus_, std::move(io.focusBefore));
+        std::string to = std::exchange(focus_, std::move(io.focusBefore));
         const NodeIndex over = top_modal();
         const Node* n = find(to.empty() ? focus_ : to);
+        // A node that takes no keys itself gives the keyboard to the first one inside it that does.
+        if (!to.empty() && n && !takes_keys(*n)) {
+            const auto depth = n->depth;
+            for (auto i = std::size_t(n - nodes_.data()) + 1; i < count_ && nodes_[i].depth > depth; ++i) {
+                if (!takes_keys(nodes_[i]) || !nodes_[i].shown || !nodes_[i].enabled) continue;
+                n = &nodes_[i];
+                to = std::string(n->id);
+                break;
+            }
+        }
         const bool inReach = n && n->shown && allowed(NodeIndex(n - nodes_.data()), over);
         // A dialog keeps the keyboard it has: taking it away would only have it taken again.
         if (to.empty() ? over == kNoNode || !inReach : inReach) {

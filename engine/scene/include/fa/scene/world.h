@@ -132,6 +132,10 @@ public:
     // not when one is destroyed (entity_count() does). With scene_generation() it keys a cache of something read from the
     // whole scene, without walking it.
     std::uint64_t revision() const;
+    // Moves when which entities there are, their ids or who is whose child (and in what order) changes, and only then: not
+    // when a component is edited, so a list or a tree of the entities is read again only when it has to. It keys such a
+    // cache together with scene_generation().
+    std::uint64_t list_revision() const;
     std::size_t entity_count() const;
     std::size_t index_bound()
         const;  // highest Entity::index ever allocated + 1 (freed indices stay counted): the size of a table indexed by Entity::index

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <utility>
 
+#include "fa/toolui/widgets/feedback.h"
+
 #include "clip.h"
 #include "widgets/lists_core.h"
 #include "widgets/widget.h"
@@ -107,6 +109,7 @@ private:
     void picture(std::size_t row, const std::string& key) {
         // Before thumbnail(), which may change the rows.
         const Icon icon = model_->icon(row).value_or(Icon::File);
+        const std::string word = model_->badge(row), wrong = model_->mark(row);
         std::optional<Thumbnail> thumb;
         if (props_.thumbnails && spec_.shown) {
             thumb = props_.thumbnails->thumbnail(key);
@@ -122,11 +125,32 @@ private:
             d.decor.uv0 = thumb->uv0;
             d.decor.uv1 = thumb->uv1;
             d.decor.nearest = thumb->nearest;
-        } else {
+        } else if (word.empty()) {
             d.decor.icon = icon;
             d.decor.ink = ColorRole::TextDim;
         }
-        ui_.leaf("picture", d);
+        d.layout.direction = Direction::Column;
+        ui_.open("picture", d);
+        if (!wrong.empty()) {
+            BadgeProps warning;
+            warning.text = literal_text(wrong);
+            warning.tone = Tone::Warning;
+            warning.layout.alignSelf = Align::End;
+            toolui::badge(ui_, "mark", warning);
+        }
+        if ((!thumb || thumb->view == 0) && !word.empty()) {
+            NodeDesc label;
+            label.kind = "text";
+            label.role = Role::Text;
+            label.text = literal_text(word);
+            label.look.align = render::UiTextAlign::Center;
+            label.decor.ink = ColorRole::TextDim;
+            label.layout.alignSelf = Align::Stretch;
+            label.layout.grow = 1.0f;
+            label.layout.minHeight = 0.0f;
+            ui_.leaf("word", label);
+        }
+        ui_.close();
     }
 
     void declare_renamed() override {
@@ -151,7 +175,7 @@ private:
         desc.layout.paddingX = desc.layout.paddingY = Space::X4;
         ui_.open(nodeKey, desc);
         picture(row, info.key);
-        if (!rename_field(info.key, "", info.text)) {
+        if (mem_.renaming != info.key || !rename_field(info.key, "", rename_value(row, ""))) {
             NodeDesc label;
             label.kind = "text";
             label.role = Role::Text;
@@ -179,6 +203,7 @@ ListResult grid(Ui& ui, std::string_view key, const GridProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

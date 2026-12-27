@@ -118,7 +118,6 @@ const std::map<std::string, int> kBegins = {
     {"phone_panel.cpp", 1},
     {"platform_settings_panel.cpp", 1},
     {"play_sessions_panel.cpp", 1},
-    {"project_browser_panel.cpp", 1},  // a notice
     {"review_panel.cpp", 1},
     {"setup_panel.cpp", 1},
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock

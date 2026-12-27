@@ -204,8 +204,8 @@ void Editor::modeler_outline_input(ModelerModel& m, const ModelViewCamera& camer
     // The keys need the panel focused (Delete over it would also reach a focused Hierarchy). ImGui closes a popup on
     // Escape before the panel runs, so the frame after one was open ignores the keys too.
     const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
-    const bool keys = canEdit && u.focused && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
-                      !popup && !d.popupWasOpen;
+    const bool keys =
+        canEdit && u.focused && !typing() && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper && !popup && !d.popupWasOpen;
     d.popupWasOpen = popup;
     if (keys && !write) {
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))

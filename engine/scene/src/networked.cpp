@@ -237,6 +237,7 @@ void register_networked_components(TypeRegistry& r) {
             "What travels: a list of \"Component.field\", a whole component (\"Health\" or \"Health.*\") or a field of "
             "the entity's script instance (\"Script.score\"). Empty (default) = Transform.position and "
             "Transform.rotation.")
+        .elements("string")
         .field("rate", &Networked::rate, "1..120: how many times a second its changes are sent at most. Default 20.")
         .range(1, 120)
         .field("priority", &Networked::priority,

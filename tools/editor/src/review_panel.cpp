@@ -585,8 +585,7 @@ void Editor::draw_review_window() {
     ImGui::EndGroup();
 
     // ---- the keys: 1-9 select, the arrows move, Enter asks to pick (not while typing, not under the confirmation)
-    const ImGuiIO& io = ImGui::GetIO();
-    if (review_.sheet && review_.tab != 2 && !review_.confirmOpen && !review_.confirmRequest && !io.WantTextInput &&
+    if (review_.sheet && review_.tab != 2 && !review_.confirmOpen && !review_.confirmRequest && !typing() &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
         const int count = int(review_.sheet->items.size());
         for (int d = 1; d <= 9; ++d)
@@ -956,8 +955,7 @@ void Editor::draw_review_pick_popup() {
         if (ImGui::Button("Cancel")) cancel = true;
         at_track("review:cancel");
         // Enter confirms (not the Enter that opened this window, nor one typed in the note), Escape cancels.
-        const ImGuiIO& io = ImGui::GetIO();
-        if (!io.WantTextInput && review_.confirmFrame + 2 < uiFrame_ && plan.error.empty() &&
+        if (!typing() && review_.confirmFrame + 2 < uiFrame_ && plan.error.empty() &&
             (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
             confirm = true;
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;

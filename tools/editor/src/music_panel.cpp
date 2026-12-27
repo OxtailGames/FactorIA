@@ -196,7 +196,7 @@ void Editor::draw_music_panel() {
     if (play_ != PlayState::Edit) ImGui::TextColored(music_ui::kWarn, "The game is running: stop it to edit the song.");
     if (!m.render_error().empty())
         ImGui::TextColored(music_ui::kBad, "The song cannot be rendered to play: %s", m.render_error().c_str());
-    if (u.focused && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) music_toggle_play();
+    if (u.focused && !typing() && ImGui::IsKeyPressed(ImGuiKey_Space, false)) music_toggle_play();
 
     draw_music_transport(m);
     ImGui::Separator();
@@ -808,7 +808,7 @@ void Editor::draw_music_roll(MusicModel& m) {
                 if (u.notes[i].pitch == pitch && mt >= double(u.notes[i].tick) &&
                     mt < double(u.notes[i].tick + u.notes[i].duration))
                     doomed.insert(int(i));
-        } else if (u.focused && !io.WantTextInput && !u.sel.empty() &&
+        } else if (u.focused && !typing() && !u.sel.empty() &&
                    (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
             doomed = u.sel;
         }

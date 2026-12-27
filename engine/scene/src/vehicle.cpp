@@ -526,9 +526,11 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
                "\"steerLeft\", \"steerRight\", \"handbrake\", \"clutch\", \"gearUp\", \"gearDown\"}, and \"player\" "
                "(0..3) to read one local player's devices. {} reads no input: a script or command writes the input "
                "fields.")
+        .elements("string")
         .field("torqueCurve", &Vehicle::torqueCurve,
                "Engine: torque at full throttle as [[rpm, Nm], ...], rpm ascending, at most 64 points, linear between "
                "them. [] = no engine (a trailer).")
+        .elements("list")
         .field("idleRpm", &Vehicle::idleRpm,
                "Engine: the speed it holds with the pedal released. 0 for an electric motor.")
         .range(0, 20000)
@@ -545,6 +547,7 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
                     "Gearbox: `automatic` shifts by shiftUpRpm and shiftDownRpm; `manual` engages the gear asked for.")
         .field("gears", &Vehicle::gears,
                "Gearbox: the forward ratios from first to top, each smaller than the one before, at most 16.")
+        .elements("number")
         .field("reverseRatio", &Vehicle::reverseRatio, "Gearbox: the ratio of reverse.")
         .range(0.01f, 100)
         .field("finalDrive", &Vehicle::finalDrive,
@@ -832,6 +835,7 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("engineLoops", &VehicleEffects::engineLoops,
                "The engine: 1 to 4 loops, each {\"clip\": \"assets/x.wav\", \"rpm\": 3000} where rpm is the engine "
                "speed the clip sounds at. The two nearest to Vehicle.rpm cross-fade and their pitch follows.")
+        .elements("object")
         .field("squealSound", &VehicleEffects::squealSound, "Loop heard while a tyre slides on hard ground.")
         .field("gravelSound", &VehicleEffects::gravelSound, "Loop heard while the wheels roll on loose ground.")
         .field("windSound", &VehicleEffects::windSound, "Loop that grows with speed, from 15 m/s.")

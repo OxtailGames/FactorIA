@@ -16,7 +16,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "fa/toolui/widgets/common.h"
@@ -51,7 +50,15 @@ public:
     // Asked often: answer without looking at every row.
     virtual std::optional<std::size_t> index_of(std::string_view key) const = 0;
     virtual std::string text(std::size_t row) const = 0;  // what the row is called: shown, searched by typing
+    // What a rename starts with, when that is not all of text(): a file without its folder, a name without its id.
+    virtual std::string edit_text(std::size_t row) const { return text(row); }
+    // What the pointer resting on the row says ("": nothing). A tooltip on a row's content would take its clicks.
+    virtual std::string tip(std::size_t) const { return {}; }
     virtual std::optional<Icon> icon(std::size_t) const { return std::nullopt; }
+    // Of a grid's tile with no picture: a short word in the icon's place ("": the icon).
+    virtual std::string badge(std::size_t) const { return {}; }
+    // Of a grid's tile: a word in its corner saying that something is wrong with it ("": none).
+    virtual std::string mark(std::size_t) const { return {}; }
     virtual bool can_rename(std::size_t) const { return true; }
     // Rows of different heights: then height() of every row is read once per revision() and count().
     virtual bool mixed_heights() const { return false; }
@@ -99,6 +106,8 @@ public:
     virtual std::string child(std::string_view key, std::size_t i) const = 0;
     virtual std::optional<std::string> parent(std::string_view key) const = 0;  // "" of a root; none: no such node
     virtual std::string text(std::string_view key) const = 0;
+    virtual std::string edit_text(std::string_view key) const { return text(key); }  // as ListModel::edit_text
+    virtual std::string tip(std::string_view) const { return {}; }                   // as ListModel::tip
     virtual std::optional<Icon> icon(std::string_view) const { return std::nullopt; }
     virtual bool can_rename(std::string_view) const { return true; }
     virtual std::uint64_t revision() const { return 0; }
@@ -119,7 +128,9 @@ public:
         std::weak_ptr<const void> life;
         std::size_t count = 0, first = 0;
         std::uint64_t revision = 0;
-        mutable std::unordered_set<std::string_view> index;  // made the first time a key is looked for
+        // A flat hash of `keys` (the row plus one, 0: free), made the first time a key is looked for. One block: a
+        // hundred thousand nodes would take the milliseconds a frame has.
+        mutable std::vector<std::uint32_t> index;
         bool holds(std::string_view key) const;
     };
 
@@ -283,6 +294,7 @@ struct ListResult : WidgetResult {
     std::vector<std::string> remove;       // Delete was pressed: the selected rows, in their order
     std::optional<std::string> context;    // its context menu was asked for: the row, "" the empty space
     std::optional<Rename> renamed;         // a new name was typed: the model is the caller's to change
+    std::string renameField;               // while a row is renamed: the id of the field
     std::optional<Drop> dropped;           // let go over it, and accepted
     std::size_t first = 0, declared = 0;   // the rows this build declared
     // false while a slow operation on many rows goes on over several builds: the sort of a table (the old order is
@@ -293,12 +305,14 @@ struct ListResult : WidgetResult {
 // ---- List ------------------------------------------------------------------------------------------------------------
 
 struct ListProps {
-    Text name;                                         // what it is, for the registry and for tools
-    const ListModel* model = nullptr;                  // the rows; null: none
-    Selection* selection = nullptr;                    // null: the list keeps it
-    bool multiple = true;                              // Shift and Cmd/Ctrl select more than one
-    bool renamable = false;                            // F2 renames the row of the cursor
-    Text placeholder;                                  // shown while there are no rows
+    Text name;                          // what it is, for the registry and for tools
+    const ListModel* model = nullptr;   // the rows; null: none
+    Selection* selection = nullptr;     // null: the list keeps it
+    bool multiple = true;               // Shift and Cmd/Ctrl select more than one
+    bool renamable = false;             // F2 renames the row of the cursor
+    bool typeToFind = true;             // typing goes to the next row that starts with it
+    std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
+    Text placeholder;                   // shown while there are no rows
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
     std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
     DragSource drag;                                   // rows can be dragged
@@ -312,6 +326,9 @@ struct ListProps {
     Layout layout;
 };
 ListResult list(Ui& ui, std::string_view key, const ListProps& props);
+// The id of the node of the row (or tile) `key` of the list, tree or grid whose id is `viewId`, declared or not:
+// ui.last_rect() of it is where it was, for a menu opened from the keyboard or a tool that points at it.
+std::string view_row_id(std::string_view viewId, std::string_view key);
 
 // ---- Tree ------------------------------------------------------------------------------------------------------------
 
@@ -324,6 +341,8 @@ struct TreeProps {
     std::string filter;        // only the nodes whose text holds it, and their parents, opened
     bool multiple = true;
     bool renamable = false;
+    bool typeToFind = true;             // typing goes to the next row that starts with it
+    std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
     std::function<void(Ui&, const RowInfo&)> content;
     std::function<void(Ui&, const RowInfo&)> tail;
@@ -434,6 +453,7 @@ struct GridProps {
     ThumbnailSource* thumbnails = nullptr;
     bool multiple = true;
     bool renamable = false;
+    std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
     DragSource drag;
     DropCheck accept;

@@ -25,11 +25,22 @@ std::optional<std::size_t> VectorModel::index_of(std::string_view key) const {
 }
 
 bool KeySet::Rows::holds(std::string_view key) const {
-    if (index.empty() && !keys.empty()) {
-        index.reserve(keys.size());
-        for (const std::string& k : keys) index.insert(k);
+    if (keys.empty()) return false;
+    const std::hash<std::string_view> hash;
+    if (index.empty()) {
+        std::size_t slots = 16;
+        while (slots < keys.size() * 2) slots *= 2;
+        index.assign(slots, 0);
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            std::size_t at = hash(keys[i]) & (slots - 1);
+            while (index[at] != 0) at = (at + 1) & (slots - 1);
+            index[at] = static_cast<std::uint32_t>(i + 1);
+        }
     }
-    return index.find(key) != index.end();
+    for (std::size_t at = hash(key) & (index.size() - 1); index[at] != 0; at = (at + 1) & (index.size() - 1)) {
+        if (keys[index[at] - 1] == key) return true;
+    }
+    return false;
 }
 
 bool KeySet::insert(const std::string& key) {
@@ -413,7 +424,9 @@ void View::pointer_input() {
         }
     }
     const Response body = ui_.response(bodyId_);
-    if (body.clicked() && !selection_->keys.empty()) {
+    // With Shift or Cmd/Ctrl held the click is a miss while selecting more: it takes nothing away.
+    const std::uint8_t adding = mods::kShift | (ui_.input_settings().mac ? mods::kSuper : mods::kCtrl);
+    if (body.clicked() && (body.modifiers & adding) == 0 && !selection_->keys.empty()) {
         selection_->keys.clear();
         out_.changed = true;
     }
@@ -629,7 +642,7 @@ void View::keyboard(const Response& own) {
     for (const FieldInput& input : own.input) {
         if (!mem_.renaming.empty()) break;  // the rest of this input was for the field
         if (input.kind != FieldInput::Kind::Key) {
-            type_to_find(input.text);
+            if (spec_.typeToFind) type_to_find(input.text);
             continue;
         }
         if (!key_input(input)) key(input);
@@ -718,6 +731,10 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     desc.kind = "row";
     desc.role = spec_.rowRole;
     desc.name = literal_text(clipped(info.text, kMaxRowName));
+    if (const std::string tip = model_->tip(row); !tip.empty()) {
+        desc.tooltip = literal_text(clipped(tip, kMaxRowName));
+        desc.input.hover = true;
+    }
     desc.selected = info.selected;
     desc.decor.skin = Skin::Row;
     desc.decor.cursor = info.cursor && keys_shown();
@@ -751,7 +768,8 @@ bool View::rename_field(const std::string& key, const std::string& column, const
 }
 
 void View::row_content(std::size_t row, const RowInfo& info) {
-    if (rename_field(info.key, "", info.text)) return;
+    // The field starts with what is edited of the row, which need not be all that is shown.
+    if (mem_.renaming == info.key && rename_field(info.key, "", rename_value(row, mem_.renameColumn))) return;
     if (spec_.content && *spec_.content) {
         (*spec_.content)(ui_, info);
         return;
@@ -1036,6 +1054,8 @@ void View::run() {
     keyboard(own);
     seek_more();
     if (refresh()) measure();
+    if (spec_.rename)
+        if (const auto i = find_row(*spec_.rename)) begin_rename(*i);
     if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) cancel_rename();  // its row went away
     if (std::optional<std::string> asked = ui_.take_reveal(id_)) {
         mem_.reveal = std::move(asked);
@@ -1099,11 +1119,16 @@ void View::run() {
         end_rename();
     }
     out_.focused = out_.focused || (!mem_.renaming.empty());
+    if (!mem_.renaming.empty()) out_.renameField = rename_id();
     out_.settled = settled() && mem_.seek.empty();
     if (!out_.settled) ui_.invalidate();
 }
 
 }  // namespace lists
+
+std::string view_row_id(std::string_view viewId, std::string_view key) {
+    return lists::row_id(std::string(viewId) + "/view/rows", key);
+}
 
 ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     ListResult out;
@@ -1112,6 +1137,8 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.typeToFind = props.typeToFind;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;
