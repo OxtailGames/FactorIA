@@ -310,3 +310,44 @@ TEST_CASE("virtual texture: \"auto\" pages what only meshes draw, and only \"on\
     CHECK_FALSE(vt_plan(q).pages);
     CHECK(asked == 0);  // a small picture is left alone without reading the project
 }
+
+TEST_CASE("virtual texture: the index of who names a picture reads each file once, and again only when it changes") {
+    std::map<std::string, std::string> files = {
+        {"scenes/a.scene.json", R"({"components": {"MeshRenderer": {"texture": "assets/wall.png"}}})"},
+        {"scenes/b.scene.json", R"({"components": {"Transform": {}}})"},
+        {"scripts/game.js", "const a = 1;\nload('assets/hud.png');\n"},
+    };
+    std::vector<std::string> names;
+    for (const auto& [name, text] : files) names.push_back(name);
+    std::map<std::string, int> versions;
+    std::vector<std::string> readFiles;
+    const VtReadFile read = [&](const std::string& f) -> std::optional<std::string> {
+        const auto it = files.find(f);
+        if (it == files.end()) return std::nullopt;
+        readFiles.push_back(f);
+        return it->second;
+    };
+    const VtFileStamp stamp = [&](const std::string& f) { return "v" + std::to_string(versions[f]); };
+    VtUseIndex index;
+    index.refresh(names, read, stamp);
+    CHECK(readFiles.size() == 3);
+    CHECK(index.uses_of("assets/wall.png").mesh);
+    CHECK_FALSE(index.uses_of("assets/wall.png").other);
+    CHECK(index.uses_of("assets/hud.png").other);
+    CHECK_FALSE(index.uses_of("assets/nobody.png").named());
+
+    readFiles.clear();
+    index.refresh(names, read, stamp);
+    CHECK(readFiles.empty());
+    CHECK(index.uses_of("assets/wall.png").mesh);
+
+    files["scenes/b.scene.json"] = R"({"components": {"Sprite": {"texture": "assets/wall.png"}}})";
+    ++versions["scenes/b.scene.json"];
+    index.refresh(names, read, stamp);
+    CHECK(readFiles == std::vector<std::string>{"scenes/b.scene.json"});
+    CHECK(index.uses_of("assets/wall.png").other);
+
+    names.pop_back();  // the script is gone
+    index.refresh(names, read, stamp);
+    CHECK_FALSE(index.uses_of("assets/hud.png").named());
+}

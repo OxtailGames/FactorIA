@@ -81,6 +81,7 @@ public:
     void forget_plans() {
         plans_.clear();
         noPages_.clear();
+        usesFresh_ = false;
     }
     // What a mesh that draws `t` binds; null while it is not virtual or has nothing resident (it draws `t` as it is).
     // The first call of a virtual picture whose page file is missing starts making it.
@@ -211,6 +212,8 @@ private:
     std::vector<Pool> pools_;
     std::unordered_map<const TextureAsset*, Entry> entries_;
     std::unordered_map<std::string, VtPlan> plans_;
+    VtUseIndex uses_;               // who names each picture (development runs)
+    bool usesFresh_ = false;        // false: look at the files again before the next answer
     std::set<std::string> hinted_;  // numbered tiles the log has told how to join
     std::set<std::string>
         noPages_;  // over the limit, or the pages could not be made: loaded whole until a file changes

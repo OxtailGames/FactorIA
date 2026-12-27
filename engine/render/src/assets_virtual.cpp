@@ -159,6 +159,29 @@ std::string AssetVirtual::setting(const std::string& path) {
     return mode;
 }
 
+namespace {
+
+// A project file for VtUseIndex. Of a GLB only its JSON, which comes first: the meshes and pictures after it can be
+// hundreds of megabytes.
+std::optional<std::string> read_names(const std::string& file) {
+    if (!fs::exists(file)) return std::nullopt;
+    if (fs::extension(file) != ".glb") {
+        auto text = fs::read_text(file);
+        if (!text) return std::nullopt;
+        return std::move(*text);
+    }
+    const auto head = fs::read_range(file, 0, 20);
+    if (!head || head->size() < 20) return std::nullopt;
+    std::uint64_t length = 0;
+    for (int i = 0; i < 4; ++i) length |= std::uint64_t((*head)[std::size_t(12 + i)]) << (8 * i);
+    if (length + 20 > std::uint64_t(std::max<std::int64_t>(fs::file_size(file), 0))) return std::nullopt;
+    const auto bytes = fs::read_range(file, 0, 20 + length);
+    if (!bytes) return std::nullopt;
+    return std::string(bytes->begin(), bytes->end());
+}
+
+}  // namespace
+
 const VtPlan& AssetVirtual::plan(const std::string& path, const std::string& mode, int width, int height) {
     if (const auto it = plans_.find(path); it != plans_.end()) return it->second;
     VtQuestion q;
@@ -177,13 +200,14 @@ const VtPlan& AssetVirtual::plan(const std::string& path, const std::string& mod
         if (!size) return std::nullopt;
         return std::pair{size->width, size->height};
     };
-    q.uses = [](const std::string& f) {
-        return vt_texture_uses(f, fs::list("", true), [](const std::string& file) -> std::optional<std::string> {
-            if (!fs::exists(file)) return std::nullopt;
-            auto text = fs::read_text(file);
-            if (!text) return std::nullopt;
-            return std::move(*text);
-        });
+    q.uses = [&](const std::string& f) {
+        if (!usesFresh_) {
+            uses_.refresh(fs::list("", true), read_names, [](const std::string& file) {
+                return std::format("{}:{}", fs::modified_time(file), fs::file_size(file));
+            });
+            usesFresh_ = true;
+        }
+        return uses_.uses_of(f);
     };
     VtPlan made = vt_plan(q);
     if (made.hint && hinted_.insert(path).second)

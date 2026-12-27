@@ -3,7 +3,9 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,9 +30,30 @@ struct VtUses {
 // The text (or bytes) of a project file; nothing when it cannot be read.
 using VtReadFile = std::function<std::optional<std::string>(const std::string& file)>;
 
-// Who names `path` (project-relative, forward slashes) in `files`. Skipped: what no export ships (hidden folders, tools/,
-// tests/, scripts/autoplay.js, build/, types/, node_modules/, earlier exports) and assets.json, which only says how a file
-// is imported.
+// Changes when the file's content may have changed; "" when that is not known (the file is then read every time).
+using VtFileStamp = std::function<std::string(const std::string& file)>;
+
+// Who names every picture of a project: the files are read once, and again only those whose stamp changed. Skipped: what
+// no export ships (hidden folders, tools/, tests/, scripts/autoplay.js, build/, types/, node_modules/, earlier exports)
+// and assets.json, which only says how a file is imported.
+class VtUseIndex {
+public:
+    void refresh(const std::vector<std::string>& files, const VtReadFile& read, const VtFileStamp& stamp = {});
+    // `path`: project-relative, forward slashes.
+    VtUses uses_of(const std::string& path) const;
+
+    // What one file names.
+    struct File {
+        std::string stamp;
+        std::set<std::string> mesh;                    // paths
+        std::vector<std::string> other, colour, data;  // texts that hold a path
+    };
+
+private:
+    std::map<std::string, File> files_;
+};
+
+// One question to an index made for it.
 VtUses vt_texture_uses(const std::string& path, const std::vector<std::string>& files, const VtReadFile& read);
 
 // What the rule asks about one picture. `size` reads its header; `uses` looks at the project (asked only when needed).

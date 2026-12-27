@@ -223,14 +223,16 @@ struct Shipper {
     bool streaming = false;  // textureStreaming.enabled of the project
     bool linear = false;     // any_linear_scene, when textures stream
 
-    std::map<std::string, VtUses> uses;  // who names a picture, among the files that ship
+    std::optional<VtUseIndex> uses;  // who names a picture, among the files that ship
 
-    const VtUses& uses_of(const std::string& path) {
-        if (const auto it = uses.find(path); it != uses.end()) return it->second;
-        VtUses found = vt_texture_uses(path, ea.files, [&](const std::string& rel) -> std::optional<std::string> {
-            return read_file(ea.project.dir / fs::path_from_utf8(rel));
-        });
-        return uses.emplace(path, found).first->second;
+    VtUses uses_of(const std::string& path) {
+        if (!uses) {
+            uses.emplace();
+            uses->refresh(ea.files, [&](const std::string& rel) -> std::optional<std::string> {
+                return read_file(ea.project.dir / fs::path_from_utf8(rel));
+            });
+        }
+        return uses->uses_of(path);
     }
 
     // A virtual texture (vt_plan): its page file ships in the place of the picture, and of the tiles of its set that

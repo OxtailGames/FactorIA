@@ -57,17 +57,26 @@ std::string percent_decoded(const std::string& in) {
     return out;
 }
 
-struct Scan {
-    const std::string& path;
-    VtUses uses;
-    bool colour = false, data = false;  // the textures of shader materials
+// Could this text name a picture that may be paged? Paths keep their extension, so a text without one names none.
+bool may_name(const std::string& text) {
+    const std::string lower = to_lower(text);
+    for (const char* extension : {".png", ".jpg", ".jpeg", ".bmp", ".tga"})
+        if (lower.find(extension) != std::string::npos) return true;
+    return false;
+}
 
-    bool mentions(const std::string& text) const { return text.find(path) != std::string::npos; }
+// What one file says about pictures, whichever they are (VtUseIndex keeps it, not the file).
+struct Scan {
+    VtUseIndex::File out;
+
+    void other(const std::string& text) {
+        if (may_name(text)) out.other.push_back(text);
+    }
 
     // A scene, a prefab or a data file: what a MeshRenderer or a GeometryCache names is a mesh's, the rest is not.
     void walk(const Json& j) {
         if (j.is_string()) {
-            if (mentions(j.get_ref<const std::string&>())) uses.other = true;
+            other(j.get_ref<const std::string&>());
         } else if (j.is_object()) {
             for (auto it = j.begin(); it != j.end(); ++it) {
                 if ((it.key() == "MeshRenderer" || it.key() == "GeometryCache") && it->is_object())
@@ -83,8 +92,8 @@ struct Scan {
     void component(const Json& fields) {
         for (auto it = fields.begin(); it != fields.end(); ++it) {
             const bool picture = it.key() == "texture" || it.key() == "normalMap";
-            if (picture && it->is_string() && tidy(it->get<std::string>()) == path)
-                uses.mesh = true;
+            if (picture && it->is_string() && !it->get_ref<const std::string&>().empty())
+                out.mesh.insert(tidy(it->get<std::string>()));
             else
                 walk(*it);
         }
@@ -92,7 +101,7 @@ struct Scan {
 
     // A shader material: its textures are read whole.
     void material(const Json& doc) {
-        const auto textures = doc.is_object() ? doc.find("textures") : doc.end();
+        const auto textures = doc.find("textures");
         for (auto it = doc.begin(); it != doc.end(); ++it) {
             if (it != textures || !it->is_object()) {
                 walk(*it);
@@ -100,11 +109,12 @@ struct Scan {
             }
             for (const Json& t : *it) {
                 const auto value = t.is_object() ? t.find("default") : t.end();
-                if (!t.is_object() || value == t.end() || !value->is_string() || !mentions(value->get<std::string>()))
-                    continue;
+                if (!t.is_object() || value == t.end() || !value->is_string()) continue;
+                const std::string name = value->get<std::string>();
+                if (!may_name(name)) continue;
                 const auto flag = t.find("data");
-                (flag != t.end() && flag->is_boolean() && flag->get<bool>() ? data : colour) = true;
-                uses.other = true;
+                const bool data = flag != t.end() && flag->is_boolean() && flag->get<bool>();
+                (data ? out.data : out.colour).push_back(name);
             }
         }
     }
@@ -121,29 +131,39 @@ struct Scan {
             if (uri == image.end() || !uri->is_string()) continue;
             const std::string name = percent_decoded(uri->get<std::string>());
             if (name.starts_with("data:")) continue;
-            if (tidy(folder.empty() ? name : fs::join(folder, name)) == path) uses.mesh = true;
+            out.mesh.insert(tidy(folder.empty() ? name : fs::join(folder, name)));
         }
     }
 
     // The maps of an OBJ material library: the last word of a map_ line, or all of it for a name with spaces.
     void library(const std::string& text, const std::string& folder) {
-        std::size_t at = 0;
-        while (at < text.size()) {
-            std::size_t end = text.find('\n', at);
-            if (end == std::string::npos) end = text.size();
-            std::string line = text.substr(at, end - at);
-            at = end + 1;
+        for_lines(text, [&](std::string line) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
             const std::size_t start = line.find_first_not_of(" \t");
-            if (start == std::string::npos) continue;
+            if (start == std::string::npos) return;
             const std::string word = to_lower(line.substr(start, 4));
-            if (word != "map_" && word != "bump" && word != "norm") continue;
+            if (word != "map_" && word != "bump" && word != "norm") return;
             const std::size_t first = line.find_first_of(" \t", start);
-            if (first == std::string::npos) continue;
+            if (first == std::string::npos) return;
             const std::string rest = line.substr(line.find_first_not_of(" \t", first));
             const std::string last = rest.substr(rest.find_last_of(" \t") + 1);
             for (const std::string& name : {rest, last})
-                if (tidy(folder.empty() ? name : fs::join(folder, name)) == path) uses.mesh = true;
+                out.mesh.insert(tidy(folder.empty() ? name : fs::join(folder, name)));
+        });
+    }
+
+    // A script or another text: the lines that may name a picture.
+    void lines(const std::string& text) {
+        for_lines(text, [&](const std::string& line) { other(line); });
+    }
+
+    template <typename F>
+    static void for_lines(const std::string& text, const F& each) {
+        for (std::size_t at = 0; at < text.size();) {
+            std::size_t end = text.find('\n', at);
+            if (end == std::string::npos) end = text.size();
+            each(text.substr(at, end - at));
+            at = end + 1;
         }
     }
 };
@@ -160,7 +180,7 @@ std::string glb_json(const std::string& bytes) {
 
 }  // namespace
 
-VtUses vt_texture_uses(const std::string& path, const std::vector<std::string>& files, const VtReadFile& read) {
+void VtUseIndex::refresh(const std::vector<std::string>& files, const VtReadFile& read, const VtFileStamp& stamp) {
     // Folders that hold an earlier export: what they hold is not the game.
     std::set<std::string> exported, seen;
     for (const std::string& f : files) {
@@ -169,46 +189,68 @@ VtUses vt_texture_uses(const std::string& path, const std::vector<std::string>& 
         const std::string first = f.substr(0, slash);
         if (seen.insert(first).second && read(first + "/" + kExportedFolderMark)) exported.insert(first);
     }
-    std::vector<const std::string*> kept;
-    for (const std::string& f : files)
-        if (f != path && !left_out(f) && !exported.count(f.substr(0, f.find('/')))) kept.push_back(&f);
-
-    Scan scan{path, {}, false, false};
-    bool plain = false;  // a use that is not a shader material's texture
-    for (const std::string* f : kept) {
-        if (scan.uses.mesh && scan.uses.other && plain) break;  // nothing changes any more
-        const std::string extension = fs::extension(*f);
+    std::map<std::string, File> kept;
+    for (const std::string& f : files) {
+        const std::string extension = fs::extension(f);
         const bool json = extension == ".json";
         const bool gltf = extension == ".gltf", glb = extension == ".glb", mtl = extension == ".mtl";
         if (!json && !gltf && !glb && !mtl && !text_file(extension)) continue;
-        const auto text = read(*f);
+        if (left_out(f) || exported.count(f.substr(0, f.find('/')))) continue;
+        const std::string mark = stamp ? stamp(f) : std::string();
+        if (const auto old = files_.find(f); !mark.empty() && old != files_.end() && old->second.stamp == mark) {
+            kept.insert(files_.extract(old));
+            continue;
+        }
+        const auto text = read(f);
         if (!text) continue;
-        const bool before = scan.uses.other;
-        scan.uses.other = false;
-        bool material = false;
+        Scan scan;
+        scan.out.stamp = mark;
         if (gltf) {
-            scan.model(*text, fs::parent(*f));
+            scan.model(*text, fs::parent(f));
         } else if (glb) {
-            scan.model(glb_json(*text), fs::parent(*f));
+            scan.model(glb_json(*text), fs::parent(f));
         } else if (mtl) {
-            scan.library(*text, fs::parent(*f));
+            scan.library(*text, fs::parent(f));
         } else if (json) {
             const Json doc = Json::parse(*text, nullptr, false);
-            material = f->ends_with(".material.json") && doc.is_object();
-            if (material)
+            if (doc.is_discarded())
+                scan.lines(*text);
+            else if (f.ends_with(".material.json") && doc.is_object())
                 scan.material(doc);
-            else if (!doc.is_discarded())
+            else
                 scan.walk(doc);
-            else if (scan.mentions(*text))
-                scan.uses.other = true;
-        } else if (scan.mentions(*text)) {
-            scan.uses.other = true;
+        } else {
+            scan.lines(*text);
         }
-        if (scan.uses.other && !material) plain = true;
-        scan.uses.other = scan.uses.other || before;
+        kept.emplace(f, std::move(scan.out));
     }
-    scan.uses.data = scan.data && !scan.colour && !scan.uses.mesh && !plain;
-    return scan.uses;
+    files_ = std::move(kept);
+}
+
+VtUses VtUseIndex::uses_of(const std::string& path) const {
+    const auto names = [&](const std::vector<std::string>& texts) {
+        return std::any_of(texts.begin(), texts.end(),
+                           [&](const std::string& text) { return text.find(path) != std::string::npos; });
+    };
+    VtUses uses;
+    bool plain = false;  // a use that is not a shader material's texture
+    bool colour = false, data = false;
+    for (const auto& [name, file] : files_) {
+        if (name == path) continue;
+        uses.mesh = uses.mesh || file.mesh.count(path) > 0;
+        plain = plain || names(file.other);
+        colour = colour || names(file.colour);
+        data = data || names(file.data);
+    }
+    uses.other = plain || colour || data;
+    uses.data = data && !colour && !uses.mesh && !plain;
+    return uses;
+}
+
+VtUses vt_texture_uses(const std::string& path, const std::vector<std::string>& files, const VtReadFile& read) {
+    VtUseIndex index;
+    index.refresh(files, read);
+    return index.uses_of(path);
 }
 
 bool vt_mode_known(std::string_view mode) { return mode == "auto" || mode == "on" || mode == "off"; }
