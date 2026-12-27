@@ -1063,6 +1063,7 @@ struct Renderer::Impl {
     void collect_decals(DrawContext& ctx);
     bool warnedShadowBudget =
         false;  // one warning when point or spot lights lost their shadow to the atlas or view budget
+    bool warnedPagedLights = false;  // one warning when more lights ask for virtual shadow maps than can have one
     // SceneSettings.skyMaterial: the last material that could not draw the sky and was reported (one log line per
     // material).
     std::string warnedSkyMaterial;

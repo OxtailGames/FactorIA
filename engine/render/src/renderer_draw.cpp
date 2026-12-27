@@ -2868,8 +2868,8 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         return a.importance != b.importance ? a.importance > b.importance : a.id < b.id;
     });
     in.lights = pagedLights;
-    if (pagedLights.size() > std::size_t(render::kShadowPagedLights) && !warnedShadowBudget) {
-        warnedShadowBudget = true;
+    if (pagedLights.size() > std::size_t(render::kShadowPagedLights) && !warnedPagedLights) {
+        warnedPagedLights = true;
         FA_WARN(
             "render",
             "{} point, spot or area lights ask for a shadow and at most {} have one in virtual shadow maps: the least "
