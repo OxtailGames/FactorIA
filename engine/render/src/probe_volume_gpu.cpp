@@ -120,6 +120,10 @@ ShL2 probe_volume_resolve(const ProbeVolumeData& v, std::size_t probe, const Pro
     return out;
 }
 
+void probe_volume_pack_sh(const ShL2& sh, float* row) {
+    for (int i = 0; i < 4 * kPvShTexels; ++i) row[i] = i < 27 ? sh.c[i / 3][i % 3] : 0.0f;
+}
+
 // ---- the table --------------------------------------------------------------------------------------------------------------------
 
 namespace {
@@ -263,7 +267,7 @@ PvTable build_probe_table(const std::vector<PvBrick>& bricks, int maxLevel) {
     b.record.reserve(bricks.size());
     for (const PvBrick& brick : bricks) {
         b.record.push_back(b.texel_count());
-        b.push(float(brick.level), float(brick.at[0] - out.origin[0]), float(brick.at[1] - out.origin[1]),
+        b.push(float(brick.level + brick.flags), float(brick.at[0] - out.origin[0]), float(brick.at[1] - out.origin[1]),
                float(brick.at[2] - out.origin[2]));
         for (int k = 0; k < kProbeBrickProbes; ++k) out.texels.push_back(float(brick.blocks[std::size_t(k)]));
     }
@@ -358,8 +362,11 @@ PvSample probe_table_sample(const PvTable& table, const PvBlocks& blocks, float 
     for (int i = 0; i < count; ++i) {
         const int brickRec = list ? int(head[4 + i]) : rec;
         const float* brick = table.texels.data() + std::size_t(brickRec) * 4;
-        const int level = int(brick[0]);
+        const int code = int(brick[0]);
+        const int level = code & 15;
         const float cell = float(1 << level);
+        const bool open = !list && (code & kPvBrickOpen) != 0;  // a listed brick is read from up to a cell outside
+        const bool still = (code & kPvBrickStill) != 0;
         float spot[3] = {float(g[0]), float(g[1]), float(g[2])};
         float within = 1.0f, pull = 1.0f;
         if (list) {
@@ -395,7 +402,8 @@ PvSample probe_table_sample(const PvTable& table, const PvBlocks& blocks, float 
             const int x = i0[0] + d[0], y = i0[1] + d[1], z = i0[2] + d[2];
             const int block = int(brick[4 + x + 4 * y + 16 * z]);
             if (block < 0) continue;
-            const float* meta = blocks.texel(block, kGiBlockW - 1, kGiBlockH - 1);
+            static constexpr float kUnmoved[3] = {0.0f, 0.0f, 0.0f};
+            const float* meta = still ? kUnmoved : blocks.texel(block, kGiBlockW - 1, kGiBlockH - 1);
             const float to[3] = {(seen[0] - (brick[1] + float(x) * cell)) * minSpacing - meta[0],
                                  (seen[1] - (brick[2] + float(y) * cell)) * minSpacing - meta[1],
                                  (seen[2] - (brick[3] + float(z) * cell)) * minSpacing - meta[2]};
@@ -407,31 +415,31 @@ PvSample probe_table_sample(const PvTable& table, const PvBlocks& blocks, float 
                     const float back = std::max(0.0001f, (1.0f - dot(dir, *normal)) * 0.5f);
                     w *= back * back;
                 }
-                const Vec2 e = probe_oct_encode(dir);
-                const float tx = 1.0f + (e.x * 0.5f + 0.5f) * float(kProbeDepthTexels) - 0.5f,
-                            ty = 1.0f + (e.y * 0.5f + 0.5f) * float(kProbeDepthTexels) - 0.5f;
-                const int x0 = int(std::floor(tx)), y0 = int(std::floor(ty));
-                const float fx = tx - float(x0), fy = ty - float(y0);
-                float m[2] = {};
-                for (int t = 0; t < 4; ++t) {
-                    const float* texel = blocks.texel(block, x0 + (t & 1), y0 + (t >> 1));
-                    const float wt = ((t & 1) ? fx : 1.0f - fx) * ((t >> 1) ? fy : 1.0f - fy);
-                    m[0] += texel[0] * wt;
-                    m[1] += texel[1] * wt;
-                }
-                const float dn = std::min(dist / maxDistance, 1.0f);
-                if (dn > m[0]) {
-                    const float variance = std::max(m[1] - m[0] * m[0], 0.0f);
-                    const float dd = dn - m[0];
-                    const float cheb = variance / std::max(variance + dd * dd, 1e-12f);
-                    w *= cheb * cheb * cheb;
+                if (!open) {
+                    const Vec2 e = probe_oct_encode(dir);
+                    const float tx = 1.0f + (e.x * 0.5f + 0.5f) * float(kProbeDepthTexels) - 0.5f,
+                                ty = 1.0f + (e.y * 0.5f + 0.5f) * float(kProbeDepthTexels) - 0.5f;
+                    const int x0 = int(std::floor(tx)), y0 = int(std::floor(ty));
+                    const float fx = tx - float(x0), fy = ty - float(y0);
+                    float m[2] = {};
+                    for (int t = 0; t < 4; ++t) {
+                        const float* texel = blocks.texel(block, x0 + (t & 1), y0 + (t >> 1));
+                        const float wt = ((t & 1) ? fx : 1.0f - fx) * ((t >> 1) ? fy : 1.0f - fy);
+                        m[0] += texel[0] * wt;
+                        m[1] += texel[1] * wt;
+                    }
+                    const float dn = std::min(dist / maxDistance, 1.0f);
+                    if (dn > m[0]) {
+                        const float variance = std::max(m[1] - m[0] * m[0], 0.0f);
+                        const float dd = dn - m[0];
+                        const float cheb = variance / std::max(variance + dd * dd, 1e-12f);
+                        w *= cheb * cheb * cheb;
+                    }
                 }
             }
             if (!(w > 0.0f)) continue;
-            for (int n = 0; n < 9; ++n) {
-                const float* sh = blocks.texel(block, n, kGiBlockH - 1);
-                here.c[n] += Vec3{sh[0], sh[1], sh[2]} * w;
-            }
+            for (int value = 0; value < 27; ++value)
+                here.c[value / 3][value % 3] += blocks.texel(block, value / 4, kGiBlockH - 1)[value % 4] * w;
             total += w;
             ++used;
         }
@@ -531,11 +539,24 @@ std::vector<PvCell> build_cells(const ProbeVolumeData& data, int coarse) {
 
 }  // namespace
 
+std::vector<float> probe_sight(const ProbeVolumeData& data) {
+    std::vector<float> out(data.probe_count(), 0.0f);
+    if (!data.consistent()) return out;
+    for (std::size_t p = 0; p < out.size(); ++p) {
+        const float* depth = data.depth.data() + p * std::size_t(kProbeDepthFloats);
+        float least = 1.0f;
+        for (int t = 0; t < kProbeDepthFloats; t += 2) least = std::min(least, depth[t]);
+        out[p] = least;
+    }
+    return out;
+}
+
 std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel) {
     auto part = std::make_shared<PvPart>();
     part->data = std::move(data);
     if (part->data.boundsLo.x > part->data.boundsHi.x) part->data.find_bounds();
     part->cells = build_cells(part->data, coarseLevel);
+    part->sight = probe_sight(part->data);
     return part;
 }
 
@@ -588,10 +609,10 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
         if (n <= std::uint64_t(pool_ / 4)) break;
     }
     for (std::size_t vi = 0; vi < volumes.size(); ++vi)
-        add_part(int(vi), &volumes[vi], build_cells(volumes[vi], coarse), nullptr);
+        add_part(int(vi), &volumes[vi], build_cells(volumes[vi], coarse), probe_sight(volumes[vi]), nullptr);
 }
 
-int PvResidency::add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells,
+int PvResidency::add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::vector<float> sight,
                           std::shared_ptr<const void> owner) {
     int at = 0;
     if (freeParts_.empty()) {
@@ -606,6 +627,8 @@ int PvResidency::add_part(int table, const ProbeVolumeData* data, std::vector<Pv
     v.data = data;
     v.owner = std::move(owner);
     v.cells = std::move(cells);
+    v.sight = std::move(sight);
+    v.sight.resize(data->probe_count(), 0.0f);
     v.refs.assign(data->probe_count(), 0);
     v.slot.assign(data->probe_count(), -1);
     v.up.assign(data->probe_count(), 0);
@@ -793,14 +816,27 @@ std::vector<PvBrick> PvResidency::shown(int table) const {
         if (probe < 0 || v.slot[std::size_t(probe)] < 0) return std::int32_t(-1);
         return std::int32_t(kPvFirstBlock) + v.slot[std::size_t(probe)];
     };
+    // Takes away the flags of `b` that probe `p` of `v` does not allow. The farthest a point of one of the brick's cells is
+    // from a corner of that cell: the diagonal, the 0.2 spacings the point is pushed off its surface (0.25, for the floats),
+    // and what the bake moved the probe. The depth map holds half floats, hence the margin (1 is exact).
+    auto judge = [](PvBrick& b, const Part& v, std::size_t p) {
+        const Vec3 moved = p < v.data->offsets.size() ? v.data->offsets[p] : Vec3{};
+        if (moved.x != 0.0f || moved.y != 0.0f || moved.z != 0.0f) b.flags &= ~kPvBrickStill;
+        const float farthest = (1.7320508f * float(1 << b.level) + 0.25f) * v.data->minSpacing + length(moved);
+        const float need = farthest / std::max(v.data->maxDistance, 1.0e-4f);
+        if (need >= 1.0f ? v.sight[p] < 1.0f : v.sight[p] < need + 1.0f / 512.0f) b.flags &= ~kPvBrickOpen;
+    };
     auto fine = [&](const Part& v, const PvCell& c) {
         for (std::uint32_t bi : c.bricks) {
             const ProbeBrick& from = v.data->bricks[bi];
             PvBrick b;
             b.at = from.at;
             b.level = int(from.level);
-            for (std::size_t k = 0; k < std::size_t(kProbeBrickProbes); ++k)
+            b.flags = kPvBrickOpen | kPvBrickStill;
+            for (std::size_t k = 0; k < std::size_t(kProbeBrickProbes); ++k) {
                 b.blocks[k] = block(v, std::int32_t(from.probes[k]));
+                if (b.blocks[k] >= 0) judge(b, v, from.probes[k]);
+            }
             out.push_back(b);
         }
     };
@@ -833,9 +869,14 @@ std::vector<PvBrick> PvResidency::shown(int table) const {
         b.at = first.at;
         b.level = first.level;
         b.blocks.fill(-1);
+        b.flags = kPvBrickOpen | kPvBrickStill;
         for (std::size_t k = i; k < next; ++k)
-            for (std::size_t n = 0; n < std::size_t(kProbeBrickProbes); ++n)
-                if (b.blocks[n] < 0) b.blocks[n] = block(*cells[k].first, cells[k].second->corner[n]);
+            for (std::size_t n = 0; n < std::size_t(kProbeBrickProbes); ++n) {
+                if (b.blocks[n] >= 0) continue;
+                const std::int32_t probe = cells[k].second->corner[n];
+                b.blocks[n] = block(*cells[k].first, probe);
+                if (b.blocks[n] >= 0) judge(b, *cells[k].first, std::size_t(probe));
+            }
         out.push_back(b);
     }
     return out;

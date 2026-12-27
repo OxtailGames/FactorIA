@@ -139,7 +139,7 @@ vec4 vol_pv(vec3 p) {
         for (int j = 0; j < bricks; ++j) {
             int at = list ? int(fa_light_texel(base + rec + 1 + j / 4)[j & 3]) : rec;
             vec4 brick = fa_light_texel(base + at);
-            float cell = float(1 << int(brick.x + 0.5));
+            float cell = float(1 << (int(brick.x + 0.5) & 15));
             vec3 spot = g;
             float within = 1.0;
             float pull = 1.0;

@@ -285,6 +285,24 @@ vec4 pv_fetch(int x, int y) {
     return texelFetch(sampler2D(probe_tex, probe_smp), ivec2(x, y), 0);
 }
 
+// Coefficient n of the block whose SH row is at (left, y) of the source: the blend of the two sets + the sky the probe sees.
+// `prow` = the row of its volume's parameters, `hours` = the row of the source where its other sets start.
+vec3 pv_light(int left, int y, int n, int prow, int hours) {
+    vec4 head = pv_fetch(0, prow);
+    int first = int(head.x + 0.5);
+    int second = int(head.y + 0.5);
+    vec3 c = pv_fetch(left + n, y).rgb;
+    vec3 a = first == 0 ? c : pv_fetch(left + n, hours + first - 1).rgb;
+    vec3 b = second == 0 ? c : pv_fetch(left + n, hours + second - 1).rgb;
+    vec3 light = mix(a, b, head.z);
+    if (head.w > 0.5) {
+        for (int j = 0; j < 9; ++j) {
+            light += pv_fetch(1 + n * 9 + j, prow).rgb * pv_fetch(left + j, y).a;
+        }
+    }
+    return clamp(light, -65000.0, 65000.0);
+}
+
 void main() {
     int x = int(src.x) + int(floor(gl_FragCoord.x - dst.x));
     int y = int(src.y) + int(floor(gl_FragCoord.y - dst.y));
@@ -292,21 +310,19 @@ void main() {
     int col = x / 10;
     int row = y / 11;
     int lx = x - col * 10;
-    if (y - row * 11 == 10 && lx < 9) {
+    if (y - row * 11 == 10 && lx < 7) {
+        // Texel lx of the atlas' SH row holds values 4 lx .. 4 lx + 3 of the 27 (probe_volume_pack_sh): parts of two
+        // coefficients, or of the last one alone.
         int prow = int(src.z) + int(pv_fetch(col * 10 + 9, y).w + 0.5) - 1;
-        vec4 head = pv_fetch(0, prow);
-        int first = int(head.x + 0.5);
-        int second = int(head.y + 0.5);
         int hours = int(dst.z) + row * 11;
-        vec3 a = first == 0 ? c.rgb : pv_fetch(x, hours + first - 1).rgb;
-        vec3 b = second == 0 ? c.rgb : pv_fetch(x, hours + second - 1).rgb;
-        vec3 light = mix(a, b, head.z);
-        if (head.w > 0.5) {
-            for (int j = 0; j < 9; ++j) {
-                light += pv_fetch(1 + lx * 9 + j, prow).rgb * pv_fetch(col * 10 + j, y).a;
-            }
-        }
-        c = vec4(clamp(light, -65000.0, 65000.0), 1.0);
+        int n = (4 * lx) / 3;
+        int off = 4 * lx - 3 * n;
+        vec3 a = pv_light(col * 10, y, n, prow, hours);
+        vec3 b = vec3(0.0);
+        if (n < 8) { b = pv_light(col * 10, y, n + 1, prow, hours); }
+        c = vec4(a, b.r);
+        if (off == 1) { c = vec4(a.gb, b.rg); }
+        if (off == 2) { c = vec4(a.b, b); }
     }
     frag_color = c;
 }

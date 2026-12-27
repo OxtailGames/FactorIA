@@ -382,7 +382,8 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
 - **Two images.** A block is uploaded once into a source image (the depth map and one SH row with the sky visibility in alpha; a second block holds the
   rows of the other hour sets);
   a draw resolves it into the atlas: the blend of the two hours plus the sky the probe sees times the present sky's SH. The parameters
-  of the hour and the sky are one row per volume of the source, so a change of them redraws SH rows and uploads no block.
+  of the hour and the sky are one row per volume of the source, so a change of them redraws SH rows and uploads no block. The
+  atlas' SH row holds the 27 values one after another in seven texels (`probe_volume_pack_sh`), not a texel per coefficient.
 - **Residency** (`PvResidency`). By cell: the box of a brick of the coarse level, the finest whose lattice points take a quarter of the
   pool at most. A cell holds all its bricks or the one coarse brick that covers it. The coarse brick of every cell comes first, then
   whole cells nearest to any eye (a fine one counts a metre nearer). A cell shows a level once all its probes are up. The first frame of
@@ -392,7 +393,9 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   planned it.
 - **Table.** Per volume, in the view's light data texture (view 24): a grid of root cells, under each an octree down to the brick (its
   level, corner and the 64 slots); a leaf outside every brick lists the bricks within one cell. Built from the bricks the residency
-  shows, so the pixel never sees a slot that is not uploaded. `probe_table_sample` walks it as the shader does, and the tests compare it
+  shows, so the pixel never sees a slot that is not uploaded. The level carries two flags (`kPvBrickOpen`, `kPvBrickStill`): no probe
+  of the brick hides anything from a point of its cells (the smallest mean of each depth map, taken when the data is read), so the
+  pixel reads no depth moments; the bake moved none, so it reads no offset. A brick read through a list is never open. `probe_table_sample` walks it as the shader does, and the tests compare it
   with `sample_probe_volume`.
 - **Pixel.** `fa_pv_apply` takes at most 8 volumes, one brick each, the finest first, each the part of the fragment the ones before
   left. It shares no call with `fa_gi_grid`: its result is the grid chain's first value (see the Metal note above `fa_indirect_diffuse`).

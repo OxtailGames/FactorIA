@@ -350,7 +350,7 @@ void PvSystem::reset_chunks(const LightmapSetAsset& set, int pool) {
         const ProbeVolumeData& v = volumes[i];
         if (v.probe_count() > 0) {  // bricks of no world cell: whole, as in a scene that is not streamed
             std::shared_ptr<PvPart> part = prepare_probe_part(v, coarseLevel_);
-            residency_.add_part(int(i), &part->data, std::move(part->cells), part);
+            residency_.add_part(int(i), &part->data, std::move(part->cells), std::move(part->sight), part);
             continue;
         }
         const auto header = std::make_shared<const ProbeVolumeData>(v);
@@ -428,7 +428,7 @@ void PvSystem::take_chunk(Chunk& c) {
         return;
     }
     const std::shared_ptr<PvPart> part = std::static_pointer_cast<PvPart>(result.value);
-    c.part = residency_.add_part(c.volume, &part->data, std::move(part->cells), part);
+    c.part = residency_.add_part(c.volume, &part->data, std::move(part->cells), std::move(part->sight), part);
     c.state = Chunk::State::In;
 }
 

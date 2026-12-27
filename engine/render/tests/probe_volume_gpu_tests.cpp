@@ -113,12 +113,7 @@ struct Store : PvBlocks {
             probe_volume_block(v, u.probe, block);
             const ShL2 sh =
                 probe_volume_resolve(v, u.probe, hours[std::size_t(u.volume)], &skies[std::size_t(u.volume)]);
-            float* row = block + 4 * std::size_t((kGiBlockH - 1) * kGiBlockW);
-            for (std::size_t k = 0; k < 9; ++k) {
-                row[4 * k] = sh.c[k].x;
-                row[4 * k + 1] = sh.c[k].y;
-                row[4 * k + 2] = sh.c[k].z;
-            }
+            probe_volume_pack_sh(sh, block + 4 * std::size_t((kGiBlockH - 1) * kGiBlockW));
             if (half)
                 for (int i = 0; i < kPvBlockFloats; ++i) block[i] = through_half(block[i]);
         }
@@ -235,6 +230,58 @@ TEST_CASE("Probe volume table: reading through it is sample_probe_volume at 1,00
         MESSAGE("worst sh " << worst << ", worst coverage " << worstCover << ", table texels "
                             << table.texels.size() / 4 << " for " << table.bricks << " bricks and " << table.lists
                             << " lists");
+    }
+}
+
+TEST_CASE("Probe volume table: a brick is marked open or still only when every probe of it is") {
+    std::vector<ProbeVolumeData> volumes = one_volume(true);  // every probe sees to maxDistance
+    for (Vec3& o : volumes[0].offsets) o = {};
+    // One probe that something hides nearby, another the bake moved. Valid ones: the others are never read, so never judged.
+    const auto valid = [&](const ProbeBrick& b) {
+        const auto it = std::find_if(b.probes.begin(), b.probes.end(),
+                                     [&](std::uint32_t p) { return volumes[0].valid[std::size_t(p)] != 0; });
+        REQUIRE(it != b.probes.end());
+        return *it;
+    };
+    const std::uint32_t hiding = valid(volumes[0].bricks.front()), moved = valid(volumes[0].bricks.back());
+    float* depth = volumes[0].depth.data() + std::size_t(hiding) * std::size_t(kProbeDepthFloats);
+    depth[0] = 0.01f;  // the mean and the mean of the square of one texel of its depth map
+    depth[1] = 0.0001f;
+    volumes[0].offsets[moved] = {volumes[0].minSpacing * 0.1f, 0.0f, 0.0f};
+
+    Rig w{volumes};
+    const ProbeVolumeData& v = w.volumes[0];
+    w.hours[0] = probe_hour_blend(v.hours, 11.0f);
+    w.start(int(v.probe_count()));
+    w.settle({{0, 1, 0}});
+    const std::vector<PvBrick> shown = w.residency.shown(0);
+    REQUIRE(shown.size() == v.bricks.size());
+    int hidden = 0, pushed = 0;
+    for (const PvBrick& b : shown) {
+        const auto from = std::find_if(v.bricks.begin(), v.bricks.end(),
+                                       [&](const ProbeBrick& a) { return a.at == b.at && int(a.level) == b.level; });
+        REQUIRE(from != v.bricks.end());
+        const bool hides = std::find(from->probes.begin(), from->probes.end(), hiding) != from->probes.end();
+        const bool shifts = std::find(from->probes.begin(), from->probes.end(), moved) != from->probes.end();
+        CHECK(((b.flags & kPvBrickOpen) == 0) == hides);
+        CHECK(((b.flags & kPvBrickStill) == 0) == shifts);
+        hidden += hides ? 1 : 0;
+        pushed += shifts ? 1 : 0;
+    }
+    CHECK(hidden > 0);
+    CHECK(pushed > 0);
+    CHECK(hidden < int(shown.size()));
+    CHECK(pushed < int(shown.size()));
+    // What the flags leave out changes nothing.
+    const PvTable table = w.table(0);
+    for (const Vec3& p : points(v, 400, 13)) {
+        CAPTURE(p.x);
+        CAPTURE(p.y);
+        CAPTURE(p.z);
+        const ProbeVolumeSample cpu = sample_probe_volume(v, p, w.hours[0], &w.skies[0]);
+        const PvSample gpu = probe_table_sample(table, w.store, v.minSpacing, v.maxDistance, p, nullptr, nullptr);
+        REQUIRE(gpu.coverage == doctest::Approx(cpu.coverage).epsilon(0.001).scale(1.0));
+        if (cpu.coverage > 0.01f) REQUIRE(far_apart(gpu.sh, cpu.sh) < 0.002f);
     }
 }
 

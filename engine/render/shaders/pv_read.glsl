@@ -72,9 +72,13 @@ vec4 fa_pv_volume(int region, int vol, vec3 n, vec3 v, out float spacing, out ve
     int probes = 8 + int(h2.w);  // h2.w is 0: a bound the compiler cannot unroll (see fa_gi_grid)
     for (int i = 0; i < count; ++i) {
         int at = list ? int(fa_light_texel(base + rec + 1 + i / 4)[i & 3]) : rec;
-        vec4 brick = fa_light_texel(base + at);
-        int level = int(brick.x + 0.5);
+        vec4 brick = head;  // without a list the leaf IS the brick
+        if (list) { brick = fa_light_texel(base + at); }
+        int code = int(brick.x + 0.5);  // the level, and above it what the loop may leave out (probe_volume_gpu.h)
+        int level = code & 15;
         float cell = float(1 << level);
+        bool open = !list && (code & 16) != 0;  // a listed brick is read from up to a cell outside
+        bool still = (code & 32) != 0;
         vec3 spot = g;
         float within = 1.0;
         float pull = 1.0;
@@ -108,28 +112,37 @@ vec4 fa_pv_volume(int region, int vol, vec3 n, vec3 v, out float spacing, out ve
             if (blk >= 0) { present += 0.125; }
             if (!(w > 0.0) || blk < 0) { continue; }
             vec2 org = vec2(float(blk % 102) * 10.0, 1024.0 + float(blk / 102) * 11.0);  // gi_block_origin
-            vec4 meta = fa_gi_fetch(org + vec2(9.5, 10.5));  // rgb: how far the bake moved the probe
-            vec3 toPoint = (seen - (brick.yzw + p * cell)) * minSpacing - meta.xyz;
+            vec3 moved = vec3(0.0);  // how far the bake moved the probe
+            if (!still) { moved = fa_gi_fetch(org + vec2(9.5, 10.5)).rgb; }
+            vec3 toPoint = (seen - (brick.yzw + p * cell)) * minSpacing - moved;
             float dist = length(toPoint);
             if (dist > 1.0e-4) {
                 vec3 dir = toPoint / dist;
                 float back = max(0.0001, (1.0 - dot(dir, n)) * 0.5);
                 w *= back * back;
-                vec2 mom = fa_gi_fetch(org + vec2(1.0) + (fa_oct_encode(dir) * 0.5 + vec2(0.5)) * 8.0).rg;
-                float dn = min(dist / h2.y, 1.0);
-                if (dn > mom.x) {
-                    float variance = max(mom.y - mom.x * mom.x, 0.0);
-                    float dd = dn - mom.x;
-                    float cheb = variance / max(variance + dd * dd, 1.0e-12);
-                    w *= cheb * cheb * cheb;
+                if (!open) {
+                    vec2 mom = fa_gi_fetch(org + vec2(1.0) + (fa_oct_encode(dir) * 0.5 + vec2(0.5)) * 8.0).rg;
+                    float dn = min(dist / h2.y, 1.0);
+                    if (dn > mom.x) {
+                        float variance = max(mom.y - mom.x * mom.x, 0.0);
+                        float dd = dn - mom.x;
+                        float cheb = variance / max(variance + dd * dd, 1.0e-12);
+                        w *= cheb * cheb * cheb;
+                    }
                 }
             }
             if (!(w > 0.0)) { continue; }
             vec2 shRow = org + vec2(0.5, 10.5);
-            vec3 irr = fa_gi_fetch(shRow).rgb * b0 + fa_gi_fetch(shRow + vec2(1.0, 0.0)).rgb * b1 + fa_gi_fetch(shRow + vec2(2.0, 0.0)).rgb * b2 +
-                       fa_gi_fetch(shRow + vec2(3.0, 0.0)).rgb * b3 + fa_gi_fetch(shRow + vec2(4.0, 0.0)).rgb * b4 +
-                       fa_gi_fetch(shRow + vec2(5.0, 0.0)).rgb * b5 + fa_gi_fetch(shRow + vec2(6.0, 0.0)).rgb * b6 +
-                       fa_gi_fetch(shRow + vec2(7.0, 0.0)).rgb * b7 + fa_gi_fetch(shRow + vec2(8.0, 0.0)).rgb * b8;
+            // The nine coefficients' 27 values one after another in seven texels (probe_volume_pack_sh).
+            vec4 s0 = fa_gi_fetch(shRow);
+            vec4 s1 = fa_gi_fetch(shRow + vec2(1.0, 0.0));
+            vec4 s2 = fa_gi_fetch(shRow + vec2(2.0, 0.0));
+            vec4 s3 = fa_gi_fetch(shRow + vec2(3.0, 0.0));
+            vec4 s4 = fa_gi_fetch(shRow + vec2(4.0, 0.0));
+            vec4 s5 = fa_gi_fetch(shRow + vec2(5.0, 0.0));
+            vec4 s6 = fa_gi_fetch(shRow + vec2(6.0, 0.0));
+            vec3 irr = s0.rgb * b0 + vec3(s0.a, s1.rg) * b1 + vec3(s1.ba, s2.r) * b2 + s2.gba * b3 + s3.rgb * b4 +
+                       vec3(s3.a, s4.rg) * b5 + vec3(s4.ba, s5.r) * b6 + s5.gba * b7 + s6.rgb * b8;
             here += irr * w;
             total += w;
         }

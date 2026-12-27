@@ -35,6 +35,7 @@ inline constexpr int kPvMaxViewVolumes = 8;         // volumes a view's shader k
 inline constexpr int kPvMaxNearList = 8;            // bricks a leaf outside every brick lists
 inline constexpr int kPvMaxRootCells = 4096;        // of the table's root grid
 inline constexpr int kPvBlockFloats = kGiBlockW * kGiBlockH * 4;
+inline constexpr int kPvShTexels = 7;                              // of an atlas block's SH row (probe_volume_pack_sh)
 inline constexpr int kPvBrickTexels = 1 + kProbeBrickProbes / 4;  // header, then the blocks of the 64 probes
 inline constexpr int kPvVolumeTexels = 5;                         // of a volume's header in a view's light data
 inline constexpr int kPvSourceWidth = kGiBlocksPerRow * kGiBlockW;
@@ -54,19 +55,28 @@ GiTexel probe_volume_source_origin(int slot, int pool, bool hours);
 // ---- blocks -----------------------------------------------------------------------------------------------------------------------
 
 // The block of probe `probe`: the depth map with its border (mean, mean^2 in r, g), the first set of light in the SH row with the
-// sky visibility in alpha, and in the meta texel the probe's offset from its lattice point. kPvBlockFloats floats.
+// sky visibility in alpha, and in the meta texel the probe's offset from its lattice point. kPvBlockFloats floats. This is the
+// block of the SOURCE image; the atlas' block, which the pixel reads, differs in its SH row (probe_volume_pack_sh).
 void probe_volume_block(const ProbeVolumeData& v, std::size_t probe, float* out);
 // The sets of light after the first: set 1 + r in row r (nine texels). kPvBlockFloats floats, zeros where there is no set.
 void probe_volume_hour_block(const ProbeVolumeData& v, std::size_t probe, float* out);
 // What the GPU's resolve writes in the SH row: the blend of the two sets plus the sky the probe sees. `sky` null: no sky part.
 ShL2 probe_volume_resolve(const ProbeVolumeData& v, std::size_t probe, const ProbeHourBlend& hours,
                           const ProbeSkyTransfer* sky);
+// The SH row of an atlas block as fs_pv_resolve writes it: the 27 values of the nine coefficients one after another in
+// kPvShTexels texels, so the pixel reads the light with seven fetches. `row` is the start of the SH row.
+void probe_volume_pack_sh(const ShL2& sh, float* row);
 
 // ---- the table --------------------------------------------------------------------------------------------------------------------
+
+// What the reader may leave out for a brick (PvBrick::flags; in its record they sit above the level: level + flags).
+inline constexpr int kPvBrickOpen = 16;   // no probe of it hides anything from a point of its cells: no depth moments
+inline constexpr int kPvBrickStill = 32;  // no probe of it was moved by the bake: no meta texel
 
 struct PvBrick {
     ProbeCell at{};  // lattice coordinate of its first probe
     int level = 0;
+    int flags = 0;  // kPvBrickOpen, kPvBrickStill
     std::array<std::int32_t, kProbeBrickProbes> blocks{};  // atlas block of each probe, -1 = none
 };
 
@@ -138,7 +148,10 @@ struct PvCell {
 struct PvPart {
     ProbeVolumeData data;
     std::vector<PvCell> cells;
+    std::vector<float> sight;  // probe_sight of the data
 };
+// Per probe: how far it sees in every direction, the smallest mean of its depth moments (of maxDistance, 1 = nothing near).
+std::vector<float> probe_sight(const ProbeVolumeData& data);
 std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel);
 
 // The coarse level of volumes of which only the header and the directory are read (and of whole ones beside them): the finest
@@ -154,8 +167,10 @@ public:
     void reset(const std::vector<ProbeVolumeData>& volumes, int pool);
     // `tables` volumes and no part yet (add_part).
     void reset_streamed(int tables, int pool);
-    // A part of volume `table`: `data` and `cells` (prepare_probe_part), which `owner` keeps alive. Returns the part's number.
-    int add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::shared_ptr<const void> owner);
+    // A part of volume `table`: `data`, `cells` and `sight` (prepare_probe_part), which `owner` keeps alive. Returns the part's
+    // number.
+    int add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::vector<float> sight,
+                 std::shared_ptr<const void> owner);
     // Gives a part's blocks back and forgets it.
     void remove_part(int part);
     void clear();
@@ -198,6 +213,7 @@ private:
         const ProbeVolumeData* data = nullptr;
         std::shared_ptr<const void> owner;
         std::vector<PvCell> cells;
+        std::vector<float> sight;         // probe_sight
         std::vector<std::uint16_t> refs;  // cells that hold each probe
         std::vector<std::int32_t> slot;   // -1 = none
         std::vector<std::uint8_t> up;     // its block has been uploaded

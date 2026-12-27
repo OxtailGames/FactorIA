@@ -53,12 +53,7 @@ struct TwinBlocks : render::PvBlocks {
         float* block = data.data() + std::size_t(u.slot) * render::kPvBlockFloats;
         render::probe_volume_block(v, u.probe, block);
         const ShL2 sh = render::probe_volume_resolve(v, u.probe, {}, &sky);
-        float* row = block + 4 * std::size_t((render::kGiBlockH - 1) * render::kGiBlockW);
-        for (std::size_t k = 0; k < 9; ++k) {
-            row[4 * k] = sh.c[k].x;
-            row[4 * k + 1] = sh.c[k].y;
-            row[4 * k + 2] = sh.c[k].z;
-        }
+        render::probe_volume_pack_sh(sh, block + 4 * std::size_t((render::kGiBlockH - 1) * render::kGiBlockW));
     }
 };
 // The same probes on the CPU: the residency the renderer plans for one camera, its blocks and a table per volume.
