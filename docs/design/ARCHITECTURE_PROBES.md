@@ -396,4 +396,12 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   The `render.debug_view` view `probeVolumes` paints what it read.
 - **Fog.** `vol_pv` reads the finest volume alone at four points of the part of the ray inside the volumes' boxes, without the backface
   weight and the bias.
-- **Not done.** The renderer reads the whole `.probes` file with the scene: chunks by world cell are not loaded one by one.
+- **Streaming.** With a streamed world (`WorldStreamer::cell_set`, a versioned `WorldCellSet` the engine gives the renderer
+  every frame, `Renderer::set_streamed_cells`), `Assets` reads the header and directory of the `.probes` file only, and
+  `PvSystem::stream` reads each wanted chunk with its own `IoQueue` (`fs::read_range`, then `decode_probe_chunk` and
+  `prepare_probe_part` on the job). A chunk is one **part** of the residency: `add_part` when it is taken, `remove_part` when its
+  cell leaves; a table merges the cells that two parts share. The coarse level comes from the directory's probe counts, so it
+  does not depend on what is in. A chunk is wanted when its cell is in the world or on its way in, or the world index has no
+  such cell. Four reads in flight, two taken a frame (one without job threads, on the main thread). Another scene cancels
+  everything; `probe_volumes_ready` is the `probesReady` of `world.stream_status`. `Renderer::light_probes` (reports, the
+  editor's bricks) reads the whole file on its own the first time it is asked.

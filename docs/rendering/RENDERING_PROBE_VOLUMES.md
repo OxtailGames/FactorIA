@@ -120,6 +120,14 @@ spacing whose probes take a quarter of the pool at most), and the parts nearest 
 surface is never left without light by a full pool. The blocks arrive over a few frames (128 a frame) after the first one, which uploads
 all of them; a still camera uploads nothing. A scene without a `ProbeVolume` draws as before: no pass, no texture, the same pixels.
 
+In a streamed world (`StreamedWorld`) the probes follow the cells. The renderer reads the header and the directory of the
+`.probes` file with the scene, then the chunk of each world cell on a job when the cell loads, and gives its blocks back
+when the cell unloads; a read still in flight is cancelled. A brick belongs to the cell that holds its centre; one outside
+every cell of the world index is always read. The nearest cells are read first, four at a time, and two are taken in a
+frame. A loaded cell has no probe light until its chunk is in: `world.stream_status` `probesReady` says when everything of
+the loaded cells is there, and a screenshot waits for it. Without world streaming (the editor outside Play, a
+`cellSize` of 0 in the bake), and on a GPU that cannot light the pixels by volumes, the whole file is read with the scene.
+
 `render.debug_view {"view":"probeVolumes"}` paints each mesh by the brick its pixels read: green, yellow, orange or red by level (finest
 first), a checker of the probe cells, magenta where probes are not used (inside geometry, or not loaded), dark where no volume answers.
 
@@ -138,5 +146,4 @@ where the component's `showGizmo` is on and its entity is active (512 boxes at m
 
 ## Not done yet
 
-Loading a streamed world's chunks one by one (the whole file is read with the scene) and probes that update while the game runs. A baked
-volume does not change when a wall breaks or a lamp moves: use a `RealtimeGI` grid for that.
+Probes that update while the game runs. A baked volume does not change when a wall breaks or a lamp moves: use a `RealtimeGI` grid for that.
