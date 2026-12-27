@@ -308,7 +308,7 @@ void PvSystem::write_blocks(PvBatch& batch) {
         }
         const int width = int(end - first) * kGiBlockW;
         const int rowBytes = (width * kBytesPerTexel + 255) / 256 * 256;
-        const std::size_t main = batch.reserve(width, kGiBlockH, rowBytes, at.x, at.y);
+        const std::size_t first_at = batch.reserve(width, kGiBlockH, rowBytes, at.x, at.y);
         std::size_t more = 0;
         if (hours) {
             const GiTexel to = probe_volume_source_origin(uploads_[first].slot, pool, true);
@@ -316,7 +316,7 @@ void PvSystem::write_blocks(PvBatch& batch) {
         }
         for (std::size_t i = first; i < end; ++i) {
             const std::size_t x = (i - first) * std::size_t(kGiBlockW * kBytesPerTexel);
-            places[i] = {main + x, more + x, rowBytes, hours};
+            places[i] = {first_at + x, more + x, rowBytes, hours};
         }
     }
     rjobs::run("render.probe_blocks", rjobs::split(uploads_.size(), 64, 128), [&](const jobs::Chunk& chunk) {
