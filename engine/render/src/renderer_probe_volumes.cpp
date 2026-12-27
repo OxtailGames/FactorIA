@@ -98,9 +98,19 @@ int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAs
     if (!asItIs || !mainPlanned_) lastEyes_.assign(eyes.begin(), eyes.end());
     mainPlanned_ = mainPlanned_ || !asItIs;
     if (filling_) stream(world);  // a streamed set's first reads start with the frame that finds it
-    residency_.plan(lastEyes_);
+    plan_residency();
     active_ = true;
     return probe_volume_atlas_height(residency_.pool());
+}
+
+void PvSystem::plan_residency() {
+    if (captureEye_.empty()) {
+        residency_.plan(lastEyes_);
+    } else {
+        std::vector<Vec3> eyes = lastEyes_;
+        eyes.insert(eyes.end(), captureEye_.begin(), captureEye_.end());
+        residency_.plan(eyes);
+    }
 }
 
 bool PvSystem::ensure_images(gpu::Device& device) {
@@ -490,7 +500,7 @@ int PvSystem::complete() {
             ++missing;
         }
     }
-    residency_.plan(lastEyes_);
+    plan_residency();
     if (missing > 0 || !residency_.settled()) {
         everyUpload_ = true;
         ++missing;

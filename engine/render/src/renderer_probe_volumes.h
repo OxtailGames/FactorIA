@@ -53,7 +53,7 @@ public:
     // The frame's start: takes a new bake, drops one that is gone and plans what is resident for `eyes` (in the baked world's
     // coordinates). Returns the height the probe atlas needs, 0 when no volume lights this frame (and then nothing is held).
     // `asItIs`: a capture's camera. A pool planned for a picture's cameras is left for them; one that never was is planned
-    // for `eyes`.
+    // for `eyes`. While capture_eye() holds one, the pool is planned for it as well.
     int plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
              int presetBlocks, bool asItIs = false);
     // After plan() > 0, with the atlas at least that tall: the uploads of this frame, the parameters of the hour and the sky,
@@ -72,6 +72,9 @@ public:
     // cancelled), the ones whose cell came in are read on a job, and what the jobs have read is taken (in an exact run, what
     // they were given by an earlier call, waiting for it). Another scene than the one planned for cancels everything.
     void stream(const World& world);
+    // A reflection probe's capture is under way: its eye (in the baked world's coordinates) is planned for together with the
+    // picture's cameras, until this is called with null.
+    void capture_eye(const Vec3* eye) { captureEye_.assign(eye, eye ? eye + 1 : eye); }
     // For a picture that is asked for: reads every wanted chunk now, waiting for the jobs, and has the next update() upload all
     // the plan asks. Returns how much was missing (0: the next picture would be the same).
     int complete();
@@ -104,6 +107,7 @@ private:
     };
 
     bool ensure_images(gpu::Device& device);
+    void plan_residency();  // for lastEyes_ and captureEye_
     void reset_chunks(const LightmapSetAsset& set, int pool);
     void drop_chunks();
     void want_chunks();           // `wanted` of each chunk from cells_, and the ones no longer wanted go
@@ -136,6 +140,7 @@ private:
     bool everyUpload_ = false;        // the next update() has no budget (complete())
     bool mainPlanned_ = false;        // the set was planned for a picture's cameras: a capture reads the pool as it is
     std::vector<Vec3> lastEyes_;      // the order the chunks are read in
+    std::vector<Vec3> captureEye_;    // capture_eye(): none or one
     ProbeSkyCache skies_;
     std::vector<ProbeVolumeRead> reads_;
 

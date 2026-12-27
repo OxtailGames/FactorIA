@@ -119,8 +119,9 @@ and web. When everything fits, the camera does not matter. When it does not, eac
 spacing whose probes take a quarter of the pool at most), and the parts nearest the cameras get all their probes while they fit, so a
 surface is never left without light by a full pool. The first frame after a load uploads the coarse level of everything, and in a
 streamed world the frame a cell's chunk arrives uploads its coarse level (up to a quarter of the pool); the rest arrives at 32
-blocks a frame. A screenshot or a capture by command waits for all of it. A capture from another camera reads
-the pool as the game's cameras have it. A still camera uploads nothing. A scene without a `ProbeVolume` draws as before: no pass, no texture, the same pixels.
+blocks a frame. A screenshot or a capture by command waits for every block the pool's plan asks for. That plan is the game cameras': where the pool
+is short, a screenshot from another camera shows the parts far from them at their coarse level. A reflection probe's capture by
+command plans for the probe's position and those cameras together, and the picture takes its blocks back over the next frames. A still camera uploads nothing. A scene without a `ProbeVolume` draws as before: no pass, no texture, the same pixels.
 
 A GPU that cannot make the pool's images gets a log line and half the blocks, down to 1,024; if not even those fit, the
 volumes light no pixel and each object takes one value of the volume instead. The renderer asks again after a new bake or

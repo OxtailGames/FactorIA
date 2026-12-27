@@ -1401,6 +1401,19 @@ TEST_CASE("probe volumes on the GPU: a capture from another camera leaves the po
     draw_frames(renderer, w, 1);
     CHECK(counters().uploads == 0);
 
+    // A reflection probe's capture goes into the project: the pool is planned for its position as well, and the picture
+    // takes its blocks back afterwards.
+    const Entity probe = make(w, "probe", there);
+    w.add<ReflectionProbe>(probe).resolution = 64;
+    Renderer::ProbePage page;
+    REQUIRE_MESSAGE(renderer.probe_capture(w, probe, page, &error), error);
+    CHECK(counters().used <= counters().pool);
+    draw_frames(renderer, w, 1);
+    CHECK(counters().uploads > 0);
+    draw_frames(renderer, w, 30);
+    REQUIRE(counters().settled);
+    REQUIRE(counters().uploads == 0);
+
     // It does matter where a picture's camera is.
     w.get<Transform>(camera)->position = there;
     draw_frames(renderer, w, 1);

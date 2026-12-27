@@ -669,9 +669,14 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
             viewTargets.erase(it);
         }
         ps.gpu.release_slot(kSlot);
+        ps.pv.capture_eye(nullptr);
     };
     set_target_self({});
     const Vec3 position = world.world_matrix(probe).translation();
+    const DVec3& origin = world.origin();  // a probe volume's blocks are planned in the baked world's coordinates
+    const Vec3 baked{float(double(position.x) + origin.x), float(double(position.y) + origin.y),
+                     float(double(position.z) + origin.z)};
+    ps.pv.capture_eye(&baked);
     int calls = 0;
     bool completed = false;
     for (int face = 0; face < kProbeFaces; ++face) {
@@ -698,8 +703,8 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         ps.gpu.face_to_cube(gpu, kSlot, face, tex->view, &calls);
         if (face + 1 == kProbeFaces && !completed) {
             completed = true;
-            // The capture goes into the project: it must not depend on the levels, or the probe volume blocks, that
-            // happened to be resident.
+            // The capture goes into the project: it must not depend on which levels, or probe volume blocks, had arrived by
+            // now. Where the pool is short, the plan (the probe's position and the picture's cameras) says what is fine.
             const bool late = ps.pv.complete() > 0;
             if (assets->texture_streaming() || late) {
                 gpu.commit_frame();

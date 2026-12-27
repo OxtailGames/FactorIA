@@ -390,8 +390,9 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   a bake uploads the coarse level of every cell (a quarter of the pool at most); so does the frame that takes a chunk of a
   streamed world for its cells (up to a quarter of the pool, besides the budget). The fine level and every other change
   take 32 blocks a frame. A staging buffer over 1 MiB (the first fill's) goes with its frame. A capture by command asks `complete()` and
-  takes everything at once. A camera that gathers for itself (a capture, a probe's face) reads the pool as the picture's cameras
-  planned it.
+  takes at once every block the plan asks. A camera that gathers for itself (a screenshot from another camera, a realtime probe's
+  face) reads the pool as the picture's cameras planned it; a probe's capture by command adds its position to that plan
+  (`capture_eye`).
 - **Table.** Per volume, in the view's light data texture (view 24): a grid of root cells, under each an octree down to the brick (its
   level, corner and the 64 slots); a leaf outside every brick lists the bricks within one cell. Built from the bricks the residency
   shows, so the pixel never sees a slot that is not uploaded. The level carries two flags (`kPvBrickOpen`, `kPvBrickStill`): no probe
