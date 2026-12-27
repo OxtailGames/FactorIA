@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +14,11 @@
 
 #include "fa/core/json.h"
 #include "fa/core/reflect.h"
+#include "fa/core/types.h"
+
+namespace fa {
+class World;
+}
 
 namespace fa::editor {
 
@@ -187,5 +193,86 @@ int prefab_component_override_count(const Json& overrides, std::string_view enti
 int prefab_override_count(const Json& overrides);
 // The arguments of prefab.revert / prefab.apply; `component` and `field` ("name" or "/name") may be empty.
 Json prefab_edit_args(const std::string& entityId, const std::string& component, const std::string& field);
+
+// ---------------------------------------------------------------------------------------------- the rows
+// What the Inspector shows, with no UI: the selection, one block per component it shares, one row per field. The structure is
+// made again when the selection or a set of components changes; after that a row is read again only when something was edited
+// (or ten times a second while the game runs), and only when it is asked for: the panel asks for the rows on screen.
+struct InspectorRow {
+    const FieldInfo* field = nullptr;
+    std::string path;          // "Shape2D.thickness": the key of its widget, of its error and of its autotest name
+    std::string tip;           // the doc and the range
+    std::string readOnly;      // why it cannot be edited here, "": it can
+    Json fallback;             // the value of a new component; null for entity references and arrays
+    Json value;                // the primary's; a long array is {"$elements": n}, a big object {"$keys": n}
+    FieldMix mix;              // across the selected entities
+    bool overridden = false;   // differs from the prefab
+    std::string prefabValue;   // what the prefab has, as JSON
+    std::uint64_t readAt = 0;  // InspectorModel::epoch() when `value` was read
+};
+
+struct InspectorBlock {
+    const TypeInfo* type = nullptr;
+    bool removable = true;
+    bool added = false;  // the prefab of the instance does not have it
+    int overrides = 0;   // of its fields, or 1 when added
+    std::vector<InspectorRow> rows;
+};
+
+// What the header of the Inspector shows of the selection.
+struct InspectorHeader {
+    std::string id, name, parent;  // of the primary
+    std::vector<std::string> tags;
+    bool active = true;
+    bool mixedName = false, mixedActive = false, mixedTags = false;
+    std::uint64_t readAt = 0;
+};
+
+// JSON values with more entries than this are summarised in InspectorRow::value: their editors read the component.
+inline constexpr std::size_t kInspectorValueElements = 64;
+
+// The value of one field as the Inspector reads it (InspectorRow::value).
+Json inspector_field_value(const World& world, Entity e, const TypeInfo& type, const FieldInfo& f);
+
+class InspectorModel {
+public:
+    // The selected entities by id, the primary first; `generation` moves when the world is another one (another scene).
+    // True when the blocks were made again. Costs nothing while the world's counters stand still.
+    bool sync(const World& world, std::span<const std::string> ids, std::uint64_t generation);
+    // While the game runs (`live`) the values are read again every tenth of a second.
+    void tick(double now, bool live);
+    void stale() { ++epoch_; }
+    void clear();
+    // The `overrides` of prefab.overrides, or null outside an instance: marks the rows and the blocks.
+    void set_overrides(Json overrides);
+
+    const std::vector<std::string>& ids() const { return ids_; }
+    const std::vector<Entity>& entities() const { return entities_; }
+    std::vector<InspectorBlock>& blocks() { return blocks_; }
+    // Components only some of the selected entities have, with how many of them.
+    const std::vector<std::pair<const TypeInfo*, int>>& partial() const { return partial_; }
+    const InspectorHeader& header(const World& world);
+    // The row, read now if it is out of date.
+    const InspectorRow& read(const World& world, const InspectorBlock& block, InspectorRow& row);
+
+    std::uint64_t epoch() const { return epoch_; }
+    std::uint64_t rebuilds() const { return rebuilds_; }
+    std::uint64_t reads() const { return reads_; }  // of values from the world, one per field and entity
+
+private:
+    void rebuild(const World& world);
+    void mark(InspectorBlock& block) const;
+
+    std::vector<std::string> ids_, asked_;
+    std::vector<Entity> entities_;
+    std::vector<std::vector<const TypeInfo*>> types_;  // of each entity
+    std::vector<InspectorBlock> blocks_;
+    std::vector<std::pair<const TypeInfo*, int>> partial_;
+    InspectorHeader header_;
+    Json overrides_;
+    std::uint64_t generation_ = 0, revision_ = 0, list_ = 0, seen_ = 0;
+    std::uint64_t epoch_ = 1, rebuilds_ = 0, reads_ = 0;
+    double tickedAt_ = 0.0;
+};
 
 }  // namespace fa::editor
