@@ -103,12 +103,12 @@ struct Window {
     }
     std::uint8_t command() { return shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl; }
     void type(const std::string& text) { send(InputEvent::typed(text)); }
-    void click(const toolui::Node& node, toolui::PointerButton button = toolui::PointerButton::Primary) {
+    void click(const toolui::Node& node, toolui::PointerButton with = toolui::PointerButton::Primary) {
         const float x = node.rect.x + node.rect.w * 0.5f, y = node.rect.y + node.rect.h * 0.5f;
         time += 1.0;
         send(InputEvent::move(x, y, time));
-        send(InputEvent::down(x, y, time, button));
-        send(InputEvent::up(x, y, time, button));
+        send(InputEvent::down(x, y, time, with));
+        send(InputEvent::up(x, y, time, with));
     }
     const toolui::Node* find(toolui::Role role, const std::string& name) {
         const auto found = shell.ui().find(role, name);

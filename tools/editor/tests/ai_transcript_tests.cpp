@@ -2,6 +2,7 @@
 // as it arrives, staying where it was read, selecting and copying across blocks, folding and links.
 #include <doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <memory>
