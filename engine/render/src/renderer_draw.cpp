@@ -272,6 +272,14 @@ struct Renderer::Impl::DrawContext {
         bool tinted = false;  // M125: img is twice as wide, with what the glass lets through in its right half
         const RtEffectImage* img = nullptr;
         std::vector<char> glassOut;  // per shadow view, set by shadow_pass: drawn without the glass the rays colour
+        const RtEffectImage* plain = nullptr;  // while tinted: the image the tint pass reads, without the colour
+        // A driver may refuse the tint kernel only when its pass runs: the frame then keeps its traced shadows, with solid glass.
+        void settle() {
+            if (tinted && img && !img->ran && plain && plain->ran) {
+                img = plain;
+                tinted = false;
+            }
+        }
     } rtShadow;
     // M79-P2a-3: ray traced shadows of point, spot and area lights (rt_local_shadows.h, ARCHITECTURE_RT_SHADOWS.md). plan_job sets `want` and picks the lights
     // (`pick`, their LightData::rtSlot, `params` for the kernel); build_graph declares the passes and sets `traced`; shadow_pass leaves the maps of
@@ -5216,6 +5224,7 @@ constexpr int kShadowRecordGroups = 4;
 }  // namespace
 
 void Renderer::Impl::shadow_pass(DrawContext& ctx) {
+    ctx.rtShadow.settle();
     auto pass_desc = [&](bool first) {
         PassDesc sp = pass_into(ctx.shadowTgt, "shadow");
         sp.colorLoad = first ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
@@ -6907,6 +6916,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.screenView = preT ? preT->texView : gpu::View{};
         // The ray traced shadow image has the prepass's depth in r and its mesh flag in a: it stands in for the prepass at the screen slot
         // (the contact shadows read the same two), and holds the sun's visibility in g.
+        ctx.rtShadow.settle();
         if (ctx.rtShadow.img && ctx.rtShadow.img->ran && ctx.rtShadow.img->texture.id)
             ctx.screenView = ctx.rtShadow.img->texture;
         // The per-pixel GI image (M79-P4b-1), only when its kernel ran this frame (it had a TLAS): the denoised transient, else the kernel's own image.
@@ -8071,6 +8081,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // frame with some walks them toward the same lights and writes what they let through beside the shadow image, which grows
     // to twice the width. A scene without glass declares nothing and keeps the image as it is.
     ctx.rtShadow.tinted = false;
+    ctx.rtShadow.plain = nullptr;
+    ResourceId rtShadowPlainRes;
     if (ctx.rtShadow.img && rtShadowRes.valid() && rtScene.stats().tintCasters > 0) {
         RtEffectRequest req;
         req.kernel = "rt_shadow_tint";
@@ -8100,6 +8112,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {
+            ctx.rtShadow.plain = ctx.rtShadow.img;
+            rtShadowPlainRes = rtShadowRes;
             ctx.rtShadow.img = out.out;
             rtShadowRes = out.res;
             ctx.rtShadow.tinted = true;
@@ -8111,6 +8125,12 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                     "shadow of the shadow maps.",
                     out.why);
         }
+    } else if (ctx.rtShadow.img && rtScene.stats().solidGlass > 0 && !rtWarnedTint) {
+        rtWarnedTint = true;
+        FA_WARN(
+            "render",
+            "the ray traced shadows cannot take the colour of the glass on this graphics backend (it has no code for "
+            "the kernel rt_shadow_tint): glass keeps a solid shadow.");
     }
     // Ray traced reflections (M79-P3a-1/2, rt_reflect.hlsl): one compute pass after the TLAS, the prepass and the G-buffer (a mirror ray under the sharp
     // cutoff, raysPerPixel glossy rays up to the limit, then the denoiser); the screen-space
@@ -8617,6 +8637,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         std::vector<ResourceId> reads;
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
+        if (rtShadowPlainRes.valid()) reads.push_back(rtShadowPlainRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);
         if (ctx.waterRt.res.valid()) reads.push_back(ctx.waterRt.res);  // M109-W2e: the water's traced mirror
         if (ctx.pathTrace.res.valid()) reads.push_back(ctx.pathTrace.res);

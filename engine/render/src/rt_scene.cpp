@@ -460,7 +460,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading =
         stats_.skippedBaked = 0;
     stats_.skippedGpuDriven = stats_.skippedUntraceable = stats_.skippedNoBlas = 0;
-    stats_.untracedCasters = stats_.tintCasters = stats_.tintVolumes = 0;
+    stats_.untracedCasters = stats_.tintCasters = stats_.tintVolumes = stats_.solidGlass = 0;
     stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
@@ -664,6 +664,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                     const bool tinted = refractive && !mr.solidShadow && tintShadows_;
                     mask |= tinted ? kRtMaskTint : kRtMaskCastsShadow;
                     if (tinted) ++stats_.tintCasters;
+                    if (refractive && !mr.solidShadow && !tintShadows_) ++stats_.solidGlass;
                     if (tinted && pt.thickness > 0.0f) ++stats_.tintVolumes;
                 }
                 if (mi.foliage) mask |= kRtMaskFoliage;

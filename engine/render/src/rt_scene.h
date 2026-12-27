@@ -74,6 +74,7 @@ struct RtSceneStats {
     std::uint32_t tintCasters =
         0;  // parts that cast a tinted shadow (kRtMaskTint): 0 without glass, or while set_tint_shadows is off
     std::uint32_t tintVolumes = 0;    // those that are volumes (a thickness above 0): a shadow ray may start inside one
+    std::uint32_t solidGlass = 0;     // parts that would be tintCasters but for set_tint_shadows(false)
     std::uint32_t blasLive = 0;       // BLASes alive
     std::uint32_t blasBuilt = 0;      // BLASes built by the last record()
     std::uint32_t blasCompacted = 0;  // compaction copies the last record() made

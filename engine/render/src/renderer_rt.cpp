@@ -198,7 +198,8 @@ void Renderer::Impl::rt_begin_frame() {
     }
     rtScene.set_surfaces(surfaces);
     // Coloured shadows through glass, where their kernel runs; elsewhere glass casts a solid shadow.
-    rtScene.set_tint_shadows(render::rt_effect_kernel_ready(gpu.device().backend(), "rt_shadow_tint"));
+    rtScene.set_tint_shadows(!rtTintWithheld &&
+                             render::rt_effect_kernel_ready(gpu.device().backend(), "rt_shadow_tint"));
     if (surfaces && rtSettings.maxCustomMaterials > 0 && assets)
         rtScene.planCustom = [this](std::vector<render::RtCustomUse>& uses, std::vector<float>& values) {
             rtCustom.plan(uses, values, rtSettings.maxCustomMaterials, *assets, gpu);
