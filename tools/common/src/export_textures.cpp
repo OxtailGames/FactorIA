@@ -291,20 +291,23 @@ struct Shipper {
                     return encode_page_ktx2(rgba, uastc);
                 };
             }
-            const auto bytes = encode_virtual_texture_tiles(
-                tiles,
-                [&](const std::string& rel) -> Result<Image> {
-                    const auto data = read_file(file(rel));
-                    if (!data) return Error{"cannot read " + rel, ""};
-                    return decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(),
-                                        vt_import_limits(limits), rel);
-                },
-                options);
-            std::string why = bytes.ok() ? std::string() : bytes.error().message;
-            if (bytes.ok() &&
-                !write_file(cached, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
-                            &why))
-                why = "cannot write " + generic(cached) + ": " + why;
+            std::error_code abs;  // the page file goes to disk as it is made (fs::write_pieces wants no relative path)
+            const std::filesystem::path out = std::filesystem::absolute(cached, abs);
+            const Result<void> written = fs::write_pieces(
+                fs::path_to_utf8(abs ? cached : out), [&](const fs::Append& append) {
+                    return write_virtual_texture_tiles(
+                        tiles,
+                        [&](const std::string& rel) -> Result<Image> {
+                            const auto data = read_file(file(rel));
+                            if (!data) return Error{"cannot read " + rel, ""};
+                            return decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(),
+                                                vt_import_limits(limits), rel);
+                        },
+                        options, [&](const std::uint8_t* data, std::size_t size, std::uint64_t) {
+                            return append(data, size);
+                        });
+                });
+            const std::string why = written.ok() ? std::string() : written.error().message;
             if (!why.empty()) {
                 ea.report.warnings.push_back("Texture " + path + " could not be cut into pages (" + why +
                                              "), so it ships as it is and is loaded whole");

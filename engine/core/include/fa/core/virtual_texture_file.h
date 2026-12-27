@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -76,12 +77,21 @@ struct VtWriteOptions {
     std::string source;
     VtEncoding encoding = VtEncoding::Rgba8Zstd;
     VtPageEncoder encoder;  // for VtEncoding::Ktx2; empty: zstd of the pixels
+    // Looked at as the rows go by: once set, the encoding stops with an error.
+    const std::atomic<bool>* cancel = nullptr;
 };
+// Takes a page file piece by piece, in order: the header with the directory, then each page. `total`: the size of the whole
+// file.
+using VtSink = std::function<Result<void>(const std::uint8_t* data, std::size_t size, std::uint64_t total)>;
 
 // A whole page file of a `width` x `height` picture, its mips as mip_chain makes them. Holds a few hundred rows of the
 // picture at a time and the packed pages. The same rows and options give the same bytes.
 Result<std::vector<std::uint8_t>> encode_virtual_texture(int width, int height, const VtRowSource& rows,
                                                          const VtWriteOptions& options = {});
+// encode_virtual_texture handing the file to `sink` instead of returning it: one copy of the packed pages is held, each one
+// freed once it is handed over.
+Result<void> write_virtual_texture(int width, int height, const VtRowSource& rows, const VtWriteOptions& options,
+                                   const VtSink& sink);
 // The same, of a picture in memory.
 Result<std::vector<std::uint8_t>> encode_virtual_texture(const Image& image, const VtWriteOptions& options = {});
 
@@ -109,5 +119,8 @@ Result<std::vector<std::uint8_t>>
 encode_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
                              const std::function<Result<Image>(const std::string&)>& load,
                              const VtWriteOptions& options);
+Result<void> write_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
+                                         const std::function<Result<Image>(const std::string&)>& load,
+                                         const VtWriteOptions& options, const VtSink& sink);
 
 }  // namespace fa

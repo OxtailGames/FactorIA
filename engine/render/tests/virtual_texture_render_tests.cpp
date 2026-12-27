@@ -2,6 +2,7 @@
 // without a GPU in virtual_texture_tests.cpp, the page file in engine/core/tests/test_virtual_texture_file.cpp.
 #include "fa/core/asset_manifest.h"
 #include "fa/core/image.h"
+#include "fa/core/jobs.h"
 #include "fa/core/virtual_texture_file.h"
 #include "../src/assets_virtual.h"
 #include "../src/renderer_test_access.h"
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <thread>
 
 using namespace fa;
 using namespace fa::test;
@@ -408,6 +410,50 @@ TEST_CASE("virtual texture: it has a pixel limit of its own, and is flat while i
     for (const LogEntry& l : recent_logs(200, LogLevel::Error))
         named = named || l.message.find("maxVirtualTexturePixels = 200000") != std::string::npos;
     CHECK(named);
+}
+
+TEST_CASE("virtual texture: the whole copy of a page file that is there is read by a job") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    Floor f(put_picture(g, "read_later", 1024, "on"));
+    settle(g, f.w, 30);
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    g.renderer.clear_asset_cache();
+    CHECK(g.renderer.virtual_texture_stats().textures == 0);
+    g.draw(f.w);  // the page file is there: its header is read, and nothing more on this thread
+    CHECK(g.renderer.virtual_texture_stats().textures == 0);
+    CHECK(g.renderer.virtual_texture_stats().building == 0);  // nothing to make
+    settle(g, f.w, 30);
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    CHECK(g.renderer.virtual_texture_stats().residentPages > 1);
+    CHECK(g.renderer.virtual_texture_stats().failed == 0);
+}
+
+TEST_CASE("virtual texture: emptying the cache waits for the page file being made") {
+    REQUIRE(jobs::start(jobs::Settings::threads(2)).ok());
+    bool ran = false;
+    {
+        Gfx g(320, 180);
+        if (ready(g)) {
+            ran = true;
+            const auto files = [&g] {  // the finished page files
+                int n = 0;
+                std::error_code ec;
+                for (const auto& entry : std::filesystem::directory_iterator(g.projectDir / ".factoria/cache/vt", ec))
+                    if (entry.path().extension() == ".fvt") ++n;
+                return n;
+            };
+            Floor f(put_picture(g, "cut_short", 4096, "on"));
+            g.draw(f.w);
+            g.draw(f.w);  // the job starts
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            g.renderer.clear_asset_cache();
+            const int before = files();
+            jobs::stop();  // runs what is left to the end
+            CHECK(files() == before);
+        }
+    }
+    if (!ran) jobs::stop();
 }
 
 TEST_CASE("virtual texture: a preloaded one is paged like one loaded on first use") {

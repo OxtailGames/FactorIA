@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <set>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "fa/core/background_io.h"
+#include "fa/core/jobs.h"
 #include "fa/core/json.h"
 #include "fa/core/virtual_texture_plan.h"
 #include "fa/render/texture_streaming_settings.h"
@@ -46,6 +48,9 @@ class AssetVirtual {
 public:
     explicit AssetVirtual(Assets& assets);
     ~AssetVirtual();
+    // Stops what is being made or read and waits for it (the jobs hold names of files of this project): before the cache
+    // is emptied, and before the engine goes.
+    void close();
 
     // Pages are streamed (`paging`, where the GPU can) within a quarter of `budget` bytes per atlas.
     void configure(bool paging, std::uint64_t budget);
@@ -115,7 +120,7 @@ private:
         bool data = false;
         bool isVirtual = false;
         bool attached = false;  // the texture holds the coarse copy and the cache knows it
-        bool building = false;
+        std::uint64_t coarse = 0;  // the bytes of that copy, counted in coarseBytes_
         VtView view;
     };
     struct Source {
@@ -128,8 +133,15 @@ private:
         std::vector<std::vector<std::string>> tiles;  // rows of files, tile row 0 first
         int width = 0, height = 0;
         bool joined = false, data = false;
-        IoQueue::Ticket ticket = 0;
         bool srgb = false;
+        std::shared_ptr<const VtInfo> info;  // of the page file that is there; null: the job makes it first
+        bool paging = false;                 // the kind of copy the job was asked for
+        std::uint64_t reserve = 0;           // of the budget, about what that copy takes
+        IoQueue::Ticket ticket = 0;
+    };
+    struct Coarse {  // what a job gives back
+        std::shared_ptr<const VtInfo> info;
+        std::vector<Image> chain;
     };
     struct Area {
         std::string path;
@@ -155,8 +167,12 @@ private:
     const VtPlan& plan(const std::string& path, const std::string& mode, int width, int height);
     // The page file of `path`, its note, and whether `path` is virtual at `width` x `height` (0: not known yet).
     bool locate(const std::string& path, int width, int height, Entry& e);
-    bool attach(TextureAsset& t, Entry& e);
-    void start_build(TextureAsset& t, Entry& e);
+    // The header of the page file of `e`, when it is there, made from the same pictures and usable here.
+    std::shared_ptr<const VtInfo> probe(const Entry& e);
+    void queue(TextureAsset& t, const Entry& e, std::shared_ptr<const VtInfo> info);
+    void submit(Build& b);
+    // Gives `t` the whole copy a job read and puts the texture in the cache.
+    bool finish(TextureAsset& t, Entry& e, const Coarse& c);
     int update_builds(bool wait);
     // Gives `t` the picture `chain` in place of the one it holds.
     bool replace_picture(TextureAsset& t, const std::vector<Image>& chain, bool data);
@@ -191,6 +207,8 @@ private:
     gpu::Buffer stage_{};
     std::size_t stageBytes_ = 0;
     std::uint64_t stageFrame_ = 0;  // device frame_index() + 1 of its last write
+    std::shared_ptr<std::atomic<bool>> cancel_;  // of the page files being made
+    jobs::Owner owner_{"virtual-textures"};      // of the jobs of io_
     IoQueue io_;
     bool any_ = false;
     bool paging_ = false;

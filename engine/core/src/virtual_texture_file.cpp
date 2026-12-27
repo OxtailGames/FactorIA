@@ -33,6 +33,18 @@ Error bad(std::string_view name, const std::string& what) {
         "Delete the file (the dev cache under .factoria/cache/vt is made again), or export the project again."};
 }
 
+// The sink that puts a file together in memory.
+VtSink into(std::vector<std::uint8_t>& out) {
+    return [&out](const std::uint8_t* data, std::size_t size, std::uint64_t total) -> Result<void> {
+        if (out.empty()) {
+            if (total > out.max_size()) return Error{"the page file does not fit in memory", "Export on a 64-bit computer."};
+            out.reserve(std::size_t(total));
+        }
+        out.insert(out.end(), data, data + size);
+        return {};
+    };
+}
+
 // One level while the picture goes by row after row: keeps the rows its next pages need, the first rows (the last pages wrap
 // onto them) and hands every pair of rows, averaged, to the next level.
 struct Level {
@@ -168,8 +180,8 @@ int vt_level_within(const VtGeometry& g, int maxSide) {
     return last;
 }
 
-Result<std::vector<std::uint8_t>> encode_virtual_texture(int width, int height, const VtRowSource& rows,
-                                                         const VtWriteOptions& options) {
+Result<void> write_virtual_texture(int width, int height, const VtRowSource& rows, const VtWriteOptions& options,
+                                   const VtSink& sink) {
     if (width < 1 || height < 1 || width > kVtMaxSide || height > kVtMaxSide)
         return Error{"a virtual texture of " + std::to_string(width) + " x " + std::to_string(height) +
                          " pixels: each side must be 1 to " + std::to_string(kVtMaxSide),
@@ -179,6 +191,8 @@ Result<std::vector<std::uint8_t>> encode_virtual_texture(int width, int height, 
     if (Result<void> r = writer.init(); !r) return r.error();
     std::vector<std::uint8_t> line(std::size_t(width) * 4);
     for (int y = 0; y < height; ++y) {
+        if (options.cancel && options.cancel->load(std::memory_order_relaxed))
+            return Error{"the page file was not finished: it is no longer wanted", ""};
         if (Result<void> r = rows(y, line.data()); !r) return r.error();
         if (Result<void> r = writer.push(0, line.data()); !r) return r.error();
     }
@@ -188,28 +202,35 @@ Result<std::vector<std::uint8_t>> encode_virtual_texture(int width, int height, 
     std::uint64_t at = kHeaderBytes + options.source.size() + std::uint64_t(count) * kEntryBytes;
     std::uint64_t total = at;
     for (const std::vector<std::uint8_t>& p : writer.pages) total += p.size();
-    std::vector<std::uint8_t> out;
-    if (total > out.max_size()) return Error{"the page file does not fit in memory", "Export on a 64-bit computer."};
-    out.reserve(std::size_t(total));
-    for (char c : {'F', 'A', 'V', 'T'}) out.push_back(std::uint8_t(c));
-    put32(out, kVersion);
-    put32(out, std::uint32_t(width));
-    put32(out, std::uint32_t(height));
-    put32(out, std::uint32_t(options.encoding));
-    put32(out, options.srgb ? 1u : 0u);
-    put32(out, std::uint32_t(options.source.size()));
-    put32(out, std::uint32_t(count));
-    out.insert(out.end(), options.source.begin(), options.source.end());
+    std::vector<std::uint8_t> head;
+    head.reserve(std::size_t(at));
+    for (char c : {'F', 'A', 'V', 'T'}) head.push_back(std::uint8_t(c));
+    put32(head, kVersion);
+    put32(head, std::uint32_t(width));
+    put32(head, std::uint32_t(height));
+    put32(head, std::uint32_t(options.encoding));
+    put32(head, options.srgb ? 1u : 0u);
+    put32(head, std::uint32_t(options.source.size()));
+    put32(head, std::uint32_t(count));
+    head.insert(head.end(), options.source.begin(), options.source.end());
     for (const std::vector<std::uint8_t>& p : writer.pages) {
-        put32(out, std::uint32_t(at));
-        put32(out, std::uint32_t(at >> 32));
-        put32(out, std::uint32_t(p.size()));
+        put32(head, std::uint32_t(at));
+        put32(head, std::uint32_t(at >> 32));
+        put32(head, std::uint32_t(p.size()));
         at += p.size();
     }
+    if (Result<void> r = sink(head.data(), head.size(), total); !r) return r;
     for (std::vector<std::uint8_t>& p : writer.pages) {
-        out.insert(out.end(), p.begin(), p.end());
+        if (Result<void> r = sink(p.data(), p.size(), total); !r) return r;
         std::vector<std::uint8_t>().swap(p);
     }
+    return {};
+}
+
+Result<std::vector<std::uint8_t>> encode_virtual_texture(int width, int height, const VtRowSource& rows,
+                                                         const VtWriteOptions& options) {
+    std::vector<std::uint8_t> out;
+    if (Result<void> r = write_virtual_texture(width, height, rows, options, into(out)); !r) return r.error();
     return out;
 }
 
@@ -348,29 +369,54 @@ Result<std::vector<std::uint8_t>>
 encode_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
                              const std::function<Result<Image>(const std::string&)>& load,
                              const VtWriteOptions& options) {
+    std::vector<std::uint8_t> out;
+    if (Result<void> r = write_virtual_texture_tiles(tiles, load, options, into(out)); !r) return r.error();
+    return out;
+}
+
+Result<void> write_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
+                                         const std::function<Result<Image>(const std::string&)>& load,
+                                         const VtWriteOptions& options, const VtSink& sink) {
     if (tiles.empty() || tiles.front().empty()) return Error{"a tile set with no tiles", ""};
     const int rows = int(tiles.size()), columns = int(tiles.front().size());
     auto first = load(tiles.front().front());
     if (!first) return first.error();
     const int tw = first->width, th = first->height;
-    if (rows == 1 && columns == 1) return encode_virtual_texture(*first, options);
+    if (rows == 1 && columns == 1) {
+        const std::size_t stride = std::size_t(tw) * 4;
+        return write_virtual_texture(
+            tw, th,
+            [&](int y, std::uint8_t* out) -> Result<void> {
+                std::memcpy(out, first->rgba.data() + std::size_t(y) * stride, stride);
+                return {};
+            },
+            options, sink);
+    }
     if (tw * std::int64_t(columns) > kVtMaxSide || th * std::int64_t(rows) > kVtMaxSide)
         return Error{std::format("a set of {} x {} tiles of {} x {} pixels is over {} on a side", columns, rows, tw, th,
                                  kVtMaxSide),
                      "Use smaller tiles, or cut the surface into several materials."};
+    // The first tile is in the first band: it is handed to it, not decoded or kept a second time.
+    Image head = std::move(*first);
     std::vector<Image> band;
     int loaded = -1;
-    return encode_virtual_texture(
+    return write_virtual_texture(
         tw * columns, th * rows,
         [&](int y, std::uint8_t* out) -> Result<void> {
             // Tile row r sits (rows - r) % rows tiles down, so that uvScale [1 / columns, 1 / rows] with the repeat of the
             // sampler is the usual mapping of a tile set (the V of a model grows downwards).
             const int slot = y / th, r = (rows - slot) % rows;
             if (slot != loaded) {
-                band.assign(std::size_t(columns), Image{});
+                band.clear();  // the tiles of the last row are let go before the next ones are decoded
+                band.resize(std::size_t(columns));
                 for (int c = 0; c < columns; ++c) {
                     const std::string& file = tiles[std::size_t(r)][std::size_t(c)];
                     if (file.empty()) continue;
+                    if (r == 0 && c == 0 && !head.empty()) {
+                        band[0] = std::move(head);
+                        head = Image{};
+                        continue;
+                    }
                     auto image = load(file);
                     if (!image) return image.error();
                     if (image->width != tw || image->height != th)
@@ -392,7 +438,7 @@ encode_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
             }
             return {};
         },
-        options);
+        options, sink);
 }
 
 }  // namespace fa

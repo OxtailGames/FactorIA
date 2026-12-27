@@ -1156,6 +1156,7 @@ void Assets::set_geometry_cache_wait(bool wait) {
 }
 
 void Assets::clear() {
+    if (virtual_) virtual_->close();  // its jobs hold names of files of this project
     if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)
         if (g.tex) destroy_texture(*g.tex);

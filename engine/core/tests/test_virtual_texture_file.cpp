@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <set>
@@ -117,6 +118,61 @@ TEST_CASE("virtual texture file: the same picture gives the same bytes, and a pa
         return Error{"no encoder", ""};
     };
     CHECK_FALSE(encode_virtual_texture(picture, options));
+}
+
+TEST_CASE("virtual texture file: handed out piece by piece it is the same file, and can be given up") {
+    const Image picture = pattern(600, 600);
+    const auto whole = encode_virtual_texture(picture);
+    REQUIRE(whole);
+    const auto rows = [&](int y, std::uint8_t* out) -> Result<void> {
+        std::memcpy(out, picture.rgba.data() + std::size_t(y) * 600 * 4, 600 * 4);
+        return {};
+    };
+    std::vector<std::uint8_t> pieces;
+    int count = 0;
+    std::uint64_t told = 0;
+    const VtSink sink = [&](const std::uint8_t* data, std::size_t size, std::uint64_t total) -> Result<void> {
+        ++count;
+        told = total;
+        pieces.insert(pieces.end(), data, data + size);
+        return {};
+    };
+    REQUIRE(write_virtual_texture(600, 600, rows, {}, sink));
+    CHECK(pieces == *whole);
+    CHECK(told == whole->size());
+    CHECK(count == 1 + VtGeometry{600, 600}.page_count());  // the header with the directory, then a page each
+    std::atomic<bool> cancel{true};
+    VtWriteOptions options;
+    options.cancel = &cancel;
+    count = 0;
+    CHECK_FALSE(write_virtual_texture(600, 600, rows, options, sink));
+    CHECK(count == 0);
+}
+
+TEST_CASE("virtual texture file: a set of tiles is put together, each tile decoded once") {
+    const std::vector<std::vector<std::string>> tiles = {{"a", "b"}, {"c", "d"}};
+    std::map<std::string, int> loads;
+    const auto file = encode_virtual_texture_tiles(
+        tiles,
+        [&](const std::string& name) -> Result<Image> {
+            ++loads[name];
+            Image img = pattern(128, 128);
+            for (std::size_t i = 0; i < img.rgba.size(); i += 4) img.rgba[i + 3] = std::uint8_t(name[0]);
+            return img;
+        },
+        {});
+    REQUIRE(file);
+    CHECK(loads == std::map<std::string, int>{{"a", 1}, {"b", 1}, {"c", 1}, {"d", 1}});
+    const Ktx2Reader read = ktx2_memory_reader(file->data(), file->size());
+    const auto info = read_vt_info(read, file->size(), "set");
+    REQUIRE(info);
+    const auto level = assemble_vt_level(read, *info, 0, "set");
+    REQUIRE(level);
+    const auto alpha = [&](int x, int y) { return level->rgba[(std::size_t(y) * 256 + std::size_t(x)) * 4 + 3]; };
+    CHECK(alpha(10, 10) == 'a');  // tile row 0 first: the usual mapping of a set
+    CHECK(alpha(200, 10) == 'b');
+    CHECK(alpha(10, 200) == 'c');
+    CHECK(alpha(200, 200) == 'd');
 }
 
 TEST_CASE("virtual texture file: hostile and damaged files are errors") {
