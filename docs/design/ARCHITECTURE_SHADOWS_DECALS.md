@@ -222,7 +222,8 @@ dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_l
 - **Per camera.** `ShadowPageKey.view` is the camera's id: each camera's casters come from its own gather (mask, levels of
   detail), so its pages, its dirty boxes, its depth range and its table hold only its own. A camera that has not drawn for
   `kVsmViewLife` frames takes its pages with it.
-- **Order.** `build_page_rects` serves the coarsest levels, then the pages with no picture, then the longest since drawn.
+- **Order.** `build_page_rects` serves the pages with no picture (the widest first), then the longest since drawn; past
+  the bound of a frame it takes no other page into a rectangle.
 - **Turned light.** The absolute grid turns with the light, so every page is lost (`lose_all`): an old picture cannot be read
   through the new basis. Keeping it would need the old basis per page in the shader.
 - **The lights' pages.** A face of a light is a pyramid of 32 x 32 pages down to 1 (4096 texels). A page key holds the
@@ -232,8 +233,10 @@ dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_l
   pixel past the eighth still has a shadow. Requests go: the sun's coarsest, the lights' coarsest by rank, then the rest by
   rank. A paged light takes no tile of the atlas; its record (kinds 3 and 4) is in the light data texture, not in
   `fa_shadows`, and each face's table is a few rows after it. Casters are culled by the light's range, then per rectangle.
-  Each camera compares the casters' world boxes in a second `CasterTracker` (without a sun the sun's is not filled, and its
-  pages are dirtied once).
+  One `CasterTracker` per camera holds the casters in absolute world boxes for the sun and the lights: the boxes that
+  changed are turned along the sun's light and into each light's faces, and a floating-origin shift changes none. It finds a
+  caster by its place in the last frame's list before it searches, and a caster drawn every frame has no signature. Without
+  a sun its pages are dirtied once. Cameras do not share a tracker: each picks its own levels of detail.
 - **Budget.** `step_page_bias` works on one `PageDemand` per light and one for the sun: over the budget, as many as it takes
   get half a level coarser in one call, the least important first (one a call would take seconds with a hundred lights).
 - **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
