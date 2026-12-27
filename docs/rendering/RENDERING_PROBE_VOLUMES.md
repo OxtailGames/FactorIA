@@ -117,8 +117,9 @@ The probes a view needs are kept in a **pool** of blocks in the light probe atla
 `probeVolumeBlocks` of the graphics preset ([UPSCALING_PRESETS.md](../UPSCALING_PRESETS.md)), 8,192 on desktop and 2,048 at most on mobile
 and web. When everything fits, the camera does not matter. When it does not, each part of the volume keeps a coarse brick (the finest
 spacing whose probes take a quarter of the pool at most), and the parts nearest the cameras get all their probes while they fit, so a
-surface is never left without light by a full pool. The first frame after a load uploads the coarse level of everything and the rest
-arrives at 32 blocks a frame; a screenshot or a capture by command waits for all of it. A capture from another camera reads
+surface is never left without light by a full pool. The first frame after a load uploads the coarse level of everything, and in a
+streamed world the frame a cell's chunk arrives uploads its coarse level (up to a quarter of the pool); the rest arrives at 32
+blocks a frame. A screenshot or a capture by command waits for all of it. A capture from another camera reads
 the pool as the game's cameras have it. A still camera uploads nothing. A scene without a `ProbeVolume` draws as before: no pass, no texture, the same pixels.
 
 A GPU that cannot make the pool's images gets a log line and half the blocks, down to 1,024; if not even those fit, the

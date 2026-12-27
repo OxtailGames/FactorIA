@@ -157,9 +157,11 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     copies_.clear();
     Batch batch{bytes_, copies_};
     uploads_.clear();
-    // The first frame of a set takes the coarse level of everything, so no surface goes without light; the fine one and every
-    // later change are spread out. A capture by command takes all at once (complete()).
-    residency_.step(everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_, filling_);
+    // The first frame of a set takes the coarse level of everything, so no surface goes without light, and a chunk that
+    // comes in later has its coarse level at once too (up to a quarter of the pool a frame, what the coarse level takes at
+    // most); the fine one and every later change are spread out. A capture by command takes all at once (complete()).
+    const int coarse = filling_ ? std::numeric_limits<int>::max() : residency_.pool() / 4;
+    residency_.step(everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_, coarse);
     filling_ = false;
     everyUpload_ = false;
     std::array<float, kPvBlockFloats> block{};

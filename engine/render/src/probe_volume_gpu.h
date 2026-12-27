@@ -179,14 +179,15 @@ public:
     // so it does not flip): the coarse brick of every cell first, then whole cells, nearest first, while they fit.
     void plan(const std::vector<Vec3>& eyes);
     // Releases what the plan drops, then gives blocks to what it adds, `budget` uploads at most. A cell shows its new detail once
-    // all its probes are up. `uploads` gets (volume, probe of the part, slot, part).
+    // all its probes are up. `uploads` gets (volume, probe of the part, slot, part). `coarse`: uploads the first pass, the
+    // coarse level of the cells that show nothing, may take besides `budget` (what was just loaded or streamed in).
     struct Upload {
         int volume = 0;
         std::uint32_t probe = 0;
         int slot = 0;
         int part = 0;  // whose data the probe is in (data(part)); the volume's own number after reset()
     };
-    void step(int budget, std::vector<Upload>& uploads, bool coarseAtOnce = false);
+    void step(int budget, std::vector<Upload>& uploads, int coarse = 0);
 
     std::uint64_t version() const { return version_; }  // changes with what is shown
     bool settled() const;                               // every cell shows what the plan asks

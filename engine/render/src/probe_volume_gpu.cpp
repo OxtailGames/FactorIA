@@ -742,7 +742,7 @@ int PvResidency::acquire() {
     return s;
 }
 
-void PvResidency::step(int budget, std::vector<Upload>& uploads, bool coarseAtOnce) {
+void PvResidency::step(int budget, std::vector<Upload>& uploads, int coarse) {
     bool changed = false;
     // What goes, first: its blocks are what the rest takes.
     for (auto [vi, ci] : order_) {
@@ -789,8 +789,8 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads, bool coarseAtOn
     // The coarse level of every cell that shows nothing comes before the fine level of any.
     for (int pass = 0; pass < 2; ++pass) {
         const int left = budget;
-        const bool free = pass == 0 && coarseAtOnce;  // the coarse level of a set just loaded: not out of the budget
-        if (free) budget = std::numeric_limits<int>::max();
+        if (pass == 0)  // what was just loaded or streamed in has its own allowance besides the budget
+            budget = int(std::min<std::int64_t>(std::int64_t(left) + coarse, std::numeric_limits<int>::max()));
         for (auto [vi, ci] : order_) {
             if (budget <= 0) break;
             Part& v = parts_[std::size_t(vi)];
@@ -798,7 +798,7 @@ void PvResidency::step(int budget, std::vector<Upload>& uploads, bool coarseAtOn
             if (c.shown == c.target || (pass == 0 && c.shown != PvDetail::None)) continue;
             advance(v, c, pass == 0 ? PvDetail::Coarse : c.target);
         }
-        if (free) budget = left;
+        if (pass == 0) budget = std::min(left, budget);  // of the budget, only what went past the allowance
     }
     if (changed) ++version_;
 }

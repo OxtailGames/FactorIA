@@ -384,6 +384,28 @@ TEST_CASE("Probe volume pool: half the blocks it needs still lights everything, 
     CHECK(w.settle({{-5, 1, -5}}) == 0);
 }
 
+TEST_CASE("Probe volume pool: the coarse level of a part just added goes up at once, besides the budget") {
+    const std::vector<ProbeVolumeData> volumes = one_volume();
+    const int pool = int(volumes[0].probe_count());
+    const std::shared_ptr<PvPart> part = prepare_probe_part(volumes[0], probe_coarse_level(volumes, pool));
+    for (const bool own : {false, true}) {
+        CAPTURE(own);
+        PvResidency r;
+        r.reset_streamed(1, pool);
+        r.add_part(0, &part->data, part->cells, part->sight, part);
+        r.plan({{0, 1, 0}});
+        std::vector<PvResidency::Upload> uploads;
+        r.step(1, uploads, own ? pool : 0);
+        if (own) {
+            CHECK(r.cells_at(PvDetail::None) == 0);  // every cell has light
+            CHECK(uploads.size() > 1);
+        } else {
+            CHECK(uploads.size() == 1);
+            CHECK(r.cells_at(PvDetail::None) > 0);
+        }
+    }
+}
+
 TEST_CASE("Probe volume pool: cells in and out many times keep the same blocks") {
     Rig w{one_volume()};
     const int half = int(w.volumes[0].probe_count()) / 2;
