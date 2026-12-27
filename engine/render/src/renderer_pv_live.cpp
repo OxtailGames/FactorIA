@@ -119,6 +119,7 @@ const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool ca
         lights_.clear();
         sky_.clear();
         meshes_.clear();
+        look_.clear();
         meshStamp_ = 0;
         fields_.clear();
     } else {
@@ -348,6 +349,17 @@ void PvLive::changes(World& world, PvChanges& out, bool exact) {
     skyNow_.emplace_back(0, PvCause{sky.h, {}, {}, true});
     sky_.update(skyNow_, out);
 
+    // The intensity is not here: it scales the light as it is read, captured or not.
+    Hash look;
+    for (std::size_t i = 0; i < settings_.size() && i < set_.live.size(); ++i) {
+        if (!set_.live[i]) continue;
+        look.f(double(settings_[i].bounce));
+        look.u(std::uint64_t(settings_[i].resolution));
+    }
+    lookNow_.clear();
+    lookNow_.emplace_back(0, PvCause{look.h, {}, {}, true});
+    look_.update(lookNow_, out);
+
     // The meshes are walked only when something of the world was written since the last time, or a field of one moved.
     Hash stamp;
     stamp.u(world.revision());
@@ -397,6 +409,7 @@ void PvLive::clear() {
     lights_.clear();
     sky_.clear();
     meshes_.clear();
+    look_.clear();
     meshStamp_ = 0;
     fields_.clear();
     cursor_ = 0;

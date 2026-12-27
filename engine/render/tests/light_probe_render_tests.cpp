@@ -1690,6 +1690,36 @@ TEST_CASE("probe volumes in real time: a MeshRenderer written by code wakes a se
     CHECK(centre(on) > centre(off) + 0.02f);
 }
 
+TEST_CASE("probe volumes in real time: intensity applies at once, bounce and resolution capture again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = live_scene(w);
+    const Entity sun = add_light(w, LightMode::Realtime, 0.6f);
+    w.get<Transform>(sun)->rotation = {-90, 0, 0};
+    const Image lit = until_settled(g, w, 16);
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    const std::uint64_t captures = counters().captures;
+
+    w.get<ProbeVolumeComponent>(gi)->intensity = 0.0f;
+    const Image none = g.render(w);
+    CHECK(centre(none) < 0.02f);
+    w.get<ProbeVolumeComponent>(gi)->intensity = 1.0f;
+    CHECK(centre(g.render(w)) == doctest::Approx(centre(lit)).epsilon(0.02));
+    CHECK(counters().capturePending == 0);
+    CHECK(counters().captures == captures);
+
+    w.get<ProbeVolumeComponent>(gi)->bounce = 0.0f;
+    g.render(w);
+    CHECK(counters().capturePending > 0);
+    until_settled(g, w, 16);
+    w.get<ProbeVolumeComponent>(gi)->resolution = 32;
+    g.render(w);
+    CHECK(counters().capturePending > 0);
+    until_settled(g, w, 16);
+}
+
 TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU that cannot capture shows the bake") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
