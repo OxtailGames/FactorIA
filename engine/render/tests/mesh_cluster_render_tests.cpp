@@ -1833,3 +1833,311 @@ TEST_CASE("mesh cluster streaming: the GPU's cut over the resident pages is the 
     MESSAGE("rounds " << rounds << ", clusters from " << fewest << " to " << most);
     CHECK(fewest * 2 < most);
 }
+
+namespace {
+
+// Puts the shared renderer's budget back.
+struct BudgetBack {
+    render::GpuScene& scene;
+    ~BudgetBack() { scene.set_cluster_budget(render::kClusterBudgetBytes); }
+};
+
+struct Sizes {
+    std::size_t roots = 0, all = 0;  // bytes of slots: tables with the root pages, tables with every page
+};
+
+Sizes sizes_of(const std::vector<std::string>& meshes) {
+    Sizes s;
+    for (const std::string& mesh : meshes) {
+        const render::ClusterTables t = render::load_cluster_tables(mesh, ImportLimits{});
+        REQUIRE_MESSAGE(t.why.empty(), t.why);
+        std::size_t slots = t.table_slots();
+        for (std::uint32_t p = 0; p < t.pages.size(); ++p) {
+            if (p == t.residentPages) s.roots += slots * render::kClusterSlotBytes;
+            slots += t.page_slots(p);
+        }
+        s.all += slots * render::kClusterSlotBytes;
+    }
+    return s;
+}
+
+std::vector<std::string> a_row(const std::string& name, int count) {
+    std::vector<std::string> meshes;
+    for (int i = 0; i < count; ++i) {
+        Shape s = dense(0.03f + 0.01f * float(i));
+        s.rings = 128;
+        s.sectors = 256;
+        s.doubleSided = false;
+        meshes.push_back(write_model(name + std::to_string(i), s));
+    }
+    return meshes;
+}
+
+// Frames until nothing more arrives or leaves for thirty of them.
+Image at_rest(Gfx& g, World& w, render::GpuScene& scene, std::size_t budget) {
+    Image img;
+    std::uint64_t moved = ~std::uint64_t(0);
+    int still = 0, over = 0;
+    for (int i = 0; i < 3000 && still < 30; ++i) {
+        img = g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const render::ClusterStreamStats s = scene.cluster_stream_stats();
+        over += s.poolBytes > budget || s.bytes > budget ? 1 : 0;
+        const std::uint64_t now = s.totalLoads + s.totalEvictions;
+        still = now == moved && !g.renderer.clusters_loading() ? still + 1 : 0;
+        moved = now;
+    }
+    CHECK(still == 30);  // a still camera comes to a fixed point
+    CHECK(over == 0);
+    return img;
+}
+
+std::vector<Vec3> stops() {
+    return {{0, 0, 2.2f}, {10, 0.4f, 2.2f}, {5, 0, 12}, {2.5f, 0, 1.6f}, {0, 0, 2.2f}};
+}
+
+}  // namespace
+
+TEST_CASE("mesh cluster streaming: a fly-through keeps the budget, holds no hole and comes to rest") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const BudgetBack back{scene};
+    g.renderer.clear_asset_cache();
+    const std::vector<std::string> meshes = a_row("mc_fly", 5);
+    const Sizes size = sizes_of(meshes);
+    World w;
+    const Entity cam = add_camera(w, stops()[0]);
+    add_sun(w);
+    for (std::size_t i = 0; i < meshes.size(); ++i) add_mesh(w, meshes[i], {2.5f * float(i), 0, 0});
+    const auto go = [&](Vec3 pos) { w.get<Transform>(cam)->position = pos; };
+
+    // Everything resident as the views ask: the pictures to come back to.
+    clustered(g, w);
+    std::vector<Image> want;
+    for (const Vec3 stop : stops()) {
+        go(stop);
+        frames(g, w, 2);
+        served(g, w);
+        want.push_back(frames(g, w, 4));
+    }
+
+    const std::size_t budget = size.roots + (size.all - size.roots) / 3;
+    g.renderer.clear_asset_cache();
+    scene.set_cluster_budget(budget);
+    go(stops()[0]);
+    settle(g, w);
+    frames(g, w, 2);
+    const std::uint64_t before = scene.cluster_stream_stats().totalEvictions;
+    int over = 0, missing = 0;
+    Vec3 from = stops()[0];
+    const auto fly = [&](Vec3 to, std::size_t limit) {
+        for (int i = 1; i <= 12; ++i) {
+            const float t = float(i) / 12.0f;
+            go({from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, from.z + (to.z - from.z) * t});
+            const Image got = g.render(w);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            const render::ClusterStreamStats s = scene.cluster_stream_stats();
+            over += s.poolBytes > limit || s.bytes > limit ? 1 : 0;
+            missing += covered(got) > 0 ? 0 : 1;
+        }
+        from = to;
+    };
+    for (std::size_t i = 0; i < stops().size(); ++i) {
+        CAPTURE(i);
+        fly(stops()[i], budget);
+        const Image got = at_rest(g, w, scene, budget);
+        CHECK(holes(want[i], got) == 0);
+        CHECK(holes(got, want[i]) == 0);
+        const int off = off_pixels(want[i], got, 8);
+        MESSAGE("stop " << i << ": " << off << " pixels off, " << scene.cluster_stream_stats().bytes / 1024 << " of "
+                        << budget / 1024 << " KB, " << scene.cluster_stream_stats().refusedPages << " pages refused");
+        CHECK(off <= got.width * got.height / 500);
+    }
+    CHECK(over == 0);
+    CHECK(missing == 0);
+    CHECK(scene.cluster_stream_stats().totalEvictions > before);
+
+    // The budget lowered while the game runs: it holds from the next frame, and no hole opens.
+    const std::size_t less = size.roots + (size.all - size.roots) / 12;
+    scene.set_cluster_budget(less);
+    g.render(w);
+    CHECK(scene.cluster_stream_stats().poolBytes <= less);
+    CHECK(scene.cluster_stream_stats().bytes <= less);
+    CHECK(scene.cluster_models() == meshes.size());
+    for (std::size_t i = 0; i < stops().size(); ++i) {
+        CAPTURE(i);
+        fly(stops()[i], less);
+        const Image got = at_rest(g, w, scene, less);
+        CHECK(holes(want[i], got) == 0);
+    }
+    CHECK(over == 0);
+    MESSAGE("models of " << size.all / 1024 << " KB, roots " << size.roots / 1024 << " KB");
+}
+
+TEST_CASE("mesh cluster streaming: a capture is the same whatever was loaded before it, with two cameras") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const BudgetBack back{scene};
+    g.renderer.clear_asset_cache();
+    const std::vector<std::string> meshes = a_row("mc_cap", 3);
+    const Sizes size = sizes_of(meshes);
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 2});
+    const Entity second = add_camera(w, {5, 0, 1.7f});
+    w.get<Camera>(cam)->viewport = Rect{0, 0, 0.5f, 1};
+    w.get<Camera>(second)->viewport = Rect{0.5f, 0, 0.5f, 1};
+    add_sun(w);
+    for (std::size_t i = 0; i < meshes.size(); ++i) add_mesh(w, meshes[i], {2.5f * float(i), 0, 0});
+    const std::size_t budget = size.roots + (size.all - size.roots) / 5;  // not all the two cameras ask for
+    const auto look = [&](Vec3 a, Vec3 b) {
+        w.get<Transform>(cam)->position = a;
+        w.get<Transform>(second)->position = b;
+    };
+    // The picture after `history`: a list of places the cameras were before.
+    const auto taken = [&](const std::vector<std::pair<Vec3, Vec3>>& history, std::vector<std::uint8_t>& resident) {
+        g.renderer.clear_asset_cache();
+        scene.set_cluster_budget(budget);
+        look({0, 0, 2}, {5, 0, 1.7f});
+        g.renderer.set_gpu_driven(true);
+        g.renderer.set_mesh_clusters(true, 0.3f);
+        settle(g, w);
+        for (const auto& [a, b] : history) {
+            look(a, b);
+            for (int i = 0; i < 40; ++i) {
+                g.render(w);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        look({1, 0.2f, 2}, {4, 0, 1.6f});
+        frames(g, w, 2);
+        served(g, w);
+        const Image img = frames(g, w, 4);
+        resident.clear();
+        for (const std::string& mesh : meshes) {
+            const std::vector<std::uint8_t> r = scene.cluster_resident(mesh);
+            resident.insert(resident.end(), r.begin(), r.end());
+        }
+        CHECK(scene.cluster_stream_stats().bytes <= budget);
+        return img;
+    };
+    std::vector<std::uint8_t> a, b, c;
+    const Image one = taken({}, a);
+    const Image two = taken({{{5, 0, 1.3f}, {0, 0, 1.3f}}}, b);
+    const Image three = taken({{{2.5f, 0, 1.2f}, {2.5f, 0, 8}}, {{0, 0, 14}, {5, 0, 14}}}, c);
+    CHECK(covered(one) > one.width * one.height / 20);
+    CHECK(a == b);
+    CHECK(a == c);
+    CHECK(one.rgba == two.rgba);
+    CHECK(one.rgba == three.rgba);
+}
+
+TEST_CASE("mesh cluster streaming: a damaged page leaves the model at the last good level, and says so once") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_damaged_page", dense());
+    const render::ClusterTables t = render::load_cluster_tables(mesh, ImportLimits{});
+    REQUIRE_MESSAGE(t.why.empty(), t.why);
+    REQUIRE(t.pages.size() > t.residentPages + 1u);
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 3});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0});
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    const Image want = frames(g, w, 6);
+    // From far away the roots are all it takes; the file is damaged on disk while it is in use, in its last page, which
+    // holds the finest clusters.
+    w.get<Transform>(cam)->position = {0, 0, 60};
+    clustered(g, w);
+    std::vector<std::uint8_t> bytes = fs::read_bytes(t.file).value();
+    bytes[bytes.size() - 9] ^= 0x40;
+    REQUIRE(fs::write_bytes(t.file, bytes.data(), bytes.size()).ok());
+    clear_recent_logs();
+    w.get<Transform>(cam)->position = {0, 0, 3};
+    g.renderer.set_mesh_clusters(true, 0.01f);
+    frames(g, w, 2);
+    served(g, w);
+    const Image got = frames(g, w, 6);
+    frames(g, w, 20);
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const std::vector<std::uint8_t> resident = scene.cluster_resident(mesh);
+    REQUIRE(resident.size() == t.pages.size());
+    CHECK(resident.back() == 0);
+    CHECK(g.renderer.stats().clusterInstances == 1);
+    CHECK(holes(want, got) == 0);
+    const std::string said = warnings();
+    const std::size_t first = said.find("stays as detailed as it is now");
+    CHECK(first != std::string::npos);
+    CHECK(said.find("stays as detailed as it is now", first + 1) == std::string::npos);
+    // Nothing is read again and again.
+    const std::uint64_t loads = scene.cluster_stream_stats().totalLoads;
+    for (int i = 0; i < 20; ++i) {
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(scene.cluster_stream_stats().totalLoads == loads);
+}
+
+TEST_CASE("mesh cluster streaming: off takes no memory, and models come and go while their pages load") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const BudgetBack back{scene};
+    g.renderer.clear_asset_cache();
+    const std::vector<std::string> meshes = a_row("mc_churn", 3);
+    const Sizes size = sizes_of(meshes);
+    World w;
+    add_camera(w, {2.5f, 0, 4});
+    add_sun(w);
+    std::vector<Entity> placed;
+    for (std::size_t i = 0; i < meshes.size(); ++i) placed.push_back(add_mesh(w, meshes[i], {2.5f * float(i), 0, 0}));
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(false, 0.1f);
+    const Image want = frames(g, w, 6);
+    const render::ClusterStreamStats off = scene.cluster_stream_stats();
+    CHECK(off.poolBytes == 0);
+    CHECK(off.pages == 0);
+    CHECK(scene.cluster_models() == 0);
+    CHECK_FALSE(g.renderer.clusters_loading());
+
+    const std::size_t budget = size.roots + (size.all - size.roots) / 2;
+    scene.set_cluster_budget(budget);
+    g.renderer.set_mesh_clusters(true, 0.1f);
+    std::mt19937 rng(9);
+    int over = 0;
+    for (int i = 0; i < 120; ++i) {
+        const std::size_t which = rng() % meshes.size();
+        if (rng() % 3u == 0) {
+            if (placed[which] != Entity{}) {
+                w.destroy(placed[which]);
+                placed[which] = Entity{};
+            } else {
+                placed[which] = add_mesh(w, meshes[which], {2.5f * float(which), 0, 0});
+            }
+        }
+        if (i == 60) g.renderer.clear_asset_cache();  // a scene change, with pages in flight
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const render::ClusterStreamStats s = scene.cluster_stream_stats();
+        over += s.poolBytes > budget || s.bytes > budget ? 1 : 0;
+    }
+    CHECK(over == 0);
+    for (std::size_t i = 0; i < meshes.size(); ++i)
+        if (placed[i] == Entity{}) placed[i] = add_mesh(w, meshes[i], {2.5f * float(i), 0, 0});
+    frames(g, w, 4);
+    const Image got = at_rest(g, w, scene, budget);
+    CHECK(scene.cluster_models() == meshes.size());
+    CHECK(holes(want, got) == 0);
+    CHECK(holes(got, want) == 0);
+}

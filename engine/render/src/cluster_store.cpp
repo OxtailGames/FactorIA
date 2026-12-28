@@ -909,6 +909,8 @@ ClusterStreamStats ClusterStore::stats() const {
     }
     for (const std::uint32_t n : loaded_) s.loads += n;
     for (const std::uint32_t n : evicted_) s.evictions += n;
+    s.bytes = bytes();
+    s.poolBytes = std::uint64_t(pool_->slots()) * kClusterSlotBytes;
     s.totalLoads = totalLoads_;
     s.totalEvictions = totalEvictions_;
     s.refusedPages = refused_;

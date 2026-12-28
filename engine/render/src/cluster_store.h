@@ -64,6 +64,8 @@ struct ClusterModel {
 // The streaming of the pages, for game.render_stats and the tests.
 struct ClusterStreamStats {
     std::uint32_t pages = 0, residentPages = 0;  // of the models on the GPU
+    std::uint64_t bytes = 0;      // the slots in use: tables and resident pages
+    std::uint64_t poolBytes = 0;  // the buffer they lie in, never past the budget
     std::uint32_t wantedPages = 0;               // that a view asks for, resident or not
     std::uint32_t missingPages = 0;              // of those, not resident
     std::uint32_t refusedPages = 0;              // wanted and left out at the last update: they do not fit the budget
