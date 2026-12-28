@@ -88,7 +88,8 @@ and the count line says so when a project has more.
 ## Image panel
 
 Panels > Image opens the Image panel; double-clicking a `*.image.json` in the Project panel opens that document in it
-([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time.
+([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time. Tools are on the left, the
+canvas in the middle and layers, art tools, inspector and art check in a column on the right.
 Every edit runs the same `image.*` command an AI would call (`image.layer.*`, `image.paint`, `image.select`, `image.edit`) and the
 brush, fill and transform use the code of `fa/tooling/image_paint.h`, so a stroke, a fill or a selection made with the mouse is the
 same pixels the command writes. The picture on the canvas is drawn by the one compositor (`composite_image_document`), never a second
@@ -188,12 +189,15 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
     selected one (named "<layer> clean" / "<layer> keyed", its PNG in the document's `.layers` folder) and hide the layer they came from. They
     are for a one-time fix of a finished picture; for a change that stays editable and follows every frame, add the `cleanEdges` or
     `removeBackground` effect to the layer instead (the tooltips say so). They refuse a group, an adjustment and a document with frames.
-  - **Check art** bakes the document and opens the **Art check** window.
-- **Art check window.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
+  - **Check art** bakes the document and opens the **Art check** section of the column.
+- **Art check.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
   rule that does not pass, its hint. A rule that carries a fix has a button named by the fix (for example "Remove the light halo"); a click
   runs the fix's own command with its own arguments (`image.clean_edges` writes `<name>.clean.png` next to the picture and leaves the
-  original alone), the window moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
-  the picture. The window also opens from **Check art** in the right-click menu of a texture in the Project panel.
+  original alone), the section moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
+  the picture. It also opens from **Check art** in the right-click menu of a texture in the Project panel.
+- **Eyedropper.** The colour pickers here and in the Inspector have a dropper button: the next press picks the colour
+  under it, from the image canvas where the press is on it, else from the scene's picture (what the game drew, without the gizmos); a press
+  on neither picks nothing. The arrows move the cursor (Shift: by 10) and Enter picks; Esc gives the dropper up.
 - **Field help.** The inspector's `cleanEdges` and `removeBackground` effect fields show their doc string (the one of the command's property) as
   a tooltip.
 
