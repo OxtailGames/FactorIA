@@ -380,7 +380,7 @@ TEST_CASE("vector.transform: moves, scales and rotates in the drawing space") {
 TEST_CASE("vector.transform: a long list of elements names them as a short one does") {
     AssetsProject p;
     std::string body = R"(<g id="g"><rect id="in" x="0" y="0" width="1" height="1"/></g>)";
-    Json refs = Json::array({"g", "in", " r3 ", "r3", "#r4", "rect:nth-of-type(1)"});
+    Json refs = Json::array({"g", "in", " r3 ", "r3", "#r4", "rect:first-child"});
     for (int i = 0; i < 12; ++i) {
         body += std::format(R"(<rect id="r{}" x="{}" y="50" width="2" height="2"/>)", i, i * 5);
         if (i > 4) refs.push_back(std::format("r{}", i));
