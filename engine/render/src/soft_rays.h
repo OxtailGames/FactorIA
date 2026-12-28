@@ -92,6 +92,8 @@ public:
     // wait for every field, also those of runtime meshes that keep changing (a capture calls it, then draws).
     bool loading() const { return loading_ > 0; }
     void finish() { finish_ = true; }
+    // A frame no camera traced in: nothing is awaited.
+    void idle() { loading_ = 0; }
     bool world_current(std::uint64_t frame) const { return worldFrame_ == frame; }
     // Declares the passes of one camera. False: nothing is drawn (the shaders or images could not be made; logged once).
     bool add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, RtDenoiser& denoiser, const SoftFrame& f,

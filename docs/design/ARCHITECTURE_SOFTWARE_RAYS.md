@@ -59,7 +59,7 @@ nothing and looks no name up (the passes of the frame graph allocate, as any pas
 `soft_march` walks the finest window that holds the point. An empty page is skipped whole. In the finest level, within 1.5 voxels of a
 surface and near the start of the ray, it samples the own fields (or exact boxes) of two instances, the one nearest at the corner
 of the voxel that is closest to a surface and the next other one, so near geometry is as fine as its field; elsewhere it steps
-through the page values. A third mesh that close is left to the pages. A step is the value minus 0.87 voxels. A ray that runs out of
+through the page values. A third mesh that close is in the pages: no step goes further than half a voxel past their value. A step is the value minus 0.87 voxels. A ray that runs out of
 steps counts as a hit, so light never passes what the march could not cross. `ClipWorld::trace` is the CPU twin of the march over the
 pages.
 
@@ -92,8 +92,10 @@ and the lights shadowed by marches, the bounce from 4 cosine-distributed rays th
 where they leave the world). Each update takes half of the new value for the first 40 updates of a page and the last 8 are averaged;
 a page then rests. A change (a mesh or a light that moved) starts again the updates of the pages it can reach, with the value they
 have counting half: those within 8 to 48 m of the box (three times its size), those whose way to the sun within 64 m crosses it, and
-those within the range of a lamp that reaches it. A light that changes reaches its range; the sun or the sky reach everything. A cell whose nearest instance changed starts from the new
-value. 48 pages a frame, never lit first, then the longest without an update (a page near the camera counts as having waited
+those within the range of a lamp that reaches it. A light that changes reaches its range; the sun or the sky reach everything. The
+light that bounces off those pages goes further than that, so the rest get one more round of updates: at once when a lamp came or
+went, else after 30 frames without a change, and after 900 at the latest where something never stops moving. A cell whose nearest
+instance changed starts from the new value. 48 pages a frame, never lit first, then the longest without an update (a page near the camera counts as having waited
 longer): a world where something always moves lights every page in turn, at the same cost per frame.
 
 Why 48 updates: each update carries the light one bounce on, and in a room of albedo 0.8 what is left of a removed lamp after `n`

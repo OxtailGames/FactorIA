@@ -405,8 +405,10 @@ void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec
     while (a < lights_.size() || b < chosen_.size()) {
         if (b >= chosen_.size() || (a < lights_.size() && lights_[a].id < chosen_[b].id)) {
             changed_light(lights_[a++]);
+            farNow_ = true;
         } else if (a >= lights_.size() || chosen_[b].id < lights_[a].id) {
             changed_light(chosen_[b++]);
+            farNow_ = true;
         } else {
             if (!same_light(lights_[a], chosen_[b])) {
                 changed_light(lights_[a]);
@@ -466,9 +468,17 @@ void ClipWorld::changed(const DVec3& lo, const DVec3& hi) {
 }
 
 // Lights again the pages a change can reach: those near a changed box (light bounces), those a light reaches that the box
-// is in (it may shadow it), those in the sun's shadow of the box, and those a changed light reached or reaches.
+// is in (it may shadow it), those in the sun's shadow of the box, and those a changed light reached or reaches. The rest see
+// the change only by the light that bounces off those, from any distance: they are lit again at once when a light came or
+// went, else when nothing has changed for a while, or now and then where something never stops moving.
 void ClipWorld::relight() {
-    if (!relightAll_ && boxes_.empty() && spheres_.empty()) return;
+    if (!relightAll_ && boxes_.empty() && spheres_.empty()) {
+        if (farStale_ && (++quiet_ >= kQuietFrames || ++farWait_ >= kFarFrames)) light_far();
+        return;
+    }
+    if (relightAll_) farWait_ = 0;
+    farStale_ = !relightAll_;
+    quiet_ = 0;
     if (!relightAll_) {
         bool in[kMaxLights] = {};
         for (const auto& [lo, hi] : boxes_)
@@ -506,6 +516,18 @@ void ClipWorld::relight() {
     boxes_.clear();
     spheres_.clear();
     relightAll_ = false;
+    if (farStale_ && (farNow_ || ++farWait_ >= kFarFrames)) light_far();
+    farNow_ = false;
+}
+
+void ClipWorld::light_far() {
+    farStale_ = false;
+    quiet_ = farWait_ = 0;
+    for (Page& p : pages_) {
+        if (!p.used || p.todo > 0) continue;
+        p.todo = kCacheUpdates;
+        p.age = std::min(p.age, 1);
+    }
 }
 
 void ClipWorld::release(int level, int entry) {
@@ -786,7 +808,7 @@ std::span<const CacheEntry> ClipWorld::light_pages(int maxPages) {
         litOrder_.emplace_back((turn << 24) | distance, int(slot));
     }
     lightList_.clear();
-    unsettled_ = int(litOrder_.size());
+    unsettled_ = int(litOrder_.size()) + (farStale_ ? 1 : 0);  // the far ones are still to come
     if (litOrder_.empty() || maxPages <= 0) return {};
     const std::size_t taken = std::min(litOrder_.size(), std::size_t(maxPages));
     std::partial_sort(litOrder_.begin(), litOrder_.begin() + std::ptrdiff_t(taken), litOrder_.end());

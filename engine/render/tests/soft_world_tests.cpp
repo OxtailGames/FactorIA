@@ -171,6 +171,61 @@ TEST_CASE("soft world: something moving far away leaves the lit points by the ca
     CHECK(near_lit > 0);
 }
 
+TEST_CASE("soft world: the pages far from a change get the light that bounces off it, and rest again") {
+    ClipWorld world;
+    std::vector<Source> scene{box(1, {0, -1, 0}, {8, 0.5f, 8}), box(2, {70, 0, 0}, {1, 1, 1})};
+    std::vector<Light> lamps{Light{9, Vec3{70, 3, 0}, 6.0f, Vec3{1, 1, 1}}};
+    // How many of the pages by the camera, which neither the lamp nor the box reaches, a frame lights.
+    const auto frame = [&] {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        for (const Source& s : scene) world.add(s);
+        world.set_lights(lamps, Vec3{0, 1, 0}, Vec3{0, 0, 0});
+        world.compose();
+        int near_lit = 0;
+        for (const CacheEntry& e : world.light_pages()) near_lit += distance_of(e) < 6.0f ? 1 : 0;
+        return near_lit;
+    };
+    // The frames until nothing is left to do, and what they lit by the camera.
+    const auto settle = [&](int& near_lit) {
+        int frames = 0;
+        near_lit = 0;
+        do near_lit += frame();
+        while (++frames < 3000 && (world.counts().unsettled > 0 || world.counts().pending > 0));
+        return frames;
+    };
+    int lit = 0;
+    REQUIRE(settle(lit) < 3000);
+    CHECK(frame() == 0);
+
+    SUBCASE("a box that moved: once it stands still") {
+        scene[1] = box(2, {70, 0.5f, 0}, {1, 1, 1});
+        CHECK(settle(lit) < 3000);
+        CHECK(lit > 0);
+    }
+    SUBCASE("a lamp that went: with something else always moving") {
+        lamps.clear();
+        lit = 0;
+        for (int i = 0; i < 200; ++i) {
+            scene[1] = box(2, {70, 0.05f * float(i % 40), 0}, {1, 1, 1});
+            lit += frame();
+        }
+        CHECK(lit > 0);
+    }
+    SUBCASE("something that never stops: now and then") {
+        lit = 0;
+        for (int i = 0; i < kFarFrames + 200; ++i) {
+            scene[1] = box(2, {70, 0.05f * float(i % 40), 0}, {1, 1, 1});
+            const int now = frame();
+            lit += now;
+            if (i < kFarFrames - 1) CHECK(now == 0);
+        }
+        CHECK(lit > 0);
+    }
+    int after = 0;
+    CHECK(settle(after) < 3000);
+    CHECK(frame() == 0);
+}
+
 TEST_CASE("soft world: of more lights than fit, those by the camera stay, whatever order they come in") {
     ClipWorld world;
     std::vector<Light> lights;

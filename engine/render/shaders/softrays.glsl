@@ -312,7 +312,8 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, int steps, fl
         // Past `near_reach` a hit is taken about a clipmap voxel wide (the threshold below), so the pages alone do.
         bool pages = true;
         if (near_fields && level == 0 && v < 1.5 * h && (head & 0x80000000u) != 0u && t < near_reach) {
-            // The two meshes nearest at the corners of this voxel; a third as close is left to the pages.
+            // The two meshes nearest at the corners of this voxel. The pages know of a third as close: a step goes no
+            // further than half a voxel past what they say.
             float best = 2.0 * h;
             int nearest = -1;
             float voxel = 0.0;
@@ -343,7 +344,8 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, int steps, fl
                     }
                     return true;
                 }
-                t += max(best - 0.87 * voxel, voxel > 0.0 ? 0.13 * voxel : 0.01);
+                float ahead = min(best - 0.87 * voxel, max(v, 0.0) + 0.5 * h);
+                t += max(ahead, voxel > 0.0 ? 0.13 * voxel : 0.01);
             }
         }
         if (pages) {

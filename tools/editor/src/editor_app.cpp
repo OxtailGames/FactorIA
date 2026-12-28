@@ -1638,6 +1638,10 @@ void Editor::note_motion() {
         const render::PathTracerStatus path = r->path_tracer_status();
         if (path.active && path.samples != pathSamples_) keep_animating();
         pathSamples_ = path.active ? path.samples : 0;
+        // The software rays load their distance fields, compose their pages and let the light settle over many frames.
+        const render::SoftwareRaysStats soft = r->software_rays_stats();
+        if (soft.on && (r->software_rays_loading() || soft.fieldsBuilding + soft.pending + soft.unsettled > 0))
+            keep_animating();
     }
     if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
 }

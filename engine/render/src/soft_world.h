@@ -33,6 +33,8 @@ inline constexpr int kMaxLights = 64;
 inline constexpr int kPagesPerFrame = 96;       // pages composed per frame at most
 inline constexpr int kCachePagesPerFrame = 48;  // pages whose lit points are computed again per frame at most
 inline constexpr int kCacheUpdates = 48;        // updates after which a page rests
+inline constexpr int kQuietFrames = 30;         // frames without a change before the pages far from it are lit again
+inline constexpr int kFarFrames = 900;          // ... and at the latest, where something never stops moving
 inline constexpr float kVoxel = 0.25f;          // level 0; each level doubles it (windows of 32, 64, 128 and 256 m)
 inline constexpr float kRangeVoxels = 4.0f;     // the values of a page hold -4..4 voxels of its level
 inline constexpr float kBandVoxels = 4.0f;      // instances this close to a page are composed into it
@@ -180,6 +182,7 @@ private:
     void release(int level, int entry);
     void changed(const DVec3& lo, const DVec3& hi);  // a box whose content changed, for relight
     void changed_light(const Light& l);
+    void light_far();  // the pages at rest once more: a bounce may have reached them
     void relight();
     void retry_waiting();
     void choose_lights(std::span<const Light> lights);
@@ -221,6 +224,10 @@ private:
     std::vector<std::pair<DVec3, DVec3>> boxes_;
     std::vector<std::pair<DVec3, float>> spheres_;
     bool relightAll_ = false;
+    bool farStale_ = false;  // something changed whose bounced light may reach pages at rest
+    bool farNow_ = false;    // a light came or went: they do not wait
+    int quiet_ = 0;          // frames without a change while farStale_
+    int farWait_ = 0;        // frames farStale_ has lasted
     std::uint64_t skyKey_ = 0;
     std::vector<Light> chosen_;  // scratch of set_lights
     std::vector<std::pair<float, int>> scores_;

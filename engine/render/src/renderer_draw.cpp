@@ -8147,6 +8147,7 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& graph, std::vect
 // The traced world goes a second after the last camera that used it: a scene that turned it off gives its memory back.
 void Renderer::Impl::soft_end_frame() {
     if (!softRays.active()) return;
+    if (frameSerial > softLastUsed) softRays.idle();
     if (frameSerial > softLastUsed + 60) {
         softRays.release();
         if (!raytracing_on()) rtDenoiser.release();
