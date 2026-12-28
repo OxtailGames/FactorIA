@@ -101,9 +101,9 @@ bool Editor::dressup_set_fields(const std::string& id, const std::string& what, 
         lastEditTime_ = time_;
     }
     std::string error;
-    const CommandResult r = edit_command(
-        key, "scene.set_component",
-        Json::object({{"id", id}, {"component", "CharacterAppearance"}, {"fields", fields}}), &error);
+    const CommandResult r =
+        edit_command(key, "scene.set_component",
+                     Json::object({{"id", id}, {"component", "CharacterAppearance"}, {"fields", fields}}), &error);
     d.viewValid = false;  // look at the component again
     if (!r.ok) {
         d.message = (error.empty() ? command_error_text(r.error) : error);
@@ -137,18 +137,18 @@ std::optional<toolui::Thumbnail> Editor::dressup_picture(const std::string& item
             retiredTextures_.push_back({uiFrame_, texture, view});  // this frame may still draw it
         };
         const std::filesystem::path root = fs::path_from_utf8(projectDir_);
-        work.pictures.set_functions(std::move(textures), [root, grid,
-                                                          limits = import_limits()](const std::string& path) {
-            std::error_code ec;
-            const std::filesystem::path file = root / fs::path_from_utf8(path);
-            const auto size = std::filesystem::file_size(file, ec);
-            if (ec || size == 0 || size > kPictureFile) return Image{};
-            std::ifstream in(file, std::ios::binary);
-            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-            if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return Image{};
-            Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
-            return image ? first_frame(*image, grid) : Image{};
-        });
+        work.pictures.set_functions(
+            std::move(textures), [root, grid, limits = import_limits()](const std::string& path) {
+                std::error_code ec;
+                const std::filesystem::path file = root / fs::path_from_utf8(path);
+                const auto size = std::filesystem::file_size(file, ec);
+                if (ec || size == 0 || size > kPictureFile) return Image{};
+                std::ifstream in(file, std::ios::binary);
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+                if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return Image{};
+                Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
+                return image ? first_frame(*image, grid) : Image{};
+            });
     }
     const std::string path = picture_of(kit, item);
     if (path.empty()) return std::nullopt;
@@ -193,8 +193,8 @@ bool Editor::dressup_bake_start(const std::string& id, std::string* error) {
     work.cancelled = work.takingBack = false;
     // The project's hooks run around the engine's commands only: with them the bake stays on this thread.
     if (engine_->commands().intercepts("kit.compose")) {
-        dressup_bake_done(FileCommandDone{"kit.compose", args.value(),
-                                          engine_->commands().call("kit.compose", args.value()), {}});
+        dressup_bake_done(
+            FileCommandDone{"kit.compose", args.value(), engine_->commands().call("kit.compose", args.value()), {}});
         return !d.messageBad;
     }
     work.job.start(projectDir_, "kit.compose", args.value());
@@ -205,8 +205,7 @@ bool Editor::dressup_bake_start(const std::string& id, std::string* error) {
 // A finished kit.compose whose character is still the one that was asked for: its undo step and what it says.
 void Editor::dressup_bake_done(const FileCommandDone& done) {
     DressupUi& d = dressup_;
-    const DressupBake b =
-        dressup_bake([&](const std::string&, const Json&) { return done.result; }, done.args);
+    const DressupBake b = dressup_bake([&](const std::string&, const Json&) { return done.result; }, done.args);
     const bool replaced = toolSections_ && toolSections_->dressup.replaces;
     if (b.ok) {
         after_command(done.name, done.args, b.raw);

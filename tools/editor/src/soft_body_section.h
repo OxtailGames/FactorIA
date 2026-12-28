@@ -16,10 +16,10 @@ namespace fa::editor {
 struct SoftBodyHost {
     SoftBodyUi* state = nullptr;  // the picked point and the switch, shared with the viewport tool
     bool playing = false;
-    std::string_view id;      // of the selected entity
-    int shape = 0;            // SoftBody2DShape
-    std::size_t points = 0;   // of the outline as it is now
-    bool hasSprite = false;   // "Outline from sprite alpha" is offered
+    std::string_view id;     // of the selected entity
+    int shape = 0;           // SoftBody2DShape
+    std::size_t points = 0;  // of the outline as it is now
+    bool hasSprite = false;  // "Outline from sprite alpha" is offered
     std::function<void(bool on)> setEditing;
     std::function<void()> removePoint;  // the picked one
     std::function<void()> fromSprite;   // replaces the outline with one traced around the Sprite's opaque pixels

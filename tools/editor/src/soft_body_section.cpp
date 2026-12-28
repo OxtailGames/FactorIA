@@ -45,11 +45,10 @@ void SoftBodySection::declare(toolui::Ui& ui, const SoftBodyHost& host) {
             }
 
             ui.row("actions", panel_wrapping_row());
-            const bool canDelete =
-                u.selected >= 0 && host.points > static_cast<std::size_t>(kSoftBody2DMinPoints);
+            const bool canDelete = u.selected >= 0 && host.points > static_cast<std::size_t>(kSoftBody2DMinPoints);
             tool_mark(ui, host.named, "sb:delete", "delete");
-            const bool remove = tool_button(ui, "delete", "editor.softbody.delete"_k, "editor.softbody.deleteTip"_k,
-                                            canDelete);
+            const bool remove =
+                tool_button(ui, "delete", "editor.softbody.delete"_k, "editor.softbody.deleteTip"_k, canDelete);
             bool trace = false;
             if (host.hasSprite) {
                 tool_mark(ui, host.named, "sb:alpha", "alpha");

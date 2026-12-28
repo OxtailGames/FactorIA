@@ -41,9 +41,9 @@ struct DressupHost {
 
 class DressupSection final : public toolui::ThumbnailSource {
 public:
-    static constexpr float kTile = 56.0f;      // the side of a piece's picture, logical units
-    static constexpr float kSwatch = 28.0f;    // the picture beside a slot
-    static constexpr float kPieces = 240.0f;   // the pieces' grid is no taller than this: it scrolls
+    static constexpr float kTile = 56.0f;     // the side of a piece's picture, logical units
+    static constexpr float kSwatch = 28.0f;   // the picture beside a slot
+    static constexpr float kPieces = 240.0f;  // the pieces' grid is no taller than this: it scrolls
 
     void declare(toolui::Ui& ui, const DressupHost& host);
     void open() { open_ = true; }
@@ -73,7 +73,8 @@ private:
     void declare_bare(toolui::Ui& ui, const DressupHost& host);
     void declare_worn(toolui::Ui& ui, const DressupHost& host);
     void declare_slots(toolui::Ui& ui, const DressupHost& host, const CharacterAppearance& cur);
-    void declare_pieces(toolui::Ui& ui, const DressupHost& host, const CharacterAppearance& cur, const DressupSlot& slot);
+    void declare_pieces(toolui::Ui& ui, const DressupHost& host, const CharacterAppearance& cur,
+                        const DressupSlot& slot);
     void declare_bake(toolui::Ui& ui, const DressupHost& host, const CharacterAppearance& cur);
 
     bool open_ = true;

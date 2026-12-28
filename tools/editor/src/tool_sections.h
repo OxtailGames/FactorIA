@@ -30,9 +30,9 @@ namespace fa::editor {
 // Vehicle and DressUp have no tool to arm: their sections show and change values, and are seen in play too.
 enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone, Vehicle, SoftBody, DressUp };
 inline constexpr std::size_t kToolKinds = 8;
-inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap,
-                                                                ToolKind::Spline,  ToolKind::Bone,    ToolKind::Vehicle,
-                                                                ToolKind::SoftBody, ToolKind::DressUp};
+inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{
+    ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap,  ToolKind::Spline,
+    ToolKind::Bone,    ToolKind::Vehicle, ToolKind::SoftBody, ToolKind::DressUp};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {

@@ -1697,7 +1697,7 @@ public:
     void dressup_bake_done(const struct FileCommandDone& done);
     void dressup_bake_poll();
     bool dressup_baking() const;
-    void update_dressup();                                  // every frame
+    void update_dressup();                                 // every frame
     void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
     void level_gen_keep();
     void level_gen_save();

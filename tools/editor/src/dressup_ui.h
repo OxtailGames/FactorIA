@@ -24,7 +24,7 @@ struct DressupUi {
     std::string entity;        // the entity the section showed last
     std::string slot;          // the slot whose pieces are shown ("" or unknown: the first)
     std::string newKit;        // Dress this entity: the kit file typed or picked
-    int bakeAs = 0;      // 0 = sheet, 1 = prefab
+    int bakeAs = 0;            // 0 = sheet, 1 = prefab
     std::string bakeOut;
     bool bakeOutEdited = false;  // the user typed `bakeOut`: it is not made from the entity and the kit any more
     bool bakeOverwrite = false;

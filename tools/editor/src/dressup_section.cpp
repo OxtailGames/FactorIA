@@ -236,8 +236,8 @@ void DressupSection::declare_slots(toolui::Ui& ui, const DressupHost& host, cons
                                       : Text("editor.dressup.slot"_k, Json{{"slot", shown}, {"item", slot.item}});
         pick.style = toolui::ButtonStyle::Toggle;
         pick.on = &slot == chosen;
-        pick.tooltip = slot.required ? Text("editor.dressup.requiredTip"_k, Json{{"doc", slot.doc}})
-                                     : literal_text(slot.doc);
+        pick.tooltip =
+            slot.required ? Text("editor.dressup.requiredTip"_k, Json{{"doc", slot.doc}}) : literal_text(slot.doc);
         tool_mark(ui, host.named, "dress:slot:" + slot.id, "pick");
         if (toolui::button(ui, "pick", pick).clicked) {
             u.slot = slot.id;
