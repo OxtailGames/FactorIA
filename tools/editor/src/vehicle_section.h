@@ -42,6 +42,7 @@ struct VehiclePanelState {
     std::map<std::string, VehicleEdits> edits;  // made while playing and not applied yet, by scene; never an empty one
     Json report;                                // of reportOf, in reportScene
     std::string reportOf, reportScene;
+    std::string checkingOf, checkingScene;            // the report a thread is working out (empty: none)
     EditGesture typed;                                // a tuned number being dragged or typed
     std::map<std::string, VehicleEdits> typedBefore;  // the kept changes as they were when it began
     std::vector<Json> typedStart;                     // the writes that put back what it changed

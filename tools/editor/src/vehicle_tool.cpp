@@ -2,13 +2,17 @@
 // graphs read, the values tuned from it, the changes kept while the game runs, and the overlay of the viewport
 // (docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle section").
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
+#include <thread>
+#include <utility>
 
 #include "editor_internal.h"
 #include "fa/physics/physics.h"
 #include "fa/physics/wheels.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/runtime/vehicle_tune.h"
 #include "fa/scene/vehicle.h"
 #include "inspector_drawers.h"
 #include "shell.h"
@@ -209,6 +213,52 @@ void Editor::vehicle_tune_end(bool cancel) {
     end_edit_gesture(g, cancel);
 }
 
+// ------------------------------------------------------------------------------------------ the report
+
+// vehicle.tune_report of the section's vehicle. The vehicle is read here; the test drives, which take a tenth of a second,
+// run on a thread over the copy.
+void Editor::check_vehicle() {
+    VehiclePanelState& vp = vehiclePanel_;
+    if (!toolSections_ || !engine_) return;
+    World& w = world();
+    const Entity car = w.find_by_id(vp.vehicle);
+    if (car.is_null() || !w.has<Vehicle>(car)) return;
+    const Engine::Impl& engine = engine_->runtime_impl();
+    const VehicleTuneSettings settings{static_cast<float>(engine.fixedDt), engine.project.pixelsPerMeter};
+    std::function<Json()> drive = vehicle_tune_prepare(w, car, engine.project.surfaces, settings);
+    vp.checkingOf = vp.vehicle;
+    vp.checkingScene = w.scene_path();
+    vp.report = Json();
+    vp.reportOf.clear();
+    toolSections_->vehicleReport.start("vehicle report",
+                                       [drive = std::move(drive)](const std::atomic<bool>&) { return drive(); });
+}
+
+// Every frame: takes the report the thread finished. One that comes when something else is selected is dropped.
+void Editor::vehicle_report_poll() {
+    VehiclePanelState& vp = vehiclePanel_;
+    if (!toolSections_ || !toolSections_->vehicleReport.ready()) return;
+    Json report = toolSections_->vehicleReport.take();
+    const std::string of = std::exchange(vp.checkingOf, {});
+    if (!engine_) return;
+    World& w = world();
+    const Entity car = vehicle_of(selected());
+    if (car.is_null() || w.id_of(car) != of || w.scene_path() != vp.checkingScene) return;
+    vp.report = std::move(report);
+    vp.reportOf = of;
+    vp.reportScene = vp.checkingScene;
+    if (shell_) shell_->ui().invalidate();
+    wake_in(0.0, "inspector");
+}
+
+// Before the project is let go: the drives hold copies only, and are over in a moment.
+void Editor::vehicle_report_settle() {
+    if (!toolSections_) return;
+    while (toolSections_->vehicleReport.running()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    toolSections_->vehicleReport.cancel();
+    vehiclePanel_.checkingOf.clear();
+}
+
 // ------------------------------------------------------------------------------------------ the section
 
 void Editor::declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
@@ -250,16 +300,7 @@ void Editor::declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const 
     h.tuneEnd = [this](bool cancel) { vehicle_tune_end(cancel); };
     h.apply = [this] { apply_vehicle_edits(); };
     h.discard = [this](const std::string& scene) { vehiclePanel_.edits.erase(scene); };
-    h.check = [this, &vp] {
-        const CommandResult r = engine_->commands().call("vehicle.tune_report", Json::object({{"entity", vp.vehicle}}));
-        if (!r.ok) {
-            notify(command_error_text(r.error), 2);
-            return;
-        }
-        vp.report = r.result;
-        vp.reportOf = vp.vehicle;
-        vp.reportScene = world().scene_path();
-    };
+    h.check = [this] { check_vehicle(); };
     h.named = [&host](std::string_view name, std::string_view node) { host.named(std::string(name), node, true); };
     toolSections_->vehicle.declare(ui, h);
 }

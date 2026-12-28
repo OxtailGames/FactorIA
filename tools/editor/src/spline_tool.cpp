@@ -110,8 +110,9 @@ SplineUi::Cached* Editor::spline_cached(Entity e) {
     SplineUi::Cached& c = u.cache[id];
     // While a gesture moves it, the curve is built for the picture only; the full one is built once when the gesture ends.
     const bool preview = (u.drag.active && u.drag.wrote && u.drag.id == id) || (u.typed.active && u.typed.id == id);
-    const bool same = c.usedFrame != 0 && !(c.preview && !preview) && c.closed == sp->closed && c.space == sp->space && c.width == sp->width &&
-                      c.up.x == sp->up.x && c.up.y == sp->up.y && c.up.z == sp->up.z && c.points == sp->points;
+    const bool same = c.usedFrame != 0 && !(c.preview && !preview) && c.closed == sp->closed && c.space == sp->space &&
+                      c.width == sp->width && c.up.x == sp->up.x && c.up.y == sp->up.y && c.up.z == sp->up.z &&
+                      c.points == sp->points;
     if (!same) {
         c.points = sp->points;
         c.closed = sp->closed;
@@ -156,6 +157,10 @@ std::string Editor::spline_edit_key(const std::string& id, const char* what) {
 void Editor::spline_end_gesture(SplineUi::Drag& d, bool cancel) {
     if (!d.active) return;
     d.active = false;
+    if (d.wrote && shell_) {  // one more frame, so the section shows the full curve's numbers
+        shell_->ui().invalidate();
+        wake_in(0.0, "inspector");
+    }
     if (!cancel || !d.wrote || !engine_) return;
     if (lastEditKey_ == d.key) lastEditTime_ = time_;
     std::string err;

@@ -383,6 +383,7 @@ const Json& tool_section_strings() {
         "axle": "Axle {axle}",
         "report": "Report",
         "check": "Check vehicle",
+        "checking": "Checking...",
         "checkTip": "vehicle.tune_report: test drives a copy of it in a world of its own. The scene is not touched.",
         "asChecked": "As the values were when checked.",
         "nothing": "Nothing to change.",

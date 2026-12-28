@@ -39,10 +39,9 @@ struct Dressed {
         write("scenes/main.scene.json",
               R"({"format":"factoria.scene/1","entities":[{"id":"hero","components":{"Transform":{},)"
               R"("CharacterAppearance":{"kit":"assets/hero.kit.json","items":{"body":"body_a"}}}}]})");
-        write("assets/hero.kit.json",
-              R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/body.png",)"
-              R"("slots":[{"id":"body","order":0,"required":true,"default":"body_a"}],)"
-              R"("items":[{"id":"body_a","slot":"body","sheet":"assets/body.png"}]})");
+        write("assets/hero.kit.json", R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/body.png",)"
+                                      R"("slots":[{"id":"body","order":0,"required":true,"default":"body_a"}],)"
+                                      R"("items":[{"id":"body_a","slot":"body","sheet":"assets/body.png"}]})");
         write("assets.json", R"({"format":"factoria.assets/1","assets":{"assets/body.png":{"sheet":)"
                              R"({"columns":4,"rows":1,"frameWidth":4,"frameHeight":4,"frames":4}}}})");
         Image body;

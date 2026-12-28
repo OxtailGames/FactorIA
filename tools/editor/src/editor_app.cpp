@@ -631,6 +631,7 @@ void Editor::on_cleanup() {
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
     dressup_bake_settle();  // while the world and the folder it was asked in are there
+    vehicle_report_settle();
     drop_sliced_job();
     queue_.close();
     deviceConsole_.cancel();
@@ -753,7 +754,8 @@ bool Editor::boot(const std::string& dirIn) {
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
-    dressup_bake_settle();            // a bake ends, or is taken back, in the project it was asked in
+    dressup_bake_settle();  // a bake ends, or is taken back, in the project it was asked in
+    vehicle_report_settle();
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first
     reset_devices_state();            // and a run on a device and project.live stop

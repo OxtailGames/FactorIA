@@ -391,6 +391,9 @@ public:
     void step_once();
     void stop(bool tellWaiting = true);  // false: the caller applies what was changed during Play right after
     void tell_waiting_vehicle_changes();
+    void check_vehicle();          // "Check vehicle": the report of the section's vehicle, worked out on a thread
+    void vehicle_report_poll();    // every frame
+    void vehicle_report_settle();  // before a project is let go
 
     // ---------------------------------------------------------------- play sessions (play_session.cpp)
     // Play .. Stop is recorded (input, frame times, warnings/errors, F9 marks) and written to .factoria/sessions/<name>/ at Stop.
@@ -3109,7 +3112,7 @@ public:
     void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
-    void agent_reap();      // answers the calls given up
+    void agent_reap();  // answers the calls given up
     void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
     void agent_record_node(const std::string& name, const std::string& nodeId);
     void secret_item();  // after a password field: neither lists nor pictures show what it holds

@@ -579,27 +579,76 @@ void check_circle(Report& report, const Specimen& s, const Json& surfaces, const
                                rounded(outside, 1)));
 }
 
-}  // namespace
-
-Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surfaces,
-                         const VehicleTuneSettings& settings) {
+// What vehicle_tune_prepare read of the world, and the report so far: the drives need nothing else.
+struct Plan {
     Report report;
     Json measured = Json::object();
-    const std::string id = world.alive(vehicle) ? world.id_of(vehicle) : std::string();
-    const float dt = settings.step > 0.0f ? settings.step : 1.0f / 60.0f;
-    const auto finish = [&] {
+    std::string id;
+    Specimen specimen;
+    VehicleLayout layout;
+    Json surfaces;
+    VehicleTuneSettings settings;
+
+    Json finish() {
         return Json::object({{"entity", id},
                              {"ok", report.ok},
                              {"findings", std::move(report.findings)},
                              {"measured", std::move(measured)},
                              {"notes", std::move(report.notes)}});
-    };
+    }
+
+    Json drive() {
+        Specimen s = specimen;
+        Vehicle& v = s.vehicle;
+
+        // The drives change what a manual box and the automatic reverse would ask of a driver.
+        if (v.transmission == Transmission::Manual) {
+            v.transmission = Transmission::Automatic;
+            v.shiftUpRpm = std::min(v.shiftUpRpm, 0.95f * v.maxRpm);
+            v.shiftDownRpm = std::min(v.shiftDownRpm, 0.5f * v.shiftUpRpm);
+            report.notes.push_back("a manual gearbox is test-driven as an automatic");
+        }
+        v.autoReverse = false;
+
+        check_rest(report, s, surfaces, settings, layout, measured);
+        if (vehicle_torque_curve(v).empty()) return finish();
+        const Accel accel = check_acceleration(report, s, surfaces, settings, layout);
+        measured["topSpeedKmh"] = rounded(accel.top * 3.6f, 0);
+        measured["rpmAtTopSpeed"] = std::lround(accel.rpmAtTop);
+        measured["gearAtTopSpeed"] = accel.gearAtTop;
+        if (accel.to100 >= 0.0f)
+            measured["zeroTo100"] = rounded(accel.to100, 1);
+        else
+            measured["zeroTo100"] = nullptr;
+        check_braking(report, s, surfaces, settings, layout, accel.top, measured);
+        // Aids that steer would hide the balance of the vehicle itself, which is what the wheels' values change.
+        if (v.stability > 0.0f || v.steerAssist > 0.0f) {
+            v.stability = v.steerAssist = 0.0f;
+            report.notes.push_back("the circle is driven without Vehicle.stability and steerAssist: its balance is "
+                                   "that of the car itself");
+        }
+        check_circle(report, s, surfaces, settings, layout, measured);
+        return finish();
+    }
+};
+
+}  // namespace
+
+std::function<Json()> vehicle_tune_prepare(const World& world, Entity vehicle, const Json& surfaces,
+                                           const VehicleTuneSettings& settings) {
+    const auto plan = std::make_shared<Plan>();
+    Report& report = plan->report;
+    Json& measured = plan->measured;
+    const std::string id = world.alive(vehicle) ? world.id_of(vehicle) : std::string();
+    const float dt = settings.step > 0.0f ? settings.step : 1.0f / 60.0f;
+    plan->id = id;
+    const auto done = [plan] { return std::function<Json()>([plan] { return plan->finish(); }); };
 
     if (world.alive(vehicle) && world.get<Aircraft>(vehicle)) {
         report.add(true, "aircraft", id, "",
                    "It has an Aircraft component, and this report drives wheels on a road: it cannot fly it. Fly it "
                    "and read vehicle.info or vehicle.telemetry.");
-        return finish();
+        return done();
     }
 
     VehicleLayout layout;
@@ -614,10 +663,10 @@ Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surface
                          "vehicle.info while it runs."
                    : !wheels ? "It has no Wheel: add child entities with a Wheel where the centre of each wheel is."
                              : "It needs a RigidBody3D and a Collider3D on the entity of the Vehicle.");
-        return finish();
+        return done();
     }
 
-    Specimen s;
+    Specimen& s = plan->specimen;
     s.id = id;
     s.vehicle = *world.get<Vehicle>(vehicle);
     s.body = *body;
@@ -678,37 +727,18 @@ Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surface
     check_gearing(report, s, layout, measured);
     if (body->type != BodyType::Dynamic || !(length(s.gravity) > 1.0f)) {
         report.notes.push_back("no test drive: it needs a dynamic RigidBody3D and gravity");
-        return finish();
+        return done();
     }
 
-    // The drives change what a manual box and the automatic reverse would ask of a driver.
-    if (v.transmission == Transmission::Manual) {
-        v.transmission = Transmission::Automatic;
-        v.shiftUpRpm = std::min(v.shiftUpRpm, 0.95f * v.maxRpm);
-        v.shiftDownRpm = std::min(v.shiftDownRpm, 0.5f * v.shiftUpRpm);
-        report.notes.push_back("a manual gearbox is test-driven as an automatic");
-    }
-    v.autoReverse = false;
+    plan->layout = layout;
+    plan->surfaces = surfaces;
+    plan->settings = settings;
+    return [plan] { return plan->drive(); };
+}
 
-    check_rest(report, s, surfaces, settings, layout, measured);
-    if (vehicle_torque_curve(v).empty()) return finish();
-    const Accel accel = check_acceleration(report, s, surfaces, settings, layout);
-    measured["topSpeedKmh"] = rounded(accel.top * 3.6f, 0);
-    measured["rpmAtTopSpeed"] = std::lround(accel.rpmAtTop);
-    measured["gearAtTopSpeed"] = accel.gearAtTop;
-    if (accel.to100 >= 0.0f)
-        measured["zeroTo100"] = rounded(accel.to100, 1);
-    else
-        measured["zeroTo100"] = nullptr;
-    check_braking(report, s, surfaces, settings, layout, accel.top, measured);
-    // Aids that steer would hide the balance of the vehicle itself, which is what the wheels' values change.
-    if (v.stability > 0.0f || v.steerAssist > 0.0f) {
-        v.stability = v.steerAssist = 0.0f;
-        report.notes.push_back(
-            "the circle is driven without Vehicle.stability and steerAssist: its balance is that of the car itself");
-    }
-    check_circle(report, s, surfaces, settings, layout, measured);
-    return finish();
+Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surfaces,
+                         const VehicleTuneSettings& settings) {
+    return vehicle_tune_prepare(world, vehicle, surfaces, settings)();
 }
 
 }  // namespace fa

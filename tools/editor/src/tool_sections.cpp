@@ -293,6 +293,7 @@ void Editor::update_tool_sections() {
             lastEditTime_ = time_;
     }
     update_vehicle_recording();
+    vehicle_report_poll();
     update_dressup();
     if (!s.dressup.openedFor.empty() && selection.primary() != s.dressup.openedFor) s.dressup.openedFor.clear();
 

@@ -634,7 +634,10 @@ void VehicleSection::declare_tune(toolui::Ui& ui, const VehicleHost& host) {
 void VehicleSection::declare_report(toolui::Ui& ui, const VehicleHost& host) {
     VehiclePanelState& s = *host.state;
     tool_mark(ui, host.named, "veh:check", "check");
-    if (tool_button(ui, "check", "editor.vehicle.check"_k, "editor.vehicle.checkTip"_k) && host.check) {
+    const bool checking = s.checkingOf == host.id && s.checkingScene == host.worldScene;
+    const toolui::Text name =
+        checking ? toolui::Text("editor.vehicle.checking"_k) : toolui::Text("editor.vehicle.check"_k);
+    if (tool_button(ui, "check", name, "editor.vehicle.checkTip"_k, !checking) && host.check) {
         host.check();
         ui.invalidate();
     }

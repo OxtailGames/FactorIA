@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "background_job.h"
 #include "bone_section.h"
 #include "dressup_section.h"
 #include "file_thumbnails.h"
@@ -115,6 +116,7 @@ struct ToolSections {
     SplineSection spline;
     BoneSection bones;
     VehicleSection vehicle;
+    BackgroundJob<Json> vehicleReport;  // "Check vehicle": the test drives of the report
     SoftBodySection softBody;
     std::string bodyId;                            // the Inspector's body as the last build laid it out
     std::array<std::string, kToolKinds> armedFor;  // the entity an armed tool was armed on
