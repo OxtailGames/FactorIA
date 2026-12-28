@@ -565,7 +565,7 @@ TEST_CASE("render.debug_view: the schema's views are the renderer's table and th
     for (std::size_t i = 0; i < infos.size(); ++i) CHECK(view["enum"][i] == infos[i].name);
     // Every value of the enum is in the table, under a name of its own that gives the value back.
     int count = 0;
-    for (int v = int(DebugView::None); v <= int(DebugView::ClusterLevels); ++v, ++count) {
+    for (int v = int(DebugView::None); v <= int(DebugView::ClusterTiles); ++v, ++count) {
         const auto dv = static_cast<DebugView>(v);
         const std::string name = debug_view_name(dv);
         INFO(v << " " << name);
