@@ -30,6 +30,7 @@ struct AiUndoRead {
     std::vector<std::pair<std::vector<std::size_t>, std::shared_ptr<CheckpointStaged>>> staged;
     std::vector<std::string> refused;
     bool prepared = false;  // false: it only looked, something has to be asked first
+    std::string moved;      // a file written while the copies were made: nothing is done
 };
 
 // An Undo or a Put back of files between the press and the files being in place.
@@ -64,6 +65,8 @@ constexpr std::size_t kAskedNames = 8;  // names a question lists before "and N 
 
 // The SHA-256 of a file's bytes; "" when there is no file.
 std::string file_hash(const stdfs::path& path) {
+    std::error_code ec;
+    if (!stdfs::is_regular_file(path, ec)) return {};  // gone, or a folder is there now
     fs::ReadStream in(fs::os_path(path), std::ios::binary);
     if (!in) return {};
     Sha256 sha;
@@ -279,8 +282,7 @@ std::shared_ptr<AiUndoRead> read_undo(const std::string& project, const std::str
         // Written between the look above and the copy: that is a change nobody was asked about.
         for (const CheckpointStaged::File& s : staged.value().files)
             if (const auto was = seen.find(s.path); was != seen.end() && was->second != s.hash) {
-                for (const FileWanted& f : files)
-                    if (f.rel == s.path) out->changed.insert(f.entry);
+                out->moved = s.path;
                 out->staged.clear();
                 return out;
             }
@@ -477,6 +479,8 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
         notify("Open " + model.scenePath + " to change what the run did in it.", 1);
         scene.clear();
     }
+
+    if (!read.moved.empty()) return notify(read.moved + " changed while the undo was being prepared: try again.", 1);
 
     std::vector<std::string> refused = read.refused;
     for (const auto& [i, rel] : files)

@@ -598,6 +598,24 @@ TEST_CASE("the conversation view: 5,000 changes make the nodes of 50") {
     CHECK(nodes[0] == nodes[1]);
 }
 
+TEST_CASE("the conversation view: a run the person folded or acted on keeps its changes after another run") {
+    for (const bool acted : {false, true}) {
+        ChangeWindow window(acted ? "fa_ai_view_acted" : "fa_ai_view_folded", 3);
+        window.settle();
+        REQUIRE(window.conversation.block(0).changes);
+        if (acted)
+            window.conversation.keep_model(0);
+        else
+            window.conversation.set_open(0, false, window.items);
+        ChatItem later = window.items.front();
+        later.checkpointId = "c2";
+        window.items.push_back(later);
+        window.settle();
+        CHECK(window.conversation.block(0).changes);  // its marks are still counted in the heading
+        CHECK(window.conversation.block(0).files > 0);
+    }
+}
+
 TEST_CASE("the conversation view: a run without entries lists its files, and a question waits under its heading") {
     using fa::editor::AiBlockKind;
     ChangeWindow window("fa_ai_view_ask", 2);
