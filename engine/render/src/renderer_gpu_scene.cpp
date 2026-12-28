@@ -165,9 +165,9 @@ struct GpuScene::Gpu_ {
         const Segment whole{0, offset, bytes};
         return copy(gpu, frame, data, bytes, dst, std::span<const Segment>(&whole, 1));
     }
-    // The same for the pieces of `data` named by `segments`.
+    // The same for the pieces of `data` named by `pieces`.
     bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
-              std::span<const Segment> segments) {
+              std::span<const Segment> pieces) {
         Staging* pick = nullptr;
         for (Staging& s : staging)
             if (s.used != frame && s.bytes >= bytes && (!pick || s.bytes < pick->bytes)) pick = &s;
@@ -199,7 +199,7 @@ struct GpuScene::Gpu_ {
         w.buffer = pick->buffer;
         w.size = bytes;
         cl.write_buffer(w);
-        for (const Segment& segment : segments) {
+        for (const Segment& segment : pieces) {
             gpu::BufferCopy c;
             c.src = pick->buffer;
             c.srcOffset = segment.src;
