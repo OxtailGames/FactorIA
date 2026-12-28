@@ -1372,7 +1372,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
             const Minimap map = graph.map();
             // A box of the host's widgets over `area` of node `i`; false when something is over that place. Widgets are
             // over the whole picture: not under a node or the minimap that is over this one.
-            const auto open_over = [&](std::uint32_t i, const CanvasRect& area, const std::string& key) {
+            const auto open_over = [&](std::uint32_t i, const CanvasRect& area, const std::string& boxKey) {
                 over.clear();
                 held->nodeBoxes.query(area, over);
                 if (!over.empty() && over.back() > i) return false;
@@ -1385,7 +1385,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
                 box.layout.width = float(area.w);
                 box.layout.height = float(area.h);
                 box.layout.gap = Space::X4;
-                inside.open(key, box);
+                inside.open(boxKey, box);
                 return true;
             };
             for (const std::uint32_t i : seen) {
