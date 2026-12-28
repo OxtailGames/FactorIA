@@ -85,7 +85,9 @@ ClusterWords load_cluster_words(const std::string& model, const ImportLimits& li
     const std::string again = "Import the model again with assets.import while render.meshClusters is true.";
     const std::int64_t size = fs::file_size(file);
     if (size < 0) return no_clusters("its cluster file cannot be read", again);
-    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
     const auto info = clusters::read_cluster_info(read, std::uint64_t(size), file);
     if (!info) return no_clusters("its cluster file is damaged: " + info.error().message, again);
 
@@ -94,9 +96,9 @@ ClusterWords load_cluster_words(const std::string& model, const ImportLimits& li
     if (!clusterCount || !partCount || info->slots.size() != clusterCount)
         return no_clusters("its cluster file is empty", again);
     if (partCount > kClusterMaxParts)
-        return no_clusters(std::format("it has {} materials, more than the {} clusters are drawn with", partCount,
-                                       kClusterMaxParts),
-                           "Join materials in the model.");
+        return no_clusters(
+            std::format("it has {} materials, more than the {} clusters are drawn with", partCount, kClusterMaxParts),
+            "Join materials in the model.");
     const std::uint32_t attributes = info->attributes;
     const std::uint32_t stride = 4u + ((attributes & clusters::kHasTangents) ? 1u : 0u) +
                                  ((attributes & clusters::kHasUv0) ? 2u : 0u) +
@@ -354,7 +356,8 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
         return nullptr;
     e.state = Entry::State::Loading;
     e.words = std::make_shared<ClusterWords>();
-    e.handle = jobs::submit("mesh-clusters", [words = e.words, key, limits] { *words = load_cluster_words(key, limits); });
+    e.handle =
+        jobs::submit("mesh-clusters", [words = e.words, key, limits] { *words = load_cluster_words(key, limits); });
     return nullptr;
 }
 
@@ -523,15 +526,14 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     for (ClusterCut& cut : cuts) {
         std::uint64_t leaves = 0;
         for (const ClusterPart& p : cut.model->parts) leaves = std::max<std::uint64_t>(leaves, p.leafClusters);
-        cut.listCapacity =
-            std::uint32_t(std::clamp<std::uint64_t>(leaves * cut.instances, 1, std::uint64_t(listCap_)));
+        cut.listCapacity = std::uint32_t(std::clamp<std::uint64_t>(leaves * cut.instances, 1, std::uint64_t(listCap_)));
         wanted += std::uint64_t(cut.listCapacity) * cut.model->parts.size();
     }
     std::uint32_t lists = 0, runs = 0, draws = 0, index = 0;
     for (ClusterCut& cut : cuts) {
         if (wanted > kListEntries)
-            cut.listCapacity = std::uint32_t(
-                std::max<std::uint64_t>(std::uint64_t(cut.listCapacity) * kListEntries / wanted, 1));
+            cut.listCapacity =
+                std::uint32_t(std::max<std::uint64_t>(std::uint64_t(cut.listCapacity) * kListEntries / wanted, 1));
         const std::uint64_t perInstance = (cut.model->clusters + 63u) / 64u + cut.model->levels;
         cut.runsCapacity =
             std::uint32_t(std::clamp<std::uint64_t>(perInstance * cut.instances, 1, std::uint64_t(listCap_)));
@@ -569,8 +571,8 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     return zero_.empty() || copy(zero_.data(), ctrlBytes, ctrl_.buffer, 0);
 }
 
-void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts,
-                        std::size_t first, std::size_t end, const ClusterCutCamera& camera, const Input& in) {
+void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts, std::size_t first,
+                        std::size_t end, const ClusterCutCamera& camera, const Input& in) {
     if (first >= end) return;
     std::vector<cluster_cull_mc_cut_t> params(end - first);
     for (std::size_t i = first; i < end; ++i) {

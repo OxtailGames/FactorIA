@@ -37,7 +37,7 @@ struct Shape {
     int rings = 96, sectors = 192;
     float bump = 0.05f;
     bool doubleSided = false;
-    bool twoParts = false;  // the lower half has a material of its own: a clip mask, both faces
+    bool twoParts = false;    // the lower half has a material of its own: a clip mask, both faces
     bool attributes = false;  // tangents, vertex colours and a normal map on the upper half
 };
 
@@ -413,7 +413,9 @@ TEST_CASE("mesh clusters: the GPU lists the clusters the CPU rule chooses, for t
     const auto made = clusters::cluster_model(mesh, clusters::Mode::On, ImportLimits{}, {}, clusters::Make::Cached);
     REQUIRE(made.ok());
     const std::string file = made->file;
-    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
     const auto info = clusters::read_cluster_info(read, std::uint64_t(fs::file_size(file)), file);
     REQUIRE(info.ok());
     std::vector<std::uint32_t> order;
@@ -441,8 +443,8 @@ TEST_CASE("mesh clusters: the GPU lists the clusters the CPU rule chooses, for t
         w.get<Transform>(cam)->rotation = {pitch, yaw, 0};
         frames(g, w, 2);
         std::vector<std::vector<std::array<std::uint32_t, 2>>> parts;
-        REQUIRE(RendererTestAccess::gpu_scene(g.renderer)->read_cluster_list(*RendererTestAccess::gpu(g.renderer),
-                                                                             parts));
+        REQUIRE(
+            RendererTestAccess::gpu_scene(g.renderer)->read_cluster_list(*RendererTestAccess::gpu(g.renderer), parts));
         REQUIRE(parts.size() == 1);
         std::vector<std::uint32_t> got;
         for (const auto& pair : parts[0]) {

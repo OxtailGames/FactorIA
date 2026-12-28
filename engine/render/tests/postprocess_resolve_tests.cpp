@@ -675,8 +675,8 @@ TEST_CASE("features: the table has the capabilities, the engine features and eve
     const std::vector<std::string> names = feature_names();
     // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the raytracingTextures row of M125 + the virtualShadows, lightFunctions and translucentShadows rows of M127 + the virtualTextures and groundTexture rows of M128 + the indirectDraws and gpuDriven rows + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the water3d row of M109 + the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo and xrFoveation rows of M124 + the effects
     CHECK(names.size() == 4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 1 + 2 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
-                              1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + std::size_t(kPostEffectCount) + 1 +
-                              1 + 1);  // the last: softwareRays (M126.3), giGather (M126.4), gpuDriven and meshClusters
+                              1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + std::size_t(kPostEffectCount) + 1 + 1 +
+                              1);  // the last: softwareRays (M126.3), giGather (M126.4), gpuDriven and meshClusters
     CHECK(std::set<std::string>(names.begin(), names.end()).size() == names.size());
     for (const char* n : {"floatTargets", "r11g11b10", "linearColor", "hdrOutput", "sampledDepth", "computeShaders",
                           "postMaterials", "float32Targets"})

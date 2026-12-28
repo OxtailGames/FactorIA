@@ -6634,8 +6634,7 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
                            debugView != DebugView::VirtualPages && !is_counting_view(debugView) &&
-                           !is_cluster_view(debugView) &&
-                           (debugView != DebugView::MotionVectors || ctx.collectPrev);
+                           !is_cluster_view(debugView) && (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
     if (!(ctx.plan.gi || ctx.hiz || ctx.vsm || pp.needsDepth || pp.needsNormals ||
@@ -8759,13 +8758,13 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         const MaterialProgram* prog =
                             clusterProg ? clusterProg
                             : matMorph  ? matMorph
-                            : pd.mat ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
-                                     : nullptr;
+                            : pd.mat    ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
+                                        : nullptr;
                         vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
                         if (clusterProg)
-                            cl.set_pipeline(gpu.cluster_pipeline(
-                                gpu.scene_target_format(), clusterKind,
-                                part.doubleSided || (pd.mat && pd.mat->doubleSided), pd.clip && gpu.scene_a2c(isBlend)));
+                            cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), clusterKind,
+                                                                 part.doubleSided || (pd.mat && pd.mat->doubleSided),
+                                                                 pd.clip && gpu.scene_a2c(isBlend)));
                         else if (pd.mat && pd.mat->full)
                             cl.set_pipeline(gpu.full_pipeline(pd.mat->passes[pass], skin_kind(part, skinned),
                                                               prog->shader, pd.mat->extras()));

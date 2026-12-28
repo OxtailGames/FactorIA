@@ -2344,7 +2344,8 @@ public:
     // nullptr when it could not be made. `clipFragment`: the engine's alphaMode "clip" program of the pass, for the
     // three programs that cut.
     const MaterialProgram* cluster_program(ClusterProgram which,
-                                           gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram) = nullptr);
+                                           gpu::ShaderDesc (*clipFragment)(const gpu::Device&,
+                                                                           ClusterProgram) = nullptr);
     // No vertex buffers: cluster_indices() is all the input assembly reads.
     gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c);
     gpu::Buffer cluster_indices();

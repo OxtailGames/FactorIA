@@ -57,7 +57,7 @@ struct GpuCullCamera {
     float fovY = 60.0f;
     float halfHeight = 1.0f;
     bool depthZeroToOne = false;
-    bool prevValid = false;  // the previous matrices of the records are good (no camera cut)
+    bool prevValid = false;   // the previous matrices of the records are good (no camera cut)
     float viewHeight = 1.0f;  // of the picture, in pixels
     float nearPlane = 0.1f;
 };

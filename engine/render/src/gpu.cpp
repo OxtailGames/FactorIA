@@ -1278,8 +1278,8 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
     MaterialProgram& out = clusterPrograms_[int(which)];
     const std::uint32_t bit = 1u << int(which);
     if (clusterTried_ & bit) return out.shader.id ? &out : nullptr;
-    const bool cuts =
-        which == ClusterProgram::MainClip || which == ClusterProgram::ShadowClip || which == ClusterProgram::PrepassClip;
+    const bool cuts = which == ClusterProgram::MainClip || which == ClusterProgram::ShadowClip ||
+                      which == ClusterProgram::PrepassClip;
     if (cuts && !clipFragment) return nullptr;
     clusterTried_ |= bit;
     gpu::GeneratedShader vertexOf = mesh_cluster_main_shader_desc, fragmentOf = nullptr;

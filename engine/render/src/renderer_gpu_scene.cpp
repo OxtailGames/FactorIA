@@ -673,12 +673,12 @@ void GpuScene::refresh_clusters(Gpu& gpu) {
         std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
         // A vertex stage that pulls its vertices needs storage buffers there, which some OpenGL drivers do not have.
         if (model && (gpu.device().limits().maxStorageBufferBindingsPerStage < 8 ||
-                      !ClusterPasses::prepare(gpu, g.clusterShaders) ||
-                      !gpu.cluster_program(ClusterProgram::Main) || !gpu.cluster_program(ClusterProgram::Shadow) ||
-                      !gpu.cluster_program(ClusterProgram::Prepass))) {
-            FA_WARN("render",
-                    "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), "
-                    "so every mesh is drawn whole");
+                      !ClusterPasses::prepare(gpu, g.clusterShaders) || !gpu.cluster_program(ClusterProgram::Main) ||
+                      !gpu.cluster_program(ClusterProgram::Shadow) || !gpu.cluster_program(ClusterProgram::Prepass))) {
+            FA_WARN(
+                "render",
+                "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), "
+                "so every mesh is drawn whole");
             clustersFailed_ = true;
             model = nullptr;
         }
@@ -1072,9 +1072,10 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     params.depth_size[1] = float(job->depthH);
 
     if (!plan_cuts(gpu, *job, views, camera, frameSerial)) {
-        FA_WARN("render",
-                "render.meshClusters: the lists of the clusters could not be made (out of GPU memory), so every mesh is "
-                "drawn whole");
+        FA_WARN(
+            "render",
+            "render.meshClusters: the lists of the clusters could not be made (out of GPU memory), so every mesh is "
+            "drawn whole");
         clustersFailed_ = true;
         refresh_clusters(gpu);
         job->cuts.clear();
