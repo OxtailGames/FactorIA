@@ -427,6 +427,20 @@ Result<std::string> checkpoint_read(const std::string& projectDir, const std::st
     return bytes;
 }
 
+Result<std::vector<stdfs::path>> checkpoint_objects(const std::string& projectDir, const std::string& id,
+                                                    const std::vector<std::string>& paths) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Manifest m;
+    if (!find_manifest(projectDir, id, m)) return unknown_id(projectDir, id);
+    std::vector<stdfs::path> out;
+    out.reserve(paths.size());
+    for (const std::string& path : paths) {
+        const auto it = m.files.find(path);
+        out.push_back(it == m.files.end() ? stdfs::path() : object_path(store_dir(projectDir), it->second.hash));
+    }
+    return out;
+}
+
 Result<std::vector<std::string>> checkpoint_files(const std::string& projectDir, const std::string& id) {
     std::lock_guard<std::mutex> lock(g_mutex);
     Manifest m;
