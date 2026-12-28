@@ -876,6 +876,7 @@ void Renderer::shutdown() {
         im.shells.destroy();
         im.clipMaterial.destroy();
         im.foliage.destroy();
+        im.gpuScene.reset(im.gpu);
         im.assets.reset();
         destroy_target(
             im.gpu.device(),
@@ -1168,6 +1169,23 @@ void Renderer::set_geometry_cache_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
 }
 bool Renderer::geometry_cache_wait() const { return !impl_ || !impl_->assets || impl_->assets->geometry_cache_wait(); }
+void Renderer::set_gpu_driven(bool on) {
+    if (!impl_ || !impl_->assets || on == impl_->gpuDriven) return;
+    Impl& im = *impl_;
+    const gpu::Features features = im.gpu.device().features();
+    im.gpuDriven = on;
+    if (on && features.compute && features.drawIndirect) {
+        // Indirect draws read the shared geometry buffers.
+        im.gpuDrivenPool = !im.assets->geometry_pool();
+        if (im.gpuDrivenPool) im.assets->set_geometry_pool(true);
+    } else if (!on) {
+        im.renderScene.reset();
+        im.gpuScene.reset(im.gpu);
+        if (im.gpuDrivenPool) im.assets->set_geometry_pool(false);
+        im.gpuDrivenPool = false;
+    }
+}
+bool Renderer::gpu_driven() const { return impl_ && impl_->gpuDriven; }
 void Renderer::set_geometry_pool(bool on) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_pool(on);
 }
@@ -2914,8 +2932,23 @@ void Renderer::Impl::render(World& world, float dt) {
     renderScene.set_volumes_on_gpu(volumesOnGpu);
     // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
     // every MeshRenderer of the world for nothing (its list stays empty).
-    if (feature_on(player_features(), Feature::Mesh3D))
-        renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes);
+    if (feature_on(player_features(), Feature::Mesh3D)) {
+        // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
+        // every camera draws the same records, and nothing else reads the list of meshes in their place.
+        const gpu::Features features = gpu.device().features();
+        bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView && !assets->accel_input() &&
+                          debugView == DebugView::None && !assets->virtual_textures().any() &&
+                          world.settings().shadowMethod != ShadowMethod::Virtual &&
+                          world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
+                          !world.any<ReflectionProbe>() && !world.any<RealtimeGI>();
+        for (const Frame& f : frames) gpuScene3d = gpuScene3d && (!f.wantWorld || (f.mask.empty() && !f.cam.studio));
+        for (const auto& v : viewFrames)
+            gpuScene3d = gpuScene3d && (v.second.mask.empty() && !v.second.cam.studio);
+        gpuScene3d = gpuScene3d && gpuScene.prepare(gpu);
+        if (!gpuScene3d && !gpuScene.empty()) gpuScene.reset(gpu);
+        renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
+                          gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
+    }
     if (lighting3d) probes_note_picks();
     struct MeshRef {
         Entity e;

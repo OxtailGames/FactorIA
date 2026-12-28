@@ -1908,6 +1908,8 @@ public:
     // back to `since`, so a doubt rebuilds the atlas and never leaves a stale one.
     // Paths compare exactly, case-sensitive, as Assets already does for textures.
     std::uint64_t reload_generation() const { return reloadGeneration_; }
+    // Counts the times meshes were made again with no file behind it (clear, a change of their buffers' usage).
+    std::uint64_t mesh_epoch() const { return meshEpoch_; }
     bool reloaded_any_of(std::uint64_t since, const std::set<std::string>& paths) const;
     void clear();
     Json report() const;
@@ -2191,6 +2193,7 @@ private:
     std::vector<Failure> failures_;
     std::unordered_map<std::string, std::string> meshSources_;  // mesh key -> source file (for reload)
     std::uint64_t reloadGeneration_ = 0;
+    std::uint64_t meshEpoch_ = 0;
     // The paths of the latest reloads: entry i belongs to generation reloadLogBase_ + i + 1 (the file, and the texture a twin file belongs to).
     std::vector<std::array<std::string, 2>> reloadLog_;
     std::uint64_t reloadLogBase_ = 0;

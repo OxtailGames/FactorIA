@@ -372,6 +372,7 @@ void Engine::Impl::apply_project_settings() {
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
+    if (renderer) renderer->set_gpu_driven(project.renderGpuDriven);
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
     input.set_gamepad_deadzone(float(project.inputDeadzone));
     if (cfg.forceTouch) input.set_force_touch(true);
@@ -2082,6 +2083,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
+            I.renderer->set_gpu_driven(I.project.renderGpuDriven);  // needs the assets: set after init
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             I.renderer->set_shader_compile_wait(

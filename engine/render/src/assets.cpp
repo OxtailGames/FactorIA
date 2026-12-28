@@ -1038,6 +1038,7 @@ void Assets::set_accel_input(bool on) {
 
 // A placeholder shares the buffers of the missing-mesh cube, which keeps its own (and is never traced).
 void Assets::reload_meshes() {
+    ++meshEpoch_;
     std::vector<std::string> keys;
     for (const auto& [k, m] : meshes_)
         if (!m->placeholder) keys.push_back(k);
@@ -1212,6 +1213,7 @@ void Assets::set_geometry_cache_wait(bool wait) {
 }
 
 void Assets::clear() {
+    ++meshEpoch_;
     if (virtual_) virtual_->close();  // its jobs hold names of files of this project
     if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)

@@ -285,6 +285,9 @@ struct RenderStats {
     int meshes = 0;        // MeshRenderer entities drawn in the main pass (instances)
     int meshesCulled = 0;  // MeshRenderer entities outside the camera frustum: not drawn in the main pass
     int meshBatches = 0;  // instanced batches drawn (meshes with the same mesh, textures and material values share one)
+    // M129.1b (render.gpuDriven), all 0 while it is off or draws nothing: the records the GPU holds, those the camera
+    // drew (counted by the GPU, read back a few frames later) and the indirect draws recorded for them.
+    int gpuInstances = 0, gpuVisible = 0, gpuDraws = 0;
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =
@@ -1084,6 +1087,11 @@ public:
     bool geometry_cache_wait() const;
     // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
     // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().
+    // factoria.json "render.gpuDriven": the static opaque meshes of a 3D scene stay in a buffer on the GPU, which culls them,
+    // picks their level of detail and writes their indirect draws (it turns the shared geometry buffers on). Nothing where the
+    // device has no compute shaders or indirect draws; after init().
+    void set_gpu_driven(bool on);
+    bool gpu_driven() const;
     void set_geometry_pool(bool on);
     bool geometry_pool() const;
     GeometryPoolStats geometry_pool_stats() const;

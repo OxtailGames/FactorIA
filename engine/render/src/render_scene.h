@@ -24,6 +24,9 @@
 
 namespace fa::render {
 
+class GpuScene;
+class Gpu;
+
 // The 3D gather of a frame (the scene's matrices, boxes and hashes, a camera's frustum tests) runs as jobs from this many
 // MeshRenderers on, kMeshGrain per chunk: an item costs ~1 us (a skinned one several), a chunk a few to hand out.
 constexpr std::size_t kParallelMeshes = 256;
@@ -243,8 +246,12 @@ public:
     // "render.mesh_cull"). The order is the world's own, whatever the job threads. `wantTargets` also lists, per mesh, the
     // render targets it shows.
     // `probeVolumes`: the boxes of this frame's reflection probes (null or empty = none: every mesh reflects the sky).
+    // `gpu` (renderer_gpu_scene.h, a build of the whole world only): the MeshRenderers it holds or takes over are not in
+    // meshes(), and every camera that draws from this build also culls and draws them.
     void build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
-               const std::vector<ProbeVolume>* probeVolumes = nullptr);
+               const std::vector<ProbeVolume>* probeVolumes = nullptr, GpuScene* gpu = nullptr, Gpu* device = nullptr,
+               bool linear = false);
+    GpuScene* gpu_scene() const { return gpuScene_; }
     const std::vector<SceneMesh>& meshes() const { return meshes_; }
     // The LodGroups of the scene and the chains of SceneMesh::chainFirst (M75.1); empty when the world has no LodGroup.
     const std::vector<SceneLodGroup>& lod_groups() const { return lodGroups_; }
@@ -270,6 +277,7 @@ public:
     // Forgets the meshes (the world they point into may go away) but keeps the hash cache.
     void reset() {
         meshes_.clear();
+        gpuScene_ = nullptr;
         sortTable_.clear();
         probeLights_.clear();
         hasProbes_ = false;
@@ -332,6 +340,7 @@ private:
     std::vector<GeoCacheDraw> geoDraws_;     // add_geometry_caches' scratch
     void build_lod_groups(World& world, Entity scopeRoot);
     Entity scope_;
+    GpuScene* gpuScene_ = nullptr;  // of the last build
     bool built_ = false;
 };
 
