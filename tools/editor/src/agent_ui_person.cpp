@@ -212,6 +212,7 @@ constexpr Rule kRules[] = {
     {"platform:choose:**", kDialog},
     {"platform:close-discard", kDiscard},
     {"platform:disk-reload", kDiscard},
+    {"platform:field:android.keystore", kKeys},
     {"platform:keystore-*", kKeys},
     {"platform:remember", kKeys},
     {"platform:revert", kDiscard},
@@ -348,6 +349,12 @@ constexpr Rule kRules[] = {
     {"review:confirm", kReplace},
     {"review:confirm-moves", kReplace},
     {"scenepaint:*", nullptr},
+    // The Settings window: going from page to page and searching is anybody's; what a page changes has its own prefix
+    // (platform:, gfx:, trust:, setup:), and the person's own preferences are written outside the project.
+    {"set:*", nullptr},
+    {"set:page:**", nullptr},
+    {"set:user:*", nullptr, kAnywhere},
+    {"editor/dock/panel/settings/area/settings/split/main/results/**", nullptr},  // a row found: it only goes there
     {"settings:names", nullptr, kAnywhere},
     {"sheet:*", nullptr},
     {"snd:*", nullptr},

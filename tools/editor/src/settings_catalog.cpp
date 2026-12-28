@@ -747,6 +747,13 @@ const SettingsPage* settings_page(std::string_view id) {
     return nullptr;
 }
 
+std::string_view settings_shown_by(std::string_view row) {
+    // The knobs of a display screen are there for the screen that is chosen.
+    for (const std::string_view screen : {"graphics.crt", "graphics.lcd", "graphics.comp", "graphics.vhs"})
+        if (row.starts_with(screen)) return "graphics.scMode";
+    return {};
+}
+
 const SettingsRow* settings_row(std::string_view id) {
     for (const SettingsRow& row : rows_with_pages())
         if (row.id == id) return &row;

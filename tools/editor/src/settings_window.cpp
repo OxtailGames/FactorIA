@@ -304,7 +304,16 @@ void SettingsWindow::after_layout(Ui& ui) {
     const Node* found = node.empty() ? nullptr : ui.find(node);
     if (!found || found->rect.h <= 0.0f) {
         // The page may need a build or two before the row is there (something it reads aside).
-        if (++revealTries_ > 3) reveal_.clear();
+        if (++revealTries_ <= 3) {
+            ui.invalidate();
+            return;
+        }
+        // Another setting's value keeps it off the page: that one is shown, lit.
+        const std::string_view by = settings_shown_by(reveal_);
+        reveal_.clear();
+        if (by.empty()) return;
+        go_to(by);
+        ui.invalidate();
         return;
     }
     reveal_.clear();
