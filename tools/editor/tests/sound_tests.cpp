@@ -84,7 +84,8 @@ TEST_CASE("a patch opens, renders in the background model and reports its measur
     CHECK(r->lufs > -60.0);
     CHECK(r->centroidHz > 100.0);
     CHECK(r->riseSeconds >= 0.0);
-    CHECK(!r->peakMax.empty());
+    CHECK(r->wave.levels() > 0);
+    CHECK(r->range(0, r->frames()).max > 0.0f);
     CHECK(r->spectrogram.columns > 0);
     CHECK(p.model->current_is_fresh());
 }

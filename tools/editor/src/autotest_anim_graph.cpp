@@ -120,13 +120,15 @@ void Editor::at_section_AG(AtScript& at) {
         g->undo = undo_depth();
     });
     // ---- the inspector's `graph` field opens the tab
-    step(2, [this] { atScrollTo_ = "insp:animator:graph"; });
+    step(2, [this] { inspScrollTo_ = "Animator.graph"; });
     wait_until([this] { return at_visible("insp:animator:graph"); });
     click_widget("insp:animator:graph");
     wait_until([this] { return at_visible("ag:node:idle") && at_visible("a3:modegraph"); });
     step(6, [this, panel, rel] {
         AnimGraphModel* m = panel().model();
         at_check(m && m->loaded() && m->graph() == rel, "Open graph shows the file in the Animation panel");
+        // After a failure above the rest still has a graph to work on: every step below reads the open one.
+        if (!m) open_anim_graph(rel, std::string(), "ag_guard");
         at_check(at_visible("ag:node:move") && at_visible("ag:node:combat") && at_visible("ag:node:jump"),
                  "...with a node for each state");
         at_check(at_visible("ag:node:entry") && at_visible("ag:node:*"), "...an entry node and an any-state node");
@@ -232,7 +234,8 @@ void Editor::at_section_AG(AtScript& at) {
     step(4, [this, panel, g] {
         ImGui::GetIO().MouseDoubleClickTime = g->doubleClickTime;
         ImGui::GetIO().MouseSingleClickDelay = g->singleClickDelay;
-        at_check(panel().model()->machine() == "combat" && at_visible("ag:crumb:1"),
+        const AnimGraphModel* m = panel().model();
+        at_check(m && m->machine() == "combat" && at_visible("ag:crumb:1"),
                  "a double click opens the machine, and the breadcrumb says where");
         at_check(!at_visible("ag:node:jump"), "...showing only its states");
     });

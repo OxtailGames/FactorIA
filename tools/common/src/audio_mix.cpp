@@ -255,21 +255,31 @@ Metrics measure(const DecodedAudio& audio, const std::optional<LoopPoints>& loop
 }
 
 Spectrogram spectrogram(const DecodedAudio& audio, int columns, int rows) {
+    return spectrogram_range(audio.samples.data(), audio.frames(), audio.channels, audio.rate, 0.0,
+                             double(audio.frames()), columns, rows);
+}
+
+Spectrogram spectrogram_range(const float* samples, std::size_t frames, int channels, int rate, double first,
+                              double last, int columns, int rows) {
     Spectrogram s;
     s.columns = std::max(1, columns);
     s.rows = std::max(1, rows);
-    s.maxHz = std::min(20000.0, audio.rate / 2.0);
+    s.maxHz = std::min(20000.0, rate / 2.0);
     s.minHz = std::min(20.0, s.maxHz / 4.0);
     s.db.assign(std::size_t(s.columns) * std::size_t(s.rows), -200.0f);
-    const std::size_t frames = audio.frames();
-    if (frames == 0) return s;
+    if (frames == 0 || !samples || channels < 1 || rate <= 0) return s;
     const std::size_t n = 2048;
     const Fft fft(n);
     const std::vector<double> w = hann(n);
     double sumW = 0;
     for (double v : w) sumW += v;
-    const std::vector<float> mid = mid_of(audio);
-    const double df = double(audio.rate) / double(n);
+    const double df = double(rate) / double(n);
+    const std::size_t ch = std::size_t(channels);
+    auto mid = [&](std::size_t i) {
+        float sum = 0;
+        for (std::size_t c = 0; c < ch; ++c) sum += samples[i * ch + c];
+        return sum / float(ch);
+    };
     struct Row {
         std::size_t k0, k1;
         double pos;
@@ -283,11 +293,11 @@ Spectrogram spectrogram(const DecodedAudio& audio, int columns, int rows) {
     }
     std::vector<double> re(n), im(n), amp(n / 2);
     for (int c = 0; c < s.columns; ++c) {
-        const double centre = (double(c) + 0.5) / double(s.columns) * double(frames);
+        const double centre = first + (double(c) + 0.5) / double(s.columns) * (last - first);
         const std::ptrdiff_t start = std::ptrdiff_t(centre) - std::ptrdiff_t(n / 2);
         for (std::size_t i = 0; i < n; ++i) {
             const std::ptrdiff_t k = start + std::ptrdiff_t(i);
-            re[i] = k >= 0 && k < std::ptrdiff_t(frames) ? double(mid[std::size_t(k)]) * w[i] : 0.0;
+            re[i] = k >= 0 && k < std::ptrdiff_t(frames) ? double(mid(std::size_t(k))) * w[i] : 0.0;
             im[i] = 0.0;
         }
         fft.forward(re, im);
