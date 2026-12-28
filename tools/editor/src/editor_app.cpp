@@ -2919,6 +2919,7 @@ void Editor::build_ui() {
         }
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_ai_revert_dialog();
+        declare_review_pick_dialog();
         declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
@@ -2934,6 +2935,7 @@ void Editor::build_ui() {
         track_log();
         track_ai();
         answer_ai_revert();
+        answer_review();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -3014,7 +3016,6 @@ void Editor::build_ui() {
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
-    draw_review_window();
     draw_platform_settings_window();
     draw_ai_settings_window();
     draw_ai_memory_window();

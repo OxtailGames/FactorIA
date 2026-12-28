@@ -91,6 +91,7 @@ struct AiPanelState {
     std::string* reviewFocus = nullptr;
     int maxReviewers = 1;
     bool reviewsShown = false;
+    bool sheetsShown = false;  // the review sheets take the conversation's place (review_view.h)
     const std::vector<ai::Review>* reviews = nullptr;
     std::string_view review;  // the one chosen; "": the first
 };
@@ -111,6 +112,7 @@ struct AiPanelHost {
     std::function<AiPanelReviewRole(const std::string& kind)> reviewRole;
     std::function<void(const std::string& kind)> startReview;  // with *reviewCount and *reviewFocus
     std::function<void(bool shown)> showReviews;
+    std::function<void(toolui::Ui& ui)> sheets;  // declares the review sheets
     std::function<void(const std::string& id)> selectReview;
     std::function<void(const ai::Review& review)> sendReview;
     std::function<void(const std::string& folder)> releaseLock;

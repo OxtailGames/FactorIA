@@ -114,7 +114,9 @@ void AiPanel::declare(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
     root.gap = Space::X4;
     ui.column("ai", root);
     tabs(ui, state, host);
-    if (state.reviewsShown) {
+    if (state.sheetsShown) {
+        if (host.sheets) host.sheets(ui);
+    } else if (state.reviewsShown) {
         reviews(ui, state, host);
     } else {
         providers(ui, state, host);

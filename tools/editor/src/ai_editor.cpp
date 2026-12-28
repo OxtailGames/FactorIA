@@ -89,10 +89,12 @@ AiPanelHost Editor::ai_panel_host() {
     host.newChat = [this] {
         chat_.add(static_cast<i64>(std::time(nullptr)));
         aiReviewsShown_ = false;
+        close_review();
     };
     host.selectChat = [this](const std::string& id) {
         if (const int at = chat_.index_of(id); at >= 0) chat_.select(at);
         aiReviewsShown_ = false;
+        close_review();
     };
     host.closeChat = [this](const std::string& id) {
         const int at = chat_.index_of(id);
@@ -138,7 +140,9 @@ AiPanelHost Editor::ai_panel_host() {
     host.showReviews = [this](bool shown) {
         aiReviewsShown_ = shown;
         if (shown) aiReviewDirty_ = true;
+        close_review();
     };
+    host.sheets = [this](toolui::Ui& ui) { declare_review_view(ui); };
     host.selectReview = [this](const std::string& id) { aiReviewSelected_ = id; };
     host.sendReview = [this](const ai::Review& review) { ai_review_send(review); };
     host.releaseLock = [this](const std::string& folder) { aiLocks_.release(chat_.current().id, folder); };
@@ -240,6 +244,7 @@ std::size_t Editor::ai_panel_signature() {
     mix(at, (aiReview_.active ? 1u : 0u) + (aiReviewsShown_ ? 2u : 0u) + (aiReviewDirty_ ? 4u : 0u) +
                 (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) + (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
+    mix(at, review_.show ? 1u : 0u);
     mix(at, std::hash<float>()(aiInputH_));
     mix(at, ai_changes_signature());
     const auto read = [&](const ai::AiConfig& cfg) { mix(at, hash(cfg.role(ai::kRoleOrchestrator).provider)); };
@@ -254,7 +259,12 @@ void Editor::declare_ai_panel() {
     ai_sync_chats();
     AiDock& d = ai_dock();
     toolui::Ui& ui = shell_->ui();
-    if (shell_->take_keys("ai") && !ui.focus().starts_with(ui.child_id(""))) d.panel.composer().focus();
+    if (shell_->take_keys("ai") && !ui.focus().starts_with(ui.child_id(""))) {
+        if (review_.show)
+            review_.focus = true;  // the keys pick a number
+        else
+            d.panel.composer().focus();
+    }
     d.seen = ai_panel_signature();  // before the build: what a press in it changes is seen after
     d.dirty = false;
 
@@ -366,6 +376,7 @@ void Editor::declare_ai_panel() {
     state.reviewFocus = &aiReviewFocus_;
     state.maxReviewers = ai::kMaxReviewers;
     state.reviewsShown = aiReviewsShown_;
+    state.sheetsShown = review_.show;
     if (aiReviewsShown_ && aiReviewDirty_) {
         aiReviewList_ = ai::list_reviews(projectDir_, {}, 50);
         aiReviewDirty_ = false;

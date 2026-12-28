@@ -944,7 +944,7 @@ void Editor::at_section_R4(AtScript& at) {
         click("menu:ai");
         step(3, [] {});
         click("menu:review");
-        step(3, [this] { at_check(!review_.show, "AI > Review... closes the window"); });
+        step(3, [this] { at_check(!review_.show, "AI > Review... goes back to the conversation"); });
         click("menu:ai");
         step(3, [] {});
         click("menu:review");
@@ -1087,7 +1087,7 @@ void Editor::at_section_R4(AtScript& at) {
             levelGenOpt_.n = 2;
             levelGenOpt_.seed = 5;
             review_.seedsCount = 3;
-            review_.show = false;  // on a small display it lies over the panel; the new sheet opens it again
+            review_.show = false;  // the new sheet shows the sheets again
             focus_window("Level generator");
         });
         // The panel has its place a frame after it opens: under the Inspector of a small display its buttons are below.
@@ -1212,7 +1212,7 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.sheet && review_superseded_by(review_.superseded, *review_.sheet).empty(),
                      "...the newest sheet of its slot");
             review_.focus = true;
-            review_.tabSet = 0;
+            review_.tab = 0;
         });
         step(3, [this] { review_.focus = true; });
         key(SAPP_KEYCODE_2);

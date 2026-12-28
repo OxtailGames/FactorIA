@@ -51,6 +51,7 @@ LogHost Editor::log_host() {
         // A tab whose run is going takes no message.
         if (run && run->active()) chat_.add(static_cast<i64>(std::time(nullptr)));
         aiReviewsShown_ = false;
+        close_review();
         std::string& input = chat_.current().input;
         if (!input.empty()) input += '\n';  // what was waiting to be sent stays
         input += text;

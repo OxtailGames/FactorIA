@@ -111,6 +111,7 @@
 #include "examples_browser.h"
 #include "review_loader.h"
 #include "review_model.h"
+#include "review_view.h"
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
 #include "joint_gizmo_model.h"
@@ -218,10 +219,10 @@ struct TextureEntry {
         0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
-// A picture of the Review window (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
+// A picture of the review sheets (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
 struct ReviewTextureSlot {
     TextureEntry tex;
-    std::uint64_t usedFrame = 0;  // uiFrame_ when it was last drawn: unused for a while, it is freed
+    std::uint64_t usedBuild = 0;  // the last build of the view that showed it
     std::string error;            // why it cannot be shown ("" = fine, or not read yet)
 };
 
@@ -1866,15 +1867,15 @@ public:
     void start_auto_play();
     void poll_auto_play();         // every frame: takes a finished run's outcome
     void reset_auto_play_state();  // project switch: stops a running bot and forgets the list
-    // Review window (review_panel.cpp; AI > Review..., docs/EDITOR.md "Review window"): the sheets review.sheet made, one shown big with
-    // keyboard picking, Compare two and the History of past picks. The reader thread (review_loader.h) lists, reads and decodes; the
-    // UI thread uploads one picture a frame. A pick is review.pick (assets.pick for asset candidates) through the command registry.
+    // Review sheets (review_panel.cpp, review_view.cpp; AI > Review..., docs/EDITOR.md "Review window"): the sheets review.sheet
+    // made, shown in the assistant's panel with keyboard picking, Compare two and the History of past picks. The reader thread
+    // (review_loader.h) lists, reads and decodes; the UI thread uploads one picture a frame. A pick is review.pick (assets.pick for
+    // asset candidates) through the command registry.
     void open_review(const std::string& sheet = std::string(), bool focus = true);
-    void draw_review_window();
-    void draw_review_sheet_tab();
-    void draw_review_compare_tab();
-    void draw_review_history_tab();
-    void draw_review_pick_popup();
+    void close_review();                           // back to the conversation
+    void declare_review_view(toolui::Ui& ui);      // inside the assistant's panel
+    void declare_review_pick_dialog();             // "Pick this one?", over the whole window
+    void answer_review();                          // after the shell's build: does the confirmed pick
     void poll_review();         // every frame: the reader's results, one upload, the seeds sheet job, a pick waiting
     void reset_review_state();  // project switch, autotest section: stops the reader and the job, frees the textures
     void review_release_textures();
@@ -2426,46 +2427,29 @@ public:
         std::uint32_t image = 0, view = 0;
         std::uint64_t frame = 0;
     };
-    struct ReviewUi {
-        bool show = false, wasShown = false, focus = false, listDirty = true, sheetDirty = false;
+    struct ReviewUi : ReviewState {  // what the view shows (review_view.h), and what the Editor keeps behind it
+        bool wasShown = false, listDirty = true, sheetDirty = false;
         std::uint64_t gen = 1;       // the listing's generation (a project switch bumps it): older results are dropped
         std::uint64_t sheetGen = 1;  // the shown sheet's generation (another sheet bumps it): its manifest and pictures
-        bool listLoading = false, listLoaded = false;
-        std::vector<ReviewListRow> rows;
-        std::vector<ReviewHistoryRow> history;
-        std::map<std::string, std::string>
-            superseded;  // review_superseded(rows): an older candidates sheet -> the newest of its slot
-        std::string listError;
-        std::string sheetId;  // the sheet shown ("" = the first in the list)
-        bool sheetLoading = false;
-        std::optional<ReviewSheetView> sheet;
-        std::string sheetError;
-        int selected = 0;
-        int tab = 0, tabSet = -1;  // 0 Sheet, 1 Compare, 2 History; tabSet selects one next frame
-        float zoom = 0;            // 0 = fit the window, else the scale of sheet.png
-        int compareA = 1, compareB = 2;
-        bool compareSource = true;  // the candidates' own pictures (image items), else the thumbnails
+        std::uint64_t build = 0;     // counts the builds of the view: a texture knows the last one that used it
         std::map<std::string, ReviewTextureSlot> textures;
         std::deque<ReviewLoaded> uploads;  // decoded pictures waiting for their frame (one upload a frame)
         // the pick
-        bool confirmRequest = false, confirmOpen = false, keepFiles = false, pickPending = false;
+        bool confirmOpen = false, keepFiles = false, pickPending = false;
         std::optional<ReviewSheetView>
             pickSheet;            // the sheet a running pick answers (a copy: the shown one can change meanwhile)
         ReviewPickPlan pickPlan;  // ...its command and arguments
         int pickN = 0;
-        std::uint64_t confirmFrame = 0;
         int confirmN = 0;
         std::string note;
-        ReviewPickPlan plan;
-        std::string pickMessage;  // what the last pick did (or why it failed)
-        bool pickBad = false;
-        std::vector<std::string> pickLines;  // its moved files and warnings
         // the Level generator's sheet of seeds
         int seedsCount = kReviewSeedsDefault;
     };
     ReviewUi review_;
     std::vector<ReviewDeadTexture> reviewGraveyard_;
     ReviewLoader reviewLoader_;
+    ReviewNodes reviewNodes_, reviewPickNodes_;  // what the last build of the view and of its question declared
+    ReviewPickChoice reviewChoice_ = ReviewPickChoice::None;  // answered after the shell's build
     ChildCommandJob reviewSeedsJob_;
     ChildCommandJob
         reviewPickJob_;  // review.pick / assets.pick: they move files (with retries on Windows) and write manifests
