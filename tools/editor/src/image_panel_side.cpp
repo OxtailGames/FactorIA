@@ -1243,7 +1243,7 @@ void ImagePanel::art_check(Ui& ui, const ImageHost& host) {
         NodeDesc d;
         d.kind = "box";
         d.layout = column_of(toolui::Space::X2);
-        ui.open("rule:" + row.rule, d);
+        ui.open("rule-" + std::to_string(i), d);  // a rule may report more than once
         line(ui, "top");
         track("art:rule:" + row.rule, ui.child_id("head"));
         words(ui, "head",

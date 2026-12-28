@@ -231,3 +231,20 @@ TEST_CASE("the Image panel: playback wakes itself by the frame's time, and only 
     CHECK_FALSE(still.build);
     CHECK(still.wakeIn < 0.0);
 }
+
+TEST_CASE("the Image panel: Check art opens its section in the side column, with a line per rule") {
+    Window window("fa_image_panel_art");
+    window.panel->view().brush.size = 8;
+    window.drag(20, 20, 40, 20);
+    window.panel->view().artOpen = true;
+    window.shell.ui().invalidate();
+    window.settle();
+    window.click_on("img:art:check");
+    CHECK(window.panel->art().open);
+    CHECK_MESSAGE(window.panel->art().error.empty(), window.panel->art().error);
+    CHECK(window.node("art:verdict"));
+    CHECK(window.node("art:check"));
+    window.click_on("art:close");
+    CHECK_FALSE(window.panel->art().open);
+    CHECK_FALSE(window.node("art:verdict"));
+}
