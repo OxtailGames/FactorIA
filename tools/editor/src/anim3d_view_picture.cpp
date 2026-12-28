@@ -119,8 +119,7 @@ HandleHit hit_handle(const Gizmo& g, double mx, double my) {
             const std::vector<Scr>& points = g.ring[static_cast<std::size_t>(a)];
             for (std::size_t k = 0; k + 1 < points.size(); ++k) {
                 if (!points[k].ok || !points[k + 1].ok) continue;
-                const double d =
-                    segment_distance(mx, my, points[k].x, points[k].y, points[k + 1].x, points[k + 1].y);
+                const double d = segment_distance(mx, my, points[k].x, points[k].y, points[k + 1].x, points[k + 1].y);
                 if (d < best) best = d, hit = {HandleHit::Ring, a};
             }
         }
@@ -230,28 +229,28 @@ void Anim3DView::take_picture() {
     key = mixed(key, o.zoom, 100.0);
     key = mixed(key, static_cast<std::uint64_t>(o.width) * 4096 + static_cast<std::uint64_t>(o.height));
     key = mixed(key, static_cast<std::uint64_t>(o.background.to_rgba8()));
-    key = mixed(key, static_cast<std::uint64_t>((u.showMesh ? 1 : 0) | (o.orthographic ? 2 : 0) |
-                                                (o.supersample << 2)));
+    key =
+        mixed(key, static_cast<std::uint64_t>((u.showMesh ? 1 : 0) | (o.orthographic ? 2 : 0) | (o.supersample << 2)));
     if (u.picture.key == ~std::uint64_t{0}) askedKey_ = ~std::uint64_t{0};  // a fresh picture was asked for
     if (key == askedKey_) return;
     askedKey_ = key;
     u.picture.key = 0;
-    render_.start("anim3d picture", [rig, pose = pose, o, key, generation = generation_,
-                                     mesh = u.showMesh](const std::atomic<bool>&) {
-        Picture out;
-        out.key = key;
-        out.generation = generation;
-        MeshData skinned;
-        std::vector<ModelViewItem> items;
-        if (mesh) {
-            skinned = skin_rig_mesh(*rig, pose);
-            ModelViewItem item;
-            item.mesh = &skinned;
-            items.push_back(item);
-        }
-        out.image = render_model_view(items, o);
-        return out;
-    });
+    render_.start("anim3d picture",
+                  [rig, pose = pose, o, key, generation = generation_, mesh = u.showMesh](const std::atomic<bool>&) {
+                      Picture out;
+                      out.key = key;
+                      out.generation = generation;
+                      MeshData skinned;
+                      std::vector<ModelViewItem> items;
+                      if (mesh) {
+                          skinned = skin_rig_mesh(*rig, pose);
+                          ModelViewItem item;
+                          item.mesh = &skinned;
+                          items.push_back(item);
+                      }
+                      out.image = render_model_view(items, o);
+                      return out;
+                  });
 }
 
 void Anim3DView::cancel_gesture() {
@@ -341,8 +340,7 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
     if (!rig || !clip) {
         cancel_gesture();
         u.camValid = false;
-        const toolui::Text why =
-            m.error().empty() ? toolui::Text("editor.anim3d.seeModel"_k) : literal_text(m.error());
+        const toolui::Text why = m.error().empty() ? toolui::Text("editor.anim3d.seeModel"_k) : literal_text(m.error());
         anim3d::note(ui, "norig", why, toolui::ColorRole::Danger);
         anim3d::note(ui, "needbaked", "editor.anim3d.needBaked"_k, toolui::ColorRole::TextDim);
         return;
@@ -463,9 +461,9 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
     bool changed = false;
     if (r.wheel.y != 0.0f || r.pinch != 1.0f) {
         const float notches = r.preciseWheel ? r.wheel.y / 20.0f : r.wheel.y;
-        u.zoom = std::clamp(u.zoom * std::pow(1.1f, -std::clamp(notches, -20.0f, 20.0f)) *
-                                std::clamp(r.pinch, 0.25f, 4.0f),
-                            0.2f, 8.0f);
+        u.zoom =
+            std::clamp(u.zoom * std::pow(1.1f, -std::clamp(notches, -20.0f, 20.0f)) * std::clamp(r.pinch, 0.25f, 4.0f),
+                       0.2f, 8.0f);
         changed = true;
     }
     bool escaped = r.dragCancelled;
@@ -574,8 +572,7 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
             } else {
                 Vec3 on;
                 if (plane_hit(u.cam, mx, my, u.dragPoint, u.cam.forward, on)) u.dragPoint = on + u.dragOffset;
-                const Json solver = u.drag == Drag::IkTarget
-                                        ? two_bone_solver(*rig, g.limb, u.dragPoint, u.ikPole)
+                const Json solver = u.drag == Drag::IkTarget ? two_bone_solver(*rig, g.limb, u.dragPoint, u.ikPole)
                                     : u.drag == Drag::IkPole ? two_bone_solver(*rig, g.limb, u.dragEnd, u.dragPoint)
                                                              : look_at_solver(*rig, node, u.dragPoint);
                 Pose solved = u.dragBase;
@@ -688,8 +685,8 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
         const auto record = [&](std::string name, const Scr& s) {
             const Vec2 p = at(s);
             const float reach = 3.0f * scale;
-            marks_.push_back({std::move(name), Rect{last.x + p.x - reach, last.y + p.y - reach, 2 * reach, 2 * reach},
-                              pictureId_});
+            marks_.push_back(
+                {std::move(name), Rect{last.x + p.x - reach, last.y + p.y - reach, 2 * reach, 2 * reach}, pictureId_});
         };
         const auto color = [&](toolui::ColorRole role, float alpha = 1.0f) { return painter.color(role, alpha); };
         if (u.showBones) {
@@ -719,8 +716,8 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
         if (g.node >= 0 && canEdit && rotateTool) {
             for (int a = 0; a < 3; ++a) {
                 const auto axis = static_cast<std::size_t>(a);
-                const bool hot = (u.drag == Drag::Ring && u.dragAxis == a) ||
-                                 (over.kind == HandleHit::Ring && over.axis == a);
+                const bool hot =
+                    (u.drag == Drag::Ring && u.dragAxis == a) || (over.kind == HandleHit::Ring && over.axis == a);
                 std::vector<Vec2> line;
                 line.reserve(g.ring[axis].size());
                 for (const Scr& s : g.ring[axis])
@@ -734,8 +731,8 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
                 for (int a = 0; a < 3; ++a) {
                     const auto axis = static_cast<std::size_t>(a);
                     if (!g.tip[axis].ok) continue;
-                    const bool hot = (u.drag == Drag::Arrow && u.dragAxis == a) ||
-                                     (over.kind == HandleHit::Arrow && over.axis == a);
+                    const bool hot =
+                        (u.drag == Drag::Arrow && u.dragAxis == a) || (over.kind == HandleHit::Arrow && over.axis == a);
                     painter.px_line(at(g.head), at(g.tip[axis]), color(axes[axis]), hot ? 3.0f : 2.0f);
                     painter.px_dot(at(g.tip[axis]), hot ? 6.0f : 4.5f, color(axes[axis]));
                     ++u.handlesDrawn;
@@ -750,8 +747,8 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
                     const bool hot = u.drag == Drag::IkTarget || over.kind == HandleHit::Target;
                     const float radius = (hot ? 11.0f : 9.0f) * scale;
                     const Vec2 c = at(g.target);
-                    painter.px_border(Rect{c.x - radius, c.y - radius, 2 * radius, 2 * radius}, ink,
-                                      hot ? 11.0f : 9.0f, 2.5f);
+                    painter.px_border(Rect{c.x - radius, c.y - radius, 2 * radius, 2 * radius}, ink, hot ? 11.0f : 9.0f,
+                                      2.5f);
                     painter.px_dot(c, 3.0f, ink);
                     ++u.handlesDrawn;
                     record("a3:ik:target", g.target);

@@ -133,15 +133,11 @@ private:
 };
 
 // -------------------------------------------------------------------------------------------------------------- the view --
-Anim3DView::Anim3DView(Editor& ed) : ed_(ed), bones_(std::make_unique<Bones>()) {
-    sheet_.host = this;
-}
+Anim3DView::Anim3DView(Editor& ed) : ed_(ed), bones_(std::make_unique<Bones>()) { sheet_.host = this; }
 
 Anim3DView::~Anim3DView() = default;
 
-Anim3DModel& Anim3DView::model() {
-    return ed_.anim3d_ensure_model();
-}
+Anim3DModel& Anim3DView::model() { return ed_.anim3d_ensure_model(); }
 
 void Anim3DView::release() {
     listJob_.cancel();
@@ -203,7 +199,8 @@ void Anim3DView::sync() {
     Anim3DUi& u = ed_.anim3d_;
     if (m.revision() == seenRevision_) return;
     seenRevision_ = m.revision();
-    for (auto it = u.selection.begin(); it != u.selection.end();) it = m.key_at(*it) ? std::next(it) : u.selection.erase(it);
+    for (auto it = u.selection.begin(); it != u.selection.end();)
+        it = m.key_at(*it) ? std::next(it) : u.selection.erase(it);
     selection_changed();
     const auto clip = m.clip();
     if (!clip || u.selectedEvent >= static_cast<int>(clip->events.size())) u.selectedEvent = -1;
@@ -245,8 +242,7 @@ void Anim3DView::update(double now) {
     if (u.playing && m.clip()) {
         ed_.keep_previewing();
         const double duration = static_cast<double>(m.clip()->duration);
-        if (playedAt_ >= 0.0)
-            u.playhead += std::clamp(now - playedAt_, 0.0, 0.1) * static_cast<double>(u.speed);
+        if (playedAt_ >= 0.0) u.playhead += std::clamp(now - playedAt_, 0.0, 0.1) * static_cast<double>(u.speed);
         playedAt_ = now;
         if (duration <= 0.0) {
             u.playhead = 0.0;
@@ -371,14 +367,12 @@ void Anim3DView::declare(toolui::Ui& ui) {
             scan_lists(ui);
             declare_toolbar(ui);
             if (!u.status.empty()) {
-                mark(nodes_, ui, "a3:status",
-                     note(ui, "status", literal_text(u.status), toolui::ColorRole::TextDim));
+                mark(nodes_, ui, "a3:status", note(ui, "status", literal_text(u.status), toolui::ColorRole::TextDim));
             }
             if (!m.is_open() || !m.clip()) {
                 note(ui, "choose", "editor.anim3d.choose"_k);
                 note(ui, "chooseHint", "editor.anim3d.chooseHint"_k, toolui::ColorRole::TextDim);
-                if (!u.openError.empty())
-                    note(ui, "openError", literal_text(u.openError), toolui::ColorRole::Danger);
+                if (!u.openError.empty()) note(ui, "openError", literal_text(u.openError), toolui::ColorRole::Danger);
                 if (!m.error().empty() && m.error() != u.openError)
                     note(ui, "error", literal_text(m.error()), toolui::ColorRole::Danger);
             } else if (!m.shown_over().empty()) {
@@ -493,8 +487,8 @@ void Anim3DView::declare_toolbar(toolui::Ui& ui) {
         props.layout = sized(220.0f);
         const auto picked = toolui::drop_down(ui, key, props);
         mark(nodes_, ui, at, picked.node);
-        const bool open = picked.node != toolui::kNoNode &&
-                          ui.find(std::string(ui.node(picked.node).id) + ".list") != nullptr;
+        const bool open =
+            picked.node != toolui::kNoNode && ui.find(std::string(ui.node(picked.node).id) + ".list") != nullptr;
         if (picked.node != toolui::kNoNode) lists_.emplace_back(prefix, ui.node(picked.node).id);
         if (open && !wasOpen) {
             listsStale_ = true;
@@ -557,7 +551,8 @@ void Anim3DView::declare_toolbar(toolui::Ui& ui) {
         const auto looped = toolui::checkbox(ui, "loop", loop);
         mark(nodes_, ui, "a3:loop", looped.node);
         if (looped.changed) u.loopPreview = looped.checked;
-        toolui::NumberFieldProps speed = number("editor.anim3d.speed"_k, static_cast<double>(u.speed), 0.1, 2.0, 0.01, 1, 64.0f);
+        toolui::NumberFieldProps speed =
+            number("editor.anim3d.speed"_k, static_cast<double>(u.speed), 0.1, 2.0, 0.01, 1, 64.0f);
         speed.unit = "x";
         const auto sped = toolui::number_field(ui, "speed", speed);
         mark(nodes_, ui, "a3:speed", sped.node);
@@ -579,8 +574,8 @@ void Anim3DView::declare_toolbar(toolui::Ui& ui) {
             ui.invalidate();
         }
         if (u.snap) {
-            const auto rate = toolui::number_field(
-                ui, "fps", number("editor.anim3d.fps"_k, u.fps, 1.0, 240.0, 1.0, 0, 56.0f));
+            const auto rate =
+                toolui::number_field(ui, "fps", number("editor.anim3d.fps"_k, u.fps, 1.0, 240.0, 1.0, 0, 56.0f));
             mark(nodes_, ui, "a3:fps", rate.node);
             if (rate.changed) {
                 u.fps = static_cast<int>(std::clamp(rate.value, 1.0, 240.0));
@@ -696,8 +691,8 @@ void Anim3DView::declare_new_clip(toolui::Ui& ui) {
             newFocus_ = false;
         }
         if (n.changed) u.newClipName = n.value;
-        toolui::NumberFieldProps seconds = number("editor.anim3d.seconds"_k, static_cast<double>(u.newClipDuration),
-                                                  0.1, 60.0, 0.05, 2, 100.0f);
+        toolui::NumberFieldProps seconds =
+            number("editor.anim3d.seconds"_k, static_cast<double>(u.newClipDuration), 0.1, 60.0, 0.05, 2, 100.0f);
         const auto s = toolui::number_field(ui, "seconds", seconds);
         mark(nodes_, ui, "a3:newclip:seconds", s.node);
         if (s.changed) u.newClipDuration = static_cast<float>(std::clamp(s.value, 0.1, 60.0));
@@ -709,8 +704,8 @@ void Anim3DView::declare_new_clip(toolui::Ui& ui) {
         if (!valid) note(ui, "bad", "editor.anim3d.badName"_k, toolui::ColorRole::TextDim);
         if (!valid || !(c.clicked || n.submitted)) return;
         const std::string path = "anim/" + u.newClipName + ".anim.json";
-        Json args = Json::object(
-            {{"path", path}, {"duration", static_cast<double>(u.newClipDuration)}, {"loop", true}});
+        Json args =
+            Json::object({{"path", path}, {"duration", static_cast<double>(u.newClipDuration)}, {"loop", true}});
         const std::string rig = m.rig_path().empty() ? u.lastRig : m.rig_path();
         if (!rig.empty()) args["rig"] = rig;
         const CommandResult result = ed_.engine_->commands().call("anim3d.create", args);
@@ -764,8 +759,8 @@ void Anim3DView::declare_shapes(toolui::Ui& ui) {
             for (const Anim3DShapeRow& shape : shapes) {
                 if (ui.full()) break;
                 const std::string id = menus::escaped_key(shape.target);
-                toolui::ButtonProps pick = plain(literal_text(
-                    shape.keys > 0 ? std::format("{}  ({})", shape.target, shape.keys) : shape.target));
+                toolui::ButtonProps pick = plain(
+                    literal_text(shape.keys > 0 ? std::format("{}  ({})", shape.target, shape.keys) : shape.target));
                 pick.style = toolui::ButtonStyle::Toggle;
                 pick.on = u.shape == shape.target;
                 pick.bare = true;
@@ -826,7 +821,8 @@ void Anim3DView::declare_bones(toolui::Ui& ui) {
         u.boneFilter = typed.value;
         ui.invalidate();
     }
-    const std::string built = std::format("{}|{}|{}|{}", m.revision(), m.rig_path(), m.chain_names().size(), u.boneFilter);
+    const std::string built =
+        std::format("{}|{}|{}|{}", m.revision(), m.rig_path(), m.chain_names().size(), u.boneFilter);
     if (bones_->built != built) {
         bones_->built = built;
         bones_->build(m, u.boneFilter);
@@ -861,7 +857,9 @@ void Anim3DView::declare_bones(toolui::Ui& ui) {
             auto dot = std::make_shared<toolui::Canvas>();
             dot->width = side;
             dot->height = side;
-            dot->over.push_back({Rect{0.0f, 0.0f, side, side}, ui.theme().syntax[anim3d::kChainInk[static_cast<std::size_t>(r.chain) % 4]], side * 0.5f});
+            dot->over.push_back({Rect{0.0f, 0.0f, side, side},
+                                 ui.theme().syntax[anim3d::kChainInk[static_cast<std::size_t>(r.chain) % 4]],
+                                 side * 0.5f});
             toolui::NodeDesc node;
             node.canvas = std::move(dot);
             node.layout.width = 6.0f;
@@ -1022,8 +1020,8 @@ void Anim3DView::build_rows() {
         pickedKey_ = picked;
         for (SheetRow& row : sheet_.data.rows) {
             const Anim3DTrack& track = built_->tracks[static_cast<std::size_t>(row.track)];
-            row.picked = static_cast<int>(track.channel) == kChannelWeights ? track.target == u.shape
-                                                                            : track.bone == u.bone;
+            row.picked =
+                static_cast<int>(track.channel) == kChannelWeights ? track.target == u.shape : track.bone == u.bone;
         }
         sheet_.changed();
     }
@@ -1178,7 +1176,8 @@ void Anim3DView::declare_sheet(toolui::Ui& ui, float height) {
     layout.height = height;
     layout.minHeight = height;
     layout.shrink = 0.0f;
-    SheetProps props{"editor.anim3d.sheet"_k, "editor.anim3d.sheetTip"_k, u.playhead, true, 220.0f, 20.0, 4000.0, layout};
+    SheetProps props{
+        "editor.anim3d.sheet"_k, "editor.anim3d.sheetTip"_k, u.playhead, true, 220.0f, 20.0, 4000.0, layout};
     // Two builds late: a clip that opens may enlarge the panel, which takes its size at the end of the frame, and the
     // sheet knows its width from the layout before.
     if (u.fitNext && ++fitWait_ > 2) {
@@ -1339,9 +1338,7 @@ void Anim3DView::click_empty(int row, double t, bool shift) {
     selection_changed();
 }
 
-void Anim3DView::click_row(std::size_t row, bool, bool) {
-    pick_track(static_cast<int>(row));
-}
+void Anim3DView::click_row(std::size_t row, bool, bool) { pick_track(static_cast<int>(row)); }
 
 void Anim3DView::double_row(std::size_t row, double t) {
     Anim3DUi& u = ed_.anim3d_;

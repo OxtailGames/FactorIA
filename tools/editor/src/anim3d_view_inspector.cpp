@@ -136,8 +136,8 @@ void Anim3DView::section_bone(toolui::Ui& ui) {
         const std::string turn = clip->quat ? std::format("{:.3f} {:.3f} {:.3f} {:.3f}", v[0], v[1], v[2], v[3])
                                             : std::format("{:.1f} {:.1f} {:.1f} deg", v[0], v[1], v[2]);
         note(ui, "rotation", {"editor.anim3d.rotationValue"_k, Json{{"value", turn}}});
-        note(ui, "position", {"editor.anim3d.positionValue"_k,
-                              Json{{"value", std::format("{:+.3f} {:+.3f} {:+.3f}", t.x, t.y, t.z)}}});
+        note(ui, "position",
+             {"editor.anim3d.positionValue"_k, Json{{"value", std::format("{:+.3f} {:+.3f} {:+.3f}", t.x, t.y, t.z)}}});
     });
 }
 
@@ -164,9 +164,8 @@ void Anim3DView::section_springs(toolui::Ui& ui) {
             ui.edit_target(id);
             const auto write = [&](const char* field, const Json& value) {
                 std::string error;
-                const CommandResult r =
-                    ed_.edit_command(std::string("a3:spring:") + field, "scene.set_component",
-                                     field_edit_args(id, "SpringBones", field, value), &error);
+                const CommandResult r = ed_.edit_command(std::string("a3:spring:") + field, "scene.set_component",
+                                                         field_edit_args(id, "SpringBones", field, value), &error);
                 if (!r.ok) u.status = "SpringBones: " + error;
                 ui.invalidate();
             };
@@ -277,10 +276,9 @@ void Anim3DView::section_shape(toolui::Ui& ui) {
             note(ui, "none", "editor.anim3d.noShape"_k, ColorRole::TextDim);
         } else {
             note(ui, "value",
-                 {"editor.anim3d.shapeAt"_k,
-                  Json{{"name", picked->target},
-                       {"value", std::format("{:.3f}", picked->value)},
-                       {"time", std::format("{:.2f}", u.playhead)}}});
+                 {"editor.anim3d.shapeAt"_k, Json{{"name", picked->target},
+                                                  {"value", std::format("{:.3f}", picked->value)},
+                                                  {"time", std::format("{:.2f}", u.playhead)}}});
             if (mesh.empty())
                 note(ui, "mesh", {"editor.anim3d.noMeshNode"_k, Json{{"count", picked->keys}}}, ColorRole::TextDim);
             else
@@ -312,10 +310,9 @@ void Anim3DView::section_key(toolui::Ui& ui) {
         }
         if (u.selection.size() > 1) {
             note(ui, "many",
-                 {"editor.anim3d.manyKeys"_k,
-                  Json{{"count", u.selection.size()},
-                       {"from", std::format("{:.2f}", earliest_time3d(u.selection))},
-                       {"to", std::format("{:.2f}", latest_time3d(u.selection))}}});
+                 {"editor.anim3d.manyKeys"_k, Json{{"count", u.selection.size()},
+                                                   {"from", std::format("{:.2f}", earliest_time3d(u.selection))},
+                                                   {"to", std::format("{:.2f}", latest_time3d(u.selection))}}});
             return;
         }
         const Key3D key = *u.selection.begin();
@@ -335,8 +332,8 @@ void Anim3DView::section_key(toolui::Ui& ui) {
                                                   {"channel", channel3d_name(key.channel)},
                                                   {"time", at},
                                                   {"interp", key3d_interp(value)}}});
-        const std::string of = clip->path + "#" + track3d_id(key.bone, key.channel, key.target) + "@" +
-                               std::to_string(key.ms);
+        const std::string of =
+            clip->path + "#" + track3d_id(key.bone, key.channel, key.target) + "@" + std::to_string(key.ms);
         ui.edit_target(of);
         std::array<float, 4> written = value.value;
         bool commit = false;
@@ -406,8 +403,8 @@ void Anim3DView::section_key(toolui::Ui& ui) {
         ui.edit_target("");
         if (commit) {
             // An empty interpolation keeps the key's own (put_key), for every channel.
-            ed_.anim3d_commit(m.set_key(key.bone, key.channel, static_cast<double>(value.t), written, std::string(),
-                                        key.target));
+            ed_.anim3d_commit(
+                m.set_key(key.bone, key.channel, static_cast<double>(value.t), written, std::string(), key.target));
             ui.invalidate();
         }
     });
@@ -468,8 +465,8 @@ void Anim3DView::section_events(toolui::Ui& ui) {
         const std::size_t count = clip->events.size();
         for (std::size_t i = 0; i < std::min(count, kListedMarks); ++i) {
             const std::string index = std::to_string(i);
-            toolui::ButtonProps row = action(literal_text(
-                std::format("{:.3f}  {}", clip->events[i].t, anim3d::event_label(clip->events[i]))));
+            toolui::ButtonProps row = action(
+                literal_text(std::format("{:.3f}  {}", clip->events[i].t, anim3d::event_label(clip->events[i]))));
             row.style = toolui::ButtonStyle::Toggle;
             row.on = static_cast<int>(i) == u.selectedEvent;
             if (press(ui, nodes_, "event" + index, "a3:event:" + index, row)) {
@@ -479,8 +476,7 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             }
         }
         if (count > kListedMarks)
-            note(ui, "more", {"editor.anim3d.moreMarks"_k, Json{{"count", count - kListedMarks}}},
-                 ColorRole::TextDim);
+            note(ui, "more", {"editor.anim3d.moreMarks"_k, Json{{"count", count - kListedMarks}}}, ColorRole::TextDim);
         if (count == 0) note(ui, "none", "editor.anim3d.noEvents"_k, ColorRole::TextDim);
         const int selected = u.selectedEvent;
         if (selected >= 0 && selected < static_cast<int>(count)) {
@@ -499,8 +495,7 @@ void Anim3DView::section_events(toolui::Ui& ui) {
                 ui.invalidate();
                 return edit;
             };
-            const auto named =
-                toolui::text_field(ui, "evname", entry("editor.anim3d.eventName"_k, event.name));
+            const auto named = toolui::text_field(ui, "evname", entry("editor.anim3d.eventName"_k, event.name));
             mark(nodes_, ui, "a3:event:name", named.node);
             if (named.committed && !named.value.empty() && named.value != event.name)
                 change(Json::object({{"name", named.value}}));
@@ -510,13 +505,12 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             time.unit = "s";
             time.decimals = 3;
             if (const auto moved = held_number(ui, "evtime", of, time, "a3:event:time"))
-                change(Json::object(
-                    {{"t", std::clamp(*moved, 0.0, static_cast<double>(clip->duration))}}));
+                change(Json::object({{"t", std::clamp(*moved, 0.0, static_cast<double>(clip->duration))}}));
             const std::string data = event.data.is_object() && !event.data.empty() ? event.data.dump() : std::string();
             if (u.eventDataError.empty()) u.eventData = data;  // what the box shows
-            toolui::TextFieldProps payload = entry("editor.anim3d.eventData"_k,
-                                                   u.eventDataError.empty() ? data : u.eventData,
-                                                   "editor.anim3d.eventDataTip"_k);
+            toolui::TextFieldProps payload =
+                entry("editor.anim3d.eventData"_k, u.eventDataError.empty() ? data : u.eventData,
+                      "editor.anim3d.eventDataTip"_k);
             if (!u.eventDataError.empty()) payload.error = literal_text(u.eventDataError);
             const auto sent = toolui::text_field(ui, "evdata", payload);
             mark(nodes_, ui, "a3:event:data", sent.node);
@@ -534,9 +528,9 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             }
             const std::string feel = event.feel.empty() ? std::string() : Json(event.feel).dump();
             if (u.eventFeelError.empty()) u.eventFeel = feel;
-            toolui::TextFieldProps actions = entry("editor.anim3d.eventFeel"_k,
-                                                   u.eventFeelError.empty() ? feel : u.eventFeel,
-                                                   "editor.anim3d.eventFeelTip"_k);
+            toolui::TextFieldProps actions =
+                entry("editor.anim3d.eventFeel"_k, u.eventFeelError.empty() ? feel : u.eventFeel,
+                      "editor.anim3d.eventFeelTip"_k);
             if (!u.eventFeelError.empty()) actions.error = literal_text(u.eventFeelError);
             const auto felt = toolui::text_field(ui, "evfeel", actions);
             mark(nodes_, ui, "a3:event:feel", felt.node);
@@ -565,8 +559,7 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             ui, "evnew", entry("editor.anim3d.newEventName"_k, u.eventName, "editor.anim3d.newEventNameTip"_k));
         mark(nodes_, ui, "a3:event:newname", fresh.node);
         if (fresh.changed) u.eventName = fresh.value;
-        toolui::TextFieldProps with =
-            entry("editor.anim3d.newFeel"_k, u.newEventFeel, "editor.anim3d.newFeelTip"_k);
+        toolui::TextFieldProps with = entry("editor.anim3d.newFeel"_k, u.newEventFeel, "editor.anim3d.newFeelTip"_k);
         if (!u.newEventError.empty()) with.error = literal_text(u.newEventError);
         const auto typed = toolui::text_field(ui, "evnewfeel", with);
         mark(nodes_, ui, "a3:event:newfeel", typed.node);
@@ -607,8 +600,7 @@ void Anim3DView::section_markers(toolui::Ui& ui) {
         if (m.markers_derived()) note(ui, "derived", "editor.anim3d.markersDerived"_k);
         for (std::size_t i = 0; i < std::min(marks.size(), kListedMarks); ++i) {
             const std::string index = std::to_string(i);
-            toolui::ButtonProps row =
-                action(literal_text(std::format("{:.3f}  {}", marks[i].time, marks[i].name)));
+            toolui::ButtonProps row = action(literal_text(std::format("{:.3f}  {}", marks[i].time, marks[i].name)));
             row.style = toolui::ButtonStyle::Toggle;
             row.on = static_cast<int>(i) == u.selectedMarker;
             if (press(ui, nodes_, "marker" + index, "a3:marker:" + index, row)) {
@@ -721,8 +713,7 @@ void Anim3DView::section_generate(toolui::Ui& ui) {
             u.generateOutEdited = false;
             ui.invalidate();
         }
-        if (!u.generateOutEdited)
-            u.generateOut = "anim/" + anim3d::stem_of(rigPath) + "_" + u.kind + ".anim.json";
+        if (!u.generateOutEdited) u.generateOut = "anim/" + anim3d::stem_of(rigPath) + "_" + u.kind + ".anim.json";
         const auto out = toolui::text_field(ui, "genout", entry("editor.anim3d.output"_k, u.generateOut));
         mark(nodes_, ui, "a3:genout", out.node);
         if (out.changed) {
@@ -738,8 +729,7 @@ void Anim3DView::section_generate(toolui::Ui& ui) {
             else
                 params = parsed;
         }
-        toolui::TextFieldProps given =
-            entry("editor.anim3d.params"_k, u.generateParams, "editor.anim3d.paramsTip"_k);
+        toolui::TextFieldProps given = entry("editor.anim3d.params"_k, u.generateParams, "editor.anim3d.paramsTip"_k);
         if (!good) given.error = "editor.anim3d.paramsError"_k;
         const auto typed = toolui::text_field(ui, "genparams", given);
         mark(nodes_, ui, "a3:genparams", typed.node);
@@ -848,8 +838,7 @@ void Anim3DView::declare_sheets(toolui::Ui& ui) {
     const bool film = u.sheetTab == 0;
     const Anim3DUi::Sheet& sheet = film ? u.film : u.weights;
     if (sheet.what.empty()) {
-        const std::string button =
-            ui.strings().resolve(film ? "editor.anim3d.filmstrip"_k : "editor.anim3d.weights"_k);
+        const std::string button = ui.strings().resolve(film ? "editor.anim3d.filmstrip"_k : "editor.anim3d.weights"_k);
         note(ui, "nothing", {"editor.anim3d.nothingDrawn"_k, Json{{"button", button}}}, ColorRole::TextDim);
         return;
     }

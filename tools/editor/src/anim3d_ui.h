@@ -112,13 +112,13 @@ struct Anim3DUi {
     std::string generateParams;  // optional JSON object of generator parameters
     bool replaceOutput = false;  // generate / retarget may replace an existing file
     std::string eventName = "footstep";
-    std::string eventTextKey;  // the picked event the errors below are about
+    std::string eventTextKey;               // the picked event the errors below are about
     std::string eventData, eventDataError;  // its data as JSON text
     std::string newEventFeel,
         newEventError;  // the new-event row: feel actions as JSON text (optional when there is a name), and why Add refused
     std::string eventFeel, eventFeelError;  // its game feel actions as JSON text (an object or an array)
     std::string markerName = "footL";       // what a new sync marker is called
-    std::array<float, 4> keyVals{};  // the picked key's value as shown
+    std::array<float, 4> keyVals{};         // the picked key's value as shown
 
     // ---- the form that adds a chain to the rig (rig.add_chain)
     bool addChainOpen = false;

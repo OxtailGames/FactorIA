@@ -50,7 +50,7 @@ public:
         std::string node;
     };
     const AnimNodes& nodes() const { return nodes_; }
-    const AnimNodes& lists() const { return lists_; }  // prefix of the names, id of the drop down's list
+    const AnimNodes& lists() const { return lists_; }         // prefix of the names, id of the drop down's list
     const AnimNodes& bone_rows() const { return boneRows_; }  // rows of the virtual bone list: name, node id
     const std::string& bone_list() const { return boneList_; }
     const std::vector<Mark>& marks() const { return marks_; }
@@ -153,7 +153,7 @@ private:
     std::string newAnchor_;
     bool wantsFocus_ = false;
     bool sheetShown_ = false;
-    int fitWait_ = 0;  // builds since a fit was asked for
+    int fitWait_ = 0;         // builds since a fit was asked for
     double playedAt_ = -1.0;  // the clock at the last step of the playback; < 0: not playing then
     double springAt_ = -1.0;  // the clock at the last step of the springs
     // ---- the clips and rigs of the project, read on a thread

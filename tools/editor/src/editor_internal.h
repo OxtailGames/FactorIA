@@ -799,8 +799,8 @@ public:
     Anim3DView& anim_view3d();       // the 3D mode (anim3d_view.h)
     void track_anim_nodes(const std::vector<std::pair<std::string, std::string>>& nodes,
                           const std::vector<std::pair<std::string, std::string>>& lists, bool plainKeys);
-    void track_animation();          // the autotest's names of the panel's controls
-    void anim_show_autorig();        // the panel, on its clips, at Auto-rig
+    void track_animation();    // the autotest's names of the panel's controls
+    void anim_show_autorig();  // the panel, on its clips, at Auto-rig
     std::shared_ptr<AnimClipsPanel> animClips_;
     std::shared_ptr<Anim3DView> anim3dView_;
     std::string animModesId_;  // the node of the 2D | 3D | Graph switch
@@ -960,8 +960,7 @@ public:
         false;  // the game played when the section was last drawn (it opens on Play, closes on Stop)
     bool motionDebugOpen_ = false;  // the section was open the last time it was drawn (the autotest reads it)
     Entity motionDebugEntity_;
-    void
-    anim3d_prepare_window();  // the first time the 3D mode shows, the panel leaves its dock and grows
+    void anim3d_prepare_window();  // the first time the 3D mode shows, the panel leaves its dock and grows
     Entity
     anim3d_spring_entity();  // the selected entity, or the nearest parent, that has a SpringBones (null when none)
     // The morph target names of the selected entity, or of the nearest parent, that has a MorphWeights (empty when none): the Shapes group lists them.
