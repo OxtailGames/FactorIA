@@ -168,6 +168,8 @@ field does). It is a form over exactly what `factoria.json` holds in `icon` and 
 for This computer), checked by the same code `factoria validate` and the export use, so what you can enter here is what
 the AI can write in the file and the reverse.
 
+- The pages show their rows once `factoria.json` and this computer's settings are read, which is done aside; a read
+  that takes more than a moment says *Reading the settings...*.
 - **Pages**: **General** (the game icon, and the game's own name, id, version, orientation and resolution, read-only:
   ask the AI or edit `factoria.json` to change those), **Windows**, **macOS** (category menu, minimum macOS version,
   copyright), **Linux** (the `.desktop` categories, added from a menu or typed), **Android** (format, version code,
