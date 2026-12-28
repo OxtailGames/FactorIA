@@ -33,15 +33,24 @@ inline constexpr int kMaxLights = 64;
 inline constexpr int kPagesPerFrame = 96;       // pages composed per frame at most
 inline constexpr int kCachePagesPerFrame = 48;  // pages whose lit points are computed again per frame at most
 inline constexpr int kCacheUpdates = 48;        // updates after which a page rests
-inline constexpr int kQuietFrames = 30;         // frames without a change before the pages far from it are lit again
-inline constexpr int kFarFrames = 900;          // ... and at the latest, where something never stops moving
-inline constexpr float kVoxel = 0.25f;          // level 0; each level doubles it (windows of 32, 64, 128 and 256 m)
-inline constexpr float kRangeVoxels = 4.0f;     // the values of a page hold -4..4 voxels of its level
-inline constexpr float kBandVoxels = 4.0f;      // instances this close to a page are composed into it
-inline constexpr float kReachVoxels = 1.0f;     // a page exists when a surface can be this close to it
+// set_follow: a page lit again for a small change that keeps coming (again within kFollowGap frames) goes back to
+// kFollowAge only, and takes at least a quarter of each new value (softrays.glsl), so that a flickering lamp leaves no
+// grain. A change on its own, and a big one, start it over.
+inline constexpr int kFollowAge = 8;
+inline constexpr int kFollowGap = 12;
+// A change is big when a light (or a glowing mesh) jumps by more than three times, on and off included, and by more than
+// this share of all the light where the camera is.
+inline constexpr float kBigShare = 0.15f;
+inline constexpr int kQuietFrames = 30;      // frames without a change before the pages far from it are lit again
+inline constexpr int kFarFrames = 900;       // ... and at the latest, where something never stops moving
+inline constexpr float kVoxel = 0.25f;       // level 0; each level doubles it (windows of 32, 64, 128 and 256 m)
+inline constexpr float kRangeVoxels = 4.0f;  // the values of a page hold -4..4 voxels of its level
+inline constexpr float kBandVoxels = 4.0f;   // instances this close to a page are composed into it
+inline constexpr float kReachVoxels = 1.0f;  // a page exists when a surface can be this close to it
 inline constexpr std::uint32_t kNoField = 0xffffffffu;
 inline constexpr std::uint32_t kTerrainId = 0xffffu;
 inline constexpr std::uint32_t kNoId = 0xfffeu;
+inline constexpr std::uint64_t kEmitterId = std::uint64_t(1) << 63;  // a Light of type 3: its mesh's id with this bit
 // Word 29 of an instance's row: what stands for its shape. Away: a mesh whose field is not in the field buffer now, or a
 // row no mesh owns; the march does not read it (and never the field buffer), it steps by the pages there.
 inline constexpr std::uint32_t kInstanceBox = 0;
@@ -59,6 +68,7 @@ struct Source {
     const sdf::MeshSdf* field = nullptr;   // null: the box itself (cube, plane, quad)
     std::uint32_t fieldOffset = kNoField;  // where the field is in the GPU's field buffer (kNoField: not there)
     Vec3 albedo{0.5f, 0.5f, 0.5f}, emissive{0, 0, 0};  // linear
+    bool sampled = false;  // its light is a Light of type 3: a bounce ray does not take it too
 };
 
 struct Ground {  // one terrain
@@ -73,10 +83,10 @@ struct Light {             // a point, spot or area light (an area light is a po
     Vec3 position{0, 0, 0};
     float range = 1.0f;
     Vec3 color{0, 0, 0};  // linear, intensity included
-    int type = 1;         // 1 point, 2 spot
+    int type = 1;         // 1 point, 2 spot, 3 a small mesh that glows: a ball of its area
     Vec3 direction{0, -1, 0};
-    float cosOuter = 0.0f;
-    float cosInner = 1.0f;
+    float cosOuter = 0.0f;  // of a ball: the half diagonal of its mesh's box
+    float cosInner = 1.0f;  // of a ball: its radius squared (and the colour is its radiance times that)
 };
 
 struct CacheEntry {   // one page of this frame's lit point update (std430: two vec4)
@@ -108,7 +118,15 @@ public:
     // ids whatever order they came in.
     void set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec3 sunColor);
     // What the lit points take from the sky: another value lights every page again.
-    void set_sky(std::uint64_t key);
+    void set_sky(std::uint64_t key, bool big = true);
+    // Small changes (a light that varies or moves, a mesh that moves) light their pages again without starting them over.
+    void set_follow(bool follow) { follow_ = follow; }
+    // A light or a glowing mesh came, went or jumped this frame, by enough to matter where the camera is (kBigShare).
+    bool big_change() const { return bigChange_; }
+    // A mesh or a light came, went or moved this frame (colours and intensities that vary do not count).
+    bool moved() const { return moved_; }
+    // The instance words changed: the meshes did, or the place of a glowing mesh's light in the list.
+    bool instances_upload() const { return instancesChanged_ || relinked_; }
     void compose(int maxPages = kPagesPerFrame);
     // Forgets everything (another scene).
     void clear();
@@ -124,6 +142,8 @@ public:
     bool instances_changed() const { return instancesChanged_; }
     std::span<const Light> lights() const { return lights_; }
     bool lights_changed() const { return lightsChanged_; }
+    // A mesh came, left or changed its colour or its light this frame (a move alone is only instances_changed).
+    bool surfaces_changed() const { return surfacesChanged_; }
     // The local position of the min corner of each level's window, and its toroidal base (min page & 15).
     Vec3 window_min(int level) const { return windowMin_[level]; }
     const int* window_base(int level) const { return windowBase_[level]; }
@@ -152,6 +172,8 @@ private:
         float basis[9] = {};  // the columns of the model matrix
         DVec3 lo, hi;         // absolute box
         Vec3 albedo, emissive;
+        bool sampled = false;
+        int light = -1;  // sampled: the place of its Light in lights()
         Vec3 bmin, bmax;
         Mat4 model, inverse;  // local coordinates of the frame that last added it
         const sdf::MeshSdf* field = nullptr;
@@ -171,6 +193,9 @@ private:
         int age = 0;                       // updates its lit points have had
         int todo = 0;                      // updates they still get
         std::uint64_t lit = 0;             // when they were last computed (0: never)
+        std::uint32_t updates = 0;         // of its whole life: picks the rays
+        bool follow = false;               // lit again for a small change that keeps coming
+        std::uint64_t relit = 0;           // the frame of the last change that reached it (0: none)
     };
 
     void dirty_box(const DVec3& lo, const DVec3& hi);
@@ -184,6 +209,12 @@ private:
     void changed_light(const Light& l);
     void light_far();  // the pages at rest once more: a bounce may have reached them
     void relight();
+    void start_over(Page& p, bool big) const;
+    float power_at(const Light& l) const;
+    float power_of(const Record& r, Vec3 emissive) const;
+    void judge(float before, float after, float total);  // sets bigChange_
+    void judge_surfaces();                               // of the glowing meshes that are not lights of the grid
+    void link_emitters();
     void retry_waiting();
     void choose_lights(std::span<const Light> lights);
     float instance_distance(const Record& r, Vec3 local) const;
@@ -232,6 +263,11 @@ private:
     std::vector<Light> chosen_;  // scratch of set_lights
     std::vector<std::pair<float, int>> scores_;
     bool tableChanged_ = false, instancesChanged_ = false, lightsChanged_ = false;
+    bool surfacesChanged_ = false;
+    bool follow_ = false, bigChange_ = false, relinked_ = false, moved_ = false;
+    bool farBig_ = false;                            // farStale_ comes from a big change
+    float lightPower_ = 0.0f, surfacePower_ = 0.0f;  // of the lights and the sun, and of the glowing meshes
+    std::vector<std::pair<float, float>> jumps_;     // glowing meshes that changed: power before and after
     int updated_ = 0, lost_ = 0, unsettled_ = 0;
 };
 

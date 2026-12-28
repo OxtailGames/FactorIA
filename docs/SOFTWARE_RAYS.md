@@ -94,6 +94,8 @@ to the quality presets of your game to turn on: a script can set it (`world.sett
 ## With other effects
 
 - It takes the place of `PostProcess.ssgiEnabled` where both are on.
+- `SceneSettings.globalIllumination` other than `"none"` takes its place: `"gather"` traces the same world with probes over the
+  screen (GLOBAL_ILLUMINATION.md, "Which wins").
 - It does not run where ray tracing gives bounced light per pixel (`render.rayTracing.gi` `"perPixel"`) or the path tracer draws.
 - Screen-space ambient occlusion still applies on top, so deep corners can come out darker than they should.
 - Light probes, probe volumes and lightmaps: what software rays change is worked out against the ambient light of the sky or

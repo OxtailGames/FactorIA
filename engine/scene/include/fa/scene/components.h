@@ -2965,6 +2965,11 @@ enum class OcclusionMode : std::int32_t { Cpu, Gpu, Auto };
 // ray tracing hardware. High traces four times the rays of On.
 enum class SoftwareRays : std::int32_t { Off, On, High };
 
+// SceneSettings.globalIllumination (M126.4): which per-pixel technique brings the bounced diffuse light. None leaves it to the
+// other fields (PostProcess.ssgiEnabled, softwareRays); Probes adds no per-pixel technique; Screen is the screen-space GI;
+// Gather traces from probes on the screen through the screen and the fields of softwareRays.
+enum class GlobalIllumination : std::int32_t { None, Probes, Screen, Gather };
+
 // Scene-wide settings (stored in the scene file under "settings").
 struct SceneSettings {
     Color ambientLight{0.25f, 0.25f, 0.3f, 1.0f};
@@ -3044,6 +3049,7 @@ struct SceneSettings {
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
     std::int32_t skidMarkPoints = 4000;               // M122: points of all the vehicles' skid marks together; 0 = none
     SoftwareRays softwareRays = SoftwareRays::Off;    // M126.3: traced bounced light without ray tracing hardware
+    GlobalIllumination globalIllumination = GlobalIllumination::None;  // M126.4: the per-pixel bounced light
 };
 
 // M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with

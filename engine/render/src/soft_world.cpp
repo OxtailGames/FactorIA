@@ -111,7 +111,7 @@ void ClipWorld::clear() {
     headers_.clear();
     fresh_.clear();
     lightList_.clear();
-    tableChanged_ = instancesChanged_ = lightsChanged_ = true;
+    tableChanged_ = instancesChanged_ = lightsChanged_ = surfacesChanged_ = true;
     unsettled_ = 0;
 }
 
@@ -122,7 +122,8 @@ void ClipWorld::begin(const DVec3& origin, Vec3 eye) {
     rewritten_.clear();
     headers_.clear();
     fresh_.clear();
-    tableChanged_ = instancesChanged_ = lightsChanged_ = false;
+    tableChanged_ = instancesChanged_ = lightsChanged_ = surfacesChanged_ = bigChange_ = relinked_ = moved_ = false;
+    jumps_.clear();
     updated_ = lost_ = 0;
     for (int level = 0; level < kLevels; ++level) move_window(level);
 }
@@ -220,7 +221,8 @@ void ClipWorld::write_instance(std::size_t index) {
                             r.albedo.y, r.albedo.z,    r.emissive.x,  r.emissive.y,  r.emissive.z};
     for (int i = 0; i < 15; ++i) w[14 + i] = float_bits(tail[i]);
     w[29] = !r.field ? kInstanceBox : r.fieldOffset == kNoField ? kInstanceAway : kInstanceField;
-    w[30] = w[31] = 0;
+    w[30] = float_bits(float(r.light + 1));
+    w[31] = 0;
     instancesChanged_ = true;
 }
 
@@ -266,10 +268,14 @@ void ClipWorld::add(const Source& s) {
                   std::fabs(position.z - r.position.z) > 0.005;
     for (int c = 0; c < 3 && !shaped; ++c)
         shaped = !same(cols[c], Vec3{r.basis[c * 3], r.basis[c * 3 + 1], r.basis[c * 3 + 2]}, 1e-5f);
-    const bool repainted = !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f));
+    const bool repainted =
+        !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f) || r.sampled != s.sampled);
     const bool shifted = !shaped && !same(r.model.transform_point(Vec3{0, 0, 0}), t, 1e-4f);
     r.field = s.field;
     if (!shaped && !repainted && !shifted) return;
+    moved_ = moved_ || shaped || shifted;
+    // What it sent by itself before and after, where no light of the grid stands for it.
+    const float had = added || r.sampled ? 0.0f : power_of(r, r.emissive);
     if (shaped && !added) {
         dirty_box(r.lo, r.hi);
         changed(r.lo, r.hi);
@@ -279,6 +285,7 @@ void ClipWorld::add(const Source& s) {
     r.shape = s.shape;
     r.albedo = s.albedo;
     r.emissive = s.emissive;
+    r.sampled = s.sampled;
     r.bmin = s.bmin;
     r.bmax = s.bmax;
     r.fieldOffset = s.fieldOffset;
@@ -297,7 +304,12 @@ void ClipWorld::add(const Source& s) {
         r.hi = origin_ + DVec3{double(hi.x), double(hi.y), double(hi.z)};
         dirty_box(r.lo, r.hi);
     }
+    if (added || repainted) {
+        const float has = r.sampled ? 0.0f : power_of(r, r.emissive);
+        if (has != had) jumps_.emplace_back(had, has);
+    }
     if (shaped || repainted) changed(r.lo, r.hi);
+    surfacesChanged_ = surfacesChanged_ || added || repainted;
     write_instance(index);
 }
 
@@ -394,7 +406,16 @@ void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec
     const bool sunSame = same(sunDirection, sunDirection_, 1e-4f) && same(sunColor, sunColor_, 1e-4f);
     const bool same_list =
         chosen_.size() == lights_.size() && std::equal(chosen_.begin(), chosen_.end(), lights_.begin(), same_light);
+    // Where the camera is: what all of it is worth, before and after, and whether something jumped.
+    const float sunBefore = sunColor_.x + sunColor_.y + sunColor_.z, sunAfter = sunColor.x + sunColor.y + sunColor.z;
+    float before = sunBefore, after = sunAfter;
+    for (const Light& l : lights_) before += power_at(l);
+    for (const Light& l : chosen_) after += power_at(l);
+    lightPower_ = after;
     if (sunSame && same_list) return;
+    const float total = std::max(before, after) + surfacePower_;
+    judge(sunBefore, sunAfter, total);
+    if (sunAfter > kBigShare * total && sunBefore > 0.0f && dot(sunDirection, sunDirection_) < 0.9f) bigChange_ = true;
     sunDirection_ = sunDirection;
     sunColor_ = sunColor;
     lightsChanged_ = true;
@@ -404,13 +425,20 @@ void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec
     std::size_t a = 0, b = 0;
     while (a < lights_.size() || b < chosen_.size()) {
         if (b >= chosen_.size() || (a < lights_.size() && lights_[a].id < chosen_[b].id)) {
+            judge(power_at(lights_[a]), 0.0f, total);
+            moved_ = true;
             changed_light(lights_[a++]);
             farNow_ = true;
         } else if (a >= lights_.size() || chosen_[b].id < lights_[a].id) {
+            judge(0.0f, power_at(chosen_[b]), total);
+            moved_ = true;
             changed_light(chosen_[b++]);
             farNow_ = true;
         } else {
             if (!same_light(lights_[a], chosen_[b])) {
+                judge(power_at(lights_[a]), power_at(chosen_[b]), total);
+                moved_ = moved_ || !same(lights_[a].position, chosen_[b].position, 1e-4f) ||
+                         !same(lights_[a].direction, chosen_[b].direction, 1e-4f);
                 changed_light(lights_[a]);
                 changed_light(chosen_[b]);
             }
@@ -431,10 +459,79 @@ void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec
     }
 }
 
-void ClipWorld::set_sky(std::uint64_t key) {
+void ClipWorld::set_sky(std::uint64_t key, bool big) {
     if (key == skyKey_) return;
     skyKey_ = key;
     relightAll_ = true;
+    bigChange_ = bigChange_ || big;
+}
+
+void ClipWorld::start_over(Page& p, bool big) const {
+    if (!follow_ || big) {
+        p.age = std::min(p.age, 1);  // the next update takes half or more: what is there may be out of date
+        p.follow = false;
+    } else if (p.relit != frame_) {
+        // Not a page that is still filling in: while a world loads it takes the newest.
+        p.follow =
+            p.updates >= std::uint32_t(kCacheUpdates) && p.relit != 0 && frame_ - p.relit <= std::uint64_t(kFollowGap);
+        p.age = std::min(p.age, p.follow ? kFollowAge : 1);
+    }
+    p.relit = frame_;
+}
+
+// What a light of this colour and range is worth where the camera is (as choose_lights ranks them).
+float ClipWorld::power_at(const Light& l) const {
+    const DVec3 to = origin_ + DVec3{double(l.position.x), double(l.position.y), double(l.position.z)} - eye_;
+    const float d2 = float(to.x * to.x + to.y * to.y + to.z * to.z);
+    const float power = (l.color.x + l.color.y + l.color.z) * std::min(1.0f, l.range * l.range / (d2 + 1e-4f));
+    return std::isfinite(power) ? std::max(power, 0.0f) : 0.0f;
+}
+
+// The same for a mesh that glows by itself: a ball of its box's area, as far as sample_emitter would take it.
+float ClipWorld::power_of(const Record& r, Vec3 emissive) const {
+    const float brightest = std::max({emissive.x, emissive.y, emissive.z});
+    if (!(brightest > 0.0f)) return 0.0f;
+    const float x = float(r.hi.x - r.lo.x), y = float(r.hi.y - r.lo.y), z = float(r.hi.z - r.lo.z);
+    const float radius2 = 2.0f * (x * y + y * z + z * x) / (4.0f * 3.14159265f);
+    const float d = box_distance(eye_, eye_, r.lo, r.hi);
+    const float range2 = std::min(brightest * radius2 / 0.01f, 400.0f);
+    const float power = (emissive.x + emissive.y + emissive.z) * radius2 * std::min(1.0f, range2 / (d * d + 1e-4f));
+    return std::isfinite(power) ? std::max(power, 0.0f) : 0.0f;
+}
+
+void ClipWorld::judge(float before, float after, float total) {
+    const float most = std::max(before, after), least = std::min(before, after);
+    if (most > 3.0f * least && most - least > kBigShare * total) bigChange_ = true;
+}
+
+void ClipWorld::judge_surfaces() {
+    float now = 0.0f;
+    for (const Record& r : records_)
+        if (r.used && !r.sampled) now += power_of(r, r.emissive);
+    const float total = lightPower_ + std::max(now, surfacePower_);
+    for (const auto& [before, after] : jumps_) judge(before, after, total);
+    jumps_.clear();
+    surfacePower_ = now;
+}
+
+// Each glowing mesh that is a light of the grid names its place in the list, so that a bounce ray takes from what it
+// brings back only what that cell really had from that light (softrays.glsl).
+void ClipWorld::link_emitters() {
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+        Record& r = records_[i];
+        if (!r.used) continue;
+        int light = -1;
+        if (r.sampled) {
+            const std::uint64_t id = r.id | kEmitterId;
+            const auto it = std::lower_bound(lights_.begin(), lights_.end(), id,
+                                             [](const Light& l, std::uint64_t v) { return l.id < v; });
+            if (it != lights_.end() && it->id == id) light = int(it - lights_.begin());
+        }
+        if (light == r.light) continue;
+        r.light = light;
+        instanceWords_[i * kInstanceWords + 30] = float_bits(float(light + 1));
+        relinked_ = true;
+    }
 }
 
 void ClipWorld::changed_light(const Light& l) {
@@ -516,7 +613,7 @@ void ClipWorld::relight() {
             continue;
         }
         p.todo = kCacheUpdates;
-        p.age = std::min(p.age, 1);  // the next update takes half: what is there may be out of date
+        start_over(p, bigChange_);
     }
     boxes_.clear();
     spheres_.clear();
@@ -531,8 +628,9 @@ void ClipWorld::light_far() {
     for (Page& p : pages_) {
         if (!p.used || p.todo > 0) continue;
         p.todo = kCacheUpdates;
-        p.age = std::min(p.age, 1);
+        start_over(p, farBig_);
     }
+    farBig_ = false;
 }
 
 void ClipWorld::release(int level, int entry) {
@@ -563,6 +661,8 @@ void ClipWorld::compose(int maxPages) {
         if (!r.used || r.seen == frame_) continue;
         dirty_box(r.lo, r.hi);
         changed(r.lo, r.hi);
+        moved_ = true;
+        if (!r.sampled) jumps_.emplace_back(power_of(r, r.emissive), 0.0f);
         byId_.erase(r.id);
         r = Record{};
         freeRecords_.push_back(std::uint32_t(i));
@@ -570,7 +670,7 @@ void ClipWorld::compose(int maxPages) {
         std::uint32_t* w = &instanceWords_[i * kInstanceWords];
         w[12] = kNoField;
         w[29] = kInstanceAway;
-        instancesChanged_ = true;
+        instancesChanged_ = surfacesChanged_ = true;
     }
     for (std::size_t i = 0; i < grounds_.size();) {
         if (grounds_[i].seen == frame_) {
@@ -581,6 +681,9 @@ void ClipWorld::compose(int maxPages) {
         changed(grounds_[i].lo, grounds_[i].hi);
         grounds_.erase(grounds_.begin() + std::ptrdiff_t(i));
     }
+    judge_surfaces();
+    link_emitters();
+    farBig_ = farBig_ || bigChange_;
     relight();  // a wall that moved lights pages that did not
     retry_waiting();
     if (dirtyCount_ == 0) return;
@@ -757,7 +860,7 @@ void ClipWorld::compose(int maxPages) {
         }
         Page& p = pages_[std::size_t(job.slot)];
         p.todo = kCacheUpdates;
-        p.age = std::min(p.age, 1);
+        start_over(p, bigChange_);
         // The march samples the meshes' own fields next to this page's surfaces only when every mesh composed into it has
         // its field (the corners it reads can name any of them).
         bool complete = !job.ground;
@@ -822,14 +925,19 @@ std::span<const CacheEntry> ClipWorld::light_pages(int maxPages) {
         const int slot = litOrder_[i].second;
         Page& p = pages_[std::size_t(slot)];
         const double size = page_size(p.level);
-        lightList_.push_back(CacheEntry{{float(double(p.x) * size - origin_.x), float(double(p.y) * size - origin_.y),
-                                         float(double(p.z) * size - origin_.z)},
-                                        voxel_of(p.level),
-                                        std::uint32_t(slot),
-                                        std::uint32_t(p.age),
-                                        std::uint32_t(p.level),
-                                        0});
+        lightList_.push_back(
+            CacheEntry{{float(double(p.x) * size - origin_.x), float(double(p.y) * size - origin_.y),
+                        float(double(p.z) * size - origin_.z)},
+                       voxel_of(p.level),
+                       std::uint32_t(slot),
+                       std::uint32_t(p.age),
+                       std::uint32_t(p.level),
+                       // What picks the rays, and bit 31: lit again for a small change.
+                       follow_ ? (p.updates & 0xffffu) |
+                                     (p.follow && frame_ - p.relit <= std::uint64_t(kFollowGap) ? 0x80000000u : 0u)
+                               : std::uint32_t(p.age)});
         p.lit = litClock_;
+        ++p.updates;
         ++p.age;
         --p.todo;
         if (p.todo == 0) --unsettled_;

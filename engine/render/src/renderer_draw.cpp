@@ -515,6 +515,7 @@ struct Renderer::Impl::DrawContext {
     SsgiAmbient ssgiAmbient;
     // The software rays of this job (soft_plan): -1 none, 0 the diffuse gather, 1 .. 3 one of their debug views.
     int softDebug = -1;
+    int softGather = 0;  // the quality of the screen-probe gather (GatherQuality), 0 = not drawn
     render::SoftApply softApply;
     // light_pass
     int litMode = 0;
@@ -1758,8 +1759,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
     if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
-        RrSignals r =
-            rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want, ctx.rtMany.want);
+        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want,
+                                 ctx.rtMany.want, ctx.softGather > 0 && ctx.softDebug == 0);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
             ctx.rr = r;
             rrSignalsFrame = r;
@@ -5847,6 +5848,15 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     }
     // Shadows from every light (M125.3b): the image holds what the local lights give the surface at each pixel, so the
     // lit pass leaves them out of its loop.
+    // "gather" (globalIllumination): where a surface's light is baked (a lightmap, light probes, a ProbeVolume) that light
+    // stays and the gather adds nothing to it (the G-buffer says which: fa_gi_px.w); where the gather does light it, the
+    // RealtimeGI grids are left out, or the bounced light would be counted twice. Blended surfaces keep them.
+    fu.fa_gi_px[3] = 0.0f;
+    if (ctx.softGather > 0 && !unlit) {
+        const bool baked = mi.lm.mesh || fu.fa_probe_sh[0][3] > 0.0f || fu.fa_pv[1] > 0.5f;
+        fu.fa_gi_px[3] = baked ? 1.0f : 0.0f;
+        if (!baked && !blended && !mi.shell && prepass_draws_part(mi, part, d, mbu)) fu.fa_gi[1] = 0.0f;
+    }
     fu.fa_gi_px[2] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
                              rt_many_takes(mi, part, ctx.sssOn, linear) && prepass_draws_part(mi, part, d, mbu)
                          ? (ctx.rtMany.noBakedLocal ? 2.0f : 1.0f)
@@ -8069,10 +8079,56 @@ void Renderer::Impl::fill_ssgi_ambient(DrawContext& ctx) {
         a.skyTileX = float(ps.skyTile.x);
         a.skyTileY = float(ps.skyTile.y);
         a.rgba8 = ps.gpu.rgba8();
+        a.skyBake = ps.skyKey;
     }
     // The ray traced occlusion is drawn only when its kernel ran this frame.
     a.occluded = postfx3d_on() && ctx.ssaoApply.valid && !ctx.ssaoApply.view &&
                  (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran));
+}
+
+render::GiChoice Renderer::Impl::gi_choice(const World& world) {
+    const GlobalIllumination asked = world.settings().globalIllumination;
+    if (asked == GlobalIllumination::None) return {};
+    render::GiSupport support;
+    if (gpu.has_device()) {
+        // The probes are made for the flat cameras only (soft_plan): a headset's eyes take the next technique down.
+        support.gather = !stereoView && mesh3d_on() && lighting3d_on() && !softRays.gather_failed() &&
+                         render::SoftRays::supported(gpu.device());
+        const gpu::PixelFormatCaps caps = gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba16F);
+        support.screen = postfx3d_on() && caps.render && caps.blend;
+    }
+    return render::choose_global_illumination(asked, quality.gather, quality.ssgi, support);
+}
+
+void Renderer::Impl::apply_gi_setting(const World& world, CameraInfo& ci) {
+    if (world.settings().globalIllumination == GlobalIllumination::None || ci.studio) return;
+    // Rays the hardware traces for every pixel win: the stack stays as the scene wrote it.
+    if (raytracing_on() && rtScene.active() && rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel) return;
+    const bool on = gi_choice(world).technique == GlobalIllumination::Screen;
+    const bool has = ci.postStack && ci.postStack->has(PostEffect::Ssgi) && ci.postStack->fx.ssgiEnabled;
+    if (on == has) return;
+    auto stack = ci.postStack ? std::make_shared<PostStack>(*ci.postStack) : std::make_shared<PostStack>();
+    if (!ci.postStack) {  // a camera without a stack sees the view under a Water as the engine draws it by itself
+        stack->fx.underwaterEnabled = true;
+        stack->fx.underwaterDistortion = PostProcess{}.underwaterDistortion;
+        stack->mask |= 1u << int(PostEffect::Underwater);
+    }
+    stack->fx.ssgiEnabled = on;
+    if (on) {
+        // A stack carries only the numbers of what its components switch on: these come from the camera's own PostProcess,
+        // or are the defaults.
+        const PostProcess* own = ci.entity ? world.get<PostProcess>(ci.entity) : nullptr;
+        const PostProcess fallback;
+        const PostProcess& from = own && own->enabled ? *own : fallback;
+        stack->fx.ssgiIntensity = from.ssgiIntensity;
+        stack->fx.ssgiRadius = from.ssgiRadius;
+        stack->fx.ssgiThickness = from.ssgiThickness;
+        stack->fx.ssgiQuality = SsgiQuality(std::min(int(from.ssgiQuality), int(quality.ssgiQuality)));
+        stack->mask |= 1u << int(PostEffect::Ssgi);
+    } else {
+        stack->mask &= ~(1u << int(PostEffect::Ssgi));
+    }
+    ci.postStack = std::move(stack);
 }
 
 void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws) {
@@ -8082,7 +8138,10 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
                      : debugView == DebugView::SoftwareClipmap ? 2
                      : debugView == DebugView::SoftwareCache   ? 3
                                                                : 0;
-    if (ctx.world.settings().softwareRays == SoftwareRays::Off && view == 0) return;
+    ctx.softGather = 0;
+    const GlobalIllumination asked = ctx.world.settings().globalIllumination;
+    const bool march = asked == GlobalIllumination::None && ctx.world.settings().softwareRays != SoftwareRays::Off;
+    if (!march && asked != GlobalIllumination::Gather && view == 0) return;
     if (!draws || !mesh3d_on() || !lighting3d_on() || plan.view || plan.gi || plan.eye >= 0 || fr.cam.studio ||
         !fr.wantWorld || !gpu.has_device())
         return;
@@ -8090,6 +8149,21 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
     if (view == 0 && raytracing_on() && rtScene.active() && rtSettings.enabled &&
         rtSettings.gi == render::RtGi::PerPixel)
         return;
+    int gather = 0;
+    if (asked == GlobalIllumination::Gather && view == 0) {
+        const render::GiChoice c = gi_choice(ctx.world);
+        if (c.technique != GlobalIllumination::Gather) {
+            if (!giWarned)
+                FA_WARN(
+                    "render",
+                    "globalIllumination \"gather\": this machine or graphics preset does not draw it; \"{}\" instead. "
+                    "Hint: render.supports {{\"feature\": \"giGather\"}}",
+                    c.technique == GlobalIllumination::Screen ? "screen" : "probes");
+            giWarned = true;
+            return;
+        }
+        gather = int(c.quality);
+    }
     std::string why;
     if (!render::SoftRays::supported(gpu.device(), &why)) {
         if (!softWarned)
@@ -8101,10 +8175,12 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
         return;
     }
     ctx.softDebug = view;
+    ctx.softGather = gather;
     PostPlan& pp = ctx.postPlan;
     pp.needsDepth = pp.needsNormals = true;
     pp.request_gbuffer();
-    pp.request_velocity();  // the denoiser finds a moved surface's history with it
+    // The marched gather's denoiser finds a moved surface's history with it; the probes of "gather" are not denoised.
+    if (gather == 0 && view == 0) pp.request_velocity();
 }
 
 void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads,
@@ -8116,7 +8192,8 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     const std::uint64_t sceneKey =
         std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
     softLastUsed = frameSerial;
-    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial);
+    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial,
+                          ctx.softGather > 0);
     render::SoftFrame f;
     f.camera = ssao_camera(fr.cam);
     f.view = fr.cam.view;
@@ -8128,7 +8205,16 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     f.height = ctx.camPx.h;
     f.camKey = history_key(fr, plan.eye);
     f.frame = frameSerial;
-    f.fine = ctx.world.settings().softwareRays == SoftwareRays::High;
+    f.fine = ctx.softGather == 0 && ctx.world.settings().softwareRays == SoftwareRays::High;
+    f.gather = ctx.softGather;
+    f.raw = ctx.rr.gather;
+    // Rough surfaces take their reflection from the gather, unless a ReflectionProbe gives them a local one.
+    f.glossy = ctx.softGather > 0 && !ctx.world.any<ReflectionProbe>();
+    const Color top = ctx.ss.skyColor, horizon = ctx.ss.horizonColor;  // as the lit shader has them (linear, dusk)
+    for (int i = 0; i < 3; ++i) {
+        f.skyTop[i] = i == 0 ? top.r : i == 1 ? top.g : top.b;
+        f.skyHorizon[i] = i == 0 ? horizon.r : i == 1 ? horizon.g : horizon.b;
+    }
     f.denoise = render::make_denoise_camera(fr.cam, f.camKey, postSerial, sceneKey, originShifts,
                                             ctx.postPlan.prevViewProj, ctx.postPlan.prevValid);
     f.ambient = &ctx.ssgiAmbient;
@@ -8138,7 +8224,7 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     if (!softRays.add_passes(frameGraph, transient_targets(), gpu, rtDenoiser, f, &stats.drawCalls, plan.name,
                              &ctx.softApply))
         return;
-    if (ctx.softApply.transient || ctx.softApply.debug != 0) reads.push_back(ctx.softApply.signal);
+    reads.push_back(ctx.softApply.signal);
     reads.push_back(ctx.postPlan.prepass.res);
     if (ctx.postPlan.gbufferAlbedo.valid()) reads.push_back(ctx.postPlan.gbufferAlbedo.res);
     if (ctx.postPlan.gbufferMaterial.valid()) reads.push_back(ctx.postPlan.gbufferMaterial.res);

@@ -320,6 +320,12 @@ std::vector<FeatureDef> build_table() {
          "for bounced diffuse light without ray tracing hardware. Needs compute shaders and RGBA16F images that "
          "they write (computeShaders: D3D11, D3D12, Vulkan, Metal, OpenGL 4.3).",
          nullptr},
+        {"giGather", "compute+depth+half",
+         "The screen-probe gather of SceneSettings.globalIllumination \"gather\" (M126.4): probes on the screen that "
+         "trace the screen, then the distance fields of softwareRays, then the sky. Needs compute shaders (D3D11, "
+         "D3D12, Vulkan, Metal, OpenGL 4.3). Without them, or under the low graphics preset, \"gather\" draws as "
+         "\"screen\" (the ssgi row), and without that as \"probes\".",
+         nullptr},
         {"virtualShadows", "float32+compute",
          "Virtual shadow maps (SceneSettings.shadowMethod \"virtual\", M127): the maps of the sun and of the point, "
          "spot and area lights in pages of 128 texels; only the pages the screen's depth asks for exist, and they "
@@ -833,6 +839,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"lightProbes", Feature::Lighting3D},
     {"cascadedShadows", Feature::Lighting3D},
     {"softwareRays", Feature::Lighting3D},
+    {"giGather", Feature::Lighting3D},
     {"virtualShadows", Feature::Lighting3D},
     {"virtualTextures", Feature::Mesh3D},
     {"translucentShadows", Feature::Lighting3D},

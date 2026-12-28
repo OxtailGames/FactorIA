@@ -7449,7 +7449,16 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "pixels a frame; it costs GPU time every frame and about 80 MB of GPU memory at 1080p. high = one ray "
             "for each 2x2 pixels: less noise, more GPU time. Needs compute shaders (render.supports softwareRays); not "
             "used in XR "
-            "eyes. docs/SOFTWARE_RAYS.md.");
+            "eyes. docs/SOFTWARE_RAYS.md.")
+        .enum_field(
+            "globalIllumination", &SceneSettings::globalIllumination, {"none", "probes", "screen", "gather"},
+            "Which technique brings bounced diffuse light to each pixel, in one setting. none (default) = the other "
+            "fields decide (PostProcess.ssgiEnabled, softwareRays) and nothing changes. probes = no per-pixel "
+            "technique: only probe volumes, RealtimeGI, lightmaps and ambient light. screen = screen-space GI "
+            "(PostProcess.ssgi* numbers). gather = probes on the screen that trace the screen, then the distance "
+            "fields of the scene, then the sky; where the GPU or the graphics preset cannot, screen, then probes. "
+            "Other than none it replaces ssgiEnabled and softwareRays; rayTracing.gi perPixel and the path tracer "
+            "still win. docs/GLOBAL_ILLUMINATION.md.");
 
     // M103.4: fog-of-war memory of one viewer.
     r.add<TileMemory>(

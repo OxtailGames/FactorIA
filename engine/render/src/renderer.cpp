@@ -244,6 +244,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
             stack->sources > 0 && (!stack->has(PostEffect::Underwater) || stack->fx.underwaterDistortion != 1.0f);
         if (!onlyUnderwater || says) ci.postStack = std::move(stack);
     }
+    if (!postBypass) apply_gi_setting(world, ci);
     // A moving player's tunnel vision: comfort, not a look, so no preset and no A/B switch takes it away.
     if (!renderTarget) apply_comfort_vignette(world, best, ci.postStack, Vec2{0.5f, 0.5f});
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
@@ -1946,6 +1947,7 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
 }
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
 render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
+render::SoftRays* RendererTestAccess::soft_rays(Renderer& r) { return r.impl_ ? &r.impl_->softRays : nullptr; }
 std::uint64_t RendererTestAccess::origin_shifts(Renderer& r) { return r.impl_ ? r.impl_->originShifts : 0; }
 bool RendererTestAccess::origin_watched(Renderer& r, const World* world) {
     return r.impl_ && r.impl_->originWorld == world && r.impl_->originObserver != 0;

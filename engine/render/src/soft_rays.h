@@ -3,6 +3,8 @@
 // (soft_world.h, fed here from the scene), its buffers on the GPU, the fields of the meshes, and the passes of one camera:
 //   soft-update  the upload of what changed and the lit points of the pages listed this frame (once a frame)
 //   soft-gather  one ray per 2x2 pixels, then the engine's denoiser
+//   soft-probes  instead of soft-gather for SceneSettings.globalIllumination "gather" (M126.4; soft_probes in the shader):
+//                a probe for each tile of the screen, its rays, then the value of every pixel from the probes around it
 // and the draw that adds the result inside the main pass (shaders/softrays.glsl). Nothing is made while the setting is off.
 
 #include <atomic>
@@ -34,6 +36,7 @@ namespace fa::render {
 class Assets;
 class Gpu;
 class RenderScene;
+struct SceneMesh;
 class TransientTargets;
 struct MeshAsset;
 
@@ -51,6 +54,10 @@ struct SoftFrame {
     std::vector<ResourceId> reads;         // what those passes come after (the sky's bake)
     int debug = 0;                         // 0 none, 1 the fields, 2 the clipmap, 3 the lit points
     bool fine = false;                     // SceneSettings.softwareRays "high": one ray for each 2x2 pixels, not 4x4
+    int gather = 0;       // a GatherQuality above Off: probes on the screen (M126.4) instead of those rays
+    bool raw = false;     // with `gather`: a value for every pixel, unfiltered (DLSS Ray Reconstruction)
+    bool glossy = false;  // with `gather`: rough surfaces reflect it (no ReflectionProbe gives them their own)
+    float skyTop[3] = {}, skyHorizon[3] = {};  // the sky a surface reflects where there is no skybox (fa_env_sky)
 };
 
 // What the main pass draws once the passes are declared.
@@ -66,6 +73,9 @@ struct SoftApply {
     float lean[4] = {};
     int width = 0, height = 0;
     int debug = 0;
+    bool blocks = false;  // `signal` holds one value per 2x2 block, at its first pixel: the apply spreads it
+    bool glossy = false;
+    float skyTop[3] = {}, skyHorizon[3] = {};
 };
 
 using SoftStats = SoftwareRaysStats;
@@ -83,7 +93,7 @@ public:
     // The world of this frame, from the scene's meshes, terrains and lights. Call once a frame before add_passes;
     // `sceneKey` changing empties it.
     void update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                      std::uint64_t frame);
+                      std::uint64_t frame, bool emitters = false);
     // Where the fields of the meshes are made: jobs, in any case. `exact` (a replay, a headless run) waits for them in the
     // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
     // and reads the geometry of one mesh at most.
@@ -103,6 +113,11 @@ public:
                     const TransientTargets& targets, const TargetFormat& format, int* drawCalls);
 
     bool active() const { return table_.id != 0; }  // it has buffers
+    // The probes of "gather" could not be made (their shaders, or the buffers of a camera's size): the renderer draws
+    // the next technique down until the game's image is made again (forget_targets). release() keeps it.
+    bool gather_failed() const { return gatherFailed_; }
+    void forget_targets() { gatherFailed_ = false; }
+    void set_refuse_probes(bool refuse) { refuseProbes_ = refuse; }  // for tests: the GPU refuses new probe buffers
     // Frees the images of the cameras that drew nothing for a frame.
     void sweep(std::uint64_t frame);
     // Destroys everything made on the GPU and forgets the world; call while the graphics context is open.
@@ -126,11 +141,32 @@ private:
         std::shared_ptr<struct Build> build;  // while a job makes it
         std::uint32_t offset = soft::kNoField, words = 0;
     };
+    // The probes of one camera: what this frame writes and the frame before wrote, in turns.
+    struct ProbeSet {
+        int across = 0, down = 0, rays = 0;
+        gpu::Buffer meta[2]{}, atlas[2]{}, ray{}, sh{}, past[2]{};  // past: the resolve's blocks of the frame before
+        int width = 0, height = 0;
+        gpu::View metaView[2]{}, atlasView[2]{}, rayView{}, shView{}, pastView[2]{};
+        std::uint64_t bytes = 0;
+        int last = 0;  // which of the pairs the frame before wrote
+        std::uint64_t frame = 0, sceneKey = 0, originShifts = 0;
+        bool filled = false;  // there is a frame before
+        Mat4 view;
+        float cam[4] = {};
+        int settling = 0;          // frames until the light of a still view has filled in
+        int hold = 0;              // frames the light's memory stays short after a change of what lights the world
+        int held = 0;              // frames of them spent waiting for the lit points
+        int slide = 0, slid = 0;   // the same after something moved, whose memory is cut less
+        int vary = 0, varied = 0;  // ... and after a colour or an intensity varied, cut least
+        bool raw = false;          // the frame before wrote no past blocks (a value for every pixel)
+        std::uint64_t sky = 0;     // the sky and ambient light the history was gathered under (skyShown_)
+    };
     struct CamImage {
         std::uint64_t key = 0, used = 0;
         gpu::Image image{};
         gpu::View storage{}, texture{};
         int width = 0, height = 0;
+        ProbeSet probes;
     };
 
     // The entry of a mesh, brought up to date: a build launched, a finished one taken.
@@ -139,11 +175,15 @@ private:
     void drop(Field& f);  // forgets the build in flight, keeping it until its job ends
     void add_meshes(const RenderScene& scene, bool linear, std::uint64_t frame);
     void add_lights(World& world, bool linear);
+    bool sample_emitter(const SceneMesh& sm, const soft::Source& s);
     bool make_shaders(Gpu& gpu);
     bool make_buffers(gpu::Device& device);
     void upload(gpu::CommandList& list);
     CamImage* image_of(const SoftFrame& f);
     void destroy(CamImage& img);
+    void destroy(ProbeSet& set);
+    bool make_probe_shaders(Gpu& gpu);
+    bool make_probes(ProbeSet& set, int across, int down, int rays, int width, int height);
 
     struct Copy {  // of the staging buffer
         gpu::Buffer to;
@@ -154,6 +194,8 @@ private:
         soft::Ground ground;
     };
 
+    std::vector<soft::Light> emitters_;  // of this frame's meshes ("gather" only)
+    int emitterRoom_ = 0;
     std::unique_ptr<soft::ClipWorld> clip_;  // made by the first update_world: nothing is held while the setting is off
     std::vector<TerrainSampler> samplers_;
     std::vector<Terrain> terrains_;     // of this frame, for samplers_
@@ -165,7 +207,12 @@ private:
     std::vector<float> packedLights_;
     bool exact_ = true, finish_ = false;
     int loading_ = 0;
-    std::uint64_t skyKey_ = 0;
+    std::uint64_t skyKey_ = 0;    // of the ambient light and where the sky is: a change lights the fields' points again
+    std::uint64_t skyShown_ = 0;  // skyKey_ and the bake in the atlas: a change restarts the probes' settling
+    float skyPower_ = 0.0f;       // the sum of the sky's and the ambient light's colours when skyShown_ was made
+    bool skyTile_ = false;        // ... and whether the sky came from the atlas
+    bool skyBig_ = true;          // the last change of skyShown_ was a jump, not a drift
+    bool gatherFailed_ = false, refuseProbes_ = false;
     std::vector<std::uint32_t> fieldUpload_;  // words of the fields to copy this frame
     std::uint32_t fieldUploadAt_ = 0;         // where in the field buffer they go
     std::uint32_t fieldUsed_ = 0;             // words handed out
@@ -180,6 +227,8 @@ private:
     Gpu* gpu_ = nullptr;
     int state_ = 0;  // shaders: 0 not made yet, 1 made, -1 failed
     gpu::Shader lightShader_{}, gatherShader_{}, applyShader_{};
+    gpu::Shader placeShader_{}, traceShader_{}, updateShader_{}, projectShader_{}, resolveShader_{};
+    int probeState_ = 0;  // those five, as state_
     struct ApplyPipeline {
         TargetFormat format;
         int kind = 0;  // 0 add, 1 subtract, 2 replace (the debug view)

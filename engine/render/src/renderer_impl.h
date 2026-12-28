@@ -3,6 +3,7 @@
 // renderer_draw.cpp (plan_view_job, plan_job, the frame graph) and renderer_present.cpp (present, capture) each implement part of Impl.
 #pragma once
 
+#include "gi_choice.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/camera_query.h"
@@ -261,6 +262,7 @@ struct Renderer::Impl {
     render::SoftRays softRays;  // SceneSettings.softwareRays (M126.3): the traced world and its passes (soft_rays.h)
     std::uint64_t softLastUsed = 0;  // the frame (frameSerial) a camera last traced
     bool softWarned = false;         // "this GPU cannot" was said
+    bool giWarned = false;           // "globalIllumination falls back" was said
     SceneFx
         sceneFx;  // depth of field and motion blur (renderer_dof.h): its shaders, pipelines and the autofocus of each camera
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
@@ -461,9 +463,11 @@ struct Renderer::Impl {
         bool reflections = false;  // the reflections (Specular and Coverage) go to Ray Reconstruction
         bool gi = false;           // the per-pixel GI (Diffuse) goes to Ray Reconstruction
         bool many = false;         // M125.3b: the light of rayTracing.localShadows "many" goes to Ray Reconstruction
+        bool gather = false;       // M126.4: the light of globalIllumination "gather" goes to Ray Reconstruction
         std::string why;           // asked and not (fully) taken: what stops it
     };
-    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi, bool wantMany);
+    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi, bool wantMany,
+                         bool wantGather);
     // The conditions of one frame that stop Ray Reconstruction, shared by the decision above and by vendor_upscale: empty when none does.
     std::string rr_refusal(bool linear, bool dynamicResolution, bool perspective, bool* permanent);
     RrSignals rrSignalsFrame;
@@ -1717,6 +1721,10 @@ struct Renderer::Impl {
     // effect reads) and ends; 2 goes on from what that stored.
     void main_pass(DrawContext& ctx, const PassContext& pc, int phase);
     void fill_ssgi_ambient(DrawContext& ctx);  // ctx.ssgiAmbient, once the sky's bake is known
+    // SceneSettings.globalIllumination (gi_choice.h): what this machine draws of it, and the post stack of a camera made
+    // to agree with it ("screen" switches the screen-space GI on; "probes" and "gather" off).
+    render::GiChoice gi_choice(const World& world);
+    void apply_gi_setting(const World& world, CameraInfo& ci);
     // The software rays (soft_rays.h): what a camera asks of the prepass, the passes it declares, and their end of the frame.
     void soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws);
     void soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads, ResourceId envRes);
