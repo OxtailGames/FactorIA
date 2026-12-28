@@ -79,19 +79,22 @@ the rays see"), and takes the sky where it leaves the world. Each pixel blends t
 lie on its surface, plus a small occlusion from the depth image for the corners the probes are too far apart for.
 
 A small bright mesh (emission above 1 in linear light, no side of its box over 1 m) would be hit by too few rays and leave
-blotches, so it is also a light for the lit points of the traced world: a ball with the area of its box, with a shadow ray.
-There are 32 of them at most, beside the scene's own lights (64 in all), and each part of the traced world takes its 8 strongest
-lights, so among many lamps close together the weakest are left out. Larger and dimmer emissive meshes are found by the rays;
-no ray brings back more than 16.
+blotches, so it is also a light for the lit points of the traced world: a ball with the area of its box (of one face for a flat
+one), with a shadow ray. There are 32 of them at most, beside the scene's own lights (64 in all), and each part of the traced
+world takes its 8 strongest lights, so among many lamps close together the weakest are left out. A glowing mesh left out there,
+like a larger or dimmer one, is found by the rays; no ray brings back more than 16. A mesh under the size the traced world
+takes (SOFTWARE_RAYS.md, "What the rays see") is not in it, glowing or not.
 
 The result is worked out for each 2 x 2 block of pixels, spread over the screen following depth and normals, and averaged over up
-to 32 frames (only over frames that saw the same surface), so a change takes a moment to settle. When what lights the world changes
-(a light, the sky, the ambient light, a mesh's colour or emission, a mesh that comes or goes), that memory is cut to a few frames
-until the light rests again, so that the old light goes fast, at the price of more grain meanwhile; a mesh that only moves cuts it
-less. A camera cut is not announced to it: where the point a pixel sees was off screen on the frame before, or at another depth there
-(more than 3% of the distance plus 2 cm), its average starts again; where a new view happens to have a surface at the same depth, old
-light is averaged in for those 32 frames. Where DLSS Ray Reconstruction takes the frame (with ray tracing on), it gets one unaveraged
-value for every pixel instead.
+to 32 frames (only over frames that saw the same surface), so a change takes a moment to settle. How much of that memory stays
+when the world changes depends on the change. After a big one (a light or a glowing mesh that is a good part of the light near
+the camera switched on or off or jumping by more than three times, or the sky jumping) it is cut to a few frames until the light
+rests again, so that the old light goes fast, at the price of more grain meanwhile. While a mesh or a light comes, goes or moves
+it is cut less, and while only colours and intensities vary (a flickering lamp, a day and night cycle) more of it is kept still,
+so that the picture does not boil. A camera cut is not announced to it: where the point a pixel sees was off screen on the frame
+before, or at another depth there (more than 3% of the distance plus 2 cm), its average starts again; where a new view happens to
+have a surface at the same depth, old light is averaged in for those 32 frames. Where DLSS Ray Reconstruction takes the frame
+(with ray tracing on), it gets one unaveraged value for every pixel instead.
 
 ## Against the path tracer
 

@@ -153,11 +153,13 @@ private:
         bool filled = false;  // there is a frame before
         Mat4 view;
         float cam[4] = {};
-        int settling = 0;       // frames until the light of a still view has filled in
-        int hold = 0;           // frames the light's memory stays short after a change of what lights the world
-        int held = 0;           // frames of them spent waiting for the lit points
-        bool raw = false;       // the frame before wrote no past blocks (a value for every pixel)
-        std::uint64_t sky = 0;  // the sky and ambient light the history was gathered under (skyShown_)
+        int settling = 0;          // frames until the light of a still view has filled in
+        int hold = 0;              // frames the light's memory stays short after a change of what lights the world
+        int held = 0;              // frames of them spent waiting for the lit points
+        int slide = 0, slid = 0;   // the same after something moved, whose memory is cut less
+        int vary = 0, varied = 0;  // ... and after a colour or an intensity varied, cut least
+        bool raw = false;          // the frame before wrote no past blocks (a value for every pixel)
+        std::uint64_t sky = 0;     // the sky and ambient light the history was gathered under (skyShown_)
     };
     struct CamImage {
         std::uint64_t key = 0, used = 0;
@@ -207,6 +209,9 @@ private:
     int loading_ = 0;
     std::uint64_t skyKey_ = 0;    // of the ambient light and where the sky is: a change lights the fields' points again
     std::uint64_t skyShown_ = 0;  // skyKey_ and the bake in the atlas: a change restarts the probes' settling
+    float skyPower_ = 0.0f;       // the sum of the sky's and the ambient light's colours when skyShown_ was made
+    bool skyTile_ = false;        // ... and whether the sky came from the atlas
+    bool skyBig_ = true;          // the last change of skyShown_ was a jump, not a drift
     bool gatherFailed_ = false, refuseProbes_ = false;
     std::vector<std::uint32_t> fieldUpload_;  // words of the fields to copy this frame
     std::uint32_t fieldUploadAt_ = 0;         // where in the field buffer they go

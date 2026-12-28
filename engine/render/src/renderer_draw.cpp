@@ -8210,8 +8210,7 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     f.raw = ctx.rr.gather;
     // Rough surfaces take their reflection from the gather, unless a ReflectionProbe gives them a local one.
     f.glossy = ctx.softGather > 0 && !ctx.world.any<ReflectionProbe>();
-    const SceneSettings& settings = ctx.world.settings();
-    const Color top = settings.skyColor, horizon = settings.horizonColor;
+    const Color top = ctx.ss.skyColor, horizon = ctx.ss.horizonColor;  // as the lit shader has them (linear, dusk)
     for (int i = 0; i < 3; ++i) {
         f.skyTop[i] = i == 0 ? top.r : i == 1 ? top.g : top.b;
         f.skyHorizon[i] = i == 0 ? horizon.r : i == 1 ? horizon.g : horizon.b;

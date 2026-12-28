@@ -14,7 +14,6 @@
 @image_sample_type soft_alb_tex unfilterable_float
 @image_sample_type soft_mat_tex unfilterable_float
 @sampler_type soft_smp nonfiltering
-@image_sample_type soft_apply_sky_tex unfilterable_float
 @sampler_type soft_apply_smp nonfiltering
 @image_sample_type soft_apply_pre_tex unfilterable_float
 
@@ -484,6 +483,8 @@ void main() {
     soft_entry e = soft_list.data[gl_GlobalInvocationID.y];
     int slot = int(e.info.x);
     uint age = e.info.y;
+    uint turn = e.info.w & 0xffffu;    // picks the rays
+    bool follow = e.info.w >= 0x80000000u;  // lit again for a small change (soft::kFollowAge)
     float h = e.origin.w;
     vec3 centre = vec3(float(i & 7u), float((i >> 3u) & 7u), float(i >> 6u)) + 0.5;
     vec3 grad;
@@ -512,6 +513,7 @@ void main() {
             }
         }
         int count = int(soft_pool.data[slot * SOFT_PAGE_WORDS + 9].v);
+        uint added = 0u;  // which of the page's lights this cell took, by their place in its list
         for (int k = 0; k < count; ++k) {
             uint two = soft_pool.data[slot * SOFT_PAGE_WORDS + 10 + (k >> 1)].v;
             int li = int((two >> uint((k & 1) * 16)) & 0xffffu) * 4;
@@ -548,11 +550,12 @@ void main() {
                 continue;
             }
             direct += colour.rgb * (ndl * atten);
+            added |= 1u << uint(k);
         }
         // One bounce: what the lit points had last time, or the ambient light where a ray leaves the world.
         vec3 bounced = vec3(0.0);
         for (uint r = 0u; r < 4u; ++r) {
-            uint seed = (at * 2048u + age * 8u + r) * 2u;
+            uint seed = (at * 2048u + (turn & 255u) * 8u + r) * 2u;
             vec3 d = soft_cosine(n, soft_random(seed), soft_random(seed + 1u));
             float t;
             uint hid;
@@ -560,11 +563,19 @@ void main() {
             if (soft_march(start, d, 200.0, true, 96, 8.0, t, hid, hn)) {
                 vec3 seen;
                 if (soft_cached(start + d * t, hn, seen)) {
-                    // What a mesh that is a light of the grid sends by itself is in `direct` already.
-                    if (hid != SOFT_TERRAIN && soft_inst_float(int(hid) * 32 + 30) != 0.0) {
+                    // What a mesh that is a light of the grid sends by itself is in `direct` already, where this cell took
+                    // that light: not where the page's list has no room for it, or the cell is inside its ball.
+                    if (hid != SOFT_TERRAIN) {
                         int m = int(hid) * 32;
-                        seen = max(seen - vec3(soft_inst_float(m + 26), soft_inst_float(m + 27), soft_inst_float(m + 28)),
-                                   vec3(0.0));
+                        int own = int(soft_inst_float(m + 30)) - 1;  // its place among the lights
+                        for (int k = 0; own >= 0 && k < count; ++k) {
+                            uint two = soft_pool.data[slot * SOFT_PAGE_WORDS + 10 + (k >> 1)].v;
+                            if (int((two >> uint((k & 1) * 16)) & 0xffffu) == own && (added & (1u << uint(k))) != 0u) {
+                                seen = max(seen - vec3(soft_inst_float(m + 26), soft_inst_float(m + 27),
+                                                       soft_inst_float(m + 28)),
+                                           vec3(0.0));
+                            }
+                        }
                     }
                     bounced += seen;
                 }
@@ -583,7 +594,7 @@ void main() {
             // Each new one takes half while the bounces travel (the light of a bounce is the cache of the update before), and
             // the last eight of a page's 48 are averaged, which takes the noise of four rays away. "gather" takes more
             // (ground.w): in a closed room half left a visible trace of a lamp put out, for good.
-            float share = age < 40u ? max(1.0 / float(age + 1u), ground.w) : 1.0 / float(age - 37u);
+            float share = age < 40u ? max(1.0 / float(age + 1u), follow ? 0.25 : ground.w) : 1.0 / float(age - 37u);
             light = mix(before, light, share);
         }
         light = min(light, vec3(60000.0));
@@ -1298,8 +1309,32 @@ layout(binding=9) uniform texture2D soft_pre_tex;
 layout(binding=10) uniform texture2D soft_signal_tex;
 layout(binding=11) uniform texture2D soft_alb_tex;
 layout(binding=12) uniform texture2D soft_mat_tex;
+layout(binding=1) uniform sampler soft_apply_lin_smp;  // bilinear, for the sky's tile
 layout(location=0) in vec2 uv;
 out vec4 frag_color;
+
+// Level `lv` (0 .. 4) of the sky's tile of 128 texels, in the octahedral coordinate e (mesh_common.glsl fa_probe_level).
+vec3 soft_sky_level(int lv, vec2 e) {
+    float wide = 128.0 / float(1 << lv);
+    vec2 at = lv == 0 ? vec2(0.0) : vec2(130.0, 128.0 - 128.0 / float(1 << max(lv - 1, 0)) + 2.0 * float(lv - 1));
+    vec2 px = sky.xy + at + vec2(1.0) + (e * 0.5 + vec2(0.5)) * wide;
+    vec2 full = vec2(textureSize(sampler2D(soft_sky_tex, soft_apply_lin_smp), 0));
+    return textureLod(sampler2D(soft_sky_tex, soft_apply_lin_smp), px / full, 0.0).rgb;
+}
+
+// What a surface of the given roughness sees of that sky toward d (fa_probe_radiance).
+vec3 soft_sky_reflected(vec3 d, float rough) {
+    float f = clamp(rough, 0.0, 1.0) * 4.0;
+    int k = int(min(floor(f), 3.0));
+    float t = f - float(k);
+    vec3 p = d / max(abs(d.x) + abs(d.y) + abs(d.z), 1.0e-12);
+    vec2 e = vec2(p.x, p.z);
+    if (p.y < 0.0) {
+        e = vec2((1.0 - abs(p.z)) * (p.x < 0.0 ? -1.0 : 1.0), (1.0 - abs(p.x)) * (p.z < 0.0 ? -1.0 : 1.0));
+    }
+    vec3 a = soft_sky_level(k, e);
+    return t < 0.002 ? a : mix(a, soft_sky_level(k + 1, e), t);
+}
 
 // One block's share of soft_spread: its value times its weight, and the weight.
 vec4 soft_block(ivec2 q, vec2 b, ivec2 full, vec3 at, vec3 n, float reach) {
@@ -1337,10 +1372,10 @@ vec3 soft_spread(ivec2 px) {
 }
 
 // The sky as a rough surface reflects it toward d (mesh_common.glsl fa_environment): the gradient of a sky without a
-// skybox, else the sky's smoothed light.
+// skybox, else the sky's tile of the atlas.
 vec3 soft_glossy_sky(vec3 d, float rough) {
     if (gloss_top.w > 0.5) {
-        return soft_ambient(d);
+        return soft_sky_reflected(d, rough) * flash.x;
     }
     float blur = rough * rough;
     float h = clamp(d.y * (1.0 - 0.7 * blur), 0.0, 1.0);

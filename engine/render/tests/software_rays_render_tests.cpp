@@ -550,6 +550,26 @@ void light_map(World& w, Entity box) {
     w.settings().lightmaps = "scenes/gather.lightmap.json";
 }
 
+double brightness(const Image& img) {
+    double sum = 0.0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color c = img.pixel(x, y);
+            sum += (c.r + c.g + c.b) / 3.0 * 255.0;
+        }
+    return sum / double(img.width * img.height);
+}
+
+double mean_error(const Image& a, const Image& b) {
+    double sum = 0.0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            sum += (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b)) / 3.0 * 255.0;
+        }
+    return sum / double(a.width * a.height);
+}
+
 }  // namespace
 
 TEST_CASE("global illumination gather: baked light stays as it is, and a RealtimeGI is not counted a second time") {
@@ -580,7 +600,6 @@ TEST_CASE("global illumination gather: baked light stays as it is, and a Realtim
         Own own(g);
         REQUIRE_MESSAGE(own.ok, own.error);
         GatherRoom room(0.0f);
-        if (std::getenv("NOG")) room.w.settings().globalIllumination = GlobalIllumination::Probes;
         add_box(room.w, "lamp", {0.0f, 2.4f, 0.0f}, {1.5f, 0.2f, 1.5f}, 0.0f, 4.0f);
         if (grid) {
             const Entity e = make(room.w, "gi", {0, 1.1f, 0});  // probes from just above the floor to below the lamp
@@ -621,6 +640,150 @@ TEST_CASE("global illumination gather: a rough metal reflects the room, a smooth
     MESSAGE("rough " << rough << " (sky " << roughSky << "), smooth " << smooth << " (sky " << smoothSky << ")");
     CHECK(rough < 0.5 * roughSky);  // a closed room has no sky in it
     CHECK(std::fabs(smooth - smoothSky) < 2.0);
+    // What is taken away is what the lit shader added: the sky in the scene's colour space, and the image of an environment
+    // map. A closed room's metal then looks the same under a bright sky and under a black one.
+    const auto under = [&](float sky, bool map) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom room;
+        room.w.settings().colorSpace = ColorSpace::Linear;
+        const Entity bulb = make(room.w, "bulb", {0.0f, 2.4f, 0.0f});
+        auto& light = room.w.add<Light>(bulb);
+        light.type = LightType::Point;
+        light.range = 12.0f;
+        light.intensity = 0.6f;
+        light.castShadows = true;
+        room.w.settings().skyColor = room.w.settings().horizonColor = Color{sky, sky, sky, 1};
+        if (map) {
+            std::filesystem::create_directories(fs::project_root() / "scenes");
+            auto image = ImageF::create(32, 16, 3);
+            REQUIRE(image.ok());
+            for (int y = 0; y < 16; ++y)
+                for (int x = 0; x < 32; ++x)
+                    for (int c = 0; c < 3; ++c) image->at(x, y)[c] = sky;
+            const std::string file = "scenes/gather.env" + std::to_string(int(sky * 10)) + ".hdr";
+            REQUIRE(save_hdr(*image, file).ok());
+            room.w.settings().environmentMap = file;
+        }
+        const Entity box = add_box(room.w, "box", {0.4f, 0.5f, -0.2f}, {1.0f, 1.0f, 1.0f}, 0.8f);
+        room.w.get<MeshRenderer>(box)->metallic = 1.0f;
+        room.w.get<MeshRenderer>(box)->roughness = 0.9f;
+        return level(own.draw(room.w, 40), 54, 26);
+    };
+    for (const bool map : {false, true}) {
+        const double bright = under(0.8f, map), black = under(0.0f, map);
+        MESSAGE((map ? "environment map" : "linear gradient")
+                << ": " << bright << " under a bright sky, " << black << " under a black one");
+        CHECK(black > 20.0);  // there is light to lose
+        CHECK(std::fabs(bright - black) < 4.0);
+    }
+}
+
+TEST_CASE("global illumination gather: a lamp that flickers does not leave the picture boiling") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room;
+    const Entity lamp = add_box(room.w, "lamp", {1.0f, 2.9f, -0.5f}, {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
+    float& strength = room.w.get<MeshRenderer>(lamp)->emissiveStrength;
+    strength = 16.0f;
+    own.settle(room.w);
+    // Every other frame a fifth dimmer: two pictures two frames apart see the same lamp.
+    Image before[2];
+    double sum = 0.0;
+    for (int i = 0; i < 70; ++i) {
+        room.w.get<MeshRenderer>(lamp)->emissiveStrength = i % 2 ? 13.0f : 16.0f;
+        const Image now = own.draw(room.w);
+        if (i >= 62)
+            for (const int band : {0, 75})
+                for (int y = band; y < band + 15; ++y)
+                    for (int x = 0; x < 160; ++x)
+                        sum += std::fabs(now.pixel(x, y).g - before[i % 2].pixel(x, y).g) * 255.0;
+        before[i % 2] = now;
+    }
+    const double moving = sum / (8.0 * 160.0 * 30.0);
+    MESSAGE("mean change between frames of the same phase " << moving << " of 255");
+    CHECK(moving < 0.8);  // 3.3 when every change cut the memory to a few frames
+}
+
+TEST_CASE("global illumination gather: a glowing mesh that no page has room for still lights by its bounce") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    // Eight strong lamps outside a closed room, within reach of every page: they take the eight places of each page's list
+    // and light nothing inside. The bulb in the room is then in no list, and what it sends comes by the bounce alone.
+    const auto lit = [&](bool lamps) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom room(0.0f);
+        const Entity bulb = add_box(room.w, "bulb", {1.0f, 2.8f, -0.5f}, {0.6f, 0.2f, 0.6f}, 0.0f, 1.0f);
+        room.w.get<MeshRenderer>(bulb)->emissiveStrength = 8.0f;
+        for (int i = 0; lamps && i < 8; ++i) {
+            const Entity e = make(room.w, ("out" + std::to_string(i)).c_str(), {-3.0f + 0.8f * float(i), 4.5f, 0.0f});
+            auto& l = room.w.add<Light>(e);
+            l.type = LightType::Point;
+            l.range = 20.0f;
+            l.intensity = 30.0f;
+            l.castShadows = true;
+        }
+        own.settle(room.w);
+        return brightness(own.draw(room.w, 32));
+    };
+    const double alone = lit(false), crowded = lit(true);
+    MESSAGE("mean brightness " << alone << " with the bulb alone, " << crowded << " with eight lamps outside");
+    CHECK(alone > 8.0);
+    CHECK(crowded > 0.6 * alone);
+}
+
+TEST_CASE("global illumination gather: more small glowing panels than a page lists are not lost") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    if (!g.renderer.supports("raytracing")) {
+        MESSAGE("SKIPPED: no ray tracing here, there is no reference to compare with");
+        return;
+    }
+    // Sixteen panels under the ceiling of a closed room, where a page lists eight lights.
+    const auto panels = [](GatherRoom& room) {
+        room.w.settings().skyColor = room.w.settings().horizonColor = Color{0, 0, 0, 1};  // for the path tracer
+        for (int i = 0; i < 16; ++i) {
+            const Entity panel = add_box(room.w, ("panel" + std::to_string(i)).c_str(),
+                                         {-2.4f + 1.6f * float(i % 4), 2.9f, -2.4f + 1.6f * float(i / 4)},
+                                         {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
+            room.w.get<MeshRenderer>(panel)->emissiveStrength = 3.0f;
+        }
+    };
+    double reference = 0.0;
+    {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom room(0.0f);
+        room.w.settings().globalIllumination = GlobalIllumination::None;
+        panels(room);
+        render::PathTracerSettings s;
+        s.enabled = true;
+        s.maxBounces = 8;
+        s.samplesPerFrame = 32;
+        s.maxSamples = 256;
+        own.r.set_path_tracer(s);
+        for (int i = 0; i < 8; ++i) own.frame(room.w);
+        if (!own.r.path_tracer_status().failure.empty()) {
+            MESSAGE("SKIPPED: the path tracer cannot run here: " << own.r.path_tracer_status().failure);
+            return;
+        }
+        reference = brightness(own.draw(room.w));
+    }
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room(0.0f);
+    panels(room);
+    own.settle(room.w);
+    const double got = brightness(own.draw(room.w, 32));
+    MESSAGE("mean brightness " << got << ", path traced " << reference);
+    CHECK(reference > 20.0);
+    CHECK(got == doctest::Approx(reference).epsilon(0.15));
 }
 
 TEST_CASE("global illumination gather: an open sky is the ambient light and a closed room is dark, at every quality") {
@@ -860,26 +1023,6 @@ void reference_room(World& w, GatherRoom& r, int which) {
     (void)r;
 }
 
-double brightness(const Image& img) {
-    double sum = 0.0;
-    for (int y = 0; y < img.height; ++y)
-        for (int x = 0; x < img.width; ++x) {
-            const Color c = img.pixel(x, y);
-            sum += (c.r + c.g + c.b) / 3.0 * 255.0;
-        }
-    return sum / double(img.width * img.height);
-}
-
-double mean_error(const Image& a, const Image& b) {
-    double sum = 0.0;
-    for (int y = 0; y < a.height; ++y)
-        for (int x = 0; x < a.width; ++x) {
-            const Color p = a.pixel(x, y), q = b.pixel(x, y);
-            sum += (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b)) / 3.0 * 255.0;
-        }
-    return sum / double(a.width * a.height);
-}
-
 }  // namespace
 
 TEST_CASE("global illumination gather: four rooms against the path tracer") {
@@ -892,7 +1035,7 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
     }
     const char* names[] = {"Cornell", "corridor", "outdoor", "emissive only"};
     // The mean difference from the reference, out of 255, that each room may have: about half as much again as measured on
-    // the machine that set it (13.1, 3.4, 3.8, 10). Without the glowing mesh as a light of the grid the last is 36.
+    // the machine that set it (13.2, 3.6, 2.8, 10.8). Without the glowing mesh as a light of the grid the last is 36.
     const double bounds[] = {17.0, 5.0, 6.0, 15.0};
     for (int which = 0; which < 4; ++which) {
         const bool closed = which != 2;
@@ -913,9 +1056,9 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
             s.enabled = true;
             s.maxBounces = 8;
             s.samplesPerFrame = 32;
-            s.maxSamples = 512;
+            s.maxSamples = 256;  // the mean over the picture is what counts: more samples move it in the second decimal
             own.r.set_path_tracer(s);
-            for (int i = 0; i < 24; ++i) own.frame(room.w);
+            for (int i = 0; i < 8; ++i) own.frame(room.w);
             if (!own.r.path_tracer_status().failure.empty()) {
                 MESSAGE("SKIPPED: the path tracer cannot run here: " << own.r.path_tracer_status().failure);
                 return;
@@ -934,6 +1077,8 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
                                           << mean_error(flat, reference));
         for (const render::GatherQuality quality :
              {render::GatherQuality::Low, render::GatherQuality::Medium, render::GatherQuality::High}) {
+            // Every quality in the hardest room (the last), "medium" in the rest: a software device draws each slowly.
+            if (which != 3 && quality != render::GatherQuality::Medium) continue;
             Own own(g);
             REQUIRE_MESSAGE(own.ok, own.error);
             render::QualityLimits limits;

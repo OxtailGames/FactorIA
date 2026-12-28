@@ -245,6 +245,40 @@ TEST_CASE("soft world: of more lights than fit, those by the camera stay, whatev
     CHECK_FALSE(world.lights_changed());
 }
 
+TEST_CASE("soft world: only a light or a glowing mesh that comes, goes or jumps is a big change") {
+    ClipWorld world;
+    world.set_follow(true);
+    std::vector<Light> lights{Light{1, Vec3{0, 2, 0}, 8.0f, Vec3{2, 2, 2}}};
+    std::vector<Source> scene{box(1, {0, 0, -3}, {4, 4, 0.5f})};
+    const auto big = [&] {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        for (const Source& s : scene) world.add(s);
+        world.set_lights(lights, Vec3{0, 1, 0}, Vec3{0, 0, 0});
+        world.compose();
+        return world.big_change();
+    };
+    CHECK(big());  // the lamp is new
+    CHECK_FALSE(big());
+    lights[0].color = Vec3{2.6f, 2.6f, 2.6f};  // a flicker
+    CHECK_FALSE(big());
+    lights[0].position.x = 0.5f;
+    CHECK_FALSE(big());
+    scene.push_back(box(2, {4, 0, -3}, {1, 1, 1}));  // a mesh that does not glow
+    CHECK_FALSE(big());
+    scene[1].model = Mat4::translate(Vec3{5, 0, -3});
+    CHECK_FALSE(big());
+    Source glow = box(3, {2, 1, 0}, {0.5f, 0.5f, 0.5f});
+    glow.emissive = Vec3{8, 8, 8};
+    scene.push_back(glow);
+    CHECK(big());  // a glowing mesh comes
+    scene[2].emissive = Vec3{9, 9, 9};
+    CHECK_FALSE(big());
+    scene[2].emissive = Vec3{0, 0, 0};
+    CHECK(big());  // and goes out
+    lights.clear();
+    CHECK(big());
+}
+
 TEST_CASE("soft world: a still frame allocates nothing") {
     ClipWorld world;
     std::vector<Source> scene;

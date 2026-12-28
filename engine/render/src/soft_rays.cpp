@@ -275,12 +275,15 @@ bool SoftRays::sample_emitter(const SceneMesh& sm, const soft::Source& s) {
                 b = length(sm.model.transform_dir(Vec3{0, size.y, 0})),
                 c = length(sm.model.transform_dir(Vec3{0, 0, size.z}));
     if (!(std::max({a, b, c}) * 2.0f <= kEmitterLargest)) return false;
-    const float radius2 = 8.0f * (a * b + b * c + c * a) / (4.0f * kPi);
+    // A flat mesh (a quad, a plane) glows from one face alone.
+    const bool flat = std::min({a, b, c}) < 0.01f * std::max({a, b, c});
+    const float radius2 =
+        (flat ? 4.0f * std::max({a * b, b * c, c * a}) : 8.0f * (a * b + b * c + c * a)) / (4.0f * kPi);
     // As far as it still adds 0.01 of light to a surface that faces it.
     const float range = std::min(std::sqrt(brightest * radius2 / 0.01f), 20.0f);
     if (!(range >= 0.5f)) return false;
     soft::Light l;
-    l.id = s.id;
+    l.id = s.id | soft::kEmitterId;  // the mesh may carry a Light of its own
     l.position = sm.model.transform_point((s.bmin + s.bmax) * 0.5f);
     l.range = range;
     l.color = s.emissive * radius2;
@@ -365,6 +368,8 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
         for (Field* f : resolved_)
             if (f && f->build) take(*f);
 
+    // "gather" alone: a small change lights the points again without starting them over (softwareRays as before).
+    clip_->set_follow(emitters);
     clip_->begin(world.origin(), eye);
     // Small bright meshes as lights of the grid, as many as there is room for beside the scene's own.
     emitters_.clear();
@@ -408,7 +413,7 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
     }
 
     add_lights(world, linear);
-    clip_->set_sky(skyKey_);
+    clip_->set_sky(skyKey_, skyBig_);
     clip_->compose();
     const std::span<const soft::CacheEntry> list = clip_->light_pages();
     lightList_.assign(list.begin(), list.end());
@@ -502,7 +507,7 @@ void SoftRays::upload(gpu::CommandList& list) {
             copies_.push_back({cache_, std::size_t(slot) * kCachePageBytes, from, kCachePageBytes});
     }
     if (everything_ || clip_->table_changed()) copy(table_, 0, clip_->table().data(), clip_->table().size_bytes());
-    if (everything_ || clip_->instances_changed())
+    if (everything_ || clip_->instances_upload())
         copy(inst_, 0, clip_->instance_words().data(), clip_->instance_words().size_bytes());
     if (everything_ || clip_->lights_changed()) {
         std::vector<float>& packed = packedLights_;
@@ -746,7 +751,13 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     const SsgiAmbient* ambient = f.ambient;
     const std::function<void()> prepare = f.prepare;
     // What the lit points take from the sky, for the next update_world (set_sky).
-    const auto sky_key = [this, ambient] {
+    // The sky's and the ambient light's sum: a jump of more than three times is a big change.
+    float skyPower = 0.0f;
+    if (ambient) {
+        for (int i = 0; i < 3; ++i) skyPower += ambient->color[i] + f.skyTop[i] + f.skyHorizon[i];
+        skyPower *= ambient->flash;
+    }
+    const auto sky_key = [this, ambient, skyPower] {
         if (!ambient) return;
         std::uint64_t key = mix_hash(14695981039346656037ull, std::uint64_t(ambient->sky) * 2 + ambient->atlas.id * 4);
         for (const float v : {ambient->color[0], ambient->color[1], ambient->color[2], ambient->skyTileX,
@@ -755,8 +766,15 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
             std::memcpy(&bits, &v, 4);
             key = mix_hash(key, bits);
         }
+        const std::uint64_t shown = mix_hash(key, ambient->skyBake);
+        if (shown != skyShown_) {
+            const float most = std::max(skyPower, skyPower_), least = std::min(skyPower, skyPower_);
+            skyBig_ = ambient->sky != skyTile_ || (most > 3.0f * least && most - least > 0.01f);
+        }
+        skyPower_ = skyPower;
+        skyTile_ = ambient->sky;
         skyKey_ = key;
-        skyShown_ = mix_hash(key, ambient->skyBake);
+        skyShown_ = shown;
     };
     if (lights) {
         GraphPass pass;
@@ -830,20 +848,32 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                             set.originShifts == f.denoise.originShifts;
         const bool moved =
             std::memcmp(&set.view, &f.view, sizeof(Mat4)) != 0 || set.cam[0] != u.cam[0] || set.cam[1] != u.cam[1];
-        const bool relit = !before || set.sky != skyShown_ || clip_->lights_changed() || clip_->surfaces_changed();
-        if (relit) {
-            set.hold = kLightHold;
-            set.held = 0;
-        } else if (set.hold > 0) {
-            set.hold = clip_->counts().unsettled > 0 && ++set.held < kLightHoldMost ? kLightHold : set.hold - 1;
-        }
-        const bool changed =
-            relit || moved || set.hold > 0 || clip_->instances_changed() || clip_->counts().unsettled > 0;
+        // How much of its memory the light keeps, until the lit points rest again: little after a big change (a light on or
+        // off, a jump of the sky), a middle one after something moved, most of it after a colour or an intensity varied.
+        const bool big = !before || clip_->big_change() || (set.sky != skyShown_ && skyBig_);
+        const bool slid = clip_->moved();
+        const bool drift = clip_->lights_changed() || clip_->surfaces_changed() || set.sky != skyShown_;
+        const bool busy = clip_->counts().unsettled > 0;
+        const auto keep = [busy](bool now, int& left, int& held) {
+            if (now) {
+                left = kLightHold;
+                held = 0;
+            } else if (left > 0) {
+                left = busy && ++held < kLightHoldMost ? kLightHold : left - 1;
+            }
+        };
+        keep(big, set.hold, set.held);
+        keep(slid, set.slide, set.slid);
+        keep(drift, set.vary, set.varied);
+        const bool changed = big || slid || drift || moved || busy || set.hold > 0 || set.slide > 0 || set.vary > 0;
         set.settling = changed ? kProbeSettle : std::max(set.settling - 1, 0);
         // How many frames a value may remember: of one direction of a probe, and of the resolve's blocks.
-        const bool slid = clip_->instances_changed();  // something moved: between the two
-        const float probeCap = set.hold > 0 ? 2.0f : slid ? 6.0f : f.gather == 1 ? 12.0f : 10.0f;
-        const float blockCap = set.hold > 0 ? 4.0f : slid ? 10.0f : 32.0f;
+        const float probeCap = set.hold > 0    ? 2.0f
+                               : set.slide > 0 ? 6.0f
+                               : set.vary > 0  ? 10.0f
+                               : f.gather == 1 ? 12.0f
+                                               : 10.0f;
+        const float blockCap = set.hold > 0 ? 4.0f : set.slide > 0 ? 10.0f : set.vary > 0 ? 24.0f : 32.0f;
         p.grid[0] = float(across);
         p.grid[1] = float(down);
         p.grid[2] = float(tile);
@@ -1111,8 +1141,10 @@ void SoftRays::draw_apply(gpu::CommandList& list, Gpu& gpu, const SoftApply& app
     b.views[VIEW_softrays_soft_signal_tex] = signal;
     b.views[VIEW_softrays_soft_alb_tex] = albedo ? albedo->texView : pre->texView;
     b.views[VIEW_softrays_soft_mat_tex] = material ? material->texView : pre->texView;
-    b.views[VIEW_softrays_soft_apply_sky_tex] = sky ? apply.ambient->atlas : pre->texView;
+    // The fallback must be a picture that filters too (the atlas is read with a bilinear sampler): the light's image.
+    b.views[VIEW_softrays_soft_apply_sky_tex] = sky ? apply.ambient->atlas : apply.view;
     b.samplers[SMP_softrays_soft_apply_smp] = gpu.sampler(SamplerKind::Nearest);
+    b.samplers[SMP_softrays_soft_apply_lin_smp] = gpu.sampler(SamplerKind::LinearClamp);
     // A float target takes the signed change in one draw; a normalised one cannot blend a negative source.
     const bool isSigned = format.color == gpu::PixelFormat::Rgba16F || format.color == gpu::PixelFormat::Rgba32F;
     const int draws = apply.debug != 0 || isSigned ? 1 : 2;
