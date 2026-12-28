@@ -6,6 +6,7 @@
 #include "material_cost.h"
 #include "physical_sky.h"
 #include "mesh_buffer_draw.h"
+#include "renderer_clusters.h"
 #include "renderer_impl.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/jitter.h"
@@ -3602,6 +3603,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             const LocalView& lv = localViews[std::size_t(v)];
             cv.sphere = Vec4{lv.centre.x, lv.centre.y, lv.centre.z, lv.range};
         }
+        cv.texels = float(ctx.atlas.tiles[std::size_t(v)].size);
         cullViews.push_back(cv);
         shadowViews.push_back(std::uint32_t(v));
     }
@@ -3613,6 +3615,9 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.halfHeight = ctx.fr.cam.halfH;
     cc.depthZeroToOne = z01;
     cc.prevValid = ctx.postPlan.prevValid;
+    cc.viewHeight = float(ctx.camPx.h);
+    const Camera* camera = ctx.fr.cam.entity != kNullEntity ? ctx.world.get<Camera>(ctx.fr.cam.entity) : nullptr;
+    cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
     const bool pyramid = ctx.hiz != nullptr;
@@ -6507,6 +6512,40 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         if (casters <= 0) continue;
         const bool skinned = rep.anim && p.skinVb.id;
         const PartDraw pd = part_draw(ctx, rep, p);
+        const auto shadow_params = [&](const MaterialProgram& of) {
+            if (of.has_ub(UB_mesh_fa_mesh_fs_params)) {
+                mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
+                fu.fa_env_horizon[3] = 0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
+                // MeshRenderer.cutoutShadow (M127.2): 2 tells shadow_fs to vary the cut over the surface.
+                const CutoutShadow cutout = rep.mr->cutoutShadow;
+                if (cutout == CutoutShadow::Soft || (cutout == CutoutShadow::Auto && pd.clip && gpu.scene_a2c(false)))
+                    fu.fa_layers_c[3] = 2.0f;
+                apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
+            }
+            if (of.has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+        };
+        // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
+        render::GpuDrawSlice culled;
+        if (batch.gpu) culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, first, index);
+        // Mesh clusters: the engine takes no other material than its own there, so the programs are its own or the clip ones.
+        if (culled.clustered) {
+            const render::ClusterProgram which =
+                pd.clip ? render::ClusterProgram::ShadowClip : render::ClusterProgram::Shadow;
+            const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
+            if (!of || !culled.cluster.data.id) continue;
+            u.fa_wind_a[3] = 0.0f;
+            cl.set_pipeline(gpu.cluster_pipeline(gpu.shadow_target_format(), which, true, false));
+            gpu::Bindings b;
+            if (pd.clip) bind_textures(ctx, b, pd, of, inputs, true);
+            render::bind_cluster(gpu, b, culled.cluster, false);
+            cl.set_bindings(b);
+            if (of->has_ub(UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
+            shadow_params(*of);
+            render::apply_cluster(cl, culled.cluster, 0);
+            draw_culled(cl, culled);
+            ++stats.drawCalls;
+            continue;
+        }
         const int slot = skinned ? kProgShadowSkin : kProgShadow;
         const MaterialProgram* prog = pd.mat ? &pd.mat->programs[slot] : nullptr;
         if (prog && !prog->shader.id) prog = nullptr;
@@ -6532,9 +6571,6 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
         cl.set_pipeline(prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
                              : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
-        // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
-        render::GpuDrawSlice culled;
-        if (batch.gpu) culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, first, index);
         gpu::Bindings b;
         b.vertexBuffers[0] = p.vb;
         b.vertexBufferOffsets[0] = p.vertex_offset();
@@ -6555,16 +6591,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
             apply_uniforms(cl, UB_mesh_fa_skin, pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
         if (prog) {
-            if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
-                mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
-                fu.fa_env_horizon[3] = 0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
-                // MeshRenderer.cutoutShadow (M127.2): 2 tells shadow_fs to vary the cut over the surface.
-                const CutoutShadow cutout = rep.mr->cutoutShadow;
-                if (cutout == CutoutShadow::Soft || (cutout == CutoutShadow::Auto && pd.clip && gpu.scene_a2c(false)))
-                    fu.fa_layers_c[3] = 2.0f;
-                apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
-            }
-            if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+            shadow_params(*prog);
             apply_material_params(cl, *prog, inputs);
         }
         if (batch.gpu)
@@ -6601,6 +6628,7 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
                            debugView != DebugView::VirtualPages && !is_counting_view(debugView) &&
+                           !is_cluster_view(debugView) &&
                            (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
@@ -7061,15 +7089,38 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 const bool hull = pass == 1;
                 vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;
                 const bool doubleSided = !hull && (part.doubleSided || (pd0.mat && pd0.mat->doubleSided));
-                cl.set_pipeline(gpu.prepass_pipeline(
-                    pd.format, doubleSided, skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
-                    custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f, false, morphed,
-                    wind));  // the engine's program of a fading draw: with the dither
                 render::GpuDrawSlice culled;
                 if (batch.gpu)
                     culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu,
                                                             late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
                                                             std::size_t(&part - mi.mesh->parts.data()));
+                if (culled.clustered) {
+                    const render::ClusterProgram which =
+                        pd0.clip ? render::ClusterProgram::PrepassClip : render::ClusterProgram::Prepass;
+                    const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
+                    if (!of || !culled.cluster.data.id) continue;
+                    vu.fa_wind_a[3] = 0.0f;
+                    cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, doubleSided, false));
+                    PartDraw own = pd0;
+                    if (!pd0.clip) own.mat = nullptr;
+                    gpu::Bindings b;
+                    bind_textures(ctx, b, own, of, inputs, true);
+                    render::bind_cluster(gpu, b, culled.cluster, true);
+                    cl.set_bindings(b);
+                    apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                    if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                    if (of->has_ub(UB_mesh_fa_mesh_fs_params))
+                        apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                    if (of->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                    render::apply_cluster(cl, culled.cluster, 0);
+                    draw_culled(cl, culled);
+                    ++stats.drawCalls;
+                    continue;
+                }
+                cl.set_pipeline(gpu.prepass_pipeline(
+                    pd.format, doubleSided, skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
+                    custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f, false, morphed,
+                    wind));  // the engine's program of a fading draw: with the dither
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
                 b.vertexBufferOffsets[0] = part.vertex_offset();
@@ -7194,16 +7245,37 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+            render::GpuDrawSlice culled;
+            if (batch.gpu)
+                culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                                        std::size_t(&part - mi.mesh->parts.data()));
+            if (culled.clustered) {
+                const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Gbuffer);
+                if (!of || !culled.cluster.data.id) continue;
+                vu.fa_wind_a[3] = 0.0f;
+                cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer,
+                                                     part.doubleSided || (pd0.mat && pd0.mat->doubleSided), false));
+                gpu::Bindings b;
+                bind_textures(ctx, b, bind, of, inputs, true);
+                if ((of->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = pre.texView;
+                render::bind_cluster(gpu, b, culled.cluster, true);
+                cl.set_bindings(b);
+                apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                if (of->has_ub(UB_mesh_fa_mesh_fs_params))
+                    apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                if (of->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                render::apply_cluster(cl, culled.cluster, 0);
+                draw_culled(cl, culled);
+                ++stats.drawCalls;
+                continue;
+            }
             const gpu::Pipeline pipe =
                 gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
                                      skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
                                      custom ? mat->extras() : MeshExtras{}, false, false, true, morphed, wind);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
-            render::GpuDrawSlice culled;
-            if (batch.gpu)
-                culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
-                                                        std::size_t(&part - mi.mesh->parts.data()));
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
             b.vertexBufferOffsets[0] = part.vertex_offset();
@@ -8661,14 +8733,34 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                             "it once for each eye.",
                             pd.mat->path);
                     }
+                    render::GpuDrawSlice culled;
+                    if (batch.gpu)
+                        culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                                                std::size_t(&part - drawParts.data()));
+                    // Mesh clusters: a program that pulls its vertices, with the engine's fragment stage, the clip one or
+                    // the colours of the debug views. Such a part has one pass.
+                    const render::ClusterProgram clusterKind = is_cluster_view(debugView)
+                                                                   ? render::ClusterProgram::Debug
+                                                               : pd.clip ? render::ClusterProgram::MainClip
+                                                                         : render::ClusterProgram::Main;
+                    const MaterialProgram* clusterProg = nullptr;
+                    if (culled.clustered) {
+                        clusterProg = gpu.cluster_program(clusterKind, &render::ClipMaterial::fragment_desc);
+                        if (!clusterProg || !culled.cluster.data.id) continue;
+                    }
                     for (int pass = 0; pass < passCount; ++pass) {
                         const bool hull = outlined && pass == 1;
                         const MaterialProgram* prog =
-                            matMorph ? matMorph
+                            clusterProg ? clusterProg
+                            : matMorph  ? matMorph
                             : pd.mat ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
                                      : nullptr;
                         vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
-                        if (pd.mat && pd.mat->full)
+                        if (clusterProg)
+                            cl.set_pipeline(gpu.cluster_pipeline(
+                                gpu.scene_target_format(), clusterKind,
+                                part.doubleSided || (pd.mat && pd.mat->doubleSided), pd.clip && gpu.scene_a2c(isBlend)));
+                        else if (pd.mat && pd.mat->full)
                             cl.set_pipeline(gpu.full_pipeline(pd.mat->passes[pass], skin_kind(part, skinned),
                                                               prog->shader, pd.mat->extras()));
                         else
@@ -8682,10 +8774,6 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
                                 pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
-                        render::GpuDrawSlice culled;
-                        if (batch.gpu)
-                            culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
-                                                                    std::size_t(&part - drawParts.data()));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBufferOffsets[0] = part.vertex_offset();
@@ -8709,7 +8797,13 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
                         if (morphed) b.views[kMorphView] = part.morphView;
                         if (mbu.active && prog) bind_mesh_buffers(b, mbu, *prog);
+                        if (clusterProg) render::bind_cluster(gpu, b, culled.cluster, false);
                         cl.set_bindings(b);
+                        if (clusterProg)
+                            render::apply_cluster(cl, culled.cluster,
+                                                  debugView == DebugView::Clusters        ? 1
+                                                  : debugView == DebugView::ClusterLevels ? 2
+                                                                                          : 0);
                         if (mbu.active && prog) apply_mesh_base_model(cl, *prog, mi.model);
                         if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin)) {
                             if (!paletteMade) {
@@ -8727,7 +8821,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                             fragmentMade = true;
                         }
                         if (declares(prog, UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-                        if (prog) apply_material_params(cl, *prog, inputs);
+                        // A cluster program has no material's blocks: the slot of one is fa_mc_draw.
+                        if (prog && !clusterProg) apply_material_params(cl, *prog, inputs);
                         const int count = mbu.active ? mbu.instances : int(batch.mainCount);
                         // Draws with the eye's camera (-1 the job's own, 2 both in one draw), the vertex and fragment blocks made
                         // for it.

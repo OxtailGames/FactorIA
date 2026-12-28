@@ -16,7 +16,9 @@
 #include "gpu/sokol_shaders.h"
 #include "render_internal.h"
 #include "shader_cache.h"
+#include "renderer_gpu_scene.h"
 #include "shaders/cluster_cull.glsl.h"
+#include "shaders/mesh_cluster.glsl.h"
 
 namespace fa::render {
 
@@ -732,6 +734,30 @@ void ClusterPasses::destroy(Gpu& gpu) {
 
 std::size_t ClusterPasses::bytes() const {
     return ctrl_.bytes + runs_.bytes + list_.bytes + draws_.bytes + dispatch_.bytes;
+}
+
+// ---------------------------------------------------------------- the draws
+
+void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs) {
+    for (gpu::Buffer& buffer : b.vertexBuffers) buffer = {};
+    for (int& offset : b.vertexBufferOffsets) offset = 0;
+    b.indexBuffer = gpu.cluster_indices();
+    b.indexBufferOffset = 0;
+    b.views[VIEW_mesh_cluster_fa_mc_data_buf] = d.data;
+    b.views[VIEW_mesh_cluster_fa_mc_list_buf] = d.list;
+    b.views[VIEW_mesh_cluster_fa_mc_rows_buf] = d.rows;
+    b.views[VIEW_mesh_cluster_fa_mc_ctrl_buf] = d.ctrl;
+    if (prevs) b.views[VIEW_mesh_cluster_fa_mc_prev_buf] = d.prevs;
+}
+
+void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours) {
+    mesh_cluster_fa_mc_draw_t u{};
+    for (int k = 0; k < 4; ++k) {
+        u.fa_mc_ai[k] = d.a[k];
+        u.fa_mc_bi[k] = d.b[k];
+    }
+    u.fa_mc_bi[3] = colours;
+    list.set_uniforms(UB_mesh_cluster_fa_mc_draw, gpu::Range{&u, sizeof u});
 }
 
 }  // namespace fa::render

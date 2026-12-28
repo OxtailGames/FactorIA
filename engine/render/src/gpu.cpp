@@ -26,6 +26,7 @@
 #include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
+#include "shaders/mesh_cluster.glsl.h"
 #include "shaders/quad.glsl.h"
 #include "shaders/sky.glsl.h"
 #include "shaders/ssao.glsl.h"
@@ -490,6 +491,13 @@ void Gpu::shutdown() {
         s = {};
     }
     bloomState_ = 0;
+    for (MaterialProgram& program : clusterPrograms_) {
+        drop_shader(program.shader);
+        program = {};
+    }
+    clusterTried_ = 0;
+    if (clusterIndices_.id) device_->destroy_buffer(clusterIndices_);
+    clusterIndices_ = {};
     if (colorfilter_shader_.id) device_->destroy_shader(colorfilter_shader_);
     colorfilter_shader_ = {};
     colorfilterState_ = 0;
@@ -1264,6 +1272,105 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
     return out;
 }
 }  // namespace
+
+const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
+                                            gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram)) {
+    MaterialProgram& out = clusterPrograms_[int(which)];
+    const std::uint32_t bit = 1u << int(which);
+    if (clusterTried_ & bit) return out.shader.id ? &out : nullptr;
+    const bool cuts =
+        which == ClusterProgram::MainClip || which == ClusterProgram::ShadowClip || which == ClusterProgram::PrepassClip;
+    if (cuts && !clipFragment) return nullptr;
+    clusterTried_ |= bit;
+    gpu::GeneratedShader vertexOf = mesh_cluster_main_shader_desc, fragmentOf = nullptr;
+    switch (which) {
+        case ClusterProgram::Main: fragmentOf = mesh_mesh_shader_desc; break;
+        case ClusterProgram::Shadow:
+            vertexOf = mesh_cluster_shadow_shader_desc;
+            fragmentOf = mesh_shadow_shader_desc;
+            break;
+        case ClusterProgram::ShadowClip: vertexOf = mesh_cluster_shadow_clip_shader_desc; break;
+        case ClusterProgram::Prepass:
+            vertexOf = mesh_cluster_prepass_shader_desc;
+            fragmentOf = mesh_prepass_shader_desc;
+            break;
+        case ClusterProgram::PrepassClip: vertexOf = mesh_cluster_prepass_shader_desc; break;
+        case ClusterProgram::Gbuffer:
+            vertexOf = mesh_cluster_prepass_shader_desc;
+            fragmentOf = mesh_gbuffer_shader_desc;
+            break;
+        case ClusterProgram::Debug: vertexOf = mesh_cluster_color_shader_desc; break;
+        default: break;
+    }
+    const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
+    gpu::ShaderDesc d = vertex;
+    if (which != ClusterProgram::Debug) {
+        // The fragment stage and its slots, with the vertex stage and its slots in place of the other program's.
+        d = fragmentOf ? gpu::generated_shader_desc(*device_, fragmentOf) : clipFragment(*device_, which);
+        d.vertexFunc = vertex.vertexFunc;
+        std::copy(std::begin(vertex.attrs), std::end(vertex.attrs), std::begin(d.attrs));
+        const auto take = [](auto& into, const auto& from, const auto& stage_of) {
+            for (std::size_t i = 0; i < std::size(into); ++i) {
+                if (stage_of(into[i]) == gpu::ShaderStage::Vertex) into[i] = {};
+                if (stage_of(from[i]) == gpu::ShaderStage::Vertex) into[i] = from[i];
+            }
+        };
+        const auto stage = [](const auto& slot) { return slot.stage; };
+        take(d.uniformBlocks, vertex.uniformBlocks, stage);
+        take(d.views, vertex.views, [](const gpu::ShaderView& v) { return v.stage(); });
+        take(d.samplers, vertex.samplers, stage);
+        gpu::ShaderTextureSamplerPair pairs[gpu::kMaxTextureSamplerPairs]{};
+        std::size_t count = 0;
+        for (const gpu::ShaderDesc* from : {static_cast<const gpu::ShaderDesc*>(&d), &vertex}) {
+            const gpu::ShaderStage wanted = from == &vertex ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Fragment;
+            for (const gpu::ShaderTextureSamplerPair& pair : from->textureSamplerPairs)
+                if (pair.stage == wanted && count < std::size(pairs)) pairs[count++] = pair;
+        }
+        std::copy(std::begin(pairs), std::end(pairs), std::begin(d.textureSamplerPairs));
+    }
+    d.label = "mesh-cluster";
+    const gpu::Shader shader = device_->make_shader(d);
+    if (!shader_valid(shader)) {
+        if (shader.id) device_->destroy_shader(shader);
+        FA_ERROR("render",
+                 "render.meshClusters: a shader that draws clusters failed to compile for this graphics backend (see "
+                 "the log lines above), so what it draws is missing. Turn render.meshClusters off.");
+        return nullptr;
+    }
+    out = program_slots(shader, d);
+    return &out;
+}
+
+gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c) {
+    const MaterialProgram& prog = clusterPrograms_[int(which)];
+    if (!prog.shader.id) return {};
+    const bool shadow = which == ClusterProgram::Shadow || which == ClusterProgram::ShadowClip;
+    a2c = a2c && which == ClusterProgram::MainClip && format.samples > 1;
+    PipelineKey key{0x2000u | (doubleSided ? 2u : 0u) | (a2c ? 4u : 0u), prog.shader.id};
+    gpu::PipelineDesc d{};
+    d.shader = prog.shader;
+    d.indexType = gpu::IndexType::Uint32;
+    d.depth.compare = gpu::CompareFunc::LessEqual;
+    d.depth.writeEnabled = true;
+    d.cullMode = shadow || doubleSided ? gpu::CullMode::None : gpu::CullMode::Back;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.alphaToCoverageEnabled = a2c;
+    d.label = "mesh-cluster";
+    return find_or_make(key, format, d);
+}
+
+gpu::Buffer Gpu::cluster_indices() {
+    if (clusterIndices_.id) return clusterIndices_;
+    std::uint32_t indices[kClusterIndices];
+    for (int i = 0; i < kClusterIndices; ++i) indices[i] = std::uint32_t(i);
+    gpu::BufferDesc d{};
+    d.size = sizeof indices;
+    d.usage.indexBuffer = true;
+    d.data = gpu::Range{indices, sizeof indices};
+    d.label = "mesh-cluster-indices";
+    clusterIndices_ = device_->make_buffer(d);
+    return clusterIndices_;
+}
 
 bool Gpu::velocity_ready() {
     if (!prepass_ready()) return false;

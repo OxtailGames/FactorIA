@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <utility>
 
 #include "fa/core/log.h"
 #include "fa/scene/feel.h"
@@ -670,10 +671,14 @@ void GpuScene::refresh_clusters(Gpu& gpu) {
     for (Variant& v : variants_) {
         if (!v.live || !v.clusterCapable) continue;
         std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
-        if (model && !ClusterPasses::prepare(gpu, g.clusterShaders)) {
+        // A vertex stage that pulls its vertices needs storage buffers there, which some OpenGL drivers do not have.
+        if (model && (gpu.device().limits().maxStorageBufferBindingsPerStage < 8 ||
+                      !ClusterPasses::prepare(gpu, g.clusterShaders) ||
+                      !gpu.cluster_program(ClusterProgram::Main) || !gpu.cluster_program(ClusterProgram::Shadow) ||
+                      !gpu.cluster_program(ClusterProgram::Prepass))) {
             FA_WARN("render",
-                    "render.meshClusters: the culling kernels could not be built for this graphics backend (see the log "
-                    "lines above), so every mesh is drawn whole");
+                    "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), "
+                    "so every mesh is drawn whole");
             clustersFailed_ = true;
             model = nullptr;
         }
@@ -876,7 +881,8 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
                 if (!v.users[m]) continue;
                 GpuTable& c = tables[i * 2 + m];
                 c.c[0] = v.mr->lodMode == LodMode::ScreenSize ? 1 : 0;
-                c.c[1] = v.levels;
+                // Clusters win over `lods`: every instance goes to the list of level 0, whose cut picks its detail.
+                c.c[1] = v.clusters ? 1 : v.levels;
                 for (std::uint32_t k = 0; k < v.levels; ++k) {
                     c.a[k] = std::uint32_t(i * 8 + m * 4 + k);
                     c.b[k] = std::bit_cast<std::uint32_t>(v.threshold[k]);
@@ -1265,8 +1271,13 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
     if (!v.clusters) return s;
     s.clustered = true;
     const int of = part < v.clusterParts.size() ? v.clusterParts[part] : -1;
-    for (const ClusterCut& cut : job.cuts) {
-        if (of < 0 || cut.bucket != batchGpu - 1 || cut.view != view) continue;
+    // plan_cuts makes them view by view, and within a view bucket by bucket.
+    const std::pair<std::uint32_t, std::uint32_t> wanted{view, batchGpu - 1};
+    const auto found = std::lower_bound(job.cuts.begin(), job.cuts.end(), wanted, [](const ClusterCut& c, auto key) {
+        return std::pair{c.view, c.bucket} < key;
+    });
+    if (of >= 0 && found != job.cuts.end() && std::pair{found->view, found->bucket} == wanted) {
+        const ClusterCut& cut = *found;
         const ClusterPart& cp = cut.model->parts[std::size_t(of)];
         GpuClusterDraw& d = s.cluster;
         d.data = cut.model->view;
@@ -1283,7 +1294,6 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.b[2] = int(cp.rootsCount);
         s.args = job.passes.draws();
         s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;
-        break;
     }
     return s;
 }

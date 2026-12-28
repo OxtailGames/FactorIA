@@ -117,7 +117,9 @@ enum class DebugView : std::uint8_t {
     VirtualPages,     // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
     SoftwareFields,   // software rays: what a ray from the camera hits in the distance fields, its normal as a colour
     SoftwareClipmap,  // the same march through the clipmaps alone, coloured by level
-    SoftwareCache     // the lit points where those rays land
+    SoftwareCache,    // the lit points where those rays land
+    Clusters,         // render.meshClusters: each cluster a mesh is drawn with in a colour of its own
+    ClusterLevels     // ... and each level of the hierarchy
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -1090,6 +1092,9 @@ public:
     // picks their level of detail and writes their indirect draws (it turns the shared geometry buffers on). Nothing where the
     // device has no compute shaders or indirect draws; after init().
     void set_gpu_driven(bool on);
+    // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
+    // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
+    void set_mesh_clusters(bool on, float pixelError);
     bool gpu_driven() const;
     // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
     // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().

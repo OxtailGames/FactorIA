@@ -1188,6 +1188,17 @@ void Renderer::set_gpu_driven(bool on) {
         im.gpuDrivenPool = false;
     }
 }
+void Renderer::set_mesh_clusters(bool on, float pixelError) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    const gpu::Features features = im.gpu.device().features();
+    const bool able = im.gpuDriven && features.compute && features.drawIndirect;
+    if (on && !able)
+        FA_WARN("render",
+                    "render.meshClusters: every mesh is drawn whole: the clusters need render.gpuDriven and a backend "
+                    "with compute shaders and indirect draws. Set \"render\": {{\"gpuDriven\": true}} in factoria.json.");
+    im.gpuScene.set_clusters(on && able, pixelError);
+}
 bool Renderer::gpu_driven() const { return impl_ && impl_->gpuDriven; }
 void Renderer::set_geometry_pool(bool on) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_pool(on);
@@ -1881,6 +1892,8 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::SoftwareFields, "softwareFields", "Software rays: fields"},
     {DebugView::SoftwareClipmap, "softwareClipmap", "Software rays: clipmap"},
     {DebugView::SoftwareCache, "softwareCache", "Software rays: lit points"},
+    {DebugView::Clusters, "clusters", "Mesh clusters"},
+    {DebugView::ClusterLevels, "clusterLevels", "Mesh cluster levels"},
 };
 }  // namespace
 
@@ -2940,7 +2953,9 @@ void Renderer::Impl::render(World& world, float dt) {
         // every camera draws the same records, and nothing else reads the list of meshes in their place.
         const gpu::Features features = gpu.device().features();
         bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView &&
-                          !assets->accel_input() && debugView == DebugView::None && !assets->virtual_textures().any() &&
+                          !assets->accel_input() &&
+                          (debugView == DebugView::None || is_cluster_view(debugView)) &&
+                          !assets->virtual_textures().any() &&
                           world.settings().shadowMethod != ShadowMethod::Virtual &&
                           world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
                           !world.any<ReflectionProbe>() && !world.any<RealtimeGI>() &&

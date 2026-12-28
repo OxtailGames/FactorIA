@@ -130,6 +130,8 @@ struct Viewport {
 inline bool is_counting_view(DebugView v) {
     return v == DebugView::Overdraw || v == DebugView::Cost || v == DebugView::UvDensity;
 }
+// The views of the mesh clusters draw the picture as it is, with the clusters in colours: the GPU-driven path stays on.
+inline bool is_cluster_view(DebugView v) { return v == DebugView::Clusters || v == DebugView::ClusterLevels; }
 // The highest count of their RGBA8 image (a GPU that cannot blend half floats): one count = 8/255, so 31 counts = 248/255.
 constexpr int kDebugViewByteCap = 31;
 

@@ -2310,6 +2310,13 @@ constexpr gpu::PixelFormat kSceneDepthFormat = gpu::PixelFormat::DepthStencil;
 // first float format the GPU can use, and the display format when it can use none.
 gpu::PixelFormat pick_ldr_cut_format(gpu::PixelFormat display, bool hdrOutput, bool half, bool full);
 
+// The programs that draw mesh clusters (render.meshClusters; mesh_cluster.glsl): the vertex stage that pulls its vertices
+// from a model's cluster buffer with the fragment stage of the engine's program of that pass. Debug is a whole program of
+// its own, for the views "clusters" and "clusterLevels".
+enum class ClusterProgram : int { Main, MainClip, Shadow, ShadowClip, Prepass, PrepassClip, Gbuffer, Debug, Count };
+// What a cluster is drawn with: the indices 0 .. this - 1 (128 triangles; the ones it does not have are degenerate).
+inline constexpr int kClusterIndices = 384;
+
 // The renderer's shared GPU state: the device (gpu::Device), the frame's command list, the pipeline cache, the samplers,
 // the static buffers and the transient pools. It reaches the GPU only through the device (gpu/device.h) and hands out
 // the interface's handles (gpu/types.h). docs/design/ARCHITECTURE_RENDERING_GPU.md, "How the renderer reaches the device".
@@ -2334,6 +2341,14 @@ public:
     // While one is alive, the pipelines asked for take a clockwise front face: what is drawn is mirrored (an item whose model
     // matrix mirrors, or a camera that does, not both), so its front faces wind the other way round. The variant is made by
     // the first such draw: a scene without a mirror makes none. Put one around the getter of a mesh draw.
+    // nullptr when it could not be made. `clipFragment`: the engine's alphaMode "clip" program of the pass, for the
+    // three programs that cut.
+    const MaterialProgram* cluster_program(ClusterProgram which,
+                                           gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram) = nullptr);
+    // No vertex buffers: cluster_indices() is all the input assembly reads.
+    gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c);
+    gpu::Buffer cluster_indices();
+
     class MirroredDraw {
     public:
         MirroredDraw(Gpu& gpu, bool mirrored) : gpu_(gpu), before_(gpu.mirrored_) { gpu_.mirrored_ = mirrored; }
@@ -2950,6 +2965,9 @@ private:
     std::map<PipelineKey, PipelineEntry> pipelines_;
     bool layoutProbe_ = false;
     bool mirrored_ = false;  // MirroredDraw
+    MaterialProgram clusterPrograms_[int(ClusterProgram::Count)];
+    std::uint32_t clusterTried_ = 0;  // a bit per program
+    gpu::Buffer clusterIndices_{};
     gpu::VertexLayout probedLayout_{};
     std::unordered_set<std::uint32_t>
         failedComputePipelines_;      // shader ids whose compute pipeline the driver refused (one log)

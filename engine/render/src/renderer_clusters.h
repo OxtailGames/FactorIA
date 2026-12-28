@@ -16,10 +16,15 @@
 #include <string>
 #include <vector>
 
+namespace fa::gpu {
+class CommandList;
+}
+
 namespace fa::render {
 
 class Gpu;
 struct MeshAsset;
+struct GpuClusterDraw;
 
 // All the cluster buffers of a scene together. A model that does not fit is drawn as a plain mesh, and a message says so.
 inline constexpr std::size_t kClusterBudgetBytes = std::size_t(512) << 20;
@@ -182,6 +187,12 @@ private:
     float errorScale_ = 1;
     std::uint32_t listCap_ = kClusterListCap;
 };
+
+// The bindings of a draw of mesh clusters: no vertex buffers, the shared indices and the buffers of the cut. `prevs`: its
+// program reads the previous matrices (the prepass and the G-buffer).
+void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs);
+// Its uniform block (fa_mc_draw). `colours`: 1 one per cluster, 2 one per level (the debug views), 0 the mesh's own.
+void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours);
 
 // The kernels' shaders, shared by every camera.
 struct ClusterShaders {

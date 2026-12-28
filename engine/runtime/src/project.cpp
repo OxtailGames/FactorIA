@@ -109,7 +109,7 @@ Json ProjectSettings::to_json() const {
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
-        !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven) {
+        !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -175,6 +175,10 @@ Json ProjectSettings::to_json() const {
             render["meshClusters"] = true;
         else
             render.erase("meshClusters");
+        if (renderMeshClusterError != 1.0f)
+            render["meshClusterError"] = renderMeshClusterError;
+        else
+            render.erase("meshClusterError");
         if (renderGpuDriven)
             render["gpuDriven"] = true;
         else
@@ -197,6 +201,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("asyncCompute");
         j["render"].erase("multiThreadRecording");
         j["render"].erase("meshClusters");
+        j["render"].erase("meshClusterError");
         j["render"].erase("gpuDriven");
         if (j["render"].empty()) j.erase("render");
     }
@@ -922,6 +927,9 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "asyncCompute", "/render", s.renderAsyncCompute));
         FA_TRY(read_bool(*it, "multiThreadRecording", "/render", s.renderMultiThreadRecording));
         FA_TRY(read_bool(*it, "meshClusters", "/render", s.renderMeshClusters));
+        double clusterError = s.renderMeshClusterError;
+        FA_TRY(read_double(*it, "meshClusterError", "/render", clusterError, 0.0, true));
+        s.renderMeshClusterError = float(std::min(clusterError, 64.0));
         FA_TRY(read_bool(*it, "gpuDriven", "/render", s.renderGpuDriven));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
@@ -2069,7 +2077,14 @@ constexpr const char* kSchemaText =
         "meshClusters": {
           "type": "boolean",
           "default": false,
-          "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one. Nothing draws them yet, so a game looks and runs the same either way; false (the default) makes and ships none. Per model: the import setting \"clusters\" of assets.json."
+          "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one, and with render.gpuDriven the GPU picks and draws the clusters each instance needs at its size on screen, in the picture and in the shadow maps. false (the default) makes, ships and draws none. Per model: the import setting \"clusters\" of assets.json."
+        },
+        "meshClusterError": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 64,
+          "default": 1,
+          "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles; 1 is not told apart from the whole mesh in motion."
         },
         "gpuDriven": {
           "type": "boolean",
