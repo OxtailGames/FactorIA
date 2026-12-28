@@ -28,6 +28,7 @@
 #include <string_view>
 
 #include "ai_project_edit.h"
+#include "ai_editor.h"
 #include "editor_internal.h"
 #include "fa/ai/commands.h"
 #include "fa/ai/project_settings.h"
@@ -263,6 +264,11 @@ bool Editor::ai_chat_running(const std::string& chatId) const {
 
 bool Editor::ai_running() const {
     return std::ranges::any_of(aiRuns_, [](const auto& r) { return r->active(); });
+}
+
+bool Editor::ai_streaming() const {
+    const long long now = now_ms();
+    return std::ranges::any_of(aiRuns_, [now](const auto& r) { return r->active() && r->streaming(now); });
 }
 
 int Editor::ai_max_runs() {
@@ -774,6 +780,7 @@ void Editor::ai_drain_run(AiRun& run) {
     const bool detached = d.detached, orphansDone = d.orphansDone;
     if (!events.empty() || result || run.running.load() || detached) ai_watchdog_tick(run);
     if (events.empty() && !result && !(detached && orphansDone)) return;
+    if (aiDock_) aiDock_->dirty = true;  // text that grows changes nothing ai_panel_signature() counts
     AiChat
         orphan;  // the run's chat is gone (the project changed under it): its text is dropped, the plan limits are kept
     AiChat* found = chat_.find(run.chatId);

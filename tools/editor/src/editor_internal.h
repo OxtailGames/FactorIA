@@ -1761,8 +1761,6 @@ public:
     void draw_project_dialog();
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
-    void text_menu(const std::string& text, bool readOnly);
-    void message_text(const char* id, std::string& text, const ImVec4* color = nullptr);
     void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
@@ -2014,6 +2012,7 @@ public:
     // True while any chat's run is going: an agent thread, or the wait for a delegated worker whose orchestrator turn already
     // ended.
     bool ai_running() const;
+    bool ai_streaming() const;  // a run's text is coming in
     bool ai_blocks_play();  // in edit mode while the assistant works: true (and says why), Play / Step must wait
     const std::vector<ChatItem>& chat() const { return chat_.current().items; }  // transcript of the active chat
 

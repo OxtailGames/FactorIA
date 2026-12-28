@@ -1689,7 +1689,8 @@ FrameRequest Editor::needs_frame() {
         a.wakeOwner = owner;
     };
     if (interfaceIn >= 0.0) sooner(interfaceIn, "interface");  // a tooltip to show, a value to commit
-    if (ai_running()) sooner(0.5, "ai");  // its text and its commands wake the loop; this is the run's clock
+    // Its text and its commands wake the loop; this is the run's clock, and the one streamed text is read on.
+    if (ai_running()) sooner(ai_streaming() ? 0.001 * AiRun::kStreamMs : 0.5, "ai");
     if (!playAfterOpen_.empty()) sooner(0.05, "play after open");
     if (echoAt_ >= 0.0) sooner(std::max(0.0, echoAt_ - now), "files");
     for (const Toast& t : toasts_) {

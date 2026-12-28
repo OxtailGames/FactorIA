@@ -10,6 +10,7 @@
 #include "ai_runs.h"
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa/platform/app.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/checkpoint.h"
 
@@ -72,6 +73,28 @@ TEST_CASE("AiRun: two runs keep their own events, activity and tool calls") {
     CHECK(da.events.size() == 2);
     CHECK(db.events.size() == 1);
     CHECK(a.drain().events.empty());  // drained once
+}
+
+TEST_CASE("AiRun: streamed text wakes the editor ten times a second at most") {
+    AiRun run("chat");
+    const auto woken = [] {
+        const auto counts = app_wake_counts();
+        const auto it = counts.find("ai");
+        return it == counts.end() ? std::uint64_t{0} : static_cast<std::uint64_t>(it->second);
+    };
+    ai::AgentEvent delta;
+    delta.type = ai::AgentEvent::Type::TextDelta;
+    delta.text = "a";
+    const std::uint64_t start = woken();
+    for (int i = 0; i < 100; ++i) run.note_event(delta, 1000 + i * 10);  // a delta every 10 ms for a second
+    CHECK(woken() - start == 10);
+    CHECK(run.streaming(2000));
+    CHECK_FALSE(run.streaming(1990 + 3 * AiRun::kStreamMs));
+    ai::AgentEvent tool;
+    tool.type = ai::AgentEvent::Type::ToolStart;
+    tool.toolName = "fs.write";
+    run.note_event(tool, 1991);  // anything that is not streamed text is read at once
+    CHECK(woken() - start == 11);
 }
 
 TEST_CASE("AiRun: a delegated worker still running when the turn ends keeps the run active until it ends") {

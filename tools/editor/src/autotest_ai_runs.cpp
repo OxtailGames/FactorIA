@@ -13,7 +13,9 @@
 #include <mutex>
 #include <thread>
 
+#include "ai_editor.h"
 #include "ai_project_edit.h"
+#include "ai_runs.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
@@ -1096,7 +1098,22 @@ void Editor::at_section_W(AtScript& at) {
             atWaitCount_ = 0;
             atWaitUntil_ = [this, v] { return ai_chat_running(v->a) && ai_chat_running(v->b); };
         });
-        step(3, [] {});
+        step(3, [this, v] {
+            // More of the reply the panel already shows: nothing it counts changes but the text.
+            ai::AgentEvent more;
+            more.type = ai::AgentEvent::Type::TextDelta;
+            more.text = "Still here.";
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            if (AiRun* run = ai_run_of(v->a))
+                run->note_event(more, std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+        });
+        const auto grown = [this] {
+            const AiConversation& c = aiDock_->panel.conversation();
+            for (std::size_t i = 0; i < c.size(); ++i)
+                if (c.block(i).text.find("Still here.") != std::string::npos) return true;
+            return false;
+        };
+        step(5, [this, grown] { at_check(grown(), "text added to a reply already on screen is shown"); });
         click("ai:stop");
         step(2, [this, v] {
             atWaitCount_ = 0;
