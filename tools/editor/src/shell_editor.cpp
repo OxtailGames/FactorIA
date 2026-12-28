@@ -34,7 +34,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
             &showFeedback_, &showProfiler_,      &showAnimation_, &showBoneTools_,  &showImage_,    &showVector_,
             &showSound_,    &showMusic_,         &showModeler_,   &showParticle_,   &showLevelGen_, &showPostFx_,
             &showGraph_,    &showSceneSettings_, &showLightmap_,  &showCells_,      &showGraphics_, &showTimeline_,
-            &showDialogue_, &showTable_,         &showDressup_,   &showSplineTool_, &showWorldMap_, &showVoxel_,
+            &showDialogue_, &showTable_,         &showDressup_,   &showWorldMap_, &showVoxel_,
             &showLevel_,    &showScenePaint_,    &showSoftTool_,  &showDevices_,    &showVehicle_};
 }
 
@@ -75,8 +75,6 @@ void Editor::panel_closed(std::size_t panel) {
         if (music_.preview && music_.preview->playing()) music_.preview->stop();
     } else if (id == "boneTools") {
         if (bone_.tool != BoneTool::Off) bone_cancel_chain(), bone_.tool = BoneTool::Off;
-    } else if (id == "splineTool") {
-        spline_end_drag(false);
     } else if (id == "softTool") {
         soft_tool_end_drag(false);
     } else if (id == "voxel") {

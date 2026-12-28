@@ -333,7 +333,6 @@ void Editor::at_build_tools_script() {
             foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
             tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
             spline_ = SplineUi{};    // section SP: the spline tool is not carried over
-            showSplineTool_ = false;
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
             showSoftTool_ = false;
             worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over

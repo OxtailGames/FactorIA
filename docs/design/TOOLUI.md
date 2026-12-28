@@ -496,7 +496,6 @@ panel that is ported, comes or goes changes both.
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
-| Spline tool | ImGui panel | right panel, with the selection |
 | World Map | ImGui panel | right panel, with the selection |
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
@@ -524,5 +523,6 @@ panel that is ported, comes or goes changes both.
 | Terrain tool | toolkit view | Inspector |
 | Foliage tool | toolkit view | Inspector |
 | Tilemap tool | toolkit view | Inspector |
+| Spline tool | toolkit view | Inspector |
 
 25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 28 of the 55.

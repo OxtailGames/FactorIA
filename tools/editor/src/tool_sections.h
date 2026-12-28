@@ -1,7 +1,7 @@
 #pragma once
 
-// The Terrain, Foliage and Tilemap tools' sections of the Inspector as the editor holds them (tool_sections.cpp): the
-// three views, which entity each armed tool was armed on, and the pictures they show.
+// The viewport tools' sections of the Inspector as the editor holds them (tool_sections.cpp): the
+// views, which entity each armed tool was armed on, and the pictures they show.
 
 #include <array>
 #include <cstddef>
@@ -15,13 +15,16 @@
 #include "foliage_section.h"
 #include "painter_pictures.h"
 #include "review_loader.h"
+#include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
 
 namespace fa::editor {
 
-enum class ToolKind { Terrain, Foliage, Tilemap };
-inline constexpr std::size_t kToolKinds = 3;
+enum class ToolKind { Terrain, Foliage, Tilemap, Spline };
+inline constexpr std::size_t kToolKinds = 4;
+inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{ToolKind::Terrain, ToolKind::Foliage,
+                                                                ToolKind::Tilemap, ToolKind::Spline};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {
@@ -31,7 +34,7 @@ struct ToolSectionEntry {
     toolui::Icon icon;
 };
 const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries();
-// The strings of the three sections.
+// The strings of the sections.
 const Json& tool_section_strings();
 
 // The tileset image, the layers' albedos and single tiles as they are drawn, read off the main thread.
@@ -87,6 +90,7 @@ struct ToolSections {
     TerrainSection terrain;
     FoliageSection foliage;
     TilemapSection tilemap;
+    SplineSection spline;
     std::array<std::string, kToolKinds> armedFor;  // the entity an armed tool was armed on
     std::uint32_t otherTools = 0;                  // the other viewport tools that were on: one more gives ours up
     std::uint64_t focusLosses = 0;

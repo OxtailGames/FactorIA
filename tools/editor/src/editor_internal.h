@@ -1528,9 +1528,13 @@ public:
     std::shared_ptr<ToolSections> toolSections_;
     // Spline tool (spline_tool.cpp; Panels > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
     // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
-    void draw_spline_tool_panel();
+    void declare_spline_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void set_spline_editing(bool on);  // arms the tool, or gives it up
+    void spline_type_points(const std::string& id, const char* what, const Json& points);  // one gesture, one step
+    void spline_type_end(bool cancel);
+    void spline_end_gesture(SplineUi::Drag& drag, bool cancel);
     bool
-    spline_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selected entity has a Spline
+    spline_tool_active();  // "Edit points" is on, the Inspector shown, play stopped and the selected entity has a Spline
     bool spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin,
                           ImVec2 size);  // every spline's curve; the handles of the selected
@@ -2273,7 +2277,7 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false, showSplineTool_ = false,
+    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false,
          showWorldMap_ = false, showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showVehicle_ = false;
     VehiclePanelState vehiclePanel_;
