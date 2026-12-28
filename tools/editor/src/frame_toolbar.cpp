@@ -5,6 +5,7 @@
 
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
+#include "tool_sections.h"
 
 namespace fa::editor {
 
@@ -74,7 +75,19 @@ Plan plan_row(toolui::Ui& ui, const ToolbarModel& model, const std::array<Look, 
 
 void declare_panels_list(toolui::Ui& ui, const ToolbarModel& model, ToolbarState& state, const std::string& anchor,
                          const toolui::PanelRegistry& panels, const toolui::DockLayout& layout, ToolbarResult& out) {
-    if (state.entries.empty()) state.entries = toolui::dock_panel_entries(panels);
+    if (state.entries.empty()) {
+        state.entries = toolui::dock_panel_entries(panels);
+        for (const ToolSectionEntry& tool :
+             tool_section_entries()) {  // sections of the Inspector, opened as panels are
+            toolui::SearchEntry entry;
+            entry.key = tool.id;
+            entry.name = tool.name;
+            entry.detail = tool.about;
+            entry.icon = tool.icon;
+            entry.section = "toolui.dock.group.selection"_k;
+            state.entries.push_back(std::move(entry));
+        }
+    }
     for (toolui::SearchEntry& entry : state.entries) {
         entry.marked = layout.contains(entry.key);
         const toolui::PanelDef* def = panels.find(entry.key);

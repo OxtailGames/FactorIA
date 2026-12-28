@@ -257,7 +257,7 @@ Limits:
 
 ### Editing in the editor
 
-Panels > Terrain tool ([docs/editor/EDITOR_PANELS_WORLD.md](editor/EDITOR_PANELS_WORLD.md#terrain-tool)) is a brush on the
+The Terrain tool of the Inspector ([docs/editor/EDITOR_PANELS_WORLD.md](editor/EDITOR_PANELS_WORLD.md#terrain-tool)) is a brush on the
 selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut or fill holes, with radius, strength and
 falloff, a cursor ring on the ground under the mouse and `[` `]` for the radius. It sends the commands above
 (`terrain.sculpt`, `terrain.paint`, `terrain.holes`) a few stamps at a time while the mouse moves, with
@@ -268,7 +268,7 @@ terrain files; a write error names the file and keeps every edit in memory.
 
 ### Editing foliage in the editor
 
-Panels > Foliage tool ([docs/editor/EDITOR_FOLIAGE.md](editor/EDITOR_FOLIAGE.md#foliage-tool)) is the brush of
+The Foliage tool of the Inspector ([docs/editor/EDITOR_FOLIAGE.md](editor/EDITOR_FOLIAGE.md#foliage-tool)) is the brush of
 `foliage.paint` on the selected Foliage, on the terrain of its `ScatterRule.terrain` (else its own `Terrain3D`, else its
 parent's). The stamps of a stroke are sent as a few `foliage.paint {points}` pieces, the first without `continueStroke`
 and the next ones with it, so a stroke is ONE step of the Foliage's history and ONE editor undo entry (`foliage.undo` /

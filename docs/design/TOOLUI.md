@@ -245,7 +245,8 @@ the id before the node is declared. After an action the window is built once mor
   context menu then. A paint surface uses it for the second colour.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
-  `wheelAtStart` or `wheelAtEnd`. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
+  `wheelAtStart` or `wheelAtEnd` (one that says `wheelZooms` still keeps a wheel held with Ctrl or Cmd). Shift turns it
+  sideways. `precise` distances (a trackpad) keep their fractions.
 - A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
   hover once it lifts.
 
@@ -489,12 +490,9 @@ panel that is ported, comes or goes changes both.
 | Graph | toolkit panel | opens with its file or the selection |
 | Scene settings | ImGui panel | right panel, on the level's name |
 | Lightmap | ImGui panel | right panel, on the level's name |
-| Terrain tool | ImGui panel | right panel, with the selection |
 | Cells | ImGui panel | right panel, with the selection |
-| Foliage tool | ImGui panel | right panel, with the selection |
 | Graphics | ImGui panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
-| Tilemap tool | ImGui panel | right panel, with the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
@@ -523,5 +521,8 @@ panel that is ported, comes or goes changes both.
 | Art check | toolkit view | Image |
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
+| Terrain tool | toolkit view | Inspector |
+| Foliage tool | toolkit view | Inspector |
+| Tilemap tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 25 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 28 of the 55.

@@ -28,14 +28,6 @@ namespace {
 constexpr std::size_t kPiecePoints = 256;  // stamps of one command call
 constexpr int kPiecesPerFrame = 8;         // calls of one frame: a jump of the mouse is applied over a few frames
 
-// The side of the plane the mode edits in `h` (terrain_plane_side): the splat maps it has, else what terrain.paint would make.
-int edited_plane_side(TerrainMode mode, const TerrainHeights& h) {
-    int splatSide = 0;
-    for (const TerrainSplat& m : h.splat)
-        if (m.valid()) splatSide = m.size;
-    return terrain_plane_side(mode, h.cells(), splatSide);
-}
-
 double round4(double v) { return std::round(v * 1e4) / 1e4; }
 
 const char* sculpt_name(SculptTool t) {
@@ -48,22 +40,6 @@ const char* sculpt_name(SculptTool t) {
     return "raise";
 }
 
-// The file name of a layer's albedo, the way the Inspector lists it ("grass" for "assets/terrain/grass.png").
-std::string layer_name(const Json& layer, int index) {
-    std::string name = "Layer " + std::to_string(index);
-    if (layer.is_object() && layer.contains("albedo") && layer["albedo"].is_string()) {
-        const std::string path = layer["albedo"].get<std::string>();
-        if (!path.empty()) {
-            const std::size_t slash = path.find_last_of('/');
-            std::string stem = path.substr(slash == std::string::npos ? 0 : slash + 1);
-            const std::size_t dot = stem.find('.');
-            if (dot != std::string::npos && dot > 0) stem.resize(dot);
-            if (!stem.empty()) name += ": " + stem;
-        }
-    }
-    return name;
-}
-
 // The ground of the Terrain `e` under the mouse: the camera's ray walked through the box the terrain fills, in a number of steps
 // that depends on the terrain's own cells (never on the time), a quarter of a cell apart at most and never more than
 // kMaxRaySteps. The heights, the matrices and the terrain's fields are read ONCE here (the store's lock and a matrix inverse per
@@ -71,6 +47,14 @@ std::string layer_name(const Json& layer, int index) {
 constexpr int kMaxRaySteps = 4096;
 
 }  // namespace
+
+// The side of the plane the mode edits in `h` (terrain_plane_side): the splat maps it has, else what terrain.paint would make.
+int terrain_edited_plane_side(TerrainMode mode, const TerrainHeights& h) {
+    int splatSide = 0;
+    for (const TerrainSplat& m : h.splat)
+        if (m.valid()) splatSide = m.size;
+    return terrain_plane_side(mode, h.cells(), splatSide);
+}
 
 bool terrain_under_mouse(const World& w, Entity e, const ViewMap& map, ImVec2 mouse, Vec3& hit) {
     const Terrain3D* t = w.get<Terrain3D>(e);
@@ -170,7 +154,7 @@ TerrainCall terrain_stroke_call(const TerrainUi& ui, const std::string& entityId
 
 // ------------------------------------------------------------------------------------------------------------------ strokes --
 bool Editor::terrain_tool_active() {
-    if (!showTerrainTool_ || terrain_.mode == TerrainMode::Off || !engine_ || play_ != PlayState::Edit) return false;
+    if (terrain_.mode == TerrainMode::Off || !engine_ || play_ != PlayState::Edit) return false;
     const Entity e = selected();
     return !e.is_null() && world().has<Terrain3D>(e);
 }
@@ -313,11 +297,11 @@ bool Editor::terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     const ViewMap map{&r, imgMin, size};
 
     // Keys while the viewport has the keyboard: [ and ] the radius, Shift+[ and Shift+] the strength, Esc takes a stroke back.
-    const bool keys = (vpHovered_ || vpFocused_) && !typing();
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("terrain")) && !typing();
     if (keys) {
         const Terrain3D* tc = w.get<Terrain3D>(e);
         const std::shared_ptr<TerrainHeights> known = w.terrain().find(e);
-        const float maxR = terrain_max_radius(tc->size, known ? edited_plane_side(t.mode, *known) : 1);
+        const float maxR = terrain_max_radius(tc->size, known ? terrain_edited_plane_side(t.mode, *known) : 1);
         auto steps = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, true) ? 1 : 0; };
         const int up = steps(ImGuiKey_RightBracket), down = steps(ImGuiKey_LeftBracket);
         if (up || down) {
@@ -367,9 +351,13 @@ bool Editor::terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
 void Editor::terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
     TerrainUi& t = terrain_;
     t.ringSegments = 0;
-    if (!engine_ || r.target_width() <= 0 || !t.hasHit || !terrain_tool_active()) return;
+    if (!engine_ || r.target_width() <= 0 || !terrain_tool_active()) return;
     World& w = world();
     const Entity e = selected();
+    std::string doing = t.mode == TerrainMode::Holes ? "holes" : "paint";
+    if (t.mode == TerrainMode::Sculpt) doing = std::string("sculpt: ") + sculpt_name(t.sculpt);
+    draw_tool_status(dl, imgMin, size, "Terrain tool - " + doing + " (Esc leaves it)");
+    if (!t.hasHit) return;
     if (!(vpHovered_ || t.stroke.active())) return;
     const ViewMap map{&r, imgMin, size};
     const BrushSettings& b = t.stroke.active() ? t.strokeBrush : t.brush;
@@ -395,205 +383,6 @@ void Editor::terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     if (inner > 0.02f * b.radius && t.mode != TerrainMode::Holes) ring(inner, 1.0f, (col & 0x00FFFFFF) | 0x99000000);
     const ImVec2 c = map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z});
     dl->AddCircleFilled(c, 2.5f, col);
-}
-
-// ------------------------------------------------------------------------------------------------------------------- panel --
-void Editor::draw_terrain_tool_panel() {
-    if (!begin_panel("terrainTool", "Terrain tool")) {
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        ImGui::TextDisabled("Stop the game to edit the terrain: the brush changes the scene.");
-        ImGui::End();
-        return;
-    }
-    World& w = world();
-    TerrainUi& t = terrain_;
-    const Entity e = selected();
-    const Terrain3D* tc = e.is_null() ? nullptr : w.get<Terrain3D>(e);
-    if (!tc) {
-        ImGui::TextWrapped(
-            "Select an entity with a Terrain3D component (terrain.create makes one). The brush works in the "
-            "viewport on the selected terrain.");
-        ImGui::End();
-        return;
-    }
-    std::string problem;
-    const std::shared_ptr<TerrainHeights> heights = w.terrain().heights(w, e, &problem);
-    if (!heights) {
-        ImGui::TextWrapped("The heights of '%s' cannot be used: %s", w.info(e).name.c_str(),
-                           problem.empty() ? "no heightmap" : problem.c_str());
-        ImGui::End();
-        return;
-    }
-    const float maxR = terrain_max_radius(tc->size, edited_plane_side(t.mode, *heights));
-    brush_clamp(t.brush, maxR);
-
-    bool firstMode = true;
-    auto mode_button = [&](const char* label, TerrainMode mode, const char* id, const char* tip) {
-        const bool on = t.mode == mode;
-        const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
-        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-        if (!firstMode && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
-            ImGui::SameLine();
-        firstMode = false;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-        if (ImGui::Button(label)) {
-            terrain_stroke_end();
-            foliage_stroke_end();  // one brush tool at a time
-            foliage_.mode = FoliageMode::Off;
-            tilemap_stroke_end();
-            tilemap_.mode = TilemapMode::Off;
-            t.mode = on ? TerrainMode::Off : mode;
-            t.pickingHeight = false;
-        }
-        if (on) ImGui::PopStyleColor();
-        at_track(id);
-        ImGui::SetItemTooltip("%s", tip);
-    };
-    ImGui::Text("Terrain: %s", w.info(e).name.c_str());
-    ImGui::SetItemTooltip("A click in the viewport that misses the terrain (sky, another object) does nothing: the "
-                          "terrain stays selected and the "
-                          "tool stays on.");
-    mode_button(" Sculpt ", TerrainMode::Sculpt, "terrain:mode:sculpt",
-                "Raise, lower, smooth or flatten the heights with the brush");
-    mode_button(" Paint ", TerrainMode::Paint, "terrain:mode:paint",
-                "Paint one of the terrain's material layers (the splat maps)");
-    mode_button(" Holes ", TerrainMode::Holes, "terrain:mode:holes", "Cut holes (caves, tunnels) or fill them again");
-    if (t.mode == TerrainMode::Off) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped(
-            "Pick a mode. While one is on the viewport gizmo is off (click the mode again to leave it).");
-        ImGui::PopStyleColor();
-    }
-
-    if (t.mode == TerrainMode::Sculpt) {
-        ImGui::SeparatorText("Sculpt");
-        bool first = true;
-        auto tool_button = [&](const char* label, SculptTool tool, const char* id, const char* tip) {
-            if (!first) ImGui::SameLine();
-            first = false;
-            const bool on = t.sculpt == tool;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-            if (ImGui::Button(label)) t.sculpt = tool;
-            if (on) ImGui::PopStyleColor();
-            at_track(id);
-            ImGui::SetItemTooltip("%s", tip);
-        };
-        tool_button("Raise", SculptTool::Raise, "terrain:sculpt:raise",
-                    "Push the ground up (hold Ctrl, Cmd on a Mac, to lower)");
-        tool_button("Lower", SculptTool::Lower, "terrain:sculpt:lower",
-                    "Dig the ground down (hold Ctrl, Cmd on a Mac, to raise)");
-        tool_button("Smooth", SculptTool::Smooth, "terrain:sculpt:smooth", "Average the ground with its neighbours");
-        tool_button("Flatten", SculptTool::Flatten, "terrain:sculpt:flatten", "Level the ground to one height");
-        if (t.sculpt == SculptTool::Raise || t.sculpt == SculptTool::Lower) {
-            ImGui::SetNextItemWidth(160);
-            ImGui::DragFloat("amount (m)", &t.amount, 0.01f, 0.001f, 100.0f, "%.3f", ImGuiSliderFlags_Logarithmic);
-            t.amount = std::clamp(t.amount, 0.001f, 100.0f);
-            at_track("terrain:amount");
-            ImGui::SetItemTooltip(
-                "Metres one stamp changes the ground at the middle of the brush at full strength. Stamps are a "
-                "quarter of the radius apart, so the ground under the brush gets several of them.");
-        }
-        if (t.sculpt == SculptTool::Flatten) {
-            ImGui::Checkbox("height under the first click", &t.flattenAuto);
-            at_track("terrain:flatten:auto");
-            ImGui::SetItemTooltip(
-                "On: a stroke levels the ground to the height it found where you pressed. Off: to the height below.");
-            ImGui::BeginDisabled(t.flattenAuto);
-            ImGui::SetNextItemWidth(120);
-            ImGui::DragFloat("height (m)", &t.flattenHeight, 0.05f, -100000.0f, 100000.0f, "%.3f");
-            at_track("terrain:flatten:height");
-            ImGui::EndDisabled();
-            if (t.pickingHeight) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-            if (ImGui::Button(t.pickingHeight ? "Click the ground..." : "Pick from the terrain"))
-                t.pickingHeight = !t.pickingHeight;
-            if (t.pickingHeight) ImGui::PopStyleColor();
-            at_track("terrain:flatten:pick");
-            ImGui::SetItemTooltip(
-                "Then click the ground in the viewport: its height becomes the flatten height (Alt+click does it "
-                "without this button).");
-        }
-    }
-    if (t.mode == TerrainMode::Paint) {
-        ImGui::SeparatorText("Paint a layer");
-        const Json& layers = tc->layers;
-        if (!layers.is_array() || layers.empty()) {
-            ImGui::TextWrapped(
-                "This terrain has no layers. Add them to Terrain.layers in the Inspector: each one an albedo texture "
-                "(at most 8). The brush paints the layer you pick here.");
-        } else {
-            const int n = int(std::min<std::size_t>(layers.size(), 8));
-            t.layer = std::clamp(t.layer, 0, n - 1);
-            for (int i = 0; i < n; ++i) {
-                ImGui::PushID(i);
-                const Json& layer = layers[std::size_t(i)];
-                const float side = ImGui::GetFrameHeight();
-                const TextureEntry* tex = nullptr;
-                if (layer.is_object() && layer.contains("albedo") && layer["albedo"].is_string() &&
-                    !layer["albedo"].get<std::string>().empty())
-                    tex = texture_for(layer["albedo"].get<std::string>());
-                const ImVec2 p0 = ImGui::GetCursorScreenPos();
-                if (ImGui::Selectable("##layer", t.layer == i, 0, ImVec2(0, side))) t.layer = i;
-                at_track("terrain:layer:" + std::to_string(i));
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                if (tex && tex->w > 0 && tex->h > 0)
-                    dl->AddImage(ImTextureRef(ImTextureID(ui::texture_from_view(tex->view, true))), p0,
-                                 ImVec2(p0.x + side, p0.y + side));
-                else
-                    dl->AddRectFilled(p0, ImVec2(p0.x + side, p0.y + side), IM_COL32(70, 70, 76, 255));
-                dl->AddText(ImVec2(p0.x + side + 6, p0.y + (side - ImGui::GetFontSize()) * 0.5f),
-                            ImGui::GetColorU32(ImGuiCol_Text), layer_name(layer, i).c_str());
-                ImGui::PopID();
-            }
-        }
-    }
-    if (t.mode == TerrainMode::Holes) {
-        ImGui::SeparatorText("Holes");
-        if (ImGui::RadioButton("Cut", t.cut)) t.cut = true;
-        at_track("terrain:holes:cut");
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Fill", !t.cut)) t.cut = false;
-        at_track("terrain:holes:fill");
-        ImGui::SetItemTooltip("Hold Ctrl (Cmd on a Mac) while you paint to do the other one. A brush smaller than a "
-                              "cell can miss every cell.");
-    }
-
-    if (t.mode != TerrainMode::Off) {
-        ImGui::SeparatorText("Brush");
-        ImGui::SetNextItemWidth(180);
-        ImGui::SliderFloat("radius (m)", &t.brush.radius, kBrushMinRadius, maxR, "%.2f", ImGuiSliderFlags_Logarithmic);
-        at_track("terrain:radius");
-        ImGui::SetItemTooltip("[ and ] with the mouse over the viewport make it smaller and bigger");
-        if (t.mode != TerrainMode::Holes) {
-            ImGui::SetNextItemWidth(180);
-            ImGui::SliderFloat("strength", &t.brush.strength, 0.0f, 1.0f, "%.2f");
-            at_track("terrain:strength");
-            ImGui::SetItemTooltip(
-                "How much of the effect a stamp applies. Shift+[ and Shift+] change it from the keyboard");
-            ImGui::SetNextItemWidth(180);
-            ImGui::SliderFloat("falloff", &t.brush.falloff, 0.0f, 1.0f, "%.2f");
-            at_track("terrain:falloff");
-            ImGui::SetItemTooltip(
-                "The share of the radius the effect fades over: 1 from the middle to the edge, 0 a hard edge. "
-                "The inner ring of the cursor is where the full effect ends.");
-        }
-        brush_clamp(t.brush, maxR);
-    }
-
-    ImGui::SeparatorText("Terrain");
-    ImGui::Text("%d x %d samples, %zu edit%s to undo%s", heights->samples, heights->samples, heights->undo_depth(),
-                heights->undo_depth() == 1 ? "" : "s",
-                heights->any_unsaved() ? ", unsaved (Save writes the files)" : "");
-    at_track("terrain:status");
-    if (!t.error.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1));
-        ImGui::TextWrapped("%s", t.error.c_str());
-        ImGui::PopStyleColor();
-        at_track("terrain:error");
-    }
-    ImGui::End();
 }
 
 }  // namespace fa::editor

@@ -37,8 +37,13 @@ std::uint64_t number_of(const Json& r, const char* key) {
 
 double round4(double v) { return std::round(v * 1e4) / 1e4; }
 
-// The Terrain the Foliage `e` grows on, null when there is none: the rule's own `terrain`, else the entity itself, else its parent
-// (the order foliage.scatter looks in).
+std::string mesh_at(const Foliage& f, int index) {
+    if (index < 0 || std::size_t(index) >= f.meshes.size() || !f.meshes[std::size_t(index)].is_string()) return {};
+    return f.meshes[std::size_t(index)].get<std::string>();
+}
+
+}  // namespace
+
 Entity foliage_ground(const World& w, Entity e) {
     if (e.is_null() || !w.alive(e) || !w.has<Foliage>(e)) return Entity{};
     if (const ScatterRule* r = w.get<ScatterRule>(e); r && !r->terrain.is_null())
@@ -48,12 +53,9 @@ Entity foliage_ground(const World& w, Entity e) {
     return !p.is_null() && w.has<Terrain3D>(p) ? p : Entity{};
 }
 
-std::string mesh_at(const Foliage& f, int index) {
-    if (index < 0 || std::size_t(index) >= f.meshes.size() || !f.meshes[std::size_t(index)].is_string()) return {};
-    return f.meshes[std::size_t(index)].get<std::string>();
+float foliage_max_brush(const Terrain3D& ground) {
+    return std::max(kBrushMinRadius, std::min(0.5f * std::min(ground.size.x, ground.size.y), kBrushMaxRadius));
 }
-
-}  // namespace
 
 // ------------------------------------------------------------------------------------------------------------- pure parts --
 FoliageCall foliage_stroke_call(const FoliageUi& ui, const std::string& entityId, const std::vector<Vec2>& points,
@@ -105,7 +107,7 @@ double foliage_piece_interval(double lastCostSeconds) {
 
 // ------------------------------------------------------------------------------------------------------------------ strokes --
 bool Editor::foliage_tool_active() {
-    if (!showFoliageTool_ || foliage_.mode == FoliageMode::Off || !engine_ || play_ != PlayState::Edit) return false;
+    if (foliage_.mode == FoliageMode::Off || !engine_ || play_ != PlayState::Edit) return false;
     return !foliage_ground(world(), selected()).is_null();
 }
 
@@ -262,10 +264,10 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     const ViewMap map{&r, imgMin, size};
 
     // Keys while the viewport has the keyboard: [ and ] the radius, Esc takes a stroke back.
-    const bool keys = (vpHovered_ || vpFocused_) && !typing();
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("foliage")) && !typing();
     if (keys) {
         const Terrain3D* tc = w.get<Terrain3D>(ground);
-        const float maxR = std::min(0.5f * std::min(tc->size.x, tc->size.y), kBrushMaxRadius);
+        const float maxR = foliage_max_brush(*tc);
         const int up = ImGui::IsKeyPressed(ImGuiKey_RightBracket, true) ? 1 : 0;
         const int down = ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true) ? 1 : 0;
         if (up || down) brush_step_radius(t.brush, up - down, maxR);
@@ -304,7 +306,11 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
 void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
     FoliageUi& t = foliage_;
     t.ringSegments = 0;
-    if (!engine_ || r.target_width() <= 0 || !t.hasHit || !foliage_tool_active()) return;
+    if (!engine_ || r.target_width() <= 0 || !foliage_tool_active()) return;
+    draw_tool_status(dl, imgMin, size,
+                     std::string("Foliage tool - ") + (t.mode == FoliageMode::Add ? "add" : "remove") +
+                         " (Esc leaves it)");
+    if (!t.hasHit) return;
     World& w = world();
     const Entity ground = foliage_ground(w, selected());
     if (ground.is_null() || !(vpHovered_ || t.stroke.active())) return;
@@ -326,215 +332,6 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     dl->AddPolyline(screen.data(), int(screen.size()), col, ImDrawFlags_Closed, 1.6f);
     t.ringSegments = int(screen.size());
     dl->AddCircleFilled(map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z}), 2.5f, col);
-}
-
-// ------------------------------------------------------------------------------------------------------------------- panel --
-void Editor::draw_foliage_tool_panel() {
-    if (!begin_panel("foliageTool", "Foliage tool")) {
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        ImGui::TextDisabled("Stop the game to paint foliage: the brush changes the scene.");
-        ImGui::End();
-        return;
-    }
-    World& w = world();
-    FoliageUi& t = foliage_;
-    const Entity e = selected();
-    const Foliage* fc = e.is_null() ? nullptr : w.get<Foliage>(e);
-    if (!fc) {
-        ImGui::TextWrapped("Select an entity with a Foliage component (a terrain with a Foliage on it works too). The "
-                           "brush works in the "
-                           "viewport on the ground of the selected Foliage.");
-        ImGui::End();
-        return;
-    }
-    const Entity ground = foliage_ground(w, e);
-    ImGui::Text("Foliage: %s", w.info(e).name.c_str());
-    ImGui::SetItemTooltip(
-        "A click in the viewport that misses the terrain (sky, another object) does nothing: the Foliage "
-        "stays selected and the tool stays on.");
-    if (ground.is_null()) {
-        ImGui::TextWrapped("This Foliage has no terrain to grow on: set ScatterRule.terrain to the entity with the "
-                           "Terrain3D, or put the "
-                           "Foliage on the terrain entity or under it.");
-        at_track("foliage:noground");
-        ImGui::End();
-        return;
-    }
-    const Terrain3D* tc = w.get<Terrain3D>(ground);
-    const float maxR = std::max(kBrushMinRadius, std::min(0.5f * std::min(tc->size.x, tc->size.y), kBrushMaxRadius));
-    brush_clamp(t.brush, maxR);
-
-    bool firstMode = true;
-    auto mode_button = [&](const char* label, FoliageMode mode, const char* id, const char* tip) {
-        const bool on = t.mode == mode;
-        if (!firstMode) ImGui::SameLine();
-        firstMode = false;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-        if (ImGui::Button(label)) {
-            foliage_stroke_end();
-            terrain_stroke_end();  // one brush tool at a time
-            terrain_.mode = TerrainMode::Off;
-            tilemap_stroke_end();  // one brush tool at a time
-            tilemap_.mode = TilemapMode::Off;
-            t.mode = on ? FoliageMode::Off : mode;
-            t.clearArmed = false;
-        }
-        if (on) ImGui::PopStyleColor();
-        at_track(id);
-        ImGui::SetItemTooltip("%s", tip);
-    };
-    mode_button(
-        " Add ", FoliageMode::Add, "foliage:mode:add",
-        "Paint new instances inside the brush, by the rules of the ScatterRule (slope, height, layers, spacing). Hold "
-        "Ctrl (Cmd on a Mac) while you paint to erase instead.");
-    mode_button(" Remove ", FoliageMode::Remove, "foliage:mode:remove",
-                "Erase the instances inside the brush. Hold Ctrl (Cmd on a Mac) while you paint to add instead.");
-    if (t.mode == FoliageMode::Off) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped(
-            "Pick a mode. While one is on the viewport gizmo is off (click the mode again to leave it).");
-        ImGui::PopStyleColor();
-    }
-
-    if (t.mode != FoliageMode::Off) {
-        ImGui::SeparatorText("Brush");
-        ImGui::SetNextItemWidth(180);
-        ImGui::SliderFloat("radius (m)", &t.brush.radius, kBrushMinRadius, maxR, "%.2f", ImGuiSliderFlags_Logarithmic);
-        at_track("foliage:radius");
-        ImGui::SetItemTooltip("[ and ] with the mouse over the viewport make it smaller and bigger");
-        if (t.mode == FoliageMode::Add) {
-            ImGui::Checkbox("density of the ScatterRule", &t.ruleDensity);
-            at_track("foliage:ruledensity");
-            ImGui::SetItemTooltip(
-                "On: the brush plants as dense as the entity's ScatterRule (0.1 per square metre without one). "
-                "Off: the density below.");
-            // One stamp must fit the command's work budget (foliage.paint visits (2 r sqrt(density) + 2)^2 grid cells a stamp): the
-            // slider stops where a stamp of this radius stops fitting, and says so.
-            const float sliderMax = float(std::clamp(foliage_max_density(t.brush.radius), 0.01, 20.0));
-            // The slider shows the density clamped to what this radius allows, but t.density keeps the user's choice until they touch
-            // the slider: widening the brush and narrowing it again gives back the density they had set.
-            float shownDensity = std::min(t.density, sliderMax);
-            ImGui::BeginDisabled(t.ruleDensity);
-            ImGui::SetNextItemWidth(180);
-            if (ImGui::SliderFloat("density (/m2)", &shownDensity, 0.01f, sliderMax, "%.2f",
-                                   ImGuiSliderFlags_Logarithmic))
-                t.density = shownDensity;
-            at_track("foliage:density");
-            ImGui::EndDisabled();
-            ImGui::SetItemTooltip(
-                "Instances per square metre. A brush never puts two instances closer than half the average "
-                "gap, so painting the same spot twice does not stack them.");
-            if (sliderMax < 20.0f) {
-                ImGui::TextDisabled("At a radius of %.0f m the density stops at %.2f /m2 (one stamp may visit 16.7 "
-                                    "million grid cells).",
-                                    t.brush.radius, sliderMax);
-                at_track("foliage:densitylimit");
-            }
-            const double ruleD = w.has<ScatterRule>(e) ? double(w.get<ScatterRule>(e)->density) : 0.1;
-            if (t.ruleDensity && ruleD > foliage_max_density(t.brush.radius)) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.4f, 1));
-                ImGui::TextWrapped("The ScatterRule's density (%.2f /m2) is too high for a radius of %.0f m: a stroke "
-                                   "would be refused. "
-                                   "Use a radius of at most %.0f m, or turn the rule's density off.",
-                                   ruleD, t.brush.radius, foliage_max_radius(ruleD));
-                ImGui::PopStyleColor();
-                at_track("foliage:ruledensitylimit");
-            }
-        }
-        // The mesh the brush is limited to (add: only that mesh is planted; remove: only that mesh is erased).
-        const int meshCount = int(std::min<std::size_t>(fc->meshes.size(), 16));
-        if (t.mesh >= meshCount) t.mesh = -1;
-        const std::string current = t.mesh < 0 ? std::string("every mesh") : mesh_at(*fc, t.mesh);
-        ImGui::SetNextItemWidth(220);
-        if (ImGui::BeginCombo("mesh", current.empty() ? "?" : current.c_str())) {
-            if (ImGui::Selectable("every mesh", t.mesh < 0)) t.mesh = -1;
-            at_track("foliage:mesh:all");
-            for (int i = 0; i < meshCount; ++i) {
-                const std::string name = mesh_at(*fc, i);
-                if (name.empty()) continue;
-                ImGui::PushID(i);
-                if (ImGui::Selectable(name.c_str(), t.mesh == i)) t.mesh = i;
-                at_track("foliage:mesh:" + std::to_string(i));
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        at_track("foliage:mesh");
-        ImGui::SetItemTooltip("Limit the brush to one of Foliage.meshes: it plants or erases only that mesh");
-    }
-
-    ImGui::SeparatorText("Whole Foliage");
-    const bool hasRule = w.has<ScatterRule>(e);
-    ImGui::BeginDisabled(!hasRule);
-    if (ImGui::Button("Scatter all")) {
-        foliage_stroke_end();
-        t.clearArmed = false;
-        std::string error;
-        const CommandResult res = edit_command("foliage:scatter:" + std::to_string(uiFrame_), "foliage.scatter",
-                                               Json::object({{"entity", w.id_of(e)}}), &error);
-        if (!res.ok) {
-            t.error = "foliage.scatter: " + error;
-            notify(t.error, 2);
-        } else {
-            t.error.clear();
-            if (res.result.is_object() && res.result.contains("instances") &&
-                res.result["instances"].is_number_integer()) {
-                t.instances = res.result["instances"].get<long long>();
-                t.instancesOf = w.id_of(e);
-            }
-        }
-    }
-    ImGui::EndDisabled();
-    at_track("foliage:scatter", hasRule);
-    ImGui::SetItemTooltip(
-        hasRule ? "Fill the whole Foliage from its ScatterRule (replaces the instances there are; one undo step)"
-                : "Needs a ScatterRule on this entity (the rules the brush follows too)");
-    ImGui::SameLine();
-    if (ImGui::Button(t.clearArmed ? "Click again to clear" : "Clear")) {
-        if (!t.clearArmed) {
-            t.clearArmed = true;  // a destroyed instance field is one undo step, but the history is 64 steps: ask first
-        } else {
-            t.clearArmed = false;
-            foliage_stroke_end();
-            std::string error;
-            const CommandResult res = edit_command("foliage:clear:" + std::to_string(uiFrame_), "foliage.clear",
-                                                   Json::object({{"entity", w.id_of(e)}}), &error);
-            if (!res.ok) {
-                t.error = "foliage.clear: " + error;
-                notify(t.error, 2);
-            } else {
-                t.error.clear();
-                if (res.result.is_object() && res.result.contains("instances") &&
-                    res.result["instances"].is_number_integer()) {
-                    t.instances = res.result["instances"].get<long long>();
-                    t.instancesOf = w.id_of(e);
-                }
-            }
-        }
-    }
-    at_track("foliage:clear");
-    ImGui::SetItemTooltip(
-        "Remove every instance of this Foliage (one undo step, Ctrl+Z brings them back). The first click arms "
-        "the button, the second clears.");
-
-    ImGui::SeparatorText("Foliage");
-    if (!fc->instances.empty())
-        ImGui::TextWrapped("File: %s", fc->instances.c_str());
-    else
-        ImGui::TextDisabled("No instances file yet: the first stroke or Scatter all writes one next to the scene.");
-    if (t.instances >= 0 && t.instancesOf == w.id_of(e)) ImGui::Text("%lld instances", t.instances);
-    at_track("foliage:status");
-    ImGui::TextDisabled("Every stroke piece rewrites the whole file: a stroke sends a few pieces a second.");
-    if (!t.error.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1));
-        ImGui::TextWrapped("%s", t.error.c_str());
-        ImGui::PopStyleColor();
-        at_track("foliage:error");
-    }
-    ImGui::End();
 }
 
 }  // namespace fa::editor

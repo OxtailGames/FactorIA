@@ -11,14 +11,19 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 
+namespace fa {
+struct TerrainHeights;
+}
+
 namespace fa::editor {
 
 enum class TerrainMode { Off, Sculpt, Paint, Holes };
 enum class SculptTool { Raise, Lower, Smooth, Flatten };
 
 struct TerrainUi {
-    // ---- what the user picked (the panel)
+    // ---- what the user picked (the section)
     TerrainMode mode = TerrainMode::Off;
+    TerrainMode lastMode = TerrainMode::Sculpt;  // what the menu entry and the shortcut arm
     SculptTool sculpt = SculptTool::Raise;
     BrushSettings brush;
     float amount = 0.25f;     // raise / lower: metres a stamp changes the middle of the brush (terrain.sculpt `amount`)
@@ -68,5 +73,7 @@ float terrain_max_radius(Vec2 size, int planeSide);
 // The side, in texels, of the plane `mode` edits: the heights and the holes mask have `cells` (a sculpt or a holes stroke), the splat
 // maps `splatSide` (paint; 0 = none yet, terrain.paint makes them min(cells, 1024) wide).
 int terrain_plane_side(TerrainMode mode, int cells, int splatSide);
+// The same for the planes `heights` has now.
+int terrain_edited_plane_side(TerrainMode mode, const TerrainHeights& heights);
 
 }  // namespace fa::editor
