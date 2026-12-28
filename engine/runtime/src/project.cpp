@@ -2084,7 +2084,7 @@ constexpr const char* kSchemaText =
           "exclusiveMinimum": 0,
           "maximum": 64,
           "default": 1,
-          "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles; 1 is not told apart from the whole mesh in motion."
+          "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles, higher draws fewer."
         },
         "gpuDriven": {
           "type": "boolean",

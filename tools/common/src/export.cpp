@@ -1448,7 +1448,7 @@ std::vector<std::string> ExportReport::size_lines() const {
         std::uint64_t bytes = 0;
         for (const ExportClusters& c : meshClusters) bytes += c.bytes;
         std::string line = "Mesh clusters: " + std::to_string(meshClusters.size()) + " model(s), " + size_text(bytes) +
-                           " (render.meshClusters; nothing draws them yet)";
+                           " (render.meshClusters)";
         for (const ExportClusters& c : meshClusters)
             line += "\n  " + c.file + ".fclu: " + size_text(c.bytes) + ", " + std::to_string(c.triangles) +
                     " triangles, " + std::to_string(c.clusters) + " clusters, " + std::to_string(c.levels) +

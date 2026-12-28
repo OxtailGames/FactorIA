@@ -262,7 +262,7 @@ const std::vector<DocManifestEntry>& manifest() {
         {"assets-streaming", "Texture streaming by mip level: the memory budget, what streams, preload and limits.",
          aud({kGameAi, kUser, kEngineDev})},
         {"assets-mesh-clusters",
-         "Mesh clusters: dense static models cut into clusters at every level of detail; nothing draws them yet.",
+         "Mesh clusters: dense static models drawn as small clusters, chosen on the GPU by their error on screen.",
          aud({kGameAi, kUser, kEngineDev})},
         {"assets-virtual-textures",
          "Virtual textures: very large pictures on a mesh read by pages in a fixed memory budget.",

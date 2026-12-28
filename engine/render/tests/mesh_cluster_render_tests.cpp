@@ -371,7 +371,7 @@ TEST_CASE("mesh clusters: clip, both faces, a mirrored instance, a normal map, v
     shape.attributes = true;
     const std::string mesh = write_model("mc_mixed", shape);
     World w;
-    add_camera(w, {0, 0.4f, 4.6f});
+    const Entity cam = add_camera(w, {0, 0.4f, 4.6f});
     add_sun(w, {-12, 40, 0});  // low: a caster's cut coarser than its receiver's would stripe it
     add_mesh(w, mesh, {-1.3f, 0, 0});
     const Entity mirrored = add_mesh(w, mesh, {1.3f, 0, 0});
@@ -391,6 +391,12 @@ TEST_CASE("mesh clusters: clip, both faces, a mirrored instance, a normal map, v
     // The same scene captured twice gives the same picture.
     const Image again = frames(g, w, 1);
     CHECK(diff_images(allowed, again, 0.0f).maxError == 0.0);
+    // Far away under the same low sun: coarse casters and receivers, no stripes and nothing detached.
+    w.get<Transform>(cam)->position = {0, 1.2f, 14};
+    const Image farWant = whole(g, w);
+    const Image farGot = clustered(g, w, 1.0f);
+    MESSAGE("pixels off far away: " << off_pixels(farWant, farGot, 48) << " of " << covered(farWant));
+    CHECK(off_pixels(farWant, farGot, 48) <= covered(farWant) / 20);
 }
 
 TEST_CASE("mesh clusters: the GPU lists the clusters the CPU rule chooses, for twenty views") {

@@ -4,19 +4,24 @@ A dense static model (a scan, a sculpted rock, a cathedral facade) can be cut at
 triangles, with simplified copies of them at every level of detail, in one file (`.fclu`). A renderer can then draw
 fine clusters where the camera is near and coarse ones far away, on the same mesh, with no seam between them.
 
-**Nothing draws these files yet.** A game looks and runs the same with or without them. What exists today is the file,
-the check that says which models can have one, and the export that packs it. It is off by default.
+It is off by default, and a game that does not turn it on runs exactly as before.
 
 ## Turning it on
 
 Per project, in `factoria.json`:
 
 ```json
-{ "render": { "meshClusters": true } }
+{ "render": { "gpuDriven": true, "meshClusters": true } }
 ```
 
-With it on, `assets.import` makes the file of each model that can have one, and an export of a desktop game packs it
-beside the model as `<model>.fclu`. Web and mobile exports leave the files out.
+With `meshClusters` on, `assets.import` makes the file of each model that can have one, and an export of a desktop game
+packs it beside the model as `<model>.fclu`. Web and mobile exports leave the files out. Drawing the clusters also needs
+`gpuDriven`, and a GPU with compute shaders and indirect draws (`render.supports meshClusters`).
+
+| Setting of `render` | Meaning |
+|---|---|
+| `meshClusters` (false) | Make, ship and draw the clusters. |
+| `meshClusterError` (1) | How far, in pixels, the drawn surface may be from the model. Above 0, at most 64. 2 draws fewer triangles; 0.5 draws more. In a shadow map the same number counts in the map's texels. |
 
 Per model, the import setting `clusters` in `assets.json` (an entry's `import`):
 
@@ -92,7 +97,43 @@ Triangles with two corners on the same grid point have no area: they are left ou
 coordinates beyond 32,767 are clamped, with a warning.
 
 The coarser levels are simplifications. Each group of clusters stores how far it may be from the source mesh, in the
-model's units, and the choice of clusters for a camera keeps that distance under a chosen number of pixels on screen.
+model's units, and the choice of clusters for a camera keeps that distance under `meshClusterError` pixels on screen.
+
+## How it is drawn
+
+Every frame a compute shader picks, for each entity of a clustered model and for each view (the camera and each shadow
+map), the clusters whose error is small enough there, and leaves out those outside the view, facing away (one-sided
+materials) or behind the depth of this frame (with occlusion culling on the GPU). One indirect draw per material and
+pass draws what is left. A shadow is never coarser than what the camera would draw at that distance, so a surface does
+not stripe or lose its shadow.
+
+An entity is drawn as clusters when the GPU-driven path takes it
+([ARCHITECTURE_RENDERING_GPU_DRIVEN.md](../design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md), repository only) and its
+model has a cluster file that is on the GPU. Everything else is drawn as before, in the same frame:
+
+| Drawn whole | Why |
+|---|---|
+| Blended, `transmission` or `subsurface` materials | Drawn in order, or in a pass of their own. |
+| Custom materials with `vertex()` or `alphaMode: "clip"`, and `full` materials; `materials` per slot, buffers, per-instance values | Their vertex stage or their data is not the one the cluster programs have. A glTF material's own alpha mask is drawn as clusters. |
+| Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
+| `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
+| An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
+| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures, ray tracing or a headset; a render debug view other than the two below; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
+
+**`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
+
+**Loading.** The file is read and decoded on a worker thread and copied to the GPU in pieces of 4 MB a frame. Until it
+is there, the mesh is drawn whole. If it cannot be used (missing, damaged, made from other materials or another size of
+model, no room) the mesh stays whole and one warning says why and what to do. All the models on the GPU together take at
+most 512 MiB. A model changed on disk replaces its clusters in one step.
+
+**Limits.** Up to 32 materials and 32 levels per model. One list of chosen clusters (a material of a mesh, in a view)
+holds 262,144; a view that wants more draws that mesh with its coarsest clusters in that frame (no hole) and uses a
+larger error until the list fits again. `game.render_stats` counts these as `fallbacks`.
+
+**Seeing it.** `game.render_stats` has `meshClusters {instances, clustersTested, clustersDrawn, triangles, bytes,
+fallbacks}` while clusters are drawn (read back from the GPU a few frames later). `render.debug_view` with `clusters` or
+`clusterLevels` paints each cluster, or each level, in a colour of its own.
 
 ## Numbers
 

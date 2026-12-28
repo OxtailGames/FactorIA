@@ -447,9 +447,9 @@ TEST_CASE("render.supports answers with a status, or says there is no renderer, 
     } else {
         CHECK(
             r.result["features"].size() ==
-            90 +
+            91 +
                 std::size_t(
-                    kPostEffectCount));  // the softwareRays row of M126.3, 8 capabilities and engine features, 21 lighting rows of M73, 10 of M74, 8 of M75, 5 of M76, 3 of M78, 3 low-latency rows, 3 frame generation rows, 1 DLSS Ray Reconstruction row, 2 ray tracing rows of M79, lowRes, retro3d and 5 display screen rows of M80, the hair row of M82, the billboards row of M109, the water3d row of M109, the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo and xrFoveation rows of M124, the raytracingTextures row of M125, the virtualShadows, lightFunctions and translucentShadows rows of M127, the virtualTextures and groundTexture rows of M128, the indirectDraws and gpuDriven rows of M129, the giGather row of M126.4
+                    kPostEffectCount));  // the softwareRays row of M126.3, 8 capabilities and engine features, 21 lighting rows of M73, 10 of M74, 8 of M75, 5 of M76, 3 of M78, 3 low-latency rows, 3 frame generation rows, 1 DLSS Ray Reconstruction row, 2 ray tracing rows of M79, lowRes, retro3d and 5 display screen rows of M80, the hair row of M82, the billboards row of M109, the water3d row of M109, the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo and xrFoveation rows of M124, the raytracingTextures row of M125, the virtualShadows, lightFunctions and translucentShadows rows of M127, the virtualTextures and groundTexture rows of M128, the indirectDraws, gpuDriven and meshClusters rows of M129, the giGather row of M126.4
         r = c.call("render.supports", Json::parse(R"({"feature":"bloom"})"));
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         CHECK(r.result["feature"] == "bloom");
@@ -565,7 +565,7 @@ TEST_CASE("render.debug_view: the schema's views are the renderer's table and th
     for (std::size_t i = 0; i < infos.size(); ++i) CHECK(view["enum"][i] == infos[i].name);
     // Every value of the enum is in the table, under a name of its own that gives the value back.
     int count = 0;
-    for (int v = int(DebugView::None); v <= int(DebugView::SoftwareCache); ++v, ++count) {
+    for (int v = int(DebugView::None); v <= int(DebugView::ClusterLevels); ++v, ++count) {
         const auto dv = static_cast<DebugView>(v);
         const std::string name = debug_view_name(dv);
         INFO(v << " " << name);

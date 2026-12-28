@@ -3,8 +3,8 @@
 A part of [ARCHITECTURE.md](ARCHITECTURE.md). The user's page is
 [docs/assets/ASSETS_MESH_CLUSTERS.md](../assets/ASSETS_MESH_CLUSTERS.md).
 
-A dense static mesh becomes a hierarchy of small triangle clusters, written to a file of fixed-size pages. This is CPU
-work only: nothing in `engine/render` reads it. The code is in `engine/scene`:
+A dense static mesh becomes a hierarchy of small triangle clusters, written to a file of fixed-size pages. The builder
+and the file are CPU work in `engine/scene`; `engine/render` draws them ("Drawing" below). The code of the first part:
 
 | File | What it holds |
 |---|---|
@@ -110,7 +110,56 @@ levels, one root of 98 triangles, 14.8 bytes per source triangle, 108 pages; one
 at the median and 0.3 ms at worst. `FA_CLUSTER_MEASURE=1000` with the cases `mesh clusters: measure` and
 `mesh cluster file: measure` of `fa_test_scene` prints these.
 
+## Drawing
+
+`render.meshClusters` with `render.gpuDriven`. Code: `engine/render/src/renderer_clusters.{h,cpp}` (the store and the
+compute passes), `renderer_gpu_scene.cpp` (which instances, which lists), `shaders/cluster_cull.glsl` and
+`shaders/mesh_cluster.glsl`. Which entities are eligible is written on the user's page.
+
+**The store.** `ClusterStore` finds a model's file (the project cache, or the package entry `<model>.fclu`) and, on a job
+worker, reads it, decodes every page and packs one buffer of 32-bit words: header, parts, levels, root clusters, 12 words
+a cluster (sorted by level, stable in file order), 5 a group, the vertices and one word a triangle. The main thread only
+copies it, `kClusterUploadBytes` (4 MiB) a frame. A vertex is 3 floats of position, the normal and the tangent in an
+octahedral word each, 2 floats of UV and an RGBA8 colour. The second UV set is not uploaded: the GPU-driven path takes
+no material that reads it. The bounds and the materials of the file are compared with the loaded mesh, so a file of
+another version of the model is refused. A cluster part is bound to the first `SubMesh` of its material; the others of
+that material draw nothing, since their geometry is in the part. Every model has a buffer of its own, under one budget
+(`kClusterBudgetBytes`, 512 MiB); a shared pool of pages comes with streaming. A reload makes a new buffer and swaps it,
+so no frame reads old tables with new pages.
+
+**The cut.** After `gpu_cull.glsl`, for every list of instances it made for a clustered mesh:
+
+1. `cluster_expand`, one thread per instance, appends runs of 64 clusters of the levels the instance can take (a level is
+   skipped when every group that replaces it is small enough even at the near side, or none that made it is even at the
+   far side).
+2. `cluster_cull`, one thread per cluster of a run: the rule of `choose_clusters` (`group` small enough, `parent` not),
+   then the normal cone, the frustum, the range of a local light and the depth pyramid. Survivors go to the list of their
+   part as (instance, cluster).
+3. `cluster_finish` writes the arguments of the next dispatch and one indirect draw per part.
+
+The eye stays in world space and the spheres come to it: a non-uniform scale uses the largest axis, for the radius and
+the error, and the normal cone is not tested on an instance whose axes differ by more than 0.1 %. A mirrored instance
+needs no rule of its own: its matrix mirrors the cone's axis with the normals, and the draw turns the front face. The
+near distance is the camera's near plane. A shadow view has pixels of its own (texels of the map) and also keeps the
+camera's error, so a caster is never coarser than its receiver.
+
+**Full lists.** A list holds `kClusterListCap` (2^18) entries. When one does not fit, the draw of that part is made of
+the root clusters of every instance (the vertex stage reads them from the roots table: nothing is missing), and the
+pixel error grows by half, up to 16 times, until the lists fit; it comes back by 2 % a frame. The counters come back by
+an asynchronous read.
+
+**Drawing.** The programs pull their vertices: the index buffer holds 0 to 383 and a cluster of fewer than 128 triangles
+repeats its last corner (degenerate triangles). They are programs of their own, made of the cluster vertex stage and the
+fragment stage of the mesh program (or of the clip programs), so the plain meshes' programs do not change. One indirect
+draw per part and pass: depth prepass, G-buffer, main and each shadow map. Motion vectors come from the previous matrix
+of the GPU scene's records.
+
+**Cached shadow pages.** Virtual shadow maps keep a scene on the CPU path, so no cached page holds clusters today. When
+they do, a page's key will need what picks the cut: the model's cluster buffer (a reload changes it), the pixel error,
+the texels per unit of the page's level, and the camera distance bound (the cut of a caster changes when the camera
+moves closer), rounded to steps so that a still camera keeps its pages.
+
 ## Not done
 
-Nothing draws the clusters, nothing streams the pages at run time, and there is no displacement. Skinned and morphed
-meshes are not clustered. Collision and ray tracing geometry are the model's own.
+Nothing streams the pages at run time, there is no visibility buffer or mesh shader path, and there is no displacement.
+Skinned and morphed meshes are not clustered. Collision and ray tracing geometry are the model's own.
