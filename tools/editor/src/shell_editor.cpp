@@ -30,14 +30,14 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_,   &showHierarchy_,    &showInspector_,   &showConsole_,     &showProject_,
-            &showAi_,         &showFeedback_,     &showProfiler_,    &showAnimation_,   &showBoneTools_,
-            &showImage_,      &showVector_,       &showSound_,       &showMusic_,       &showModeler_,
-            &showParticle_,   &showLevelGen_,     &showPostFx_,      &showGraph_,       &showSceneSettings_,
-            &showLightmap_,   &showTerrainTool_,  &showCells_,       &showFoliageTool_, &showGraphics_,
-            &showTimeline_,   &showModelCompare_, &showTilemapTool_, &showDialogue_,    &showTable_,
-            &showDressup_,    &showSplineTool_,   &showWorldMap_,    &showVoxel_,       &showLevel_,
-            &showScenePaint_, &showSoftTool_,     &showDevices_,     &showVehicle_};
+    return {&showViewport_,   &showHierarchy_,   &showInspector_, &showConsole_,     &showProject_,
+            &showAi_,         &showFeedback_,    &showProfiler_,  &showAnimation_,   &showBoneTools_,
+            &showImage_,      &showVector_,      &showSound_,     &showMusic_,       &showModeler_,
+            &showParticle_,   &showLevelGen_,    &showPostFx_,    &showGraph_,       &showSceneSettings_,
+            &showLightmap_,   &showTerrainTool_, &showCells_,     &showFoliageTool_, &showGraphics_,
+            &showTimeline_,   &showTilemapTool_, &showDialogue_,  &showTable_,       &showDressup_,
+            &showSplineTool_, &showWorldMap_,    &showVoxel_,     &showLevel_,       &showScenePaint_,
+            &showSoftTool_,   &showDevices_,     &showVehicle_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -135,6 +135,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("animation", [this] { declare_animation_panel(); }, true);
     shell_->set_panel_body("vector", [this] { declare_vector_panel(); });
     shell_->set_panel_body("graph", [this] { declare_graph_panel(); });
+    shell_->set_panel_body("modeler", [this] { declare_modeler_panel(); });
     shell_->set_panel_body("voxel", [this] { declare_voxel_panel(); }, true);
     shell_->set_panel_body("level", [this] { declare_level_panel(); }, true);
     quick_.emplace();

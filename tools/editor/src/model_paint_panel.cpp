@@ -71,6 +71,11 @@ ModelPaintTool& Editor::model_paint_tool() {
             return r;
         });
         if (autotest_) u.paint->set_async(false);
+        // the files are written on the tool's own thread; what the command changed is noted here
+        u.paint->set_written([this](const std::string& name, const Json& args, const CommandResult& r) {
+            after_command(name, args, r);
+        });
+        u.paint->set_held([this] { return modeler_baking(); });
     }
     return *u.paint;
 }
@@ -78,6 +83,7 @@ ModelPaintTool& Editor::model_paint_tool() {
 void Editor::model_paint_tick(ModelerModel& m) {
     ModelerUi& u = modeler_;
     if (!u.paint || showScenePaint_) return;  // (the brush is in the viewport: scene_paint_tick runs the tool)
+    if (modeler_baking()) return;             // a stroke is written once the bake has read the files
     ModelPaintTool& t = *u.paint;
     t.overwrite = u.overwriteBaked;
     if (!u.painting && t.stroking()) t.cancel();  // (a stroke already let go is still written)
@@ -88,6 +94,7 @@ void Editor::model_paint_tick(ModelerModel& m) {
 }
 
 void Editor::model_paint_outcome(const ModelPaintOutcome& out) {
+    if (out.later) return;  // its command runs on the tool's thread: take_outcome() gives the result
     if (!out.ok) {
         if (modeler_.paint) modeler_.paint->say(out.error);
         notify(out.error, 2);
@@ -160,8 +167,6 @@ void Editor::model_paint_apply_undo(const Json& entry, bool forward) {
 }
 
 // ------------------------------------------------------------------------------------------------------------- controls --
-void Editor::draw_model_paint_params(ModelerModel& m) { draw_model_paint_controls(m.path()); }
-
 void Editor::draw_model_paint_controls(const std::string& doc) {
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
@@ -415,17 +420,6 @@ void Editor::draw_model_paint_controls(const std::string& doc) {
 }
 
 // --------------------------------------------------------------------------------------------------------------- canvas --
-void Editor::model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered) {
-    ModelPaintTool& t = model_paint_tool();
-    const PaintHitAt hit_at = [&](float x, float y) {
-        Vec3 origin, direction;
-        camera.ray(double(x - x0), double(y - y0), origin, direction);
-        return t.raycast(origin, direction);
-    };
-    model_paint_stroke_input(hit_at, ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left),
-                             hovered || ImGui::IsItemActive());
-}
-
 void Editor::model_paint_stroke_input(const PaintHitAt& hit_at, bool pressed, bool watching) {
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
@@ -476,17 +470,6 @@ void Editor::model_paint_stroke_input(const PaintHitAt& hit_at, bool pressed, bo
     u.paintLastX = mouse.x;
     u.paintLastY = mouse.y;
     if (!down) t.release();
-}
-
-void Editor::model_paint_overlay(const ModelViewCamera& camera, float x0, float y0) {
-    const PaintToScreen project = [&](Vec3 point, float& x, float& y) {
-        double sx = 0, sy = 0, depth = 0;
-        if (!camera.project(point, sx, sy, depth)) return false;
-        x = x0 + float(sx);
-        y = y0 + float(sy);
-        return true;
-    };
-    model_paint_draw_brush(project, x0, y0);
 }
 
 void Editor::model_paint_draw_brush(const PaintToScreen& project, float x0, float y0) {

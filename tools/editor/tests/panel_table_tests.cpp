@@ -73,7 +73,6 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"lightmap", "right panel, on the level's name"},
     {"graphics", kSettings},
     {"feedback", kHelp},
-    {"modelCompare", "Model"},
 };
 
 // The windows that are not panels of the dock. `source`: the file that opens it.

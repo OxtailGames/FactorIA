@@ -23,6 +23,7 @@
 #include "frame_strings.h"
 #include "image_strings.h"
 #include "material_graph_strings.h"
+#include "modeler_strings.h"
 #include "vector_strings.h"
 
 namespace fa::editor {
@@ -97,8 +98,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("graphics", kHelp, "The project's graphics preset and upscaler in factoria.json, with Save and Revert"),
     FA_ABOUT("timeline", kFile,
              "The *.timeline.json of the selected entity's Timeline: tracks on one ruler, a playhead and Check"),
-    FA_ABOUT("modelCompare", kFile,
-             "Two models side by side from one camera, with the numbers of assets.compare_models"),
     FA_ABOUT("tilemapTool", kSelection,
              "Paint tiles or logic values on the selected Tilemap layer: brush, line, rectangle, fill, stamp"),
     FA_ABOUT("dialogue", kFile,
@@ -168,8 +167,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
          460},
         {"graphics", "Graphics", "Graphics", "editor.panel.graphics"_k, Icon::Camera, kLower, 420, 520},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
-        {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kCentre, 640,
-         600},
         {"tilemapTool", "Tilemap tool", "Tilemap tool", "editor.panel.tilemapTool"_k, Icon::Grid, kLower, 340, 460},
         {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
@@ -217,6 +214,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", image_strings(), "tools/editor/src/image_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", material_graph_strings(), "tools/editor/src/material_graph_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", model_panel_strings(), "tools/editor/src/modeler_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", vector_strings(), "tools/editor/src/vector_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

@@ -1,5 +1,5 @@
-// The logic of the editor's "Model compare" window with no ImGui: two models side by side (before and after an export, a LOD, a simplified or
-// compressed copy), looked at from ONE camera, in the same view mode. modeler_before_after_panel.cpp draws it; modeler_tests.cpp and the
+// The logic of the Model panel's "Before and after" view, with no drawing: two models side by side (before and after an export, a LOD, a simplified or
+// compressed copy), looked at from ONE camera, in the same view mode. modeler_panel_view.cpp and modeler_panel_more.cpp show it; modeler_tests.cpp and the
 // autotest drive it.
 //
 // Orbiting or zooming on either picture changes the one camera, so both pictures move together. The camera frames the union of both bounds
@@ -61,6 +61,7 @@ public:
     std::uint64_t request() const { return request_; }  // counts open() calls
     // The two meshes, null until a load is ready.
     const ModelCompareSides* sides() const { return sides_.get(); }
+    std::shared_ptr<const ModelCompareSides> shared_sides() const { return sides_; }  // for a picture drawn aside
     // {"before", "after", "differences"} as assets.compare_models returns them (null until ready).
     const Json& numbers() const { return numbers_; }
     // The sphere that frames both models: the union of their bounds.

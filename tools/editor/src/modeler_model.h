@@ -165,11 +165,17 @@ public:
     // ---- files ------------------------------------------------------------------------------------------------------
     // Bakes the .glb next to the document (model.bake).
     ModelerEditOutcome save();
+    // The same in two halves, for a caller that runs the command on its own thread: its arguments (nothing when there
+    // is nothing to bake: status() says why) and what its result means.
+    std::optional<Json> save_args();
+    ModelerEditOutcome saved(const CommandResult& result);
     void set_overwrite_on_save(bool on) { overwriteOnSave_ = on; }
     // The .glb model.bake writes ("" when the document names none).
     std::string baked_path() const;
     // model.check of the file: the findings the panel lists (null on failure; error in `checkError`).
     Json check();
+    std::optional<Json> check_args();  // check() in two halves, as save()
+    Json checked(const CommandResult& result);
     const std::string& check_error() const { return checkError_; }
 
     // ---- the mesh the viewport draws ----------------------------------------------------------------------------------
@@ -247,17 +253,24 @@ private:
     std::uint64_t builtFor_ = 0, failedFor_ = 0;
     std::uint64_t buildRev_ = 0;
     ModelerBuildPtr build_;
+    struct Evaluated {
+        ModelerBuildPtr build;
+        std::string error;
+        std::map<std::string, std::pair<int, int>> textureSizes;
+    };
+    void abandon_job();  // the evaluation in flight is not wanted: left to end by itself
     int evals_ = 0;
     double evalMs_ = 0;
     ModelViewMode viewMode_ = ModelViewMode::Shaded;
-    std::uint64_t viewModeRev_ = 0, texSizesFor_ = ~0ULL;  // texSizesFor_: the buildRev_ texSizes_ was read for
+    std::uint64_t viewModeRev_ = 0;
     std::map<std::string, std::pair<int, int>> texSizes_;
     struct Running {
-        std::future<std::pair<ModelerBuildPtr, std::string>> future;
+        std::future<Evaluated> future;
         std::uint64_t rev = 0;
         double startedMs = 0;
         bool valid = false;
     } running_;
+    std::vector<std::future<Evaluated>> abandoned_;
 };
 
 // ---- "New tree" (docs/modeling/MODELING_SHAPES.md, "Trees"): the arguments of tree.create the panel's row builds ---------------------------

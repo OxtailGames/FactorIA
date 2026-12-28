@@ -12,7 +12,13 @@ the mesh the document evaluates to with the same software renderer as `model.pre
 document is evaluated again on a worker thread (the last request wins) and the previous picture stays until the new one is ready. The panel reads the file
 again by itself when it changes on disk and no gesture is running; the undo steps stay.
 
-- **Toolbar.** The document (a menu of the project's `*.model.json`), **Save**, **Overwrite** (bake over a `.glb` no document made; off by default), **Reload**.
+The panel has the operation tree on the left, the picture in the middle and a column of sections on the right (**Parameters**, **Parts**, **Knobs**, **Compare with
+reference**, **Before and after**; **Paint** and **Draw** put their own sections there). In a panel narrower than 640 units the right column is behind the **Tools**
+button, which shows it in place of the tree. The picture is drawn on a thread: the window never waits for it, the last one stays until the new one is ready, and while
+you orbit or drag a value it is drawn at half size, then in full when you let go. **Save** and **Check** run aside too, with the buttons greyed out until they end.
+Escape, or leaving the panel, gives up a drag, a stroke or an outline point being moved.
+
+- **Toolbar.** The document (a menu of the project's `*.model.json`), **Save**, **Replace foreign file** (lets Save bake over a `.glb` no document made; off by default), **Reload**.
 - **New tree.** A row under the toolbar, there also while no document is open: a preset combo (oak, conifer, palm, bush, dead, grass), **seed** with a **Dice** button (the next seed
   of the editor's own repeatable generator, 0 to 9999: never `rand()` and never a clock), **height m** (0.05 to 100; 0 leaves it to the preset) and **Impostor** (also bakes the impostor
   atlas, which takes longer). **Create** runs `tree.create` in a child `factoria` (the editor never waits for the bake; **Cancel** and the seconds elapsed show while it runs) into a new
@@ -20,9 +26,9 @@ again by itself when it changes on disk and no gesture is running; the undo step
   document opens in the panel: its `seed`, `height`, `trunkRadius`, `detail`, `leafSize` and `leafDensity` knobs are the sliders of the Knobs section, and Save bakes it again after a
   change. The command's message shows under the row when it is refused (no `factoria` next to the editor, a folder that cannot be written, ...). Creating files is not an undo step
   (like Make variants): the files stay until you delete them. The row is greyed out while the game plays or a run is going; in a narrow window it wraps onto a second line.
-- **Operation tree.** Every node in document order, indented by depth, with a checkbox for `enabled` (off leaves the node and what is below it out of the
+- **Operation tree.** Every node in document order, indented under its group or modifier (which fold), with a checkbox for `enabled` (off leaves the node and what is below it out of the
   model). Picking a node highlights its part in the viewport and lists its parameters. **Add** (an operation of the catalog) adds a node into the picked group
-  or modifier, else at the end of the top level; **Remove** takes the picked node out. The part list under the tree picks a part directly; the viewport does
+  or modifier, else at the end of the top level; **Remove** takes the picked node out. The **Parts** section picks a part directly; the viewport does
   not pick by clicking.
 - **Viewport.** Drag to orbit, wheel to zoom, **Shaded** / **Wire**, **Figure** (the 1.8 m reference figure) and **Reset view**. The highlighted part is orange and a
   back face is dark red.
@@ -33,15 +39,14 @@ again by itself when it changes on disk and no gesture is running; the undo step
   modes draw no wireframe, ground, figure or highlight, so those options are greyed out while one is picked. The mode only changes the picture, never the document, the
   evaluation or the undo steps, and the picture is made again only when the mode (or anything else it shows) changes. UV density reads the sizes of the textures a model names once
   per evaluation.
-- **Compare buttons.** **Compare with exported .glb** and **Compare with LOD 1** (next to the view modes) open the Model compare window on this document and on the `.glb` the
-  last Save baked, or on its first level of detail (`<name>.lod1.glb`, written by `model.generate_lods`); a button is greyed out, with the reason as its tooltip, while its file does
-  not exist. The window opens in the mode the panel is looking in.
+- **Compare buttons.** **Compare with exported .glb** and **Compare with LOD 1** (in the **Before and after** section) show [Before and after](#before-and-after) for this document
+  and the `.glb` the last Save baked, or its first level of detail (`<name>.lod1.glb`, written by `model.generate_lods`); a button is greyed out, with the reason as its tooltip,
+  while its file does not exist. The two pictures start in the view mode the panel is looking in.
 - **Parameters.** The fields of the picked node from `model.info {}`: a slider (with the field's range) for a number or integer, a checkbox, a slider per axis
   for a vector, a combo for a choice, a text box for a string, and a reset button per field that removes it (back to its default). Fields with no widget
   (lists of points, nested documents) are listed read-only with the `model.edit` call that changes them. Dragging a slider changes a copy the viewport follows;
   letting go makes ONE `model.edit set`.
-- **Knobs.** A document with `knobs` ([MODELING.md](../MODELING.md), "Knobs") lists them: with nothing picked the **Knobs** section is open in the right-hand panel,
-  with a node picked it is a folded **Knobs (N)** header above the tree. Each knob has the widget its type asks for (a slider when it has `min` and `max`, else a drag field; a combo for
+- **Knobs.** A document with `knobs` ([MODELING.md](../MODELING.md), "Knobs") lists them in the **Knobs (N)** section of the right column. Each knob has the widget its type asks for (a slider when it has `min` and `max`, else a drag field; a combo for
   `choices`; a check box for a switch; a text box or combo for text; a colour editor), and its doc string plus the first reference that uses it as the tooltip. Dragging changes only the view
   (the same live copy as a parameter slider); letting go makes ONE `model.edit knob` that writes the knob's `default` and one undo step. The value of one asset is not a
   document edit: `model.bake` with `knobs` records it. **remove** runs `remove_knob`, which refuses a knob a node still uses and says where. **+ Knob** opens a form (name, type, default,
@@ -54,7 +59,7 @@ again by itself when it changes on disk and no gesture is running; the undo step
   and whether to replace the files of an earlier run. **Make variants** runs `model.variants` on the document as it is on disk (every edit is already written), then `review.sheet` on the
   result, each in a child `factoria` process so the editor never waits (the project switch and Cancel stop it), and opens the sheet in the assistant's panel (EDITOR_REVIEW.md, "Review sheets"); picking a variant there bakes it.
   Without a `factoria` executable next to the editor (or `FA_FACTORIA_EXE`) the form says so instead of running.
-- **Compare with reference.** **Compare with reference...** (above the picture of the model) measures the model against a picture of the project
+- **Compare with reference.** The **Compare with reference...** section measures the model against a picture of the project
   (`model.compare_reference`, [MODELING_GAME.md](../modeling/MODELING_GAME.md), "Compare with a reference picture"). Pick the picture (type its path, drop a file from the Project panel, or use the
   list button), the side it was drawn from (front, back, left, right, three_quarter, top) and press **Compare**: the command runs in a child `factoria` on the document as it is on disk (every edit is
   already written), so the window never waits, **Cancel** stops it, and without a `factoria` executable the section says so. The result is several numbers, never one score: the overlap and the shares
@@ -67,19 +72,20 @@ again by itself when it changes on disk and no gesture is running; the undo step
 
 A change a command refuses (a value out of range, an unknown field) is shown in the panel's status line with the command's hint and the file stays as it was.
 
-### Model compare window
+### Before and after
 
-Panels > Model compare shows two models side by side, an original and its export, a LOD, a simplified or a compressed copy. Each side is a project-relative `.glb`, `.gltf` or
-`*.model.json`: type the path or pick it from the list of the project's models, then **Compare**; the Model panel's **Compare with exported .glb** and **Compare with LOD 1** fill the
-two paths for you. The two models are read in the background (a document is evaluated, a `.glb` parsed; the same function `assets.compare_models` uses, so it reads a quantised or
-compressed `.glb` as the game does, and a side may have up to 2,000,000 triangles); a failure shows the command's message and hint, and a request replaced while it loads is dropped.
-Closing the window with its X forgets both models and drops a load in flight; opening another project clears the two paths.
+The **Before and after** button over the picture (or the two **Compare** buttons above) shows two models side by side, an original and its export, a LOD, a simplified or a
+compressed copy; **Model** goes back to the document. Each side is a project-relative `.glb`, `.gltf` or `*.model.json`: in the **Before and after** section type the path or
+pick it from the list of the project's models, then **Compare**; **Compare with exported .glb** and **Compare with LOD 1** fill the two paths for you. The two models are read
+in the background (a document is evaluated, a `.glb` parsed; the same function `assets.compare_models` uses, so it reads a quantised or compressed `.glb` as the game does,
+and a side may have up to 2,000,000 triangles); a failure shows the command's message and hint, and a request replaced while it loads is dropped. Closing the Model panel
+forgets both models and drops a load in flight; opening another project clears the two paths.
 
 - **One camera.** Both pictures are made by ONE camera that frames the union of both bounds, so a model that shrank shows smaller instead of rescaled. Dragging over either picture
   orbits it, the wheel zooms it, and the other picture moves with it; **Ortho** and **Reset view** are shared too. The two panes always have the same size (side by side, or one above the
-  other when that leaves them larger), so the scale is the same on both whatever the window's shape.
-- **One mode.** The same view modes as the Model panel (Shaded, Normals, UV density, Overdraw, with the legend) apply to both pictures. Each picture is made again only when the load, the mode or the camera
-  changes, and both in the same frame.
+  other in a room taller than it is wide), so the scale is the same on both whatever the window's shape.
+- **One mode.** The same view modes as the Model picture (Shaded, Normals, UV density, Overdraw, with the legend) apply to both pictures. Each picture is made again only when the load, the mode,
+  the camera or its size changes.
 - **Numbers.** Triangles, vertices, materials and file bytes of each side with how much the file shrank are the values `assets.compare_models` returns (`before`, `after` and `differences`
   come from the same function). `fileBytes` is the named file alone: a `.gltf`'s `.bin` and textures are not counted. When a side is a model document its file size is the recipe's, so the line says
   there is no size saving instead of a percentage.
@@ -90,8 +96,8 @@ Viewing is local: nothing in the project is written, and no command runs.
 slider (one `model.edit`, one undo step) and walks Undo and Redo through the editor's stack, picks a part in the list, adds a node, switches it off and removes it,
 orbits the view with the mouse, shows the figure and runs Check, and saves (the `.glb` exists). It is in the shortest shard.
 
-Section M8 covers the view modes and the Model compare window: Normals picked in the Model panel makes its picture again once, Compare with LOD 1 (a LOD made by
-`model.generate_lods`) opens the window on the document and its LOD in that mode with both pictures drawn, a mode picked in the window and a drag over the after picture each change both
+Section M8 covers the view modes and Before and after: Normals picked in the Model panel makes its picture again once, Compare with LOD 1 (a LOD made by
+`model.generate_lods`) shows the document and its LOD in that mode with both pictures drawn, a mode picked there and a drag over the after picture each change both
 pictures, and both panes stay made for the same state of the view. It is in the shard with the fewest frames.
 
 Section M6 covers the knobs and variants: a kit document with a `width` knob, its slider dragged (the view follows, one undo step when it is let go, Undo and Redo), a bound

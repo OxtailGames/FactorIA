@@ -1,4 +1,4 @@
-// Autotest section M8: the Model panel's view modes and the Model compare window (docs/editor/EDITOR_ANIMATION.md, "Model compare window").
+// Autotest section M8: the Model panel's view modes and its "Before and after" view (docs/editor/EDITOR_ANIMATION.md, "Before and after").
 // Each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script, called by at_build_tools_script in the order of
 // the full run (autotest_sections.h).
 #include <algorithm>
@@ -22,7 +22,7 @@ namespace stdfs = std::filesystem;
 
 void Editor::at_section_M8(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // A model and its first LOD (model.generate_lods) are opened in the Model compare window by the Model panel's "Compare with LOD 1"
+    // A model and its first LOD (model.generate_lods) are shown in the Model panel's "Before and after" view by its "Compare with LOD 1"
     // (real clicks). Both panes are drawn from one camera in the mode the Model panel had; switching the mode and orbiting over the AFTER pane
     // change BOTH pictures, and the two stay made for the same revision of the one view. Every wait is a condition, not a frame count.
     struct Ms {
@@ -46,18 +46,19 @@ void Editor::at_section_M8(AtScript& at) {
     };
     auto panel_ready = [this] {
         const ModelerModel* m = modeler_.model.get();
-        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0 &&
-               !m->has_live();
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+               !modeler_drawing() && !m->has_live();
     };
     // Both panes show the latest state of the one view.
     auto panes_current = [this] {
         const ModelerCompare* c = modeler_.pair.get();
         const ModelerUi& u = modeler_;
-        return c && c->ready() && u.panePic[0].view != 0 && u.panePic[1].view != 0 &&
+        return c && c->ready() && u.paneRenders[0] > 0 && u.paneRenders[1] > 0 && !modeler_drawing() &&
                u.paneRevision[0] == c->revision() && u.paneRevision[1] == c->revision();
     };
     auto pane_centre = [this](int i) {
-        return Vec2{modeler_.paneX0[i] + modeler_.paneW * 0.5f, modeler_.paneY0[i] + modeler_.paneH * 0.5f};
+        const Rect& r = modeler_.paneRect[i];
+        return Vec2{(r.x + r.w * 0.5f) / dpi_, (r.y + r.h * 0.5f) / dpi_};
     };
 
     // ---- a model with a LOD: model.create, then model.generate_lods writes tree.lod1.glb next to the baked tree.glb
@@ -80,7 +81,7 @@ void Editor::at_section_M8(AtScript& at) {
         at_check(stdfs::exists(projectDir_ + "/assets/at-compare/tree.lod1.glb"), "...and wrote tree.lod1.glb");
         project_files_changed();
         showModeler_ = true;
-        showModelCompare_ = false;
+        modeler_.showPair = false;
         open_model_document(doc);
     });
     wait_until([this, panel_ready] {
@@ -106,10 +107,10 @@ void Editor::at_section_M8(AtScript& at) {
         at_check(modeler_.renderCount == ms->renders, "a view that did not change is not drawn again");
     });
 
-    // ---- Compare with LOD 1 opens the window on the document and its LOD, in the mode the panel had
+    // ---- Compare with LOD 1 opens the view on the document and its LOD, in the mode the panel had
     click_widget("mod:compare_lod");
     wait_until([this, panes_current] {
-        return showModelCompare_ && modeler_.pair && modeler_.pair->ready() && panes_current() &&
+        return modeler_.showPair && modeler_.pair && modeler_.pair->ready() && panes_current() &&
                at_visible("cmp:mode:overdraw");
     });
     step(3, [this, ms, doc] {
@@ -132,7 +133,7 @@ void Editor::at_section_M8(AtScript& at) {
     });
     snap("editor_model_compare.png");
 
-    // ---- a mode picked in the window changes BOTH pictures
+    // ---- a mode picked in that view changes BOTH pictures
     click_widget("cmp:mode:overdraw");
     wait_until([this, ms, panes_current] {
         return modeler_.pair && modeler_.pair->mode() == ModelViewMode::Overdraw &&
@@ -175,7 +176,7 @@ void Editor::at_section_M8(AtScript& at) {
 
     // ---- clean up
     step(2, [this, dir] {
-        showModelCompare_ = false;
+        modeler_.showPair = false;
         if (modeler_.pair) modeler_.pair->close();
         showModeler_ = false;
         modeler_close_document();

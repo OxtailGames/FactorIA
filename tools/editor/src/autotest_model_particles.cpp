@@ -67,8 +67,8 @@ void Editor::at_section_N3(AtScript& at) {
         // The document is open, evaluated, and the viewport drew that mesh.
         auto settled = [this] {
             const ModelerModel* m = modeler_.model.get();
-            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0 &&
-                   !m->has_live();
+            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+                   !modeler_drawing() && !m->has_live();
         };
         auto height_of = [this]() -> double {
             const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
@@ -97,7 +97,7 @@ void Editor::at_section_N3(AtScript& at) {
             at_check(m.valid() && m.rows().size() == 4,
                      "the panel opened the document with its four nodes in the tree");
             at_check(m.build() && m.build()->stats.triangles > 0, "...evaluated it to a mesh");
-            at_check(modeler_.renderCount > 0 && modeler_.picture.w > 0, "...and the viewport drew it");
+            at_check(modeler_.renderCount > 0 && modeler_.pictureWidth > 0, "...and the viewport drew it");
             at_check(at_visible("mod:check") && at_visible("mod:figure") && at_visible("mod:part:base") &&
                          at_visible("mod:part:top"),
                      "...with Check, the figure toggle and its two parts listed");
@@ -595,7 +595,7 @@ void Editor::at_section_O3(AtScript& at) {
         // small window, where the sheet skips the rows it does not show, so no single bone's key is waited for here.
         wait_until([this, settled] {
             return settled() && at_shown("a3:view") && at_shown("a3:bone:spine_1") && anim3d_.keysDrawn > 8 &&
-                   at_visible("a3:ruler");
+                   at_visible("a3:ruler") && anim3d_.renderCount > 0 && anim3d_.picture.w > 100;
         });
         step(3, [this, os, clipRel, clip_text] {
             const Anim3DModel& m = *anim3d_.model;
@@ -638,7 +638,7 @@ void Editor::at_section_O3(AtScript& at) {
             return Vec2{float(c.x + dx * std::cos(a) - dy * std::sin(a)),
                         float(c.y + dx * std::sin(a) + dy * std::cos(a))};
         });
-        wait_until(settled);
+        wait_until([this, os, settled] { return settled() && anim3d_.renderCount > os->renders; });
         step(3, [this, os, clip_text, bone_head_now] {
             const Anim3DModel& m = *anim3d_.model;
             at_check(undo_depth() == os->undo + 1, "the gizmo drag is one undo step");
