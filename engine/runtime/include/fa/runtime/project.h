@@ -183,6 +183,10 @@ struct ProjectSettings {
     // default. meshClusterError: how far from the whole mesh the chosen clusters may be on screen, in pixels.
     bool renderMeshClusters = false;
     float renderMeshClusterError = 1.0f;
+    // "render": {"clusterVisibility": "auto"} (M129.3): whether the clusters of an opaque mesh are drawn as ids first and
+    // their materials evaluated once per pixel after. "auto" (the default) does it where it was measured to be faster,
+    // "on" asks for it (the same places: elsewhere the clusters are drawn forward), "off" never.
+    std::string renderClusterVisibility = "auto";
     // "render": {"gpuDriven": true} (M129.1b, docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md): the static opaque meshes
     // are culled and drawn by the GPU. Off by default; where the backend cannot, the CPU path draws.
     bool renderGpuDriven = false;

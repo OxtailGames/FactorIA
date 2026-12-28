@@ -375,6 +375,7 @@ void Engine::Impl::apply_project_settings() {
     if (renderer) {
         renderer->set_gpu_driven(project.renderGpuDriven);
         renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError);
+        renderer->set_cluster_visibility(project.renderClusterVisibility);
     }
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
     input.set_gamepad_deadzone(float(project.inputDeadzone));
@@ -2088,6 +2089,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_path_tracer(I.pathTracer);     // the same
             I.renderer->set_gpu_driven(I.project.renderGpuDriven);  // needs the assets: set after init
             I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError);
+            I.renderer->set_cluster_visibility(I.project.renderClusterVisibility);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             I.renderer->set_shader_compile_wait(

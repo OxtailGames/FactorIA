@@ -109,7 +109,8 @@ Json ProjectSettings::to_json() const {
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
-        !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f) {
+        !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f ||
+        renderClusterVisibility != "auto") {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -179,6 +180,10 @@ Json ProjectSettings::to_json() const {
             render["meshClusterError"] = renderMeshClusterError;
         else
             render.erase("meshClusterError");
+        if (renderClusterVisibility != "auto")
+            render["clusterVisibility"] = renderClusterVisibility;
+        else
+            render.erase("clusterVisibility");
         if (renderGpuDriven)
             render["gpuDriven"] = true;
         else
@@ -202,6 +207,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("multiThreadRecording");
         j["render"].erase("meshClusters");
         j["render"].erase("meshClusterError");
+        j["render"].erase("clusterVisibility");
         j["render"].erase("gpuDriven");
         if (j["render"].empty()) j.erase("render");
     }
@@ -930,6 +936,16 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         double clusterError = s.renderMeshClusterError;
         FA_TRY(read_double(*it, "meshClusterError", "/render", clusterError, 0.0, true));
         s.renderMeshClusterError = float(std::min(clusterError, 64.0));
+        if (auto cv = it->find("clusterVisibility"); cv != it->end() && !cv->is_null()) {
+            const std::vector<std::string> modes = {"auto", "on", "off"};
+            const std::string mode = cv->is_string() ? cv->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return cv->is_string()
+                           ? make_error(at("/render/clusterVisibility") + ": there is no mode '" + mode + "'",
+                                        did_you_mean(mode, modes) + " \"auto\" (the default), \"on\" or \"off\".")
+                           : field_error("/render/clusterVisibility", "\"auto\", \"on\" or \"off\"", *cv);
+            s.renderClusterVisibility = mode;
+        }
         FA_TRY(read_bool(*it, "gpuDriven", "/render", s.renderGpuDriven));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
@@ -2078,6 +2094,12 @@ constexpr const char* kSchemaText =
           "type": "boolean",
           "default": false,
           "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one, and with render.gpuDriven the GPU picks and draws the clusters each instance needs at its size on screen, in the picture and in the shadow maps. false (the default) makes, ships and draws none. Per model: the import setting \"clusters\" of assets.json."
+        },
+        "clusterVisibility": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "render.meshClusters: draw the clusters of opaque meshes as ids first and evaluate each material once per pixel, so a dense scene with much overdraw costs less; the picture is the same. auto (the default) and on do it where it was measured to be faster (Metal on a Mac) and draw forward elsewhere; off always draws forward. render.supports says what this machine does."
         },
         "meshClusterError": {
           "type": "number",
