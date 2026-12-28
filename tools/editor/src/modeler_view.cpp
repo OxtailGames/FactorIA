@@ -190,20 +190,17 @@ void ModelPictureMaker::start() {
 }
 
 bool ModelPictureMaker::pump() {
-    bool arrived = false;
     if (job_.ready()) {
         ModelPicture done = job_.take();
         if (done.subject == subject_) {
             picture_ = std::move(done);
             ++drawn_;
-            arrived = true;
         }
     }
-    if (next_ && !job_.valid()) {
-        const std::uint64_t before = drawn_;
-        start();
-        arrived = arrived || drawn_ != before;
-    }
+    if (next_ && !job_.valid()) start();
+    // also a picture want() drew in place (no thread)
+    const bool arrived = drawn_ != seen_ && picture_.has_value();
+    seen_ = drawn_;
     return arrived;
 }
 

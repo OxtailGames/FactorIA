@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <utility>
 
 #include "fa/toolui/widgets/canvas.h"
 #include "fa/toolui/widgets/menus.h"
@@ -80,6 +81,54 @@ toolui::NodeDesc picture_node(Text name, std::shared_ptr<const toolui::Canvas> c
     d.decor.ring = true;
     d.canvas = std::move(canvas);
     return d;
+}
+
+std::string bytes_text(double bytes) {
+    if (bytes >= 1024.0 * 1024.0) return std::format("{:.2f} MB", bytes / (1024.0 * 1024.0));
+    return std::format("{:.1f} KB", bytes / 1024.0);
+}
+
+// What the two sides of a comparison differ in: the numbers of assets.compare_models, a label each, so they wrap.
+void numbers_row(Ui& ui, const ModelerCompare& c) {
+    const Json& n = c.numbers();
+    ui.row("numbers", bar());
+    const auto item = [&](std::string_view key, const Text& text) {
+        toolui::LabelProps p;
+        p.text = text;
+        p.tooltip = "editor.model.pair_numbers_tip"_k;
+        toolui::label(ui, key, p);
+    };
+    if (n.is_object() && n.contains("before") && n.contains("after") && n["before"].is_object() &&
+        n["after"].is_object()) {
+        const Json& before = n["before"];
+        const Json& after = n["after"];
+        const auto counts = [&](const char* key, toolui::TextKey text) {
+            if (!before.contains(key) || !after.contains(key)) return;
+            item(key, Text(text, Json{{"a", before[key].get<std::int64_t>()}, {"b", after[key].get<std::int64_t>()}}));
+        };
+        counts("triangles", "editor.model.pair_triangles"_k);
+        counts("vertices", "editor.model.pair_vertices"_k);
+        counts("materials", "editor.model.pair_materials"_k);
+        if (before.contains("fileBytes") && after.contains("fileBytes") && before["fileBytes"].is_number() &&
+            after["fileBytes"].is_number()) {
+            item("file", Text("editor.model.pair_file"_k,
+                              Json{{"a", bytes_text(before["fileBytes"].get<double>())},
+                                   {"b", bytes_text(after["fileBytes"].get<double>())}}));
+            const bool saved = n.contains("differences") && n["differences"].is_object() &&
+                               n["differences"].contains("bytesSavedPercent") &&
+                               n["differences"]["bytesSavedPercent"].is_number();
+            if (saved) {
+                const double percent = n["differences"]["bytesSavedPercent"].get<double>();
+                item("saved", Text(percent >= 0 ? "editor.model.pair_smaller"_k : "editor.model.pair_larger"_k,
+                                   Json{{"percent", std::format("{:.1f}", std::fabs(percent))}}));
+            } else if (c.sides() && (c.sides()->before.kind == ModelSideKind::Document ||
+                                     c.sides()->after.kind == ModelSideKind::Document)) {
+                // the numbers give null, not a percentage of a recipe
+                item("recipe", Text("editor.model.pair_recipe"_k));
+            }
+        }
+    }
+    ui.close();
 }
 
 }  // namespace
@@ -461,7 +510,14 @@ void ModelPanel::canvas(Ui& ui, const ModelPanelHost& host) {
     if (sized) {
         const auto [width, height] = picture_size(viewSize_);
         u_.viewK = last.w / static_cast<float>(width);
-        picture_.want(request(ui, host, width, height));
+        // The mode, the brush and the outline each have their own rows above the view: after a change of one the
+        // canvas has another height in the next build, so the picture is asked for then, once.
+        const int rows = static_cast<int>(m.view_mode()) * 4 + (u_.painting ? 2 : 0) + (u_.outline.on ? 1 : 0);
+        const bool moved = std::exchange(viewRows_, rows) != rows;
+        if (moved && picture_.picture())
+            ui.invalidate();
+        else
+            picture_.want(request(ui, host, width, height));
         if (picture_.pump()) {  // drawn here (tests, the autotest): it shows in this build
             const ModelPicture& p = *picture_.picture();
             if (shown_.show(p.image)) {
@@ -891,15 +947,8 @@ void ModelPanel::pair_view(Ui& ui, const ModelPanelHost& host) {
     }
     ui.close();
     legend(ui, c.mode());
-    {
-        toolui::LabelProps p;
-        p.text = literal_text(c.numbers());
-        p.tooltip = "editor.model.pair_numbers_tip"_k;
-        p.wrap = true;
-        p.layout.minWidth = 0.0f;
-        track("cmp:numbers", ui.child_id("numbers"));
-        toolui::label(ui, "numbers", p);
-    }
+    track("cmp:numbers", ui.child_id("numbers"));
+    numbers_row(ui, c);
 
     const std::string holder = ui.child_id("panes");
     const Rect room = ui.last_rect(holder);
@@ -913,8 +962,8 @@ void ModelPanel::pair_view(Ui& ui, const ModelPanelHost& host) {
     for (int i = 0; i < 2; ++i) {
         const std::string key = "pane" + std::to_string(i);
         toolui::Layout pane = grown();
-        pane.width = 0.0f;
-        pane.height = 0.0f;
+        // equal halves of the direction they share; the other size stretches (a 0 there would hide them)
+        (stacked ? pane.height : pane.width) = 0.0f;
         ui.column(key, pane);
         note(ui, "label",
              Text(i == 0 ? "editor.model.pair_before"_k : "editor.model.pair_after"_k,
@@ -924,7 +973,9 @@ void ModelPanel::pair_view(Ui& ui, const ModelPanelHost& host) {
         const bool sized = last.w >= 1.0f && last.h >= 1.0f;
         if (sized) {
             const toolui::Response r = ui.response(id);
-            if (r.dragging && (r.dragDelta.x != 0.0f || r.dragDelta.y != 0.0f) && !r.panDrag) {
+            // the delta of the builds where the drag begins and ends counts too
+            if ((r.dragging || r.dragStarted || r.dragEnded) && !r.panDrag &&
+                (r.dragDelta.x != 0.0f || r.dragDelta.y != 0.0f)) {
                 c.orbit(r.dragDelta.x, r.dragDelta.y);
                 ui.invalidate();
             }

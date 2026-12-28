@@ -134,7 +134,7 @@ std::vector<toolui::DropOption> options_of(const std::vector<std::string>& keys)
 void ModelPanel::side(Ui& ui, const ModelPanelHost& host) {
     ModelerModel& m = *host.model;
     const bool usable = m.is_open() && m.valid();
-    toolui::Layout out = model_ui::column(narrow_ ? 300.0f : 320.0f);
+    toolui::Layout out = model_ui::column(sideWidth_);
     ui.column("side", out);
     toolui::Layout area = filling();
     area.gap = toolui::Space::X4;
@@ -573,8 +573,7 @@ void ModelPanel::parts_section(Ui& ui, const ModelPanelHost& host) {
         p.layout.height = std::min(180.0f, static_cast<float>(parts.keys.size()) * 24.0f + 4.0f);
         p.layout.shrink = 0.0f;
         p.content = [this](Ui& u, const toolui::RowInfo& row) {
-            track("mod:part:" + (row.key == "(none)" ? std::string("none") : std::string(row.key)),
-                  std::string(u.scope()));
+            track("mod:part:" + (row.key == "(none)" ? std::string("none") : std::string(row.key)), u.child_id("name"));
             toolui::LabelProps l;
             l.text = literal_text(row.text);
             l.layout.grow = 1.0f;

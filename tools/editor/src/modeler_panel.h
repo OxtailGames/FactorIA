@@ -153,6 +153,7 @@ private:
     std::vector<std::pair<std::string, std::string>> nodes_;
     std::string root_, viewId_, shownPath_;
     bool wantsCanvas_ = false, narrow_ = false;
+    int viewRows_ = -1;  // which rows are above the view, to ask for the picture once they are laid out
     std::uint64_t serial_ = 1, stamp_ = 0, filesRevision_ = ~std::uint64_t{0};
     std::uint64_t diffSerial_ = 0;
     std::uint64_t paneWanted_[2] = {}, paneWantedRevision_[2] = {};  // what each pane last asked for
@@ -166,6 +167,7 @@ private:
     // the picture: its logical size and the pixels per point of the last build
     Vec2 viewSize_{}, paneSize_{};
     float scale_ = 1.0f;
+    float treeWidth_ = 260.0f, sideWidth_ = 320.0f;  // logical, from the panel's width
     double wheeled_ = -1.0;  // ui time of the last wheel step: the view counts as moving for a moment after it
     // the painted channel as the picture thread reads it, copied when it changes
     std::shared_ptr<const Image> atlas_;

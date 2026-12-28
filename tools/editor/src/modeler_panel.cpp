@@ -28,7 +28,7 @@ using model_ui::wide;
 
 namespace {
 
-constexpr float kNarrow = 820.0f;  // logical: below it the side column takes the tree's place when asked for
+constexpr float kNarrow = 640.0f;  // logical: below it the side column takes the tree's place when asked for
 
 std::string node_label(const ModelerRow& r) {
     std::string s = r.op;
@@ -209,6 +209,9 @@ void ModelPanel::declare(Ui& ui, const ModelPanelHost& host) {
     root_ = ui.child_id("model");
     const float width = ui.last_rect(root_).w / scale_;
     narrow_ = width > 0.0f && width < kNarrow;
+    // the two columns beside the view follow the panel's width, between a readable size and a wide one
+    treeWidth_ = width > 0.0f ? std::round(std::clamp(width * 0.24f, 180.0f, 260.0f)) : 260.0f;
+    sideWidth_ = width > 0.0f ? std::round(std::clamp(width * (narrow_ ? 0.5f : 0.32f), 240.0f, 320.0f)) : 320.0f;
     ui.open("model", root);
     ui.edit_target(m.path() + "#" + std::to_string(serial_));
     const ModelFileLists& files = host.files();
@@ -445,7 +448,7 @@ void ModelPanel::tree_bar(Ui& ui, const ModelPanelHost& host) {
 // --------------------------------------------------------------------------------------------------------------- tree --
 
 void ModelPanel::tree_column(Ui& ui, const ModelPanelHost& host) {
-    ui.column("left", column(narrow_ ? 220.0f : 260.0f));
+    ui.column("left", column(treeWidth_));
     note(ui, "title", "editor.model.operations"_k);
     operations(ui, host);
     findings(ui, host);
@@ -477,7 +480,7 @@ void ModelPanel::operations(Ui& ui, const ModelPanelHost& host) {
     props.content = [this](Ui& u, const toolui::RowInfo& row) {
         const auto it = tree_->byPointer.find(row.key);
         if (it == tree_->byPointer.end()) return;
-        track("mod:node:" + std::to_string(it->second), std::string(u.scope()));
+        track("mod:node:" + std::to_string(it->second), u.child_id("name"));
         toolui::LabelProps p;
         p.text = literal_text(row.text);
         p.dim = !tree_->rows[it->second].enabled;

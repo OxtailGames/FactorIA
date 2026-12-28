@@ -431,6 +431,13 @@ Json pair_texts() {
          "Pick two models and press Compare, or open a model in the Model panel and use its \"Compare with exported "
          ".glb\" or \"Compare with LOD 1\"."},
         {"pair_loading", "loading {before} and {after}..."},
+        {"pair_triangles", "Triangles {a} -> {b}"},
+        {"pair_vertices", "Vertices {a} -> {b}"},
+        {"pair_materials", "Materials {a} -> {b}"},
+        {"pair_file", "File {a} -> {b}"},
+        {"pair_smaller", "({percent}% smaller)"},
+        {"pair_larger", "({percent}% larger)"},
+        {"pair_recipe", "(a model document is a recipe: no size saving)"},
         {"pair_numbers_tip",
          "The numbers assets.compare_models returns. A file size is the named file alone: a .gltf's .bin and textures "
          "are not counted, and a *.model.json is the size of the document, not of the model it makes."},

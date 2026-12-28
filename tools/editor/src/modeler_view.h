@@ -61,7 +61,8 @@ public:
     void set_threaded(bool on) { threaded_ = on; }
     // Replaces the wish waiting. A key already shown, being drawn or waiting is not drawn again.
     void want(ModelPictureRequest request);
-    // Takes a finished picture and starts the one waiting. True: picture() is another one. Never waits.
+    // Takes a finished picture and starts the one waiting. True: picture() is another one than at the last call. Never
+    // waits.
     bool pump();
     const ModelPicture* picture() const { return picture_ ? &*picture_ : nullptr; }
     bool busy() const { return job_.valid() || next_.has_value(); }
@@ -79,6 +80,7 @@ private:
     std::optional<ModelPictureRequest> next_;
     std::optional<ModelPicture> picture_;
     std::uint64_t running_ = 0, subject_ = 0, drawn_ = 0;
+    std::uint64_t seen_ = 0;  // drawn_ at the last pump()
 };
 
 }  // namespace fa::editor
