@@ -164,6 +164,8 @@ void Editor::at_section_D4(AtScript& at) {
     wait_until([this] { return at_visible("dress:item:top:vest") && at_visible("dress:ramp:top:red"); });
     // The shirt's picture is read on a thread.
     wait_until([this] { return toolSections_->dressup.pictures.busy() == false; });
+    step(4, [] {});  // the frames that draw them
+    snap("editor_dressup_section");
     click_widget("dress:item:top:vest");
     step(4, [this, d, component] {
         const CharacterAppearance c = component();
@@ -219,6 +221,7 @@ void Editor::at_section_D4(AtScript& at) {
     step(2, [this] {
         dressup_.message = "left over from the entity before";
         select_id("dressnaked");
+        open_tool_section("dressup");  // it wears nothing: the section is asked for, as Panels > Dress-up does
     });
     wait_until([this] { return at_visible("dress:add") && at_visible("dress:newkit"); });
     step(3, [this] {
