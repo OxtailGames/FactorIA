@@ -213,6 +213,19 @@ picture (split screen), both eyes in one pass, a variable shading rate, a debug 
 the captures of reflection probes and realtime GI. A camera with a render target resolves like the screen's. Headsets,
 probes, realtime GI and tag masks already keep the whole scene off the GPU-driven path.
 
+**Measured** (Apple M5, Release, 1920 x 1080, each frame waited for on the GPU, load average 5 to 8; medians of six
+blocks of 60 frames a path, taken off, on, on, off). The overdraw is the one the `overdraw` debug view counts.
+
+| Scene | Overdraw | Forward | Visibility buffer |
+|---|---|---|---|
+| Spheres, one layer | 1.03 | 21.7 ms | 15.0 ms |
+| Spheres, three layers | 3.59 | 35.5 ms | 24.7 ms |
+| Spheres, seven layers | 5.49 | 44.7 ms | 29.7 ms |
+| 100 instances of a 1,000,000 triangle mesh, sun with shadows | 1.01 | 18.5 ms | 10.7 ms |
+
+The CPU cost of the frame grows by 0.1 to 0.5 ms. The GPU memory it takes is 9.3 MB at 1920 x 1080 (the image of ids
+and the tile list).
+
 ## Not done
 
 Nothing streams the pages at run time, there is no mesh shader path, and there is no displacement.
