@@ -116,3 +116,16 @@ variants at 512 and rows of one view at 524,288: what does not fit is drawn by t
 `shadowCasters` and `triangles` are counted by the GPU and read back a few frames later; texture streaming asks, for
 each variant, as for one mesh of its biggest record's scale spread over all of them (never a blurrier mip than one of
 them needs); the shadow cascades are fitted to the boxes of all casters and receivers.
+
+**What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
+a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each
+other):
+
+| Cubes | Off | On, all still | On, 1 % moving |
+| --- | --- | --- | --- |
+| 1,000 | 1.5 ms | 0.5 ms | 0.6 ms |
+| 20,000 | 32 ms | 4.5 ms | 4.6 ms |
+| 100,000 | 124 ms | 13.5 ms | 24 ms |
+
+What is left of the CPU time grows with the records: each frame still reads every held MeshRenderer and matrix to see
+whether it changed.

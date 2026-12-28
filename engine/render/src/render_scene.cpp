@@ -530,14 +530,15 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         gpu->begin_build(*device, assets, linear);
     }
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
+        // A mesh the GPU scene holds is only noted here: check() looks, on the job threads, at whether it is still shown.
+        if (gpuScene_ && gpuScene_->take(e, mr)) return;
         if (!entity_active_in_scope(world, scopeRoot, e)) return;
-        if (gpuScene_ && gpuScene_->take(e, mr, std::as_const(world).info(e).streamedProxy)) return;
         SceneMesh& sm = meshes_.emplace_back();
         sm.mr = &mr;
         sm.entity = e;
         sm.streamProxy = std::as_const(world).info(e).streamedProxy;
     });
-    // Those whose MeshRenderer changed come back as meshes of this build.
+    // Those the records no longer fit come back as meshes of this build.
     if (gpuScene_) gpuScene_->check(world, hovered, meshes_);
     hlodRenderers_.clear();
     if (feature_on(player_features(), Feature::Mesh3D) && world.any<LodGroup>())

@@ -269,6 +269,32 @@ TEST_CASE("gpu scene: the pictures and the counts with render.gpuDriven are thos
     }
 }
 
+TEST_CASE("gpu scene: twenty thousand cubes are the CPU path's picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 25, 30});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-30, 0, 0};
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    auto& light = w.add<Light>(sun);
+    light.type = LightType::Directional;
+    light.castShadows = true;
+    for (int i = 0; i < 20000; ++i)
+        add_mesh(w, "cube", {float(i % 142 - 71) * 1.2f, 0, 15.0f - float(i / 142) * 1.2f},
+                 i % 2 ? Color::hex(0x4080c0) : Color::hex(0xc06040));
+    if (!supported(g, w)) return;
+    const Image cpu = shot(g, w, false);
+    const int meshes = g.renderer.stats().meshes;
+    check_same(cpu, shot(g, w, true));
+    frames(g, w, 8);
+    CHECK(g.renderer.stats().gpuInstances == 20000);
+    CHECK(g.renderer.stats().meshes == meshes);
+}
+
 TEST_CASE("gpu scene: what changes in the world changes in the same frame") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

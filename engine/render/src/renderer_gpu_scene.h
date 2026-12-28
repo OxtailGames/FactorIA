@@ -86,9 +86,10 @@ public:
     // ---- called by RenderScene::build of the whole world, in this order ----
     // Checks the assets behind every record. `linear`: the scene's colour space (the tint of a record is in it).
     void begin_build(Gpu& gpu, Assets& assets, bool linear);
-    // True: the entity has a record and the caller gathers no SceneMesh for it.
-    bool take(Entity e, const MeshRenderer& mr, bool streamProxy);
-    // Compares the taken ones with their records. Those that no longer fit are appended to `meshes`.
+    // True: the entity has a record and the caller gathers no SceneMesh for it, whether it is shown or not.
+    bool take(Entity e, const MeshRenderer& mr);
+    // Compares the taken ones with their records: a hidden one loses its record, one that no longer fits also goes back
+    // to `meshes`.
     void check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes);
     // Moves the eligible SceneMeshes (resolved) into records and drops the records nobody took.
     void adopt(World& world, std::vector<SceneMesh>& meshes);
@@ -158,6 +159,7 @@ private:
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_, slotOf_, held_, changed_, moved_, dirty_;
     std::vector<std::uint8_t> verdict_;
+    std::vector<Mat4> models_;  // of check(): kept, so a still scene allocates nothing
     std::vector<Variant> variants_;
     std::unordered_multimap<std::size_t, std::uint32_t> variantByHash_;
     std::vector<Bucket> buckets_;

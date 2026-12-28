@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <span>
 
 #include "fa/core/log.h"
 #include "fa/scene/feel.h"
@@ -152,8 +153,20 @@ struct GpuScene::Gpu_ {
     std::vector<std::unique_ptr<Job>> jobs;
     std::vector<GpuInstance> scratch;
 
+    // A piece of the staged bytes and where it goes.
+    struct Segment {
+        std::size_t src = 0, dst = 0, size = 0;
+    };
+    std::vector<Segment> segments;
+
     // Copies `bytes` of `data` into `dst` at `offset`, through a staging buffer of this frame. Outside passes.
     bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
+        const Segment whole{0, offset, bytes};
+        return copy(gpu, frame, data, bytes, dst, std::span<const Segment>(&whole, 1));
+    }
+    // The same for the pieces of `data` named by `segments`.
+    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
+              std::span<const Segment> segments) {
         Staging* pick = nullptr;
         for (Staging& s : staging)
             if (s.used != frame && s.bytes >= bytes && (!pick || s.bytes < pick->bytes)) pick = &s;
@@ -185,12 +198,15 @@ struct GpuScene::Gpu_ {
         w.buffer = pick->buffer;
         w.size = bytes;
         cl.write_buffer(w);
-        gpu::BufferCopy c;
-        c.src = pick->buffer;
-        c.dst = dst;
-        c.dstOffset = offset;
-        c.size = bytes;
-        cl.copy_buffer_to_buffer(c);
+        for (const Segment& segment : segments) {
+            gpu::BufferCopy c;
+            c.src = pick->buffer;
+            c.srcOffset = segment.src;
+            c.dst = dst;
+            c.dstOffset = segment.dst;
+            c.size = segment.size;
+            cl.copy_buffer_to_buffer(c);
+        }
         gpu.note_work();
         return true;
     }
@@ -296,12 +312,12 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear) {
     }
 }
 
-bool GpuScene::take(Entity e, const MeshRenderer& mr, bool streamProxy) {
+bool GpuScene::take(Entity e, const MeshRenderer& mr) {
     if (e.index >= slotOf_.size()) return false;
     const std::uint32_t s = slotOf_[e.index];
     if (s == kNone || slots_[s].entity != e) return false;
     Slot& slot = slots_[s];
-    if (!variants_[slot.variant].live || streamProxy) {
+    if (!variants_[slot.variant].live) {
         release(s);
         return false;
     }
@@ -330,12 +346,18 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
     const bool anyFlash = world.feel().any_flash();
     const bool drawnApart = world.any<Shells>() || world.any<Crowd>();
     verdict_.assign(held_.size(), 0);
-    std::vector<Mat4> models(held_.size());
-    const rjobs::Split split = rjobs::split(held_.size(), kMeshGrain, kParallelMeshes);
+    models_.resize(held_.size());
+    // Comparing a record is a few tens of nanoseconds: chunks well above the gather's keep the jobs' own cost out of sight.
+    const rjobs::Split split = rjobs::split(held_.size(), kMeshGrain * 8, kParallelMeshes * 4);
     rjobs::run("render.gpu_scene", split, [&](const jobs::Chunk& c) {
         for (std::size_t i = c.begin; i < c.end; ++i) {
             const Slot& slot = slots_[held_[i]];
-            if (!same_mesh_renderer(*slot.mr, *variants_[slot.variant].mr) ||
+            if (!world.active_in_hierarchy(slot.entity) || world.pending_destroy(slot.entity)) {
+                verdict_[i] = 3;
+                continue;
+            }
+            if (std::as_const(world).info(slot.entity).streamedProxy ||
+                !same_mesh_renderer(*slot.mr, *variants_[slot.variant].mr) ||
                 (drawnApart && (world.get<Shells>(slot.entity) || world.get<Crowd>(slot.entity)))) {
                 verdict_[i] = 2;
                 continue;
@@ -347,9 +369,10 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                         break;
                     }
             if (verdict_[i]) continue;
-            models[i] = world.drawn_matrix(slot.entity);
+            Mat4& model = models_[i];
+            model = world.drawn_matrix(slot.entity);
             const Color t = slot.mr->tint;
-            if (std::memcmp(models[i].m, slot.model.m, sizeof(slot.model.m)) != 0 ||
+            if (std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0 ||
                 pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_)) != slot.tint)
                 verdict_[i] = 1;
         }
@@ -358,17 +381,23 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
         if (!verdict_[i]) continue;
         const std::uint32_t s = held_[i];
         Slot& slot = slots_[s];
+        if (verdict_[i] == 3) {
+            release(s);
+            continue;
+        }
         if (verdict_[i] == 2) {
             SceneMesh& sm = meshes.emplace_back();
             sm.mr = slot.mr;
             sm.entity = slot.entity;
+            sm.streamProxy = std::as_const(world).info(slot.entity).streamedProxy;
             release(s);
             continue;
         }
         const Color t = slot.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
-        if (std::memcmp(models[i].m, slot.model.m, sizeof(slot.model.m)) != 0) {
-            const bool mirrored = mirrors(models[i]);
+        const Mat4& model = models_[i];
+        if (std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0) {
+            const bool mirrored = mirrors(model);
             if (mirrored != slot.mirrored) {
                 Variant& v = variants_[slot.variant];
                 --v.users[slot.mirrored ? 1 : 0];
@@ -376,7 +405,7 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                 slot.mirrored = mirrored;
                 layoutDirty_ = true;
             }
-            place(slot, models[i]);
+            place(slot, model);
             if (!slot.changed) {
                 slot.changed = true;
                 changed_.push_back(s);
@@ -625,33 +654,28 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
         return r;
     };
     if (g.all || !dirty_.empty()) {
-        std::sort(dirty_.begin(), dirty_.end());
         const std::uint32_t count = std::uint32_t(slots_.size());
-        const auto run = [&](std::uint32_t first, std::uint32_t end) {
-            g.scratch.resize(end - first);
-            for (std::uint32_t s = first; s < end; ++s) g.scratch[s - first] = record(s);
-            return g.copy(gpu, frameSerial, g.scratch.data(), g.scratch.size() * sizeof(GpuInstance),
-                          g.instances.buffer, std::size_t(first) * sizeof(GpuInstance));
-        };
         bool ok = true;
-        if (g.all || dirty_.size() * 4 > count) {
-            if (count) ok = run(0, count);
+        if (g.all || dirty_.size() * 2 > count) {
+            g.scratch.resize(count);
+            for (std::uint32_t i = 0; i < count; ++i) g.scratch[i] = record(i);
+            if (count)
+                ok = g.copy(gpu, frameSerial, g.scratch.data(), count * sizeof(GpuInstance), g.instances.buffer, 0);
         } else {
-            // One run: from the first to the last of the changed records that are close together.
-            std::size_t i = 0;
-            std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;
-            while (i < dirty_.size()) {
-                std::size_t j = i + 1;
-                while (j < dirty_.size() && dirty_[j] - dirty_[j - 1] <= 64) ++j;
-                runs.emplace_back(dirty_[i], dirty_[j - 1] + 1);
-                i = j;
+            // Packed one after another, one copy for each run of neighbouring slots.
+            std::sort(dirty_.begin(), dirty_.end());
+            g.scratch.resize(dirty_.size());
+            g.segments.clear();
+            for (std::size_t i = 0; i < dirty_.size(); ++i) {
+                g.scratch[i] = record(dirty_[i]);
+                if (i && dirty_[i] == dirty_[i - 1] + 1)
+                    g.segments.back().size += sizeof(GpuInstance);
+                else
+                    g.segments.push_back(
+                        {i * sizeof(GpuInstance), std::size_t(dirty_[i]) * sizeof(GpuInstance), sizeof(GpuInstance)});
             }
-            std::uint32_t total = 0;
-            for (const auto& [first, end] : runs) total += end - first;
-            if (runs.size() > 8 || total * 2 > count)
-                ok = run(runs.front().first, runs.back().second);
-            else
-                for (const auto& [first, end] : runs) ok = ok && run(first, end);
+            ok = g.copy(gpu, frameSerial, g.scratch.data(), g.scratch.size() * sizeof(GpuInstance), g.instances.buffer,
+                        g.segments);
         }
         if (!ok) return false;
         for (const std::uint32_t s : dirty_) slots_[s].dirty = false;
