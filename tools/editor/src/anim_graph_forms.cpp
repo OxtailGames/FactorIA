@@ -226,10 +226,12 @@ struct AnimGraphPanel::Form {
         return out;
     }
 
-    // A few choices side by side; `marks` are the names of each for the autotest.
+    // A few choices side by side, or one under the other when their words do not fit beside the label (`stacked`);
+    // `marks` are the names of each for the autotest.
     std::optional<std::string> choice_row(const std::string& key, const std::string& at, const toolui::Text& name,
                                           const toolui::Text& tip, const std::vector<toolui::Choice>& choices,
-                                          const std::string& value, const std::vector<std::string>& marks = {}) {
+                                          const std::string& value, const std::vector<std::string>& marks = {},
+                                          bool stacked = false) {
         std::optional<std::string> out;
         row(key, name, tip, false, [&] {
             toolui::ChoiceProps c;
@@ -242,7 +244,7 @@ struct AnimGraphPanel::Form {
             c.choices = all;
             c.value = value;
             c.tooltip = tip;
-            const auto r = toolui::segmented(ui, "value", c);
+            const auto r = stacked ? toolui::radio_group(ui, "value", c) : toolui::segmented(ui, "value", c);
             mark(at, r.node);
             if (r.node != toolui::kNoNode)
                 for (std::size_t i = 0; i < marks.size() && i < all.size(); ++i)
@@ -479,7 +481,7 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
                              !loop.is_boolean() ? "clip"
                              : loop.get<bool>() ? "loop"
                                                 : "once",
-                             {"", "ag:state:loops", "ag:state:once"}))
+                             {"", "ag:state:loops", "ag:state:once"}, true))
             set(Json::object({{"loop", *v == "clip" ? Json() : Json(*v == "loop")}}));
 
         const Json& speed = get(def, "speed");
@@ -491,7 +493,7 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
         if (numbers.empty())
             for (std::size_t i = 1; i < ways.size(); ++i) ways[i].enabled = false, ways[i].reason = noNumbers;
         if (const auto v = f.choice_row("speedby", "ag:state:speedby", "editor.animgraph.speedBy"_k,
-                                        "editor.animgraph.speedByTip"_k, ways, by)) {
+                                        "editor.animgraph.speedByTip"_k, ways, by, {}, true)) {
             if (*v == "number")
                 set(Json::object({{"speed", nullptr}}));
             else if (!numbers.empty())
