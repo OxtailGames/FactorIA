@@ -593,7 +593,8 @@ private:
     void release(bool cancelled);
     void finger_held();  // asks for the context menu under a finger that has been still for long enough
     void retarget_input(std::string_view id);
-    void deliver(const InputEvent& event, FieldInput::Kind kind);
+    void deliver(const InputEvent& event, FieldInput::Kind kind, const std::string* to = nullptr);  // nullptr: the focus
+    NodeIndex confirm_claimant(NodeIndex focused) const;  // the node of Interaction::confirms Escape and Enter go to
     NodeIndex focused_node() const;
     NodeIndex dialog_focus(NodeIndex modal) const;  // where a dialog that takes the keyboard puts it
     void end_composition();                         // drops it

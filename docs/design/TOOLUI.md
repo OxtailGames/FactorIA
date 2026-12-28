@@ -270,10 +270,16 @@ declare. Under a modal every key counts as used (`InputResult::used`), so a host
 
 A key is taken, in this order, by: an input method that is composing (but for Tab, which leaves the field); a foreign
 owner (below); Tab (a `tabs` node keeps it); Escape (cancels a drag, else goes to the focused node if it has an edit
-open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to the focused
-node); the menu key; Enter or Space on a focused
+open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to a `confirms`
+node, else to the focused node); Enter for a `confirms` node; the menu key; Enter or Space on a focused
 `click` node (held down they press once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the
 focused node.
+
+A `confirms` node (`Interaction::confirms`, a canvas with a gesture open) gets Escape and Enter while the pointer is over
+it or the focus is inside its `shortcutScope` (with no focus anywhere, while the pointer's last press was inside it), so
+the buttons of its panel need not give the keyboard back first. Not
+while a text is being typed, not from a list or a menu of that panel, and Enter not from a control the focus was walked
+to with the keyboard: it presses that control.
 
 A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
 Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only

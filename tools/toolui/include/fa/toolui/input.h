@@ -239,6 +239,10 @@ struct Interaction {
     bool dragUp = false;
     Shortcut shortcut;    // presses the node from the keyboard
     bool escape = false;  // takes Escape itself while the keyboard is on it (typing a number)
+    // Gets Escape and Enter while the pointer is over it or the keyboard is inside its shortcut scope (with the keyboard
+    // nowhere: the pointer was last pressed inside it): a canvas with a gesture to confirm or give up. A drag to cancel,
+    // a popup to close, a text being typed and, for Enter, a control the keyboard was walked to come first.
+    bool confirms = false;
     bool hollow = false;  // the pointer goes through it, and not through what it holds
     bool spins = false;   // painted another way as time passes: frames are asked for while some of it can be seen
     // Its view is panned: a drag of the middle button, or of the main one while Space is held, is its own

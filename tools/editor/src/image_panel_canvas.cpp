@@ -812,6 +812,7 @@ void ImagePanel::canvas(Ui& ui, const ImageHost& host) {
     node.input.focus = true;
     node.input.pan = true;
     node.input.escape = drag_ != Drag::None || polygonOpen_ || m.transforming();
+    node.input.confirms = polygonOpen_ || m.transforming();  // from the whole panel, or from under the pointer
     node.decor.ring = true;
     auto picture = std::make_shared<Canvas>();
     picture->width = last.w;

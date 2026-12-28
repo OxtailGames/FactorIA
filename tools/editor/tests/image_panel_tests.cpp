@@ -202,6 +202,47 @@ TEST_CASE("the Image panel: the pointer paints one Undo step; Escape gives a str
     CHECK(window.alpha(25, 35) == 0);
 }
 
+TEST_CASE("the Image panel: Escape and Enter of a polygon work from a button of the panel and over the canvas") {
+    Window window("fa_image_panel_confirm");
+    window.click_on("img:tool:polygon");
+    const auto corners = [&] {
+        for (const auto& [x, y] : {std::pair{10.0f, 10.0f}, {40.0f, 10.0f}, {40.0f, 30.0f}}) {
+            const Vec2 p = window.at(x, y);
+            window.click(p.x, p.y);
+        }
+    };
+    const auto press = [&](UiKey k) {
+        window.time += 1.0;
+        window.send(InputEvent::key_down(k, 0, window.time));
+        window.send(InputEvent::key_up(k, 0, window.time));
+    };
+    // the keyboard on a button of the panel, the pointer away
+    corners();
+    REQUIRE_FALSE(window.model->has_selection());
+    window.click_on("img:grid");
+    window.send(InputEvent::move(1200, 780, window.time));
+    press(UiKey::Enter);
+    CHECK(window.model->has_selection());
+    REQUIRE(window.model->deselect().ok);
+    window.settle();
+
+    corners();
+    window.click_on("img:grid");
+    press(UiKey::Escape);
+    press(UiKey::Enter);  // nothing left to close
+    CHECK_FALSE(window.model->has_selection());
+
+    // the last press outside the panel: only with the pointer over the canvas
+    corners();
+    window.click(1200, 780);
+    press(UiKey::Enter);
+    CHECK_FALSE(window.model->has_selection());
+    const Vec2 over = window.at(20, 40);
+    window.send(InputEvent::move(over.x, over.y, window.time));
+    press(UiKey::Enter);
+    CHECK(window.model->has_selection());
+}
+
 TEST_CASE("the Image panel: a gesture is given up when the panel is put away") {
     Window window("fa_image_panel_idle");
     window.click_on("img:tool:brush");
