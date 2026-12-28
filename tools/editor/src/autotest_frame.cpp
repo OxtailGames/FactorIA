@@ -157,10 +157,11 @@ void Editor::at_section_FR(AtScript& at) {
     step(6, [this] {
         at_check(quick_ && !quick_->focused(shell_->ui()) && quick_->search()->query().empty(),
                  "Escape empties the field and gives the keyboard back");
-        at_check(ImGui::GetIO().WantTextInput, "...also to a panel's text field that a click in the field had left");
+        at_check(shell_->ui().text_input().wanted,
+                 "...also to a panel's text field that a click in the field had left");
     });
-    press(SAPP_KEYCODE_ESCAPE, 0);  // out of that box: the shortcuts act again
-    step(4, [] {});
+    press(SAPP_KEYCODE_ESCAPE, 0);
+    step(4, [this] { at_check(!typing(), "Escape leaves the assistant's box: the shortcuts act again"); });
 
     // ----------------------------------------------------------------------------------- The interface settings
     press(SAPP_KEYCODE_COMMA, command);

@@ -154,6 +154,27 @@ TEST_CASE("node graph: a drag from a socket to another one makes a link") {
     CHECK(board.linked[1] == board.linked[0]);
 }
 
+TEST_CASE("node graph: with two nodes side by side a drag goes to the socket that can take it") {
+    VectorGraphModel g;
+    g.nodes.push_back(node("a", 20, 20, {}, {{"value", "Value", "number"}, {"other", "Other", "number"}}));
+    g.nodes.push_back(node("b", 144, 20, {{"x", "X", "number"}, {"y", "Y", "number"}}, {}));
+    Board board(std::move(g));
+    board.start();
+    const Vec2 other = board.socket("a", true, 1), y = board.socket("b", false, 1);
+    REQUIRE(y.x - other.x < 6.0f);
+    board.pull(board.socket("a", true, 0), y);
+    REQUIRE(board.linked.size() == 1);
+    CHECK(board.linked[0] == GraphLink{"a", "value", "b", "y"});
+    board.pull(board.socket("a", true, 0), other);  // on the other output of the same node: the input is in reach
+    REQUIRE(board.linked.size() == 2);
+    CHECK(board.linked[1] == board.linked[0]);
+    // The node on top does not take a press nearer to a socket of the one beside it.
+    board.pull(other, board.socket("b", false, 0));
+    REQUIRE(board.linked.size() == 3);
+    CHECK(board.linked[2] == GraphLink{"a", "other", "b", "x"});
+    CHECK(board.refused.empty());
+}
+
 TEST_CASE("node graph: a link that cannot be is refused with its reason, shown while it is held") {
     Board board(three());
     Stage& s = board.start();
