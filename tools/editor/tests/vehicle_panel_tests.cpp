@@ -1,4 +1,4 @@
-// The model of the Vehicle window (vehicle_panel_model.h): graph series and ranges, the view from above, the grip in use,
+// The model of the Vehicle section (vehicle_panel_model.h): graph series and ranges, the view from above, the grip in use,
 // the tuned fields against the component's own ranges and the changes kept while the game runs. No window or ImGui.
 #include <cmath>
 #include <limits>

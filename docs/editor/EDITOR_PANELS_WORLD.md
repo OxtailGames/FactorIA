@@ -100,12 +100,18 @@ The brush itself (settings, stamps along the mouse path, the ring, the ray to th
 
 ## Spline tool
 
-Panels > Spline tool opens a panel and turns on the viewport editing of the selected entity's `Spline` component (`fa/scene/spline.h`;
-the maths is `tools/editor/src/spline_tool_model.h`, the viewport and the panel `spline_tool.cpp`). It works in 2D (orthographic
+The tool is a section of the Inspector, **Spline tool**, above the components whenever ONE entity is selected that has a
+`Spline`, a `SplineMesh` or a `SplineJunction` component (`fa/scene/spline.h`; the maths is
+`tools/editor/src/spline_tool_model.h`, the viewport `spline_tool.cpp`, the section `spline_section.cpp`). Panels > Spline
+tool (and the quick open) shows the Inspector, brings the section into view and turns on **Edit points in the viewport**;
+without a selected spline it says what to select. An entity that only follows splines (a mesh along another entity's
+spline, a junction) has a button for each of them, which selects it. The tool is given up when the selection changes, on
+Escape, on Play, by closing the Inspector and when another tool is turned on (a drag is taken back when the editor window
+loses the focus). It works in 2D (orthographic
 camera, `space: "2d"`: points drag in x and y, positions keep two numbers) and in 3D (a point drags on the plane through it that
-faces the camera). Everything is written with `scene.set_component` on `Spline.points` (or `closed` / `space`) through the editor's
-command path, so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
-edits only in Edit mode (stop the game first: the panel says so); while the game is paused the curves are still drawn but no handle
+faces the camera). Edits of the points are written with `scene.set_components` on `Spline.points`, and `closed` and `space` with
+`scene.set_component`, through the editor's command path (a hook that watches spline edits names both commands), so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
+edits only in Edit mode (stop the game first: the section says so); while the game is paused the curves are still drawn but no handle
 can be grabbed, and while it plays nothing is drawn.
 
 What is drawn (Edit and Paused, View button > Overlays on): the curve of every `Spline` entity as a thin blue line, the selected ones in
@@ -124,17 +130,22 @@ not drawn.
 | Ctrl+click elsewhere | Adds a smooth point after the last one, on the plane through it that faces the camera (2D: the z of the plane). |
 | Delete or Backspace | Removes the picked point; a spline keeps at least two points (a notice says so). |
 | M | Cycles the picked point's mode smooth, bezier, corner. To bezier the handles it had are written; leaving bezier removes `tangentIn` / `tangentOut`, which the other modes ignore. |
-| Esc | While dragging: puts the start back with no undo step. Otherwise lets go of the picked point. |
-| P | Turns the viewport editing off and on (the panel's "Edit points in the viewport" box); W, E, R or Q turn it off and give the viewport to the transform gizmos. |
+| Esc | While dragging: puts the start back with no undo step. Otherwise lets go of the picked point, and pressed again gives the tool up. |
+| P | Turns the viewport editing off and on (the section's "Edit points in the viewport" box); W, E, R or Q turn it off and give the viewport to the transform gizmos. |
+
+The keys work with the mouse over the viewport and after a press on the section, never while a field is being typed.
 
 A drag is ONE undo step however many mouse moves it takes; an insert, a delete, a mode change and a point added at the end are one step
 each. A click that is not on a handle (or Ctrl+click) does what a click does anywhere in the viewport: it selects what is under the
 cursor, which includes a Spline by its curve, or starts a marquee.
 
-The panel shows the point count, the length and whether the curve is closed, a **Closed** box and a 3D / 2D combo (each one undo step),
-the list of points (click a row to pick it) and, for the picked point, its position, **Mode**, the two handles (bezier only), **Roll**
-(3D, degrees) and **Width** (metres), and a Delete button. Edits of one field in a row (a drag in the panel) merge into one undo step. A `Spline.points` list with an
-entry that has no position, or more than 1024 entries, is not edited here (the panel says so): fix it in the Inspector.
+The section shows the point count, the length and whether the curve is closed, a **Closed** box and a 3D / 2D switch (each
+one undo step), the table of points (only the rows in view are drawn; a click picks a point, and picking one in the viewport
+brings its row into view) and, for the picked point, its position, **Mode**, the two handles (bezier only), **Roll** (3D,
+degrees) and **Width** (metres), and **Delete point**. The numbers drag and type like the Inspector's; one gesture is one
+undo step, and what is typed goes to the point and spline it was typed for, even if another is picked before it is
+accepted. A `Spline.points` list with an entry that has no position, or more than 1024 entries, is not edited here (the
+section says so): fix it in the component's own fields. Agents find the controls by names that start with `spl:`.
 
 ## World Map panel
 
@@ -401,16 +412,16 @@ clickable too. The outline is the quad's four corners with a dot at the entity's
 perspective view the outline and the marquee need every corner in front of the camera: a billboard with a corner behind it
 is neither outlined nor marquee-selected (the click still hits it).
 
-## Vehicle window
+## Vehicle section
 
-Panels > Vehicle shows what a [vehicle](../VEHICLES.md) does and tunes it. It follows the selection (a vehicle or one of
-its parts); the list at the top picks another.
+With a [vehicle](../VEHICLES.md) or one of its wheels selected, the Inspector has a **Vehicle** section that shows what it
+does and tunes it. Panels > Vehicle selects the only vehicle of the scene when nothing fits, and scrolls to the section.
 
-While the game runs, the window records the shown vehicle (the last 30 s) and stops its own recording when it is
-closed or shows another one. A vehicle that `vehicle.telemetry` is already recording is read from that recording. After
-Stop the last run stays on screen.
+While the game runs, the section records the shown vehicle (the last 30 s), at most ten redraws a second. It records
+only while it is in sight and one of Graphs, Wheels or Curves is open, and then stops its own recording. A vehicle that
+`vehicle.telemetry` is already recording is read from that recording. After Stop the last run stays on screen.
 
-| Tab | What it shows |
+| Fold | What it shows |
 |---|---|
 | Graphs | speed, engine rpm, gear, pedals, steering and g over a window of 2 to 30 s, and one of load, slip ratio, slip angle or travel for every wheel |
 | Wheels | the vehicle from above: each wheel's load, the surface under it and the share of its grip in use |
@@ -418,11 +429,11 @@ Stop the last run stays on screen.
 | Tune | the values of the `Vehicle` and of the wheels of each axle |
 | Report | **Check vehicle** runs [`vehicle.tune_report`](../VEHICLES.md#tune-report) and lists its findings and measurements |
 
-**Tuning.** In Edit mode a change on the Tune tab is an ordinary undo step. While the game runs it changes the running
-vehicle at once, and Stop throws the played scene away as usual, so the window remembers what was changed: **Apply to
-scene (n)** writes those values into the scene as one undo step, and **Discard...** forgets them after asking. The
-changes of another scene wait until it is open again, and closing the project asks about them like any unsaved work.
-Values of entities a script spawned are not remembered.
+**Tuning.** In Edit mode a change in the Tune fold is an ordinary undo step, one per drag or typed value. While the game
+runs it changes the running vehicle at once, and Stop throws the played scene away as usual, so the editor remembers
+what was changed: the section lists it, **Apply to scene (n)** writes those values into the scene as one undo step, and
+**Discard...** forgets them after asking. The changes of another scene wait until it is open again, and closing the
+project asks about them like any unsaved work. Values of entities a script spawned are not remembered.
 
 **Viewport.** With View button > Show colliders on, the viewport also draws each active vehicle's suspension rays,
 centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).

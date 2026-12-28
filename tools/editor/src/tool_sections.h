@@ -1,7 +1,7 @@
 #pragma once
 
-// The Terrain, Foliage and Tilemap tools' sections of the Inspector as the editor holds them (tool_sections.cpp): the
-// three views, which entity each armed tool was armed on, and the pictures they show.
+// The viewport tools' sections of the Inspector as the editor holds them (tool_sections.cpp): the
+// views, which entity each armed tool was armed on, and the pictures they show.
 
 #include <array>
 #include <cstddef>
@@ -12,16 +12,28 @@
 #include <string_view>
 #include <vector>
 
+#include "background_job.h"
+#include "bone_section.h"
+#include "dressup_section.h"
+#include "file_thumbnails.h"
 #include "foliage_section.h"
+#include "modeler_jobs.h"
 #include "painter_pictures.h"
 #include "review_loader.h"
+#include "soft_body_section.h"
+#include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
+#include "vehicle_section.h"
 
 namespace fa::editor {
 
-enum class ToolKind { Terrain, Foliage, Tilemap };
-inline constexpr std::size_t kToolKinds = 3;
+// Vehicle and DressUp have no tool to arm: their sections show and change values, and are seen in play too.
+enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone, Vehicle, SoftBody, DressUp };
+inline constexpr std::size_t kToolKinds = 8;
+inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{
+    ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap,  ToolKind::Spline,
+    ToolKind::Bone,    ToolKind::Vehicle, ToolKind::SoftBody, ToolKind::DressUp};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {
@@ -31,7 +43,7 @@ struct ToolSectionEntry {
     toolui::Icon icon;
 };
 const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries();
-// The strings of the three sections.
+// The strings of the sections.
 const Json& tool_section_strings();
 
 // The tileset image, the layers' albedos and single tiles as they are drawn, read off the main thread.
@@ -83,10 +95,30 @@ private:
     int cutGap_ = 0, cutColumns_ = 0;
 };
 
+// The Dress-up section and what it does aside (dressup_edit.cpp).
+struct DressupWork {
+    DressupSection section;
+    FileThumbnails pictures;        // the pieces' first frames, read on a thread of its own
+    std::string picturesOf;         // the project and the kit the decoder was made for
+    std::vector<std::string> kits;  // the *.kit.json files of the project's listing
+    std::uint64_t kitsOf = 0;       // the listing's revision + 1
+    std::string openedFor;          // opened by name for this entity, which wears nothing yet
+    FileCommandJob job;             // the bake (or what takes a dropped one back)
+    std::string bakeId, bakeOf;     // who is baked, and what it wore
+    bool replaces = false, cancelled = false, takingBack = false;
+};
+
 struct ToolSections {
+    DressupWork dressup;
     TerrainSection terrain;
     FoliageSection foliage;
     TilemapSection tilemap;
+    SplineSection spline;
+    BoneSection bones;
+    VehicleSection vehicle;
+    BackgroundJob<Json> vehicleReport;  // "Check vehicle": the test drives of the report
+    SoftBodySection softBody;
+    std::string bodyId;                            // the Inspector's body as the last build laid it out
     std::array<std::string, kToolKinds> armedFor;  // the entity an armed tool was armed on
     std::uint32_t otherTools = 0;                  // the other viewport tools that were on: one more gives ours up
     std::uint64_t focusLosses = 0;

@@ -349,6 +349,7 @@ struct CanvasViewProps {
     bool snapGrid = false;   // moves land on the lines of the grid
     bool snapItems = true;   // and on the edges and middles of the items around (Alt turns both off)
     bool wheelZooms = true;  // the wheel of a mouse zooms; a trackpad pans, and both zoom with Mod
+    bool takesWheel = true;  // false: a picture that is only looked at; the wheel scrolls what holds the canvas
     // Drawn under and over the items, in the picture of the canvas. With one of them, `drawRevision` says when what
     // they draw changed; 0: it may at every build, and the picture is made again at every build.
     std::function<void(CanvasPainter&)> underlay, overlay;

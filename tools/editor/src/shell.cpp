@@ -68,8 +68,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "Where the time goes while the game plays: each engine system and script class, GPU time, memory"),
     FA_ABOUT("animation", kFile,
              "The clips of the selected entity's Animator: dopesheet, curves, record mode, events and onion skin"),
-    FA_ABOUT("boneTools", kSelection,
-             "Draw a bone chain in the viewport, bind a sprite to bones, paint weights and drag IK targets"),
     FA_ABOUT(
         "image", kFile,
         "Paint and edit an image document (*.image.json): layers, brushes, selections and effects; Save bakes the PNG"),
@@ -102,10 +100,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "The *.dialogue files of the project as text, with their errors, nodes and list of issues"),
     FA_ABOUT("table", kFile,
              "A data table (*.table.json): one row per item, one typed column per field, CSV import and export"),
-    FA_ABOUT("dressup", kSelection,
-             "Dress the selected character slot by slot, and bake it to a sprite sheet or a prefab"),
-    FA_ABOUT("splineTool", kSelection,
-             "Edit the points and handles of the selected Spline in the viewport (P turns it on and off)"),
     FA_ABOUT("worldMap", kSelection,
              "Paint the elevation, the rainfall and a sculpt layer of a world map; the terrain follows"),
     FA_ABOUT("voxel", kFile,
@@ -113,12 +107,8 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
     FA_ABOUT("scenePaint", kSelection,
              "Paint on the selected model in the viewport, when its .glb was baked from a model document"),
-    FA_ABOUT("softTool", kSelection,
-             "Edit the points of the selected SoftBody2D's outline in the viewport (P turns it on and off)"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
-    FA_ABOUT("vehicle", kSelection,
-             "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the vehicle"),
 };
 #undef FA_ABOUT
 
@@ -146,7 +136,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
         {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
-        {"boneTools", "Bone tools", "Bone tools", "editor.panel.boneTools"_k, Icon::Move, kLower, 360, 520},
         {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kCentre, 720, 600},
         {"vector", "Vector", "Vector", "editor.panel.vector"_k, Icon::Link, kCentre, 900, 600},
         {"sound", "Sound", "Sound", "editor.panel.sound"_k, Icon::Sound, kCentre, 640, 600},
@@ -164,15 +153,11 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
         {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
-        {"dressup", "Dress-up", "Dress-up", "editor.panel.dressup"_k, Icon::Image, kBeside, 640, 600},
-        {"splineTool", "Spline tool", "Spline tool", "editor.panel.splineTool"_k, Icon::Link, kLower, 340, 520},
         {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
         {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
-        {"softTool", "Soft body tool", "Soft body tool", "editor.panel.softTool"_k, Icon::Entity, kLower, 340, 320},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
-        {"vehicle", "Vehicle", "Vehicle", "editor.panel.vehicle"_k, Icon::Settings, kBottom, 640, 420},
     }};
     return panels;
 }

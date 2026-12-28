@@ -630,6 +630,8 @@ void Editor::on_cleanup() {
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
+    dressup_bake_settle();  // while the world and the folder it was asked in are there
+    vehicle_report_settle();
     drop_sliced_job();
     queue_.close();
     deviceConsole_.cancel();
@@ -752,6 +754,8 @@ bool Editor::boot(const std::string& dirIn) {
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
+    dressup_bake_settle();  // a bake ends, or is taken back, in the project it was asked in
+    vehicle_report_settle();
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first
     reset_devices_state();            // and a run on a device and project.live stop
@@ -2468,7 +2472,7 @@ void Editor::step_once() {
     ++stepPending_;
 }
 
-void Editor::stop() {
+void Editor::stop(bool tellWaiting) {
     if (!engine_ || play_ == PlayState::Edit) return;
     write_project_cover(true);  // the last frame of the game, before the scene is put back
     mark_finish(true);          // a note being typed is kept
@@ -2485,6 +2489,7 @@ void Editor::stop() {
     timebar_.reset();
     timebarJumped_ = false;
     reset_feel_choices();
+    if (tellWaiting) tell_waiting_vehicle_changes();
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2732,6 +2737,10 @@ void Editor::step_history(bool forward) {
         notify("The model is being saved: try again when that is done.", 1);
         return;
     }
+    if (dressup_baking()) {
+        notify("The character is being baked: try again when that is done.", 1);
+        return;
+    }
     levelGenSampleStale_ = true;    // the Level generator window reads its sample again
     tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
@@ -2745,7 +2754,7 @@ void Editor::step_history(bool forward) {
         {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
         {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_editor.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
-        {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
+        {"$kit", &Editor::kit_apply_undo},                 // dressup_edit.cpp
         {"$image", &Editor::image_apply_undo},             // image_editor.cpp
         {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
         {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
@@ -2990,20 +2999,15 @@ void Editor::build_ui() {
             draw_feedback_windows();
         }
         if (showProfiler_) draw_profiler_panel();
-        if (showVehicle_) draw_vehicle_panel();
         draw_devices_panel();
         if (showPostFx_) draw_postfx_panel();
-        if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
         if (showLightmap_) draw_lightmap_panel();
         if (showCells_) draw_cells_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         if (showScenePaint_) draw_scene_paint_panel();
-        if (showBoneTools_) draw_bone_tools_panel();
         update_tool_sections();
-        if (showSplineTool_) draw_spline_tool_panel();
-        if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {

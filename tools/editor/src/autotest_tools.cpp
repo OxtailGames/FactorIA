@@ -325,25 +325,21 @@ void Editor::at_build_tools_script() {
             showTable_ = false;
             dialogue_ = DialogueUi{};  // section D3: the Dialogue panel, its file and its buffer are not carried over
             showDialogue_ = false;
-            dressup_ = DressupUi{};  // section D4: the Dress-up window and its message are not carried over
-            showDressup_ = false;
+            dressup_ = DressupUi{};  // section D4: the Dress-up section's message is not carried over
             anim_ = AnimUi{};
             bone_ = BoneUi{};
-            terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
-            foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
-            tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
-            spline_ = SplineUi{};    // section SP: the spline tool is not carried over
-            showSplineTool_ = false;
+            terrain_ = TerrainUi{};    // section T3: the terrain tool is not carried over
+            foliage_ = FoliageUi{};    // section F3: the foliage tool is not carried over
+            tilemap_ = TilemapUi{};    // the tilemap tool is not carried over either
+            spline_ = SplineUi{};      // section SP: the spline tool is not carried over
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
-            showSoftTool_ = false;
             worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
             showWorldMap_ = false;
             voxel_forget_panel();  // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
             level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
-            showVehicle_ = false;
-            showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
+            showAnimation_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
             particle_ = ParticleUi{};
             showParticle_ = false;

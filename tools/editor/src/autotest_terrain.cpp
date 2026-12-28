@@ -403,15 +403,14 @@ void Editor::at_section_T3(AtScript& at) {
     step(3, [this] {
         inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
         at_check(!terrain_tool_active() && selected_id() == "t3_ground", "Esc with no stroke gives the tool up");
-        // the switches of tools whose panel is closed: arming another tool leaves them as they are
-        spline_.editing = softTool_.editing = worldMap_.paint3d = true;
+        // the switch of a tool whose panel is closed: arming another tool leaves it as it is
+        worldMap_.paint3d = true;
         open_panel("terrainTool");  // what the menu entry, the command palette and the quick open call
     });
     step(3, [this] {
         at_check(terrain_.mode == TerrainMode::Holes, "Terrain tool arms the mode it was on last");
-        at_check(spline_.editing && softTool_.editing && worldMap_.paint3d,
-                 "...and leaves the switches of the tools that are closed");
-        spline_.editing = softTool_.editing = worldMap_.paint3d = false;
+        at_check(worldMap_.paint3d, "...and leaves the switch of the tool that is closed");
+        worldMap_.paint3d = false;
         showInspector_ = false;  // its tab closed
         wake_in(0.0, "panels");
     });

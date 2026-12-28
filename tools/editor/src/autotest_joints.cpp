@@ -443,16 +443,14 @@ void Editor::at_section_J3(AtScript& at) {
                                              Json::object({{"id", "j3_door"}, {"component", "Spline"}}), &err);
         at_check(r.ok, "a Spline on the door: " + err);
         m->grab = at_widget("joint:j3_door:upper");
-        showSplineTool_ = true;
-        spline_.editing = true;
+        set_spline_editing(true);
     });
     step(6, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->grab); });
     step(4, [this] {
         at_check(spline_tool_active() && at_visible("jointdraw:j3_door") && !at_visible("joint:j3_door:upper") &&
                      jointHover_.empty(),
                  "with the spline tool on, the joint is drawn without handles");
-        showSplineTool_ = false;
-        spline_.editing = false;
+        set_spline_editing(false);
     });
     step(4, [this] { at_check(at_visible("joint:j3_door:upper"), "...and they come back with the gizmos"); });
 

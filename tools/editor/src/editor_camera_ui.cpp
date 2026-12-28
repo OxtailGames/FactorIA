@@ -361,7 +361,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const bool toolDrag =
         gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() || foliage_.stroke.active() ||
         tilemap_.stroke.active || voxel_.tool.active() || worldMap_.stroke.active() || spline_.drag.active ||
-        softTool_.drag.active || marquee_.pending || jointDrag_.active || bone_.painting || bone_.ikDragging >= 0 ||
+        softTool_.drag.active || marquee_.pending || jointDrag_.active || bone_.painting || bone_.gesture.active ||
         modeler_.paintArmed || (modeler_.paint && modeler_.paint->stroking());  // Scene Paint and the Modeler's brush
     const bool flat = scene_is_2d();
 

@@ -478,7 +478,6 @@ panel that is ported, comes or goes changes both.
 | Engine Feedback | ImGui panel | Help |
 | Profiler | ImGui panel | try and publish |
 | Animation | toolkit panel | opens with its file or the selection |
-| Bone tools | ImGui panel | right panel, with the selection |
 | Image | toolkit panel | opens with its file or the selection |
 | Vector | toolkit panel | opens with its file or the selection |
 | Sound | toolkit panel | opens with its file or the selection |
@@ -495,15 +494,11 @@ panel that is ported, comes or goes changes both.
 | Timeline | toolkit panel | opens with its file or the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
-| Dress-up | ImGui panel | right panel, with the selection |
-| Spline tool | ImGui panel | right panel, with the selection |
 | World Map | ImGui panel | right panel, with the selection |
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
 | Model paint | ImGui panel | right panel, with the selection |
-| Soft body tool | ImGui panel | right panel, with the selection |
 | Devices | ImGui panel | try and publish |
-| Vehicle | ImGui panel | right panel, with the selection |
 | Export | ImGui window | try and publish |
 | Play sessions | ImGui window | try and publish |
 | Graphics | toolkit page | Settings |
@@ -525,5 +520,10 @@ panel that is ported, comes or goes changes both.
 | Terrain tool | toolkit view | Inspector |
 | Foliage tool | toolkit view | Inspector |
 | Tilemap tool | toolkit view | Inspector |
+| Spline tool | toolkit view | Inspector |
+| Bone tools | toolkit view | Inspector |
+| Vehicle tool | toolkit view | Inspector |
+| Soft body tool | toolkit view | Inspector |
+| Dress-up | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 34 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 39 of the 55.

@@ -13,14 +13,14 @@ namespace fa::editor {
 std::vector<UnsavedThing> Editor::unsaved_things() {
     std::vector<UnsavedThing> out;
     for (const auto& [scene, edits] : vehiclePanel_.edits)  // before the scene: applying them changes it
-        out.push_back({std::format("Vehicle window: {} values changed during Play are not in '{}' yet.", edits.count(),
+        out.push_back({std::format("Vehicle section: {} values changed during Play are not in '{}' yet.", edits.count(),
                                    scene.empty() ? std::string("the scene") : scene),
                        [this, scene] {
                            if (scene != scenePath_) {
                                notify("Open " + scene + " to apply the vehicle values changed during Play.", 2);
                                return false;
                            }
-                           if (play_ != PlayState::Edit) stop();
+                           if (play_ != PlayState::Edit) stop(false);
                            return apply_vehicle_edits() && save_scene_now();
                        },
                        [this, scene] { vehiclePanel_.edits.erase(scene); }});

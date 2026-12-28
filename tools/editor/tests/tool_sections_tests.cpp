@@ -1,5 +1,5 @@
-// The Terrain, Foliage and Tilemap sections of the Inspector built headless with a fake host: a still one asks for no
-// frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
+// The Terrain, Foliage, Tilemap, Spline, Bone, Vehicle and Soft body sections of the Inspector built headless with a
+// fake host: a still one asks for no frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
 // view, picks by click and drag, zooms with Ctrl and the wheel and takes the height its grip is dragged to.
 #include <doctest.h>
 
@@ -13,23 +13,46 @@
 #include <thread>
 #include <vector>
 
+#include "bone_section.h"
+#include "dressup_section.h"
+#include "dressup_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/scene/character_kit.h"
+#include "fa/scene/components.h"
+#include "fa/scene/vehicle.h"
+#include "fa/scene/world.h"
 #include "foliage_section.h"
 #include "shell.h"
+#include "soft_body_section.h"
+#include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
 #include "tool_parts.h"
 #include "tool_sections.h"
+#include "vehicle_section.h"
 
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
 using fa::Json;
 using fa::Vec2;
+using fa::editor::BoneHost;
+using fa::editor::BoneSection;
+using fa::editor::BoneTool;
+using fa::editor::BoneUi;
+using fa::editor::DressupHost;
+using fa::editor::DressupSection;
+using fa::editor::DressupUi;
 using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
 using fa::editor::FoliageUi;
+using fa::editor::SoftBodyHost;
+using fa::editor::SoftBodySection;
+using fa::editor::SoftBodyUi;
+using fa::editor::SplineHost;
+using fa::editor::SplineSection;
+using fa::editor::SplineUi;
 using fa::editor::TerrainHost;
 using fa::editor::TerrainMode;
 using fa::editor::TerrainSection;
@@ -39,6 +62,9 @@ using fa::editor::TilemapMode;
 using fa::editor::TilemapPaletteView;
 using fa::editor::TilemapSection;
 using fa::editor::TilemapUi;
+using fa::editor::VehicleHost;
+using fa::editor::VehiclePanelState;
+using fa::editor::VehicleSection;
 using toolui::InputEvent;
 
 namespace {
@@ -140,7 +166,9 @@ struct Window {
         REQUIRE(root);
         const std::string under = area + "/";
         for (const toolui::Node& n : ui.nodes()) {
-            if (std::string_view(n.id).substr(0, under.size()) != under || !n.shown || n.rect.w <= 0.0f) continue;
+            if (std::string_view(n.id).substr(0, under.size()) != under) continue;
+            CHECK_MESSAGE(std::string_view(n.kind) != "error", std::string(n.id));  // two things with one key
+            if (!n.shown || n.rect.w <= 0.0f) continue;
             CHECK_MESSAGE(n.rect.x + n.rect.w <= root->rect.x + root->rect.w + 0.5f, std::string(n.id));
             CHECK_MESSAGE(n.rect.x >= root->rect.x - 0.5f, std::string(n.id));
         }
@@ -265,6 +293,173 @@ struct Tiles {
         REQUIRE(list);
         list->items(out);
         return out.size();
+    }
+};
+
+struct Splines {
+    Window w;
+    SplineSection section;
+    SplineUi state;
+    SplineHost host;
+    fa::Spline component;
+    fa::SplineCurve curve;
+    Json points = Json::array();
+    std::vector<std::string> written;  // "delete", "mode", "type width", "end", "cancel"
+
+    explicit Splines(int count = 4) {
+        for (int i = 0; i < count; ++i) points.push_back(Json{{"position", Json::array({i * 5.0, 0.0, 0.0})}});
+        rebuild();
+        host.state = &state;
+        host.id = "road";
+        host.name = "a road with a rather long name";
+        host.spline = &component;
+        host.curve = &curve;
+        host.points = [this]() -> const Json& { return points; };
+        host.setEditing = [this](bool on) { state.editing = on; };
+        host.setField = [this](const char* field, const Json&) { written.emplace_back(field); };
+        host.setPoints = [this](const char* what, const Json& next) {
+            written.emplace_back(what);
+            points = next;
+            rebuild();
+            return true;
+        };
+        host.typePoints = [this](const char* what, const Json& next) {
+            written.push_back(std::string("type ") + what);
+            points = next;
+            rebuild();
+        };
+        host.typeEnd = [this](bool cancel) { written.emplace_back(cancel ? "cancel" : "end"); };
+        host.named = w.named();
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void rebuild() {
+        component.points = points;
+        curve = fa::build_spline_curve(component);
+        ++host.revision;
+    }
+    void changed() {
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+    std::size_t count_of(const std::string& what) const {
+        return static_cast<std::size_t>(std::count(written.begin(), written.end(), what));
+    }
+    void key(toolui::UiKey k) {
+        w.send(InputEvent::key_down(k));
+        w.send(InputEvent::key_up(k));
+        w.settle();
+    }
+};
+
+struct Bones {
+    Window w;
+    BoneSection section;
+    BoneUi state;
+    BoneHost host;
+    std::vector<std::string> done;  // "tool 1", "finish", "bind", "auto", "autorig"...
+
+    Bones() {
+        host.state = &state;
+        host.rig = true;
+        host.parentName = "a hero with a rather long name";
+        host.spriteName = "an arm with a rather long name";
+        host.bones = {{"b1", "hero/a shoulder with a long name/an upper arm"}, {"b2", "hero/leg"}};
+        host.skinName = "arm";
+        host.skinBones = {{"0", "upper"}, {"1", "lower"}};
+        host.chains = {"hand -> a target with a rather long name"};
+        host.setTool = [this](BoneTool tool) {
+            done.push_back("tool " + std::to_string(static_cast<int>(tool)));
+            state.tool = tool;
+            w.shell->ui().invalidate();
+        };
+        host.finish = [this] { done.emplace_back("finish"); };
+        host.cancel = [this] { done.emplace_back("cancel"); };
+        host.useSelected = [this] { done.emplace_back("use"); };
+        host.bind = [this] { done.emplace_back("bind"); };
+        host.autoWeights = [this] { done.emplace_back("auto"); };
+        host.autorig = [this] { done.emplace_back("autorig"); };
+        host.named = w.named();
+        w.height = 880.0f;
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void changed() {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+};
+
+// A car with two axles that has been driven for a few seconds, and what its section asks of the editor.
+struct Vehicles {
+    Window w;
+    VehicleSection section;
+    VehiclePanelState state;
+    VehicleHost host;
+    fa::World world;
+    fa::VehicleLayout layout;
+    std::shared_ptr<fa::VehicleRecording> recording;
+    std::vector<std::string> done;
+
+    Vehicles() {
+        const fa::Entity car = world.create("car", "car");
+        world.add<fa::Vehicle>(car);
+        std::vector<fa::VehicleRecording::WheelInfo> infos;
+        int i = 0;
+        for (const char* id : {"front left wheel with a long name", "fr", "rl", "rr"}) {
+            const fa::Entity wheel = world.create(id, id);
+            world.add<fa::Wheel>(wheel);
+            infos.push_back({wheel, id, {}});
+            fa::VehicleWheelLayout lw;
+            lw.wheel = wheel;
+            lw.centre = {i % 2 ? 0.8f : -0.8f, 0.0f, i < 2 ? -1.3f : 1.2f};
+            lw.slot.axle = i < 2 ? 0 : 1;
+            layout.wheels.push_back(lw);
+            host.wheels.push_back({id, id, world.get<fa::Wheel>(wheel)});
+            ++i;
+        }
+        recording = std::make_shared<fa::VehicleRecording>(infos, 600, 1.0f / 60.0f);
+        for (int k = 0; k < 120; ++k) recording->sample(world, {}, car, 1.0f / 60.0f);
+        host.state = &state;
+        host.scene = host.worldScene = "scenes/road.scene.json";
+        host.id = "car";
+        host.vehicle = world.get<fa::Vehicle>(car);
+        host.layout = &layout;
+        host.recording = recording.get();
+        host.component = [](const std::string&, const char* component) {
+            return std::string(component) == "Vehicle" ? Json{{"finalDrive", 3.5}} : Json{{"tyreGrip", 1.1}};
+        };
+        host.nameOf = [](const std::string&) { return std::string("a car with a rather long name"); };
+        host.tune = [this](const std::vector<std::string>& ids, const char* component, const char* field, float) {
+            done.push_back("tune " + std::to_string(ids.size()) + " " + component + "." + field);
+        };
+        host.tuneEnd = [this](bool cancel) { done.emplace_back(cancel ? "cancel" : "end"); };
+        host.apply = [this] { done.emplace_back("apply"); };
+        host.discard = [this](const std::string& scene) {
+            done.push_back("discard " + scene);
+            state.edits.erase(scene);
+        };
+        host.check = [this] { done.emplace_back("check"); };
+        host.named = w.named();
+        w.height = 880.0f;
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void changed() {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+    void reveal(const std::string& name) {
+        const toolui::Node* n = w.node(name);
+        REQUIRE_MESSAGE(n, name);
+        (void)w.shell->reveal(std::string(n->id));
+        w.settle();
+    }
+    void click(const std::string& name) {
+        reveal(name);
+        w.click(name);
     }
 };
 
@@ -578,4 +773,483 @@ TEST_CASE("tool pictures: a full tile atlas starts again, asks for one more fram
     }
     std::error_code ignored;
     stdfs::remove_all(dir, ignored);
+}
+
+TEST_CASE("the Spline section: still, it asks for no frame; the list follows the picked point and a row picks one") {
+    Splines sp(200);
+    CHECK(sp.w.still());
+    for (const char* name :
+         {"spl:section", "spl:editing", "spl:closed", "spl:space:3d", "spl:list", "spl:row:0", "spl:nopoint"})
+        CHECK_MESSAGE(sp.w.node(name), name);
+    CHECK_FALSE(sp.w.node("spl:row:150"));  // only the rows in view
+    sp.w.click("spl:row:2");
+    CHECK(sp.state.selected == 2);
+    CHECK(sp.w.node("spl:width"));
+    sp.state.selected = 150;  // as a press on the point in the viewport
+    sp.changed();
+    CHECK(sp.w.node("spl:row:150"));
+    CHECK(sp.w.still());
+    sp.w.click("spl:editing");
+    CHECK(sp.state.editing);
+    CHECK(sp.w.node("spl:armed"));
+    CHECK(sp.written.empty());
+}
+
+TEST_CASE(
+    "the Spline section: a typed number is one gesture, Delete works from the list and nothing is cut at 240 px") {
+    Splines sp(4);
+    sp.state.selected = 1;
+    sp.changed();
+    sp.w.click("spl:width");
+    sp.w.send(InputEvent::typed("7"));
+    sp.key(toolui::UiKey::Enter);
+    CHECK(sp.points[1].value("width", 0.0) == 7.0);
+    CHECK(sp.count_of("end") == 1);
+    CHECK(sp.count_of("cancel") == 0);
+    CHECK_FALSE(sp.points[0].contains("width"));
+
+    sp.w.click("spl:mode:bezier");
+    CHECK(sp.count_of("mode") == 1);
+    CHECK(sp.w.node("spl:tangentIn"));
+    CHECK(sp.w.node("spl:tangentOut"));
+    sp.w.width = 240.0f;
+    sp.changed();
+    sp.w.check_nothing_cut();
+    CHECK(sp.w.still());
+
+    sp.w.click("spl:row:2");
+    sp.key(toolui::UiKey::Delete);
+    CHECK(sp.count_of("delete") == 1);
+    CHECK(sp.points.size() == 3);
+    sp.w.click("spl:delete");  // two points are the fewest: the third goes, no more
+    CHECK(sp.points.size() == 2);
+    sp.w.click("spl:delete");
+    CHECK(sp.points.size() == 2);
+    CHECK(sp.count_of("delete") == 2);
+}
+
+TEST_CASE("the Spline section: what follows a spline offers to select it; in Play it offers nothing") {
+    Splines sp(3);
+    std::string shown;
+    sp.host.spline = nullptr;
+    sp.host.uses = {{"main", "the main road"}};
+    sp.host.show = [&](const std::string& id) { shown = id; };
+    sp.changed();
+    sp.w.click("spl:use:0");
+    CHECK(shown == "main");
+    sp.host.playing = true;
+    sp.w.names.clear();
+    sp.changed();
+    CHECK(sp.w.node("spl:playing"));
+    CHECK_FALSE(sp.w.node("spl:use:0"));
+}
+
+TEST_CASE("the Bone section: still, it asks for no frame; a mode reaches the host and nothing is cut at 240 px") {
+    Bones b;
+    CHECK(b.w.still());
+    for (const char* name : {"bone:section", "bone:tool:chain", "bone:tool:weights", "bone:tool:ik", "bone:bindroot",
+                             "bone:bind", "bone:rig:open"})
+        CHECK_MESSAGE(b.w.node(name), name);
+    CHECK_FALSE(b.w.node("bone:armed"));
+    CHECK_FALSE(b.w.node("bone:radius"));
+    b.w.click("bone:tool:weights");
+    CHECK(b.state.tool == BoneTool::Weights);
+    b.changed();
+    for (const char* name : {"bone:armed", "bone:radius", "bone:strength", "bone:weights:bone", "bone:autoweights"})
+        CHECK_MESSAGE(b.w.node(name), name);
+    b.w.click("bone:mode:set");
+    CHECK(b.state.mode == 1);
+    b.w.click("bone:autoweights");
+    CHECK(b.done.back() == "auto");
+    for (const BoneTool tool : {BoneTool::Chain, BoneTool::Weights, BoneTool::Ik}) {
+        b.state.tool = tool;
+        b.state.error = "skin.bind: a reason that is long enough to need more than one line in a narrow window";
+        b.w.width = 240.0f;
+        b.changed();
+        b.w.check_nothing_cut();
+        CHECK(b.w.still());
+    }
+    // the mode that is on, pressed again, gives the tool up
+    b.w.width = 360.0f;
+    b.state.tool = BoneTool::Ik;
+    b.changed();
+    b.w.click("bone:tool:ik");
+    CHECK(b.state.tool == BoneTool::Off);
+}
+
+TEST_CASE("the Bone section: the chain's buttons wait for points, a name is typed and the root is picked from a list") {
+    Bones b;
+    b.state.tool = BoneTool::Chain;
+    b.changed();
+    b.w.click("bone:chain:finish");  // no points yet: greyed out
+    b.w.click("bone:chain:cancel");
+    CHECK(b.done.empty());
+    b.state.chain = {{0.0f, 0.0f}, {0.0f, 10.0f}};
+    b.changed();
+    b.w.click("bone:chain:finish");
+    b.w.click("bone:chain:cancel");
+    CHECK(b.done == std::vector<std::string>{"finish", "cancel"});
+
+    b.w.click("bone:chain:prefix");
+    b.w.send(InputEvent::typed("x"));
+    CHECK(b.state.chainPrefix != "bone");
+    CHECK(b.state.chainPrefix.find('x') != std::string::npos);
+
+    b.w.click("bone:bindroot");
+    b.w.settle();
+    REQUIRE(b.w.node("bone:bindroot:leg"));
+    b.w.click("bone:bindroot:leg");
+    CHECK(b.state.bindRoot == "b2");
+
+    b.w.click("bone:bindselected");  // the selection is no bone: greyed out
+    b.w.click("bone:bind");
+    CHECK(b.done.back() == "bind");
+    CHECK(std::count(b.done.begin(), b.done.end(), "use") == 0);
+}
+
+TEST_CASE("the Bone section: a sprite with no rig starts folded; in Play it offers nothing") {
+    Bones b;
+    b.host.rig = false;
+    b.changed();
+    CHECK(b.w.node("bone:section"));
+    CHECK_FALSE(b.w.node("bone:tool:chain"));
+    b.section.open();
+    b.changed();
+    CHECK(b.w.node("bone:tool:chain"));
+    b.host.playing = true;
+    b.changed();
+    CHECK(b.w.node("bone:playing"));
+    CHECK_FALSE(b.w.node("bone:tool:chain"));
+    CHECK_FALSE(b.w.node("bone:bind"));
+    b.host.playing = false;
+    b.host.flat = false;  // a perspective view: the tools say so and keep the auto-rig link
+    b.changed();
+    CHECK(b.w.node("bone:notflat"));
+    CHECK_FALSE(b.w.node("bone:tool:chain"));
+    b.w.click("bone:rig:open");
+    CHECK(b.done.back() == "autorig");
+}
+
+TEST_CASE("the Vehicle section: a fold at a time, still it asks for no frame, and nothing is cut at 240 px") {
+    for (const float width : {360.0f, 240.0f}) {
+        Vehicles v;
+        CAPTURE(width);
+        v.w.width = width;
+        v.changed();
+        CHECK(v.w.node("veh:graph:speed"));
+        CHECK(v.w.node("veh:graph:wheel"));
+        CHECK_FALSE(v.w.node("veh:top"));
+        CHECK(v.section.live());
+        CHECK(v.w.still());
+        v.w.check_nothing_cut();
+
+        v.click("veh:head:graphs");
+        v.changed();
+        CHECK_FALSE(v.w.node("veh:graph:speed"));
+        CHECK_FALSE(v.section.live());
+        for (const char* fold : {"wheels", "curves", "tune", "report"}) {
+            CAPTURE(fold);
+            v.click(std::string("veh:head:") + fold);
+            CHECK(v.section.live() == (std::string_view(fold) == "wheels" || std::string_view(fold) == "curves"));
+            CHECK(v.w.still());
+            v.w.check_nothing_cut();
+            v.click(std::string("veh:head:") + fold);
+        }
+        v.click("veh:head:wheels");
+        v.changed();
+        CHECK(v.w.node("veh:top"));
+        v.click("veh:head:wheels");
+        v.click("veh:head:curves");
+        v.changed();
+        CHECK(v.w.node("veh:curve:torque"));
+        CHECK(v.w.node("veh:curve:across"));
+        CHECK(v.w.node("veh:tyre_of"));
+    }
+    Vehicles none;
+    none.host.recording = nullptr;
+    none.changed();
+    CHECK(none.w.node("veh:noRun"));
+    CHECK_FALSE(none.w.node("veh:graph:speed"));
+}
+
+TEST_CASE("the Vehicle section: a tuned number is one gesture, the kept changes are applied or asked about") {
+    Vehicles v;
+    v.click("veh:head:graphs");
+    v.click("veh:head:tune");
+    v.reveal("veh:tune:Vehicle.finalDrive");
+    const Vec2 from = v.w.middle("veh:tune:Vehicle.finalDrive");
+    v.w.drag(from, {from.x + 40.0f, from.y});
+    REQUIRE(v.done.size() >= 2);
+    CHECK(v.done.front() == "tune 1 Vehicle.finalDrive");
+    CHECK(std::count(v.done.begin(), v.done.end(), "end") == 1);
+    CHECK(v.done.back() == "end");
+    // A value of an axle goes to both of its wheels.
+    v.done.clear();
+    v.reveal("veh:tune:Wheel.tyreGrip:1");
+    const Vec2 wheel = v.w.middle("veh:tune:Wheel.tyreGrip:1");
+    v.w.drag(wheel, {wheel.x + 40.0f, wheel.y});
+    REQUIRE_FALSE(v.done.empty());
+    CHECK(v.done.front() == "tune 2 Wheel.tyreGrip");
+
+    v.click("veh:head:tune");
+    v.done.clear();
+    v.state.edits[v.host.scene].set("car", "Vehicle", "finalDrive", 4.0);
+    v.changed();
+    v.click("veh:apply");
+    CHECK(v.done == std::vector<std::string>{"apply"});
+    v.done.clear();
+    v.click("veh:discard");
+    v.changed();
+    CHECK(v.done.empty());
+    v.click("veh:discard:no");
+    CHECK(v.done.empty());
+    v.click("veh:discard");
+    v.click("veh:discard:yes");
+    CHECK(v.done == std::vector<std::string>{"discard scenes/road.scene.json"});
+    CHECK(v.state.edits.empty());
+
+    v.done.clear();
+    v.click("veh:head:report");
+    v.click("veh:check");
+    CHECK(v.done == std::vector<std::string>{"check"});
+}
+
+TEST_CASE("the Soft body section: still, it asks for no frame; Delete waits for a point and a fourth one") {
+    Window w;
+    SoftBodySection section;
+    SoftBodyUi state;
+    SoftBodyHost host;
+    std::vector<std::string> done;
+    host.state = &state;
+    host.id = "blob";
+    host.shape = static_cast<int>(fa::SoftBody2DShape::Circle);
+    host.points = 10;
+    host.setEditing = [&](bool on) { state.editing = on; };
+    host.removePoint = [&] { done.emplace_back("remove"); };
+    host.fromSprite = [&] { done.emplace_back("trace"); };
+    host.named = w.named();
+    w.body = [&](toolui::Ui& ui) { section.declare(ui, host); };
+    const auto changed = [&] {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    };
+    w.settle();
+
+    CHECK(w.still());
+    for (const char* name : {"sb:section", "sb:edit", "sb:shape", "sb:firstedit", "sb:delete"})
+        CHECK_MESSAGE(w.node(name), name);
+    CHECK_FALSE(w.node("sb:alpha"));  // no sprite
+    CHECK_FALSE(w.node("sb:armed"));
+    w.click("sb:edit");
+    CHECK(state.editing);
+    CHECK(w.node("sb:armed"));
+    w.click("sb:delete");  // no point picked
+    CHECK(done.empty());
+    state.selected = 2;
+    changed();
+    w.click("sb:delete");
+    CHECK(done == std::vector<std::string>{"remove"});
+    host.points = 3;  // the fewest an outline keeps
+    changed();
+    w.click("sb:delete");
+    CHECK(done.size() == 1);
+
+    host.hasSprite = true;
+    host.shape = static_cast<int>(fa::SoftBody2DShape::Polygon);
+    changed();
+    CHECK_FALSE(w.node("sb:firstedit"));
+    w.click("sb:alpha");
+    CHECK(done.back() == "trace");
+    w.width = 240.0f;
+    changed();
+    w.check_nothing_cut();
+    CHECK(w.still());
+
+    host.playing = true;
+    changed();
+    CHECK(w.node("sb:playing"));
+    CHECK_FALSE(w.node("sb:edit"));
+}
+
+namespace {
+
+const char* const kDressKit = R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/body.png",
+  "slots":[{"id":"body","order":0,"required":true,"default":"body_a"},{"id":"top","order":2},{"id":"hair","order":3},
+           {"id":"hat","order":4}],
+  "items":[
+    {"id":"body_a","slot":"body","sheet":"assets/body.png"},
+    {"id":"shirt","slot":"top","sheet":"assets/shirt.png",
+     "ramps":{"red":["#200000","#a02020","#ff8080"],"blue":["#000020","#2020a0","#8080ff"]}},
+    {"id":"vest","slot":"top","sheet":"assets/vest.png"},
+    {"id":"hair_short","slot":"hair","sheet":"assets/hair.png"},
+    {"id":"helmet","slot":"hat","sheet":"assets/helmet.png","hides":["hair"]}]})";
+
+struct Dresses {
+    Window w;
+    DressupSection section;
+    DressupUi state;
+    DressupHost host;
+    fa::CharacterAppearance worn;
+    std::vector<std::string> kits{"assets/hero.kit.json", "assets/other.kit.json"};
+    std::vector<std::string> done;
+    bool lastHeld = false;
+
+    Dresses() {
+        auto parsed = fa::parse_kit(Json::parse(kDressKit), "assets/hero.kit.json");
+        REQUIRE(parsed.ok());
+        state.kit = parsed.value();
+        worn.kit = "assets/hero.kit.json";
+        worn.items = Json{{"body", "body_a"}, {"top", "shirt"}, {"hair", "hair_short"}};
+        worn.ramps = Json{{"top", "red"}};
+        refresh();
+        host.state = &state;
+        host.id = "hero";
+        host.worn = &worn;
+        host.kits = &kits;
+        host.write = [this](const std::string& what, const Json& fields, bool held) {
+            done.push_back(what);
+            lastHeld = held;
+            if (fields.contains("items")) worn.items = fields["items"];
+            if (fields.contains("ramps")) worn.ramps = fields["ramps"];
+            if (fields.contains("seed")) worn.seed = fields["seed"].get<int>();
+            refresh();
+            return true;
+        };
+        host.dress = [this](const std::string& kit) { done.push_back("dress " + kit); };
+        host.bake = [this] { done.emplace_back("bake"); };
+        host.cancelBake = [this] { done.emplace_back("cancel"); };
+        host.named = w.named();
+        w.height = 880.0f;
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void refresh() {
+        state.view = fa::editor::dressup_view(worn, fa::Result<std::shared_ptr<const fa::KitDoc>>(state.kit));
+        state.viewValid = true;
+        ++state.serial;
+    }
+    void changed() {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+    void click(const std::string& name) {
+        const toolui::Node* n = w.node(name);
+        REQUIRE_MESSAGE(n, name);
+        (void)w.shell->reveal(std::string(n->id));
+        w.settle();
+        w.click(name);
+        changed();  // the names are those of what is shown now
+    }
+    void key(toolui::UiKey k, bool repeat = false) {
+        w.send(InputEvent::key_down(k, 0, 0.0, repeat));
+        w.send(InputEvent::key_up(k));
+        w.settle();
+    }
+    std::string top() const { return worn.items.value("top", std::string()); }
+};
+
+}  // namespace
+
+TEST_CASE("the Dress-up section: a piece picked writes once, an arrow held goes on with its step, ramps and Random") {
+    Dresses d;
+    CHECK(d.w.still());
+    CHECK(d.w.node("dress:slot:body"));
+    CHECK(d.w.node("dress:slot:hat"));
+    CHECK_FALSE(d.w.node("dress:item:body:none"));  // a required slot
+    CHECK(d.done.empty());
+
+    d.click("dress:slot:top");
+    CHECK(d.done.empty());  // choosing a slot writes nothing
+    CHECK(d.w.node("dress:item:top:none"));
+    CHECK(d.w.node("dress:ramp:top:red"));
+    d.click("dress:item:top:vest");
+    CHECK(d.done == std::vector<std::string>{"item:top"});
+    CHECK(d.top() == "vest");
+    CHECK_FALSE(d.lastHeld);
+    CHECK_FALSE(d.w.node("dress:ramp:top:red"));  // the vest has no colours
+
+    // The keyboard stays with the grid after the click: an arrow wears the next piece, and one that repeats says so.
+    d.key(toolui::UiKey::Left);
+    CHECK(d.top() == "shirt");
+    CHECK_FALSE(d.lastHeld);
+    d.key(toolui::UiKey::Left, true);
+    CHECK(d.top().empty());
+    CHECK(d.lastHeld);
+    CHECK(d.done.size() == 3);
+
+    d.click("dress:item:top:shirt");
+    d.click("dress:ramp:top:blue");
+    CHECK(d.done.back() == "ramp:top");
+    CHECK(d.worn.ramps.value("top", std::string()) == "blue");
+    const std::size_t writes = d.done.size();
+    d.click("dress:ramp:top:blue");  // already so
+    CHECK(d.done.size() == writes);
+
+    d.click("dress:slot:hat");
+    CHECK_FALSE(d.w.node("dress:hidden:hair"));
+    d.click("dress:item:hat:helmet");
+    CHECK(d.w.node("dress:hidden:hair"));
+    d.click("dress:random");
+    CHECK(d.done.back() == "random");
+    CHECK(d.state.randoms == 1);
+    CHECK(d.worn.seed == 1);
+
+    d.w.width = 240.0f;
+    d.changed();
+    d.w.check_nothing_cut();
+    CHECK(d.w.still());
+}
+
+TEST_CASE("the Dress-up section: bake, a kit that does not load, a bare entity and Play") {
+    Dresses d;
+    d.click("dress:as:prefab");
+    CHECK(d.state.bakeAs == 1);
+    CHECK(d.state.bakeOut.ends_with(".prefab.json"));
+    CHECK_FALSE(d.w.node("dress:bake-replace"));
+    d.click("dress:overwrite");
+    CHECK(d.state.bakeOverwrite);
+    CHECK_FALSE(d.w.node("dress:bake"));  // another name while it replaces: the person's to press
+    d.click("dress:bake-replace");
+    CHECK(d.done.back() == "bake");
+    d.host.baking = true;
+    d.changed();
+    CHECK(d.w.node("dress:baking"));
+    const std::size_t asked = d.done.size();
+    d.click("dress:bake-replace");  // disabled meanwhile
+    CHECK(d.done.size() == asked);
+    d.click("dress:cancel");
+    CHECK(d.done.back() == "cancel");
+    d.w.width = 240.0f;
+    d.changed();
+    d.w.check_nothing_cut();
+
+    d.host.baking = false;
+    d.host.playing = true;
+    d.changed();
+    CHECK(d.w.node("dress:playing"));
+    const std::size_t before = d.done.size();
+    d.click("dress:random");
+    CHECK(d.done.size() == before);
+
+    d.host.playing = false;
+    d.state.view = fa::editor::dressup_view(d.worn, fa::Error{"the kit is gone", "put it back"});
+    d.changed();
+    CHECK(d.w.node("dress:kiterror"));
+    CHECK_FALSE(d.w.node("dress:random"));
+    CHECK_FALSE(d.w.node("dress:slot:top"));
+
+    d.host.worn = nullptr;
+    d.changed();
+    CHECK(d.w.node("dress:nothing"));
+    CHECK(d.w.node("dress:kitpick"));
+    d.click("dress:add");  // disabled with no kit chosen
+    CHECK(d.done.size() == before);
+    d.state.newKit = "assets/hero.kit.json";
+    d.changed();
+    d.click("dress:add");
+    CHECK(d.done.back() == "dress assets/hero.kit.json");
+    d.w.check_nothing_cut();
+    CHECK(d.w.still());
 }
