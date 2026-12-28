@@ -299,7 +299,9 @@ void Editor::at_section_P3(AtScript& at) {
         auto ready = [this] {
             return particle_.model && particle_.model->is_open() && particle_.model->valid() &&
                    particle_.model->doc() && particle_.preview && at_visible("pt:timeline") &&
-                   at_visible("pt:canvas") && at_visible("pt:part:0") && particle_.canvasW > 100 && particle_.tlW > 100;
+                   at_visible("pt:canvas") && at_visible("pt:part:0") &&
+                   shell_->ui().last_rect(particle_.panel->canvas_id()).w > 100 &&
+                   shell_->ui().last_rect(particle_.panel->timeline_id()).w > 100;
         };
         step(2, [this, ps, rel] {
             std::error_code ec;
@@ -307,8 +309,10 @@ void Editor::at_section_P3(AtScript& at) {
             project_files_changed();
             ps->undo = undo_depth();
             showParticle_ = true;
-            focus_window("Particles");
+            open_panel("particle");
         });
+        // On a small display (the macOS CI window is 1024x642) the docked panel is too low: maximize it.
+        step(2, [this] { shell_->layout().maximize("particle"); });
         wait_until([this] { return at_visible("pt:new") && at_visible("pt:open"); });
         step(3, [this] {
             at_check(!particle_.model || !particle_.model->is_open(),
@@ -330,7 +334,7 @@ void Editor::at_section_P3(AtScript& at) {
         });
         wait_until([this] { return particle_.preview->live_particles() > 0; });
         step(3, [this] {
-            at_check(particle_.preview->live_particles() > 0 && particle_.playing,
+            at_check(particle_.preview->live_particles() > 0 && particle_.play.playing,
                      "the preview plays the burst: particles are alive");
         });
         snap("editor_particle_panel.png");
@@ -338,7 +342,7 @@ void Editor::at_section_P3(AtScript& at) {
         // ---- the time scrubber: Pause, drag the playhead, the same moment shows the same particles
         click_widget("pt:play");
         step(3, [this, ps] {
-            at_check(!particle_.playing, "Pause stopped the preview");
+            at_check(!particle_.play.playing, "Pause stopped the preview");
             ps->len = particle_.preview->timeline_length();
             inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, particle_time_pos(ps->len * 0.25, 0.12));
         });
@@ -349,7 +353,7 @@ void Editor::at_section_P3(AtScript& at) {
         });  // the preview rebuilds a share of its steps per frame
         step(3, [this, ps] {
             const ParticlePreview& pv = *particle_.preview;
-            at_check(particle_.scrubbing && !particle_.playing, "pressing on the timeline picks up the playhead");
+            at_check(particle_.play.scrubbing && !particle_.play.playing, "pressing on the timeline picks up the playhead");
             at_check(std::fabs(pv.time() - ps->len * 0.25) < 0.04,
                      "...and puts it at the mouse: " + std::to_string(pv.time()) + " s of " + std::to_string(ps->len));
             ps->t1 = pv.time();
@@ -376,7 +380,7 @@ void Editor::at_section_P3(AtScript& at) {
                      "...and the same particles in the same places (a seeded, repeatable preview)");
             inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, particle_time_pos(ps->len * 0.25, 0.12));
         });
-        step(3, [this] { at_check(!particle_.scrubbing, "letting go dropped the playhead"); });
+        step(3, [this] { at_check(!particle_.play.scrubbing, "letting go dropped the playhead"); });
         snap("editor_particle_scrub.png");
 
         // ---- a gradient key dragged: one vfx.edit, one undo step
@@ -392,21 +396,31 @@ void Editor::at_section_P3(AtScript& at) {
             ps->afterGradient = emitter_of().dump();
         });
 
-        // ---- curve keys: one added by dragging out of a click, a second one by a click
+        // ---- curve keys: one added by a double click, dragged, and a second one by another double click
+        click_widget("pt:curve:sizeCurve");
+        click_widget("pt:curve:sizeCurve");
+        step(3, [this, ps, emitter_of] {
+            const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
+            at_check(c.is_array() && c.size() == 1, "a double click on the size curve added one key: " + c.dump());
+            at_check(undo_depth() == ps->undo + 2, "...as ONE more undo step");
+            ps->t1 = c.is_array() && !c.empty() && c[0].is_array() && !c[0].empty() ? c[0][0].get<double>() : 0.0;
+        });
+        step(40, [] {});  // long enough that the next press is not part of the double click
         drag("pt:curve:sizeCurve", Vec2{0, 0}, Vec2{50, -12});
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
-            at_check(c.is_array() && c.size() == 1, "a click on the size curve added one key to the document");
-            at_check(c.is_array() && !c.empty() && c[0].is_array() && c[0][0].get<double>() > 0.55,
-                     "...which the drag moved to the right: " + c.dump());
-            at_check(undo_depth() == ps->undo + 2, "...as ONE more undo step");
+            at_check(c.is_array() && c.size() == 1 && c[0][0].get<double>() > ps->t1,
+                     "a drag moved the key to the right: " + c.dump());
+            at_check(undo_depth() == ps->undo + 3, "...as one undo step");
         });
+        step(40, [] {});
+        drag("pt:curve:sizeCurve", Vec2{-80, 0}, Vec2{0, 0});
         drag("pt:curve:sizeCurve", Vec2{-80, 0}, Vec2{0, 0});
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
             at_check(c.is_array() && c.size() == 2 && c[0][0].get<double>() < c[1][0].get<double>(),
-                     "a second click added a second key, in order");
-            at_check(undo_depth() == ps->undo + 3, "...as one undo step");
+                     "a second double click added a second key, in order: " + c.dump());
+            at_check(undo_depth() == ps->undo + 4, "...as one undo step");
         });
 
         // ---- a part added and removed
@@ -415,7 +429,7 @@ void Editor::at_section_P3(AtScript& at) {
         step(3, [this, ps, parts_in_file] {
             at_check(parts_in_file() == 2 && particle_.model->parts()[1].type == "light",
                      "+ Light wrote a light part to the document");
-            at_check(undo_depth() == ps->undo + 4 && particle_.selectedPart == 1,
+            at_check(undo_depth() == ps->undo + 5 && particle_.play.selectedPart == 1,
                      "...as one undo step, and selected it");
             at_check(at_visible("pt:add_light_settings") || at_visible("insp:pt:/parts/1/at"),
                      "...with its fields in the inspector");
@@ -423,29 +437,29 @@ void Editor::at_section_P3(AtScript& at) {
         click_widget("pt:part_remove");
         wait_until([this] { return particle_.model->parts().size() == 1; });
         step(3, [this, ps, parts_in_file] {
-            at_check(parts_in_file() == 1 && undo_depth() == ps->undo + 5,
+            at_check(parts_in_file() == 1 && undo_depth() == ps->undo + 6,
                      "Remove took the part out of the document as one undo step");
         });
 
         // ---- Undo and Redo through the editor's stack
-        for (int i = 0; i < 5; ++i) step(3, [this] { undo(); });
+        for (int i = 0; i < 6; ++i) step(3, [this] { undo(); });
         step(3, [this, ps, rel, read_text, emitter_of] {
-            at_check(undo_depth() == ps->undo, "five Undos used up the panel's steps");
+            at_check(undo_depth() == ps->undo, "six Undos used up the panel's steps");
             at_check(read_text(rel) == ps->original, "...and the document is byte for byte what New wrote");
             at_check(emitter_of().contains("colorGradient") && emitter_of()["colorGradient"].size() == 2 &&
                          !emitter_of().contains("sizeCurve"),
                      "...with the two gradient keys and no size curve");
         });
-        for (int i = 0; i < 4; ++i) step(3, [this] { redo(); });
+        for (int i = 0; i < 5; ++i) step(3, [this] { redo(); });
         step(3, [this, ps, emitter_of] {
-            at_check(undo_depth() == ps->undo + 4, "four Redos put the steps back");
+            at_check(undo_depth() == ps->undo + 5, "five Redos put the steps back");
             at_check(emitter_of().dump() != ps->afterGradient && emitter_of().contains("sizeCurve") &&
                          emitter_of()["sizeCurve"].size() == 2,
                      "...with both curve keys");
         });
-        for (int i = 0; i < 4; ++i) step(3, [this] { undo(); });
+        for (int i = 0; i < 5; ++i) step(3, [this] { undo(); });
         step(3, [this, ps, rel, read_text] {
-            at_check(read_text(rel) == ps->original, "four more Undos: the file is as New wrote it again");
+            at_check(read_text(rel) == ps->original, "five more Undos: the file is as New wrote it again");
         });
 
         // ---- the file is changed by another program: Redo refuses to overwrite it, keeps the step, and Reload takes the file as it is
@@ -471,6 +485,7 @@ void Editor::at_section_P3(AtScript& at) {
         });
 
         step(2, [this, rel] {
+            shell_->layout().restore();
             showParticle_ = false;
             particle_close_document();
             std::error_code ec;

@@ -1857,6 +1857,7 @@ void Editor::on_frame(double dt) {
         update_sound_panel();
         update_timeline_panel();
         update_table_panel();
+        update_particle_panel();
         update_music_panel();
         update_animation_panel();
         update_ai_panel();
@@ -2748,7 +2749,7 @@ void Editor::step_history(bool forward) {
         {"$image", &Editor::image_apply_undo},             // image_editor.cpp
         {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
         {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
-        {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
+        {"$particle", &Editor::particle_apply_undo},       // particle_editor.cpp
         {"$graph", &Editor::graph_apply_undo},             // graph_panel.cpp
         {"$music", &Editor::music_apply_undo},             // music_editor.cpp
         {"$modeler", &Editor::modeler_apply_undo},         // modeler_panel.cpp
@@ -2951,6 +2952,7 @@ void Editor::build_ui() {
         track_sound();
         track_timeline();
         track_table();
+        track_particle();
         track_dialogue();
         track_music();
         track_animation();
@@ -2989,7 +2991,6 @@ void Editor::build_ui() {
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showAnimation_) draw_animation_bridge();
-        if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
         if (showGraphics_) draw_graphics_settings_panel();
