@@ -595,7 +595,7 @@ void Editor::at_section_O3(AtScript& at) {
         // small window, where the sheet skips the rows it does not show, so no single bone's key is waited for here.
         wait_until([this, settled] {
             return settled() && at_shown("a3:view") && at_shown("a3:bone:spine_1") && anim3d_.keysDrawn > 8 &&
-                   at_visible("a3:ruler");
+                   at_visible("a3:ruler") && anim3d_.renderCount > 0 && anim3d_.picture.w > 100;
         });
         step(3, [this, os, clipRel, clip_text] {
             const Anim3DModel& m = *anim3d_.model;
@@ -638,7 +638,7 @@ void Editor::at_section_O3(AtScript& at) {
             return Vec2{float(c.x + dx * std::cos(a) - dy * std::sin(a)),
                         float(c.y + dx * std::sin(a) + dy * std::cos(a))};
         });
-        wait_until(settled);
+        wait_until([this, os, settled] { return settled() && anim3d_.renderCount > os->renders; });
         step(3, [this, os, clip_text, bone_head_now] {
             const Anim3DModel& m = *anim3d_.model;
             at_check(undo_depth() == os->undo + 1, "the gizmo drag is one undo step");
