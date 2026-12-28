@@ -46,6 +46,7 @@ struct ModelPanelHost {
     std::function<void(const std::string& rel)> open;       // another document
     std::function<void()> save, check;                      // both run aside: `commandBusy` while they do
     std::function<bool()> commandBusy;
+    std::function<bool()> baking;  // Save is reading the files: nothing changes the model or its paint meanwhile
     // Once a frame: the evaluation that arrived, the brush's workers, the file on disk.
     std::function<void()> tick;
     std::function<bool()> editing;  // false while the game runs

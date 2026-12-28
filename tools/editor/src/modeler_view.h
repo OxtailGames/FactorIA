@@ -51,8 +51,8 @@ struct ModelPicture {
     double ms = 0;
 };
 
-// Draws `request` here, on the calling thread.
-ModelPicture draw_model_picture(const ModelPictureRequest& request);
+// Draws `request` here, on the calling thread. Once `cancel` is set the picture is of no use: it may come back empty.
+ModelPicture draw_model_picture(const ModelPictureRequest& request, const std::atomic<bool>* cancel = nullptr);
 
 // One picture at a time on a thread, then the newest one wished for meanwhile.
 class ModelPictureMaker {

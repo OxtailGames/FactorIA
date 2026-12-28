@@ -101,7 +101,7 @@ std::shared_ptr<const MeshData> model_coarse_mesh(const MeshData& mesh, std::siz
     return std::make_shared<const MeshData>(std::move(out));
 }
 
-ModelPicture draw_model_picture(const ModelPictureRequest& request) {
+ModelPicture draw_model_picture(const ModelPictureRequest& request, const std::atomic<bool>* cancel) {
     const double start = now_ms();
     ModelPicture out;
     out.key = request.key;
@@ -147,9 +147,12 @@ ModelPicture draw_model_picture(const ModelPictureRequest& request) {
         out.options.center = out.frame.center;
         out.options.radius = out.frame.radius;
     }
-    out.image = render_model_view(items, out.options);
+    const auto unwanted = [&] { return cancel && cancel->load(std::memory_order_relaxed); };
+    if (unwanted()) return out;
+    out.image = render_model_view(items, out.options, cancel);
     // The coarse copy is made with the first full picture, so the first movement does not wait for it.
-    if (!request.coarse && !out.proxy && request.mesh && request.mesh->triangle_count() > kModelCoarseAbove)
+    if (!unwanted() && !request.coarse && !out.proxy && request.mesh &&
+        request.mesh->triangle_count() > kModelCoarseAbove)
         out.proxy = model_coarse_mesh(*request.mesh);
     out.ms = now_ms() - start;
     return out;
@@ -184,8 +187,9 @@ void ModelPictureMaker::start() {
         ++drawn_;
         return;
     }
-    job_.start("model view",
-               [request = std::move(request)](const std::atomic<bool>&) { return draw_model_picture(request); });
+    job_.start("model view", [request = std::move(request)](const std::atomic<bool>& cancel) {
+        return draw_model_picture(request, &cancel);
+    });
 }
 
 bool ModelPictureMaker::pump() {

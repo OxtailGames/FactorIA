@@ -152,6 +152,8 @@ public:
     // caller's thread) when one has ended. Without it, or with set_async(false), they run through `call` at once.
     using Written = std::function<void(const std::string& name, const Json& args, const CommandResult& result)>;
     void set_written(Written written) { written_ = std::move(written); }
+    // While `held` says so somebody else reads the model's files: a stroke waits, the other edits are refused.
+    void set_held(std::function<bool()> held) { held_ = std::move(held); }
     bool writing() const { return write_.running(); }  // a command is on its thread
     void finish_write();                               // waits for it and takes its result (undo, closing)
 
@@ -257,6 +259,7 @@ private:
     void wrote_stroke(ModelPaintOutcome out, bool current);
     ModelPaintOutcome run(const std::string& name, const Json& args);
     ModelPaintOutcome outcome_of(const CommandResult& result, const Json& args, std::vector<PaintFileChange> files);
+    bool held() const { return held_ && held_(); }
     bool aside() const;  // commands run on their own thread
     void take_write(FileCommandDone done);
     void record(Step step, ModelPaintOutcome& out);
@@ -296,6 +299,7 @@ private:
     std::size_t pairs_done_ = 0;
     std::optional<ModelPaintOutcome> outcome_;
     Written written_;
+    std::function<bool()> held_;
     FileCommandJob write_;
     bool writeCurrent_ = false;  // the session was that of the files when the stroke being written started
 

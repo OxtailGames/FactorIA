@@ -586,6 +586,7 @@ private:
     void begin_input();
     void end_input();
     void move_focus(const std::string& id, bool byKeyboard);
+    void feed_held();  // the click that waited for a text field to tell what was typed in it
     void move_hot(const std::string& id);
     void pointer_event(const InputEvent& event, InputResult& out);
     void wheel_event(const InputEvent& event, InputResult& out);

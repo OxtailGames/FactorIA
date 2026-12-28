@@ -56,9 +56,10 @@ struct ModelerUi {
     std::unique_ptr<ModelPaintTool> paint;  // made on first use
     bool painting = false;
     bool paintPicking = false, paintPlacing = false;  // the next click picks a value, or places the stencil
-    bool paintArmed = false;                 // the left button is down and the stroke has not met the model yet
-    float paintLastX = 0, paintLastY = 0;    // where the mouse was on the last frame of a stroke
-    std::optional<PaintHit> paintHit;        // where the brush touches the model
+    bool paintArmed = false;               // the left button is down and the stroke has not met the model yet
+    float paintLastX = 0, paintLastY = 0;  // where the mouse was on the last frame of a stroke
+    std::optional<PaintHit> paintHit;      // where the brush touches the model
+    std::string paintAdding;               // the new layer that is being written: its name is cleared once it is there
     std::string paintNewLayer, paintRemove;  // the name typed for a new layer; the layer asked to be removed
     std::string paintLayerName;              // the layer whose opacity the slider holds
     float paintLayerOpacity = 1;
@@ -150,7 +151,8 @@ struct ModelerUi {
     bool haveCompareGlb = false, haveCompareLod = false;
     std::uint64_t paneRenders[2] = {0, 0};   // pictures shown so far, by pane (the autotest waits for them to change)
     std::uint64_t paneRevision[2] = {0, 0};  // the ModelerCompare::revision() each pane's picture was made for
-    std::uint64_t paneHash[2] = {0, 0};      // a hash of each pane's pixels
+    bool hashPanes = false;                  // the autotest compares the pictures; nobody else pays for it
+    std::uint64_t paneHash[2] = {0, 0};      // a hash of each pane's pixels, with hashPanes
     Rect paneRect[2];                        // the panes in framebuffer pixels of the window (last build)
     bool paneDragging = false;               // the mouse is orbiting over either pane
 

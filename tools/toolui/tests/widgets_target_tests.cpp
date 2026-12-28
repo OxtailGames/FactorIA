@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/canvas.h"
 #include "fa/toolui/widgets/lists.h"
 #include "fa/toolui/widgets/fields.h"
@@ -207,4 +208,54 @@ TEST_CASE("edit targets: a move on a canvas is cancelled, and a node of a tree f
     }
     CHECK(of_e7 == 1);
     CHECK(of_none == 1);
+}
+
+TEST_CASE("a click that takes the keyboard from a text field, both in one frame: the field tells its text first") {
+    std::string selected = "a", written, order;
+    int clicks = 0;
+    // The button is declared before the field and selects another object, whose field is another one.
+    Stage stage([&](Ui& ui) {
+        ui.edit_target(selected);
+        ButtonProps other;
+        other.name = literal_text("Other");
+        if (button(ui, "other", other).clicked) {
+            ++clicks;
+            order += "click ";
+            selected = "b";
+            ui.invalidate();
+        }
+        TextFieldProps text;
+        text.name = literal_text("Name");
+        text.value = "Door";
+        text.layout.width = 120;
+        const auto typed = text_field(ui, "name-" + selected, text);
+        if (typed.committed) {
+            order += "text ";
+            written = selected + ":" + typed.value;
+        }
+    });
+    stage.focus("name-a");
+    stage.type("Gate");
+    click(stage, "other", 1.0);  // move, press and release before one build
+    stage.ui.feed(InputEvent::move(1.0f, 1.0f, 1.0));
+    for (int i = 0; i < 3; ++i) stage.frame();
+    CHECK(clicks == 1);
+    CHECK(order == "text click ");
+    CHECK(written.starts_with("a:"));
+    CHECK(written.find("Gate") != std::string::npos);
+    CHECK(selected == "b");
+    CHECK(stage.ui.pressed().empty());
+    // With no text field left behind, a click is told by the next build as ever.
+    click(stage, "other", 3.0);
+    stage.frame();
+    CHECK(clicks == 2);
+    // A second press does not wait for the release that is held: the two of one build are one press, as ever.
+    selected = "a";
+    stage.frame();
+    stage.focus("name-a");
+    click(stage, "other", 6.0);
+    click(stage, "other", 9.0);
+    for (int i = 0; i < 3; ++i) stage.frame();
+    CHECK(clicks == 3);
+    CHECK(stage.ui.pressed().empty());
 }

@@ -777,7 +777,7 @@ void ModelerModel::start_job() {
     const Json source = eval_source();
     const std::string path = rel_;
     // Fonts and textures are read through the VFS: off the UI thread only while the VFS is already on this project.
-    const bool inline_ = !async_ || fs::project_root() != stdfs::path(dir);
+    const bool inline_ = !async_ || fs::project_root() != fs::path_from_utf8(dir);
     auto work = [dir, source, path, inline_]() -> Evaluated {
         std::vector<ModelIssue> issues;
         auto doc = parse_model_doc(source, path, &issues);

@@ -154,7 +154,7 @@ void ModelPanel::set_threaded(bool on) {
 }
 
 bool ModelPanel::can_edit(const ModelPanelHost& host) const {
-    return host.editing() && !(u_.paint && u_.paint->writing());
+    return host.editing() && !host.baking() && !(u_.paint && u_.paint->writing());
 }
 
 void ModelPanel::document_changed(const ModelPanelHost& host) {
@@ -313,9 +313,9 @@ void ModelPanel::toolbar(Ui& ui, const ModelPanelHost& host) {
             ui.invalidate();
         }
         track("mod:reload", ui.child_id("reload"));
-        if (toolui::button(
-                ui, "reload",
-                button_of("editor.model.reload"_k, !(u_.paint && u_.paint->writing()), "editor.model.reload_tip"_k))
+        if (toolui::button(ui, "reload",
+                           button_of("editor.model.reload"_k, !host.baking() && !(u_.paint && u_.paint->writing()),
+                                     "editor.model.reload_tip"_k))
                 .clicked) {
             m.reload();
             document_changed(host);
@@ -646,10 +646,10 @@ std::uint64_t ModelPanel::stamp(const ModelPanelHost& host) const {
         mix_real(h, v);
     std::uint64_t flags = 0;
     int bit = 0;
-    for (const bool f :
-         {u_.shaded, u_.wireframe, u_.orthographic, u_.ground, u_.figure, u_.showPair, u_.sideOpen, u_.painting,
-          u_.paintPicking, u_.paintPlacing, u_.overwriteBaked, u_.outline.on, u_.knobNewOpen, u_.variantsOpen,
-          u_.compareOpen, u_.compareRunning, u_.treeRunning, host.editing(), host.commandBusy()})
+    for (const bool f : {u_.shaded,         u_.wireframe,   u_.orthographic, u_.ground,          u_.figure,
+                         u_.showPair,       u_.sideOpen,    u_.painting,     u_.paintPicking,    u_.paintPlacing,
+                         u_.overwriteBaked, u_.outline.on,  u_.knobNewOpen,  u_.variantsOpen,    u_.compareOpen,
+                         u_.compareRunning, u_.treeRunning, host.editing(),  host.commandBusy(), host.baking()})
         flags |= static_cast<std::uint64_t>(f ? 1 : 0) << bit++;
     mix(h, flags);
     mix(h, static_cast<std::uint64_t>(u_.outline.view));
@@ -710,9 +710,11 @@ bool ModelPanel::update(Ui& ui, const ModelPanelHost& host) {
         if (!paneShown_[i].show(p.image)) continue;
         ++u_.paneRenders[i];
         if (p.key == paneWanted_[i]) u_.paneRevision[i] = paneWantedRevision_[i];
-        std::uint64_t hash = 1469598103934665603ULL;
-        for (const std::uint8_t byte : p.image.rgba) mix(hash, byte);
-        u_.paneHash[i] = hash;
+        if (u_.hashPanes) {
+            std::uint64_t hash = 1469598103934665603ULL;
+            for (const std::uint8_t byte : p.image.rgba) mix(hash, byte);
+            u_.paneHash[i] = hash;
+        }
         changed = true;
     }
     const std::uint64_t now = stamp(host);

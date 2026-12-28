@@ -75,6 +75,7 @@ ModelPaintTool& Editor::model_paint_tool() {
         u.paint->set_written([this](const std::string& name, const Json& args, const CommandResult& r) {
             after_command(name, args, r);
         });
+        u.paint->set_held([this] { return modeler_baking(); });
     }
     return *u.paint;
 }

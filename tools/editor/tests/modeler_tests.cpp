@@ -996,6 +996,34 @@ TEST_CASE("the paint tool: a cancelled stroke writes nothing, a refusal says why
     CHECK_FALSE(p.tool->has_step(painted.step));
 }
 
+TEST_CASE("the paint tool: while the model's files are held a stroke waits and the other edits are refused") {
+    PaintProject p;
+    bool held = false;
+    p.tool->set_held([&] { return held; });
+    p.wait_ready();
+    const auto before = p.files();
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
+    held = true;
+    p.tool->release();
+    for (int i = 0; i < 6; ++i) p.tick();
+    CHECK(p.tool->pending());
+    CHECK_FALSE(p.tool->take_outcome());
+    CHECK(p.files() == before);
+    held = false;
+    for (int i = 0; i < 3; ++i) p.tick();
+    const auto painted = p.tool->take_outcome();
+    REQUIRE(painted);
+    CHECK(painted->ok);
+    const auto after = p.files();
+    CHECK(after != before);
+    p.wait_ready();
+    held = true;
+    const ModelPaintOutcome refused = p.tool->layer_edit(Json::object({{"op", "add"}, {"layer", "rust"}}));
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.find("being saved") != std::string::npos);
+    CHECK(p.files() == after);
+}
+
 TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is safe") {
     PaintProject p;
     struct RootBack {

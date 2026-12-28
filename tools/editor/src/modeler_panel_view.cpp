@@ -1059,9 +1059,11 @@ void ModelPanel::pair_view(Ui& ui, const ModelPanelHost& host) {
                 if (paneShown_[i].show(p.image)) {
                     ++u_.paneRenders[i];
                     if (p.key == paneWanted_[i]) u_.paneRevision[i] = paneWantedRevision_[i];
-                    std::uint64_t hash = 1469598103934665603ULL;
-                    for (const std::uint8_t byte : p.image.rgba) mix(hash, byte);
-                    u_.paneHash[i] = hash;
+                    if (u_.hashPanes) {
+                        std::uint64_t hash = 1469598103934665603ULL;
+                        for (const std::uint8_t byte : p.image.rgba) mix(hash, byte);
+                        u_.paneHash[i] = hash;
+                    }
                 }
             }
             if (paneShown_[i].texture) {

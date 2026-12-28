@@ -358,7 +358,14 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
     const auto named = [&](const std::string& name) {
         return std::find_if(layers.begin(), layers.end(), [&](const PaintSessionLayer& l) { return l.name == name; });
     };
-    const bool idle = host.editing() && t.ready() && !t.writing();
+    const bool idle = host.editing() && !host.baking() && t.ready() && !t.writing();
+    if (t.ready() && !u_.paintAdding.empty()) {  // written, or refused: then the name stays to be tried again
+        if (named(u_.paintAdding) != layers.end()) {
+            s.layer = u_.paintAdding;
+            if (u_.paintNewLayer == u_.paintAdding) u_.paintNewLayer.clear();
+        }
+        u_.paintAdding.clear();
+    }
     // (while the session is read again its list is the old one: a layer just added is not in it yet)
     if (t.ready() && named(s.layer) == layers.end() && !layers.empty()) s.layer = layers.back().name;
     const auto edit = [&](Json args) {
@@ -401,8 +408,7 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
         !u_.paintNewLayer.empty()) {
         const std::string added = u_.paintNewLayer;
         if (edit(Json::object({{"op", "add"}, {"layer", added}}))) {
-            s.layer = added;
-            u_.paintNewLayer.clear();
+            u_.paintAdding = added;
         }
         ui.close();
         return;  // the list above is the old one

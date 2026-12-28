@@ -228,6 +228,8 @@ the id before the node is declared. After an action the window is built once mor
   `hollow` one (the margin around the toasts), whose content still does.
 - A press holds the node until the release: it is clicked when released over it. The keyboard follows the press to the
   nearest focusable node; a press on nothing focusable drops it, one on a node that is off leaves it.
+- A press that takes the keyboard from a text field lets the field tell what was typed first: when its release comes
+  before the next build, the click is told one build later. What it does may then take the field away.
 - `used` belongs to the press: its moves and its release answer what the press answered, wherever the pointer goes and
   whatever is closed meanwhile. A gesture that began on nothing is all the host's; one the interface took never is.
 - A second press within 0.5 s and 4 units of a click on the same node is a double click.

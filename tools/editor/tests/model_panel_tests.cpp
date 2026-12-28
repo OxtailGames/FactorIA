@@ -60,6 +60,7 @@ struct Window {
     std::array<bool*, kShellPanels> flags{};
     std::vector<ModelerEditOutcome> edits;
     int saves = 0;
+    bool baking = false;
     double time = 0.0;
     float width = 1200.0f;
 
@@ -96,6 +97,7 @@ struct Window {
         host.save = [this] { ++saves; };
         host.check = [] {};
         host.commandBusy = [] { return false; };
+        host.baking = [this] { return baking; };
         host.tick = [this] { state.model->tick(); };
         host.editing = [] { return true; };
         host.startTree = host.cancelTree = host.cancelVariants = host.startCompare = host.cancelCompare = [] {};
@@ -376,6 +378,56 @@ TEST_CASE("the Model panel: what is typed for one operation is not written into 
     window.press(UiKey::Enter);
     window.settle();
     CHECK(window.edits.size() == edits + 1);
+}
+
+TEST_CASE("the Model panel: a whole click in one frame does not lose the text being typed") {
+    Window window("fa_model_ui_one_frame");
+    std::string partWhenSaved;
+    window.host.save = [&] {
+        ++window.saves;
+        partWhenSaved = window.state.model->node("/nodes/0")->value("part", std::string());
+    };
+    const auto type = [&](const char* text) {
+        window.click_on("mod:param:part");
+        window.time += 1.0;
+        window.send(InputEvent::typed(text, window.time));
+    };
+    const auto click_at_once = [&](const char* name) {
+        const Vec2 at = window.centre(name);
+        window.time += 1.0;
+        toolui::Ui& ui = window.shell.ui();
+        (void)ui.feed(InputEvent::move(at.x, at.y, window.time));
+        (void)ui.feed(InputEvent::down(at.x, at.y, window.time));
+        (void)ui.feed(InputEvent::up(at.x, at.y, window.time));
+        window.settle();
+    };
+    window.click_on("mod:node:0");
+    type("abc");
+    click_at_once("mod:node:1");  // the tree, declared before the fields
+    CHECK(window.state.selected == "/nodes/1");
+    CHECK(window.state.model->node("/nodes/0")->value("part", std::string()).find("abc") != std::string::npos);
+    CHECK(window.state.model->node("/nodes/1")->value("part", std::string()) == "post");
+    window.click_on("mod:node:0");
+    type("xyz");
+    click_at_once("mod:save");
+    CHECK(window.saves == 1);
+    CHECK(partWhenSaved.find("xyz") != std::string::npos);
+}
+
+TEST_CASE("the Model panel: nothing changes the model while Save reads it") {
+    Window window("fa_model_ui_baking");
+    window.click_on("mod:node:0");
+    REQUIRE(window.node("mod:param:part"));
+    CHECK(window.node("mod:param:part")->enabled);
+    CHECK(window.node("mod:reload")->enabled);
+    window.baking = true;
+    window.settle();
+    CHECK_FALSE(window.node("mod:param:part")->enabled);
+    CHECK_FALSE(window.node("mod:enabled:0")->enabled);
+    CHECK_FALSE(window.node("mod:reload")->enabled);
+    window.baking = false;
+    window.settle();
+    CHECK(window.node("mod:param:part")->enabled);
 }
 
 TEST_CASE("the Model panel: a press on one of its buttons leaves the keyboard with the outline being drawn") {

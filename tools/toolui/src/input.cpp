@@ -253,6 +253,7 @@ void Ui::move_focus(const std::string& id, bool byKeyboard) {
     }
     confirm_composition();
     if (!focus_.empty()) {
+        if (const Node* left = find(focus_); left && left->input.text) io.leftText = true;
         io.pending[focus_].focusLost = true;
         std::erase(io.history, focus_);
         io.history.push_back(focus_);
@@ -465,11 +466,34 @@ bool Ui::press_shortcut(const InputEvent& event) {
     return run_shortcut(event, kNoNode);
 }
 
+void Ui::feed_held() {
+    InputState& io = *io_;
+    io.leftText = false;
+    const std::vector<InputEvent> held = std::exchange(io.heldEvents, {});
+    for (const InputEvent& event : held) feed(event);
+    io.heldOver.reset();
+}
+
 InputResult Ui::feed(const InputEvent& event) {
     InputResult out;
     if (building_ || count_ == 0) return out;
     InputState& io = *io_;
     if (std::isfinite(event.time) && event.time > io.now) io.now = event.time;
+    const bool moves = event.type == EventType::PointerMove;
+    if (!io.heldEvents.empty() && !moves) feed_held();  // anything else keeps its order: nothing waits any longer
+    const bool lifts = event.type == EventType::PointerUp && io.leftText && io.captured && !io.captureForeign &&
+                       !io.dragging && !io.panning && event.button == io.button;
+    if (lifts || (moves && !io.heldEvents.empty())) {
+        if (lifts) {
+            const NodeIndex hit = top_at({event.x, event.y});
+            const NodeIndex target = hit == kNoNode || !allowed(hit, top_modal()) ? kNoNode : target_of(hit);
+            io.heldOver = target != kNoNode && nodes_[target].id == io.capture;
+        }
+        io.heldEvents.push_back(event);
+        io.again = true;
+        out.used = io.pressUsed;
+        return out;
+    }
     switch (event.type) {
         case EventType::PointerMove:
         case EventType::PointerDown:
@@ -888,12 +912,15 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         release(false);
     } else {
         const Node* n = io.capture.empty() ? nullptr : find(io.capture);
+        // A release that waited for a build was over the node of the press or not when it came: the build may have moved it.
+        const bool over =
+            io.heldOver ? *io.heldOver && n && allowed(NodeIndex(n - nodes_.data()), modal) : id == io.capture;
         if (io.dragging) {
             Response& r = io.pending[io.capture];
             r.dragDelta = r.dragDelta + (p - io.lastAt) * logical_of(io.capture);
             r.dragTotal = (p - io.pressAt) * logical_of(io.capture);
             r.held = event.modifiers;
-        } else if (!io.panning && !io.panDrag && n && n->enabled && !io.captureContext && id == io.capture) {
+        } else if (!io.panning && !io.panDrag && n && n->enabled && !io.captureContext && over) {
             if (io.button == PointerButton::Primary && n->input.click) {
                 ++io.pending[io.capture].clicks;
                 io.pending[io.capture].modifiers = io.pressModifiers;

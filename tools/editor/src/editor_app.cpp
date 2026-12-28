@@ -2731,6 +2731,10 @@ void Editor::step_history(bool forward) {
         notify("A move is still running: try again when it has finished.", 1);
         return;
     }
+    if (modeler_baking() && (from.back().is_special("$modeler") || from.back().is_special("$modelpaint"))) {
+        notify("The model is being saved: try again when that is done.", 1);
+        return;
+    }
     levelGenSampleStale_ = true;    // the Level generator window reads its sample again
     tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes

@@ -38,6 +38,7 @@ std::string hex_of(const std::array<float, 3>& c) {
 Json triple(Vec3 v) { return Json::array({v.x, v.y, v.z}); }
 
 constexpr const char* kStrokeCommand = "model.paint.stroke";
+constexpr const char* kHeld = "The model is being saved: try again when that is done.";
 
 }  // namespace
 
@@ -96,7 +97,7 @@ void ModelPaintTool::start_job() {
     const Key key = wanted();
     const std::shared_ptr<const ModelPaintSession> previous = sessionKey_.rel == key.rel ? session_ : nullptr;
     // Fonts and textures are read through the VFS: off the UI thread only while the VFS is already on this project.
-    const bool inline_ = !async_ || fs::project_root() != stdfs::path(dir);
+    const bool inline_ = !async_ || fs::project_root() != fs::path_from_utf8(dir);
     auto work = [dir, key, previous, copies = std::exchange(wantCopies_, false)]() -> Opened {
         Opened out;
         try {
@@ -164,7 +165,9 @@ void ModelPaintTool::collect() {
     ++revision_;
 }
 
-bool ModelPaintTool::aside() const { return written_ && async_ && fs::project_root() == stdfs::path(projectDir_); }
+bool ModelPaintTool::aside() const {
+    return written_ && async_ && fs::project_root() == fs::path_from_utf8(projectDir_);
+}
 
 void ModelPaintTool::take_write(FileCommandDone done) {
     written_(done.name, done.args, done.result);
@@ -195,7 +198,7 @@ void ModelPaintTool::tick(const std::string& rel, std::uint64_t docRevision) {
     collect();
     if (pending_) {
         // one frame shows "Painting..." first, and no worker may be reading the files the command writes
-        if (++pendingTicks_ >= 2 && !job_.valid()) write_stroke();
+        if (++pendingTicks_ >= 2 && !job_.valid() && !held()) write_stroke();
         return;
     }
     if (job_.valid()) return;
@@ -530,6 +533,10 @@ ModelPaintOutcome ModelPaintTool::stamp() {
         out.error = "Pick the stencil's picture and place it on the model first.";
         return out;
     }
+    if (held()) {
+        out.error = kHeld;
+        return out;
+    }
     Json args = settings.brush_args();
     args["path"] = sessionKey_.rel;
     if (overwrite) args["overwrite"] = true;
@@ -544,11 +551,12 @@ ModelPaintOutcome ModelPaintTool::stamp() {
 }
 
 ModelPaintOutcome ModelPaintTool::layer_edit(Json args) {
-    if (rel_.empty() || stroking_ || pending_ || write_.running()) {
+    if (rel_.empty() || stroking_ || pending_ || write_.running() || held()) {
         ModelPaintOutcome out;
         out.ok = false;
         out.error = rel_.empty()       ? "No model is open."
                     : write_.running() ? "The last change is still being written."
+                    : held()           ? kHeld
                                        : "Finish the stroke first.";
         return out;
     }

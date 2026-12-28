@@ -144,11 +144,13 @@ TEST_CASE("toolui widgets: a search field is cleared by its button, by pointer a
     s.press(UiKey::Enter);
     edits(s.ui);
     s.click_on("f/box/clear");
+    s.frame();  // the click left a text field: it is told one build later
     CHECK(f.value.empty());
     CHECK(edits(s.ui) == "begin \"tree\"\ncommit \"\"\n");
     CHECK(s.ui.focus() == "test/f");
     s.type("x");
     REQUIRE(registry_press(s.ui, "test/f/box/clear").ok());
+    s.frame();
     s.frame();
     CHECK(f.value.empty());
 }

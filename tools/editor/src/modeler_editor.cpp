@@ -161,6 +161,8 @@ ModelPanelHost Editor::modeler_host() {
     h.save = [this] { modeler_save(); };
     h.check = [this] { modeler_check(); };
     h.commandBusy = [this] { return modeler_command_busy(); };
+    h.baking = [this] { return modeler_baking(); };
+    modeler_.hashPanes = autotest_;
     h.tick = [this] { modeler_tick(); };
     h.editing = [this] { return play_ == PlayState::Edit; };
     h.startTree = [this] { modeler_start_tree(); };
@@ -322,7 +324,10 @@ void Editor::modeler_poll_command() {
         if (done->result.ok) project_files_changed();
         if (same) {
             const ModelerEditOutcome out = m->saved(done->result);
-            if (!out.ok) notify(out.error, 2);
+            if (!out.ok)
+                notify(out.error, 2);
+            else if (m->doc_revision() != d.commandRev)
+                notify("The model changed while it was being saved: save again to bake the change.", 1);
         } else if (!done->result.ok) {
             notify("Save of " + d.commandDoc + " failed: " + done->result.error.value("message", std::string()), 2);
         }
