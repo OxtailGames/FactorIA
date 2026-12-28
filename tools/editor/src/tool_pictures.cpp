@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "fa/core/fs.h"
 #include "tool_sections.h"
@@ -108,7 +109,11 @@ std::optional<ToolThumbnail> ToolPictures::tile(const Tilemap& tm, int value, bo
             cell = it->second;
         } else {
             cell = static_cast<int>(cells_.size()) + 1;
-            if (cell >= kTileCells * kTileCells) return std::nullopt;  // the atlas is full: that row has no picture
+            if (cell >= kTileCells * kTileCells) {  // full of tiles no longer shown: it starts again
+                cells_.clear();
+                atlasRestarted_ = true;
+                cell = 1;
+            }
             cells_.emplace(value, cell);
             compose(tm, value, cell);
         }
@@ -125,7 +130,7 @@ std::optional<ToolThumbnail> ToolPictures::tile(const Tilemap& tm, int value, bo
 }
 
 bool ToolPictures::update() {
-    bool changed = false;
+    bool changed = std::exchange(atlasRestarted_, false);
     for (ReviewLoaded& got : loader_.take()) {
         if (got.kind != ReviewLoaded::Kind::Picture) continue;
         if (got.key == "tileset") {

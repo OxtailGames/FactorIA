@@ -41,7 +41,7 @@ public:
 
     static constexpr int kThumbnailSide = 64;
     static constexpr std::size_t kThumbnails = 32;  // albedos kept; another one starts the list again
-    static constexpr int kTileCells = 8;            // a side of the atlas of single tiles: 64 tiles
+    static constexpr int kTileCells = 9;            // a side of the atlas of single tiles: more than a map's brushes
     static constexpr std::size_t kUploadPixels = std::size_t(1) << 21;  // a frame
 
     // `stamp` moves when a file of the project may have changed: what is shown is read again (and stays until then).
@@ -78,6 +78,7 @@ private:
     std::map<int, int> cells_;  // tile value -> cell (cell 0 is the preview's)
     std::uint64_t atlasSerial_ = 0;
     int previewValue_ = -2;
+    bool atlasRestarted_ = false;  // it filled up and began again: the rows built before that ask anew
     Vec2 cutSize_;  // tileSize, margin and spacing the cells were composed with
     int cutGap_ = 0, cutColumns_ = 0;
 };

@@ -139,6 +139,7 @@ const Json& tool_section_strings() {
         "turn": "Turn",
         "turnTip": "A quarter turn clockwise (R).",
         "terrains": "Terrain brushes",
+        "moreTerrains": "Only the first {count} terrains are listed.",
         "empty": "empty",
         "noNames": "The rules name no values (rules.values): type the number.",
         "namesFrom": "Names and colours of rules.values.",

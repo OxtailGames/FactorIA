@@ -287,6 +287,8 @@ void TilemapSection::declare_tile(toolui::Ui& ui, const TilemapHost& host) {
         if (toolui::button(ui, "pick", pick).clicked) host.pickTerrain(static_cast<int>(i));
         ui.close();
     }
+    if (terrains_.size() > static_cast<std::size_t>(kTerrainRows))
+        panel_note(ui, "more", Text("editor.tilemap.moreTerrains"_k, Json{{"count", kTerrainRows}}));
     ui.close();
 }
 
