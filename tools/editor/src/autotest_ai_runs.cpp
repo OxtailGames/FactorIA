@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 
+#include "fa/editor/agent_ui.h"
 #include "ai_editor.h"
 #include "ai_project_edit.h"
 #include "ai_runs.h"
@@ -879,6 +880,24 @@ void Editor::at_section_V(AtScript& at) {
     step(3, [this] {
         at_check(at_visible("ai:review:start") && !aiReview_.active && !ai_busy() && chat().empty(),
                  "a review button asks first: nothing runs until Start is pressed");
+        // By the ids they have in the window: the rules of agent_ui_person.cpp name paths.
+        int counts = 0, focuses = 0, chats = 0, open = 0;
+        for (const toolui::Node& node : shell_->ui().nodes()) {
+            const std::string_view id = node.id;
+            const bool review = id.find("/aireview/") != std::string_view::npos;
+            const bool chat = id.starts_with("editor/dock/panel/ai/") && node.role == toolui::Role::Tab;
+            const bool count = review && id.ends_with("/count"), focus = review && id.ends_with("/focus");
+            if (!chat && !count && !focus) continue;
+            counts += count;
+            focuses += focus;
+            chats += chat;
+            if (!agent_node_access(id, {}, false, false).person) {
+                ++open;
+                std::printf("autotest: open to an agent: %s\n", std::string(id).c_str());
+            }
+        }
+        at_check(counts > 0 && focuses > 0 && chats > 0 && open == 0,
+                 "what a review is asked with and the chats' tabs are the person's, not an agent's");
     });
     click("ai:review:start");
     step(2, [this] {
@@ -920,6 +939,7 @@ void Editor::at_section_V(AtScript& at) {
             sent = sent ||
                    (c.kind == ChatItem::Kind::User && c.role != "review" && c.text.find("7.5") != std::string::npos);
         at_check(sent, "Send to orchestrator posts the report as a user message into an orchestrator chat");
+        at_check(!aiReviewsShown_, "...and shows that conversation, not the reports");
         at_check(chat_.tabs.size() >= 2, "...in a new tab, because the active one was the review's own");
         std::error_code ec;
         stdfs::remove_all(projectDir_ + "/.factoria/ai/reviews", ec);

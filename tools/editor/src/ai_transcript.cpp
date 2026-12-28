@@ -45,10 +45,10 @@ bool mono(AiBlockKind k) {
            k == AiBlockKind::Revert;
 }
 bool welled(AiBlockKind k) { return k == AiBlockKind::Code || k == AiBlockKind::Tool; }
-bool folding(AiBlockKind k) { return k == AiBlockKind::Tool || k == AiBlockKind::Thinking; }
+bool folding(const AiBlock& b) { return b.kind == AiBlockKind::Tool || b.kind == AiBlockKind::Thinking || b.folds; }
 bool warning(const AiBlock& b) { return b.kind == AiBlockKind::Info && b.isError; }
 bool headed(const AiBlock& b) {
-    return folding(b.kind) || (b.kind == AiBlockKind::Code && !b.continued) || (warning(b) && !b.continued) ||
+    return folding(b) || (b.kind == AiBlockKind::Code && !b.continued) || (warning(b) && !b.continued) ||
            b.kind == AiBlockKind::Change || b.kind == AiBlockKind::Revert || b.kind == AiBlockKind::Permission ||
            b.kind == AiBlockKind::Candidates;
 }
@@ -561,7 +561,7 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
         row.gap = Space::X8;
         row.align = toolui::Align::Center;
         ui.row("head", row);
-        if (folding(b.kind)) {
+        if (folding(b)) {
             toolui::ButtonProps fold;
             fold.name = headline(b);
             fold.icon = b.open ? toolui::Icon::ChevronDown : toolui::Icon::ChevronRight;

@@ -437,13 +437,14 @@ TEST_CASE("a link or a picture of a chat goes to the web, the project or an enti
     const auto kind = [&](const std::string& target) { return fa::editor::ai_link(target, root, entity).kind; };
 
     CHECK(kind("https://example.com/a?b=1") == AiLinkKind::Web);
-    CHECK(kind("HTTP://example.com") == AiLinkKind::Web);
+    CHECK(kind("http://127.0.0.1:8080/") == AiLinkKind::Web);  // a page of this computer
     CHECK(kind("scripts/a.js") == AiLinkKind::File);
     CHECK(kind("res://scripts/a.js") == AiLinkKind::File);
     CHECK(kind("Door") == AiLinkKind::Entity);
     for (const char* refused :
          {"", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "vscode://open", "https:example.com",
-          "https://", "https://exa mple.com", "https://ex\xc3\xa1mple.com", "../secret.txt", "scripts/../../secret.txt",
+          "http://example.com", "http://127.0.0.1.example.com:80/", "http://127.0.0.1:@example.com/", "https://",
+          "https://exa mple.com", "https://ex\xc3\xa1mple.com", "../secret.txt", "scripts/../../secret.txt",
           "res://../secret.txt", "//server/share/a.js", "\\\\server\\share\\a.js", "res:////server/a.js", "Window"}) {
         CAPTURE(refused);
         CHECK(kind(refused) == AiLinkKind::None);

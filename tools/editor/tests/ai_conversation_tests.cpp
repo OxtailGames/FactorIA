@@ -230,6 +230,28 @@ TEST_CASE("ai conversation: a tool call is folded, and unfolds by itself") {
     CHECK(c.find(2, 1) == std::optional<std::size_t>(4));
 }
 
+TEST_CASE("ai conversation: a change of many files unfolds to every name it keeps") {
+    ChatItem run;
+    run.kind = ChatItem::Kind::Run;
+    for (int i = 0; i < 10; ++i) run.modified.push_back("scripts/m" + std::to_string(i) + ".js");
+    run.added = {"art/last.png"};
+    run.omitted = 3;
+    AiConversation c;
+    const std::vector<ChatItem> items = {run};
+    c.sync(items);
+    REQUIRE(c.size() == 1);
+    CHECK(c.block(0).folds);
+    CHECK_FALSE(c.block(0).open);
+    CHECK(c.block(0).text.find("scripts/m7.js") != std::string::npos);
+    CHECK(c.block(0).text.find("scripts/m8.js") == std::string::npos);
+    CHECK(c.block(0).text.ends_with("... +6"));
+    c.set_open(0, true, items);
+    CHECK(c.block(0).open);
+    CHECK(c.block(0).text.find("scripts/m9.js\n+ art/last.png\n... +3") != std::string::npos);
+    c.set_open(0, false, items);
+    CHECK(c.block(0).text.ends_with("... +6"));
+}
+
 TEST_CASE("ai conversation: a change lists its files, and what is asked stays at the end") {
     ChatItem run;
     run.kind = ChatItem::Kind::Run;
@@ -245,6 +267,9 @@ TEST_CASE("ai conversation: a change lists its files, and what is asked stays at
     CHECK(c.block(0).files == 8);
     CHECK(c.block(0).sceneChanged);
     CHECK(c.block(0).text == "~ scenes/main.scene.json\n~ scripts/a.js\n+ art/new.png\n... +5");
+    CHECK_FALSE(c.block(0).folds);
+    c.set_open(0, true, items);  // nothing more to show
+    CHECK_FALSE(c.block(0).open);
     AiAsk ask;
     ask.id = 7;
     ask.title = "Generate an image";

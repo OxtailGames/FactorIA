@@ -76,7 +76,8 @@ struct AiBlock {
     bool continued = false;             // no gap above: it goes on from the block before
     bool quote = false;
     bool plain = false;  // not Markdown (what the person wrote, a note): shown and copied as it is
-    bool open = false;   // Tool, Thinking: unfolded
+    bool open = false;   // Tool, Thinking, a change of many files: unfolded
+    bool folds = false;  // Change, Revert: it lists more files than a folded one shows
     bool isError = false;
     bool user = false;  // Speaker: the person, not the assistant
     AiToolState tool = AiToolState::Running;
@@ -114,7 +115,7 @@ public:
     static constexpr std::size_t kShownArgs = 2000;        // bytes of a tool's arguments shown
     static constexpr std::size_t kShownResult = 3000;      // and of its result, and of the reasoning
     static constexpr std::size_t kCopyBytes = 8u << 20;    // of one copy
-    static constexpr std::size_t kShownFiles = 8;          // of a change, then how many more
+    static constexpr std::size_t kShownFiles = 8;          // of a change that is folded, then how many more
     static constexpr std::size_t kSyncBytes = 128u << 10;  // a view reads this much of new messages at each build
 
     // Other words make the blocks that hold them again at the next sync().

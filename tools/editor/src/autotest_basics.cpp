@@ -462,19 +462,32 @@ void Editor::at_section_D(AtScript& at) {
 void Editor::at_section_E(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------------------------------- E. Ctrl+V into the AI Assistant input
-    // sokol_app turns Ctrl+V into a CLIPBOARD_PASTED event (only with the clipboard enabled); the editor's ImGui backend
-    // then presses Ctrl+V for ImGui, which pastes the clipboard's text into the focused box.
+    // sokol_app sends the V key and then CLIPBOARD_PASTED. The toolkit pastes on the first, ImGui on the second, and a box
+    // takes the text once.
     static const char* kPasted = "A 3D tower game.\nThree levels.";
     click("ai:input");
     step(4, [this] {
         chat_.current().input.clear();
         clipboard_set_text(kPasted);
+#if defined(__APPLE__)
+        constexpr int kModifierKey = SAPP_KEYCODE_LEFT_SUPER;
+        atMods_ = SAPP_MODIFIER_SUPER;
+#else
+        constexpr int kModifierKey = SAPP_KEYCODE_LEFT_CONTROL;
+        atMods_ = SAPP_MODIFIER_CTRL;
+#endif
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, kModifierKey);
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V);
         sapp_event ev{};
         ev.type = SAPP_EVENTTYPE_CLIPBOARD_PASTED;
         on_event(&ev);
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V);
+        atMods_ = 0;
+        inject_key(SAPP_EVENTTYPE_KEY_UP, kModifierKey);
     });
     step(2, [this] {
-        at_check(chat_.current().input == kPasted, "Ctrl+V pastes the clipboard's text into the AI Assistant input");
+        at_check(chat_.current().input == kPasted,
+                 "Ctrl+V pastes the clipboard's text into the AI Assistant input, once");
         chat_.current().input.clear();
         focus_window("###Viewport");
     });

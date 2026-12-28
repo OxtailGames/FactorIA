@@ -470,19 +470,19 @@ void split(std::string_view src, std::size_t from, AiMarkState state, bool plain
 
 bool same_block(const AiBlock& a, const AiBlock& b) {
     return a.kind == b.kind && a.item == b.item && a.sub == b.sub && a.continued == b.continued && a.quote == b.quote &&
-           a.level == b.level && a.depth == b.depth && a.open == b.open && a.isError == b.isError && a.user == b.user &&
-           a.plain == b.plain && a.tool == b.tool && a.files == b.files && a.sceneChanged == b.sceneChanged &&
-           a.reverted == b.reverted && a.undone == b.undone && a.isUndo == b.isUndo && a.state.token == b.state.token &&
-           a.info == b.info && a.markdown == b.markdown && a.detail == b.detail && a.text == b.text &&
-           a.pictures == b.pictures;
+           a.level == b.level && a.depth == b.depth && a.open == b.open && a.folds == b.folds &&
+           a.isError == b.isError && a.user == b.user && a.plain == b.plain && a.tool == b.tool && a.files == b.files &&
+           a.sceneChanged == b.sceneChanged && a.reverted == b.reverted && a.undone == b.undone &&
+           a.isUndo == b.isUndo && a.state.token == b.state.token && a.info == b.info && a.markdown == b.markdown &&
+           a.detail == b.detail && a.text == b.text && a.pictures == b.pictures;
 }
 
-std::string file_lines(const ChatItem& c) {
+std::string file_lines(const ChatItem& c, bool everything) {
     std::string out;
     std::size_t shown = 0;
     const auto list = [&](const std::vector<std::string>& names, const char* tag) {
         for (const std::string& name : names) {
-            if (shown == AiConversation::kShownFiles) return;
+            if (!everything && shown == AiConversation::kShownFiles) return;
             if (shown++) out += '\n';
             out += tag;
             out += name;
@@ -657,12 +657,14 @@ void AiConversation::build(const ChatItem& c, std::uint32_t index, std::vector<A
         case ChatItem::Kind::Revert:
             b.kind = c.kind == ChatItem::Kind::Run ? AiBlockKind::Change : AiBlockKind::Revert;
             b.files = static_cast<int>(c.modified.size() + c.added.size() + c.deleted.size()) + c.omitted;
+            b.folds = c.modified.size() + c.added.size() + c.deleted.size() > kShownFiles;
+            b.open = b.folds && openItems_.count(index) > 0;
             b.sceneChanged = c.sceneChanged;
             b.reverted = !c.revertedBy.empty();
             b.undone = c.undone;
             b.isUndo = c.isUndo;
             b.text = c.kind == ChatItem::Kind::Revert ? c.text : std::string();
-            if (b.files) b.text += (b.text.empty() ? "" : "\n") + file_lines(c);
+            if (b.files) b.text += (b.text.empty() ? "" : "\n") + file_lines(c, b.open);
             b.markdown = b.text;
             out.push_back(std::move(b));
             break;
@@ -840,7 +842,7 @@ std::optional<std::size_t> AiConversation::find(std::uint32_t item, std::uint32_
 void AiConversation::set_open(std::size_t i, bool open, const std::vector<ChatItem>& items) {
     if (i >= blocks_.size()) return;
     AiBlock& b = blocks_[i];
-    if ((b.kind != AiBlockKind::Tool && b.kind != AiBlockKind::Thinking) || b.open == open) return;
+    if ((b.kind != AiBlockKind::Tool && b.kind != AiBlockKind::Thinking && !b.folds) || b.open == open) return;
     if (open)
         openItems_.insert(b.item);
     else

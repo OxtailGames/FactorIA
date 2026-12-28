@@ -19,7 +19,8 @@ starts again, as it does when you scroll down yourself or send a message). Text 
 right-click menu copies it as text or **as Markdown**, and each code block has its own **Copy** button. Your own messages
 are shown and copied exactly as you wrote them; the assistant's are drawn as Markdown.
 
-**Links** in a reply open only what they can safely open: a web address (`http`, `https`) in the browser, an entity of the
+**Links** in a reply open only what they can safely open: a web address (`https`, or a page of
+this computer, `http://127.0.0.1:<port>`) in the browser, an entity of the
 scene by selecting it, a scene file of the project in the editor, and any other file of the project by showing it where it
 is (it is never run). Everything else (`file:`, `javascript:`, other schemes, a path outside the project) stays plain
 text. Pictures a reply names are shown only when they are inside the project.
@@ -94,9 +95,10 @@ follow the text again. The height is kept with the layout.
   you see what it does. They cost tokens, so nothing starts them but you: the orchestrator cannot. A reviewer is one more run: it counts
   toward the limit of chats at once (`limits.maxConcurrentRuns`), and the orchestrator's chats keep working while it does. The
   buttons are disabled while the game runs (the reviewers start it themselves) or that limit is reached. Stop in the review's
-  tab ends the review and the reviewers after it. When a review is ready, the panel shows
+  tab ends the review and the reviewers after it. When a review is ready, and you have no message half written, the panel shows
   the **reviews** (also from **Reviews...**): every saved review of the project, newest first, with its score,
-  persona and game version, and the text of the selected one; **Back** returns to the chat. **Send to orchestrator** posts that report as your message
+  persona and game version, and the text of the selected one; **Back**, sending a message or choosing a chat returns to the
+  chat. **Send to orchestrator** posts that report as your message
   into the active orchestrator chat (a new one when the active tab is a review's own) so it plans the fixes and delegates
   them; **Copy** puts the text on the clipboard. Nothing is sent unless you press it. The reviews are files in
   `.factoria/ai/reviews/` (`docs/AI_PROVIDERS.md`, Reviews).
