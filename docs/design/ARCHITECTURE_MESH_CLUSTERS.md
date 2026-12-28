@@ -163,3 +163,7 @@ moves closer), rounded to steps so that a still camera keeps its pages.
 
 Nothing streams the pages at run time, there is no visibility buffer or mesh shader path, and there is no displacement.
 Skinned and morphed meshes are not clustered. Collision and ray tracing geometry are the model's own.
+
+The fixed count of 384 sequential indices gives no vertex reuse: the vertex stage runs three times a triangle. A
+compacted index buffer written by a kernel reuses a cluster's vertices and was faster in a standalone Metal test, but
+it needs an index buffer per view with a bound and an overflow path of its own, so it is not built.
