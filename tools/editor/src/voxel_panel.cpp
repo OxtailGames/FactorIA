@@ -21,14 +21,14 @@ using toolui::Text;
 
 namespace {
 
-constexpr float kSide = 264.0f;       // the column of palette, layers, frames and the viewport tool
-constexpr float kStacked = 540.0f;    // narrower than this the column goes under the slice and all of it scrolls
-constexpr float kSwatch = 24.0f;      // the side of a palette entry
-constexpr float kSwatches = 172.0f;   // the height of the palette
-constexpr float kRow = 26.0f;         // of a row of the layer and frame lists
+constexpr float kSide = 264.0f;      // the column of palette, layers, frames and the viewport tool
+constexpr float kStacked = 540.0f;   // narrower than this the column goes under the slice and all of it scrolls
+constexpr float kSwatch = 24.0f;     // the side of a palette entry
+constexpr float kSwatches = 172.0f;  // the height of the palette
+constexpr float kRow = 26.0f;        // of a row of the layer and frame lists
 constexpr float kMinCell = 2.0f, kMaxCell = 40.0f;
 constexpr float kWheelZoom = 1.2f, kWheelPan = 40.0f;
-constexpr float kGridFrom = 8.0f;     // cells this big or bigger are ruled
+constexpr float kGridFrom = 8.0f;  // cells this big or bigger are ruled
 
 // The slice's empty cells: the dark field the old view painted.
 constexpr VoxelColor kEmpty{28, 28, 32, 255};
@@ -414,10 +414,9 @@ void VoxelPanel::declare_palette(toolui::Ui& ui, const VoxelHost& host, const Vo
                material_.roughness);
         slider("metalness", "vox:metalness", "editor.voxel.metalness"_k, "editor.voxel.metalnessTip"_k,
                material_.metalness);
-        slider("emissive", "vox:emissive", "editor.voxel.emissive"_k, "editor.voxel.emissiveTip"_k,
-               material_.emissive);
-        slider("transparency", "vox:transparency", "editor.voxel.transparency"_k,
-               "editor.voxel.transparencyTip"_k, material_.transparency);
+        slider("emissive", "vox:emissive", "editor.voxel.emissive"_k, "editor.voxel.emissiveTip"_k, material_.emissive);
+        slider("transparency", "vox:transparency", "editor.voxel.transparency"_k, "editor.voxel.transparencyTip"_k,
+               material_.transparency);
         ui.edit_target(u.openPath);
     }
     toolui::section_end(ui, section);
@@ -459,14 +458,13 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
             visible.name = "editor.voxel.visible"_k;
             visible.tooltip = "editor.voxel.visibleTip"_k;
             visible.hideName = true;
-            visible.value = doc.layers[static_cast<std::size_t>(l)].visible ? toolui::CheckState::On
-                                                                            : toolui::CheckState::Off;
+            visible.value =
+                doc.layers[static_cast<std::size_t>(l)].visible ? toolui::CheckState::On : toolui::CheckState::Off;
             visible.enabled = host.editable;
             visible.reason = "editor.voxel.gameRuns"_k;
             const toolui::CheckResult r = toolui::checkbox(row, "visible", visible);
             if (r.changed)
-                run(host, "voxel.set_layer",
-                    voxel_set_layer_args(host.state->openPath, l, "", r.checked ? 1 : 0));
+                run(host, "voxel.set_layer", voxel_set_layer_args(host.state->openPath, l, "", r.checked ? 1 : 0));
             panel_note(row, "name", literal_text(info.text), false, false, false);
         };
         const toolui::ListResult picked = toolui::list(ui, "list", list);
@@ -480,8 +478,7 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
         add.name = "editor.voxel.addLayer"_k;
         add.enabled = host.editable;
         add.reason = "editor.voxel.gameRuns"_k;
-        if (toolui::button(ui, "add", add).clicked)
-            run(host, "voxel.add_layer", voxel_add_layer_args(u.openPath, ""));
+        if (toolui::button(ui, "add", add).clicked) run(host, "voxel.add_layer", voxel_add_layer_args(u.openPath, ""));
         track("vox:remove-layer", ui.child_id("remove"));
         toolui::ButtonProps remove;
         remove.name = "editor.voxel.remove"_k;
@@ -507,8 +504,7 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
         name.layout.minWidth = 0.0f;
         const toolui::TextFieldResult typed = toolui::text_field(ui, "name", name);
         ui.close();
-        if (typed.committed && !typed.value.empty() &&
-            typed.value != doc.layers[static_cast<std::size_t>(named)].name)
+        if (typed.committed && !typed.value.empty() && typed.value != doc.layers[static_cast<std::size_t>(named)].name)
             run(host, "voxel.set_layer", voxel_set_layer_args(u.openPath, named, typed.value, -1));
         const int next = ui.focus() == fieldId ? named : u.sel.layer;
         if (next != nameLayer_) {
@@ -542,8 +538,8 @@ void VoxelPanel::declare_frames(toolui::Ui& ui, const VoxelHost& host, const Vox
             if (f < 0 || f >= static_cast<int>(doc.frames.size())) return;
             const float seconds = doc.frames[static_cast<std::size_t>(f)].duration;
             panel_note(row, "name",
-                       Text("editor.voxel.frameRow"_k, Json{{"n", f}, {"seconds", std::format("{:.3g}", seconds)}}), false,
-                       false, false);
+                       Text("editor.voxel.frameRow"_k, Json{{"n", f}, {"seconds", std::format("{:.3g}", seconds)}}),
+                       false, false, false);
         };
         const toolui::ListResult picked = toolui::list(ui, "list", list);
         if (picked.changed) {
@@ -629,7 +625,8 @@ void VoxelPanel::declare_tool(toolui::Ui& ui, const VoxelHost& host, const Voxel
         mode.layout.wrap = true;
         mode.layout.gap = toolui::Space::X8;
         for (const ModeEntry& entry : kModes)
-            mode.choices.push_back({voxel_tool_mode_name(entry.mode), entry.name, std::nullopt, true, Text{}, entry.tip});
+            mode.choices.push_back(
+                {voxel_tool_mode_name(entry.mode), entry.name, std::nullopt, true, Text{}, entry.tip});
         mode.value = voxel_tool_mode_name(u.toolMode);
         const toolui::ChoiceResult chosen = toolui::radio_group(ui, "mode", mode);
         if (chosen.changed)
@@ -712,11 +709,13 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
     const Rect last = ui.last_rect(canvasId_);
     const float scale = std::max(ui.scale(), 0.01f);
     // While the user has not moved the view, it keeps showing the whole slice.
-    if (!moved_ && (std::abs(last.w / scale - canvasW_) >= 1.0f || std::abs(last.h / scale - canvasH_) >= 1.0f)) fitNext_ = true;
+    if (!moved_ && (std::abs(last.w / scale - canvasW_) >= 1.0f || std::abs(last.h / scale - canvasH_) >= 1.0f))
+        fitNext_ = true;
     canvasW_ = last.w / scale;
     canvasH_ = last.h / scale;
     if (fitNext_ && canvasW_ >= 8.0f && canvasH_ >= 8.0f) {
-        const float side = std::min(canvasW_ / static_cast<float>(doc.size.x), canvasH_ / static_cast<float>(doc.size.z));
+        const float side =
+            std::min(canvasW_ / static_cast<float>(doc.size.x), canvasH_ / static_cast<float>(doc.size.z));
         cell_ = std::clamp(std::floor(side), kMinCell, kMaxCell);
         origin_ = {std::floor((canvasW_ - static_cast<float>(doc.size.x) * cell_) * 0.5f),
                    std::floor((canvasH_ - static_cast<float>(doc.size.z) * cell_) * 0.5f)};
@@ -767,9 +766,9 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
         if (x1 > x0 && z1 > z0) slice_.pieces({x0, z0, x1 - x0, z1 - z0}, pieces);
         for (const ImagePicture::Piece& p : pieces) {
             toolui::CanvasImage image;
-            image.rect = box(origin_.x + static_cast<float>(p.rect.x) * cell_,
-                             origin_.y + static_cast<float>(p.rect.y) * cell_, static_cast<float>(p.rect.w) * cell_,
-                             static_cast<float>(p.rect.h) * cell_);
+            image.rect =
+                box(origin_.x + static_cast<float>(p.rect.x) * cell_, origin_.y + static_cast<float>(p.rect.y) * cell_,
+                    static_cast<float>(p.rect.w) * cell_, static_cast<float>(p.rect.h) * cell_);
             image.view = p.view;
             image.uv0 = {p.u0, p.v0};
             image.uv1 = {p.u1, p.v1};
@@ -801,12 +800,13 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
             float px = 0.0f, py = 0.0f;
             voxel_slice_cell_min(geom, hit->x, hit->z, px, py);
             op(box(px, py, cell_, cell_), Color{1.0f, 1.0f, 1.0f, 0.8f}, true);
-            const VoxelGrid& grid = doc.grid(static_cast<std::size_t>(u.sel.frame), static_cast<std::size_t>(u.sel.layer));
-            node.tooltip = Text("editor.voxel.cell"_k,
-                                Json{{"x", hit->x},
-                                     {"y", u.sel.sliceY},
-                                     {"z", hit->z},
-                                     {"index", static_cast<int>(grid.get(hit->x, u.sel.sliceY, hit->z))}});
+            const VoxelGrid& grid =
+                doc.grid(static_cast<std::size_t>(u.sel.frame), static_cast<std::size_t>(u.sel.layer));
+            node.tooltip =
+                Text("editor.voxel.cell"_k, Json{{"x", hit->x},
+                                                 {"y", u.sel.sliceY},
+                                                 {"z", hit->z},
+                                                 {"index", static_cast<int>(grid.get(hit->x, u.sel.sliceY, hit->z))}});
         }
     }
     node.canvas = std::move(picture);
@@ -872,7 +872,8 @@ void VoxelPanel::slice_input(const VoxelHost& host, const VoxelDoc& doc, const t
     if (!u.stroke.active()) return;
     if (r.pressed && !r.dragging && !r.dragStarted) return;
     // The pointer as the drag left it (also at the release).
-    if (const auto hit = voxel_slice_hit(geom, r.pointer.x, r.pointer.y); hit && (r.dragging || r.dragEnded || r.dragStarted))
+    if (const auto hit = voxel_slice_hit(geom, r.pointer.x, r.pointer.y);
+        hit && (r.dragging || r.dragEnded || r.dragStarted))
         u.stroke.add(*hit);
     if (r.pressed) return;
     const Json args = u.stroke.finish(u.openPath);

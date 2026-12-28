@@ -21,10 +21,10 @@ using toolui::Text;
 
 namespace {
 
-constexpr float kRow = 26.0f;            // of a row of the group, slot and finding lists
-constexpr float kBrushTable = 220.0f;    // the tallest the brush table gets
-constexpr std::size_t kListed = 200;     // findings the panel lists (the viewport draws more)
-constexpr float kLabel = 92.0f;          // the names at the left of the fields
+constexpr float kRow = 26.0f;          // of a row of the group, slot and finding lists
+constexpr float kBrushTable = 220.0f;  // the tallest the brush table gets
+constexpr std::size_t kListed = 200;   // findings the panel lists (the viewport draws more)
+constexpr float kLabel = 92.0f;        // the names at the left of the fields
 
 struct ModeEntry {
     LevelToolMode mode;
@@ -338,8 +338,8 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
     path.layout.minWidth = 0.0f;
     const toolui::TextFieldResult typed = toolui::text_field(ui, "path", path);
     if (typed.changed || typed.committed) u.path = typed.value;
-    const bool pressed = button(ui, "open", "lev:open", "editor.level.open"_k, {}, !u.path.empty(),
-                                "editor.level.typePath"_k);
+    const bool pressed =
+        button(ui, "open", "lev:open", "editor.level.open"_k, {}, !u.path.empty(), "editor.level.typePath"_k);
     if ((pressed || typed.submitted) && !u.path.empty())
         later_.push_back([&host, p = u.path] {
             if (host.open) host.open(p);
@@ -351,13 +351,12 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
         });
     ui.close();
     ui.row("more-row", panel_wrapping_row());
-    if (button(ui, "from-selected", "lev:fromSelected", "editor.level.fromSelected"_k,
-               "editor.level.fromSelectedTip"_k, !host.selectedDocument.empty(), "editor.level.noSelected"_k))
+    if (button(ui, "from-selected", "lev:fromSelected", "editor.level.fromSelected"_k, "editor.level.fromSelectedTip"_k,
+               !host.selectedDocument.empty(), "editor.level.noSelected"_k))
         later_.push_back([&host, p = host.selectedDocument] {
             if (host.open) host.open(p);
         });
-    if (button(ui, "new", "lev:new", "editor.level.new"_k, "editor.level.newTip"_k,
-               host.editable && !u.path.empty(),
+    if (button(ui, "new", "lev:new", "editor.level.new"_k, "editor.level.newTip"_k, host.editable && !u.path.empty(),
                host.editable ? Text("editor.level.typePath"_k) : Text("editor.level.gameRuns"_k)))
         later_.push_back([&host, p = u.path] {
             if (host.create) host.create(p);
@@ -463,8 +462,8 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
         row("reach", "lev:reach", "editor.level.reach"_k, "editor.level.reachTip"_k, body.reach, body.reachFrom, false,
             "m", 0.0, 100.0);
         ui.row("clear-row", panel_line());
-        if (button(ui, "clear-guides", "lev:clearGuides", "editor.level.clearGuides"_k,
-                   "editor.level.clearGuidesTip"_k, host.editable && doc.guides.has_value(),
+        if (button(ui, "clear-guides", "lev:clearGuides", "editor.level.clearGuides"_k, "editor.level.clearGuidesTip"_k,
+                   host.editable && doc.guides.has_value(),
                    host.editable ? Text("editor.level.noGuides"_k) : Text("editor.level.gameRuns"_k))) {
             LevelDoc copy = doc;
             copy.guides.reset();
@@ -504,9 +503,8 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
                 const LevelCheckReport& rep = job->report;
                 if (host.checkStale) panel_note(ui, "stale", "editor.level.outOfDate"_k, false, true, false);
                 panel_note(ui, "counts",
-                           Text("editor.level.counts"_k, Json{{"errors", rep.errors},
-                                                             {"warnings", rep.warnings},
-                                                             {"notes", rep.infos}}),
+                           Text("editor.level.counts"_k,
+                                Json{{"errors", rep.errors}, {"warnings", rep.warnings}, {"notes", rep.infos}}),
                            false, true, false);
                 const auto g = [](float v) { return std::format("{:.3g}", v); };
                 panel_note(ui, "measured",
@@ -518,17 +516,16 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
                                                                 {"reach", g(job->body.reach)}}));
                 track("lev:show", ui.child_id("show"));
                 check_box(ui, "show", "editor.level.show"_k, "editor.level.showTip"_k, u.checkShow);
-                if (!u.checkNote.empty())
-                    panel_note(ui, "note", literal_text(u.checkNote), false, true, false);
+                if (!u.checkNote.empty()) panel_note(ui, "note", literal_text(u.checkNote), false, true, false);
                 const std::size_t shown = std::min(rep.findings.size(), kListed);
                 if (findingsJob_ != job) {
                     findingsJob_ = job;
                     findings_.items.clear();
                     for (std::size_t i = 0; i < shown; ++i) {
                         const LevelFinding& f = rep.findings[i];
-                        findings_.items.push_back(
-                            {"f" + std::to_string(i),
-                             f.severity + " " + level_check_kind_name(f.kind) + ": " + f.message, std::nullopt});
+                        findings_.items.push_back({"f" + std::to_string(i),
+                                                   f.severity + " " + level_check_kind_name(f.kind) + ": " + f.message,
+                                                   std::nullopt});
                     }
                     findings_.changed();
                     findingSelection_.clear();
@@ -592,9 +589,9 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
                         ui.close();
                     }
                     if (rep.findings.size() > shown)
-                        panel_note(ui, "more",
-                                   Text("editor.level.more"_k,
-                                        Json{{"rest", rep.findings.size() - shown}, {"shown", shown}}));
+                        panel_note(
+                            ui, "more",
+                            Text("editor.level.more"_k, Json{{"rest", rep.findings.size() - shown}, {"shown", shown}}));
                 }
             }
         }
@@ -827,9 +824,9 @@ void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const Lev
         ui.close();
         ui.row("group-buttons", panel_wrapping_row());
         const bool canGroup = host.editable && !u.selected.empty();
-        const bool group = button(ui, "group", "lev:group", "editor.level.group"_k, "editor.level.groupTip"_k, canGroup,
-                                  host.editable ? Text("editor.level.nothingSelected"_k)
-                                                : Text("editor.level.gameRuns"_k));
+        const bool group =
+            button(ui, "group", "lev:group", "editor.level.group"_k, "editor.level.groupTip"_k, canGroup,
+                   host.editable ? Text("editor.level.nothingSelected"_k) : Text("editor.level.gameRuns"_k));
         if ((group || typed.submitted) && canGroup) {
             std::string id = id_from_text(u.newGroupName);
             if (id.empty()) id = "group";
@@ -1073,9 +1070,9 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
                 Json::object({{"path", u.openPath},
                               {"ids", strings_json(u.selected)},
                               {"count", u.arrayCount},
-                              {"translate", Json::array({static_cast<double>(u.arrayStep[0]),
-                                                         static_cast<double>(u.arrayStep[1]),
-                                                         static_cast<double>(u.arrayStep[2])})}}));
+                              {"translate",
+                               Json::array({static_cast<double>(u.arrayStep[0]), static_cast<double>(u.arrayStep[1]),
+                                            static_cast<double>(u.arrayStep[2])})}}));
         ui.close();
 
         vector("normal", "lev:normal", "editor.level.normal"_k, u.clipNormal);
@@ -1102,7 +1099,8 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
             const float len = std::sqrt(u.clipNormal[0] * u.clipNormal[0] + u.clipNormal[1] * u.clipNormal[1] +
                                         u.clipNormal[2] * u.clipNormal[2]);
             if (len < 1.0e-4f) {
-                if (host.warn) host.warn("level.clip: the normal is zero. Give the direction the plane faces, e.g. 0 1 0.");
+                if (host.warn)
+                    host.warn("level.clip: the normal is zero. Give the direction the plane faces, e.g. 0 1 0.");
             } else {
                 run(host, "level.clip",
                     Json::object({{"path", u.openPath},

@@ -87,7 +87,8 @@ void Editor::voxel_idle() {
 }
 
 void Editor::voxel_forget_panel() {
-    const std::uint64_t version = voxel_.docVersion;  // only grows: what was made of a version is never taken for another's
+    const std::uint64_t version =
+        voxel_.docVersion;  // only grows: what was made of a version is never taken for another's
     voxel_ = VoxelUi{};
     voxel_.docVersion = version;
     if (voxelDock_) voxelDock_->panel->forget();

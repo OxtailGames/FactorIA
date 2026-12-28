@@ -22,10 +22,10 @@ namespace fa::editor {
 
 // What the panel asks of the editor (or of a test).
 struct LevelHost {
-    LevelUi* state = nullptr;      // the open document and what is picked in it, shared with the viewport tool
-    bool editable = false;         // the game is not running
-    std::string selectedDocument;  // of the LevelGeometry selected in the scene, "" none
-    bool inScene = false;          // a LevelGeometry entity shows the open document
+    LevelUi* state = nullptr;         // the open document and what is picked in it, shared with the viewport tool
+    bool editable = false;            // the game is not running
+    std::string selectedDocument;     // of the LevelGeometry selected in the scene, "" none
+    bool inScene = false;             // a LevelGeometry entity shows the open document
     std::function<LevelBody()> body;  // the character the guides draw, asked for while their section is open
     bool checkRunning = false, checkStale = false;
     std::function<void(const std::string& path)> open;

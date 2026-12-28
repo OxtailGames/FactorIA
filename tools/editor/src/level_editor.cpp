@@ -94,29 +94,14 @@ void Editor::update_level_panel() {
     LevelDock& d = level_dock();
     const LevelHost& host = level_host();
     const LevelCheckJob* job = u.checkJob.get();
-    Seen now{u.docVersion,
-             u.openPath,
-             u.error,
-             u.noUndoNote,
-             u.selectedGroup,
-             u.selectedSlot,
-             u.toolStatus,
-             u.checkNote,
-             host.selectedDocument,
-             u.selected,
-             u.toolMode,
-             u.snap,
-             host.editable,
-             host.inScene,
-             job && job->done.load(std::memory_order_acquire),
-             u.checkShow,
-             u.guideCapsule,
-             u.guideStep,
-             u.guideJump,
-             u.guideReach,
-             u.guideSlope,
-             job,
-             u.checkFocus};
+    Seen now{u.docVersion,  u.openPath,      u.error,
+             u.noUndoNote,  u.selectedGroup, u.selectedSlot,
+             u.toolStatus,  u.checkNote,     host.selectedDocument,
+             u.selected,    u.toolMode,      u.snap,
+             host.editable, host.inScene,    job && job->done.load(std::memory_order_acquire),
+             u.checkShow,   u.guideCapsule,  u.guideStep,
+             u.guideJump,   u.guideReach,    u.guideSlope,
+             job,           u.checkFocus};
     if (d.panel.guides_shown()) {
         const LevelBody b = level_body();
         const float values[6] = {b.height, b.radius, b.stepHeight, b.slopeLimit, b.jumpHeight, b.reach};
@@ -133,7 +118,8 @@ void Editor::update_level_panel() {
 }
 
 void Editor::level_forget_panel() {
-    const std::uint64_t version = level_.docVersion;  // only grows: what was made of a version is never taken for another's
+    const std::uint64_t version =
+        level_.docVersion;  // only grows: what was made of a version is never taken for another's
     level_ = LevelUi{};
     level_.docVersion = version;
     if (levelDock_) levelDock_->panel.forget();

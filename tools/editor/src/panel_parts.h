@@ -31,17 +31,15 @@ inline toolui::Layout panel_filling() {
 }
 
 // A line of text: `bad` in the danger colour, `dim` for what explains, `wrap` for a sentence.
-inline void panel_note(toolui::Ui& ui, std::string_view key, const toolui::Text& text, bool bad = false, bool wrap = true,
-                       bool dim = true) {
+inline void panel_note(toolui::Ui& ui, std::string_view key, const toolui::Text& text, bool bad = false,
+                       bool wrap = true, bool dim = true) {
     toolui::NodeDesc desc;
     desc.kind = "label";
     desc.role = toolui::Role::Text;
     desc.text = text;
     desc.look.tabular = true;
     desc.look.wrap = wrap;
-    desc.decor.ink = bad   ? toolui::ColorRole::Danger
-                     : dim ? toolui::ColorRole::TextDim
-                           : toolui::ColorRole::Text;
+    desc.decor.ink = bad ? toolui::ColorRole::Danger : dim ? toolui::ColorRole::TextDim : toolui::ColorRole::Text;
     desc.layout.shrink = wrap ? 0.0f : 1.0f;
     ui.leaf(key, desc);
 }

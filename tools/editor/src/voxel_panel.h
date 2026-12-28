@@ -23,9 +23,9 @@ namespace fa::editor {
 
 // What the panel asks of the editor (or of a test).
 struct VoxelHost {
-    VoxelUi* state = nullptr;  // the open document and what is picked in it, shared with the viewport tool
-    bool editable = false;     // the game is not running
-    bool baking = false;       // a bake reads the document
+    VoxelUi* state = nullptr;       // the open document and what is picked in it, shared with the viewport tool
+    bool editable = false;          // the game is not running
+    bool baking = false;            // a bake reads the document
     std::uint64_t focusLosses = 0;  // grows each time the window loses the keyboard: an open stroke is given up
     std::function<void(const std::string& path)> open;
     std::function<void()> reload;
@@ -93,7 +93,7 @@ private:
         bool operator==(const SliceKey&) const = default;
     };
     SliceKey sliceKey_;
-    int composeRow_ = 0;  // the next row to compose; sz when done
+    int composeRow_ = 0;       // the next row to compose; sz when done
     std::size_t painted_ = 0;  // cells of the open stroke already in the picture
     std::uint64_t ghostSerial_ = 0;
     bool draggingY_ = false;

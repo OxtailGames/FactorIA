@@ -18,9 +18,9 @@ namespace fa::editor {
 
 namespace {
 
-constexpr std::size_t kMaxSegments = 20000;      // line segments of the overlay in one frame
-constexpr std::size_t kMaxFindingsDrawn = 400;   // findings the viewport draws (the panel lists the first 200)
-constexpr float kMaxEdgeSearch = 12.0f;          // metres the jump arc looks for the end of the floor
+constexpr std::size_t kMaxSegments = 20000;     // line segments of the overlay in one frame
+constexpr std::size_t kMaxFindingsDrawn = 400;  // findings the viewport draws (the panel lists the first 200)
+constexpr float kMaxEdgeSearch = 12.0f;         // metres the jump arc looks for the end of the floor
 
 Vec3 unit3(Vec3 v, Vec3 fallback) {
     const float l = length(v);

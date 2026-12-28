@@ -151,9 +151,9 @@ struct VoxelDock;        // voxel_editor.cpp
 struct LevelDock;        // level_editor.cpp
 struct LevelHost;        // level_panel.h
 class LevelPanel;
-struct VoxelHost;        // voxel_panel.h
+struct VoxelHost;  // voxel_panel.h
 class VoxelPanel;
-struct ImageHost;        // image_panel.h
+struct ImageHost;  // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
 struct DialoguePanelHost;  // dialogue_panel.h
@@ -1480,8 +1480,9 @@ public:
     // is ONE level.* command run by level_run, so it is ONE undo step. The entry points take rays in LEVEL space (the frame turns the
     // mouse into one with the inverse of the LevelGeometry entity's transform); the autotest drives them with rays too.
     bool level_tool_available();
-    bool level_tool_active();  // the Blockout panel is open with a document, a mode is picked and the game is not running
-    void level_tool_keys();    // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
+    bool
+    level_tool_active();     // the Blockout panel is open with a document, a mode is picked and the game is not running
+    void level_tool_keys();  // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
     bool level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     std::optional<LevelPick> level_tool_pick(Vec3 origin, Vec3 dir, LevelToolMode mode);

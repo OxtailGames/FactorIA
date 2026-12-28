@@ -83,12 +83,12 @@ struct LevelUi {
     std::string path;      // the project path typed in the Open field
     std::string openPath;  // the document that is open ("" = none)
     std::shared_ptr<const LevelDoc>
-        doc;                 // what the file holds now (read again after every command and when its file changes)
-    std::string error;       // why the document did not open or load
-    std::string status;      // the last thing that happened
-    std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
-    Json lastResult;         // the result of the last command level_run ran
-    double lastPollAt = -100.0;                    // Editor::time_ of the last look at the file (about every 0.3 s)
+        doc;                     // what the file holds now (read again after every command and when its file changes)
+    std::string error;           // why the document did not open or load
+    std::string status;          // the last thing that happened
+    std::string noUndoNote;      // set when the last edit said `restoreSkipped`: it cannot be undone
+    Json lastResult;             // the result of the last command level_run ran
+    double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (about every 0.3 s)
     std::uint64_t seen = 0;
     std::int64_t stampTime = -1,
                  stampSize = -1;   // the file's time and size when it was last read: a different pair means a new read
@@ -153,7 +153,7 @@ struct LevelUi {
     std::shared_ptr<LevelCheckJob> checkJob;
     bool checkShow = true;
     int checkFocus = -1;
-    std::string checkNote;         // the last thing the Check section said about its run (a failure, or what Focus did)
+    std::string checkNote;  // the last thing the Check section said about its run (a failure, or what Focus did)
 };
 
 }  // namespace fa::editor
