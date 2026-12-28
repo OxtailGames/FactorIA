@@ -111,22 +111,26 @@ picture follows as they do, and then matches one that never saw the old lamp wit
 ## What it costs
 
 One scene (a market street of one of the example games, emissive signs, no light entity) at 1920 x 1080 on an Apple M5, Release,
-medians of five rounds on a machine that was also doing other work. The error is against a converged picture traced through the
-same distance fields (16 rays for every pixel): the mean difference out of 255, and the share of pixels more than 10 off.
+medians of three or four rounds on a machine that was also doing other work. The error is against a converged picture traced
+through the same distance fields (16 rays for every pixel): the mean difference out of 255, and the share of pixels more than 10
+off.
 
 | | GPU ms added | GPU ms added while every lit point is updated | Ray memory MiB | Error: mean | pixels off |
 |---|---|---|---|---|---|
 | `"none"`, `"probes"` (no probes baked) | 0 | | 0 | 9.3 | 59 % |
-| `"screen"` | 7.9 | | 0 | 9.4 | 55 % |
-| `"gather"`, preset `medium` | 5.0 | 5.5 | 105 | 2.0 | 4.4 % |
-| `"gather"`, preset `high` | 6.9 | 7.5 | 116 | 1.7 | 2.4 % |
-| `"gather"`, preset `ultra` | 9.5 | 9.8 | 117 | 1.6 | 2.3 % |
-| `softwareRays: "on"`, for comparison | 10.5 | 11.2 | 80 | 1.2 | 1.3 % |
-| `softwareRays: "high"` | 19.4 | 21.6 | 80 | 1.2 | 1.2 % |
+| `"screen"` | 6.7 | | 0 | 9.4 | 55 % |
+| `"gather"`, preset `medium` | 4.3 | 5.1 | 105 | 1.9 | 3.2 % |
+| `"gather"`, preset `high` | 5.9 | 6.8 | 116 | 1.8 | 2.4 % |
+| `"gather"`, preset `ultra` | 8.0 | 8.9 | 117 | 1.7 | 2.2 % |
+| `softwareRays: "on"`, for comparison | 10.1 | 10.1 | 80 | 1.3 | 1.5 % |
+| `softwareRays: "high"` | 19.1 | 19.3 | 80 | 1.2 | 1.2 % |
 
 The CPU time of a frame stayed between 1.5 and 3 ms in all of them. The GPU times moved by about 0.3 ms from run to run at preset
 `medium`, and more under load. At every preset `"gather"` costs less than `softwareRays` `"on"`, and it is less exact on a still
 picture.
+
+The errors are those of a converged scene. This street holds some 2,800 pages of lit points and 48 are lit in a frame, so it
+converges over about 3,000 frames: at preset `medium` the mean error is about 3 after 200 frames and 2 after 400.
 
 ## Limits
 
