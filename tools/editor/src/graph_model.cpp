@@ -744,6 +744,8 @@ const GraphNodeType* GraphModel::node_type(const std::string& id) const {
     return i < 0 ? nullptr : node_type_of(doc_kind(doc_), nodes()[i].value("type", std::string()));
 }
 
+Vec2 GraphModel::position_of(const Json& node) { return node.is_object() ? pos_of(node) : Vec2{0, 0}; }
+
 Vec2 GraphModel::node_pos(const std::string& id) const {
     const int i = node_index(id);
     return i < 0 ? Vec2{0, 0} : pos_of(nodes()[i]);

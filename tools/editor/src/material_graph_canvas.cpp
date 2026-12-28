@@ -195,7 +195,7 @@ void MaterialGraphPanel::Canvas::build(const fa::editor::GraphModel& model, cons
         toolui::GraphNode drawn;
         drawn.key = id;
         drawn.title = n.type.empty() ? std::string("?") : n.type;
-        const Vec2 at = model.node_pos(id);
+        const Vec2 at = fa::editor::GraphModel::position_of(node);
         drawn.at = {at.x, at.y};
         drawn.row = kRow;
         double widest = kNodeWidth;

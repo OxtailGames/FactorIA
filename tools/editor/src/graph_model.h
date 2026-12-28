@@ -163,6 +163,8 @@ public:
     std::string node_id(int index) const;
     const GraphNodeType* node_type(const std::string& id) const;
     Vec2 node_pos(const std::string& id) const;
+    // The place a node of graph()["nodes"] gives: what reads every node takes it from here, without a search each.
+    static Vec2 position_of(const Json& node);
     // Errors and warnings whose pointer is inside node `id` (/graph/nodes/N...) or link `index` (/graph/links/N...),
     // and the rest ("/graph/nodes", "/params/gn_x"...).
     std::vector<GraphIssue> node_issues(const std::string& id) const;
