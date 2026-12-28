@@ -120,6 +120,7 @@ struct ViewSpec {
     Text name, placeholder;
     const DragSource* drag = nullptr;
     const DropCheck* accept = nullptr;
+    const std::function<bool(const std::string&)>* dropsInto = nullptr;  // TreeProps::dropsInto
     const std::function<void(Ui&, const RowInfo&)>* content = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* tail = nullptr;
     const std::string* rename = nullptr;  // the row whose rename starts at this build

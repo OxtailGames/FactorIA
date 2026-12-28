@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "autotest_common.h"
+#include "image_panel.h"
 #include "editor_internal.h"
 #include "fa/core/image.h"
 #include "sokol_app.h"
@@ -102,7 +103,7 @@ void Editor::at_section_I4(AtScript& at) {
         };
         // The document is still the one this section opened (a result is never applied to another document's panel).
         auto current = [this](const std::string& doc) {
-            return image_.model && image_.model->is_open() && image_.model->path() == doc;
+            return image_ && image_->is_open() && image_->path() == doc;
         };
         // Makes a document with one pixels layer "art" that shows `picture`, opens it, selects the layer and unfolds the art tools.
         auto make_doc = [this, is](const std::string& doc, const std::string& source, const Image& picture,
@@ -127,14 +128,14 @@ void Editor::at_section_I4(AtScript& at) {
 
         // ---- Check art on a picture with a halo
         step(2, [this, make_doc, roughDoc] {
-            artCheck_.open = false;
+            image_art().open = false;
             make_doc(roughDoc, "assets/at-rough-src.png", rough_picture(), false);
         });
         wait_until([this] { return at_visible("img:canvas") && at_visible("img:layer:add"); });
         step(3, [this, current, roughDoc] {
-            at_check(current(roughDoc) && image_.model->valid(), "the rough document is open");
-            image_.model->select_layer("0");
-            image_.artOpen = true;
+            at_check(current(roughDoc) && image_->valid(), "the rough document is open");
+            image_->select_layer("0");
+            image_view().artOpen = true;
         });
         wait_until([this] { return at_visible("img:art:check") && at_visible("img:art:detect"); });
         step(3, [this] {
@@ -142,17 +143,17 @@ void Editor::at_section_I4(AtScript& at) {
                      "the Art tools section lists the pixel-art, clean edges and background actions");
         });
         click_widget("img:art:check");
-        wait_until([this] { return artCheck_.open && artCheck_.ran && at_visible("art:fix:fringe.partial"); });
+        wait_until([this] { return image_art().open && image_art().ran && at_visible("art:fix:fringe.partial"); });
         step(3, [this, roughDoc] {
-            at_check(artCheck_.error.empty(), "Check art ran assets.check_art without an error: " + artCheck_.error);
-            at_check(artCheck_.fail + artCheck_.warn > 0, "...and found the halo as a problem");
-            at_check(artCheck_.path.find("at-rough") != std::string::npos &&
-                         artCheck_.path.find(".png") != std::string::npos,
-                     "...on the document's baked PNG: " + artCheck_.path);
+            at_check(image_art().error.empty(), "Check art ran assets.check_art without an error: " + image_art().error);
+            at_check(image_art().fail + image_art().warn > 0, "...and found the halo as a problem");
+            at_check(image_art().path.find("at-rough") != std::string::npos &&
+                         image_art().path.find(".png") != std::string::npos,
+                     "...on the document's baked PNG: " + image_art().path);
             at_check(at_visible("art:rule:fringe.partial") && at_visible("art:check") && at_visible("art:verdict"),
                      "...with a line per rule");
             const ArtCheckRow* row = nullptr;
-            for (const ArtCheckRow& r : artCheck_.rows)
+            for (const ArtCheckRow& r : image_art().rows)
                 if (r.rule == "fringe.partial") row = &r;
             at_check(row && row->verdict != "ok" && row->hasFix && row->fixCommand == "image.clean_edges",
                      "...the fringe rule is not ok and has the image.clean_edges fix");
@@ -161,50 +162,50 @@ void Editor::at_section_I4(AtScript& at) {
         snap("editor_art_check.png");
         click_widget("art:fix:fringe.partial");
         wait_until([this] {
-            if (!artCheck_.ran || artCheck_.path.find(".clean.png") == std::string::npos) return false;
-            for (const ArtCheckRow& r : artCheck_.rows)
+            if (!image_art().ran || image_art().path.find(".clean.png") == std::string::npos) return false;
+            for (const ArtCheckRow& r : image_art().rows)
                 if (r.rule == "fringe.partial") return true;
             return true;  // the rule may be gone when nothing is left to report
         });
         step(3, [this] {
-            at_check(artCheck_.error.empty(), "the fix ran without an error: " + artCheck_.error);
-            at_check(artCheck_.path.find(".clean.png") != std::string::npos,
-                     "the check moved to the picture the fix wrote: " + artCheck_.path);
+            at_check(image_art().error.empty(), "the fix ran without an error: " + image_art().error);
+            at_check(image_art().path.find(".clean.png") != std::string::npos,
+                     "the check moved to the picture the fix wrote: " + image_art().path);
             bool ok = true;
-            for (const ArtCheckRow& r : artCheck_.rows)
+            for (const ArtCheckRow& r : image_art().rows)
                 if (r.rule == "fringe.partial" && r.verdict != "ok") ok = false;
             at_check(ok, "...where the fringe rule is ok");
-            at_check(artCheck_.fail == 0, "...and no rule fails");
-            artCheck_.open = false;  // the window must not cover the panel for the next part
+            at_check(image_art().fail == 0, "...and no rule fails");
+            image_art().open = false;  // the window must not cover the panel for the next part
         });
 
         // ---- Detect pixel grid, then Snap to grid
         step(2, [make_doc, gridDoc] { make_doc(gridDoc, "assets/at-grid-src.png", scaled_up_sprite(), true); });
         wait_until([this] { return at_visible("img:canvas") && at_visible("img:layer:add"); });
         step(3, [this, current, gridDoc] {
-            at_check(current(gridDoc) && image_.model->valid(), "the pixel-art document is open");
-            image_.model->select_layer("0");
-            image_.artOpen = true;
-            image_.gridKey.clear();
+            at_check(current(gridDoc) && image_->valid(), "the pixel-art document is open");
+            image_->select_layer("0");
+            image_view().artOpen = true;
+            image_view().gridKey.clear();
         });
         wait_until([this] { return at_visible("img:art:detect"); });
         click_widget("img:art:detect");
         wait_until([this] { return at_visible("img:art:grid") || at_visible("img:art:nogrid"); });
         step(3, [this] {
-            const ImageModel::PixelGridInfo& g = image_.grid;
+            const ImageModel::PixelGridInfo& g = image_view().grid;
             at_check(g.found, "Detect pixel grid found the grid: " + g.error);
             at_check(std::fabs(g.cellWidth - 8.0) < 0.1 && std::fabs(g.cellHeight - 8.0) < 0.1,
                      "...cells of 8 x 8 pixels (reported " + std::to_string(g.cellWidth) + " x " +
                          std::to_string(g.cellHeight) + ")");
             at_check(g.columns == 16 && g.rows == 16, "...16 x 16 art pixels");
             at_check(at_visible("img:art:snap"), "...and offers Snap to grid");
-            at_check(image_.model->layer_rows().size() == 1, "detecting changed nothing");
+            at_check(image_->layer_rows().size() == 1, "detecting changed nothing");
         });
         snap("editor_art_grid.png");
         click_widget("img:art:snap");
-        wait_until([this] { return image_.model && image_.model->layer_rows().size() == 2; });
+        wait_until([this] { return image_ && image_->layer_rows().size() == 2; });
         step(3, [this, is, current, gridDoc] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             at_check(current(gridDoc), "the document is still the one this section opened");
             const ImageLayer* L = m.layer(m.selected_layer());
             at_check(L && L->name == "pixel art" && L->kind == ImageLayerKind::Indexed,
@@ -213,7 +214,7 @@ void Editor::at_section_I4(AtScript& at) {
         });
         step(2, [this] { undo(); });
         step(3, [this] {
-            at_check(image_.model && image_.model->layer_rows().size() == 1, "Undo took the pixel art layer away");
+            at_check(image_ && image_->layer_rows().size() == 1, "Undo took the pixel art layer away");
         });
     }
 }

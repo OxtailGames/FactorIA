@@ -360,6 +360,8 @@ struct TreeProps {
     DropCheck accept;
     bool dropBetween = true;
     bool dropInto = true;
+    // Which rows take things into them; none: every one. The others are dropped beside, on their upper or lower half.
+    std::function<bool(const std::string& key)> dropsInto;
     Text tooltip;
     bool enabled = true;
     Text reason;

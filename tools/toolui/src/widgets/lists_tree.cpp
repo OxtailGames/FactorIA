@@ -534,6 +534,7 @@ ListResult tree(Ui& ui, std::string_view key, const TreeProps& props) {
     spec.placeholder = props.placeholder;
     spec.drag = &props.drag;
     spec.accept = &props.accept;
+    spec.dropsInto = &props.dropsInto;
     spec.content = &props.content;
     spec.tail = &props.tail;
     spec.tooltip = props.tooltip;

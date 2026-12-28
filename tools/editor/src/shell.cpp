@@ -10,6 +10,7 @@
 #include "fa/toolui/paint.h"
 #include "fa/toolui/widgets/dock.h"
 #include "frame_strings.h"
+#include "image_strings.h"
 
 namespace fa::editor {
 
@@ -199,6 +200,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     input.pressTakesKeyboard = false;  // a key is the panels' or the game's, however the mouse was used on the frame
     ui_.set_input_settings(input);
     if (auto r = strings_.add("en", frame_strings(), "tools/editor/src/frame_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", image_strings(), "tools/editor/src/image_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     const auto& panels = shell_panels();
     for (std::size_t i = 0; i < kShellPanels; ++i) {

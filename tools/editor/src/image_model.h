@@ -370,6 +370,8 @@ public:
     // The text for the status line (what the last action did or why it could not).
     const std::string& status() const { return status_; }
     void set_status(const std::string& s) { status_ = s; }
+    // How a copy of the document is composited as this model does it (the panel's thumbnails).
+    ImageRenderOptions render_options(const ImageDocument& doc) const;
 
 private:
     struct Live {
@@ -421,7 +423,6 @@ private:
     void update_live();
     bool apply_preview_json(ImageDocument& out) const;
     void apply_live(ImageDocument& doc) const;  // the gesture's pixels or offset put into a copy of the document
-    ImageRenderOptions render_options(const ImageDocument& doc) const;
     std::uint64_t files_stamp(const std::set<std::string>& paths) const;
     CommandResult call_image(const std::string& name, Json args, bool frameAware);
     ImageFileSet capture(const std::set<std::string>& paths);

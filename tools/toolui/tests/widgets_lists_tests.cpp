@@ -1248,6 +1248,29 @@ TEST_CASE("drag: rows go from one list between and into the rows of another") {
     CHECK_FALSE(t.of_kind("dropMark"));
 }
 
+TEST_CASE("drag: a row that takes nothing into it is dropped beside, by the half under the pointer") {
+    Two t;
+    t.target.dropsInto = [](const std::string& key) { return key == "b0"; };
+    t.stage.frame();
+    t.press(t.at(Two::a("a0")));
+    t.move(t.at(Two::b("b2"), 0.4f));  // the middle of a row that takes nothing
+    REQUIRE(t.of_kind("dropMark"));
+    CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropMark);
+    t.release(t.at(Two::b("b2"), 0.6f));
+    REQUIRE(t.dropped);
+    CHECK(t.dropped->place.key == "b2");
+    CHECK(t.dropped->place.side == DropSide::After);
+
+    t.dropped.reset();
+    t.press(t.at(Two::a("a0")));
+    t.move(t.at(Two::b("b0"), 0.5f));
+    REQUIRE(t.of_kind("dropMark"));
+    CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropFrame);
+    t.release(t.at(Two::b("b0"), 0.5f));
+    REQUIRE(t.dropped);
+    CHECK(t.dropped->place.side == DropSide::Into);
+}
+
 TEST_CASE("drag: the selected rows go together, a refusal says why, and Escape gives up") {
     Two t;
     t.chosen.keys = {"a0", "a2"};

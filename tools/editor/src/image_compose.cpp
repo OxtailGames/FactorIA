@@ -128,7 +128,7 @@ void ImageComposer::start() {
 }
 
 void ImageComposer::submit(ImagePictureJob job) {
-    if (!threaded_) {
+    if (!threaded_ || !job.options.keepProjectRoot) {
         done_.push_back(run(job));
         return;
     }
@@ -141,7 +141,7 @@ void ImageComposer::submit(ImagePictureJob job) {
 }
 
 void ImageComposer::submit(ImageStackPlan plan) {
-    if (!threaded_) {
+    if (!threaded_ || !plan.options.keepProjectRoot) {
         done_.push_back(run(plan));
         return;
     }

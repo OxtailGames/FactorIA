@@ -112,8 +112,8 @@
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
 #include "joint_gizmo_model.h"
-#include "art_check_model.h"
-#include "image_ui.h"
+#include "image_model.h"
+#include "image_provider.h"
 #include "vector_ui.h"
 #include "sound_ui.h"
 #include "graph_ui.h"
@@ -142,6 +142,11 @@ struct sapp_event;
 namespace fa::editor {
 
 struct AtScript;  // the autotest's script under construction (autotest_common.h)
+struct ImageDock;  // image_editor.cpp
+struct ImageHost;  // image_panel.h
+struct ImageViewState;
+struct ArtCheckUi;
+class ImagePanel;
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -979,59 +984,34 @@ public:
     bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
     void anim_graph_apply_undo(const Json& entry, bool forward);
     std::unique_ptr<AnimGraphPanel> animGraph_;
-    // Image panel (image_panel.cpp, image_canvas.cpp; Panels > Image, or a double click on a *.image.json in the Project panel): the layered
-    // image document as a canvas with brushes, selections and a transform, a layer list with an inspector, adjustments and effects, a
-    // palette bar and a frame strip. The rules are in image_model.h: every edit it keeps is an image.* command, so the Console and the
-    // AI make the same calls, and its undo steps are entries of the same stack as the scene's (`{"$image": {"step": id}}`).
+    // Image panel (Panels > Image, or a double click on a *.image.json in the Project panel): an ImagePanel
+    // (image_panel*.cpp) over the document of image_model.h. Every edit is an image.* command, and its undo steps are
+    // entries of the same stack as the scene's (`{"$image": {"step": id}}`). The art check is a part of the panel.
+    // image_editor.cpp.
     ImageModel& image_ensure_model();  // makes the panel's model on first use
-    void draw_image_panel();
-    void draw_image_toolbar(ImageModel& m);
-    void draw_image_tools(ImageModel& m);
-    void draw_image_options(ImageModel& m);
-    void draw_image_light_row(ImageModel& m);  // the "Light" preview toggle and its settings (image_panel.cpp)
-    void draw_image_canvas(ImageModel& m, ImVec2 size);
-    void draw_image_palette(ImageModel& m);
-    void draw_image_frames(ImageModel& m);
-    void draw_image_side(ImageModel& m);
-    void draw_image_terrain(ImageModel& m);  // terrain paint preview of a tileset document (image_canvas.cpp)
-    void draw_image_layers(ImageModel& m);
-    void draw_image_provider(ImageModel& m);  // Inpaint selection... / Generate layer... (image_provider_panel.cpp)
-    void image_provider_refresh();
-    void image_provider_start(ImageModel& m);
-    void image_provider_estimate(ImageModel& m);
-    void image_provider_estimate_poll(ImageModel& m);
-    void image_provider_poll(ImageModel& m);
-    void draw_image_layer_inspector(ImageModel& m);
-    void draw_image_operations(ImageModel& m, const ImageLayer& layer, bool effect);
-    void image_canvas_input(ImageModel& m, bool hovered, bool editable);
-    void image_draw_selection(ImageModel& m, ImDrawList* dl);
-    void image_draw_transform(ImageModel& m, ImDrawList* dl, bool editable);
-    void image_update_textures(ImageModel& m);
-    void image_fit();
-    ImVec2 image_to_screen(float x, float y) const;
-    ImVec2 image_from_screen(ImVec2 p) const;
-    bool open_image_document(
-        const std::string& rel);  // opens (or switches to) the document in the panel; false and a toast on failure
-    void image_edited(
-        const ImageEditOutcome& out);  // after an edit: the undo entry, the Project panel, a toast for an error
+    ImageDock& image_dock();           // the panel, its textures and the image provider's requests
+    ImageHost image_host();
+    ImagePanel* image_panel();  // null before it was first shown
+    // What the autotest reads and sets of the panel.
+    ImageViewState& image_view();
+    ArtCheckUi& image_art();
+    ImageProvider& image_provider();
+    void image_provider_recheck();  // the providers configured are looked up again
+    void declare_image_panel();
+    void update_image_panel();
+    void track_image();
+    bool image_focused() const;  // the keyboard is in the panel: Ctrl+S saves the image
+    bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
+    void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
     void image_collect_steps();  // drops the undo steps no stack entry points to
-    void image_close_document();
     void image_release_textures();
     void image_save();
-    Vec2 image_screen_pos(float x, float y) const {
-        auto p = image_to_screen(x, y);
-        return Vec2{p.x, p.y};
-    }  // the autotest drives the canvas
-    ImageUi image_;
+    Vec2 image_screen_pos(float x, float y) const;        // of a pixel of the picture; the autotest drives the canvas
+    void open_art_check(const std::string& picture);      // shows the panel and checks `picture` (project-relative)
+    std::unique_ptr<ImageModel> image_;
+    std::shared_ptr<ImageDock> imageDock_;
     bool showImage_ = false;
-    // Art check window (art_check_panel.cpp; the "Check art" button of the Image panel and the Project panel's file menu): the rules of
-    // assets.check_art for one picture, a button for every rule that has a fix. The rules are in art_check_model.h.
-    void open_art_check(const std::string& picture);  // shows the window and checks `picture` (project-relative)
-    void draw_art_check_window();
-    void
-    draw_image_art_actions(ImageModel& m);  // the Image panel's "Art" section: grid, pixel art, clean edges, Check art
-    ArtCheckUi artCheck_;
     // Vector panel (vector_panel.cpp, vector_canvas.cpp; Panels > Vector, or a double click on a *.svg in the Project panel): an SVG as a
     // canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and elements of the SVG) and an
     // inspector. The rules are in vector_model.h: every edit it keeps is a vector.* command, so the Console and an AI make the same

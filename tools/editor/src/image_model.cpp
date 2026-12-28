@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
+#include "fa/core/fs.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/scene/autotile.h"
@@ -830,6 +832,11 @@ void ImageModel::apply_live(ImageDocument& doc) const {
 ImageRenderOptions ImageModel::render_options(const ImageDocument& doc) const {
     ImageRenderOptions options;
     options.projectDir = projectDir_;
+    // A worker may compose only while the project root is this project: it cannot set the root for itself (the
+    // compose thread and the thumbnails' take such jobs; ImageComposer runs any other where it is asked for).
+    std::error_code ec;
+    options.keepProjectRoot =
+        !projectDir_.empty() && std::filesystem::equivalent(projectDir_, fs::project_root(), ec);
     options.frame = std::min(frame_, std::max(0, image_frame_count(doc) - 1));
     if (onion_ && image_frame_count(doc) > 1) {
         ImageOnionSkin skin;
