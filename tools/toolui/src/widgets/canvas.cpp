@@ -885,6 +885,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     NodeDesc desc = canvasui::canvas_node("canvas", props.name, props.layout, props.enabled, props.reason,
                                           props.tooltip, props.shown);
     desc.input.escape = response.focused && (!selection.keys.empty() || (props.tool && props.tool->wants_escape()));
+    desc.input.confirms = props.tool && props.enabled && props.tool->wants_confirm();
     desc.canvas = state.picture;
     if (!model || model->count() == 0) {
         desc.text = props.placeholder;

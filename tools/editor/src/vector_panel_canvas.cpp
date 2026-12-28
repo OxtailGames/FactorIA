@@ -226,6 +226,9 @@ struct VectorPanel::Tool final : toolui::CanvasTool {
     }
     bool key(const toolui::FieldInput& in) override { return panel.key(in); }
     bool wants_escape() const override { return panel.wants_escape(); }
+    bool wants_confirm() const override {
+        return panel.drag_busy() || (panel.model_ && panel.model_->pen().active);
+    }
     std::uint64_t drawn() const override { return panel.drawn_; }
 };
 
@@ -712,7 +715,7 @@ void VectorPanel::press(CanvasPoint at, std::uint8_t modifiers, int presses) {
     if (!model_ || !host_) return;
     VectorModel& m = *model_;
     cancel_gesture(m);
-    wantsCanvas_ = false;
+    wantsCanvas_ = true;  // the keys follow: a press takes no keyboard in the editor's window unless it is asked for
     if (!host_->editable || !m.valid()) return;
     changed();
     Drag& d = *drag_;

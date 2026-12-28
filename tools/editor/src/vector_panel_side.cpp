@@ -345,6 +345,13 @@ void VectorPanel::layers(Ui& ui, const VectorHost& host) {
         ui.invalidate();
     }
 
+    // a press takes no keyboard in the editor's window unless it is asked for
+    if (result.clicked || result.changed || result.activated) ui.set_focus(treeId);
+    if (editable && !result.remove.empty())
+        act = [this, &host, &m] {
+            host.edited(m.delete_selection());
+            changed();
+        };
     const VecItem* cursor = t.item(layerSelection_.cursor);
     if (result.changed) {
         // one level at a time: the group of the row the keyboard is on

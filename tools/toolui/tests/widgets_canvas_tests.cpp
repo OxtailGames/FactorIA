@@ -763,3 +763,29 @@ TEST_CASE("canvas: a tool is told the modifiers held before each movement of its
     board.release(board.px(260, 220));
     for (int bits : tool.held) CHECK(bits >= 0);
 }
+
+TEST_CASE("canvas: a tool that waits to be confirmed is given Enter; else Enter on the canvas is a press of it") {
+    struct Path final : CanvasTool {
+        bool open = false;
+        int enters = 0;
+        bool press(CanvasPoint, std::uint8_t, int) override { return true; }
+        void drag(CanvasPoint, bool, bool) override {}
+        bool wants_confirm() const override { return open; }
+        bool key(const FieldInput& in) override {
+            if (in.kind != FieldInput::Kind::Key || in.key != UiKey::Enter) return false;
+            ++enters;
+            return true;
+        }
+    } tool;
+    Board board(grid_model(1, 1));
+    board.props.tool = &tool;
+    board.start();
+    board.click(board.px(200, 200));
+    board.stage->press(UiKey::Enter);
+    CHECK(tool.enters == 0);
+    tool.open = true;
+    board.stage->ui.invalidate();
+    board.stage->frame();
+    board.stage->press(UiKey::Enter);
+    CHECK(tool.enters == 1);
+}
