@@ -151,10 +151,11 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   `anim/<name>.anim.json` (`anim.create_clip`) and lists it in `Animator.clips` (a scene edit): two undo steps. The second line
   shows the file, its length (`anim.set_clip`), its loop flag and **Add event**.
 - **Time.** The ruler shows seconds and, zoomed in, the frames of the **fps** the panel offers (12, 24, 30, 60; clips are in
-  seconds, the fps only sets the grid). With **Snap** on, scrubbing, dragging and recording land on whole frames. Ctrl+wheel
-  zooms, Shift+wheel or the middle button pans, **Fit** shows the whole clip. Click or drag the ruler to **scrub**: the entity is
+  seconds, the fps only sets the grid). With **Snap** on, scrubbing, dragging and recording land on whole frames. The wheel
+  moves over the rows (sideways too, with Shift or a touchpad), Ctrl+wheel (Cmd on macOS) zooms the time, the middle button
+  pans, **Fit** shows the whole clip. Click or drag the ruler to **scrub**: the entity is
   posed at the playhead in the viewport. A pose is a preview only: saving the scene, Undo snapshots and Play write the rest
-  values, never the pose. Left / Right step one frame, Home goes to 0, Space plays. **Play** previews the clip in the viewport
+  values, never the pose. While the keys have the keyboard, Left / Right step one frame, Home goes to 0 and Space plays. **Play** previews the clip in the viewport
   (loop and speed are the panel's own; nothing runs in the engine, so scripts and physics do not).
 - **Dopesheet.** One row per part, with a row per animated field below it; a part's row folds. Click a key to select it, Shift-click
   adds or removes it, drag on empty space for a box. Drag selected keys to move them (the ghost shows where they land; one
@@ -162,8 +163,9 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   drops it. Delete removes the selected keys (or the selected event). Ctrl+C / Ctrl+V copy keys and paste them at the playhead,
   keeping their spacing. Right-click a key: **Linear**, **Step**, **Bezier**, **Easing** (every `tween()` curve), Copy, Paste,
   Delete (`anim.set_interp` and friends).
-- **Curves.** The **Curves** check shows the selected tracks as curves instead of the dopesheet: drag a key point to change its
+- **Curves.** **Curves** draws the selected tracks as curves under the dopesheet: drag a key point to change its
   value and time, and the tangent handles of a `bezier` key to shape the curve.
+- **A long clip.** The panel draws the rows and keys in sight; zoomed out, keys closer than a pixel are one mark.
 - **Events.** Markers on the lane under the ruler. **Add event** (at the playhead) or a right click on empty lane (at that
   time) asks for a name, or for game feel actions: the popup has a `feel` JSON box (an action object or an array) with a preset
   button per action (hit-stop, shake, flash, push, squash, spawn, sound) and writes an event with a `name`, `feel` or both.
@@ -182,7 +184,7 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   record mode, editing a field the current clip drives changes the rest value, and the pose (which wins while the panel poses
   the entity) hides it: turn record mode on to key it, or move the playhead off the clip's keys.
 - **Generate a clip.** The section at the foot of the panel (`anim2d.generate`) makes a clip from the proportions of a rig prefab
-  (the one **Auto-rig** in the Bone tools writes, [Bone tools](#bone-tools)): a `kind` from the menu (the list is what
+  (the one **Auto-rig**, below it, writes): a `kind` from the menu (the list is what
   `anim2d.generators` returns: idle, breath, blink, walk, run and the others the build has), the kind's parameters as the command
   describes them (a slider for a number, a check for a flag, a menu for a choice; the ones you leave alone take their default), the
   **rig** prefab (it starts as the prefab the selected entity was made from, and follows it until you type over it) and the clip
@@ -193,6 +195,18 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   `Animator.clips`, the second deletes the file (or puts back the one it replaced). When the Animator already listed that clip
   under the same name and file, Generate adds no entry and Undo is the second step only. It needs an entity with an Animator:
   `rig2d.create` adds none, so instantiate the rig prefab and add an Animator component to its root first.
+- **Auto-rig.** The last section of the panel (`rig2d.create`) builds a Bone2D prefab from pictures, with no clicking in the
+  viewport: **source** is a project folder of part PNGs named after the bones (`head.png`, `upper arm L.png`, `leg_lower_r.png`...)
+  or the `*.image.json` an imported PSD made; **prefab** is the file to write (`prefabs/<source name>.prefab.json` until you type
+  over it); **template** is `auto` (the one the part names fit best) or one of `rig2d.templates` (the menu reads the list from the
+  command). **IK on the legs**, **springs** (tails, ears, hair), **skin** (a SpriteSkin on the parts that bend), **pixel art** and
+  **replace the prefab if it exists** are the command's own options. **Make the rig** writes the prefab and records how it was
+  made; the line under the button says how many bones it has and which template was used, and names the parts that matched no
+  bone and the command's warnings. One undo step (`rig2d.restore`, from the `undo` the command returns): it deletes the prefab, or
+  puts back the one it replaced. A refusal (a folder with no PNGs, a required bone with no part, a prefab that exists) is shown in
+  red in the section and nothing is written. The panel does not offer `rig2d.split`, which cuts one flat picture at the joints:
+  it needs the position of every joint in pixels, and the editor has no tool to place them, so it stays a command (Console, AI).
+  Make clips for the rig with **Generate a clip**, above it. It needs no selection.
 - **Undo.** Every edit is a command (`anim.*`), so it is on the Console and visible to an AI, and it is in the same Undo /
   Redo list as scene edits (Ctrl+Z). A clip file is not part of the scene: editing it does not mark the scene as changed, and
   the file on disk is already written. Save is for the scene.
@@ -367,18 +381,8 @@ with one Undo step.
   The editor poses a clip (the Animation panel, `anim.pose`, `anim.filmstrip`, the onion skin) in the engine's order: the clip,
   then `Puppet2D` (its face and body parameters turn the bones), then `IK2D`, so the pose on screen is the one the game plays.
   Dragging a target solves only the `IK2D` chain: `Puppet2D` does not run, so its offsets are never saved into the scene.
-- **Auto-rig.** The section at the foot of the window (`rig2d.create`) builds a Bone2D prefab from pictures, with no clicking in the
-  viewport: **source** is a project folder of part PNGs named after the bones (`head.png`, `upper arm L.png`, `leg_lower_r.png`...)
-  or the `*.image.json` an imported PSD made; **prefab** is the file to write (`prefabs/<source name>.prefab.json` until you type
-  over it); **template** is `auto` (the one the part names fit best) or one of `rig2d.templates` (the menu reads the list from the
-  command). **IK on the legs**, **springs** (tails, ears, hair), **skin** (a SpriteSkin on the parts that bend), **pixel art** and
-  **replace the prefab if it exists** are the command's own options. **Make the rig** writes the prefab and records how it was
-  made; the line under the button says how many bones it has and which template was used, and names the parts that matched no
-  bone and the command's warnings. One undo step (`rig2d.restore`, from the `undo` the command returns): it deletes the prefab, or
-  puts back the one it replaced. A refusal (a folder with no PNGs, a required bone with no part, a prefab that exists) is shown in
-  red in the section and nothing is written. The window does not offer `rig2d.split`, which cuts one flat picture at the joints:
-  it needs the position of every joint in pixels, and the window has no tool to place them, so it stays a command (Console, AI).
-  Make clips for the rig in the Animation panel, **Generate a clip**.
+- **Auto-rig.** The **Auto-rig...** button at the foot of the window opens the Animation panel at its **Auto-rig** section
+  (below).
 
 ## Previews in the Inspector (UiMotion, Text reveal, SpriteFx)
 
