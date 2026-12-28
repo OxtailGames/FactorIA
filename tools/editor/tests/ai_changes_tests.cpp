@@ -1,11 +1,14 @@
 // The model of what one run of the assistant changed (ai_changes.h) and the plan that undoes it. No window, no engine.
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "ai_change_store.h"
 #include "ai_changes.h"
 #include "doctest.h"
 #include "fa/scene/components.h"
@@ -278,12 +281,22 @@ TEST_CASE("a text diff handles rewrites") {
 
 TEST_CASE("the model and its marks are kept as JSON, and what cannot be read is left out") {
     Made made;
-    made.model.changes[0].mark = ChangeMark::Kept;
-    made.model.changes[1].mark = ChangeMark::Undone;
     const Json j = change_model_json(made.model);
     const ChangeModel back = change_model_from_json(Json::parse(j.dump()));
     CHECK(change_model_json(back) == j);
-    CHECK(back.changes[1].mark == ChangeMark::Undone);
+
+    ChangeMarks marks;
+    marks.set(2, ChangeMark::Undone);
+    marks.set(0, ChangeMark::Kept);
+    marks.safety[2] = "s1";
+    const ChangeMarks read = change_marks_from_json(Json::parse(change_marks_json(marks).dump()), 3);
+    CHECK(read.of(0) == ChangeMark::Kept);
+    CHECK(read.of(1) == ChangeMark::None);
+    CHECK(read.of(2) == ChangeMark::Undone);
+    CHECK(read.safety.at(2) == "s1");
+    // Entries the model does not have, and keys that are not numbers, are not read.
+    CHECK(change_marks_from_json(Json::parse(R"({"marks":"kkkk","safety":{"9":"a","x":"b"}})"), 2).marks.size() == 2);
+    CHECK(change_marks_from_json(Json::parse(R"({"marks":7,"safety":{"9":"a","x":"b"}})"), 2).safety.empty());
     CHECK(change_model_from_json(Json::parse(R"({"groups":[1,{"changes":[{"kind":"nope"},7]}]})")).groups.empty());
     CHECK(change_model_from_json(Json("text")).changes.empty());
 }
@@ -305,4 +318,79 @@ TEST_CASE("a huge value is not kept and cannot be undone alone") {
     CHECK(m.changes[0].before.is_null());
     CHECK(m.changes[0].afterText.size() < 300);
     CHECK(plan_change(m, all(m), false, w).impossible.size() == 1);
+}
+
+TEST_CASE("models are made and read away from the caller, and marks outlive the editor") {
+    Folder folder;
+    const stdfs::path dir = folder.path / stdfs::path(u8"cambios \u00e1");
+    Made made;
+    const auto source = [&](const std::atomic<bool>&) {
+        ChangeSource src;
+        src.checkpoint = "20260101-000000-1";
+        src.before = snapshot(made.world);
+        World after;
+        load(after, scene_before());
+        src.after = snapshot(after);
+        return src;
+    };
+    {
+        ChangeStore store;
+        store.open(dir);
+        CHECK(!store.busy());
+        store.build("20260101-000000-1", source);
+        store.wait();
+        const ChangeView view = store.get("20260101-000000-1");
+        REQUIRE(view.model);
+        CHECK(!view.pending);
+        CHECK(!view.model->changes.empty());
+        ChangeMarks marks = *view.marks;
+        marks.set(0, ChangeMark::Kept);
+        const std::uint64_t seen = store.revision();
+        store.set_marks("20260101-000000-1", marks);
+        CHECK(store.revision() > seen);
+        CHECK(store.get("20260101-000000-1").marks->of(0) == ChangeMark::Kept);
+        // Closed at once: what the person marked is still written.
+    }
+    ChangeStore again;
+    again.open(dir);
+    CHECK(again.get("20260101-000000-1").pending);
+    again.wait();
+    const ChangeView read = again.get("20260101-000000-1");
+    REQUIRE(read.model);
+    CHECK(read.marks->of(0) == ChangeMark::Kept);
+
+    CHECK(again.get("20260101-000000-2").pending);
+    again.wait();
+    const ChangeView none = again.get("20260101-000000-2");
+    CHECK(!none.pending);
+    CHECK(!none.model);
+    CHECK(!again.get("../outside").pending);
+}
+
+TEST_CASE("closing stops the model in the making, and another folder forgets it") {
+    Folder folder;
+    std::atomic<bool> started{false};
+    const auto source = [&](const std::atomic<bool>& cancel) {
+        started = true;
+        while (!cancel) std::this_thread::yield();  // only the store ends this
+        return ChangeSource{};
+    };
+    {
+        ChangeStore store;
+        store.open(folder.path / "a");
+        store.build("one", source);
+        while (!started) std::this_thread::yield();
+        CHECK(store.busy());
+        CHECK(store.get("one").pending);
+        store.open(folder.path / "b");
+        store.wait();
+        CHECK(store.get("one").pending);  // asked of the other folder, which has none
+        store.wait();
+        CHECK(!store.get("one").model);
+        started = false;
+        store.build("two", source);
+        while (!started) std::this_thread::yield();
+    }
+    CHECK(!stdfs::exists(folder.path / "a" / "one.json"));
+    CHECK(!stdfs::exists(folder.path / "b" / "two.json"));
 }

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -36,7 +37,6 @@ struct ChangeLine {
 
 struct Change {
     ChangeKind kind = ChangeKind::Field;
-    ChangeMark mark = ChangeMark::None;
     std::uint32_t group = 0;
     std::string component, field;  // of a scene entry
     Json before, after;            // see ChangeKind; a field's values with the defaults filled in
@@ -50,7 +50,6 @@ struct Change {
     int linesAdded = 0, linesRemoved = 0;
     std::uint64_t sizeBefore = 0, sizeAfter = 0;
     std::string hashAfter;  // of what the run left ("" = it deleted the file)
-    std::string safety;     // once undone: the checkpoint that holds what the run had left
     std::vector<ChangeLine> lines;
     bool linesCut = false;  // the diff was longer than what is kept
 };
@@ -72,6 +71,17 @@ struct ChangeModel {
     std::size_t omitted = 0;  // entries past the limit
     bool noScene = false;     // the scene of before the run is not kept any more: only files are listed
     bool noCheckpoint = false;  // the checkpoint is gone: nothing to compare the files with
+};
+
+// What the person did with the entries. Kept apart from the model, so that a click rewrites a few bytes, not the values.
+struct ChangeMarks {
+    std::vector<ChangeMark> marks;              // by entry; the entries past its end are None
+    std::map<std::size_t, std::string> safety;  // of a file taken back: the checkpoint that holds what the run had left
+    ChangeMark of(std::size_t entry) const { return entry < marks.size() ? marks[entry] : ChangeMark::None; }
+    void set(std::size_t entry, ChangeMark mark) {
+        if (entry >= marks.size()) marks.resize(entry + 1, ChangeMark::None);
+        marks[entry] = mark;
+    }
 };
 
 struct ChangeLimits {
@@ -106,9 +116,11 @@ bool diff_text_lines(const std::string& before, const std::string& after, std::s
                      int& added, int& removed, std::vector<ChangeLine>& lines,
                      const std::atomic<bool>* cancel = nullptr);
 
-// Kept beside the chats, with the marks.
+// Kept beside the chats (ai_change_store.h).
 Json change_model_json(const ChangeModel& model);
 ChangeModel change_model_from_json(const Json& j);  // what cannot be read is left out
+Json change_marks_json(const ChangeMarks& marks);
+ChangeMarks change_marks_from_json(const Json& j, std::size_t entries);  // `entries`: of the model they are about
 
 struct ChangeStep {
     std::string command;  // scene.*

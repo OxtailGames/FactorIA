@@ -524,7 +524,7 @@ namespace {
 constexpr const char* kKinds[] = {"field",       "componentAdded", "componentRemoved", "entityAdded",
                                   "entityRemoved", "entityMoved",    "file"};
 constexpr const char* kStates[] = {"modified", "added", "deleted"};
-constexpr const char* kMarks[] = {"", "kept", "undone"};
+constexpr char kMarks[] = {'.', 'k', 'u'};  // by ChangeMark
 
 int index_of(std::span<const char* const> names, const std::string& s) {
     for (std::size_t i = 0; i < names.size(); ++i)
@@ -554,7 +554,6 @@ Json change_model_json(const ChangeModel& m) {
         for (std::uint32_t i = g.first; i < g.first + g.count && i < m.changes.size(); ++i) {
             const Change& c = m.changes[i];
             Json j = Json::object({{"kind", kKinds[static_cast<int>(c.kind)]}});
-            if (c.mark != ChangeMark::None) j["mark"] = kMarks[static_cast<int>(c.mark)];
             if (!c.component.empty()) j["component"] = c.component;
             if (!c.field.empty()) j["field"] = c.field;
             if (!c.before.is_null()) j["before"] = c.before;
@@ -572,7 +571,6 @@ Json change_model_json(const ChangeModel& m) {
                 j["sizeBefore"] = c.sizeBefore;
                 j["sizeAfter"] = c.sizeAfter;
                 j["hashAfter"] = c.hashAfter;
-                if (!c.safety.empty()) j["safety"] = c.safety;
                 if (c.linesCut) j["linesCut"] = true;
                 Json lines = Json::array();
                 for (const ChangeLine& l : c.lines) lines.push_back(std::string(1, l.op) + l.text);
@@ -617,7 +615,6 @@ ChangeModel change_model_from_json(const Json& j) {
             if (kind < 0) continue;
             Change c;
             c.kind = static_cast<ChangeKind>(kind);
-            c.mark = static_cast<ChangeMark>(std::max(0, index_of(kMarks, string_member(cj, "mark"))));
             c.group = static_cast<std::uint32_t>(m.groups.size());
             c.component = string_member(cj, "component");
             c.field = string_member(cj, "field");
@@ -635,7 +632,6 @@ ChangeModel change_model_from_json(const Json& j) {
             c.sizeBefore = u64_member(cj, "sizeBefore");
             c.sizeAfter = u64_member(cj, "sizeAfter");
             c.hashAfter = string_member(cj, "hashAfter");
-            c.safety = string_member(cj, "safety");
             c.linesCut = bool_member(cj, "linesCut");
             const Json& lines = member(cj, "lines");
             if (lines.is_array())
@@ -650,6 +646,31 @@ ChangeModel change_model_from_json(const Json& j) {
         if (g.count) m.groups.push_back(std::move(g));
     }
     return m;
+}
+
+Json change_marks_json(const ChangeMarks& marks) {
+    std::string text;
+    text.reserve(marks.marks.size());
+    for (const ChangeMark m : marks.marks) text += kMarks[static_cast<int>(m)];
+    Json safety = Json::object();
+    for (const auto& [entry, id] : marks.safety) safety[std::to_string(entry)] = id;
+    return Json::object({{"marks", std::move(text)}, {"safety", std::move(safety)}});
+}
+
+ChangeMarks change_marks_from_json(const Json& j, std::size_t entries) {
+    ChangeMarks out;
+    const std::string text = string_member(j, "marks");
+    for (std::size_t i = 0; i < text.size() && i < entries; ++i)
+        if (text[i] == kMarks[1] || text[i] == kMarks[2])
+            out.set(i, text[i] == kMarks[1] ? ChangeMark::Kept : ChangeMark::Undone);
+    const Json& safety = member(j, "safety");
+    if (safety.is_object())
+        for (const auto& [key, id] : safety.items()) {
+            if (key.empty() || key.size() > 9 || key.find_first_not_of("0123456789") != std::string::npos) continue;
+            const std::size_t entry = static_cast<std::size_t>(std::stoul(key));
+            if (entry < entries && id.is_string()) out.safety[entry] = id.get<std::string>();
+        }
+    return out;
 }
 
 // ---- undoing and putting back -------------------------------------------------------------------------------------
