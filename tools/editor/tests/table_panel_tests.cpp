@@ -363,7 +363,7 @@ TEST_CASE("the Table panel: a number drag that ends early leaves the cell as it 
         w.host.canEdit = true;
         m.set_filter([] {
             fa::editor::TableFilter f;
-            f.text = "r150";
+            f.columns["id"] = "r150";
             return f;
         }());
         w.settle();

@@ -296,7 +296,7 @@ TEST_CASE("the Particles panel: what is being typed is written in its part when 
     REQUIRE(r.fx().play.selectedPart == 0);
     const std::size_t parts = r.file()["parts"].size();
     const std::size_t undos = r.ed->undo_depth();
-    r.click("pt:/parts/0/emitter/speed");
+    r.click("insp:pt:/parts/0/emitter/speed");
     r.clock += 0.5;
     r.send(InputEvent::key_down(toolui::UiKey::A,
                                 r.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl, r.clock));
@@ -307,7 +307,7 @@ TEST_CASE("the Particles panel: what is being typed is written in its part when 
     SUBCASE("on the timeline") { r.click_clip(1); }
     SUBCASE("in the list of parts") { r.click("pt:part:1"); }
     SUBCASE("a new part") {
-        r.click("pt:add_sound");
+        r.click("pt:add_command");
         steps = 2;
         shown = int(parts);
     }
