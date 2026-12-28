@@ -151,6 +151,11 @@ public:
     // With its top left at `at`. Returns its size in pixels.
     Vec2 text(CanvasPoint at, std::string_view utf8, const CanvasTextLook& look = {});
 
+    // Under every shape of the picture, whenever they are added: the squares behind what has transparency, and over
+    // them the pictures (a texture's view), in the order added.
+    void px_checker(const Rect& r, float cell, Color a, Color b);
+    void px_image(const CanvasImage& image);
+
     void px_box(const Rect& r, Color color, float radius = 0.0f);
     void px_border(const Rect& r, Color color, float radius = 0.0f, float width = 1.0f);
     void px_line(Vec2 a, Vec2 b, Color color, float width = 1.0f);

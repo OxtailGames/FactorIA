@@ -718,3 +718,29 @@ TEST_CASE("canvas: a box over items that change says what it holds once, not at 
     CHECK(board.last.changed);
     board.release(board.px(150, 90));
 }
+
+TEST_CASE("canvas: a picture and the squares behind it go under every shape") {
+    Board board(grid_model(1, 1));
+    int frames = 0;
+    board.props.underlay = [&](CanvasPainter& paint) {
+        ++frames;
+        paint.px_box({0.0f, 0.0f, 10.0f, 10.0f}, Color{1, 0, 0, 1});
+        paint.px_checker({5.0f, 6.0f, 100.0f, 50.0f}, 12.0f, Color{1, 1, 1, 1}, Color{0, 0, 0, 1});
+        paint.px_image({{5.0f, 6.0f, 100.0f, 50.0f}, 7u});
+        // nothing to show, nothing kept
+        paint.px_checker({0.0f, 0.0f, 0.0f, 10.0f}, 12.0f, {}, {});
+        paint.px_image({{0.0f, 0.0f, 10.0f, 10.0f}, 0u});
+    };
+    Stage& stage = board.start();
+    const std::shared_ptr<const Canvas> picture = stage.at("board").canvas;
+    REQUIRE(picture);
+    CHECK(frames > 0);
+    const Canvas* under = picture->below ? picture->below.get() : picture.get();
+    REQUIRE(under->checkers.size() == 1);
+    CHECK(under->checkers[0].rect.w == doctest::Approx(100.0f));
+    CHECK(under->checkers[0].cell == doctest::Approx(12.0f));
+    REQUIRE(under->images.size() == 1);
+    CHECK(under->images[0].view == 7u);
+    CHECK(under->images[0].rect.x == doctest::Approx(5.0f));
+}
+

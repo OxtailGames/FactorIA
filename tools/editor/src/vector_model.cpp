@@ -172,10 +172,11 @@ void VectorModel::close() {
     svg_.clear();
     shown_.clear();
     previewing_ = false;
-    scene_ = VecScene{};
+    set_scene(VecScene{});
     selection_.clear();
     context_.clear();
     nodeSel_.clear();
+    ++selRev_;
     palette_.clear();
     pen_ = VectorPen{};
     stamp_ = 0;
@@ -255,8 +256,23 @@ bool VectorModel::rescene(const std::string& text) {
         error_ = sc.error().message + (sc.error().hint.empty() ? "" : " " + sc.error().hint);
         return false;
     }
-    scene_ = std::move(*sc);
+    set_scene(std::move(*sc));
     return true;
+}
+
+void VectorModel::set_scene(VecScene scene) {
+    scene_ = std::move(scene);
+    refs_.clear();
+    refs_.reserve(scene_.items.size() * 2);
+    for (const VecItem& it : scene_.items)
+        if (!it.id.empty()) refs_.emplace(it.id, it.index);
+    for (const VecItem& it : scene_.items)
+        if (!it.ref.empty()) refs_.emplace(it.ref, it.index);
+}
+
+int VectorModel::index_of(const std::string& ref) const {
+    const auto found = refs_.find(ref);
+    return found == refs_.end() ? -1 : found->second;
 }
 
 bool VectorModel::load_from_disk() {
@@ -267,7 +283,7 @@ bool VectorModel::load_from_disk() {
         valid_ = false;
         error_ = why;
         svg_.clear();
-        scene_ = VecScene{};
+        set_scene(VecScene{});
         ++rev_;
         stamp_ = compute_stamp();
         return false;
@@ -275,19 +291,20 @@ bool VectorModel::load_from_disk() {
     svg_ = text;
     if (!rescene(svg_)) {
         valid_ = false;
-        scene_ = VecScene{};
+        set_scene(VecScene{});
         stamp_ = compute_stamp();
         return false;
     }
     valid_ = true;
     error_.clear();
     // keep what still exists of the selection
+    ++selRev_;
     selection_.erase(
-        std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& r) { return scene_.find(r) < 0; }),
+        std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& r) { return index_of(r) < 0; }),
         selection_.end());
-    if (!context_.empty() && scene_.find(context_) < 0) context_.clear();
+    if (!context_.empty() && index_of(context_) < 0) context_.clear();
     nodeSel_.erase(std::remove_if(nodeSel_.begin(), nodeSel_.end(),
-                                  [&](const VectorNodeRef& n) { return scene_.find(n.shape) < 0; }),
+                                  [&](const VectorNodeRef& n) { return index_of(n.shape) < 0; }),
                    nodeSel_.end());
     stamp_ = compute_stamp();
     return true;
@@ -319,7 +336,7 @@ Result<Image> VectorModel::rasterize(const VecRect* region, int width, int heigh
 std::vector<int> VectorModel::selected_items() const {
     std::vector<int> out;
     for (const std::string& r : selection_)
-        if (int i = scene_.find(r); i >= 0) out.push_back(i);
+        if (int i = index_of(r); i >= 0) out.push_back(i);
     return out;
 }
 
@@ -329,32 +346,42 @@ bool VectorModel::is_selected(const std::string& ref) const {
 
 void VectorModel::select(const std::vector<std::string>& refs) {
     selection_.clear();
-    for (const std::string& r : refs)
-        if (scene_.find(r) >= 0 && !is_selected(r)) selection_.push_back(r);
+    std::vector<char> taken(scene_.items.size(), 0);
+    for (const std::string& r : refs) {
+        const int i = index_of(r);
+        if (i < 0 || taken[std::size_t(i)]) continue;
+        taken[std::size_t(i)] = 1;
+        selection_.push_back(r);
+    }
     nodeSel_.clear();
+    ++selRev_;
 }
 
 void VectorModel::toggle_selected(const std::string& ref) {
+    ++selRev_;
     auto it = std::find(selection_.begin(), selection_.end(), ref);
     if (it != selection_.end())
         selection_.erase(it);
-    else if (scene_.find(ref) >= 0)
+    else if (index_of(ref) >= 0)
         selection_.push_back(ref);
 }
 
 void VectorModel::add_to_selection(const std::string& ref) {
-    if (scene_.find(ref) >= 0 && !is_selected(ref)) selection_.push_back(ref);
+    ++selRev_;
+    if (index_of(ref) >= 0 && !is_selected(ref)) selection_.push_back(ref);
 }
 
 void VectorModel::clear_selection() {
+    ++selRev_;
     selection_.clear();
     nodeSel_.clear();
 }
 
 void VectorModel::select_all() {
+    ++selRev_;
     selection_.clear();
     nodeSel_.clear();
-    const int ctx = scene_.find(context_);
+    const int ctx = index_of(context_);
     for (const VecItem& it : scene_.items) {
         if (it.parent != ctx || it.hidden || it.locked) continue;
         selection_.push_back(it.ref);
@@ -381,15 +408,17 @@ bool VectorModel::selection_bounds(VecRect& out, bool visual) const {
 }
 
 void VectorModel::enter_group(const std::string& ref) {
-    const int i = scene_.find(ref);
+    const int i = index_of(ref);
     if (i < 0 || !scene_.items[std::size_t(i)].isGroup) return;
     context_ = ref;
     selection_.clear();
     nodeSel_.clear();
+    ++selRev_;
 }
 
 void VectorModel::leave_group() {
-    const int ctx = scene_.find(context_);
+    ++selRev_;
+    const int ctx = index_of(context_);
     context_.clear();
     selection_.clear();
     nodeSel_.clear();
@@ -403,20 +432,24 @@ void VectorModel::leave_group() {
 int VectorModel::pick(VecPoint p, double tolerance) const {
     const int hit = vector_hit_test(scene_, p, tolerance, true);
     if (hit < 0) return -1;
-    return scene_.pick_in_context(hit, scene_.find(context_));
+    return scene_.pick_in_context(hit, index_of(context_));
 }
 
 std::vector<int> VectorModel::marquee(const VecRect& box, bool touch) const {
     std::vector<int> out;
-    const int ctx = scene_.find(context_);
+    const int ctx = index_of(context_);
+    std::vector<char> taken(scene_.items.size(), 0);
     for (int hit : vector_shapes_in_rect(scene_, box, touch, true)) {
         const int level = scene_.pick_in_context(hit, ctx);
-        if (level >= 0 && std::find(out.begin(), out.end(), level) == out.end()) out.push_back(level);
+        if (level < 0 || taken[std::size_t(level)]) continue;
+        taken[std::size_t(level)] = 1;
+        out.push_back(level);
     }
     return out;
 }
 
 void VectorModel::toggle_node(const VectorNodeRef& n) {
+    ++selRev_;
     auto it = std::find(nodeSel_.begin(), nodeSel_.end(), n);
     if (it != nodeSel_.end())
         nodeSel_.erase(it);
@@ -429,7 +462,7 @@ bool VectorModel::node_selected(const VectorNodeRef& n) const {
 }
 
 const VecNodePath* VectorModel::nodes_of(const std::string& ref) const {
-    const int i = scene_.find(ref);
+    const int i = index_of(ref);
     if (i < 0) return nullptr;
     const VecItem& it = scene_.items[std::size_t(i)];
     return it.isGroup || !it.problem.empty() ? nullptr : &it.nodes;
@@ -511,6 +544,7 @@ void VectorModel::remap(const std::map<std::string, std::string>& mapping) {
         auto it = mapping.find(s);
         if (it != mapping.end()) s = it->second;
     };
+    ++selRev_;
     for (std::string& s : selection_) fix(s);
     fix(context_);
     for (VectorNodeRef& n : nodeSel_) fix(n.shape);
@@ -521,7 +555,7 @@ bool VectorModel::resolve_ids(Json& args, std::string& error) {
     std::set<std::string> need;
     auto consider = [&](const std::string& ref) {
         if (ref.empty() || ref == "root") return;
-        const int i = scene_.find(ref);
+        const int i = index_of(ref);
         if (i >= 0 && scene_.items[std::size_t(i)].id.empty()) need.insert(ref);
     };
     static const char* kKeys[] = {"elements", "element", "parent", "before", "replace"};
@@ -728,7 +762,10 @@ VectorEditOutcome VectorModel::set_hidden(const std::string& ref, bool hidden) {
 VectorEditOutcome VectorModel::set_locked(const std::string& ref, bool locked) {
     VectorEditOutcome out = edit(locked ? "Lock" : "Unlock", "vector.set",
                                  Json::object({{"elements", Json::array({ref})}, {"locked", locked}}));
-    if (out.ok && locked) selection_.erase(std::remove(selection_.begin(), selection_.end(), ref), selection_.end());
+    if (out.ok && locked) {
+        selection_.erase(std::remove(selection_.begin(), selection_.end(), ref), selection_.end());
+        ++selRev_;
+    }
     return out;
 }
 
@@ -738,7 +775,8 @@ VectorEditOutcome VectorModel::rename(const std::string& ref, const std::string&
     if (out.ok) {
         std::map<std::string, std::string> m{{ref, id}};
         remap(m);
-        if (wasSelected && !is_selected(id) && scene_.find(id) >= 0) selection_.push_back(id);
+        if (wasSelected && !is_selected(id) && index_of(id) >= 0) selection_.push_back(id);
+        ++selRev_;
     }
     return out;
 }
@@ -1004,7 +1042,7 @@ VecPoint VectorModel::snap_point(VecPoint p, double tolerance, const std::vector
     if (snapping.points) {
         std::vector<char> skip(scene_.items.size(), 0);
         for (const std::string& r : exclude)
-            if (int i = scene_.find(r); i >= 0) skip[std::size_t(i)] = 1;
+            if (int i = index_of(r); i >= 0) skip[std::size_t(i)] = 1;
         double best = tolerance;
         bool found = false;
         VecPoint hit;
