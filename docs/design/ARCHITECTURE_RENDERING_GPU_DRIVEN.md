@@ -104,6 +104,10 @@ no depth prepass the records are not occlusion culled. The CPU path's meshes kee
 costs two more lists of rows, the pyramid (about a third of the render size in floats) and, in the second prepass pass,
 one more indirect draw for each bucket and part.
 
+**Shadows.** Each map of the sun's cascades and of the local lights is one more list of the same dispatch, with the
+casters outside the camera's view that the map needs; the level of a caster is the one the camera picked. These maps are
+drawn every frame, so nothing cached can go stale. Virtual shadow maps are not served by this path (below).
+
 **The CPU path keeps**, in the same frame and in its usual order:
 
 | Left out | Why |
@@ -125,7 +129,11 @@ variants at 512 and rows of one view at 524,288: what does not fit is drawn by t
 **What reads the list of visible meshes** works from an estimate that costs little: `meshes`, `meshesCulled`,
 `shadowCasters`, `triangles` and `gpuDriven.occluded` are counted by the GPU and read back a few frames later; texture streaming asks, for
 each variant, as for one mesh of its biggest record's scale spread over all of them (never a blurrier mip than one of
-them needs); the shadow cascades are fitted to the boxes of all casters and receivers.
+them needs); the shadow cascades are fitted to the boxes of all casters and receivers. Each camera of a frame, a
+`CameraView`'s included, culls into lists of its own. Screen-space effects and captures read the prepass and the picture,
+which hold the GPU's meshes. Picking reads the scene, not the culled lists, and a highlighted entity is drawn by the CPU
+path. Virtual texture requests, virtual shadow pages, reflection probes, real-time global illumination, headsets and the
+ray tracing instance list use the CPU path: they keep the whole scene there (above).
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each

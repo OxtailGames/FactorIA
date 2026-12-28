@@ -349,6 +349,37 @@ TEST_CASE("gpu scene: a wall hides what is behind it, and nothing is missing whe
     check_same(truth(), noWall);
 }
 
+TEST_CASE("gpu scene: two cameras of one frame, the second in a CameraView, each cull their own lists") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 0, 10});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    const Entity other = make(w, "other", {100, 0, 10});
+    auto& second = w.add<Camera>(other);
+    second.projection = Projection::Perspective;
+    second.primary = false;
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    for (int i = 0; i < 200; ++i)
+        add_mesh(w, "cube", {float(i % 20 - 10) + (i < 100 ? 0.0f : 100.0f), float((i % 100) / 20 - 2) * 1.5f, 0},
+                 i < 100 ? Color::hex(0x4080c0) : Color::hex(0xc06040), 0.8f);
+    CameraView& view = w.add<CameraView>(make(w, "view", {170, 10, 0}));
+    view.camera = "other";
+    view.size = {140, 90};
+    view.pivot = {0, 1};
+    if (!supported(g, w)) return;
+    for (const OcclusionMode mode : {OcclusionMode::Cpu, OcclusionMode::Gpu}) {
+        CAPTURE(int(mode));
+        w.settings().occlusionMode = mode;
+        const Image cpu = shot(g, w, false);
+        check_same(cpu, shot(g, w, true));
+        CHECK(g.renderer.stats().gpuInstances == 200);
+        check_same(cpu, frames(g, w, 4));
+    }
+}
+
 TEST_CASE("gpu scene: what changes in the world changes in the same frame") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
