@@ -373,34 +373,39 @@ checks that the playhead moves, fades the top layer in and out with the Intense 
 
 Panels > Table (a tab next to Animation or Console, the first time) shows one `*.table.json` ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid.
 A double click on a table in the Project panel opens it; the file box of the toolbar lists every table of the project. The
-header row and the id column stay in place while the grid scrolls, and only the rows on screen are drawn, so a table of 20000
-rows scrolls like a small one. The panel reads the file again when it changes on disk; your selection, filter and sort stay.
+header row and the id column stay in place while the grid scrolls, and only the rows and columns on screen are built, so the
+largest table the format takes costs what a small one does. The panel reads the file again when it changes on disk; your
+selection, filter and sort stay.
 
-**Editing.** Each cell has the editor of its column's type: a number or integer field (dragged or typed, kept inside `min`
-and `max`), a checkbox, a combo for an enum, a colour picker with its hex text, a text box (a column with `localized` shows an `L` and
-says which localization key the cell uses), an asset box that takes a file dragged from the Project panel and has a combo of the
-project's files of that type, a searchable combo of the ids of the referenced table for a `row` column, and a button that
-opens a list with its entries, **Add entry**, **Apply** and **Cancel**. A computed column is read-only. A number is written when you
-leave the field or press Enter, a colour when you let the mouse go, Escape takes the edit back. Every edit runs a `data.*`
-command (`data.set`, `data.add`, `data.remove`, `data.rename_row`, `data.import_csv`, `data.export_csv`) and one editing action is
-one step of the editor's Undo and Redo (it runs `data.restore` with the text the command returned); typing in one cell several times
-in a row is one step. When a command refuses (a value outside the column's range, an id that exists), the message and the hint of
-the command are shown above the grid and nothing is written. When **Remove** is refused because other tables point at the row,
-the list of those cells is shown with **Do it anyway**, which runs the command again with `force`.
+**Editing.** The grid is a spreadsheet: a click selects a cell and typing replaces what it holds; Enter, F2 or a double click
+edit its text. Enter writes and goes down (Shift: up), Tab goes right (Shift: left), Escape takes the edit back, and the arrows
+move the cursor (with Shift they extend the selected rectangle). A number or integer also changes when you drag the cell
+sideways (Shift: fine), kept inside `min` and `max`, and is one step when you let go. A checkbox and a colour are in the cell
+itself. Enter or a double click opens the values of an enum, the project's files of an asset column (which also takes a file
+dragged from the Project panel), a searchable list of the ids of the referenced table for a `row` column, and the entries of a
+list, with **Add entry**, **Apply** and **Cancel**. A computed column is read-only. Under the grid, the cursor's cell says the
+expression of a computed column and the localization key of a `localized` one. Mod+C copies the selected block and Mod+V pastes one from a spreadsheet, as one `data.set`;
+Delete clears the selected cells, or removes the rows when the ids are selected. Every edit runs a `data.*` command
+(`data.set`, `data.add`, `data.remove`, `data.rename_row`, `data.import_csv`, `data.export_csv`) and one editing action is one
+step of the editor's Undo and Redo (it runs `data.restore` with the text the command returned). When a command refuses (a value
+outside the column's range, an id that exists), the message and the hint of the command are shown above the grid and nothing is
+written. When **Remove** is refused because other tables point at the row, the list of those cells is shown with
+**Do it anyway**, which runs the command again with `force`.
 
-**Toolbar.** **Add row** (a new id that is not taken, selected at once), **Remove** (the selected rows), **Rename** (one row's id;
-the cells of other tables that point at it follow, a double click on an id does the same), **Bulk set** (one column to one value or
-cleared, for the selected rows or the cells picked with Alt+click, Alt+Shift+click extends; one undo step), **CSV** (import by
-replacing the rows or merging by id, or export; the path starts as the table's own with `.csv`, **Browse...** picks another), a
-filter box (text over every cell, case ignored), **Problems only**, **Reset view** (sort and filters) and **Details**, which shows
-the side pane. Click an id to select its row, Ctrl or Cmd click toggles it, Shift click selects a range, Ctrl+A selects the rows shown.
+**Toolbar.** **Add row** (a new id that is not taken, selected at once), **Remove** (the selected rows), **Rename** (one row's
+id; the cells of other tables that point at it follow, editing the id cell does the same), **Bulk set** (one column to one
+value or cleared, for the selected rows or cells; one undo step), **CSV** (import by replacing the rows or merging by id, or
+export; the path starts as the table's own with `.csv`, **Browse...** picks another), a filter box (text over every cell, case
+ignored), **Problems only**, **Reset view** (sort and filters) and **Details**, which shows the side pane. Click an id to select
+its row, Ctrl or Cmd click toggles it, Shift click selects a range, Ctrl+A selects the rows shown.
 
-**Sort and filter.** A click on a header sorts ascending, a second click descending, a third clicks the file's order back; the
-header's right-click menu also has the sort entries and a filter on the values of that column. Sort and filters change only what
-the grid shows, never the file.
+**Sort and filter.** A click on a header sorts ascending, a second click descending, a third clicks the file's order back
+(Shift click adds a column to the sort); the header's right-click menu also has the sort entries and a filter on the values of
+that column. Sort and filters change only what the grid shows, never the file. A header dragged elsewhere moves the column in
+the file (`data.move_column`).
 
-**Problems.** The panel marks the cells `data.check` finds wrong (a red outline for an error, an orange one for a warning; hover for
-the message and the fix) and, when the table has computed columns, shows their values from `data.query`. The Details pane's
+**Problems.** The panel marks the cells `data.check` finds wrong with an icon (the cursor's cell says the message and the
+fix under the grid) and, when the table has computed columns, shows their values from `data.query`. The Details pane's
 **Problems** tab lists them; a click goes to the cell. If one computed cell fails, the others still show their value and the bad
 one shows its error.
 
@@ -421,15 +426,12 @@ The check before a removal is made by the engine, not by the panel: `data.remove
 the column (no scripts, no scenes). When another table's computed column reads it, the command refuses and the panel shows the
 message with the list of those columns and **Do it anyway**, which repeats the command with `force`. When a computed column of the
 same table reads it, `force` cannot help (the table would not be valid): the panel shows the refusal and offers nothing. Every
-edit, the column ones too, runs after the frame has been drawn, once per frame, because the command reads the file again and
-replaces what the grid was drawing; a refusal or a success is shown in the frame after the click. When an edit is refused, the edits
-queued behind it for the same table are dropped (they were made for the state the refused one should have changed) and the message
-ends with "N edit(s) not applied."; a queued edit is also dropped when the panel is closed or collapsed, no project is open or the
-game plays before it runs. An edit in progress (a cell, the list popup) follows its row and column by name when the file is read
-again and rows move; it is dropped only when the row or the column is gone. An edit first ends a Used by scan that is still reading
-the project (Windows cannot replace a file that is open; if the scan has not stopped after 0.3 s the edit is refused with a message,
-never written), and the list is marked stale after an edit and scanned again when you look at it, but not while edits are queued
-and not until half a second after the last one, so a burst of edits never waits for a scan.
+edit, the column ones too, runs after the panel has been declared, because the command reads the file again and replaces what the
+grid was showing. An edit in progress (a cell, the list popup) follows its row and column by name when the file is read again and
+rows move; it is dropped only when the row or the column is gone. An edit first ends a Used by scan that is still reading the
+project (Windows cannot replace a file that is open; if the scan has not stopped after 0.3 s the edit is refused with a message,
+never written), and the list is marked stale after an edit and scanned again when you look at it, not until half a second after
+the last one, so a burst of edits never waits for a scan.
 
 While the game plays the panel shows a note instead of the grid and edits nothing: stop the game to edit.
 

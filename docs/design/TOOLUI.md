@@ -483,7 +483,7 @@ panel that is ported, comes or goes changes both.
 | Sound | toolkit panel | opens with its file or the selection |
 | Music | toolkit panel | opens with its file or the selection |
 | Model | ImGui panel | opens with its file or the selection |
-| Particles | ImGui panel | opens with its file or the selection |
+| Particles | toolkit panel | opens with its file or the selection |
 | Level generator | ImGui panel | right panel, with the selection |
 | Post-processing | ImGui panel | right panel, with the selection |
 | Graph | ImGui panel | opens with its file or the selection |
@@ -497,7 +497,7 @@ panel that is ported, comes or goes changes both.
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
-| Table | ImGui panel | opens with its file or the selection |
+| Table | toolkit panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
 | Spline tool | ImGui panel | right panel, with the selection |
 | World Map | ImGui panel | right panel, with the selection |
@@ -525,4 +525,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 18 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 20 of the 56.
