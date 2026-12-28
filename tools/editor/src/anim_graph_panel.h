@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@
 namespace fa::editor {
 
 class Editor;
+struct AnimGraphBones;  // the bone tree of a mask (anim_graph_forms.cpp)
 
 Json anim_graph_strings();  // the texts of the panel (anim_graph_strings.cpp)
 
@@ -79,6 +81,8 @@ public:
     bool floatNext = false;  // it is about to: the panel takes more room once
 
 private:
+    struct Form;  // one row of a form at a time (anim_graph_forms.cpp)
+
     // ---- the document (anim_graph_panel.cpp)
     void ensure_model();
     toolui::Text blocked() const;  // why nothing can be edited; empty: it can
@@ -146,7 +150,20 @@ private:
     void declare_link(toolui::Ui& ui);
     // ---- the forms (anim_graph_forms.cpp)
     void declare_side(toolui::Ui& ui);
-    void declare_selection(toolui::Ui& ui);
+    void declare_state_form(Form& f, const std::string& name);
+    void declare_blend_form(Form& f, const std::string& name, const Json& def);
+    void declare_blend_plot(Form& f, const std::string& name, const Json& blend);
+    void declare_transition_form(Form& f, int index);
+    void declare_level_form(Form& f);
+    void declare_selection_tab(Form& f);
+    void declare_params(Form& f);
+    void declare_layers(Form& f);
+    void declare_layer(Form& f, const Json& layer);
+    void declare_mask(Form& f, const Json& layer);
+    void declare_bones(Form& f, const Json& mask, const std::string& named);
+    void declare_check(Form& f);
+    void declare_live(Form& f);
+    void declare_scrub(Form& f);
 
     void mark(const std::string& name, const toolui::Ui& ui, toolui::NodeIndex index);  // a control for the autotest
 
@@ -223,6 +240,24 @@ private:
     double scrubTime_ = 0.0;
     std::map<std::string, double> scrubValues_;
     Json scrubResult_;
+    std::uint64_t external_ = 0;  // counts what changed the document that no form did
+    std::string draftKey_;        // the number being dragged, and what it holds meanwhile
+    double draft_ = 0.0;
+    // the diagram of a blend space
+    std::string plotId_, plotState_;
+    int plotDrag_ = -1;
+    bool plotMoved_ = false;
+    Vec2 plotPress_;
+    std::vector<Vec2> plotPlaces_;  // of the points while one is dragged
+    std::vector<std::pair<std::string, Rect>> plotPoints_;
+    std::shared_ptr<const toolui::Canvas> plotCanvas_;
+    std::string plotKey_;
+    // the model whose bones a mask lists, read on a worker
+    std::future<std::pair<std::string, Result<std::shared_ptr<const SkeletonAsset>>>> skeletonLoad_;
+    std::shared_ptr<AnimGraphBones> bones_;
+    std::vector<std::string> rigFiles_;
+    bool rigListed_ = false;
+    std::vector<std::pair<std::string, std::string>> lists_;  // prefix -> drop down id
 
     std::vector<std::pair<std::string, std::string>> nodes_;
 };

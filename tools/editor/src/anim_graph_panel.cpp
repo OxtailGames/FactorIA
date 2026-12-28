@@ -1,6 +1,7 @@
 // The "Graph" view of the Animation panel: see anim_graph_panel.h. Here is the document (open, edit, undo, the files and
 // the scene under it, the running machine) and the diagram with its toolbar, menus and keys.
 #include "anim_graph_panel.h"
+#include "anim_graph_parts.h"
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,12 @@ namespace fa::editor {
 using toolui::literal_text;
 using toolui::operator""_k;
 namespace menus = toolui::menus;
+using animgraph::collect_names;
+using animgraph::get;
+using animgraph::note_line;
+using animgraph::number;
+using animgraph::row_layout;
+using animgraph::text;
 
 namespace {
 
@@ -29,23 +36,6 @@ constexpr int kMaxAutoCheckStates = 64;  // a bigger graph is checked when asked
 constexpr std::size_t kMaxGraphFiles = 500;
 constexpr int kMaxVisitedFiles = 20000;
 constexpr double kLiveEvery = 0.1;  // seconds between two looks at the running machine
-
-const Json& get(const Json& j, const char* key) {
-    static const Json none;
-    if (!j.is_object()) return none;
-    const auto it = j.find(key);
-    return it == j.end() ? none : *it;
-}
-std::string text(const Json& j, const char* key) {
-    const Json& v = get(j, key);
-    return v.is_string() ? v.get<std::string>() : std::string();
-}
-float number(const Json& j, const char* key, float otherwise) {
-    const Json& v = get(j, key);
-    if (!v.is_number()) return otherwise;
-    const double d = v.get<double>();
-    return std::isfinite(d) ? float(std::clamp(d, -1.0e9, 1.0e9)) : otherwise;
-}
 
 void collect_clips(const Json& states, int depth, std::set<std::string>& clips) {
     if (!states.is_object() || depth > 16) return;
@@ -55,11 +45,6 @@ void collect_clips(const Json& states, int depth, std::set<std::string>& clips) 
             if (const std::string c = text(p, "clip"); !c.empty()) clips.insert(c);
         collect_clips(get(s, "states"), depth + 1, clips);
     }
-}
-
-void collect_names(const AnimCondition& c, std::set<std::string>& out) {
-    for (const AnimCondition::Node& n : c.nodes)
-        if (n.kind == AnimCondition::Kind::Term && !n.lhs.constant && !n.lhs.text.empty()) out.insert(n.lhs.text);
 }
 
 // What makes a transition the one it is: where from, where to and when.
@@ -86,30 +71,11 @@ std::string inline_stamp(World& w, const std::string& id, const std::string& pro
     return out;
 }
 
-toolui::Layout row_layout(bool wrap = true) {
-    toolui::Layout row;
-    row.direction = toolui::Direction::Row;
-    row.wrap = wrap;
-    row.align = toolui::Align::Center;
-    row.gap = toolui::Space::X6;
-    row.shrink = 0.0f;
-    return row;
-}
-
 toolui::Layout sized(float width) {
     toolui::Layout layout;
     layout.width = width;
     layout.shrink = 0.0f;
     return layout;
-}
-
-void note_line(toolui::Ui& ui, std::string_view key, const toolui::Text& what, bool dim) {
-    toolui::LabelProps p;
-    p.text = what;
-    p.wrap = true;
-    p.dim = dim;
-    p.layout.shrink = 0.0f;
-    toolui::label(ui, key, p);
 }
 
 }  // namespace
@@ -162,6 +128,7 @@ bool AnimGraphPanel::open(const std::string& graph, const std::string& entity, c
     ensure_model();
     const bool same = model_->is_open() && model_->graph() == graph && model_->entity() == entity;
     liveEntity_ = live.empty() ? entity : live;
+    ++external_;
     forget_selection();
     findings_ = Json::array();
     ++findingsRevision_;
@@ -254,6 +221,7 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
         drop_stale_selection();
         return;
     }
+    ++external_;
     mark_scene(entry["$animgraph"]);
     if (!e.undo.is_null()) (forward ? ed_.undo_ : ed_.redo_).push_back(Json::object({{"$animgraph", e.undo}}));
     drop_stale_selection();
@@ -296,6 +264,7 @@ void AnimGraphPanel::poll_file() {
         if (file_changed()) {
             model_->reload();
             drop_stale_selection();
+            ++external_;
             status_ = fileThere_ ? std::string("The file changed on disk: read again.")
                                  : "The file is gone: " + model_->graph() + " was deleted or renamed.";
             checkWanted_ = true;
@@ -316,6 +285,7 @@ void AnimGraphPanel::poll_file() {
         if (!r.ok || text(r.result, "revision") != model_->revision()) {
             model_->reload();
             drop_stale_selection();
+            ++external_;
             ed_.shell_->ui().invalidate();
         }
     }
@@ -805,8 +775,9 @@ bool AnimGraphPanel::port_screen(const std::string& name, float& x, float& y) co
 
 void AnimGraphPanel::track() {
     toolui::Ui& ui = ed_.shell_->ui();
-    for (const auto& [name, id] : nodes_)
-        if (ui.find(id)) ed_.at_track_node(name, id);
+    ed_.track_anim_nodes(nodes_, lists_, false);
+    for (const auto& [name, rect] : plotPoints_)
+        if (!plotId_.empty() && ui.find(plotId_)) ed_.at_track_rect(name, rect, plotId_);
     if (!menu_.empty()) ed_.at_track_menu(menu_);
     if (!model_ || !model_->loaded() || canvasId_.empty() || !ui.find(canvasId_)) return;
     ed_.at_track_rect("ag:canvas", canvasRect_, canvasId_);
@@ -994,6 +965,9 @@ void AnimGraphPanel::run_asks(toolui::Ui& ui) {
 // ------------------------------------------------------------------------------------------------------------- declare --
 void AnimGraphPanel::declare(toolui::Ui& ui) {
     nodes_.clear();
+    lists_.clear();
+    plotPoints_.clear();
+    plotId_.clear();
     if (!ed_.engine_) return;
     ensure_model();
     scale_ = ui.scale();
@@ -1695,6 +1669,9 @@ bool AnimGraphPanel::declare_condition(toolui::Ui& ui, const std::string& trackN
     f.value = buffer;
     f.placeholder = literal_text("speed > 0.1 && grounded");
     f.tooltip = "editor.animgraph.whenTip"_k;
+    const toolui::Text why = blocked();
+    f.enabled = why.empty();
+    f.reason = why;
     std::string error = whenError_;
     if (!buffer.empty()) {
         const auto compiled = compile_anim_condition(buffer);
@@ -1736,6 +1713,8 @@ bool AnimGraphPanel::declare_condition(toolui::Ui& ui, const std::string& trackN
             toolui::ButtonProps b;
             b.name = literal_text(name);
             b.tooltip = "editor.animgraph.completeTip"_k;
+            b.enabled = why.empty();
+            b.reason = why;
             const auto r = toolui::button(ui, menus::escaped_key(name), b);
             mark("ag:complete:" + name, ui, r.node);
             if (r.clicked) {
