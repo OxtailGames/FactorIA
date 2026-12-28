@@ -299,7 +299,9 @@ public:
     const Strings& strings() const { return strings_; }
     const Theme& theme() const { return theme_; }  // of the build
     // Pixels per logical unit: of the window, and in a build, inside a placed node, times its zoom.
-    float scale() const { return stack_.empty() ? scale_ : scale_ * nodes_[stack_.back().node].zoom; }
+    float scale() const {  // in a container that was refused (a duplicate id) there is no node: the window's
+        return stack_.empty() || stack_.back().node == kNoNode ? scale_ : scale_ * nodes_[stack_.back().node].zoom;
+    }
     const DrawSize& frame_size() const { return frame_; }  // of the build, pixels
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
@@ -593,7 +595,8 @@ private:
     void release(bool cancelled);
     void finger_held();  // asks for the context menu under a finger that has been still for long enough
     void retarget_input(std::string_view id);
-    void deliver(const InputEvent& event, FieldInput::Kind kind, const std::string* to = nullptr);  // nullptr: the focus
+    void deliver(const InputEvent& event, FieldInput::Kind kind,
+                 const std::string* to = nullptr);        // nullptr: the focus
     NodeIndex confirm_claimant(NodeIndex focused) const;  // the node of Interaction::confirms Escape and Enter go to
     NodeIndex focused_node() const;
     NodeIndex dialog_focus(NodeIndex modal) const;  // where a dialog that takes the keyboard puts it
