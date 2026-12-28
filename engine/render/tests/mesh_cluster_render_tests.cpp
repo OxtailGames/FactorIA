@@ -1562,8 +1562,8 @@ TEST_CASE("cluster visibility: on Vulkan the picture is the forward one") {
         return;
     }
     std::string why;
-    if (!render::cluster_visibility_supported(
-            render::feature_env_from_device(*RendererTestAccess::device(vk.renderer)), &why)) {
+    if (!render::cluster_visibility_supported(render::feature_env_from_device(*RendererTestAccess::device(vk.renderer)),
+                                              &why)) {
         MESSAGE("no visibility buffer on this Vulkan device: " << why);
         return;
     }

@@ -1215,13 +1215,14 @@ void Renderer::set_cluster_visibility(std::string_view mode) {
     if (!impl_ || !impl_->assets) return;
     Impl& im = *impl_;
     std::string why;
-    const bool supported =
-        render::cluster_visibility_supported(render::feature_env_from_device(im.gpu.device()), &why);
-    im.clusterVisibility = supported && (mode == "on" || (mode == "auto" && render::cluster_visibility_measured(
-                                                                                 im.gpu.device().backend())));
+    const bool supported = render::cluster_visibility_supported(render::feature_env_from_device(im.gpu.device()), &why);
+    im.clusterVisibility =
+        supported &&
+        (mode == "on" || (mode == "auto" && render::cluster_visibility_measured(im.gpu.device().backend())));
     if (mode == "on" && !supported && !im.clusterVisibilityWarned) {
         im.clusterVisibilityWarned = true;  // once: every settings reload comes through here
-        FA_WARN("render", "render.clusterVisibility \"on\": {}. \"auto\" (the default) asks for nothing where it cannot run.",
+        FA_WARN("render",
+                "render.clusterVisibility \"on\": {}. \"auto\" (the default) asks for nothing where it cannot run.",
                 why);
     }
     if (!im.clusterVisibility) im.visibility.destroy(im.gpu);

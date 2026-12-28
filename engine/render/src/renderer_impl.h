@@ -1505,7 +1505,7 @@ struct Renderer::Impl {
         bool doubleSided;
     };
     render::VisibilityBuffer visibility;
-    std::vector<VisDraw> visDraws;  // of the job being drawn
+    std::vector<VisDraw> visDraws;         // of the job being drawn
     bool clusterVisibility = false;        // the clusters draw through the visibility buffer (set_cluster_visibility)
     bool clusterVisibilityWarned = false;  // why it does not run here was said
     // Draws the ids of the camera's clusters and lists their tiles (outside the main pass), and takes the main pass on

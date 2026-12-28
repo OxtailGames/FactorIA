@@ -977,7 +977,7 @@
             "off"
           ],
           "default": "auto",
-          "description": "render.meshClusters: draw the clusters of opaque meshes as ids first and evaluate each material once per pixel, so a dense scene with much overdraw costs less; the picture is the same. auto (the default) and on do it where it was measured to be faster (Metal on a Mac) and draw forward elsewhere; off always draws forward. render.supports says what this machine does."
+          "description": "render.meshClusters: draw the clusters of opaque meshes as ids first and evaluate each material once per pixel, so a dense scene with much overdraw costs less; the picture is the same. auto (the default) does it where it was measured to be faster (Metal on a Mac); on does it wherever the graphics backend can (compute shaders and indirect draws: never GLES3 or WebGL2); off always draws forward. render.supports says what this machine does."
         },
         "meshClusterError": {
           "type": "number",

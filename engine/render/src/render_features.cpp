@@ -1207,8 +1207,9 @@ bool cluster_visibility_supported(const FeatureEnv& env, std::string* why) {
     };
     if (env.gpuBackend == gpu::Backend::Recording) return no("there is no GPU (the headless backend draws nothing)");
     if (!env.drawIndirect || !env.compute)
-        return no("this graphics backend or GPU cannot draw mesh clusters (it needs compute shaders and indirect draws: "
-                  "never GLES3 or WebGL2)");
+        return no(
+            "this graphics backend or GPU cannot draw mesh clusters (it needs compute shaders and indirect draws: "
+            "never GLES3 or WebGL2)");
     const int needed = cluster_storage_bindings(env.backend);
     if (env.storageBuffers > 0 && env.storageBuffers < needed)
         return no("this GPU driver binds " + std::to_string(env.storageBuffers) +

@@ -8455,9 +8455,9 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
             if (!slice.clustered || !slice.cluster.data.id || part.alphaClip) continue;
             // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit
             // (as many instances as the bucket can hold: how many are visible is known on the GPU only). More goes forward.
-            const std::uint64_t most = std::max<std::uint64_t>(
-                std::uint64_t(std::max(slice.cluster.a[2], 0)),
-                std::uint64_t(std::max(slice.cluster.b[2], 0)) * std::uint64_t(slice.cluster.instances));
+            const std::uint64_t most = std::max<std::uint64_t>(std::uint64_t(std::max(slice.cluster.a[2], 0)),
+                                                               std::uint64_t(std::max(slice.cluster.b[2], 0)) *
+                                                                   std::uint64_t(slice.cluster.instances));
             if (most > visibility.draw_cap()) continue;
             const PartDraw pd = part_draw(ctx, mi, part);
             std::array<const render::VtView*, render::kVtMaps> pages;
@@ -8466,7 +8466,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         }
     }
     if (visDraws.empty()) return;
-    bool built = gpu.cluster_program(render::ClusterProgram::Vis) && gpu.cluster_program(render::ClusterProgram::Resolve);
+    bool built =
+        gpu.cluster_program(render::ClusterProgram::Vis) && gpu.cluster_program(render::ClusterProgram::Resolve);
     // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,

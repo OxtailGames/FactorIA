@@ -182,14 +182,23 @@ moves closer), rounded to steps so that a still camera keeps its pages.
 the camera's opaque clusters are shaded in the main pass, and nothing else: the culling, the depth prepass, the shadow
 maps and the images made from the prepass (normals, motion vectors, the thin G-buffer, so SSR, SSAO, GI, motion blur,
 TAA and decals) are drawn as above. The forward draw shades every fragment that passes the depth test, so a pixel covered
-by several layers can run the material several times; here it runs once. `cluster_visibility_runs` (`render_features.h`)
-is where it runs: Metal on macOS, where it was measured. Elsewhere `auto` and `on` draw forward (`on` warns once), and
-the `clusterVisibility` row of `render.supports` says why.
+by several layers can run the material several times; here it runs once.
+
+**Where it runs** (`render_features.h`). `cluster_visibility_supported` decides what `on` can do, and what the
+`clusterVisibility` row of `render.supports` says: every backend that draws clusters (Metal, iOS and its simulator
+included, Vulkan, Direct3D 11 and 12, OpenGL 4.3), since the resolve needs compute shaders, indirect draws and four
+storage buffers in the fragment stage. OpenGL may offer none there (`GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS` of 0); the
+clusters then draw forward. `cluster_visibility_measured` decides what `auto` does: on for Metal on macOS only, where it
+was measured; elsewhere `auto` leaves it off until it is measured there. `on` where it is not supported draws forward and
+warns once. A backend can also accept the shaders and refuse the resolve pipeline: MoltenVK on a Mac does, because
+Metal's compiler gives up on the resolve as it is translated from SPIR-V. The clusters then draw forward, with one
+warning. Framebuffers have their first row at NDC +1 except on OpenGL, which the resolve and the tile quads allow for.
 
 1. **Ids.** One `R32UI` image of the camera's size, with the depth of the main pass, which the main pass then goes on
    from: `(slot + 1) << 26 | draw << 7 | triangle`, 0 where no cluster is. A *slot* is one part (material) of one batch,
    up to 32 a picture; *draw* is the instance of the part's indirect draw, so 2^19 of them a slot. The fragment stage
-   only writes the id.
+   only writes the id. The image and the tile list are made when a picture first needs them; an image of a size that no
+   frame used for 8 frames is freed, and all of it when `render.meshClusters` or `render.clusterVisibility` go off.
 2. **Tiles.** A kernel reads the image in 8 x 8 tiles and, for each slot, appends the tiles that hold it to the slot's
    share of one list (2^18 entries for all slots) and counts them in the slot's indirect draw. A tile with several
    materials is in several lists. A slot that wants more than its share is marked and draws every tile of the image:
@@ -205,7 +214,8 @@ A slot is **not** taken, and its part is drawn forward in the same frame over th
 (its alpha is needed while rasterising, and the id pass samples no texture), writes or reads the ground or a virtual
 texture, has `groundBlend`, a lightmap, the retro vertex snap or affine mapping (they move what the resolve rebuilds), is
 the 33rd part, or could need more than 2^19 draws (the fallback of a full cluster list draws the root clusters of every
-instance). Custom materials, graph materials included, blended and transmissive ones are never clusters
+visible instance, and how many are visible is known on the GPU only, so the bound counts every instance its bucket of the
+GPU scene can hold). Custom materials, graph materials included, blended and transmissive ones are never clusters
 ([the user's table](../assets/ASSETS_MESH_CLUSTERS.md#how-it-is-drawn)).
 
 The whole camera draws forward with MSAA (an id per sample would need a resolve per sample), a viewport smaller than the

@@ -41,7 +41,8 @@ struct FeatureEnv {
     bool shadingRateImage = false;  // a pass can be shaded at a rate read from an image (xrFoveation)
     bool drawIndirect = false;      // a draw can take its arguments from a buffer the GPU wrote (indirectDraws)
     int storageBuffers = 0;         // maxStorageBufferBindingsPerStage (0 = not asked, a FeatureEnv made by hand)
-    int fragmentStorageBuffers = -1;  // the fragment stage's own (OpenGL, may be 0); -1 = no other limit than storageBuffers
+    int fragmentStorageBuffers =
+        -1;                // the fragment stage's own (OpenGL, may be 0); -1 = no other limit than storageBuffers
     bool float32 = false;  // R32F and RGBA32F render and can be sampled (the shadow atlas of M73.2 is an R32F target)
     // hdrOutput: whether the window can show HDR now (the display the window is on offers an encoding the renderer writes), and
     // why not. Renderer::supports fills both with set_hdr_env() from the display of the last frame; a FeatureEnv made by hand
