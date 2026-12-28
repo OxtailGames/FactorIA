@@ -5,6 +5,7 @@
 // (the picture must get its stack back).
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
@@ -77,6 +78,14 @@ void Editor::at_section_G2(AtScript& at) {
         at_check(at_visible("postfx:preset:cinematic") && at_visible("postfx:preset:neutral"),
                  "the look buttons are listed (cinematic, neutral...)");
         pendingFocus_ = "Inspector";
+    });
+
+    // Still: nothing the section watches changes, so it asks for no frame.
+    auto seen = std::make_shared<std::pair<std::size_t, std::uint64_t>>();
+    step(30, [this, seen] { *seen = {postFx_.shown, postFx_.readAt}; });
+    step(60, [this, seen] {
+        at_check(postFx_.shown == seen->first && postFx_.readAt == seen->second,
+                 "with the section open and nothing changing, it finds nothing to build again");
     });
 
     // A/B: the renderer stops drawing the stack, nothing in the scene changes, no undo step.
