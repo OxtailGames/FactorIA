@@ -490,10 +490,10 @@ panel that is ported, comes or goes changes both.
 | Cells | ImGui panel | right panel, with the selection |
 | Foliage tool | ImGui panel | right panel, with the selection |
 | Graphics | ImGui panel | Settings |
-| Timeline | ImGui panel | opens with its file or the selection |
+| Timeline | toolkit panel | opens with its file or the selection |
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
-| Dialogue | ImGui panel | opens with its file or the selection |
+| Dialogue | toolkit panel | opens with its file or the selection |
 | Table | ImGui panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
 | Spline tool | ImGui panel | right panel, with the selection |
@@ -522,4 +522,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 17 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 19 of the 56.

@@ -56,7 +56,10 @@ void Editor::panel_closed(std::size_t panel) {
         if (animClips_) animClips_->release();
         if (anim3dView_) anim3dView_->release();
     } else if (id == "timeline") {
-        if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();
+        const CutscenePreview& p = timeline_.preview;
+        if (p.posed || p.active || p.playing || p.sound.running) timeline_close();
+    } else if (id == "dialogue") {
+        if (dialogue_.voice != 0) dialogue_play_voice("");  // closed: the preview's clip goes quiet
     } else if (id == "table") {
         table_.pending.clear();  // edits queued before the panel was closed never run when it reopens
     } else if (id == "sound") {
@@ -112,6 +115,8 @@ void Editor::build_shell() {
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     shell_->set_panel_body("console", [this] { declare_log_panel(); });
+    shell_->set_panel_body("timeline", [this] { declare_timeline_panel(); });
+    shell_->set_panel_body("dialogue", [this] { declare_dialogue_panel(); });
     shell_->set_panel_body("sound", [this] { declare_sound_panel(); });
     shell_->set_panel_body("music", [this] { declare_music_panel(); });
     shell_->set_panel_body("ai", [this] { declare_ai_panel(); });

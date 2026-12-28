@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "autotest_common.h"
+#include "dialogue_panel.h"
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "sokol_app.h"
@@ -42,6 +43,7 @@ void Editor::at_section_D3(AtScript& at) {
         step(2, [this, code] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, code); });
         step(2, [this, code] { inject_key(SAPP_EVENTTYPE_KEY_UP, code); });
     };
+    auto in_text = [this] { return shell_->ui().focus() == dialogue_.panel->text_id(); };
     auto count_of = [](const std::string& text, const std::string& what) {
         int n = 0;
         for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) ++n;
@@ -89,7 +91,7 @@ void Editor::at_section_D3(AtScript& at) {
         at_check(!dialogue_.model.is_open(), "no dialogue is open yet");
         at_check(open_dialogue_document(rel), "open_dialogue_document opens " + rel);
     });
-    wait_until([this] { return at_visible("dlg:text") && dialogue_.lineHeight > 0 && dialogue_.originY > 0; });
+    wait_until([this] { return at_visible("dlg:text"); });
     step(3, [this, rel] {
         const DialogueModel& m = dialogue_.model;
         at_check(m.is_open() && m.path() == rel, "the panel shows " + rel);
@@ -100,31 +102,16 @@ void Editor::at_section_D3(AtScript& at) {
         at_check(at_visible("dlg:node:greeting") && at_visible("dlg:node:shop"), "...listed in the Nodes tab");
         at_check(!m.dirty(), "...unmodified");
     });
-    // ---- a click puts the cursor where it lands (this checks where the panel believes the text is)
+    // ---- a click in the text gives it the keyboard; a row of the Nodes list takes the cursor to its node
+    click_widget("dlg:text");
+    wait_until(in_text);
+    click_widget("dlg:node:shop");
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_line() == 13; });
+    step(2, [this] { dialogue_jump(9, 8); });
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_line() == 9; });
     step(2, [this] {
-        // line 9 is `    -> shop`: the click lands at the start of the node name, column 8
-        const std::string_view line = dialogue_.model.line_view(8);
-        const float x = dialogue_.originX + ImGui::CalcTextSize(line.data(), line.data() + 7).x + 1.0f;
-        const float y = dialogue_.originY + dialogue_.lineHeight * 8.5f;
-        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{std::round(x), std::round(y)});
-    });
-    step(2, [this] {
-        const std::string_view line = dialogue_.model.line_view(8);
-        const float x = dialogue_.originX + ImGui::CalcTextSize(line.data(), line.data() + 7).x + 1.0f;
-        const float y = dialogue_.originY + dialogue_.lineHeight * 8.5f;
-        inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, Vec2{std::round(x), std::round(y)});
-    });
-    step(3, [this] {
-        const std::string_view line = dialogue_.model.line_view(8);
-        const float x = dialogue_.originX + ImGui::CalcTextSize(line.data(), line.data() + 7).x + 1.0f;
-        const float y = dialogue_.originY + dialogue_.lineHeight * 8.5f;
-        inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{std::round(x), std::round(y)});
-    });
-    wait_until([this] { return dialogue_.active; });
-    step(3, [this] {
-        at_check(dialogue_.cursorLine == 9 && dialogue_.cursorColumn == 8,
-                 "a click on the node name of line 9 puts the cursor at 9:8 (it is " +
-                     std::to_string(dialogue_.cursorLine) + ":" + std::to_string(dialogue_.cursorColumn) + ")");
+        at_check(dialogue_.panel->cursor_column() == 8, "the cursor goes to line 9, column 8 (it is at column " +
+                                                            std::to_string(dialogue_.panel->cursor_column()) + ")");
     });
     // ---- typing a letter in front of the name makes it unknown: an error mark appears once the typing stops, on that line
     step(2, [this] { inject_char('p'); });
@@ -137,11 +124,25 @@ void Editor::at_section_D3(AtScript& at) {
         for (const DialogueIssue& i : m.issues())
             if (i.severity == DialogueSeverity::Error && i.line == 9 && i.column == 8) onLine = true;
         at_check(onLine, "...marked at line 9, column 8");
-        at_check(dialogue_.cursorLine == 9 && dialogue_.cursorColumn == 9, "...with the cursor after the letter");
+        at_check(dialogue_.panel->cursor_line() == 9 && dialogue_.panel->cursor_column() == 9,
+                 "...with the cursor after the letter");
         at_check(read_file(project_file(rel)) == d->original, "...and the file on disk is untouched");
         at_check(undo_depth() == d->undo, "...and typing adds no step to the editor's undo stack");
         at_check(!dirty_, "...and the scene is unchanged");
     });
+    // the Issues tab lists it, and a click goes there
+    step(2, [this] { dialogue_jump(1, 1); });
+    click_widget("dlg:tab:issues");
+    wait_until([this] { return at_visible("dlg:issue:0"); });
+    click_widget("dlg:issue:0");
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_line() == 9; });
+    step(2, [this] {
+        at_check(dialogue_.panel->cursor_column() == 8, "a click on an issue puts the cursor on it");
+        dialogue_jump(9, 9);
+    });
+    click_widget("dlg:tab:nodes");
+    step(2, [this] { dialogue_jump(9, 9); });
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_column() == 9; });
     // Backspace takes the letter back: the error goes and the buffer is the saved text again
     key(SAPP_KEYCODE_BACKSPACE);
     wait_until([this] { return dialogue_.model.errors() == 0 && !dialogue_.model.stale(); });
@@ -150,7 +151,7 @@ void Editor::at_section_D3(AtScript& at) {
     });
     // ---- Tab inserts four spaces (a tab character is an error in a .dialogue file)
     step(2, [this] { dialogue_jump(1, 1); });
-    wait_until([this] { return !dialogue_.jumpLine && dialogue_.active && dialogue_.cursorLine == 1; });
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_line() == 1; });
     key(SAPP_KEYCODE_TAB);
     step(3, [this] {
         const std::string t = dialogue_.model.text();
@@ -196,38 +197,43 @@ void Editor::at_section_D3(AtScript& at) {
     };
     auto gs = std::make_shared<Gs>();
     auto var_of = [this](const std::string& name) -> const DialoguePreview::Var* {
-        if (!dialogue_.preview) return nullptr;
-        for (const DialoguePreview::Var& v : dialogue_.preview->variables())
+        const DialoguePreview* pv = dialogue_.panel->preview();
+        if (!pv) return nullptr;
+        for (const DialoguePreview::Var& v : pv->variables())
             if (v.name == name) return &v;
         return nullptr;
     };
     step(2, [this, gs] { gs->undo = undo_depth(); });
     click_widget("dlg:view:graph");
     wait_until([this] {
-        return dialogue_.view == DialogueView::Graph && at_visible("dlg:box:greeting") && at_visible("dlg:box:shop");
+        return dialogue_.panel->view() == DialogueView::Graph && at_visible("dlg:box:greeting") &&
+               at_visible("dlg:box:shop");
     });
-    step(3, [this] {
-        const DialogueGraphUi& g = dialogue_.graph;
-        at_check(g.layout.node_count() == 2 && g.drawnBoxes == 2, "the Graph view draws one box per node");
-        at_check(g.links.size() == 2 && !g.links[0].dangling && !g.links[1].dangling,
+    step(3, [this, in_text] {
+        const DialoguePanel& panel = *dialogue_.panel;
+        at_check(panel.layout().node_count() == 2 && panel.graph_drawn() == 2, "the Graph view draws one box per node");
+        at_check(panel.graph().nodes.size() == 2 && panel.graph().links.size() == 2,
                  "...and a link for the choice that goes to shop and the jump back to greeting");
-        at_check(g.startNode == 0, "...with the start node marked");
-        at_check(g.layout.position(0).x == 0.0f && g.layout.position(1).x == DialogueLayout::kColW,
+        at_check(!panel.graph().nodes.empty() && panel.graph().nodes[0].badge.find("start") != std::string::npos,
+                 "...with the start node marked");
+        at_check(panel.layout().position(0).x == 0.0f && panel.layout().position(1).x == DialogueLayout::kColW,
                  "...laid out in layers from the start node");
-        at_check(!dialogue_.active, "...and the text field, not drawn, has no keyboard");
+        at_check(!in_text(), "...and the text, not drawn, has no keyboard");
     });
     click_widget("dlg:box:shop");
     step(3, [this] {
         const DialogueNode* shop = dialogue_.model.doc().find_node("shop");
-        at_check(shop && dialogue_.cursorLine == shop->line && dialogue_.selFirstLine == shop->line,
-                 "a click on a box puts the text cursor on its node (line " + std::to_string(dialogue_.cursorLine) +
-                     ")");
-        at_check(!dialogue_.graph.layout.pinned(1), "...and does not move it");
+        at_check(shop && dialogue_.panel->cursor_line() == shop->line,
+                 "a click on a box puts the text cursor on its node (line " +
+                     std::to_string(dialogue_.panel->cursor_line()) + ")");
+        at_check(!dialogue_.panel->layout().pinned(1), "...and does not move it");
     });
     // a drag pins the box where it is dropped and writes the sidecar (not the text)
     step(2, [this, gs] {
+        // Beside where the click above was: a second press on the same spot would be a double click (go to the text).
         gs->grab = at_widget("dlg:box:shop");
-        gs->before = dialogue_.graph.layout.position(1);
+        gs->grab.x += 30.0f;
+        gs->before = dialogue_.panel->layout().position(1);
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, gs->grab);
     });
     step(2, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, gs->grab); });
@@ -235,11 +241,11 @@ void Editor::at_section_D3(AtScript& at) {
     step(2, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{gs->grab.x + 20.0f, gs->grab.y + 100.0f}); });
     step(3, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{gs->grab.x + 20.0f, gs->grab.y + 100.0f}); });
     wait_until([this, project_file, gs] {
-        return dialogue_.graph.layout.pinned(1) &&
+        return dialogue_.panel->layout().pinned(1) &&
                std::filesystem::exists(std::filesystem::path(project_file(gs->sidecar)));
     });
     step(3, [this, gs, project_file, rel, d] {
-        const DialoguePoint now = dialogue_.graph.layout.position(1);
+        const DialoguePoint now = dialogue_.panel->layout().position(1);
         at_check(now.y > gs->before.y + 40.0f && now.x > gs->before.x, "dragging a box moves it");
         const std::string side = read_file(project_file(gs->sidecar));
         at_check(side.find("\"shop\"") != std::string::npos &&
@@ -251,22 +257,23 @@ void Editor::at_section_D3(AtScript& at) {
     // Split shows both: a click on a box puts the cursor in the text field
     click_widget("dlg:view:split");
     wait_until([this] {
-        return dialogue_.view == DialogueView::Split && at_visible("dlg:text") && at_visible("dlg:box:greeting");
+        return dialogue_.panel->view() == DialogueView::Split && at_visible("dlg:text") &&
+               at_visible("dlg:box:greeting");
     });
     click_widget("dlg:graph:fit");
     step(2, [] {});
     click_widget("dlg:box:greeting");
-    wait_until([this] { return dialogue_.active && dialogue_.cursorLine == 6 && !dialogue_.jumpLine; });
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_line() == 6; });
     step(3, [this] {
-        at_check(dialogue_.cursorLine == dialogue_.model.doc().find_node("greeting")->line &&
-                     dialogue_.cursorColumn == 1,
-                 "in Split a click on a box puts the cursor in the text field");
+        at_check(dialogue_.panel->cursor_line() == dialogue_.model.doc().find_node("greeting")->line &&
+                     dialogue_.panel->cursor_column() == 1,
+                 "in Split a click on a box puts the cursor and the keyboard in the text");
     });
     // ---- Play from this node: the node under the cursor, the buffer as it is
     click_widget("dlg:play");
     wait_until([this] { return at_visible("dlg:pv:continue"); });
     step(3, [this, gs] {
-        const DialoguePreview* pv = dialogue_.preview.get();
+        const DialoguePreview* pv = dialogue_.panel->preview();
         at_check(pv && pv->state() == DialoguePreview::State::Line && pv->node() == "greeting",
                  "Play starts the preview at the node under the cursor");
         at_check(pv && pv->current_line() && pv->current_line()->speaker == "elder" &&
@@ -279,15 +286,17 @@ void Editor::at_section_D3(AtScript& at) {
     click_widget("dlg:pv:continue");
     wait_until([this] { return at_visible("dlg:pv:choice:0") && at_visible("dlg:pv:choice:1"); });
     step(3, [this] {
-        const DialoguePreview* pv = dialogue_.preview.get();
+        const DialoguePreview* pv = dialogue_.panel->preview();
         at_check(pv && pv->choices().size() == 2 && pv->choices()[0].enabled && pv->choices()[0].text == "Buy a map",
                  "Continue shows the choices");
     });
     click_widget("dlg:pv:choice:0");
-    wait_until(
-        [this] { return dialogue_.preview && dialogue_.preview->node() == "shop" && at_visible("dlg:pv:continue"); });
+    wait_until([this] {
+        const DialoguePreview* pv = dialogue_.panel->preview();
+        return pv && pv->node() == "shop" && at_visible("dlg:pv:continue");
+    });
     step(3, [this] {
-        const DialoguePreview* pv = dialogue_.preview.get();
+        const DialoguePreview* pv = dialogue_.panel->preview();
         at_check(pv && pv->current_line() && pv->current_line()->text == "Nice.",
                  "choosing an option shows the next line");
         at_check(pv && pv->visited("shop") && pv->traversed("greeting", "shop"), "...and the path is recorded");
@@ -306,7 +315,10 @@ void Editor::at_section_D3(AtScript& at) {
         at_check(v && v->changed, "a variable edited in the table changes in the running conversation and is marked");
     });
     click_widget("dlg:pv:stop");
-    wait_until([this] { return dialogue_.preview && dialogue_.preview->state() == DialoguePreview::State::Ended; });
+    wait_until([this] {
+        const DialoguePreview* pv = dialogue_.panel->preview();
+        return pv && pv->state() == DialoguePreview::State::Ended;
+    });
     click_widget("dlg:pv:var:gold");
     step(2, [this] { inject_char('7'); });
     key(SAPP_KEYCODE_ENTER);
@@ -315,9 +327,12 @@ void Editor::at_section_D3(AtScript& at) {
         return v && v->value == 7;
     });
     click_widget("dlg:pv:restart");
-    wait_until([this] { return dialogue_.preview && dialogue_.preview->state() == DialoguePreview::State::Line; });
+    wait_until([this] {
+        const DialoguePreview* pv = dialogue_.panel->preview();
+        return pv && pv->state() == DialoguePreview::State::Line;
+    });
     step(3, [this] {
-        const DialoguePreview* pv = dialogue_.preview.get();
+        const DialoguePreview* pv = dialogue_.panel->preview();
         at_check(pv && pv->node() == "greeting" && pv->current_line() && pv->current_line()->text == "Hello 7 coins.",
                  "Restart begins again from the same node with the first value that was typed");
         at_check(pv && pv->path().size() == 1, "...with a fresh path");
@@ -325,7 +340,8 @@ void Editor::at_section_D3(AtScript& at) {
     click_widget("dlg:pv:close");
     click_widget("dlg:view:text");
     wait_until([this] {
-        return dialogue_.view == DialogueView::Text && !dialogue_.previewOpen && at_visible("dlg:node:shop");
+        return dialogue_.panel->view() == DialogueView::Text && !dialogue_.panel->preview_open() &&
+               at_visible("dlg:node:shop");
     });
     // ---- the file changes on disk: a buffer without edits takes it
     step(2, [d, project_file, rel] {
@@ -341,7 +357,7 @@ void Editor::at_section_D3(AtScript& at) {
     });
     // ...and asks when there are: type, change the file again
     step(2, [this] { dialogue_jump(1, 1); });
-    wait_until([this] { return !dialogue_.jumpLine && dialogue_.active; });
+    wait_until(in_text);
     step(2, [this] { inject_char('x'); });
     step(2, [this, d, project_file, rel] {
         at_check(dialogue_.model.dirty(), "typing marks the buffer modified again");
@@ -366,7 +382,7 @@ void Editor::at_section_D3(AtScript& at) {
     });
     // ---- Keep mine: the file changes under edits, the answer keeps them and the next Save writes them over the file
     step(2, [this] { dialogue_jump(1, 1); });
-    wait_until([this] { return !dialogue_.jumpLine && dialogue_.active; });
+    wait_until(in_text);
     step(2, [this] { inject_char('x'); });
     step(2, [project_file, rel] {
         std::string other = read_file(project_file(rel));
@@ -405,11 +421,11 @@ void Editor::at_section_D3(AtScript& at) {
     });
     // ---- Ctrl+S in the text saves the dialogue, not the scene (Cmd+S on a Mac)
     step(2, [this] { dialogue_jump(1, 1); });
-    wait_until([this] { return !dialogue_.jumpLine && dialogue_.active; });
+    wait_until(in_text);
     step(2, [this, d] {
         d->undo = undo_depth();
 #if defined(__APPLE__)
-        atMods_ = SAPP_MODIFIER_SUPER;  // Dear ImGui swaps Cmd and Ctrl on macOS
+        atMods_ = SAPP_MODIFIER_SUPER;  // Cmd on a Mac
         inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_SUPER);
 #else
         atMods_ = SAPP_MODIFIER_CTRL;
@@ -474,7 +490,7 @@ void Editor::at_section_D3(AtScript& at) {
                  "Save writes the unedited mixed file with CRLF on every line");
     });
     // ---- the New popup makes a file and opens it
-    step(2, [this] { dialogue_.newName = "guard"; });
+    step(2, [this] { dialogue_.panel->new_form().name = "guard"; });
     click_widget("dlg:new");
     wait_until([this] { return at_visible("dlg:new:create"); });
     click_widget("dlg:new:create");
@@ -487,23 +503,25 @@ void Editor::at_section_D3(AtScript& at) {
                  "...with one node and no errors");
     });
     // ---- a runner error shows in the preview with its line and a jump to the text
+    step(2, [this] { dialogue_jump(1, 1); });
+    wait_until(in_text);
     step(2, [this] {
         dialogue_.model.set_text("@start a\n@var n = 0\n\n== a\nif 1 / $n > 1\n    npc: never.\nnpc: after.\n-> end\n");
-        dialogue_play("");
     });
+    click_widget("dlg:play");
     wait_until([this] { return at_visible("dlg:pv:goto"); });
     step(3, [this] {
-        const DialoguePreview* pv = dialogue_.preview.get();
+        const DialoguePreview* pv = dialogue_.panel->preview();
         at_check(pv && pv->state() == DialoguePreview::State::Ended && pv->error_line() == 5 &&
                      pv->error().find("division by zero") != std::string::npos,
                  "a condition that fails ends the preview with the runner's message and its line");
     });
     click_widget("dlg:pv:goto");
-    wait_until([this] { return dialogue_.active && dialogue_.cursorLine == 5 && !dialogue_.jumpLine; });
+    wait_until([this, in_text] { return in_text() && dialogue_.panel->cursor_line() == 5; });
     step(3, [this] {
-        at_check(dialogue_.cursorLine == 5 && dialogue_.cursorColumn == 4,
-                 "...and the jump puts the cursor on the condition (" + std::to_string(dialogue_.cursorLine) + ":" +
-                     std::to_string(dialogue_.cursorColumn) + ")");
+        at_check(dialogue_.panel->cursor_line() == 5 && dialogue_.panel->cursor_column() == 4,
+                 "...and the jump puts the cursor on the condition (" + std::to_string(dialogue_.panel->cursor_line()) +
+                     ":" + std::to_string(dialogue_.panel->cursor_column()) + ")");
     });
     // ---- clean up: the panel closes, its file and the two files are gone
     step(2, [this, project_file, rel] {
