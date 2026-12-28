@@ -1,4 +1,4 @@
-// The Review window's model (review_model.h), its reader thread (review_loader.h) and the child command job of the Level generator's
+// The review sheets' model (review_model.h), its reader thread (review_loader.h) and the child command job of the Level generator's
 // sheet of seeds (child_command_job.h). GPU-free: the window itself is the autotest's section R4.
 #include <chrono>
 #include <cstdlib>

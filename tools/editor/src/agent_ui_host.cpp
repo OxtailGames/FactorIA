@@ -279,6 +279,7 @@ void Editor::agent_build_ui() {
         const fs::WriteLog log(written);
         build_ui();
     }
+    aiSceneEdits_ += sceneEdits_ - edits;
     AiRun* r = ai_run_of(run);
     if (!r) return;
     std::vector<std::string> files;

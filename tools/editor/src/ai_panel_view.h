@@ -91,8 +91,15 @@ struct AiPanelState {
     std::string* reviewFocus = nullptr;
     int maxReviewers = 1;
     bool reviewsShown = false;
+    bool sheetsShown = false;  // the review sheets take the conversation's place (review_view.h)
     const std::vector<ai::Review>* reviews = nullptr;
     std::string_view review;  // the one chosen; "": the first
+};
+
+// The "Compare" button of a run's changes.
+struct AiCompareButton {
+    bool open = false;    // the comparison of this run is over the viewport
+    toolui::Text reason;  // why there is nothing to compare ("" = it can be)
 };
 
 struct AiPanelHost {
@@ -105,12 +112,20 @@ struct AiPanelHost {
     std::function<AiPanelReviewRole(const std::string& kind)> reviewRole;
     std::function<void(const std::string& kind)> startReview;  // with *reviewCount and *reviewFocus
     std::function<void(bool shown)> showReviews;
+    std::function<void(toolui::Ui& ui)> sheets;  // declares the review sheets
+    // A number chosen in a sheet's block of the conversation (0: only open it).
+    std::function<void(const std::string& sheet, int n)> openSheet;
     std::function<void(const std::string& id)> selectReview;
     std::function<void(const ai::Review& review)> sendReview;
     std::function<void(const std::string& folder)> releaseLock;
     std::function<void()> stuckStop, stuckCheck;
     std::function<void(std::uint64_t card, AiAnswer answer)> answer;
     std::function<void(std::size_t item)> revert, undoRevert;  // the item of a run, or of a revert
+    AiChangesSource changes;                                   // what each run changed, by entry
+    std::function<AiCompareButton(std::size_t item)> compare;  // of a run's item; null: no button
+    // "keep", "undo", "redo", "open" (an entity's), "overwrite", "skip" or "cancel" on `count` entries from `first`.
+    std::function<void(std::size_t item, std::size_t first, std::size_t count, const std::string& act)> change;
+    std::function<bool(const AiBlock& entry)> staleChange;  // its value changed since the run
     std::function<bool(const std::string& target)> isLink;
     std::function<void(const std::string& target)> openLink;
     std::function<std::optional<toolui::Thumbnail>(const std::string& path)> fullPicture;  // for the large view

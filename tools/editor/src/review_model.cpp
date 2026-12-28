@@ -1,4 +1,4 @@
-// The Review window's model (review_model.h).
+// The review sheets' model (review_model.h).
 #include "review_model.h"
 
 #include <algorithm>
@@ -139,6 +139,17 @@ long review_sheet_number(const std::string& id) {
     return value;
 }
 }  // namespace
+
+std::vector<std::string> review_block_pictures(const ReviewSheetView& sheet) {
+    std::vector<std::string> out;
+    for (const ReviewItemView& it : sheet.items) {
+        if (out.size() >= kReviewBlockMaxPictures) break;
+        std::string rel = it.thumb.empty() || fs::is_absolute(it.thumb) ? std::string() : fs::normalize(it.thumb);
+        if (rel == ".." || rel.rfind("../", 0) == 0) rel.clear();
+        out.push_back(rel.empty() ? rel : std::string(kReviewDir) + "/" + sheet.id + "/" + rel);
+    }
+    return out;
+}
 
 std::map<std::string, std::string> review_superseded(const std::vector<ReviewListRow>& rows) {
     // The newest sheet of candidates of each slot (the highest number, answered or not), slots compared like review_path_key.

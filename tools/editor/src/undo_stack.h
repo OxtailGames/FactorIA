@@ -118,6 +118,8 @@ struct UndoEntry {
     UndoCommands forward;  // Command only: what redo runs
     UndoCommands inverse;  // Command only: what undo runs
     size_t bytes = 0;      // approximate memory of the entry (set by the constructors)
+    // Snapshot: what the person marked in the assistant's changes with this step (ai_changes.h), moved with it.
+    std::shared_ptr<const struct ChangeMarkStep> aiMarks;
 
     UndoEntry() = default;
     // A raw Json is a Special entry when it is an object whose first key starts with '$', a Snapshot otherwise.

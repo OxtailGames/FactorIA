@@ -365,7 +365,7 @@ void Editor::at_build_tools_script() {
             showCells_ = false;
             reset_ai_memory_state();  // section M7: the Memory window and its Tidy are not carried over
             reset_auto_play_state();  // section S3: the Play sessions window, its list and a run still going are not carried over
-            reset_review_state();  // section R4: the Review window, its sheet, its pictures and a sheet of seeds still being made are not carried over
+            reset_review_state();  // section R4: the review sheets view, its sheet, its pictures and a sheet of seeds still being made are not carried over
             showPostFx_ =
                 false;  // section G2: the Post-processing panel, its target and its A/B switch are not carried over
             postfx_release();

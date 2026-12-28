@@ -89,10 +89,12 @@ AiPanelHost Editor::ai_panel_host() {
     host.newChat = [this] {
         chat_.add(static_cast<i64>(std::time(nullptr)));
         aiReviewsShown_ = false;
+        close_review();
     };
     host.selectChat = [this](const std::string& id) {
         if (const int at = chat_.index_of(id); at >= 0) chat_.select(at);
         aiReviewsShown_ = false;
+        close_review();
     };
     host.closeChat = [this](const std::string& id) {
         const int at = chat_.index_of(id);
@@ -110,6 +112,7 @@ AiPanelHost Editor::ai_panel_host() {
     host.eraseChat = [this](const std::string& id) {
         if (!ai_chat_busy(id)) chat_.erase(id);
     };
+    host.openSheet = [this](const std::string& sheet, int n) { open_review_at(sheet, n); };
     host.openProviderDocs = [this] {
         auto doc = read_doc("ai-providers");
         docsTitle_ = "AI_PROVIDERS.md";
@@ -138,7 +141,9 @@ AiPanelHost Editor::ai_panel_host() {
     host.showReviews = [this](bool shown) {
         aiReviewsShown_ = shown;
         if (shown) aiReviewDirty_ = true;
+        close_review();
     };
+    host.sheets = [this](toolui::Ui& ui) { declare_review_view(ui); };
     host.selectReview = [this](const std::string& id) { aiReviewSelected_ = id; };
     host.sendReview = [this](const ai::Review& review) { ai_review_send(review); };
     host.releaseLock = [this](const std::string& folder) { aiLocks_.release(chat_.current().id, folder); };
@@ -151,6 +156,7 @@ AiPanelHost Editor::ai_panel_host() {
     host.answer = [this](std::uint64_t id, AiAnswer answer) { ai_answer_card(id, answer); };
     host.revert = [this](std::size_t item) { ai_revert_request(chat_.current().id, static_cast<int>(item)); };
     host.undoRevert = host.revert;
+    ai_changes_host(host);
 
     const std::filesystem::path root = fs::path_from_utf8(projectDir_);
     const auto hasEntity = [this](const std::string& name) { return engine_ && !world().find(name).is_null(); };
@@ -239,7 +245,9 @@ std::size_t Editor::ai_panel_signature() {
     mix(at, (aiReview_.active ? 1u : 0u) + (aiReviewsShown_ ? 2u : 0u) + (aiReviewDirty_ ? 4u : 0u) +
                 (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) + (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
+    mix(at, review_.show ? 1u : 0u);
     mix(at, std::hash<float>()(aiInputH_));
+    mix(at, ai_changes_signature());
     const auto read = [&](const ai::AiConfig& cfg) { mix(at, hash(cfg.role(ai::kRoleOrchestrator).provider)); };
     if (!ai_with_project_config(read)) {
         std::lock_guard<std::mutex> lock(aiMu_);
@@ -252,7 +260,12 @@ void Editor::declare_ai_panel() {
     ai_sync_chats();
     AiDock& d = ai_dock();
     toolui::Ui& ui = shell_->ui();
-    if (shell_->take_keys("ai") && !ui.focus().starts_with(ui.child_id(""))) d.panel.composer().focus();
+    if (shell_->take_keys("ai") && !ui.focus().starts_with(ui.child_id(""))) {
+        if (review_.show)
+            review_.focus = true;  // the keys pick a number
+        else
+            d.panel.composer().focus();
+    }
     d.seen = ai_panel_signature();  // before the build: what a press in it changes is seen after
     d.dirty = false;
 
@@ -364,6 +377,7 @@ void Editor::declare_ai_panel() {
     state.reviewFocus = &aiReviewFocus_;
     state.maxReviewers = ai::kMaxReviewers;
     state.reviewsShown = aiReviewsShown_;
+    state.sheetsShown = review_.show;
     if (aiReviewsShown_ && aiReviewDirty_) {
         aiReviewList_ = ai::list_reviews(projectDir_, {}, 50);
         aiReviewDirty_ = false;
@@ -391,6 +405,8 @@ void Editor::declare_ai_panel() {
 
 // Once a frame: the panel is built again when what it shows changed, and its pictures arrive.
 void Editor::update_ai_panel() {
+    ai_changes_poll();
+    ai_compare_poll();
     if (!aiDock_ || !shell_) return;
     AiDock& d = *aiDock_;
     if (std::exchange(d.pickPicture, false)) {
@@ -407,6 +423,7 @@ void Editor::update_ai_panel() {
         wake_in(0.0, "ai");
     }
     if (d.thumbs.busy()) wake_in(0.03, "ai pictures");
+    if (ai_changes_busy()) wake_in(0.03, "ai changes");
 }
 
 void Editor::track_ai() {

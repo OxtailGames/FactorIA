@@ -27,6 +27,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ai_compare.h"
+#include "ai_revert_view.h"
 #include "fa/ai/activity.h"
 #include "fa/ai/commands.h"
 #include "fa/ai/config.h"
@@ -109,6 +111,7 @@
 #include "examples_browser.h"
 #include "review_loader.h"
 #include "review_model.h"
+#include "review_view.h"
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
 #include "joint_gizmo_model.h"
@@ -142,9 +145,10 @@ struct sapp_event;
 
 namespace fa::editor {
 
-struct AtScript;   // the autotest's script under construction (autotest_common.h)
-struct ImageDock;  // image_editor.cpp
-struct ImageHost;  // image_panel.h
+struct AtScript;         // the autotest's script under construction (autotest_common.h)
+struct AiCompareButton;  // ai_panel_view.h
+struct ImageDock;        // image_editor.cpp
+struct ImageHost;        // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
 class ImagePanel;
@@ -224,10 +228,10 @@ struct TextureEntry {
         0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
-// A picture of the Review window (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
+// A picture of the review sheets (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
 struct ReviewTextureSlot {
     TextureEntry tex;
-    std::uint64_t usedFrame = 0;  // uiFrame_ when it was last drawn: unused for a while, it is freed
+    std::uint64_t usedBuild = 0;  // the last build of the view that showed it
     std::string error;            // why it cannot be shown ("" = fine, or not read yet)
 };
 
@@ -348,7 +352,9 @@ public:
     reload_imported_scene();  // an import a script made over the open scene: the viewport reads the file when the call ends
     void install_command_overrides();
     bool save_scene_now();
-    void reload_scene_from_disk(bool keepUndo = false);  // keepUndo: Ctrl+Z brings back what was on screen before
+    // keepUndo: Ctrl+Z brings back what was on screen before. keepHistory (with it): and the steps before that stay, for
+    // a file the person changed from inside the editor.
+    void reload_scene_from_disk(bool keepUndo = false, bool keepHistory = false);
     // `withCells` false: the cells carried in the snapshot ("$cells") are not put back (Play streams them by distance and suspends the
     // editor's cells); true: they come back, and the cells loaded since the snapshot stay as they are (cell_edit.h). `withCells`
     // false is also the start of Play: the terrains with edits are held in playTerrains_ and the game gets copies; true after that
@@ -1304,7 +1310,7 @@ public:
     void draw_modeler_bound_field(ModelerModel& m, const std::string& ptr, const std::string& key,
                                   const std::vector<ModelerBinding>& bound);
     void modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary);
-    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the Review window
+    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the review sheets view
     void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
     // "Compare with reference..." (modeler_compare_panel.cpp): model.compare_reference in a child factoria (the editor never waits),
     // its numbers and difference picture beside the model.
@@ -1829,15 +1835,15 @@ public:
     void start_auto_play();
     void poll_auto_play();         // every frame: takes a finished run's outcome
     void reset_auto_play_state();  // project switch: stops a running bot and forgets the list
-    // Review window (review_panel.cpp; AI > Review..., docs/EDITOR.md "Review window"): the sheets review.sheet made, one shown big with
-    // keyboard picking, Compare two and the History of past picks. The reader thread (review_loader.h) lists, reads and decodes; the
-    // UI thread uploads one picture a frame. A pick is review.pick (assets.pick for asset candidates) through the command registry.
+    // Review sheets (review_panel.cpp, review_view.cpp; AI > Review..., docs/EDITOR.md "Review sheets"): the sheets review.sheet
+    // made, shown in the assistant's panel with keyboard picking, Compare two and the History of past picks. The reader thread
+    // (review_loader.h) lists, reads and decodes; the UI thread uploads one picture a frame. A pick is review.pick (assets.pick for
+    // asset candidates) through the command registry.
     void open_review(const std::string& sheet = std::string(), bool focus = true);
-    void draw_review_window();
-    void draw_review_sheet_tab();
-    void draw_review_compare_tab();
-    void draw_review_history_tab();
-    void draw_review_pick_popup();
+    void close_review();                       // back to the conversation
+    void declare_review_view(toolui::Ui& ui);  // inside the assistant's panel
+    void declare_review_pick_dialog();         // "Pick this one?", over the whole window
+    void answer_review();                      // after the shell's build: does the confirmed pick
     void poll_review();         // every frame: the reader's results, one upload, the seeds sheet job, a pick waiting
     void reset_review_state();  // project switch, autotest section: stops the reader and the job, frees the textures
     void review_release_textures();
@@ -1851,8 +1857,10 @@ public:
     // review_pick_plan, plus what the window itself forbids: a pick still running, an older sheet of asset candidates (superseded).
     ReviewPickPlan review_plan_for(const ReviewSheetView& sheet, int n, bool drop, const std::string& note) const;
     // A toast with Open in Review; `slot`: a sheet of asset candidates for that slot (assets.generate_image with a count).
+    void open_review_at(const std::string& sheet, int n);  // and asks to pick `n` once the sheet is read
+    void review_ask_waiting();
     void review_announce_sheet(const std::string& sheet, const std::string& label, const std::string& slot,
-                               const std::string& who);
+                               const std::string& who, const std::string& chat = std::string());
     void start_level_seeds_sheet();  // the Level generator's "Sheet of N seeds"
     void review_show_sheet(
         const std::string& id);  // shows that sheet (its manifest and pictures are read on the reader thread)
@@ -1965,9 +1973,54 @@ public:
     int ai_last_revertable_run() const;  // index of the active chat's newest Run item not reverted, or -1
     void ai_revert_request(const std::string& chatId,
                            int item);  // opens the confirm dialog for a Run (Revert) or Revert (Undo revert) item
-    void draw_ai_revert_dialog();
+    void declare_ai_revert_dialog();
+    void answer_ai_revert();
     void ai_revert_apply(bool includeShared);
     void ai_remember_scene(const std::string& checkpointId, bool dirty);  // the world as it is now, for ai_revert_apply
+    // What other chats' runs that overlapped or followed one (started at `startedAt`) changed, for plan_revert.
+    std::vector<RunRecord> ai_other_runs(const std::string& chatId, i64 startedAt);
+    // What a run changed, by entry, and the person's Keep and Undo (ai_changes_editor.cpp).
+    struct AiChangesState& ai_changes_state();  // the open project's (<project>/.factoria/ai/changes)
+    void ai_build_changes(const std::string& checkpoint, std::shared_ptr<const Json> before,
+                          std::shared_ptr<const Json> after, const CheckpointDiff& diff);
+    void ai_changes_host(struct AiPanelHost& host);
+    std::size_t ai_changes_signature();  // changes when the panel's change blocks must be built again
+    bool ai_changes_busy() const;        // a model is being made or read
+    // "keep", "undo", "redo", "open", "overwrite", "skip" or "cancel" on `count` entries from `first` of a run's item.
+    void ai_change_act(std::size_t item, std::size_t first, std::size_t count, const std::string& act);
+    enum class AiChangeAnswer { Ask, Overwrite, Skip };  // what to do with what changed since the run
+    // `asked`: the entries the person was already asked about; anything else that differs is asked about.
+    void ai_change_apply(const std::string& chatId, std::size_t item, std::vector<std::size_t> entries, bool redo,
+                         AiChangeAnswer answer, const std::set<std::size_t>& asked = {});
+    void ai_changes_poll();          // once a frame: the files of an Undo that were read are put in place
+    bool ai_change_pending() const;  // an Undo of files is being prepared
+    void ai_change_finish(const std::string& chatId, std::size_t item, std::vector<std::size_t> scene,
+                          std::map<std::size_t, std::string> files, bool redo, AiChangeAnswer answer,
+                          const std::set<std::size_t>& asked, const struct AiUndoRead& read);
+    std::string ai_change_held(const std::string& rel);
+    std::string ai_change_question(const struct ChangeModel& model, const std::set<std::size_t>& changed,
+                                   const std::map<std::size_t, std::string>& who);
+    std::map<std::size_t, std::string> ai_change_shared(const std::string& chatId, i64 startedAt,
+                                                        const std::map<std::size_t, std::string>& files);
+    std::string ai_change_scene_sharers(const std::string& chatId, const ChatItem& run);
+    void ai_change_refused(const std::vector<std::string>& refused);
+    // "Compare" (ai_compare.cpp): the viewport as it was when a run started, beside it as it is now.
+    void ai_compare_take(const std::string& checkpoint);
+    AiCompareButton ai_compare_button(const ChatItem& run);
+    void ai_compare_toggle(std::size_t item);
+    void ai_compare_close();
+    void ai_compare_poll();
+    void draw_ai_compare(ImVec2 min, ImVec2 size);
+    AiComparison aiCompare_;
+    struct {
+        EditorCamera camera;
+        bool free = false, placed = false, hud = true;
+    } aiCompareWas_;                                        // the person's view while a comparison is open
+    std::uint32_t aiCompareImage_ = 0, aiCompareView_ = 0;  // the texture of the picture of before
+    std::string aiCompareProject_;
+    std::uint64_t vpDrawnFrame_ = 0;  // the uiFrame_ the viewport last showed the scene
+    void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
+    bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
     void ai_on_files_dropped();  // sokol file drop: images become pending attachments of the active chat
     void ai_attach_path(const std::string& path);
@@ -2001,7 +2054,8 @@ public:
     bool gfxUp_ = false;
     bool uiUp_ = false;
     bool dirty_ = false;
-    std::uint64_t sceneEdits_ = 0;  // grows with every edit of the open scene (note_scene_edit)
+    std::uint64_t sceneEdits_ = 0;    // grows with every edit of the open scene (note_scene_edit)
+    std::uint64_t aiSceneEdits_ = 0;  // those of them the assistant's chats made
     PlayState play_ = PlayState::Edit;
     struct PlayRun {
         bool active = false;
@@ -2340,51 +2394,36 @@ public:
     AutoPlayJob autoPlay_;
     std::optional<AutoPlayOutcome> autoPlayLast_;  // the last run's outcome (an error stays under the button)
     double autoPlaySeconds_ = kAutoPlayDefaultSeconds;
-    // Review window
+    // Review sheets
     struct ReviewDeadTexture {
         std::uint32_t image = 0, view = 0;
         std::uint64_t frame = 0;
     };
-    struct ReviewUi {
-        bool show = false, wasShown = false, focus = false, listDirty = true, sheetDirty = false;
+    struct ReviewUi : ReviewState {  // what the view shows (review_view.h), and what the Editor keeps behind it
+        int askN = 0;                // the number to ask for once the sheet shown is read
+        int blockRequests = 0;       // sheets the reader still reads for the conversation
+        bool wasShown = false, listDirty = true, sheetDirty = false;
         std::uint64_t gen = 1;       // the listing's generation (a project switch bumps it): older results are dropped
         std::uint64_t sheetGen = 1;  // the shown sheet's generation (another sheet bumps it): its manifest and pictures
-        bool listLoading = false, listLoaded = false;
-        std::vector<ReviewListRow> rows;
-        std::vector<ReviewHistoryRow> history;
-        std::map<std::string, std::string>
-            superseded;  // review_superseded(rows): an older candidates sheet -> the newest of its slot
-        std::string listError;
-        std::string sheetId;  // the sheet shown ("" = the first in the list)
-        bool sheetLoading = false;
-        std::optional<ReviewSheetView> sheet;
-        std::string sheetError;
-        int selected = 0;
-        int tab = 0, tabSet = -1;  // 0 Sheet, 1 Compare, 2 History; tabSet selects one next frame
-        float zoom = 0;            // 0 = fit the window, else the scale of sheet.png
-        int compareA = 1, compareB = 2;
-        bool compareSource = true;  // the candidates' own pictures (image items), else the thumbnails
+        std::uint64_t build = 0;     // counts the builds of the view: a texture knows the last one that used it
         std::map<std::string, ReviewTextureSlot> textures;
         std::deque<ReviewLoaded> uploads;  // decoded pictures waiting for their frame (one upload a frame)
         // the pick
-        bool confirmRequest = false, confirmOpen = false, keepFiles = false, pickPending = false;
+        bool confirmOpen = false, keepFiles = false, pickPending = false;
         std::optional<ReviewSheetView>
             pickSheet;            // the sheet a running pick answers (a copy: the shown one can change meanwhile)
         ReviewPickPlan pickPlan;  // ...its command and arguments
         int pickN = 0;
-        std::uint64_t confirmFrame = 0;
         int confirmN = 0;
         std::string note;
-        ReviewPickPlan plan;
-        std::string pickMessage;  // what the last pick did (or why it failed)
-        bool pickBad = false;
-        std::vector<std::string> pickLines;  // its moved files and warnings
         // the Level generator's sheet of seeds
         int seedsCount = kReviewSeedsDefault;
     };
     ReviewUi review_;
     std::vector<ReviewDeadTexture> reviewGraveyard_;
     ReviewLoader reviewLoader_;
+    ReviewNodes reviewNodes_, reviewPickNodes_;  // what the last build of the view and of its question declared
+    ReviewPickChoice reviewChoice_ = ReviewPickChoice::None;  // answered after the shell's build
     ChildCommandJob reviewSeedsJob_;
     ChildCommandJob
         reviewPickJob_;  // review.pick / assets.pick: they move files (with retries on Windows) and write manifests
@@ -2485,8 +2524,9 @@ public:
     std::unordered_map<std::string, ImageSizeEntry> imageSizes_;
 
     // console
-    std::shared_ptr<class LogPanel> log_;    // what the toolkit's Log remembers (log_panel.cpp)
-    std::shared_ptr<struct AiDock> aiDock_;  // the AI Assistant panel and what it shows (ai_editor.h)
+    std::shared_ptr<class LogPanel> log_;               // what the toolkit's Log remembers (log_panel.cpp)
+    std::shared_ptr<struct AiDock> aiDock_;             // the AI Assistant panel and what it shows (ai_editor.h)
+    std::shared_ptr<struct AiChangesState> aiChanges_;  // what each run changed (ai_changes_editor.cpp)
 
     // validation / docs
     std::shared_ptr<struct ConsoleViews> views_;  // the Console's tabs, the plays' view and the validation report
@@ -2719,12 +2759,13 @@ public:
     // that checkpoint puts the world back as ONE undo step. Memory only; after a restart the scene is read from disk instead.
     struct SceneAtCheckpoint {
         std::string id, scenePath;
-        Json scene;
+        std::shared_ptr<const Json> scene;  // shared with the thread that reads what a run changed
         bool dirty = false;
+        std::uint64_t othersEdits = 0;  // sceneEdits_ without the chats' when it was taken
     };
     std::vector<SceneAtCheckpoint> aiScenes_;
     struct AiRevertRequest {
-        bool open = false, shown = false, undo = false;
+        bool open = false, undo = false;
         std::string chatId, target, error;
         int item = -1, laterRuns = 0;
         CheckpointDiff diff;
@@ -2732,6 +2773,8 @@ public:
         std::set<std::string> own;  // the files of the run and of its chat's later runs
         std::string scene;          // the open scene's file when the run (or a later one of the chat) changed the scene
     } aiRevert_;
+    AiRevertChoice aiRevertChoice_ = AiRevertChoice::None;            // pressed in this build, done after it
+    std::vector<std::pair<std::string, std::string>> aiRevertNodes_;  // the autotest's names of its buttons
     // The review job in progress (ai_review.cpp): N reviewers one after another, each in the same chat tab.
     struct AiReviewJob {
         bool active = false;

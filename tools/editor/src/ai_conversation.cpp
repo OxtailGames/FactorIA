@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "fa/ai/config.h"
+#include "project_browser_model.h"
 
 namespace fa::editor {
 
@@ -474,7 +475,8 @@ bool same_block(const AiBlock& a, const AiBlock& b) {
            a.isError == b.isError && a.user == b.user && a.plain == b.plain && a.tool == b.tool && a.files == b.files &&
            a.sceneChanged == b.sceneChanged && a.reverted == b.reverted && a.undone == b.undone &&
            a.isUndo == b.isUndo && a.state.token == b.state.token && a.info == b.info && a.markdown == b.markdown &&
-           a.detail == b.detail && a.text == b.text && a.pictures == b.pictures;
+           a.detail == b.detail && a.text == b.text && a.pictures == b.pictures && a.changes == b.changes &&
+           a.marks == b.marks && a.row == b.row;
 }
 
 std::string file_lines(const ChatItem& c, bool everything) {
@@ -579,7 +581,14 @@ int ai_code_tokens(std::string_view lang, std::string_view line, int state, std:
 
 // ---- the blocks ------------------------------------------------------------------------------------------------------
 
-AiConversation::Stamp AiConversation::stamp_of(const ChatItem& c) {
+AiChanges AiConversation::changes_of(const ChatItem& c, std::uint32_t index) const {
+    if (!changes_ || c.kind != ChatItem::Kind::Run || c.checkpointId.empty()) return {};
+    // Asked for the last run, and for one the person unfolded, folded or acted on: folded, it keeps its marks.
+    if (index != lastRun_ && !openRuns_.contains(index) && !acted_.contains(index)) return {};
+    return changes_(c);
+}
+
+AiConversation::Stamp AiConversation::stamp_of(const ChatItem& c, std::uint32_t index) const {
     Stamp s;
     s.kind = c.kind;
     s.text = c.text.size();
@@ -588,6 +597,13 @@ AiConversation::Stamp AiConversation::stamp_of(const ChatItem& c) {
     s.done = c.done;
     s.error = c.isError;
     s.undone = c.undone;
+    if (c.kind == ChatItem::Kind::Run) {
+        const AiChanges of = changes_of(c, index);
+        s.model = of.model.get();
+        s.marks = of.marks.get();
+        s.ask = of.question.empty() ? 0 : std::hash<std::string>{}(of.question);
+        s.last = index == lastRun_;
+    }
     return s;
 }
 
@@ -663,14 +679,158 @@ void AiConversation::build(const ChatItem& c, std::uint32_t index, std::vector<A
             b.reverted = !c.revertedBy.empty();
             b.undone = c.undone;
             b.isUndo = c.isUndo;
-            b.text = c.kind == ChatItem::Kind::Revert ? c.text : std::string();
+            if (c.kind == ChatItem::Kind::Run) {
+                build_run(c, index, std::move(b), out);
+                break;
+            }
+            b.text = c.text;
             if (b.files) b.text += (b.text.empty() ? "" : "\n") + file_lines(c, b.open);
             b.markdown = b.text;
             out.push_back(std::move(b));
             break;
         case ChatItem::Kind::Info:
-        case ChatItem::Kind::Error: read_text(c, index, 0, AiMarkState{}, 0, out); break;
+        case ChatItem::Kind::Error: {
+            read_text(c, index, 0, AiMarkState{}, 0, out);
+            if (c.sheet.empty() || c.images.empty() || out.empty()) break;
+            AiBlock p;
+            p.kind = AiBlockKind::Picture;
+            p.item = index;
+            p.sub = out.back().sub + 1;
+            p.depth = c.depth;
+            p.info = c.sheet;  // a review sheet's thumbnails, numbered: a press picks
+            p.pictures = c.images;
+            p.text = p.markdown = c.sheet;
+            out.push_back(std::move(p));
+            break;
+        }
     }
+}
+
+// The heading of a run's changes and, unfolded with a model, its groups and entries. A block each: what a view lays
+// out is what it shows, however many there are.
+void AiConversation::build_run(const ChatItem& c, std::uint32_t index, AiBlock head, std::vector<AiBlock>& out) const {
+    const AiChanges of = changes_of(c, index);
+    const auto user = openRuns_.find(index);
+    if (!of.model || of.model->changes.empty()) {
+        // The names of the files, as ever. A run whose model was not asked for yet can be unfolded to ask.
+        const bool asked = index == lastRun_ || user != openRuns_.end() || acted_.contains(index);
+        if (changes_ && !c.checkpointId.empty() && !asked) head.folds = true;
+        head.open = head.folds && user != openRuns_.end() && user->second;
+        if (head.files) head.text = file_lines(c, head.open);
+        head.markdown = head.text;
+        out.push_back(std::move(head));
+        return;
+    }
+    const ChangeModel& m = *of.model;
+    const std::shared_ptr<const ChangeMarks> marks = of.marks ? of.marks : std::make_shared<const ChangeMarks>();
+    std::uint32_t unmarked = 0;  // what is left to look at
+    for (std::size_t i = 0; i < m.changes.size(); ++i) unmarked += marks->of(i) == ChangeMark::None ? 1u : 0u;
+    const bool allMarked = unmarked == 0;
+    head.row = unmarked;
+    head.changes = of.model;
+    head.marks = marks;
+    head.folds = true;
+    head.open = user != openRuns_.end() ? user->second : index == lastRun_ && !allMarked;
+    const AiBlock shape = [&] {
+        AiBlock b;
+        b.item = index;
+        b.depth = head.depth;
+        b.changes = head.changes;
+        b.marks = head.marks;
+        b.reverted = head.reverted;
+        b.continued = true;
+        b.plain = true;
+        return b;
+    }();
+    const bool open = head.open;
+    out.push_back(std::move(head));
+    std::uint32_t sub = 1;
+    const auto add = [&](AiBlockKind kind, std::uint32_t row, std::string text) {
+        AiBlock b = shape;
+        b.kind = kind;
+        b.sub = sub++;
+        b.row = row;
+        b.text = std::move(text);  // copied as it is, as Markdown too (no second string for thousands of rows)
+        out.push_back(std::move(b));
+    };
+    if (!of.question.empty()) {
+        add(AiBlockKind::ChangeAsk, 0, of.question);
+        out.back().continued = false;
+    }
+    if (!open) return;
+    const std::size_t rows = out.size();
+    out.reserve(out.size() + m.groups.size() + 2);  // no block is moved twice while thousands are made
+    for (std::uint32_t g = 0; g < m.groups.size(); ++g) {
+        const ChangeGroup& group = m.groups[g];
+        if (group.first >= m.changes.size()) continue;
+        const bool toggled = toggled_.count((std::uint64_t(index) << 32) | g) > 0;
+        const bool unfolds = !group.isFile || !m.changes[group.first].lines.empty();
+        const bool unfolded = unfolds && toggled != (!group.isFile && m.changes.size() <= kOpenEntries);
+        std::string title = group.title;
+        if (group.isFile) {
+            const Change& file = m.changes[group.first];
+            if (file.text)
+                title += " +" + std::to_string(file.linesAdded) + " -" + std::to_string(file.linesRemoved);
+            else
+                title += "  " + size_text(file.sizeBefore) + " -> " + size_text(file.sizeAfter);
+        }
+        add(AiBlockKind::ChangeGroup, g, std::move(title));
+        out.back().open = unfolded;
+        out.back().folds = unfolds;
+        if (!unfolded) continue;
+        const std::size_t end = std::min<std::size_t>(m.changes.size(), std::size_t(group.first) + group.count);
+        if (group.isFile) {
+            const Change& file = m.changes[group.first];
+            std::string text;
+            std::size_t lines = 0;
+            bool more = false;
+            const auto flush = [&] {
+                add(AiBlockKind::Code, group.first, std::move(text));
+                out.back().info = "diff";
+                out.back().continued = more;
+                out.back().depth += 1;
+                more = true;
+                text.clear();
+                lines = 0;
+            };
+            for (const ChangeLine& line : file.lines) {
+                if (lines) text += '\n';
+                text += line.op;
+                text += line.text;
+                if (++lines == kChunkLines) flush();
+            }
+            if (lines) flush();
+            continue;
+        }
+        for (std::size_t i = group.first; i < end; ++i) {
+            const Change& change = m.changes[i];
+            std::string text = change.component;
+            if (!change.field.empty()) text += "." + change.field;
+            if (change.kind == ChangeKind::Field) text += ": " + change.beforeText + " -> " + change.afterText;
+            add(AiBlockKind::ChangeEntry, static_cast<std::uint32_t>(i), std::move(text));
+        }
+    }
+    if (m.omitted || m.noScene || m.noCheckpoint) {
+        add(AiBlockKind::ChangeNote, 0, std::string());
+        out.back().info = m.noCheckpoint ? "noCheckpoint" : m.noScene ? "noScene" : "omitted";
+        out.back().files = static_cast<int>(std::min<std::size_t>(m.omitted, 1000000000));
+    }
+    // The heading and its buttons are out of view under a long list: the buttons are at its end too.
+    if (out.size() - rows > kFootAfter && !shape.reverted) add(AiBlockKind::ChangeFoot, unmarked, std::string());
+}
+
+void AiConversation::rebuild(std::uint32_t index, const std::vector<ChatItem>& items) {
+    if (index >= items.size() || index >= items_.size()) return;
+    drop_asks();
+    Item& item = items_[index];
+    std::vector<AiBlock> made;
+    build(items[index], index, made);
+    const std::size_t before = item.count;
+    item.count = made.size();
+    item.stamp = stamp_of(items[index], index);
+    put(item.first, before, made);
+    for (std::size_t i = index + 1; i < items_.size(); ++i) items_[i].first = items_[i].first + item.count - before;
+    append_asks();
 }
 
 void AiConversation::put(std::size_t first, std::size_t count, std::vector<AiBlock>& made) {
@@ -717,7 +877,7 @@ void AiConversation::grow(const ChatItem& c, std::uint32_t index) {
     const std::size_t count = item.count - keep;
     item.count = keep + made.size();
     put(item.first + keep, count, made);
-    item.stamp = stamp_of(c);
+    item.stamp = stamp_of(c, index);
 }
 
 void AiConversation::set_labels(const AiLabels& labels) {
@@ -727,11 +887,17 @@ void AiConversation::set_labels(const AiLabels& labels) {
 }
 
 bool AiConversation::sync(const std::vector<ChatItem>& items, std::size_t budget) {
+    lastRun_ = UINT32_MAX;
+    for (std::size_t i = items.size(); i-- > 0;)
+        if (items[i].kind == ChatItem::Kind::Run) {
+            lastRun_ = static_cast<std::uint32_t>(i);
+            break;
+        }
     // Nothing new: nothing is made again (this runs at every build, with a question pending too).
     const auto unchanged = [&] {
         if (relabel_ || items.size() != items_.size()) return false;
         for (std::size_t i = 0; i < items.size(); ++i)
-            if (!(stamp_of(items[i]) == items_[i].stamp)) return false;
+            if (!(stamp_of(items[i], static_cast<std::uint32_t>(i)) == items_[i].stamp)) return false;
         return true;
     };
     if (unchanged()) return true;
@@ -739,6 +905,9 @@ bool AiConversation::sync(const std::vector<ChatItem>& items, std::size_t budget
     if (items.size() < items_.size()) {
         const std::size_t end = items_[items.size()].first;
         openItems_.erase(openItems_.lower_bound(static_cast<std::uint32_t>(items.size())), openItems_.end());
+        openRuns_.erase(openRuns_.lower_bound(static_cast<std::uint32_t>(items.size())), openRuns_.end());
+        acted_.erase(acted_.lower_bound(static_cast<std::uint32_t>(items.size())), acted_.end());
+        toggled_.erase(toggled_.lower_bound(std::uint64_t(items.size()) << 32), toggled_.end());
         blocks_.resize(end);
         items_.resize(items.size());
         changedFrom_ = std::min(changedFrom_, end);
@@ -749,7 +918,7 @@ bool AiConversation::sync(const std::vector<ChatItem>& items, std::size_t budget
     for (std::size_t i = 0; i < items_.size(); ++i) {
         Item& item = items_[i];
         item.first = static_cast<std::size_t>(std::ptrdiff_t(item.first) + moved);
-        const Stamp now = stamp_of(items[i]);
+        const Stamp now = stamp_of(items[i], static_cast<std::uint32_t>(i));
         if (now == item.stamp && !relabel_) continue;
         Stamp grown = item.stamp;
         grown.text = now.text;
@@ -773,7 +942,7 @@ bool AiConversation::sync(const std::vector<ChatItem>& items, std::size_t budget
     for (std::size_t i = items_.size(), read = 0; i < items.size() && read < std::max<std::size_t>(budget, 1); ++i) {
         made.clear();
         build(items[i], static_cast<std::uint32_t>(i), made);
-        items_.push_back({blocks_.size(), made.size(), stamp_of(items[i])});
+        items_.push_back({blocks_.size(), made.size(), stamp_of(items[i], static_cast<std::uint32_t>(i))});
         put(blocks_.size(), 0, made);
         read += items[i].text.size() + 64;  // (a message with no text costs something too)
     }
@@ -821,6 +990,10 @@ void AiConversation::clear() {
     items_.clear();
     asks_.clear();
     openItems_.clear();
+    openRuns_.clear();
+    acted_.clear();
+    toggled_.clear();
+    lastRun_ = UINT32_MAX;
     askBlocks_ = 0;
     changedFrom_ = 0;
     ++revision_;
@@ -841,16 +1014,25 @@ std::optional<std::size_t> AiConversation::find(std::uint32_t item, std::uint32_
 
 void AiConversation::set_open(std::size_t i, bool open, const std::vector<ChatItem>& items) {
     if (i >= blocks_.size()) return;
-    AiBlock& b = blocks_[i];
+    const AiBlock& b = blocks_[i];
     if ((b.kind != AiBlockKind::Tool && b.kind != AiBlockKind::Thinking && !b.folds) || b.open == open) return;
-    if (open)
-        openItems_.insert(b.item);
-    else
-        openItems_.erase(b.item);
-    if (b.item >= items.size() || b.item >= items_.size()) return;
-    std::vector<AiBlock> made;
-    build(items[b.item], b.item, made);
-    if (made.size() == 1) put(i, 1, made);
+    const std::uint32_t item = b.item;
+    if (b.kind == AiBlockKind::ChangeGroup) {
+        const std::uint64_t key = (std::uint64_t(item) << 32) | b.row;
+        if (!toggled_.erase(key)) toggled_.insert(key);
+    } else if (b.kind == AiBlockKind::Change) {
+        openRuns_[item] = open;
+    } else if (open) {
+        openItems_.insert(item);
+    } else {
+        openItems_.erase(item);
+    }
+    rebuild(item, items);
+}
+
+void AiConversation::set_item_open(std::uint32_t item, bool open, const std::vector<ChatItem>& items) {
+    openRuns_[item] = open;
+    rebuild(item, items);
 }
 
 std::string AiConversation::code_of(std::size_t i) const {

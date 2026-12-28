@@ -516,6 +516,6 @@ panel that is ported, comes or goes changes both.
 | Play on phone | ImGui window | Devices |
 | Art check | toolkit view | Image |
 | Animation sheets | ImGui window | Animation |
-| Review | ImGui window | AI Assistant |
+| Review | toolkit view | AI Assistant |
 
 25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 14 of the 56.

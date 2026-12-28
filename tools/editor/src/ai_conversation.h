@@ -8,12 +8,15 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "ai_changes.h"
 #include "ai_chat.h"
 #include "fa/toolui/text_highlight.h"
 
@@ -27,10 +30,15 @@ enum class AiBlockKind : std::uint8_t {
     List,
     Table,
     Picture,
-    Tool,      // a tool call, folded
-    Thinking,  // the model's reasoning, folded
-    Change,    // what a run changed
-    Revert,    // a revert of a run
+    Tool,         // a tool call, folded
+    Thinking,     // the model's reasoning, folded
+    Change,       // what a run changed
+    ChangeGroup,  // of a run's model: an entity, the scene's settings or a file
+    ChangeEntry,  // and one of its entries
+    ChangeAsk,    // what changed since the run, asked before it is written over
+    ChangeNote,   // what the model leaves out
+    ChangeFoot,   // the buttons of the run's changes again, under a long list of rows
+    Revert,       // a revert of a run
     Permission,
     Candidates,
     Info,
@@ -84,6 +92,10 @@ struct AiBlock {
     // Change, Revert: what they say in their headline; `text` lists the files.
     int files = 0;
     bool sceneChanged = false, reverted = false, undone = false, isUndo = false;
+    // Change and the blocks under it: the model of the run (null: the files are only listed, in `text`).
+    std::shared_ptr<const ChangeModel> changes;
+    std::shared_ptr<const ChangeMarks> marks;
+    std::uint32_t row = 0;       // ChangeGroup: the group; ChangeEntry and a file's lines: the entry
     std::uint64_t revision = 0;  // another value: what it shows changed
 
     std::size_t srcBegin = 0;  // of the item's text, where the reading of this block starts
@@ -101,6 +113,14 @@ struct AiAsk {
 // the next line starts in; `out` may be null when only that is wanted.
 int ai_code_tokens(std::string_view lang, std::string_view line, int state, std::vector<toolui::TextToken>* out);
 
+// What is known about the changes of one run, beyond the files its chat item names.
+struct AiChanges {
+    std::shared_ptr<const ChangeModel> model;  // null: still being made or read, or there is none
+    std::shared_ptr<const ChangeMarks> marks;
+    std::string question;  // the names of what changed since the run, one a line: asked before writing over them
+};
+using AiChangesSource = std::function<AiChanges(const ChatItem& run)>;
+
 // The words of the model that are read, copied and saved nowhere: the view gives them in the language in use.
 struct AiLabels {
     std::string you = "You", assistant = "Assistant", arguments = "arguments", result = "result";
@@ -109,17 +129,21 @@ struct AiLabels {
 
 class AiConversation {
 public:
-    static constexpr std::size_t kChunkBytes = 2000;       // a paragraph, a list or a table longer is several blocks
-    static constexpr std::size_t kCodeChunkBytes = 4000;   // and so is code
-    static constexpr std::size_t kChunkLines = 40;         // of all of them
-    static constexpr std::size_t kShownArgs = 2000;        // bytes of a tool's arguments shown
-    static constexpr std::size_t kShownResult = 3000;      // and of its result, and of the reasoning
-    static constexpr std::size_t kCopyBytes = 8u << 20;    // of one copy
-    static constexpr std::size_t kShownFiles = 8;          // of a change that is folded, then how many more
+    static constexpr std::size_t kChunkBytes = 2000;      // a paragraph, a list or a table longer is several blocks
+    static constexpr std::size_t kCodeChunkBytes = 4000;  // and so is code
+    static constexpr std::size_t kChunkLines = 40;        // of all of them
+    static constexpr std::size_t kShownArgs = 2000;       // bytes of a tool's arguments shown
+    static constexpr std::size_t kShownResult = 3000;     // and of its result, and of the reasoning
+    static constexpr std::size_t kCopyBytes = 8u << 20;   // of one copy
+    static constexpr std::size_t kFootAfter = 6;     // rows of changes over which the buttons are repeated under them
+    static constexpr std::size_t kShownFiles = 8;    // of a change that is folded, then how many more
+    static constexpr std::size_t kOpenEntries = 12;  // a run of more changes starts with its groups folded
     static constexpr std::size_t kSyncBytes = 128u << 10;  // a view reads this much of new messages at each build
 
     // Other words make the blocks that hold them again at the next sync().
     void set_labels(const AiLabels& labels);
+    // Where the models of the runs come from: asked for the last run and for those the reader unfolds.
+    void set_changes(AiChangesSource source) { changes_ = std::move(source); }
     // Reads what the chat's items hold now. What did not change is not read again. Messages it did not have yet are
     // read until `budget` bytes of them went by (one at least): false when some are left for the next call.
     bool sync(const std::vector<ChatItem>& items, std::size_t budget = std::numeric_limits<std::size_t>::max());
@@ -131,6 +155,10 @@ public:
     const AiBlock& block(std::size_t i) const { return blocks_[i]; }
     std::optional<std::size_t> find(std::uint32_t item, std::uint32_t sub) const;
     void set_open(std::size_t i, bool open, const std::vector<ChatItem>& items);
+    // The same for the whole change block of a run, by its item.
+    void set_item_open(std::uint32_t item, bool open, const std::vector<ChatItem>& items);
+    // The person acted on the changes of this run: its marks stay in view after it stops being the last one.
+    void keep_model(std::uint32_t item) { acted_.insert(item); }
     std::size_t messages() const { return items_.size(); }
     // Grows with every change of any block.
     // The first block that changed, came or went since the last call; size() when none did. For the one view of it.
@@ -156,6 +184,11 @@ private:
         ChatItem::Kind kind = ChatItem::Kind::Info;
         std::size_t text = 0, reverted = 0, images = 0;
         bool done = false, error = false, undone = false;
+        // Of a run: what of its model is shown, and whether it is the last run.
+        const void* model = nullptr;
+        const void* marks = nullptr;
+        std::size_t ask = 0;
+        bool last = false;
         bool operator==(const Stamp&) const = default;
     };
     struct Item {
@@ -163,7 +196,11 @@ private:
         Stamp stamp;
     };
 
-    static Stamp stamp_of(const ChatItem& item);
+    Stamp stamp_of(const ChatItem& item, std::uint32_t index) const;
+    AiChanges changes_of(const ChatItem& item, std::uint32_t index) const;
+    void build_run(const ChatItem& item, std::uint32_t index, AiBlock head, std::vector<AiBlock>& out) const;
+    // The blocks of one item made again, after the reader folded or unfolded something of it.
+    void rebuild(std::uint32_t index, const std::vector<ChatItem>& items);
     void build(const ChatItem& item, std::uint32_t index, std::vector<AiBlock>& out) const;
     void read_text(const ChatItem& item, std::uint32_t index, std::size_t from, const AiMarkState& state,
                    std::uint32_t sub, std::vector<AiBlock>& out) const;
@@ -180,6 +217,11 @@ private:
     bool relabel_ = false;
     std::size_t askBlocks_ = 0;          // at the end of blocks_
     std::set<std::uint32_t> openItems_;  // the tool calls and reasonings unfolded
+    std::set<std::uint32_t> acted_;      // the runs whose changes the person acted on
+    AiChangesSource changes_;
+    std::map<std::uint32_t, bool> openRuns_;  // the change blocks the reader unfolded or folded
+    std::set<std::uint64_t> toggled_;         // groups (item << 32 | group) that are not as they start
+    std::uint32_t lastRun_ = UINT32_MAX;      // the item of the last run
     std::uint64_t revision_ = 0, moved_ = 0;
     std::size_t changedFrom_ = 0;  // see take_changed()
     mutable std::uint64_t parsed_ = 0;

@@ -32,7 +32,7 @@ void Editor::at_section_M6(AtScript& at) {
     // The Model panel's knobs (docs/editor/EDITOR_ANIMATION.md, "Model panel"): a document with a `width` knob that the base's size takes; the
     // knob's slider is dragged (the view follows while the mouse is down, one model.edit and one undo step when it is let go), Undo and Redo
     // walk it through the editor's stack, a node's bound parameter shows the knob and Unbind writes a plain value (one undo step), and the
-    // Variants form draws three variants (model.variants in a child factoria, then review.sheet) that open in the Review window. The child
+    // Variants form draws three variants (model.variants in a child factoria, then review.sheet) that open in the review sheets view. The child
     // runs only when a factoria executable is next to the editor or FA_FACTORIA_EXE names one; without it the panel's message says so, and
     // that is what is checked. Every wait is a condition, not a frame count.
     struct Ks {
@@ -256,7 +256,7 @@ void Editor::at_section_M6(AtScript& at) {
             for (int i = 1; i <= 3; ++i)
                 at_check(stdfs::exists(projectDir_ + "/" + dir + "/kit.v" + std::to_string(i) + ".model.json"),
                          "...variant " + std::to_string(i) + " is a document of its own");
-            at_check(review_.show && !review_.sheetId.empty(), "...and the sheet opened in the Review window");
+            at_check(review_.show && !review_.sheetId.empty(), "...and the sheet opened in the review sheets view");
         } else {
             at_check(modeler_.variantsBad && !modeler_.variantsMessage.empty(),
                      "with no factoria executable the form says so: " + modeler_.variantsMessage);
@@ -271,8 +271,7 @@ void Editor::at_section_M6(AtScript& at) {
     // (the command's teaching message). The command runs in a child factoria like the variants; without one the message is checked.
     step(2, [this, ks, dir, doc] {
         ks->undo = undo_depth();
-        // The Variants run opened the sheet in the Review window, which sits over the Model panel and takes the clicks meant
-        // for the Compare form (with no factoria executable no sheet opens, which is why it passed there).
+        // The Variants run opened the sheet in the assistant's panel: closed before the Compare form is driven.
         review_.show = false;
         const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
         at_check(b != nullptr, "the kit has a mesh to draw a reference from");

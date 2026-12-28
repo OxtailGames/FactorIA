@@ -1,5 +1,5 @@
 // Autotest sections R3, A3, T2, S3 and R4: the Level generator, paid asset calls, Play on phone, Play sessions and the
-// Review window.
+// Review sheets.
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
@@ -27,6 +27,7 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/play_auto.h"
+#include "ai_editor.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
 #include "imgui_internal.h"
@@ -851,7 +852,7 @@ void Editor::at_section_S3(AtScript& at) {
 
 void Editor::at_section_R4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // AI > Review... (docs/EDITOR.md, "Review window"): a sheet of four pictures made by a command (the way the AI makes one) is offered
+    // AI > Review... (docs/EDITOR.md, "Review sheets"): a sheet of four pictures made by a command (the way the AI makes one) is offered
     // in a toast without taking the focus; its button opens the window on that sheet. The digit 3 selects number 3, the arrows move,
     // Compare shows 1 and 2 side by side, Enter and the confirmation pick it through review.pick (the other three files move to the
     // drop folder), History shows the pick, and the Level generator's "Sheet of seeds" makes a sheet of its seeds in a child factoria
@@ -919,13 +920,13 @@ void Editor::at_section_R4(AtScript& at) {
                                      return t.actionId == "review:open-announced" &&
                                             t.text.find(rv->sheet) != std::string::npos;
                                  }),
-                     "...a toast offers to open " + rv->sheet + " in the Review window");
+                     "...a toast offers to open " + rv->sheet + " in the review sheets view");
         });
         click("review:open-announced");
         wait_for(sheet_ready);
         step(3, [this, rv] {
             at_check(review_.show && review_.sheetId == rv->sheet,
-                     "the toast's button opens the Review window on the sheet");
+                     "the toast's button opens the review sheets view on the sheet");
             at_check(review_.sheet && review_.sheet->items.size() == 4 && !review_.sheet->is_picked(),
                      "...four numbers, waiting for an answer");
             at_check(
@@ -940,11 +941,43 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.rows.size() == 1 && review_.rows[0].picked == 0,
                      "...as the one sheet waiting for an answer");
         });
+        // The chat whose run made a sheet shows it as a block of numbered thumbnails; a number asks to pick it.
+        step(2, [this, rv] {
+            close_review();  // back to the conversation
+            open_panel("ai");
+            review_announce_sheet(rv->sheet, "Which hero?", std::string(), "The AI", chat_.current().id);
+        });
+        auto in_chat = [this, rv] {
+            const std::vector<ChatItem>& items = chat_.current().items;
+            return std::any_of(items.begin(), items.end(), [&](const ChatItem& c) { return c.sheet == rv->sheet; });
+        };
+        wait_for(in_chat);
+        step(4, [this, rv, in_chat] {
+            at_check(in_chat() && at_shown("ai:sheet:" + rv->sheet + ":2"),
+                     "the conversation shows the sheet's numbered thumbnails");
+        });
+        snap("editor_ai_sheet_block.png");
+        step(3, [this, rv] {
+            const std::string name = "ai:sheet:" + rv->sheet + ":2";
+            if (aiDock_ && shell_)
+                for (const auto& [known, id] : aiDock_->panel.transcript().tracked())
+                    if (known == name) shell_->ui().set_focus(id);
+            if (shell_) shell_->ui().invalidate();
+        });
+        key(SAPP_KEYCODE_2);
+        wait_for([this] { return review_.confirmOpen; });
+        step(3, [this, rv] {
+            at_check(review_.show && review_.sheetId == rv->sheet && review_.confirmOpen && review_.confirmN == 2,
+                     "the key 2 on the block opens the sheet and asks before it picks number 2");
+        });
+        key(SAPP_KEYCODE_ESCAPE);
+        step(3, [this] { at_check(!review_.confirmOpen && !review_.sheet->is_picked(), "Escape picks nothing"); });
+        step(2, [] {});
         // AI > Review... closes and opens it again on the same sheet.
         click("menu:ai");
         step(3, [] {});
         click("menu:review");
-        step(3, [this] { at_check(!review_.show, "AI > Review... closes the window"); });
+        step(3, [this] { at_check(!review_.show, "AI > Review... goes back to the conversation"); });
         click("menu:ai");
         step(3, [] {});
         click("menu:review");
@@ -1087,7 +1120,7 @@ void Editor::at_section_R4(AtScript& at) {
             levelGenOpt_.n = 2;
             levelGenOpt_.seed = 5;
             review_.seedsCount = 3;
-            review_.show = false;  // on a small display it lies over the panel; the new sheet opens it again
+            review_.show = false;  // the new sheet shows the sheets again
             focus_window("Level generator");
         });
         // The panel has its place a frame after it opens: under the Inspector of a small display its buttons are below.
@@ -1117,7 +1150,7 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) return;
             at_check(review_.show && review_.sheet && review_.sheet->kind == "levelSeeds" &&
                          review_.sheet->items.size() == 3,
-                     "...and opens in the Review window: three levels");
+                     "...and opens in the review sheets view: three levels");
             at_check(review_.tab == 0, "...on its Sheet tab");
             rv->seedsSheet = review_.sheetId;
             review_.focus = true;
@@ -1212,7 +1245,7 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.sheet && review_superseded_by(review_.superseded, *review_.sheet).empty(),
                      "...the newest sheet of its slot");
             review_.focus = true;
-            review_.tabSet = 0;
+            review_.tab = 0;
         });
         step(3, [this] { review_.focus = true; });
         key(SAPP_KEYCODE_2);

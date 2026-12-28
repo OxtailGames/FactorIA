@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,6 +14,9 @@
 
 #include "ai_link.h"
 #include "ai_panel_view.h"
+#include "ai_revert_view.h"
+#include "review_model.h"
+#include "review_view.h"
 #include "fa/core/fs.h"
 #include "fa/platform/clipboard.h"
 #include "shell.h"
@@ -63,6 +67,7 @@ struct Window {
     std::array<bool, fa::editor::kShellPanels> on{};
     std::array<bool*, fa::editor::kShellPanels> flags{};
     std::vector<std::string> did;  // what the panel asked for, in order
+    std::function<void(toolui::Ui&)> over;
     double time = 0.0;
     static constexpr float kWidth = 1024.0f, kHeight = 800.0f;
 
@@ -129,6 +134,7 @@ struct Window {
         ui.open("host", area);
         panel.declare(ui, state, host);
         ui.close();
+        if (over) over(ui);  // what the editor declares over the whole window
         shell.end(flags);
     }
     void settle() {
@@ -309,6 +315,107 @@ TEST_CASE("the AI panel: Revert is on the run's block, and off while the chat ma
     CHECK(window.did.empty());
 }
 
+TEST_CASE("the AI panel: Compare on a run that changed the scene, off with its reason when there is no picture") {
+    Window window("fa_ai_panel_compare");
+    ChatItem run = said(ChatItem::Kind::Run, "");
+    run.checkpointId = "c1";
+    run.sceneChanged = true;
+    fa::editor::AiCompareButton compare;
+    window.host.compare = [&](std::size_t) { return compare; };
+    window.host.change = [&](std::size_t item, std::size_t, std::size_t, const std::string& act) {
+        window.did.push_back(act + " " + std::to_string(item));
+    };
+    window.items = {said(ChatItem::Kind::User, "change it"), run};
+    window.settle();
+    CHECK(window.click_at("ai:change:compare"));
+    CHECK(window.asked("compare 1"));
+    compare.open = true;
+    window.state.busy = true;  // looking is not writing: it can be while the chat works
+    window.settle();
+    CHECK(window.button("Close comparison"));
+    window.did.clear();
+    using toolui::operator""_k;
+    compare = {false, "editor.ai.changes.compareNone"_k};
+    window.settle();
+    const toolui::Node* off = window.at("ai:change:compare");
+    REQUIRE(off);
+    CHECK_FALSE(off->enabled);
+    CHECK_FALSE(off->reason.empty());
+    window.click(*off);
+    CHECK(window.did.empty());
+}
+
+TEST_CASE("the AI panel: Revert asks with what goes back, what cannot, and the other chats' files") {
+    using fa::editor::AiRevertChoice;
+    Window window("fa_ai_revert_ask");
+    fa::CheckpointDiff diff;
+    diff.modified = {"scripts/a.js", "scripts/b.js"};
+    diff.added = {"scripts/new.js"};
+    fa::editor::RevertPlan plan;
+    fa::editor::AiRevertView view{false, &diff, &plan, 1};
+    std::vector<std::pair<std::string, std::string>> nodes;
+    std::optional<AiRevertChoice> chosen;
+    bool open = true;
+    window.over = [&](toolui::Ui& ui) {
+        if (!open) return;
+        nodes.clear();
+        const AiRevertChoice now = fa::editor::declare_ai_revert(ui, view, &nodes);
+        if (now == AiRevertChoice::None) return;
+        chosen = now;
+        open = false;
+        ui.invalidate();
+    };
+    const auto ask = [&] {
+        open = false;
+        window.settle();
+        chosen.reset();
+        open = true;
+        window.shell.ui().invalidate();
+        window.settle();
+    };
+    const auto node = [&](const std::string& name) -> const toolui::Node* {
+        for (const auto& [known, id] : nodes)
+            if (known == name) return window.shell.ui().find(id);
+        return nullptr;
+    };
+    ask();
+    CHECK(window.says("2 files written back to their earlier content"));
+    CHECK(window.says("1 file deleted"));
+    CHECK(window.says("Added since, to be deleted: scripts/new.js"));
+    CHECK(window.says("the later run is taken back too"));
+    CHECK(window.says("edited by hand"));
+    CHECK(window.still());
+    CHECK(node("ai:revert:confirm-all") == nullptr);
+    window.press(UiKey::Enter);  // the keyboard starts on the way out: Return reverts nothing
+    CHECK(chosen == AiRevertChoice::Cancel);
+    ask();
+    window.press(UiKey::Escape);
+    CHECK(chosen == AiRevertChoice::Cancel);
+    ask();
+    REQUIRE(node("ai:revert:confirm"));
+    window.click(*node("ai:revert:confirm"));
+    CHECK(chosen == AiRevertChoice::Revert);
+
+    plan.whole = false;
+    plan.shared = {{"scripts/b.js", {"Doors"}}};
+    plan.running = {"Lights"};
+    plan.sceneShared = true;
+    ask();
+    CHECK(window.says("scripts/b.js  (\"Doors\")"));
+    CHECK(window.says("Still running: \"Lights\""));
+    CHECK(window.says("The open scene was edited by another chat as well."));
+    CHECK(window.button("Revert, keep their changes"));
+    REQUIRE(node("ai:revert:confirm-all"));
+    window.click(*node("ai:revert:confirm-all"));
+    CHECK(chosen == AiRevertChoice::RevertAll);
+
+    view.undo = true;
+    ask();
+    CHECK(window.button("Undo revert"));
+    CHECK(node("ai:revert:confirm-all") == nullptr);
+    CHECK(node("ai:revert:cancel") != nullptr);
+}
+
 TEST_CASE("the AI panel: after Stop the play session can be attached") {
     Window window("fa_ai_panel_notice");
     window.settle();
@@ -467,4 +574,266 @@ TEST_CASE("a link or a picture of a chat goes to the web, the project or an enti
         CHECK_FALSE(fa::editor::ai_picture_file(root, "scripts/out.txt"));
     }
     stdfs::remove_all(base);
+}
+
+namespace {
+
+fa::editor::ReviewSheetView sheet_of_four() {
+    Json items = Json::array();
+    for (int i = 0; i < 4; ++i)
+        items.push_back({{"n", i + 1},
+                         {"type", "image"},
+                         {"label", "hero " + std::to_string(i + 1)},
+                         {"source", "art/hero" + std::to_string(i + 1) + ".png"},
+                         {"thumb", "item-" + std::to_string(i + 1) + ".png"},
+                         {"info", "48x32"},
+                         {"ok", true},
+                         {"candidate", true},
+                         {"cell", {{"x", 10 + 100 * i}, {"y", 30}, {"w", 90}, {"h", 100}}}});
+    return fa::editor::review_sheet_view(
+        {{"id", "sheet-0002"},
+         {"label", "Which hero?"},
+         {"createdAt", "today"},
+         {"sheet",
+          {{"file", ".factoria/review/sheet-0002/sheet.png"}, {"width", 420}, {"height", 140}, {"columns", 4}}},
+         {"items", items}});
+}
+
+}  // namespace
+
+TEST_CASE("the AI panel: the review sheets are picked with the keys and the pointer, compared and remembered") {
+    Window window("fa_ai_sheets");
+    fa::editor::ReviewState view;
+    view.show = view.listLoaded = true;
+    view.sheetId = "sheet-0002";
+    view.rows = {{"sheet-0002", "Which hero?", "today", "", "", "", 4, 0},
+                 {"sheet-0001", "Older", "yesterday", "assetCandidates", "b", "assets/hero.png", 2, 1}};
+    view.sheet = sheet_of_four();
+    fa::editor::ReviewNodes nodes;
+    std::vector<std::string> read;
+    fa::editor::ReviewViewHost host;
+    std::string refusal;
+    host.picture = [&](const std::string& key, const stdfs::path&, int, bool, bool may) {
+        if (may) read.push_back(key);
+        return fa::editor::ReviewPicture{1, 420.0f, 140.0f, {}};
+    };
+    host.refusal = [&](int) { return refusal; };
+    host.show = [&](const std::string& id) { window.did.push_back("show " + id); };
+    host.pick = [&](int n) { window.did.push_back("pick " + std::to_string(n)); };
+    host.refresh = [&] { window.did.push_back("refresh"); };
+    host.back = [&] { window.did.push_back("back"); };
+    window.state.sheetsShown = true;
+    window.host.sheets = [&](toolui::Ui& ui) {
+        nodes.clear();
+        fa::editor::declare_review(ui, view, stdfs::path("project"), host, nodes);
+    };
+    const auto node = [&](const std::string& name) -> const toolui::Node* {
+        for (const auto& [known, id] : nodes)
+            if (known == name) return window.shell.ui().find(id);
+        return nullptr;
+    };
+    const auto press = [&](const std::string& name) {
+        REQUIRE_MESSAGE(node(name), name);
+        window.click(*node(name));
+    };
+    const auto did = [&] { return window.did.empty() ? std::string() : window.did.back(); };
+    view.focus = true;
+    view.selected = 1;
+    window.settle();
+    CHECK(window.still());
+    CHECK_FALSE(view.focus);
+    for (const std::string name :
+         {"review:window", "review:refresh", "review:back", "review:row:sheet-0002", "review:tab:Sheet",
+          "review:picture", "review:item:4", "review:selection", "review:pick"})
+        CHECK_MESSAGE(node(name), name);
+    CHECK(window.says("Waiting for an answer"));
+
+    // The keys: a number or the arrows select, the same number again or Enter asks to pick it.
+    window.press(UiKey::Right);
+    CHECK(view.selected == 2);
+    window.press(UiKey::End);  // not one of its keys
+    CHECK(view.selected == 2);
+    const std::size_t before = window.did.size();
+    window.press(UiKey::Num4);
+    CHECK(view.selected == 4);
+    CHECK(window.did.size() == before);
+    window.press(UiKey::Enter);
+    CHECK(did() == "pick 4");
+    // The pointer: a press selects, a second one asks.
+    press("review:item:2");
+    CHECK(view.selected == 2);
+    press("review:item:2");
+    CHECK(did() == "pick 2");
+    press("review:pick");
+    CHECK(did() == "pick 2");
+    refusal = "A pick is running: wait for it to finish.";
+    window.did.clear();
+    window.shell.ui().invalidate();
+    window.settle();
+    press("review:pick");
+    CHECK(window.did.empty());
+    refusal.clear();
+    press("review:zoom-in");
+    CHECK(view.zoom > 0.5f);
+    press("review:zoom-actual");
+    CHECK(view.zoom == doctest::Approx(1.0f));
+    press("review:zoom-fit");
+    CHECK(view.zoom == 0.0f);
+    press("review:row:sheet-0001");
+    CHECK(did() == "show sheet-0001");
+    press("review:refresh");
+    CHECK(did() == "refresh");
+    press("review:back");
+    CHECK(did() == "back");
+
+    // Compare: two numbers, their own pictures or the thumbnails.
+    press("review:tab:Compare");
+    CHECK(view.tab == 1);
+    press("review:cmp-a:3");
+    press("review:cmp-b:4");
+    CHECK(view.compareA == 3);
+    CHECK(view.compareB == 4);
+    CHECK(node("review:cmp-picture-a"));
+    CHECK(node("review:cmp-title-b"));
+    CHECK(std::ranges::count(read, "src:3") > 0);
+    read.clear();
+    press("review:cmp-source");
+    CHECK_FALSE(view.compareSource);
+    CHECK(std::ranges::count(read, "thumb:3") > 0);
+    view.compareSource = true;
+    view.pickBusy = true;  // a pick is moving the files: none of them is opened
+    read.clear();
+    window.shell.ui().invalidate();
+    window.settle();
+    CHECK(std::ranges::count(read, "src:3") == 0);
+    view.pickBusy = false;
+    press("review:cmp-pick-b");
+    CHECK(did() == "pick 4");
+    CHECK(window.still());
+
+    // History: what was picked, what moved, and the sheet again.
+    fa::editor::ReviewHistoryRow past;
+    past.id = "sheet-0001";
+    past.label = "Older";
+    past.who = "you";
+    past.n = 1;
+    past.count = 2;
+    past.pickedLabel = "b";
+    past.note = "round";
+    past.dropped = {{2, "c", "art/c.png", ".factoria/review/dropped/sheet-0001/c.png", "expired"}};
+    view.history = {past};
+    view.pickMessage = "Picked #1.";
+    view.pickLines = {"one", "two", "three", "four", "five"};
+    press("review:tab:History");
+    CHECK(view.tab == 2);
+    CHECK(window.says("picked by you"));
+    CHECK(window.says("Note: round"));
+    CHECK(window.says("(expired)"));
+    press("review:history-open:sheet-0001");
+    CHECK(did() == "show sheet-0001");
+    CHECK(view.tab == 0);
+    window.shell.ui().invalidate();
+    window.settle();
+    CHECK(node("review:pick-message"));
+    CHECK(window.says("and 2 more lines"));
+    CHECK(window.still());
+}
+
+TEST_CASE("the AI panel: a pick is asked with the files it moves, a note cut to size, and nothing on Escape") {
+    using fa::editor::ReviewPickChoice;
+    Window window("fa_ai_sheet_pick");
+    const fa::editor::ReviewSheetView sheet = sheet_of_four();
+    bool open = false, keep = false;
+    std::string note;
+    std::optional<ReviewPickChoice> chosen;
+    fa::editor::ReviewNodes nodes;
+    window.over = [&](toolui::Ui& ui) {
+        if (!open) return;
+        nodes.clear();
+        const fa::editor::ReviewPickPlan plan = fa::editor::review_pick_plan(sheet, 2, !keep, note);
+        const ReviewPickChoice now = fa::editor::declare_review_pick(ui, sheet, 2, plan, keep, note, nodes);
+        if (now == ReviewPickChoice::None) return;
+        chosen = now;
+        open = false;
+        ui.invalidate();
+    };
+    const auto ask = [&] {
+        open = false;
+        window.settle();
+        chosen.reset();
+        open = true;
+        window.shell.ui().invalidate();
+        window.settle();
+    };
+    const auto node = [&](const std::string& name) -> const toolui::Node* {
+        for (const auto& [known, id] : nodes)
+            if (known == name) return window.shell.ui().find(id);
+        return nullptr;
+    };
+    ask();
+    CHECK(window.says("These 3 files are MOVED to"));
+    CHECK(window.says("art/hero3.png"));
+    CHECK(node("review:confirm-moves"));
+    REQUIRE(node("review:keep-files"));
+    window.click(*node("review:keep-files"));
+    CHECK(keep);
+    CHECK(window.says("only the choice is recorded"));
+    REQUIRE(node("review:note"));
+    window.click(*node("review:note"));
+    std::string longNote;
+    for (int i = 0; i < 300; ++i) longNote += "\xc3\xa9";  // 600 bytes of two each
+    window.send(InputEvent::commit(longNote));
+    CHECK(note.size() == fa::editor::kReviewNoteMaxBytes);
+    window.press(UiKey::Escape);  // the field gives the text up first
+    if (!chosen) window.press(UiKey::Escape);
+    CHECK(chosen == ReviewPickChoice::Cancel);
+    ask();
+    window.press(UiKey::Enter);
+    CHECK(chosen == ReviewPickChoice::Pick);
+    ask();
+    REQUIRE(node("review:cancel"));
+    window.click(*node("review:cancel"));
+    CHECK(chosen == ReviewPickChoice::Cancel);
+}
+
+TEST_CASE("the AI panel: a run's review sheet is a block of numbered thumbnails, chosen by click or number") {
+    Window window("fa_ai_sheet_block");
+    std::vector<std::pair<std::string, int>> chosen;
+    window.host.openSheet = [&](const std::string& id, int n) { chosen.emplace_back(id, n); };
+    ChatItem sheet;
+    sheet.kind = ChatItem::Kind::Info;
+    sheet.sheet = "sheet-20260101-000000-a";
+    sheet.text = "Review sheet sheet-20260101-000000-a";
+    for (int i = 1; i <= 24; ++i)
+        sheet.images.push_back(".factoria/review/sheet-20260101-000000-a/thumbs/" + std::to_string(i) + ".png");
+    // Saved with the chat.
+    CHECK(ChatItem::from_json(sheet.to_json()).sheet == sheet.sheet);
+    CHECK(ChatItem::from_json(sheet.to_json()).images == sheet.images);
+    window.items = {said(ChatItem::Kind::User, "make candidates"), sheet};
+    window.settle();
+    CHECK(window.still());
+    CHECK(window.says("#24"));  // every number, not only the first ten a message's pictures show
+    const auto node = [&](const std::string& name) -> const toolui::Node* {
+        for (const auto& [known, id] : window.panel.transcript().tracked())
+            if (known == name) return window.shell.ui().find(id);
+        return nullptr;
+    };
+    const std::string base = "ai:sheet:" + sheet.sheet;
+    REQUIRE(node(base + ":3"));
+    window.click(*node(base + ":3"));
+    REQUIRE(chosen.size() == 1);
+    CHECK(chosen.back() == std::pair<std::string, int>{sheet.sheet, 3});
+    window.press(UiKey::Num2);  // the keyboard is not in the block: a digit is not a pick
+    CHECK(chosen.size() == 1);
+    REQUIRE(node(base + ":5"));
+    window.shell.ui().set_focus(node(base + ":5")->id);
+    window.shell.ui().invalidate();
+    window.settle();
+    window.press(UiKey::Num2);  // now it is
+    REQUIRE(chosen.size() == 2);
+    CHECK(chosen.back().second == 2);
+    REQUIRE(node(base));
+    window.click(*node(base));
+    CHECK(chosen.back().second == 0);
+    CHECK(window.still());
 }

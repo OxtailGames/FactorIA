@@ -282,9 +282,73 @@ void Editor::at_section_P(AtScript& at) {
         at_check(run && run->modified == std::vector<std::string>{"scripts/revert_old.js"} &&
                      run->added == std::vector<std::string>{"scripts/revert_new.js"} && run->sceneChanged,
                  "the transcript lists what the run changed: a modified file, an added file, the scene");
-        at_check(at_visible("ai:revert") && at_enabled("ai:revert"), "the run offers a Revert button");
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !ai_changes_busy(); };
     });
     snap("editor_ai_run_changed.png");
+    // The run's buttons are above its rows: a small display has them out of sight.
+    scroll_to("ai:revert", "AI Assistant", 6);
+    step(2, [this] {
+        at_check(at_visible("ai:revert") && at_enabled("ai:revert"), "the run offers a Revert button");
+        at_check(at_visible("ai:change:keepAll"), "...and Keep all, once its changes are compared");
+    });
+    // One change of the run, by the ids of the real window: a row shows its buttons while it holds the focus.
+    const auto focus_change = [this](const std::string& what) {
+        std::string id;
+        for (const toolui::Node& node : shell_->ui().nodes())
+            if (id.empty() && node.kind == "aiChange" && node.name.find(what) != std::string::npos) id = node.id;
+        at_check(!id.empty(), "the run's changes have a row for " + what);
+        if (!id.empty()) shell_->ui().set_focus(id);
+    };
+    step(3, [focus_change] { focus_change("revert_old"); });
+    step(2, [this] {
+        at_check(at_visible("ai:change:keep") && at_visible("ai:change:undo"), "a change offers Keep and Undo");
+        int rows = 0, open = 0;
+        for (const toolui::Node& node : shell_->ui().nodes()) {
+            const std::string_view id = node.id;
+            if (!id.starts_with("editor/dock/panel/ai/")) continue;
+            const bool row = node.kind == "aiChange";
+            const bool button = id.ends_with("/keep") || id.ends_with("/undo") || id.ends_with("/redo");
+            if (!row && !button) continue;
+            rows += row;
+            if (!agent_node_access(id, {}, true, false).person) {
+                ++open;
+                std::printf("autotest: open to an agent: %s\n", std::string(id).c_str());
+            }
+        }
+        at_check(rows > 0 && open == 0, "keeping and undoing a change are the person's, not an agent's");
+    });
+    step(3, [focus_change] { focus_change("RevertCoin"); });
+    click("ai:change:undo");
+    step(4, [this] {
+        at_check(world().find("RevertCoin").is_null(), "Undo on the coin's change takes the coin away");
+        undo();
+        at_check(!world().find("RevertCoin").is_null(), "...as ONE Ctrl+Z step");
+    });
+    // The viewport as it was when the run started, over the one of now.
+    const auto tap = [step](ImGuiKey key) {
+        step(1, [key] { ImGui::GetIO().AddKeyEvent(key, true); });
+        step(2, [key] { ImGui::GetIO().AddKeyEvent(key, false); });
+    };
+    const auto camera = std::make_shared<std::string>();
+    scroll_to("ai:change:compare", "AI Assistant", 6);
+    step(2, [this, camera] {
+        at_check(at_visible("ai:change:compare") && at_enabled("ai:change:compare"),
+                 "the run offers Compare: the scene was in view when it started");
+        *camera = viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game");
+    });
+    click("ai:change:compare");
+    step(4, [this] { at_check(!aiCompare_.shown().empty(), "Compare puts the picture of before over the viewport"); });
+    snap("editor_ai_compare.png");
+    tap(ImGuiKey_LeftArrow);
+    step(2, [this] { at_check(aiCompare_.split() < 0.5f, "an arrow moves the line"); });
+    tap(ImGuiKey_Escape);
+    step(3, [this, camera] {
+        at_check(aiCompare_.shown().empty(), "Escape closes the comparison");
+        at_check(*camera == viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game"),
+                 "...and the person's camera is back");
+    });
+    scroll_to("ai:revert", "AI Assistant", 6);
     click("ai:revert");
     step(4, [this] { at_check(at_visible("ai:revert:confirm"), "Revert asks before it changes anything"); });
     snap("editor_ai_revert_confirm.png");
@@ -315,6 +379,9 @@ void Editor::at_section_P(AtScript& at) {
                      stdfs::exists(project_file("scripts/revert_new.js")),
                  "Undo revert brings the run's files back");
         at_check(!world().find("RevertCoin").is_null(), "...and the run's scene");
+    });
+    scroll_to("ai:revert", "AI Assistant", 6);
+    step(2, [this, project_file] {
         at_check(at_visible("ai:revert"), "...and the run can be reverted again");
         std::error_code ec;
         stdfs::remove(project_file("scripts/revert_old.js"), ec);

@@ -708,6 +708,9 @@ void Editor::forget_project() {
     inspector_.reset();  // its entity and file choices, and what was being edited
     if (log_) log_->forget_project();
     views_.reset();  // the validation report is the old project's: the check that runs is told to stop
+    ai_compare_close();
+    aiCompare_.clear();
+    aiRevert_ = {};
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -791,7 +794,7 @@ bool Editor::boot(const std::string& dirIn) {
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
-        reset_review_state();  // the Review window's reader and its sheet of seeds stop; its pictures are freed
+        reset_review_state();  // the review sheets' reader and its sheet of seeds stop; its pictures are freed
         music_release();
         drop_shell();  // its pictures belong to the painter that goes
         if (uiUp_) {
@@ -1522,6 +1525,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     const CommandInfo* info = engine_->commands().info(name);
     const bool mutating = info && !info->readOnly && command_edits_scene(name, args);
     CommandResult r;
+    const std::uint64_t edits = sceneEdits_;
     if (mutating && play_ == PlayState::Edit) {
         // A command with an inverse is a Command step, any other one a snapshot; a refused call leaves no step (edit_command).
         r = edit_command("ai:" + name + ":" + std::to_string(uiFrame_), name, args, nullptr, false, false);
@@ -1529,15 +1533,18 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         r = engine_->commands().call(name, args);
         after_command(name, args, r);
     }
-    if (!queue_.current_tag().empty())
+    if (!queue_.current_tag().empty()) {
+        aiSceneEdits_ += sceneEdits_ - edits;
         ai_note_command(queue_.current_tag(), name, args, r);  // which chat's run changed what
-    // A sheet the AI (or an MCP client) made for the person: offered in the Review window, without taking the focus. Any command that
+    }
+    // A sheet the AI (or an MCP client) made for the person: offered as a review sheet, without taking the focus. Any command that
     // changes the project and answers with a review sheet id (review.sheet; assets.generate_image with a count: a sheet of candidates
     // for a slot); never a pick, which answers a sheet instead of making one.
     if (r.ok && r.result.is_object() && info && !info->readOnly && name != "review.pick" && name != "assets.pick") {
         const ReviewAnnounce a = review_announce_from(r.result, args);
         if (!a.sheet.empty())
-            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI");
+            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI",
+                                  queue_.current_tag());
     }
     if (elapsed() > 100.0) FA_WARN("editor", "command {} took {:.0f} ms on the UI thread", name, elapsed());
     return r;
@@ -2116,7 +2123,7 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
                                 : std::string());
         }
     }
-    // The Review window reads the sheets again (a sheet made, picked or cleaned up by the AI, the Console or the window itself).
+    // The review sheets are read again (a sheet made, picked or cleaned up by the AI, the Console or the view itself).
     if (name.rfind("review.", 0) == 0 || name == "assets.pick") {
         review_.listDirty = true;
         review_.sheetDirty = true;
@@ -2357,7 +2364,7 @@ bool Editor::save_scene_now() {
     return true;
 }
 
-void Editor::reload_scene_from_disk(bool keepUndo) {
+void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     if (!engine_) return;
     if (play_ != PlayState::Edit) stop();
     // What is on screen now; with keepUndo it becomes the first Ctrl+Z step, so nothing is lost silently.
@@ -2369,7 +2376,7 @@ void Editor::reload_scene_from_disk(bool keepUndo) {
         return;
     }
     world().set_scene_path(scenePath_);
-    undo_.clear();
+    if (!keepUndo || !keepHistory) undo_.clear();  // the older steps go back to `before`, and on from there
     redo_.clear();
     if (keepUndo) undo_.push_back(std::move(before));
     dirty_ = false;
@@ -2784,7 +2791,9 @@ void Editor::step_history(bool forward) {
     }
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
+    to.back().aiMarks = s.aiMarks;
     restore_scene(s.data);
+    if (s.aiMarks) ai_change_marks_follow(*s.aiMarks, forward);
     if (play_ == PlayState::Edit && engine_)
         engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
     note_scene_edit();
@@ -2917,6 +2926,8 @@ void Editor::build_ui() {
             declare_inspector_dialogs();
         }
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
+        declare_ai_revert_dialog();
+        declare_review_pick_dialog();
         declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
@@ -2933,6 +2944,8 @@ void Editor::build_ui() {
         track_sound();
         track_music();
         track_ai();
+        answer_ai_revert();
+        answer_review();
         track_image();
         track_vector();
         at_track_node("ask:field", "editor/status/ask");
@@ -3010,7 +3023,6 @@ void Editor::build_ui() {
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
-    draw_review_window();
     draw_platform_settings_window();
     draw_ai_settings_window();
     draw_ai_memory_window();
@@ -3056,7 +3068,6 @@ void Editor::build_ui() {
         if (ImGui::Button("Cancel")) close();
         ImGui::EndPopup();
     }
-    draw_ai_revert_dialog();
     if (showReloadConfirm_) ImGui::OpenPopup("Reload scene##confirm");
     if (ImGui::BeginPopupModal("Reload scene##confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Discard unsaved changes and reload the scene from disk?");

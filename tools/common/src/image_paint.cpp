@@ -382,4 +382,14 @@ Result<ImageEditBuffer> open_image_edit_buffer(const std::string& projectDir, co
     }
 }
 
+// ---- the comparison of an edit -------------------------------------------------------------------------------------
+
+namespace {
+thread_local int gComparisonOff = 0;
+}
+
+ImageComparisonOff::ImageComparisonOff() { ++gComparisonOff; }
+ImageComparisonOff::~ImageComparisonOff() { --gComparisonOff; }
+bool ImageComparisonOff::active() { return gComparisonOff > 0; }
+
 }  // namespace fa

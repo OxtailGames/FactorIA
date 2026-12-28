@@ -230,8 +230,15 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                ai_roles_summary();
     };
     ai.push_back(std::move(roles));
-    Item review = menu::action("Review...", [this] { review_.show = !review_.show; });
-    review.checked = review_.show;
+    // The sheets are a view of the assistant's panel: chosen again while in front, the conversation comes back.
+    const bool sheets = review_.show && shell_ && shell_->shown("ai");
+    Item review = menu::action("Review...", [this, sheets] {
+        if (sheets)
+            close_review();
+        else
+            open_review();
+    });
+    review.checked = sheets;
     ai.push_back(with(std::move(review), "menu:review",
                       "The review sheets: N candidates (images, levels, scenes...) as numbered thumbnails; pick one "
                       "by its number and the others move to a drop folder"));

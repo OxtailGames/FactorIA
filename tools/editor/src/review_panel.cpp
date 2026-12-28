@@ -1,7 +1,6 @@
-// Review window (AI > Review...; docs/EDITOR.md "Review window"): the sheets review.sheet made (.factoria/review/), one shown big with
-// its numbered thumbnails, picked with the keyboard (1-9, arrows, Enter) or the mouse; Compare two numbers side by side; the History of
-// past picks. The reader thread (review_loader.h) lists the sheets, reads manifests and decodes pictures; the UI thread uploads at most
-// one picture a frame and frees the textures it stopped drawing. A pick is the command itself (review.pick, or assets.pick for a sheet
+// Review sheets (AI > Review...; docs/EDITOR.md "Review sheets"): the sheets review.sheet made (.factoria/review/), shown inside the
+// assistant's panel (review_view.cpp) and picked with the keyboard or the mouse. The reader thread (review_loader.h) lists the sheets,
+// reads manifests and decodes pictures; the UI thread uploads at most one picture a frame and frees the textures it stopped drawing. A pick is the command itself (review.pick, or assets.pick for a sheet
 // of asset candidates) through the engine's registry, exactly what the AI or the Console would call. The Level generator's "Sheet of
 // N seeds" runs review.sheet in a child process (child_command_job.h) and opens its sheet here; picking one brings the seed back.
 #include <algorithm>
@@ -12,6 +11,7 @@
 
 #include "editor_internal.h"
 #include "fa/tooling/review.h"
+#include "shell.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -20,17 +20,9 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-constexpr std::uint64_t kUnusedFrames = 120;       // a picture not drawn for this many frames is freed
-constexpr std::uint64_t kUnusedCompareFrames = 8;  // ...a picture of the Compare view (the big ones), sooner
-constexpr double kSeedsTimeoutSeconds = 1800;      // a safety net: N levels at the default work cap take seconds
+constexpr double kSeedsTimeoutSeconds = 1800;  // a safety net: N levels at the default work cap take seconds
 constexpr double kPickTimeoutSeconds =
     300;  // a safety net: a pick moves a few files (about a second of retries each on Windows)
-
-// A tooltip for the widget just drawn that also shows while it is disabled (where the reason it is disabled belongs).
-void tooltip_even_when_disabled(const char* text) {
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", text);
-}
 
 // A string member of untrusted JSON (a command result, a manifest): "" when it is missing or not a string (Json::value would throw).
 std::string json_text(const Json& j, const char* key) {
@@ -45,11 +37,6 @@ std::string safe_rel(const std::string& rel) {
     return fs::normalize(rel);
 }
 
-// Smooth when the picture is drawn smaller than it is, sharp pixels when it is blown up (pixel art stays crisp).
-ImTextureRef tex_ref(const TextureEntry& t, float scale) {
-    return ImTextureRef(ImTextureID(ui::texture_from_view(t.view, scale < 1.0f)));
-}
-
 }  // namespace
 
 // ----------------------------------------------------------------------------------------------------------------- state --
@@ -57,10 +44,30 @@ void Editor::open_review(const std::string& sheet, bool focus) {
     review_.show = true;
     if (focus) review_.focus = true;
     review_.listDirty = true;
+    aiReviewsShown_ = false;  // one view at a time in the panel
     if (!sheet.empty()) {
         review_show_sheet(sheet);
-        review_.tabSet = 0;
+        review_.tab = 0;
     }
+    open_panel("ai");
+    if (shell_) shell_->ui().invalidate();
+    wake_in(0.0, "sheets");
+}
+
+void Editor::open_review_at(const std::string& sheet, int n) {
+    open_review(sheet);
+    if (n <= 0) return;
+    review_.askN = n;
+    if (review_.sheet && review_.sheetId == sheet) review_ask_waiting();
+}
+
+// The number chosen in the conversation, once its sheet is read: selected, and asked for unless the sheet takes no pick.
+void Editor::review_ask_waiting() {
+    const int n = std::exchange(review_.askN, 0);
+    if (!review_.sheet || !review_.sheet->item(n)) return;
+    review_.selected = n;
+    if (review_.sheet->is_picked() || !review_superseded_by(review_.superseded, *review_.sheet).empty()) return;
+    if (!reviewPickJob_.running() && !review_.pickPending) review_request_pick(n);
 }
 
 void Editor::review_show_sheet(const std::string& id) {
@@ -70,6 +77,7 @@ void Editor::review_show_sheet(const std::string& id) {
     review_.sheet.reset();
     review_.sheetError.clear();
     review_.selected = 0;
+    review_.askN = 0;
     review_.zoom = 0;
     review_.compareA = 1;
     review_.compareB = 2;
@@ -143,16 +151,21 @@ const ReviewTextureSlot& Editor::review_texture(const std::string& key, const st
                                                 bool projectFile) {
     auto [it, added] = review_.textures.try_emplace(key);
     ReviewTextureSlot& slot = it->second;
-    slot.usedFrame = uiFrame_;
+    slot.usedBuild = review_.build;
     if (added) reviewLoader_.request_picture(projectDir_, key, file, maxSide, projectFile, review_.sheetGen);
     return slot;
 }
 
 void Editor::review_announce_sheet(const std::string& sheet, const std::string& label, const std::string& slot,
-                                   const std::string& who) {
+                                   const std::string& who, const std::string& chat) {
     review_.listDirty = true;
     if (sheet.empty()) return;
-    // A toast, not a window: the person may be typing elsewhere. The button opens the sheet in the Review window.
+    // The chat whose run made it shows it too, once its thumbnails' names are read (poll_review).
+    if (!chat.empty() && !projectDir_.empty()) {
+        ++review_.blockRequests;
+        reviewLoader_.request_block(projectDir_, sheet, chat, review_.gen);
+    }
+    // A toast: the person may be typing elsewhere. The button opens the sheet in the assistant's panel.
     const std::string text = !slot.empty() ? who + " made candidates for " + slot + " on the review sheet " + sheet +
                                                  ": look at them and pick the one that becomes " + slot + "."
                                            : who + " made the review sheet " + sheet +
@@ -163,6 +176,17 @@ void Editor::review_announce_sheet(const std::string& sheet, const std::string& 
 
 // ------------------------------------------------------------------------------------------------------------ every frame --
 void Editor::poll_review() {
+    bool changed = false;
+    // The sheets came into the panel: read the folder again.
+    if (review_.show && !review_.wasShown) review_.listDirty = true;
+    review_.wasShown = review_.show;
+    // The listing reads up to 200 small manifests: on the reader thread, when the view opens or something changed.
+    if (review_.show && review_.listDirty && engine_ && !projectDir_.empty()) {
+        review_.listDirty = false;
+        review_.listLoading = true;
+        changed = true;
+        reviewLoader_.request_list(projectDir_, review_.gen);
+    }
     // The Level generator's sheet of seeds.
     if (std::optional<ChildCommandOutcome> done = reviewSeedsJob_.take_result()) {
         if (done->cancelled) {
@@ -175,12 +199,14 @@ void Editor::poll_review() {
         } else {
             const auto s = done->value.find("sheet");
             const std::string id = s != done->value.end() && s->is_string() ? s->get<std::string>() : std::string();
-            levelGenMessage_ = "Made " + id +
-                               ": pick the level you like in the Review window (1-9 or the arrows, then Enter); the "
-                               "Level generator then shows that seed.";
+            levelGenMessage_ =
+                "Made " + id +
+                ": pick the level you like in the assistant's sheets (1-9 or the arrows, then Enter); the "
+                "Level generator then shows that seed.";
             levelGenMessageBad_ = false;
             if (!id.empty()) open_review(id);
         }
+        changed = true;
     }
     // Sheets the AI made with its own commands on its thread (assets.generate_image with a count).
     std::vector<ReviewAnnounce> announced;
@@ -190,21 +216,30 @@ void Editor::poll_review() {
     }
     for (const ReviewAnnounce& a : announced)
         if (a.project == projectDir_)
-            review_announce_sheet(a.sheet, a.label, a.slot, "The AI");  // (another project's sheet is not offered here)
+            review_announce_sheet(a.sheet, a.label, a.slot, "The AI",
+                                  a.chat);  // (another project's sheet is not offered here)
     // A pick that finished in its child process.
-    if (std::optional<ChildCommandOutcome> done = reviewPickJob_.take_result()) review_finish_pick(*done);
+    if (std::optional<ChildCommandOutcome> done = reviewPickJob_.take_result()) {
+        review_finish_pick(*done);
+        changed = true;
+    }
     // A command changed the sheet shown (the AI picked it, review.cleanup ran): read its manifest again.
     if (review_.sheetDirty && review_.show && !review_.sheetId.empty() && !review_.sheetLoading &&
         !projectDir_.empty()) {
         review_.sheetDirty = false;
         review_.sheetLoading = true;
+        changed = true;
         reviewLoader_.request_sheet(projectDir_, review_.sheetId, review_.sheetGen);
     }
     // A pick that waited for the reader to close a candidate's file: the sheet, number and arguments confirmed then (review_.pickSheet,
     // pickPlan), whatever the window shows now.
-    if (review_.pickPending && !reviewLoader_.reading_project_file()) review_start_pick();
+    if (review_.pickPending && !reviewLoader_.reading_project_file()) {
+        review_start_pick();
+        changed = true;
+    }
     // What the reader finished.
     for (ReviewLoaded& r : reviewLoader_.take()) {
+        changed = true;
         switch (r.kind) {
             case ReviewLoaded::Kind::List:
                 if (r.gen != review_.gen) break;
@@ -217,6 +252,26 @@ void Editor::poll_review() {
                 if (review_.sheetId.empty() && !review_.rows.empty() && review_.show)
                     review_show_sheet(review_.rows.front().id);
                 break;
+            case ReviewLoaded::Kind::Block: {
+                if (r.gen != review_.gen) break;
+                --review_.blockRequests;
+                AiChat* chat = chat_.find(r.key);
+                if (!chat || !r.error.empty()) break;  // the toast stands
+                const ReviewSheetView made = review_sheet_view(r.manifest);
+                if (std::any_of(chat->items.begin(), chat->items.end(),
+                                [&](const ChatItem& c) { return c.sheet == r.sheet; }))
+                    break;
+                ChatItem item;
+                item.kind = ChatItem::Kind::Info;
+                item.sheet = r.sheet;
+                item.images = review_block_pictures(made);
+                item.text = "Review sheet " + r.sheet +
+                            (made.label.empty() ? std::string() : " (\"" + made.label + "\")") +
+                            ": choose a number to pick it.";
+                chat->items.push_back(std::move(item));
+                chat->scrollDown = true;
+                break;
+            }
             case ReviewLoaded::Kind::Sheet: {
                 if (r.gen != review_.sheetGen || r.sheet != review_.sheetId) break;
                 review_.sheetLoading = false;
@@ -232,6 +287,7 @@ void Editor::poll_review() {
                     review_.selected = review_.sheet->is_picked() ? review_.sheet->picked_n() : (count > 0 ? 1 : 0);
                 review_.compareA = std::clamp(review_.compareA, 1, std::max(1, count));
                 review_.compareB = std::clamp(review_.compareB, 1, std::max(1, count));
+                review_ask_waiting();
                 break;
             }
             case ReviewLoaded::Kind::Picture:
@@ -242,6 +298,7 @@ void Editor::poll_review() {
     }
     // One upload a frame: a big sheet never stalls a frame with several textures at once.
     if (!review_.uploads.empty()) {
+        changed = true;
         ReviewLoaded up = std::move(review_.uploads.front());
         review_.uploads.pop_front();
         auto it = review_.textures.find(up.key);
@@ -260,25 +317,40 @@ void Editor::poll_review() {
             }
         }
     }
-    // Pictures nobody drew for a while (the window is closed, another sheet, another pair in Compare) are freed; the Compare view's
-    // own pictures (up to 2048 a side, 16 MB each) a few frames after they are no longer drawn...
-    for (auto it = review_.textures.begin(); it != review_.textures.end();) {
-        const std::uint64_t unused = it->first.starts_with("src:") ? kUnusedCompareFrames : kUnusedFrames;
-        if (it->second.usedFrame + unused < uiFrame_) {
-            if (it->second.tex.image || it->second.tex.view)
-                reviewGraveyard_.push_back({it->second.tex.image, it->second.tex.view, uiFrame_});
-            it = review_.textures.erase(it);
-        } else {
-            ++it;
-        }
+    // The view is closed or behind another panel: its pictures are freed...
+    const bool seen = review_.show && shell_ && shell_->shown("ai") && !shell_->stage();
+    if (!seen && !review_.textures.empty()) {
+        review_release_textures();
+        changed = true;
     }
-    // ...a few frames later, once no frame in flight draws them.
+    // ...a few frames later, once no frame in flight draws them (the panel is built again before that).
     for (std::size_t i = 0; i < reviewGraveyard_.size();) {
         if (reviewGraveyard_[i].frame + 4 < uiFrame_) {
             ui::destroy_texture(reviewGraveyard_[i].image, reviewGraveyard_[i].view);
             reviewGraveyard_.erase(reviewGraveyard_.begin() + std::ptrdiff_t(i));
         } else {
             ++i;
+        }
+    }
+    if (changed && shell_) {
+        shell_->ui().invalidate();
+        wake_in(0.0, "sheets");
+    }
+    // Frames for what is still on its way.
+    bool waiting = !reviewGraveyard_.empty();
+    if (seen) {
+        waiting =
+            waiting || review_.listLoading || review_.sheetLoading || !review_.uploads.empty() || review_.pickPending;
+        for (const auto& [key, slot] : review_.textures) waiting = waiting || (!slot.tex.view && slot.error.empty());
+    }
+    waiting = waiting || review_.blockRequests > 0;  // the conversation waits for a sheet's thumbnails
+    if (waiting) wake_in(0.02, "sheets");
+    // The keyboard goes to the thumbnails once there is a picture to put them on.
+    if (seen && review_.focus && review_.sheet) {
+        const auto it = review_.textures.find("sheet");
+        if (it != review_.textures.end() && it->second.tex.view) {
+            shell_->ui().invalidate();
+            wake_in(0.0, "sheets");
         }
     }
 }
@@ -302,18 +374,19 @@ void Editor::review_request_pick(int n) {
         review_.pickMessage = plan.error;
         review_.pickBad = true;
         review_.pickLines.clear();
-        return;
+    } else {
+        review_.confirmN = n;
+        review_.keepFiles = false;
+        review_.note.clear();
+        review_.confirmOpen = true;
     }
-    review_.confirmN = n;
-    review_.keepFiles = false;
-    review_.note.clear();
-    review_.confirmRequest = true;
+    if (shell_) shell_->ui().invalidate();
 }
 
 void Editor::review_do_pick() {
     if (!engine_ || !review_.sheet || reviewPickJob_.running() || review_.pickPending) return;
     const ReviewSheetView sheet =
-        *review_.sheet;  // a copy: the window can show another sheet while the pick waits or runs
+        *review_.sheet;  // a copy: the view can show another sheet while the pick waits or runs
     const ReviewPickPlan plan = review_plan_for(sheet, review_.confirmN, !review_.keepFiles, review_.note);
     review_.pickLines.clear();
     if (!plan.error.empty()) {
@@ -324,7 +397,7 @@ void Editor::review_do_pick() {
     // A sheet of asset candidates is answered by assets.pick (it puts the picked file into the slot). Never review.pick instead: that
     // command refuses such a sheet, and would not fill the slot. Both run in the child factoria, which has every command (assets.pick is
     // an AI module command: the editor's own registry does not hold it); a factoria without it answers unknown_command.
-    // What was confirmed is kept: a pick that has to wait for the reader answers this sheet and number even if the window moves on.
+    // What was confirmed is kept: a pick that has to wait for the reader answers this sheet and number even if the view moves on.
     review_.pickSheet = sheet;
     review_.pickPlan = plan;
     review_.pickN = review_.confirmN;
@@ -338,7 +411,7 @@ void Editor::review_do_pick() {
     }
     if (reviewLoader_.reading_project_file()) {
         review_.pickPending = true;  // poll_review starts it once the reader closed the file
-        review_.pickMessage = std::format("Picking #{} of {}... (waiting for the window to let go of the files)",
+        review_.pickMessage = std::format("Picking #{} of {}... (waiting for the editor to let go of the files)",
                                           review_.pickN, sheet.id);
         review_.pickBad = false;
         return;
@@ -475,497 +548,96 @@ void Editor::start_level_seeds_sheet() {
     // In a child process: N levels take seconds, and review.sheet sets the process-wide project root while it works.
     reviewSeedsJob_.start(stdfs::path(projectDir_), "review.sheet", *args, kSeedsTimeoutSeconds);
     levelGenMessage_ =
-        std::format("Making a sheet of {} seeds from seed {}... it opens in the Review window when it is done.",
+        std::format("Making a sheet of {} seeds from seed {}... it opens in the assistant panel when it is done.",
                     review_.seedsCount, static_cast<long long>(levelGenOpt_.seed));
     levelGenMessageBad_ = false;
 }
 
-// ---------------------------------------------------------------------------------------------------------------- window --
-void Editor::draw_review_window() {
-    const bool opened = review_.show && !review_.wasShown;
-    review_.wasShown = review_.show;
-    if (!review_.show || !engine_) return;
-    if (opened) review_.listDirty = true;
-    // The listing reads up to 200 small manifests: on the reader thread, when the window opens or something changed.
-    if (review_.listDirty && !projectDir_.empty()) {
-        review_.listDirty = false;
-        review_.listLoading = true;
-        reviewLoader_.request_list(projectDir_, review_.gen);
-    }
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(fit_work_area(ImVec2(980, 620)), ImGuiCond_FirstUseEver);  // a small screen scrolls it
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
-                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (review_.focus) {
-        ImGui::SetNextWindowFocus();
-        review_.focus = false;
-    }
-    // NoNavInputs: the arrows, the digits and Enter are the window's own keys (select, pick), not ImGui's keyboard navigation.
-    if (!ImGui::Begin("Review###Review", &review_.show, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNavInputs)) {
-        ImGui::End();
-        return;
-    }
-    at_track("review:window");
-
-    // ---- the list of sheets (left)
-    const float listW = std::min(240.0f, ImGui::GetContentRegionAvail().x * 0.3f);
-    ImGui::BeginChild("##reviewlist", ImVec2(listW, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNavInputs);
-    if (ImGui::SmallButton("Refresh")) review_.listDirty = true;
-    at_track("review:refresh");
-    ImGui::SetItemTooltip("Read the sheets of .factoria/review/ again");
-    if (review_.listLoading) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("reading...");
-    }
-    if (!review_.listError.empty()) ImGui::TextColored(kStatusFailed, "%s", review_.listError.c_str());
-    if (review_.listLoaded && review_.rows.empty())
-        ImGui::TextWrapped("No sheet yet. A sheet shows N candidates as numbered thumbnails: the AI makes one with "
-                           "review.sheet, and the "
-                           "Level generator with \"Sheet of seeds\".");
-    bool shownWaiting = false, shownAnswered = false;
-    for (const ReviewListRow& row : review_.rows) {
-        if (row.picked == 0 && !shownWaiting) {
-            ImGui::SeparatorText("Waiting for you");
-            shownWaiting = true;
-        } else if (row.picked != 0 && !shownAnswered) {
-            ImGui::SeparatorText("Answered");
-            shownAnswered = true;
-        }
-        ImGui::PushID(row.id.c_str());
-        const bool superseded = review_.superseded.count(row.id) > 0;  // only unanswered sheets are in the map
-        const std::string text = row.id + (row.label.empty() ? std::string() : "  " + row.label) +
-                                 (superseded ? "  (superseded)" : "") + "###row";
-        if (ImGui::Selectable(text.c_str(), row.id == review_.sheetId)) {
-            review_show_sheet(row.id);
-            if (review_.tab == 2) review_.tabSet = 0;
-        }
-        at_track("review:row:" + row.id);
-        const std::string facts = std::to_string(row.count) + " item(s)" +
-                                  (row.kind == "assetCandidates" ? ", asset candidates"
-                                   : row.kind == "levelSeeds"    ? ", level seeds"
-                                                                 : "") +
-                                  (row.picked ? ", picked #" + std::to_string(row.picked) : "") +
-                                  (superseded ? ", superseded by a newer sheet of the same slot (read-only)" : "") +
-                                  (row.createdAt.empty() ? std::string() : "\n" + row.createdAt);
-        ImGui::SetItemTooltip("%s", facts.c_str());
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    ImGui::SameLine();
-
-    // ---- the sheet, Compare, History (right)
-    ImGui::BeginGroup();
-    if (ImGui::BeginTabBar("##reviewtabs")) {
-        const char* names[] = {"Sheet", "Compare", "History"};
-        for (int t = 0; t < 3; ++t) {
-            const ImGuiTabItemFlags flags = review_.tabSet == t ? ImGuiTabItemFlags_SetSelected : 0;
-            if (ImGui::BeginTabItem(names[t], nullptr, flags)) {
-                review_.tab = t;
-                ImGui::EndTabItem();
-            }
-            at_track(std::string("review:tab:") + names[t]);
-        }
-        review_.tabSet = -1;
-        ImGui::EndTabBar();
-    }
-    if (review_.tab == 2)
-        draw_review_history_tab();
-    else if (!review_.sheet) {
-        if (review_.sheetLoading)
-            ImGui::TextDisabled("Reading %s...", review_.sheetId.c_str());
-        else if (!review_.sheetError.empty())
-            ImGui::TextColored(kStatusFailed, "%s", review_.sheetError.c_str());
-        else
-            ImGui::TextDisabled("Choose a sheet on the left.");
-    } else if (review_.tab == 1) {
-        draw_review_compare_tab();
-    } else {
-        draw_review_sheet_tab();
-    }
-    ImGui::EndGroup();
-
-    // ---- the keys: 1-9 select, the arrows move, Enter asks to pick (not while typing, not under the confirmation)
-    if (review_.sheet && review_.tab != 2 && !review_.confirmOpen && !review_.confirmRequest && !typing() &&
-        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
-        const int count = int(review_.sheet->items.size());
-        for (int d = 1; d <= 9; ++d)
-            if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_0 + d), false) ||
-                ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_Keypad0 + d), false))
-                if (const int n = review_digit_selection(d, count); n > 0) review_.selected = n;
-        const int columns = review_.sheet->columns;
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
-            review_.selected = review_move_selection(review_.selected, count, columns, ReviewMove::Left);
-        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow))
-            review_.selected = review_move_selection(review_.selected, count, columns, ReviewMove::Right);
-        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-            review_.selected = review_move_selection(review_.selected, count, columns, ReviewMove::Up);
-        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-            review_.selected = review_move_selection(review_.selected, count, columns, ReviewMove::Down);
-        if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) &&
-            review_.selected > 0)
-            review_request_pick(review_.selected);
-    }
-    draw_review_pick_popup();
-    ImGui::End();
+// ------------------------------------------------------------------------------------------------------------------ view --
+void Editor::close_review() {
+    if (!review_.show) return;
+    review_.show = false;
+    if (shell_) shell_->ui().invalidate();
 }
 
-void Editor::draw_review_sheet_tab() {
-    const ReviewSheetView& s = *review_.sheet;
-    const int count = int(s.items.size());
-    // Header: what the sheet is and whether it waits for an answer.
-    ImGui::TextUnformatted((s.id + (s.label.empty() ? std::string() : "  " + s.label)).c_str());
-    if (s.kind == "assetCandidates")
-        ImGui::TextColored(ImVec4(0.55f, 0.75f, 1.0f, 1),
-                           "Asset candidates for %s: the pick becomes that asset (assets.pick).",
-                           s.slot.empty() ? "(no slot)" : s.slot.c_str());
-    if (const std::string newest = review_superseded_by(review_.superseded, s); !newest.empty()) {
-        ImGui::TextColored(
-            kStatusWarn,
-            "Superseded by %s: only the newest sheet of candidates for %s can be picked; this one is read-only.",
-            newest.c_str(), s.slot.c_str());
-        at_track("review:superseded");
-    }
-    if (s.is_picked()) {
-        const ReviewItemView* p = s.item(s.picked_n());
-        const std::string who = json_text(s.picked, "who");
-        const std::string at = json_text(s.picked, "at");
-        ImGui::TextColored(kStatusReady,
-                           "Answered: #%d \"%s\" was picked%s%s. A choice is final; this sheet is read-only.",
-                           s.picked_n(), p ? p->label.c_str() : "", who.empty() ? "" : (" by " + who).c_str(),
-                           at.empty() ? "" : (" on " + at).c_str());
-    } else {
-        ImGui::TextDisabled("%d item(s), made %s. Waiting for your answer.", count, s.createdAt.c_str());
-    }
-    at_track("review:status");
-    for (const std::string& w : s.warnings) ImGui::TextColored(kStatusWarn, "%s", w.c_str());
-
-    // Zoom.
-    if (ImGui::SmallButton("Fit")) review_.zoom = 0;
-    at_track("review:zoom-fit");
-    ImGui::SetItemTooltip("Fit the whole sheet in the window");
-    ImGui::SameLine();
-    const float fitScale = review_.zoom > 0 ? review_.zoom : -1.0f;
-    if (ImGui::SmallButton("-")) review_.zoom = std::max(0.05f, (review_.zoom > 0 ? review_.zoom : 0.5f) / 1.25f);
-    ImGui::SetItemTooltip("Smaller");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+")) review_.zoom = std::min(4.0f, (review_.zoom > 0 ? review_.zoom : 0.5f) * 1.25f);
-    ImGui::SetItemTooltip("Bigger (scroll to move around)");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("100%")) review_.zoom = 1.0f;
-    ImGui::SetItemTooltip("One pixel of the sheet per pixel of the screen");
-    ImGui::SameLine();
-    if (fitScale > 0)
-        ImGui::TextDisabled("%.0f%%", double(fitScale) * 100.0);
-    else
-        ImGui::TextDisabled("fit");
-
-    // The picture, with a button over each thumbnail.
-    const float footer =
-        ImGui::GetFrameHeightWithSpacing() * 2.0f +
-        ImGui::GetTextLineHeightWithSpacing() *
-            (review_.pickMessage.empty()
-                 ? 1.0f
-                 : 2.0f + float(std::min<std::size_t>(review_.pickLines.size(), kReviewPickLinesShown)) +
-                       (review_.pickLines.size() > kReviewPickLinesShown ? 1.0f : 0.0f));
-    const float childH = std::max(80.0f, ImGui::GetContentRegionAvail().y - footer);
-    ImGui::BeginChild("##reviewsheet", ImVec2(0, childH), ImGuiChildFlags_Borders,
-                      ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNavInputs);
-    const stdfs::path sheetDir = stdfs::path(projectDir_) / fs::path_from_utf8(std::string(kReviewDir) + "/" + s.id);
-    const std::string picRel = safe_rel(s.picture);
-    const ReviewTextureSlot& slot = review_texture(
-        "sheet", picRel.empty() ? sheetDir / "sheet.png" : stdfs::path(projectDir_) / fs::path_from_utf8(picRel),
-        kReviewSheetMaxSide, false);
-    if (!slot.error.empty()) {
-        ImGui::TextColored(kStatusFailed, "The sheet's picture cannot be shown: %s", slot.error.c_str());
-    } else if (!slot.tex.view) {
-        ImGui::TextDisabled("Loading the picture...");
-    } else {
-        const int w = s.width > 0 ? s.width : slot.tex.w, h = s.height > 0 ? s.height : slot.tex.h;
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        const float scale = review_.zoom > 0 ? review_.zoom : review_fit_scale(w, h, avail.x, avail.y);
-        const ImVec2 size(float(w) * scale, float(h) * scale);
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddImage(tex_ref(slot.tex, scale * float(w) / float(std::max(1, slot.tex.w))), origin,
-                     ImVec2(origin.x + size.x, origin.y + size.y));
-        for (const ReviewItemView& it : s.items) {
-            if (it.w <= 0 || it.h <= 0) continue;
-            const ImVec2 a(origin.x + float(it.x) * scale, origin.y + float(it.y) * scale);
-            const ImVec2 b(a.x + std::max(1.0f, float(it.w) * scale), a.y + std::max(1.0f, float(it.h) * scale));
-            ImGui::SetCursorScreenPos(a);
-            ImGui::PushID(it.n);
-            if (ImGui::InvisibleButton("##item", ImVec2(b.x - a.x, b.y - a.y))) review_.selected = it.n;
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                review_.selected = it.n;
-                review_request_pick(it.n);
-            }
-            at_track("review:item:" + std::to_string(it.n));
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-                ImGui::SetTooltip("#%d %s\n%s%s%s", it.n, it.label.c_str(), it.info.c_str(),
-                                  it.ok ? "" : "\nCould not be drawn: ", it.ok ? "" : it.error.c_str());
-            ImGui::PopID();
-            if (s.picked_n() == it.n) dl->AddRect(a, b, IM_COL32(110, 230, 120, 255), 2.0f, 0, 3.0f);
-            if (review_.selected == it.n)
-                dl->AddRect(ImVec2(a.x - 2, a.y - 2), ImVec2(b.x + 2, b.y + 2), IM_COL32(255, 214, 64, 255), 3.0f, 0,
-                            3.0f);
+void Editor::declare_review_view(toolui::Ui& ui) {
+    ++review_.build;
+    ReviewViewHost host;
+    host.picture = [this](const std::string& key, const stdfs::path& file, int maxSide, bool projectFile, bool read) {
+        const ReviewTextureSlot* slot = nullptr;
+        if (read) {
+            slot = &review_texture(key, file, maxSide, projectFile);
+        } else if (auto it = review_.textures.find(key); it != review_.textures.end()) {
+            it->second.usedBuild = review_.build;
+            slot = &it->second;
         }
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::Dummy(size);  // the scroll area is the picture
-        at_track("review:picture");
-    }
-    ImGui::EndChild();
-
-    // The selection and the pick.
-    const ReviewItemView* sel = s.item(review_.selected);
-    if (sel)
-        ImGui::Text("#%d %s   %s", sel->n, sel->label.c_str(), sel->info.c_str());
-    else
-        ImGui::TextDisabled("Click a thumbnail or press its number.");
-    at_track("review:selection");
-    const ReviewPickPlan plan = review_plan_for(s, review_.selected, true, std::string());
-    const bool canPick = sel && plan.error.empty();
-    ImGui::BeginDisabled(!canPick);
-    const std::string pickLabel = sel ? std::format("Pick #{}...", sel->n) : std::string("Pick...");
-    if (ImGui::Button(pickLabel.c_str())) review_request_pick(review_.selected);
-    ImGui::EndDisabled();
-    at_track("review:pick", canPick);
-    tooltip_even_when_disabled(canPick
-                                   ? "Choose this one: a window says which files move first. Same as pressing Enter."
-                                   : (sel ? plan.error.c_str() : "Select a thumbnail first (click it, or press 1-9)."));
-    fit_same_line("1-9 select, the arrows move, Enter picks");
-    ImGui::TextDisabled("1-9 select, the arrows move, Enter picks");
-    if (!review_.pickMessage.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, review_.pickBad ? kStatusFailed : kStatusReady);
-        ImGui::TextWrapped("%s", review_.pickMessage.c_str());
-        ImGui::PopStyleColor();
-        at_track("review:pick-message");
-        for (std::size_t i = 0; i < review_.pickLines.size() && i < kReviewPickLinesShown; ++i)
-            ImGui::TextDisabled("%s", review_.pickLines[i].c_str());
-        if (review_.pickLines.size() > kReviewPickLinesShown) {
-            // The warnings of a pick are not kept in the sheet's manifest, so the History tab cannot show them: the line that says how
-            // many are hidden carries them in its tooltip (the moved files are in History too, once the list is read again).
-            ImGui::TextDisabled("... and %zu more line(s) (hover)", review_.pickLines.size() - kReviewPickLinesShown);
-            std::string rest;
-            for (std::size_t i = kReviewPickLinesShown; i < review_.pickLines.size() && i < kReviewPickLinesShown + 20;
-                 ++i)
-                rest += (rest.empty() ? "" : "\n") + review_.pickLines[i];
-            if (review_.pickLines.size() > kReviewPickLinesShown + 20) rest += "\n...";
-            ImGui::SetItemTooltip("%s", rest.c_str());
-            at_track("review:pick-more");
-        }
-    }
-}
-
-void Editor::draw_review_compare_tab() {
-    const ReviewSheetView& s = *review_.sheet;
-    const int count = int(s.items.size());
-    if (count < 1) {
-        ImGui::TextDisabled("This sheet has no items.");
-        return;
-    }
-    // Which two.
-    for (int side = 0; side < 2; ++side) {
-        int& pickSide = side == 0 ? review_.compareA : review_.compareB;
-        ImGui::TextUnformatted(side == 0 ? "Left: " : "Right:");
-        for (int n = 1; n <= count; ++n) {
-            char label[48];  // three ints of up to 11 characters each: GCC -Wformat-truncation counts the worst case
-            std::snprintf(label, sizeof(label), "%d##cmp%d_%d", n, side, n);
-            fit_same_line(label);
-            const bool on = pickSide == n;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::SmallButton(label)) pickSide = n;
-            if (on) ImGui::PopStyleColor();
-            at_track(std::format("review:cmp-{}:{}", side == 0 ? 'a' : 'b', n));
-            if (const ReviewItemView* it = s.item(n)) ImGui::SetItemTooltip("#%d %s", n, it->label.c_str());
-        }
-    }
-    ImGui::Checkbox("The candidates' own pictures", &review_.compareSource);
-    at_track("review:cmp-source");
-    ImGui::SetItemTooltip("Show the image files themselves (sharper than the thumbnails); a level, a scene or an "
-                          "effect always shows its thumbnail.");
-
-    const stdfs::path project(projectDir_);
-    const stdfs::path sheetDir = project / fs::path_from_utf8(std::string(kReviewDir) + "/" + s.id);
-    const bool pickBusy = reviewPickJob_.running() || review_.pickPending;
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float colW = std::max(80.0f, (avail.x - spacing) * 0.5f);
-    for (int side = 0; side < 2; ++side) {
-        const int n = side == 0 ? review_.compareA : review_.compareB;
-        const ReviewItemView* it = s.item(n);
-        if (side == 1) ImGui::SameLine();
-        ImGui::BeginChild(side == 0 ? "##cmpleft" : "##cmpright", ImVec2(colW, std::max(80.0f, avail.y)),
-                          ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNavInputs);
-        if (!it) {
-            ImGui::TextDisabled("Choose a number above.");
-            ImGui::EndChild();
-            continue;
-        }
-        ImGui::Text("#%d %s", it->n, it->label.c_str());
-        at_track(std::format("review:cmp-title-{}", side == 0 ? 'a' : 'b'));
-        // The candidate's own picture when asked and readable, else its thumbnail.
-        const ReviewTextureSlot* shown = nullptr;
-        const std::string src = it->type == "image" ? safe_rel(it->source) : std::string();
-        if (review_.compareSource && !src.empty()) {
-            const std::string key = "src:" + std::to_string(n);
-            const ReviewTextureSlot* own = nullptr;
-            if (!pickBusy) {
-                own = &review_texture(key, project / fs::path_from_utf8(src), kReviewCompareMaxSide, true);
-            } else if (auto f = review_.textures.find(key); f != review_.textures.end() && f->second.tex.view) {
-                // A pick waits or runs and may move this file: no new read of it (Windows cannot move a file the reader holds open);
-                // a picture already on the GPU is still shown.
-                f->second.usedFrame = uiFrame_;
-                own = &f->second;
-            }
-            if (own && own->error.empty()) shown = own;
-        }
-        if (!shown) {
-            const std::string thumb = safe_rel(it->thumb);
-            if (!thumb.empty())
-                shown = &review_texture("thumb:" + std::to_string(n), sheetDir / fs::path_from_utf8(thumb),
-                                        kReviewThumbMaxSide, false);
-        }
-        const float textH = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetFrameHeightWithSpacing();
-        const ImVec2 room(ImGui::GetContentRegionAvail().x, std::max(40.0f, ImGui::GetContentRegionAvail().y - textH));
-        if (!shown) {
-            ImGui::TextDisabled("No picture for this item.");
-        } else if (!shown->error.empty()) {
-            ImGui::TextColored(kStatusFailed, "%s", shown->error.c_str());
-        } else if (!shown->tex.view) {
-            ImGui::TextDisabled("Loading...");
+        ReviewPicture p;
+        if (!slot) return p;
+        p.view = slot->tex.view;
+        p.width = float(slot->tex.w);
+        p.height = float(slot->tex.h);
+        p.error = slot->error;
+        return p;
+    };
+    host.refusal = [this](int n) {
+        return review_.sheet ? review_plan_for(*review_.sheet, n, true, std::string()).error : std::string();
+    };
+    host.show = [this](const std::string& id) {
+        review_show_sheet(id);
+        shell_->ui().invalidate();
+    };
+    host.pick = [this](int n) { review_request_pick(n); };
+    host.refresh = [this] {
+        review_.listDirty = true;
+        wake_in(0.0, "sheets");
+    };
+    host.back = [this] { close_review(); };
+    review_.pickBusy = reviewPickJob_.running() || review_.pickPending;
+    reviewNodes_.clear();
+    declare_review(ui, review_, stdfs::path(projectDir_), host, reviewNodes_);
+    // The candidates' own pictures are big (up to 16 MB each): freed as soon as a build does not show them.
+    for (auto it = review_.textures.begin(); it != review_.textures.end();) {
+        if (it->first.starts_with("src:") && it->second.usedBuild != review_.build) {
+            if (it->second.tex.image || it->second.tex.view)
+                reviewGraveyard_.push_back({it->second.tex.image, it->second.tex.view, uiFrame_});
+            it = review_.textures.erase(it);
         } else {
-            const float scale = review_fit_scale(shown->tex.w, shown->tex.h, room.x, room.y, 8.0f);
-            ImGui::Image(tex_ref(shown->tex, scale), ImVec2(float(shown->tex.w) * scale, float(shown->tex.h) * scale));
-            at_track(std::format("review:cmp-picture-{}", side == 0 ? 'a' : 'b'));
+            ++it;
         }
-        ImGui::TextWrapped("%s", it->info.c_str());
-        if (!it->ok) ImGui::TextColored(kStatusFailed, "Could not be drawn: %s", it->error.c_str());
-        const ReviewPickPlan plan = review_plan_for(s, n, true, std::string());
-        ImGui::BeginDisabled(!plan.error.empty());
-        if (ImGui::Button(std::format("Pick #{}...##cmp{}", n, side).c_str())) {
-            review_.selected = n;
-            review_request_pick(n);
-        }
-        ImGui::EndDisabled();
-        at_track(std::format("review:cmp-pick-{}", side == 0 ? 'a' : 'b'), plan.error.empty());
-        tooltip_even_when_disabled(plan.error.empty() ? "Choose this one (a window says which files move first)"
-                                                      : plan.error.c_str());
-        ImGui::EndChild();
     }
 }
 
-void Editor::draw_review_history_tab() {
-    if (review_.history.empty()) {
-        ImGui::TextDisabled(review_.listLoaded ? "No sheet has been answered yet." : "Reading...");
-        return;
-    }
-    ImGui::BeginChild("##reviewhistory", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs);
-    for (const ReviewHistoryRow& h : review_.history) {
-        ImGui::PushID(h.id.c_str());
-        ImGui::SeparatorText((h.id + (h.label.empty() ? std::string() : "  " + h.label)).c_str());
-        ImGui::Text("#%d \"%s\" of %d, picked%s%s", h.n, h.pickedLabel.c_str(), h.count,
-                    h.who.empty() ? "" : (" by " + h.who).c_str(), h.at.empty() ? "" : (" on " + h.at).c_str());
-        at_track("review:history:" + h.id);
-        if (!h.note.empty()) ImGui::TextWrapped("Note: %s", h.note.c_str());
-        for (const ReviewDroppedLine& d : h.dropped) {
-            const ImVec4 colour = d.status == "moved"     ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
-                                  : d.status == "expired" ? kStatusWarn
-                                                          : kStatusFailed;
-            ImGui::TextColored(colour, "  #%d %s: %s -> %s (%s)", d.n, d.label.c_str(), d.from.c_str(), d.to.c_str(),
-                               d.status.c_str());
-            ImGui::SetItemTooltip("%s", d.status == "moved" ? "In the drop folder: move it back to undo the drop."
-                                        : d.status == "expired"
-                                            ? "Deleted by review.cleanup, days after the pick."
-                                            : "No longer in the drop folder (moved back or deleted by hand).");
-        }
-        if (h.dropped.empty()) ImGui::TextDisabled("  No file was moved.");
-        if (ImGui::SmallButton("Open")) {
-            review_show_sheet(h.id);
-            review_.tabSet = 0;
-        }
-        at_track("review:history-open:" + h.id);
-        ImGui::SetItemTooltip("Show this sheet (read-only: it was answered)");
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-}
-
-void Editor::draw_review_pick_popup() {
-    if (review_.confirmRequest) {
-        review_.confirmRequest = false;
-        review_.confirmOpen = true;
-        review_.confirmFrame = uiFrame_;
-        ImGui::OpenPopup("Pick this one?###ReviewPick");
-    }
-    const ImVec2 maxSize = fit_work_area(ImVec2(680, 520));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(360.0f, maxSize.x), 0), maxSize);
-    if (!ImGui::BeginPopupModal("Pick this one?###ReviewPick", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        review_.confirmOpen = false;
-        return;
-    }
-    bool confirm = false, cancel = false;
+void Editor::declare_review_pick_dialog() {
+    reviewPickNodes_.clear();
+    if (!review_.confirmOpen || !shell_) return;
     if (!review_.sheet) {
-        cancel = true;
-    } else {
-        const ReviewSheetView& s = *review_.sheet;
-        const ReviewPickPlan plan = review_plan_for(s, review_.confirmN, !review_.keepFiles, review_.note);
-        const ReviewItemView* it = s.item(review_.confirmN);
-        ImGui::Text("Pick #%d \"%s\" of %s?", review_.confirmN, it ? it->label.c_str() : "", s.id.c_str());
-        if (plan.command == "assets.pick") ImGui::TextWrapped("assets.pick makes it the asset of %s.", s.slot.c_str());
-        if (!plan.error.empty()) ImGui::TextColored(kStatusFailed, "%s", plan.error.c_str());
-        if (plan.moves.empty()) {
-            ImGui::TextDisabled(review_.keepFiles ? "No file is moved: only the choice is recorded."
-                                                  : "No file is moved (no other item is a candidate file).");
-        } else {
-            ImGui::TextWrapped("These %zu file(s) are MOVED to %s/%s/ (nothing is deleted now; review.cleanup deletes "
-                               "them %d days after the pick, "
-                               "and moving one back undoes it):",
-                               plan.moves.size(), s.dropDir.c_str(), s.id.c_str(), kReviewDroppedDays);
-            const float h = std::min(160.0f, ImGui::GetTextLineHeightWithSpacing() * float(plan.moves.size()) + 8.0f);
-            ImGui::BeginChild("##reviewmoves", ImVec2(std::min(600.0f, maxSize.x - 24.0f), h), ImGuiChildFlags_Borders);
-            for (const ReviewMoveLine& m : plan.moves) ImGui::Text("#%d %s   %s", m.n, m.label.c_str(), m.from.c_str());
-            ImGui::EndChild();
-            at_track("review:confirm-moves");
-        }
-        if (plan.canKeepFiles) {
-            ImGui::Checkbox("Keep the other files where they are", &review_.keepFiles);
-            at_track("review:keep-files");
-            ImGui::SetItemTooltip("Only record the choice (review.pick with drop: false): no file moves.");
-        }
-        ImGui::SetNextItemWidth(std::min(420.0f, maxSize.x - 24.0f));
-        // At most kReviewNoteMaxBytes (the commands refuse a longer note), cut on a character boundary as it is typed or pasted.
-        const ImGuiInputTextCallback capNote = [](ImGuiInputTextCallbackData* d) -> int {
-            if (d->BufTextLen > int(kReviewNoteMaxBytes)) {
-                int cut = int(kReviewNoteMaxBytes);
-                while (cut > 0 && (static_cast<unsigned char>(d->Buf[cut]) & 0xC0) == 0x80) --cut;
-                d->DeleteChars(cut, d->BufTextLen - cut);
-            }
-            return 0;
-        };
-        ImGui::InputTextWithHint("##reviewnote", "Why this one? (optional, kept with the choice)", &review_.note,
-                                 ImGuiInputTextFlags_CallbackEdit, capNote);
-        ImGui::SetItemTooltip("Kept in the sheet's manifest with the choice; at most %d bytes.",
-                              int(kReviewNoteMaxBytes));
-        at_track("review:note");
-        ImGui::BeginDisabled(!plan.error.empty());
-        if (ImGui::Button(std::format("Pick #{}", review_.confirmN).c_str())) confirm = true;
-        ImGui::EndDisabled();
-        at_track("review:confirm", plan.error.empty());
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) cancel = true;
-        at_track("review:cancel");
-        // Enter confirms (not the Enter that opened this window, nor one typed in the note), Escape cancels.
-        if (!typing() && review_.confirmFrame + 2 < uiFrame_ && plan.error.empty() &&
-            (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
-            confirm = true;
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
-    }
-    if (confirm || cancel) {
-        ImGui::CloseCurrentPopup();
         review_.confirmOpen = false;
+        return;
     }
-    ImGui::EndPopup();
-    if (confirm) review_do_pick();
+    const ReviewSheetView& s = *review_.sheet;
+    const ReviewPickPlan plan = review_plan_for(s, review_.confirmN, !review_.keepFiles, review_.note);
+    const bool keep = review_.keepFiles;
+    const ReviewPickChoice choice =
+        declare_review_pick(shell_->ui(), s, review_.confirmN, plan, review_.keepFiles, review_.note, reviewPickNodes_);
+    if (keep != review_.keepFiles) shell_->ui().invalidate();  // another list of files
+    if (choice == ReviewPickChoice::None) return;
+    review_.confirmOpen = false;
+    reviewChoice_ = choice;
+    shell_->ui().invalidate();
+}
+
+// After the shell's build: what an autotest presses, and the pick the person confirmed.
+void Editor::answer_review() {
+    if (at_recording() && shell_) {
+        for (const auto* nodes : {&reviewNodes_, &reviewPickNodes_})
+            for (const auto& [name, node] : *nodes)
+                if (shell_->ui().find(node)) at_track_node(name, node);
+    }
+    if (std::exchange(reviewChoice_, ReviewPickChoice::None) == ReviewPickChoice::Pick) {
+        review_do_pick();
+        if (shell_) shell_->ui().invalidate();
+        wake_in(0.0, "sheets");
+    }
 }
 
 }  // namespace fa::editor

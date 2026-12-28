@@ -63,7 +63,9 @@ Json image_normal_generate(const std::string& projectDir, const Json& a) {
             arg_error(kCmd, "/layer", "an adjustment layer has no pixels of its own to make a normal map from.",
                       "Name a layer below it, or leave `layer` out to use the whole picture.");
     }
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    // without a layer this picture is the source too
+    const std::optional<Image> before = haveLayer ? picture_before(projectDir, d.json, arg_bool(a, "bake", true))
+                                                  : render_document_json(projectDir, d.json);
     assets_detail::require_usable_manifest(projectDir);
     std::vector<std::string> warnings;
 
