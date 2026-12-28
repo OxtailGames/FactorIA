@@ -43,7 +43,7 @@ struct Rig {
             for (int k = 0; k < keys; ++k) track.push_back(Json::object({{"t", k * 0.5}, {"value", k * 1.0}}));
             list.push_back(Json::object({{"kind", "property"},
                                          {"name", "track" + std::to_string(t)},
-                                         {"entity", "hero"},
+                                         {"entity", "hero" + std::to_string(t)},
                                          {"component", "Transform"},
                                          {"field", "position.x"},
                                          {"keys", track}}));
@@ -71,7 +71,7 @@ struct Rig {
                                              [](std::size_t) {});
         ed->timeline_switch(kPath, true);
         ed->timeline_reload(true);
-        REQUIRE(ed->timeline_.model.doc());
+        REQUIRE_MESSAGE(ed->timeline_.model.doc(), ed->timeline_.model.error);
     }
     ~Rig() {
         ed->timeline_.loading.cancel();

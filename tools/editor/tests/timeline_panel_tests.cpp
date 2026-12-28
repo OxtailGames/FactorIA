@@ -254,7 +254,7 @@ TEST_CASE("the Timeline panel: the keys answer after a press on the tracks, and 
     w.click("tl:snap");
     w.press(UiKey::Space);
     CHECK(w.plays == 2);
-    w.click("tl:tab:curve");
+    w.click("tl:tab:markers");
     w.press(UiKey::Period);
     CHECK(w.seeks.size() == seeks + 2);
     CHECK(w.edits.empty());
