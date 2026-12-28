@@ -25,9 +25,9 @@ inline constexpr std::size_t kModelCoarseAbove = 60000;
 std::shared_ptr<const MeshData> model_coarse_mesh(const MeshData& mesh, std::size_t target = 30000);
 
 struct ModelPictureRequest {
-    std::uint64_t key = 0;     // names everything it shows: the same key is not drawn twice
+    std::uint64_t key = 0;      // names everything it shows: the same key is not drawn twice
     std::uint64_t subject = 0;  // of what (a document, a model of a pair): the picture of another one is not kept
-    ModelViewOptions options;  // size and supersample included; radius <= 0 frames what is drawn
+    ModelViewOptions options;   // size and supersample included; radius <= 0 frames what is drawn
     std::shared_ptr<const void> hold;  // what `mesh` belongs to (a build, a paint session, a comparison)
     const MeshData* mesh = nullptr;
     bool coarse = false;                    // draw the coarse copy of a big mesh: the view is moving

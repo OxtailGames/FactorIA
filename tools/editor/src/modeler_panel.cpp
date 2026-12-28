@@ -194,6 +194,7 @@ void ModelPanel::declare(Ui& ui, const ModelPanelHost& host) {
         liveField_.clear();
         liveKnob_.clear();
         u_.bindKey.clear();
+        atlases_ = {};
         atlas_.reset();
         atlasRevision_ = ~std::uint64_t{0};
     }
@@ -240,8 +241,7 @@ void ModelPanel::declare(Ui& ui, const ModelPanelHost& host) {
         ui.column("empty", column(toolui::kAuto));
         note(ui, "what", "editor.model.empty"_k);
         note(ui, "make", "editor.model.empty_make"_k);
-        if (!u_.openError.empty())
-            toned(ui, "error", literal_text(u_.openError), toolui::ColorRole::Danger);
+        if (!u_.openError.empty()) toned(ui, "error", literal_text(u_.openError), toolui::ColorRole::Danger);
         ui.close();
     } else if (m.is_open() && !m.valid() && !u_.showPair) {
         ui.column("invalid", column(toolui::kAuto));
@@ -297,9 +297,8 @@ void ModelPanel::toolbar(Ui& ui, const ModelPanelHost& host) {
         if (r.changed && !r.value.empty() && r.value != m.path()) host.open(r.value);
     }
     if (m.is_open()) {
-        toolui::ButtonProps save =
-            button_of("editor.model.save"_k, m.valid() && host.editing() && !host.commandBusy(),
-                      "editor.model.save_tip"_k);
+        toolui::ButtonProps save = button_of("editor.model.save"_k, m.valid() && host.editing() && !host.commandBusy(),
+                                             "editor.model.save_tip"_k);
         if (u_.overwriteBaked) save.style = toolui::ButtonStyle::Danger;  // it may replace a file of someone else's
         track("mod:save", ui.child_id("save"));
         if (toolui::button(ui, "save", save).clicked) host.save();
@@ -314,9 +313,9 @@ void ModelPanel::toolbar(Ui& ui, const ModelPanelHost& host) {
             ui.invalidate();
         }
         track("mod:reload", ui.child_id("reload"));
-        if (toolui::button(ui, "reload",
-                           button_of("editor.model.reload"_k, !(u_.paint && u_.paint->writing()),
-                                     "editor.model.reload_tip"_k))
+        if (toolui::button(
+                ui, "reload",
+                button_of("editor.model.reload"_k, !(u_.paint && u_.paint->writing()), "editor.model.reload_tip"_k))
                 .clicked) {
             m.reload();
             document_changed(host);
@@ -562,8 +561,7 @@ void ModelPanel::operations(Ui& ui, const ModelPanelHost& host) {
     }
     track("mod:remove", ui.child_id("remove"));
     if (toolui::button(ui, "remove",
-                       button_of("editor.model.remove"_k, canEdit && !u_.selected.empty(),
-                                 "editor.model.remove_tip"_k))
+                       button_of("editor.model.remove"_k, canEdit && !u_.selected.empty(), "editor.model.remove_tip"_k))
             .clicked) {
         host.edited(m.remove_node(u_.selected));
         u_.selected.clear();
@@ -576,8 +574,7 @@ void ModelPanel::findings(Ui& ui, const ModelPanelHost& host) {
     ModelerModel& m = *host.model;
     ui.row("check", line());
     track("mod:check", ui.child_id("run"));
-    if (toolui::button(ui, "run",
-                       button_of("editor.model.check"_k, !host.commandBusy(), "editor.model.check_tip"_k))
+    if (toolui::button(ui, "run", button_of("editor.model.check"_k, !host.commandBusy(), "editor.model.check_tip"_k))
             .clicked) {
         host.check();
         ui.invalidate();
@@ -649,10 +646,10 @@ std::uint64_t ModelPanel::stamp(const ModelPanelHost& host) const {
         mix_real(h, v);
     std::uint64_t flags = 0;
     int bit = 0;
-    for (const bool f : {u_.shaded, u_.wireframe, u_.orthographic, u_.ground, u_.figure, u_.showPair, u_.sideOpen,
-                         u_.painting, u_.paintPicking, u_.paintPlacing, u_.overwriteBaked, u_.outline.on,
-                         u_.knobNewOpen, u_.variantsOpen, u_.compareOpen, u_.compareRunning, u_.treeRunning,
-                         host.editing(), host.commandBusy()})
+    for (const bool f :
+         {u_.shaded, u_.wireframe, u_.orthographic, u_.ground, u_.figure, u_.showPair, u_.sideOpen, u_.painting,
+          u_.paintPicking, u_.paintPlacing, u_.overwriteBaked, u_.outline.on, u_.knobNewOpen, u_.variantsOpen,
+          u_.compareOpen, u_.compareRunning, u_.treeRunning, host.editing(), host.commandBusy()})
         flags |= static_cast<std::uint64_t>(f ? 1 : 0) << bit++;
     mix(h, flags);
     mix(h, static_cast<std::uint64_t>(u_.outline.view));
@@ -688,6 +685,11 @@ std::uint64_t ModelPanel::stamp(const ModelPanelHost& host) const {
 
 bool ModelPanel::update(Ui& ui, const ModelPanelHost& host) {
     if (!host.model) return false;
+    // before the tick that opens a session: only a panel that is painting keeps copies of its picture
+    if (u_.painting)
+        host.paint().want_copies(true);
+    else if (u_.paint)
+        u_.paint->want_copies(false);
     host.tick();
     ModelerModel& m = *host.model;
     u_.focused = focused(ui);

@@ -30,11 +30,11 @@ FileCommandJob::~FileCommandJob() {
 }
 
 void FileCommandJob::start(const std::string& projectDir, const std::string& name, Json args, bool inline_) {
-    future_ = std::async(inline_ ? std::launch::deferred : std::launch::async,
-                         [projectDir, name, args = std::move(args)] {
-                             const AppWakeOnExit wake("model command");
-                             return run_file_command(projectDir, name, args);
-                         });
+    future_ =
+        std::async(inline_ ? std::launch::deferred : std::launch::async, [projectDir, name, args = std::move(args)] {
+            const AppWakeOnExit wake("model command");
+            return run_file_command(projectDir, name, args);
+        });
 }
 
 std::optional<FileCommandDone> FileCommandJob::take() {

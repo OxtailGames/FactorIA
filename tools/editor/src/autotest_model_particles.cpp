@@ -66,8 +66,8 @@ void Editor::at_section_N3(AtScript& at) {
         // The document is open, evaluated, and the viewport drew that mesh.
         auto settled = [this] {
             const ModelerModel* m = modeler_.model.get();
-            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture && !modeler_drawing() &&
-                   !m->has_live();
+            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+                   !modeler_drawing() && !m->has_live();
         };
         auto height_of = [this]() -> double {
             const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;

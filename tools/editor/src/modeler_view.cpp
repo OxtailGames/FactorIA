@@ -184,9 +184,8 @@ void ModelPictureMaker::start() {
         ++drawn_;
         return;
     }
-    job_.start("model view", [request = std::move(request)](const std::atomic<bool>&) {
-        return draw_model_picture(request);
-    });
+    job_.start("model view",
+               [request = std::move(request)](const std::atomic<bool>&) { return draw_model_picture(request); });
 }
 
 bool ModelPictureMaker::pump() {

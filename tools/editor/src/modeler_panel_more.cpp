@@ -107,10 +107,10 @@ struct PickedPath {
 };
 
 template <class Takes>
-PickedPath path_field(Ui& ui, std::string_view key, const Text& name, const std::string& value,
-                      std::string_view hint, const Text& tooltip, bool enabled,
-                      const std::vector<toolui::DropOption>& options, std::uint64_t revision, const Text& refused,
-                      const Takes& takes, std::string* boxNode, std::string* pickNode) {
+PickedPath path_field(Ui& ui, std::string_view key, const Text& name, const std::string& value, std::string_view hint,
+                      const Text& tooltip, bool enabled, const std::vector<toolui::DropOption>& options,
+                      std::uint64_t revision, const Text& refused, const Takes& takes, std::string* boxNode,
+                      std::string* pickNode) {
     PickedPath out{false, value};
     ui.row(key, line());
     const std::string box = ui.child_id("text");
@@ -356,8 +356,7 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
     // A copy: a command replaces the session and its list.
     const std::vector<PaintSessionLayer> layers = t.session()->layers();
     const auto named = [&](const std::string& name) {
-        return std::find_if(layers.begin(), layers.end(),
-                            [&](const PaintSessionLayer& l) { return l.name == name; });
+        return std::find_if(layers.begin(), layers.end(), [&](const PaintSessionLayer& l) { return l.name == name; });
     };
     const bool idle = host.editing() && t.ready() && !t.writing();
     // (while the session is read again its list is the old one: a layer just added is not in it yet)
@@ -371,8 +370,8 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
     ui.column("layer_list", toolui::Layout{});
     for (std::size_t i = layers.size(); i-- > 0;) {  // the top layer first
         const PaintSessionLayer& l = layers[i];
-        toolui::ButtonProps p = button_of(literal_text(std::format(
-            "{}  ({}{:.0f}%, {})", l.name, l.visible ? "" : "hidden, ", l.opacity * 100, l.blend)));
+        toolui::ButtonProps p = button_of(literal_text(
+            std::format("{}  ({}{:.0f}%, {})", l.name, l.visible ? "" : "hidden, ", l.opacity * 100, l.blend)));
         p.style = toolui::ButtonStyle::Toggle;
         p.on = l.name == s.layer;
         p.enabled = host.editing();
@@ -436,8 +435,7 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
         edit(std::move(args));
     }
     track("mod:paint:remove", ui.child_id("remove"));
-    if (toolui::button(ui, "remove",
-                       button_of("editor.model.paint_remove"_k, idle, "editor.model.paint_remove_tip"_k))
+    if (toolui::button(ui, "remove", button_of("editor.model.paint_remove"_k, idle, "editor.model.paint_remove_tip"_k))
             .clicked) {
         u_.paintRemove = layer;
         ui.invalidate();
@@ -618,8 +616,8 @@ void ModelPanel::compare_section(Ui& ui, const ModelPanelHost& host) {
         const PickedPath picked = path_field(
             ui, "image", "editor.model.compare_reference"_k, choice.image, "references/door.png",
             "editor.model.compare_image_tip"_k, !running, pictureOptions_, filesRevision_,
-            "editor.model.takes_picture"_k,
-            [](const std::string& path) { return asset_file_matches("texture", path); }, &boxNode, &pickNode);
+            "editor.model.takes_picture"_k, [](const std::string& path) { return asset_file_matches("texture", path); },
+            &boxNode, &pickNode);
         track("mod:compare:image", boxNode);
         track("mod:compare:pick", pickNode);
         if (picked.changed) {
@@ -652,8 +650,7 @@ void ModelPanel::compare_section(Ui& ui, const ModelPanelHost& host) {
                 ui.invalidate();
             }
             track("mod:compare:running", ui.child_id("what"));
-            note(ui, "what",
-                 Text("editor.model.comparing"_k, Json{{"seconds", std::floor(host.compareSeconds())}}));
+            note(ui, "what", Text("editor.model.comparing"_k, Json{{"seconds", std::floor(host.compareSeconds())}}));
         } else {
             const bool can = m.valid() && !choice.image.empty();
             track("mod:compare:run", ui.child_id("go"));
@@ -723,8 +720,7 @@ void ModelPanel::compare_section(Ui& ui, const ModelPanelHost& host) {
             share("referenceOnly", "editor.model.cmp_reference_only"_k, "editor.model.cmp_reference_only_tip"_k);
             const auto distance = [&](const char* key, const Text& label, const Text& tooltip) {
                 row(key, label,
-                    Text("editor.model.cmp_of_height"_k,
-                         Json{{"share", percent_text1(number_or(con, key, 0))}}),
+                    Text("editor.model.cmp_of_height"_k, Json{{"share", percent_text1(number_or(con, key, 0))}}),
                     tooltip, std::string("mod:compare:") + key);
             };
             distance("meanDistance", "editor.model.cmp_mean"_k, "editor.model.cmp_mean_tip"_k);
@@ -740,14 +736,14 @@ void ModelPanel::compare_section(Ui& ui, const ModelPanelHost& host) {
                         g.value("measured", false)
                             ? Text("editor.model.cmp_region"_k,
                                    Json{{"overlap", percent_text(number_or(g, "overlap", 0))},
-                                        {"angle", std::llround(std::clamp(number_or(g, "contourAngleDeg", 0), 0.0,
-                                                                          360.0))}})
+                                        {"angle",
+                                         std::llround(std::clamp(number_or(g, "contourAngleDeg", 0), 0.0, 360.0))}})
                             : Text("editor.model.compare_not_measured"_k,
                                    Json{{"reason",
                                          g.value("reason", std::string("neither silhouette has a pixel in this "
                                                                        "band."))}});
-                    row("region" + std::to_string(i++), literal_text(span), value,
-                        "editor.model.cmp_region_tip"_k, "mod:compare:region:" + name);
+                    row("region" + std::to_string(i++), literal_text(span), value, "editor.model.cmp_region_tip"_k,
+                        "mod:compare:region:" + name);
                 }
             }
         }

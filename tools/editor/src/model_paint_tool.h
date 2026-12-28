@@ -9,6 +9,7 @@
 // Undo is a table of steps; the editor's undo stack holds only {"$modelpaint": {"step": id}} entries that point into it.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/image.h"
@@ -54,7 +56,7 @@ struct ModelPaintOutcome {
     bool ok = true;
     bool later = false;  // the command runs on its thread: take_outcome() gives the result
     std::string error;   // the command's message and hint
-    int step = 0;       // the undo step it recorded (0 = it changed no file)
+    int step = 0;        // the undo step it recorded (0 = it changed no file)
     std::vector<std::string> warnings;
     std::vector<std::string> files;  // the project files it wrote, for the renderer to read again
 };
@@ -63,6 +65,77 @@ struct ModelPaintOutcome {
 // the screen (false: it cannot be shown).
 using PaintHitAt = std::function<std::optional<PaintHit>(float x, float y)>;
 using PaintToScreen = std::function<bool(Vec3 point, float& x, float& y)>;
+
+// The tiles of a square picture that changed. A stroke's texels lie in a few charts far apart, so the one rectangle
+// that holds them all can be most of the atlas while the tiles they are in are a small part of it.
+class PaintTiles {
+public:
+    static constexpr int kTile = 64;  // texels a side
+
+    bool empty() const { return !any_; }
+    void clear() {
+        std::fill(on_.begin(), on_.end(), std::uint8_t{0});
+        any_ = false;
+    }
+    // The texel (x, y) of a picture of `size` texels a side.
+    void mark(int size, int x, int y) {
+        fit(size);
+        on_[static_cast<std::size_t>(y / kTile * across_ + x / kTile)] = 1;
+        any_ = true;
+    }
+    void mark(int size, const PaintRect& rect) {
+        if (rect.empty()) return;
+        fit(size);
+        for (int y = rect.y / kTile; y <= (rect.y + rect.height - 1) / kTile && y < across_; ++y)
+            for (int x = rect.x / kTile; x <= (rect.x + rect.width - 1) / kTile && x < across_; ++x)
+                on_[static_cast<std::size_t>(y * across_ + x)] = 1;
+        any_ = true;
+    }
+    void add(const PaintTiles& other) {
+        if (!other.any_) return;
+        fit(other.size_);
+        for (std::size_t i = 0; i < on_.size(); ++i) on_[i] |= other.on_[i];
+        any_ = true;
+    }
+    // Calls `f(rect)` for each run of marked tiles side by side.
+    template <class F>
+    void each(F&& f) const {
+        if (!any_) return;
+        for (int y = 0; y < across_; ++y)
+            for (int x = 0; x < across_; ++x) {
+                if (!on_[static_cast<std::size_t>(y * across_ + x)]) continue;
+                int end = x + 1;
+                while (end < across_ && on_[static_cast<std::size_t>(y * across_ + end)]) ++end;
+                f(PaintRect{x * kTile, y * kTile, std::min(end * kTile, size_) - x * kTile,
+                            std::min((y + 1) * kTile, size_) - y * kTile});
+                x = end;
+            }
+    }
+    // The one rectangle that holds every marked tile.
+    PaintRect bounds() const {
+        int x0 = size_, y0 = size_, x1 = 0, y1 = 0;
+        each([&](const PaintRect& r) {
+            x0 = std::min(x0, r.x);
+            y0 = std::min(y0, r.y);
+            x1 = std::max(x1, r.x + r.width);
+            y1 = std::max(y1, r.y + r.height);
+        });
+        return any_ ? PaintRect{x0, y0, x1 - x0, y1 - y0} : PaintRect{};
+    }
+
+private:
+    void fit(int size) {
+        if (size == size_) return;
+        size_ = size;
+        across_ = (size + kTile - 1) / kTile;
+        on_.assign(static_cast<std::size_t>(across_) * static_cast<std::size_t>(across_), 0);
+        any_ = false;
+    }
+
+    int size_ = 0, across_ = 0;
+    std::vector<std::uint8_t> on_;
+    bool any_ = false;
+};
 
 class ModelPaintTool {
 public:
@@ -90,9 +163,9 @@ public:
     bool loading() const { return job_.valid(); }
     const ModelPaintSession* session() const { return session_.get(); }  // may be of the previous channel while loading
     std::shared_ptr<const ModelPaintSession> shared_session() const { return session_; }  // for a picture drawn aside
-    bool ready() const;                                                  // a stroke may start
-    const std::string& error() const { return error_; }                  // why the model cannot be painted
-    const std::string& message() const { return message_; }              // why the last action was refused
+    bool ready() const;                                                                   // a stroke may start
+    const std::string& error() const { return error_; }      // why the model cannot be painted
+    const std::string& message() const { return message_; }  // why the last action was refused
     void say(std::string message) { message_ = std::move(message); }
     // The channel of the session as the image document composes it, the stroke in progress included.
     // What the stroke changed since the last call is composed here, so once per frame however far the mouse went.
@@ -101,10 +174,25 @@ public:
         return picture_;
     }
     std::uint64_t revision() const { return revision_; }  // changes with picture() and session()
+    // What of picture() changed since the last call, so that a copy of it follows without reading all of it again:
+    // true, all of it; false, the texels of `tiles` (empty: none).
+    bool take_change(PaintTiles& tiles) {
+        tiles = changed_;
+        changed_.clear();
+        return std::exchange(replaced_, false);
+    }
+    // For a caller that keeps copies of picture() (two, so that one is written while the other is read): asked before
+    // each tick(), the thread that opens a session makes them too. take_copies() hands them over once, after take_change() said
+    // "all of it"; empty where picture() has changed since they were made.
+    void want_copies(bool on) { wantCopies_ = on; }
+    std::array<std::shared_ptr<Image>, 2> take_copies() { return std::exchange(copies_, {}); }
     // What shows where picture() is transparent, per submesh of the session's mesh (encoded values).
     std::vector<Color> under_colors() const;
 
     // ---- a stroke ---------------------------------------------------------------------------------------------------
+    // Whether the next stroke's buffers are ready: tick() makes them on a thread once the session is (with set_async
+    // on), so that begin() does not allocate and copy three pictures of the atlas's size under the mouse.
+    bool stroke_prepared() const { return spare_ && spare_->session == session_ && !spare_->original.empty(); }
     bool begin(Vec3 point);  // false: message() says why
     void add(Vec3 point);    // ignored when too close to the last one
     void release();          // the button went up: the next tick with a free worker writes the stroke
@@ -143,7 +231,15 @@ private:
     struct Opened {
         std::shared_ptr<const ModelPaintSession> session;
         Image picture;
+        std::array<std::shared_ptr<Image>, 2> copies;
         std::string error;
+    };
+    // What begin() needs of one layer of a session.
+    struct Spare {
+        std::shared_ptr<const ModelPaintSession> session;
+        std::string layer;
+        Image original, work;  // empty: the layer cannot be painted, and begin() says why
+        std::vector<float> amount;
     };
     struct Step {
         std::string rel;
@@ -152,6 +248,7 @@ private:
 
     Key wanted() const { return {rel_, settings.view, docRevision_, generation_}; }
     void start_job();
+    void prepare_stroke();
     void collect();
     void merge(const PaintCoverage& coverage);
     void compose_stroke();
@@ -174,7 +271,13 @@ private:
     std::shared_ptr<const ModelPaintSession> session_;
     Key sessionKey_, jobKey_;
     std::future<Opened> job_;
+    std::optional<Spare> spare_;
+    std::future<Spare> spareJob_;
     Image picture_;
+    PaintTiles changed_;    // for take_change()
+    bool replaced_ = true;  // picture_ is another one as a whole
+    std::array<std::shared_ptr<Image>, 2> copies_;
+    bool wantCopies_ = false;
     std::string error_, message_;
 
     // the stroke
@@ -186,7 +289,7 @@ private:
     std::string strokeLayer_;
     std::vector<Vec3> points_;
     Image original_, work_;                            // the painted layer before the stroke and with it
-    PaintRect uncomposed_;                             // what of work_ picture_ does not show yet
+    PaintTiles uncomposed_;                            // what of work_ picture_ does not show yet
     std::vector<float> amount_;                        // the whole drag's coverage, one per texel of the atlas
     std::vector<std::array<std::uint8_t, 4>> colors_;  // ...and the stencil's colour there
     std::int64_t work_done_ = 0;                       // what the command will count for the segments so far

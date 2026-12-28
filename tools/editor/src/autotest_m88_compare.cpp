@@ -46,8 +46,8 @@ void Editor::at_section_M8(AtScript& at) {
     };
     auto panel_ready = [this] {
         const ModelerModel* m = modeler_.model.get();
-        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture && !modeler_drawing() &&
-               !m->has_live();
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+               !modeler_drawing() && !m->has_live();
     };
     // Both panes show the latest state of the one view.
     auto panes_current = [this] {

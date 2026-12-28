@@ -42,7 +42,9 @@ double outline_step(int index) {
     return kOutlineSteps[std::clamp(index, 0, static_cast<int>(std::size(kOutlineSteps)) - 1)];
 }
 
-void mix(std::uint64_t& h, std::uint64_t v) { h = (h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2))) * 0x100000001b3ULL; }
+void mix(std::uint64_t& h, std::uint64_t v) {
+    h = (h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2))) * 0x100000001b3ULL;
+}
 
 // The size a picture is drawn at for a node of `logical` units: never past kViewMax, keeping its shape.
 std::pair<int, int> picture_size(Vec2 logical) {
@@ -111,9 +113,8 @@ void numbers_row(Ui& ui, const ModelerCompare& c) {
         counts("materials", "editor.model.pair_materials"_k);
         if (before.contains("fileBytes") && after.contains("fileBytes") && before["fileBytes"].is_number() &&
             after["fileBytes"].is_number()) {
-            item("file", Text("editor.model.pair_file"_k,
-                              Json{{"a", bytes_text(before["fileBytes"].get<double>())},
-                                   {"b", bytes_text(after["fileBytes"].get<double>())}}));
+            item("file", Text("editor.model.pair_file"_k, Json{{"a", bytes_text(before["fileBytes"].get<double>())},
+                                                               {"b", bytes_text(after["fileBytes"].get<double>())}}));
             const bool saved = n.contains("differences") && n["differences"].is_object() &&
                                n["differences"].contains("bytesSavedPercent") &&
                                n["differences"]["bytesSavedPercent"].is_number();
@@ -254,12 +255,39 @@ ModelViewOptions ModelPanel::view_options(const ModelPanelHost& host, int width,
     return o;
 }
 
+void ModelPanel::follow_atlas(const Image& painted) {
+    atlasSlot_ ^= 1U;
+    AtlasCopy& copy = atlases_[atlasSlot_];
+    // (a copy somebody still holds is left to them)
+    if (!copy.image || copy.image.use_count() > 1) {
+        copy.image = std::make_shared<Image>(painted);
+    } else if (copy.whole || copy.image->width != painted.width || copy.image->height != painted.height) {
+        *copy.image = painted;  // into the memory it has: a new 64 MB block costs as much again in page faults
+    } else {
+        const std::size_t row = static_cast<std::size_t>(painted.width) * 4;
+        copy.stale.each([&](const PaintRect& r) {
+            for (int y = r.y; y < r.y + r.height; ++y) {
+                const std::size_t from = static_cast<std::size_t>(y) * row + static_cast<std::size_t>(r.x) * 4;
+                std::copy_n(&painted.rgba[from], static_cast<std::size_t>(r.width) * 4, &copy.image->rgba[from]);
+            }
+        });
+    }
+    copy.stale.clear();
+    copy.whole = false;
+    atlas_ = copy.image;
+}
+
 ModelPictureRequest ModelPanel::request(Ui& ui, const ModelPanelHost& host, int width, int height) {
     ModelerModel& m = *host.model;
     const ModelerBuildPtr build = m.build();
     ModelPaintTool* const tool = u_.painting && !u_.outline.on ? &host.paint() : nullptr;
     std::shared_ptr<const ModelPaintSession> session = tool ? tool->shared_session() : nullptr;
     if (session && session->path() != m.path()) session.reset();
+    if (!tool && atlas_) {  // painting is over: the copies are large
+        atlases_ = {};
+        atlas_.reset();
+        atlasRevision_ = ~std::uint64_t{0};
+    }
     const bool moving = orbiting_ || panning_ || m.has_live() || (wheeled_ >= 0.0 && ui.now() - wheeled_ < kWheelRest);
     const bool stroking = tool && tool->stroking();
 
@@ -274,10 +302,22 @@ ModelPictureRequest ModelPanel::request(Ui& ui, const ModelPanelHost& host, int 
         r.hold = session;
         r.mesh = &session->mesh();
         const Image& painted = tool->picture();
+        PaintTiles changed;
+        const bool whole = tool->take_change(changed);
+        for (AtlasCopy& copy : atlases_) {
+            copy.whole = copy.whole || whole;
+            copy.stale.add(changed);
+        }
+        // the copies of a picture that was just opened were made with it, off this thread
+        if (whole) {
+            const auto made = tool->take_copies();
+            for (std::size_t i = 0; i < made.size(); ++i)
+                if (made[i]) atlases_[i] = {made[i], {}, false};
+        }
         if (!painted.empty()) {
             // the thread reads a copy: the tool writes its picture while a stroke goes on
             if (!picture_.busy() && atlasRevision_ != tool->revision()) {
-                atlas_ = std::make_shared<const Image>(painted);
+                follow_atlas(painted);
                 atlasRevision_ = tool->revision();
             }
             r.atlas = atlas_;
@@ -350,8 +390,8 @@ void ModelPanel::view_column(Ui& ui, const ModelPanelHost& host) {
                   toolui::ColorRole::Danger);
         const ModelerBuildPtr build = m.build();
         if (!build) {
-            note(ui, "waiting", m.eval_error().empty() ? Text("editor.model.evaluating"_k)
-                                                       : Text("editor.model.no_mesh"_k));
+            note(ui, "waiting",
+                 m.eval_error().empty() ? Text("editor.model.evaluating"_k) : Text("editor.model.no_mesh"_k));
         } else {
             note(ui, "stats",
                  literal_text(std::format(
@@ -449,8 +489,7 @@ void ModelPanel::view_bar(Ui& ui, const ModelPanelHost& host) {
         u_.paintPicking = u_.paintPlacing = false;
         if (u_.painting) u_.outline.on = false;
     }
-    if (box("draw", "mod:draw", "editor.model.draw"_k, u_.outline.on, true, "editor.model.draw_tip"_k) &&
-        u_.outline.on)
+    if (box("draw", "mod:draw", "editor.model.draw"_k, u_.outline.on, true, "editor.model.draw_tip"_k) && u_.outline.on)
         u_.painting = false;
     ui.close();
 
@@ -898,8 +937,7 @@ void ModelPanel::outline_overlay(Ui& ui, toolui::CanvasPainter& painter, const M
     const bool over = pointerOn_ && pointerAt_.x >= 0 && pointerAt_.y >= 0 && pointerAt_.x < pw && pointerAt_.y < ph &&
                       t.point_at(static_cast<double>(pointerAt_.x), static_cast<double>(pointerAt_.y), cursor);
     if (over) {
-        if (!draft.empty())
-            line(draft.back(), cursor, t.crosses(draft.back(), cursor) ? crossColor : draftColor, 1.0f);
+        if (!draft.empty()) line(draft.back(), cursor, t.crosses(draft.back(), cursor) ? crossColor : draftColor, 1.0f);
         Vec2 p;
         if (at(cursor, p)) circle(p, 4.0f, draftColor, 1.0f);
         text(6, 6, toolui::ColorRole::Text, std::format("x {}, y {} m", cursor[0], cursor[1]));
@@ -1008,8 +1046,8 @@ void ModelPanel::pair_view(Ui& ui, const ModelPanelHost& host) {
                 r.proxy = before->proxy;
             std::uint64_t made = 1469598103934665603ULL;
             mix(made, c.revision());
-            mix(made, static_cast<std::uint64_t>(r.options.width) * 4096 +
-                          static_cast<std::uint64_t>(r.options.height));
+            mix(made,
+                static_cast<std::uint64_t>(r.options.width) * 4096 + static_cast<std::uint64_t>(r.options.height));
             mix(made, static_cast<std::uint64_t>(r.options.supersample) * 2 + (r.coarse ? 1 : 0));
             mix(made, r.subject);
             r.key = made;

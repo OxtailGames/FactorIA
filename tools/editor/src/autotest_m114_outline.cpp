@@ -57,7 +57,8 @@ void Editor::at_section_M9(AtScript& at) {
     };
     auto settled = [this] {
         const ModelerModel* m = modeler_.model.get();
-        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture && !modeler_drawing();
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+               !modeler_drawing();
     };
 
     step(2, [this, doc] {

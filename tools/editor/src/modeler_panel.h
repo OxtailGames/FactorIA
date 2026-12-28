@@ -21,6 +21,7 @@
 #include "fa/toolui/widgets/menus.h"
 #include "fa/toolui/widgets/pickers.h"
 #include "image_picture.h"
+#include "model_paint_tool.h"
 #include "modeler_ui.h"
 #include "modeler_view.h"
 
@@ -144,6 +145,7 @@ private:
     // What changes what the panel shows: update() compares it with the last one.
     std::uint64_t stamp(const ModelPanelHost& host) const;
     ModelPictureRequest request(toolui::Ui& ui, const ModelPanelHost& host, int width, int height);
+    void follow_atlas(const Image& painted);  // atlas_ becomes what `painted` is
     ModelViewOptions view_options(const ModelPanelHost& host, int width, int height);
 
     ModelerUi& u_;
@@ -169,8 +171,16 @@ private:
     float scale_ = 1.0f;
     float treeWidth_ = 260.0f, sideWidth_ = 320.0f;  // logical, from the panel's width
     double wheeled_ = -1.0;  // ui time of the last wheel step: the view counts as moving for a moment after it
-    // the painted channel as the picture thread reads it, copied when it changes
-    std::shared_ptr<const Image> atlas_;
+    // the painted channel as the picture thread reads it: two copies in turn, so a stroke writes into the one nobody
+    // reads only what changed, and never allocates or copies the whole atlas (64 MB at 4096) each picture
+    struct AtlasCopy {
+        std::shared_ptr<Image> image;
+        PaintTiles stale;   // what the tool's picture has that this copy has not
+        bool whole = true;  // ...or all of it
+    };
+    std::array<AtlasCopy, 2> atlases_;
+    std::size_t atlasSlot_ = 0;
+    std::shared_ptr<const Image> atlas_;  // the copy in use
     std::uint64_t atlasRevision_ = ~std::uint64_t{0};
     // what the pointer does on the view
     bool orbiting_ = false, panning_ = false, pressed_ = false;

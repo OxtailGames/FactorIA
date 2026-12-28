@@ -75,8 +75,7 @@ Json colour_json(const std::array<float, 4>& c, bool hex, std::size_t n) {
         return Json(std::string(buf));
     }
     Json a = Json::array();
-    for (std::size_t i = 0; i < n && i < 4; ++i)
-        a.push_back(std::round(static_cast<double>(c[i]) * 1e4) / 1e4);
+    for (std::size_t i = 0; i < n && i < 4; ++i) a.push_back(std::round(static_cast<double>(c[i]) * 1e4) / 1e4);
     return a;
 }
 
@@ -93,9 +92,9 @@ bool knob_fits(const std::string& fieldType, const std::string& knobType) {
 
 Text knob_tip(const ModelKnob& k) {
     if (k.uses.empty()) return Text("editor.model.knob_tip_unused"_k, Json{{"doc", k.doc}});
-    return Text("editor.model.knob_tip_used"_k, Json{{"doc", k.doc},
-                                                     {"n", k.uses.size()},
-                                                     {"first", k.uses.front() + (k.uses.size() > 1 ? ", ..." : "")}});
+    return Text(
+        "editor.model.knob_tip_used"_k,
+        Json{{"doc", k.doc}, {"n", k.uses.size()}, {"first", k.uses.front() + (k.uses.size() > 1 ? ", ..." : "")}});
 }
 
 bool is_number_list(const Json& v, std::size_t n) {
@@ -221,8 +220,7 @@ void ModelPanel::parameter(Ui& ui, const ModelPanelHost& host, const Json& field
         toolui::label(ui, "name", p);
         if (present) {
             track("mod:reset:" + key, ui.child_id("reset"));
-            toolui::ButtonProps reset =
-                button_of("editor.model.reset"_k, canEdit, "editor.model.reset_tip"_k);
+            toolui::ButtonProps reset = button_of("editor.model.reset"_k, canEdit, "editor.model.reset_tip"_k);
             reset.bare = true;
             if (toolui::button(ui, "reset", reset).clicked) {
                 host.edited(m.set_values(pointer, Json::object({{key, Json()}}), "Reset " + key));
@@ -397,8 +395,7 @@ void ModelPanel::parameter(Ui& ui, const ModelPanelHost& host, const Json& field
         p.text = present ? literal_text(said) : Text("editor.model.not_set"_k);
         p.dim = true;
         p.wrap = true;
-        p.tooltip = Text("editor.model.json_field_tip"_k,
-                         Json{{"type", type}, {"target", pointer}, {"field", key}});
+        p.tooltip = Text("editor.model.json_field_tip"_k, Json{{"type", type}, {"target", pointer}, {"field", key}});
         p.layout.minWidth = 0.0f;
         toolui::label(ui, "value", p);
     }
@@ -446,13 +443,11 @@ void ModelPanel::bind_button(Ui& ui, const ModelPanelHost& host, const Json& fie
     if (!declared || declared->empty()) return;
     const std::string key = field.value("key", std::string());
     const std::string type = field.value("type", std::string());
-    if (std::none_of(declared->begin(), declared->end(),
-                     [&](const ModelKnob& k) { return knob_fits(type, k.type); }))
+    if (std::none_of(declared->begin(), declared->end(), [&](const ModelKnob& k) { return knob_fits(type, k.type); }))
         return;
     const std::string pointer = u_.selected;
     const std::string mine = pointer + "#" + key;
-    toolui::ButtonProps toggle =
-        button_of("editor.model.bind"_k, can_edit(host), "editor.model.bind_tip"_k);
+    toolui::ButtonProps toggle = button_of("editor.model.bind"_k, can_edit(host), "editor.model.bind_tip"_k);
     toggle.style = toolui::ButtonStyle::Toggle;
     toggle.bare = true;
     toggle.on = u_.bindKey == mine;
@@ -553,8 +548,8 @@ void ModelPanel::parts_section(Ui& ui, const ModelPanelHost& host) {
             for (const std::string& name : m.part_names()) {
                 parts.keys.push_back(name);
                 parts.texts.push_back(name);
-                parts.tips.push_back(ui.strings().resolve(
-                    Text("editor.model.part_tip"_k, Json{{"triangles", triangles[name]}})));
+                parts.tips.push_back(
+                    ui.strings().resolve(Text("editor.model.part_tip"_k, Json{{"triangles", triangles[name]}})));
             }
             parts.rows.clear();
             for (std::size_t i = 0; i < parts.keys.size(); ++i) parts.rows[parts.keys[i]] = i;
@@ -612,8 +607,8 @@ void ModelPanel::knobs_section(Ui& ui, const ModelPanelHost& host) {
             name.tooltip = knob_tip(k);
             name.layout = filling();
             toolui::label(ui, "name", name);
-            toolui::ButtonProps remove = button_of("editor.model.knob_remove"_k, can_edit(host),
-                                                   "editor.model.knob_remove_tip"_k);
+            toolui::ButtonProps remove =
+                button_of("editor.model.knob_remove"_k, can_edit(host), "editor.model.knob_remove_tip"_k);
             remove.bare = true;
             track("mod:knob:remove:" + k.name, ui.child_id("remove"));
             const bool now = toolui::button(ui, "remove", remove).clicked;
@@ -685,9 +680,7 @@ void ModelPanel::knob_value(Ui& ui, const ModelPanelHost& host, const ModelKnob&
     std::vector<Json> values;
     for (const Json& c : k.choices) {
         if (k.type == "number" && !c.is_number()) continue;
-        names.push_back(c.is_number() ? number_text(c.get<double>())
-                        : c.is_string() ? c.get<std::string>()
-                                        : c.dump());
+        names.push_back(c.is_number() ? number_text(c.get<double>()) : c.is_string() ? c.get<std::string>() : c.dump());
         values.push_back(c);
     }
 
@@ -821,9 +814,8 @@ void ModelPanel::knob_form(Ui& ui, const ModelPanelHost& host) {
         };
         text("name", "mod:knob:new:name", "editor.model.knob_name"_k, u_.knobNewName);
         {
-            static constexpr toolui::TextKey kTypes[] = {
-                "editor.model.knob_number"_k, "editor.model.knob_switch"_k, "editor.model.knob_colour"_k,
-                "editor.model.knob_text"_k};
+            static constexpr toolui::TextKey kTypes[] = {"editor.model.knob_number"_k, "editor.model.knob_switch"_k,
+                                                         "editor.model.knob_colour"_k, "editor.model.knob_text"_k};
             std::vector<toolui::DropOption> options;
             for (int i = 0; i < 4; ++i) {
                 toolui::DropOption o;
@@ -882,8 +874,8 @@ void ModelPanel::knob_form(Ui& ui, const ModelPanelHost& host) {
                 } else if (u_.knobNewType == 1) {
                     values["default"] = u_.knobNewBool;
                 } else if (u_.knobNewType == 2) {
-                    values["default"] = colour_json(
-                        {u_.knobNewColour[0], u_.knobNewColour[1], u_.knobNewColour[2], 1.0f}, false, 3);
+                    values["default"] =
+                        colour_json({u_.knobNewColour[0], u_.knobNewColour[1], u_.knobNewColour[2], 1.0f}, false, 3);
                 } else {
                     values["default"] = u_.knobNewText;
                 }
@@ -898,8 +890,7 @@ void ModelPanel::knob_form(Ui& ui, const ModelPanelHost& host) {
                 }
             }
         }
-        if (!u_.knobFormError.empty())
-            toned(ui, "error", literal_text(u_.knobFormError), toolui::ColorRole::Danger);
+        if (!u_.knobFormError.empty()) toned(ui, "error", literal_text(u_.knobFormError), toolui::ColorRole::Danger);
         ui.close();
     });
     track("mod:knob:newform", header);
@@ -935,8 +926,9 @@ void ModelPanel::variants_form(Ui& ui, const ModelPanelHost& host) {
             p.layout = wide(110.0f);
             track(id, ui.child_id("value"));
             const toolui::NumberFieldResult r = toolui::number_field(ui, "value", p);
-            if (r.committed) value = static_cast<int>(std::llround(std::clamp(r.value, static_cast<double>(lo),
-                                                                              static_cast<double>(hi))));
+            if (r.committed)
+                value = static_cast<int>(
+                    std::llround(std::clamp(r.value, static_cast<double>(lo), static_cast<double>(hi))));
             ui.close();
         };
         number("count", "mod:variants:count", "editor.model.variants_count"_k,
@@ -991,9 +983,9 @@ void ModelPanel::variants_form(Ui& ui, const ModelPanelHost& host) {
                       Json{{"seconds", std::floor(host.variantsSeconds())}}));
             ui.close();
         } else {
-            toolui::ButtonProps run = button_of(
-                "editor.model.variants_run"_k, canEdit && m.valid() && !vary.empty(),
-                vary.empty() ? Text("editor.model.variants_run_none"_k) : Text("editor.model.variants_run_tip"_k));
+            toolui::ButtonProps run = button_of("editor.model.variants_run"_k, canEdit && m.valid() && !vary.empty(),
+                                                vary.empty() ? Text("editor.model.variants_run_none"_k)
+                                                             : Text("editor.model.variants_run_tip"_k));
             if (u_.variantsOverwrite) run.style = toolui::ButtonStyle::Danger;  // it replaces the files of a run
             track("mod:variants:run", ui.child_id("run"));
             if (toolui::button(ui, "run", run).clicked) {

@@ -86,8 +86,7 @@ std::string section(toolui::Ui& ui, std::string_view key, toolui::SectionProps p
 }
 
 // A line of text in the colour of a role: an error, a success.
-inline toolui::NodeIndex toned(toolui::Ui& ui, std::string_view key, const toolui::Text& text,
-                               toolui::ColorRole ink) {
+inline toolui::NodeIndex toned(toolui::Ui& ui, std::string_view key, const toolui::Text& text, toolui::ColorRole ink) {
     toolui::NodeDesc d;
     d.kind = "text";
     d.role = toolui::Role::Text;

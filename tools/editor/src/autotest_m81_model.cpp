@@ -63,8 +63,8 @@ void Editor::at_section_M6(AtScript& at) {
     };
     auto settled = [this] {
         const ModelerModel* m = modeler_.model.get();
-        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture && !modeler_drawing() &&
-               !m->has_live();
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+               !modeler_drawing() && !m->has_live();
     };
     auto extent_x = [this]() -> double {
         const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
@@ -331,7 +331,8 @@ void Editor::at_section_M6(AtScript& at) {
                      "...with outline distances");
             at_check(r.contains("regions") && r["regions"].is_array() && r["regions"].size() == 4,
                      "...and its four bands");
-            at_check(modeler_.compareDiff && at_visible("mod:compare:picture"), "...and the difference picture is a texture");
+            at_check(modeler_.compareDiff && at_visible("mod:compare:picture"),
+                     "...and the difference picture is a texture");
             // The table's rows are built from these numbers (at_visible of a row does not tell: a clipped row keeps its last rect).
             at_check(r.contains("silhouette") && r["silhouette"].is_object() && r["silhouette"].contains("modelOnly") &&
                          r["silhouette"].contains("referenceOnly") && r.contains("contour") &&
@@ -604,8 +605,8 @@ void Editor::at_section_M6(AtScript& at) {
     const std::string layer = dir + "/crate.paint.png";
     auto paint_ready = [this] {
         return modeler_.paint && modeler_.paint->ready() && modeler_.model &&
-               modeler_.paint->session()->path() == modeler_.model->path() && modeler_.hasPicture && !modeler_drawing() &&
-               !modeler_.paint->pending();
+               modeler_.paint->session()->path() == modeler_.model->path() && modeler_.hasPicture &&
+               !modeler_drawing() && !modeler_.paint->pending();
     };
     step(2, [this, pt, crate] {
         write_file(projectDir_ + "/" + crate, R"({

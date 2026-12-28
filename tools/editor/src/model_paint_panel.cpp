@@ -72,8 +72,9 @@ ModelPaintTool& Editor::model_paint_tool() {
         });
         if (autotest_) u.paint->set_async(false);
         // the files are written on the tool's own thread; what the command changed is noted here
-        u.paint->set_written(
-            [this](const std::string& name, const Json& args, const CommandResult& r) { after_command(name, args, r); });
+        u.paint->set_written([this](const std::string& name, const Json& args, const CommandResult& r) {
+            after_command(name, args, r);
+        });
     }
     return *u.paint;
 }

@@ -780,7 +780,7 @@ bool Editor::boot(const std::string& dirIn) {
         anim3d_release_textures();
         anim3d_.model.reset();
         anim3dView_.reset();
-        modeler_release();         // the Model panel's children are killed, its workers joined, its document forgotten
+        modeler_release();  // the Model panel's children are killed, its workers joined, its document forgotten
         scenePaint_ = ScenePaintUi{};
         graph_release_textures();  // (the preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped

@@ -23,7 +23,8 @@ namespace fa::editor {
 
 // The names model.compare_reference accepts for `view` (assets_model_compare.cpp, named_views), front first.
 inline constexpr const char* kModelCompareViews[] = {"front", "back", "left", "right", "three_quarter", "top"};
-inline constexpr int kModelCompareViewCount = static_cast<int>(sizeof kModelCompareViews / sizeof kModelCompareViews[0]);
+inline constexpr int kModelCompareViewCount =
+    static_cast<int>(sizeof kModelCompareViews / sizeof kModelCompareViews[0]);
 
 struct ModelerUi {
     std::unique_ptr<ModelerModel> model;
@@ -137,7 +138,7 @@ struct ModelerUi {
     std::shared_ptr<const Image> compareDiff;  // the difference picture
     std::uint64_t compareDiffSerial = 0;       // another for every one of them (and for none)
     bool compareShown = false;                 // the panel has it on screen
-    std::uint64_t compareCount = 0;  // results taken so far (the autotest waits for it to change)
+    std::uint64_t compareCount = 0;            // results taken so far (the autotest waits for it to change)
 
     // ---- before and after: two models from one camera
     std::unique_ptr<ModelerCompare> pair;  // made on first use

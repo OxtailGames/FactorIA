@@ -10,7 +10,8 @@ Json frame_texts() {
         {"panel", "Model"},
         {"document", "Document"},
         {"no_documents", "No *.model.json under assets/ (model.create makes one)."},
-        {"empty", "Open a model document (*.model.json) from the list above, or double click one in the Project panel."},
+        {"empty",
+         "Open a model document (*.model.json) from the list above, or double click one in the Project panel."},
         {"empty_make", "model.create makes one; model.preview and model.check look at it from outside the editor."},
         {"invalid", "This model document does not load:"},
         {"invalid_fix",
@@ -38,9 +39,9 @@ Json frame_texts() {
 Json tree_texts() {
     return Json{
         {"tree", "New tree"},
-        {"tree_tip",
-         "tree.create: a model document with a `tree` node of the preset, its bark and leaf textures, a lower level and "
-         "a trunk collider, baked to a .glb. It opens here, and its knobs are the sliders."},
+        {"tree_tip", "tree.create: a model document with a `tree` node of the preset, its bark and leaf textures, a "
+                     "lower level and "
+                     "a trunk collider, baked to a .glb. It opens here, and its knobs are the sliders."},
         {"tree_preset", "Kind of plant"},
         {"tree_preset_tip", "The kind of plant: oak, conifer, palm, bush, dead tree or grass tuft."},
         {"tree_seed", "seed"},
@@ -63,12 +64,13 @@ Json tree_texts() {
         {"operations", "Operations"},
         {"no_nodes", "The document has no nodes yet."},
         {"enabled", "Use {node}"},
-        {"enabled_tip", "Off leaves the node, and everything below it, out of the model (enabled: false in the document)."},
+        {"enabled_tip",
+         "Off leaves the node, and everything below it, out of the model (enabled: false in the document)."},
         {"new_op", "Operation to add"},
         {"add", "Add"},
-        {"add_tip",
-         "Adds a node of that operation (model.edit add): into the picked group or modifier, else at the end of the top "
-         "level. An outline is drawn instead (Draw), at the top level."},
+        {"add_tip", "Adds a node of that operation (model.edit add): into the picked group or modifier, else at the "
+                    "end of the top "
+                    "level. An outline is drawn instead (Draw), at the top level."},
         {"remove", "Remove"},
         {"remove_tip", "Removes the picked node and everything below it (model.edit remove). Undo brings it back."},
         {"check", "Check"},
@@ -135,9 +137,9 @@ Json param_texts() {
          "This field is a {type}: change it with model.edit {{\"op\":\"set\",\"target\":\"{target}\",\"values\":{{\""
          "{field}\":...}}}} in the Console."},
         {"not_readable", "(not readable)"},
-        {"bound_value_tip",
-         "The value the knobs give now, as the viewport shows it. Change it with the knob (Knobs section), or Unbind to "
-         "write this value in the field."},
+        {"bound_value_tip", "The value the knobs give now, as the viewport shows it. Change it with the knob (Knobs "
+                            "section), or Unbind to "
+                            "write this value in the field."},
         {"bound", "{param} <- knob {knob}"},
         {"unbind", "Unbind"},
         {"unbind_tip", "Writes the value the knob gives now in the field: it is a plain value again (one undo step)."},
@@ -166,13 +168,14 @@ Json knob_texts() {
         {"no_knobs",
          "No knobs yet. A knob is a named value (a width, a roof slope, a material) that nodes use, so one document "
          "makes a family of models."},
-        {"knob_tip_unused",
-         "{doc}\nNothing refers to it yet: bind a parameter to it (the \"bind\" button next to a parameter).\nDrag: the "
-         "view follows. Letting go writes the knob's default in the document (one undo step). The value of one asset is "
-         "what model.bake {{knobs}} records."},
-        {"knob_tip_used",
-         "{doc}\nUsed by {n} reference(s): {first}\nDrag: the view follows. Letting go writes the knob's default in the "
-         "document (one undo step). The value of one asset is what model.bake {{knobs}} records."},
+        {"knob_tip_unused", "{doc}\nNothing refers to it yet: bind a parameter to it (the \"bind\" button next to a "
+                            "parameter).\nDrag: the "
+                            "view follows. Letting go writes the knob's default in the document (one undo step). The "
+                            "value of one asset is "
+                            "what model.bake {{knobs}} records."},
+        {"knob_tip_used", "{doc}\nUsed by {n} reference(s): {first}\nDrag: the view follows. Letting go writes the "
+                          "knob's default in the "
+                          "document (one undo step). The value of one asset is what model.bake {{knobs}} records."},
         {"knob_remove", "Remove"},
         {"knob_remove_tip",
          "Removes the knob (model.edit remove_knob). Refused while a node uses it: unbind its parameters first. Undo "
@@ -195,8 +198,7 @@ Json knob_texts() {
         {"knob_default_text", "default text (a material or part name)"},
         {"knob_doc", "what it changes (a sentence)"},
         {"knob_add", "Add knob"},
-        {"knob_needs",
-         "A knob needs a name and a doc: the sentence people and AIs read to know what it changes."}};
+        {"knob_needs", "A knob needs a name and a doc: the sentence people and AIs read to know what it changes."}};
 }
 
 Json variant_texts() {
@@ -222,13 +224,14 @@ Json variant_texts() {
         {"variants_sheet", "making the sheet... {seconds} s"},
         {"variants_run", "Make variants"},
         {"variants_run_tip",
-         "Runs model.variants on the document as it is on disk (every edit is already written), then opens the variants "
+         "Runs model.variants on the document as it is on disk (every edit is already written), then opens the "
+         "variants "
          "in the AI Assistant. Picking one there bakes it as an asset (its knob values go into the recipe) and, unless "
          "\"Keep the other files where they are\" is ticked, moves the other variant documents to the review drop "
          "folder."},
-        {"variants_run_none",
-         "Runs model.variants on the document as it is on disk (every edit is already written), then opens the variants "
-         "in the AI Assistant.\nTick at least one knob."}};
+        {"variants_run_none", "Runs model.variants on the document as it is on disk (every edit is already written), "
+                              "then opens the variants "
+                              "in the AI Assistant.\nTick at least one knob."}};
 }
 
 Json paint_texts() {
@@ -250,7 +253,8 @@ Json paint_texts() {
         {"paint_eraser", "Eraser"},
         {"paint_eraser_tip", "The ticked channels lose the paint of the layer instead of getting more."},
         {"paint_pick", "Pick value"},
-        {"paint_pick_tip", "Click the model to take the colour or value the view shows there (Alt+click does the same)."},
+        {"paint_pick_tip",
+         "Click the model to take the colour or value the view shows there (Alt+click does the same)."},
         {"paint_channels", "Channels"},
         {"paint_channel_tip", "Paint this channel."},
         {"channel_base", "Base colour"},
@@ -329,7 +333,8 @@ Json outline_texts() {
         {"outline_frame", "Frame"},
         {"outline_frame_tip", "Centres the view on the outline, or on the model."},
         {"outline_close", "Close"},
-        {"outline_close_tip", "Closes the drawing and writes it as one undo step (Enter, or a click on the first point)."},
+        {"outline_close_tip",
+         "Closes the drawing and writes it as one undo step (Enter, or a click on the first point)."},
         {"outline_cancel_tip", "Drops the points drawn so far (Escape). Nothing was written yet."},
         {"outline_new", "New outline"},
         {"outline_new_tip", "Lets go of this node, so the next clicks draw another outline."},
@@ -349,9 +354,8 @@ Json outline_texts() {
 Json compare_texts() {
     return Json{
         {"compare", "Compare with reference..."},
-        {"compare_tip",
-         "Measures how the model's silhouette matches a reference picture seen from the same side "
-         "(model.compare_reference): several numbers, and a picture of where they differ."},
+        {"compare_tip", "Measures how the model's silhouette matches a reference picture seen from the same side "
+                        "(model.compare_reference): several numbers, and a picture of where they differ."},
         {"compare_reference", "Reference"},
         {"compare_image_tip",
          "A picture inside the project: a transparent background, or a flat colour, with one shape. It is read and "
@@ -368,12 +372,12 @@ Json compare_texts() {
         {"cmp_top", "top"},
         {"comparing", "comparing... {seconds} s"},
         {"compare_run", "Compare"},
-        {"compare_run_tip",
-         "Runs model.compare_reference on the document as it is on disk (every edit is already written). Nothing in the "
-         "project changes."},
-        {"compare_run_none",
-         "Runs model.compare_reference on the document as it is on disk (every edit is already written). Nothing in the "
-         "project changes.\nPick a reference picture first."},
+        {"compare_run_tip", "Runs model.compare_reference on the document as it is on disk (every edit is already "
+                            "written). Nothing in the "
+                            "project changes."},
+        {"compare_run_none", "Runs model.compare_reference on the document as it is on disk (every edit is already "
+                             "written). Nothing in the "
+                             "project changes.\nPick a reference picture first."},
         {"compare_stale", "The model changed since this comparison: compare again."},
         {"compare_not_measured", "Not measured: {reason}"},
         {"cmp_overlap", "Overlap"},
@@ -411,9 +415,9 @@ Json pair_texts() {
     return Json{
         {"before_after", "Before and after"},
         {"compare_glb", "Compare with exported .glb"},
-        {"compare_glb_tip",
-         "Before and after: this document as it is on disk on the left, the .glb the last Save baked on the right, from "
-         "one camera.\nNothing is written."},
+        {"compare_glb_tip", "Before and after: this document as it is on disk on the left, the .glb the last Save "
+                            "baked on the right, from "
+                            "one camera.\nNothing is written."},
         {"compare_glb_none", "Save bakes the .glb first (there is none next to this document yet)."},
         {"compare_lod", "Compare with LOD 1"},
         {"compare_lod_tip",
@@ -424,9 +428,9 @@ Json pair_texts() {
         {"before", "Before"},
         {"after", "After"},
         {"takes_model", "This takes a model (.glb, .gltf or *.model.json)"},
-        {"pair_go_tip",
-         "Loads both models (a .glb, a .gltf or a *.model.json each) in the background and shows them from one camera.\n"
-         "The numbers are the ones assets.compare_models returns. Nothing is written."},
+        {"pair_go_tip", "Loads both models (a .glb, a .gltf or a *.model.json each) in the background and shows them "
+                        "from one camera.\n"
+                        "The numbers are the ones assets.compare_models returns. Nothing is written."},
         {"pair_empty",
          "Pick two models and press Compare, or open a model in the Model panel and use its \"Compare with exported "
          ".glb\" or \"Compare with LOD 1\"."},

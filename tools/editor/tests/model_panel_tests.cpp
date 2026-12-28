@@ -65,8 +65,7 @@ struct Window {
 
     explicit Window(const char* name, bool threaded = false, float panelWidth = 1200.0f)
         : dir(stdfs::temp_directory_path() / name),
-          shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini",
-                {}),
+          shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini", {}),
           width(panelWidth) {
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         register_asset_commands(registry, dir.generic_string());

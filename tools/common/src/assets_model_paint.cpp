@@ -1372,6 +1372,7 @@ ModelPaintSession::~ModelPaintSession() = default;
 const std::string& ModelPaintSession::path() const { return d_->rel; }
 PaintChannel ModelPaintSession::channel() const { return d_->channel; }
 int ModelPaintSession::size() const { return d_->size; }
+bool ModelPaintSession::composes_by_rect() const { return d_->byRect; }
 Vec3 ModelPaintSession::origin_offset() const { return d_->offset; }
 
 std::uint64_t paint_canvases_reused() {

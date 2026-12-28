@@ -158,8 +158,8 @@ class AnimGraphPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
-struct ModelerDock;  // modeler_editor.cpp
-struct ModelPanelHost;  // modeler_panel.h
+struct ModelerDock;        // modeler_editor.cpp
+struct ModelPanelHost;     // modeler_panel.h
 struct GraphDock;          // material_graph_editor.cpp
 struct MaterialGraphHost;  // material_graph_panel.h
 class MaterialGraphPanel;
@@ -1275,11 +1275,11 @@ public:
     // Project panel): a model document as its operation tree, the picked node's parameters, knobs, paint, outlines, the
     // comparison with a reference and a view of the mesh. The rules are in modeler_model.h: every edit it keeps is a
     // model.edit call, so the Console and an AI make the same edit; Save bakes (model.bake). The glue is modeler_editor.cpp.
-    ModelerModel& modeler_ensure_model();  // makes the panel's model on first use
+    ModelerModel& modeler_ensure_model();   // makes the panel's model on first use
     ModelerCompare& modeler_ensure_pair();  // ...and the two models of its "Before and after" view
-    ModelerDock& modeler_dock();           // ...and the panel itself
-    ModelPanelHost modeler_host();         // what the panel asks of the editor
-    void modeler_tick();                   // once a frame while the panel is shown
+    ModelerDock& modeler_dock();            // ...and the panel itself
+    ModelPanelHost modeler_host();          // what the panel asks of the editor
+    void modeler_tick();                    // once a frame while the panel is shown
     void declare_modeler_panel();
     void update_modeler_panel();
     void track_modeler();  // the autotest's controls

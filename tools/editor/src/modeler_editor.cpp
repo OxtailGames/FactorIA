@@ -634,10 +634,9 @@ void Editor::modeler_poll_compare() {
     u.compareResult.erase("$image");
     u.compareDiff.reset();  // the old picture never shows beside the new numbers
     ++u.compareDiffSerial;
-    d.difference.start("model compare",
-                       [image, limits = import_limits()](const std::atomic<bool>&) {
-                           return read_difference(image, limits);
-                       });
+    d.difference.start("model compare", [image, limits = import_limits()](const std::atomic<bool>&) {
+        return read_difference(image, limits);
+    });
 }
 
 }  // namespace fa::editor
