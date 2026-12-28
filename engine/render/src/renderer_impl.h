@@ -1719,7 +1719,7 @@ struct Renderer::Impl {
     void fill_ssgi_ambient(DrawContext& ctx);  // ctx.ssgiAmbient, once the sky's bake is known
     // The software rays (soft_rays.h): what a camera asks of the prepass, the passes it declares, and their end of the frame.
     void soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws);
-    void soft_declare(DrawContext& ctx, FrameGraph& graph, std::vector<ResourceId>& reads, ResourceId envRes);
+    void soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads, ResourceId envRes);
     void soft_end_frame();
     SsgiFrame ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game);
     void hud_pass(DrawContext& ctx, const Target& into, const char* label);

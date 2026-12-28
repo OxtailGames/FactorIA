@@ -6,6 +6,7 @@
 #include <format>
 #include <unordered_map>
 
+#include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/jobs.h"
@@ -60,7 +61,7 @@ float solid_angle(Vec3 p, const Tri& t) {
     const float la = length(a), lb = length(b), lc = length(c);
     const float num = dot(a, cross(b, c));
     const float den = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
-    return 2.0f * std::atan2(num, den);
+    return 2.0f * det::atan2(num, den);
 }
 
 // A bounding tree that answers the closest distance and the generalised winding number (a node far from the point counts as one

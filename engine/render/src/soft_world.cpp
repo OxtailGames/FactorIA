@@ -476,8 +476,10 @@ void ClipWorld::relight() {
         if (farStale_ && (++quiet_ >= kQuietFrames || ++farWait_ >= kFarFrames)) light_far();
         return;
     }
-    if (relightAll_) farWait_ = 0;
-    farStale_ = !relightAll_;
+    if (relightAll_) {
+        farWait_ = 0;
+        farStale_ = false;
+    }
     quiet_ = 0;
     if (!relightAll_) {
         bool in[kMaxLights] = {};
@@ -509,7 +511,10 @@ void ClipWorld::relight() {
         }
         for (std::size_t i = 0; i < spheres_.size() && !reached; ++i)
             reached = box_distance(spheres_[i].first, spheres_[i].first, lo, hi) < spheres_[i].second;
-        if (!reached) continue;
+        if (!reached) {
+            farStale_ = farStale_ || p.todo < kCacheUpdates;  // a page not lit yet will see the change anyway
+            continue;
+        }
         p.todo = kCacheUpdates;
         p.age = std::min(p.age, 1);  // the next update takes half: what is there may be out of date
     }

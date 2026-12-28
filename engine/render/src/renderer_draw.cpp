@@ -8107,7 +8107,7 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
     pp.request_velocity();  // the denoiser finds a moved surface's history with it
 }
 
-void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& graph, std::vector<ResourceId>& reads,
+void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads,
                                   ResourceId envRes) {
     const Frame& fr = ctx.fr;
     const JobPlan& plan = ctx.plan;
@@ -8135,7 +8135,7 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& graph, std::vect
     f.prepare = [this, &ctx] { fill_ssgi_ambient(ctx); };
     if (ctx.envActive) f.reads.push_back(envRes);
     f.debug = ctx.softDebug;
-    if (!softRays.add_passes(graph, transient_targets(), gpu, rtDenoiser, f, &stats.drawCalls, plan.name,
+    if (!softRays.add_passes(frameGraph, transient_targets(), gpu, rtDenoiser, f, &stats.drawCalls, plan.name,
                              &ctx.softApply))
         return;
     if (ctx.softApply.transient || ctx.softApply.debug != 0) reads.push_back(ctx.softApply.signal);
