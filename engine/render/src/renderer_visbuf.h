@@ -6,9 +6,14 @@
 
 #include "gpu/types.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+namespace fa::gpu {
+class Device;
+}
 
 namespace fa::render {
 
@@ -21,6 +26,7 @@ inline constexpr std::uint32_t kVisListEntries = 1u << 18;
 inline constexpr int kVisTile = 8;                // pixels a side
 inline constexpr std::size_t kVisArgsBytes = 24;  // of a slot: the indexed indirect draw and the "did not fit" word
 inline constexpr int kVisImages = 4;              // sizes kept: cameras of different sizes in one frame
+inline constexpr std::uint64_t kVisIdleFrames = 8;  // an image no picture used for this many frames is freed
 
 struct VisCounts {
     std::uint64_t tiles = 0;      // drawn by the resolve
@@ -45,6 +51,11 @@ public:
     const VisCounts& counts() const { return counts_; }
     std::size_t bytes() const;
     void set_list_entries(std::uint32_t entries) { entries_ = entries; }  // tests
+    // The most clusters one material may draw through the image (kVisDraws, what an id holds); tests lower it.
+    void set_draw_cap(std::uint32_t draws) { draws_ = std::min(draws, kVisDraws); }
+    std::uint32_t draw_cap() const { return draws_; }
+    // Once a frame: frees the images no picture used for kVisIdleFrames frames (old sizes after a resize).
+    void end_frame(Gpu& gpu);
     void destroy(Gpu& gpu);
 
 private:
@@ -52,16 +63,17 @@ private:
         gpu::Image image{};
         gpu::View target{}, texture{};
         int w = 0, h = 0;
-        std::uint64_t used = 0;
+        std::uint64_t used = 0;  // the frame of its last picture
     };
+    void release(gpu::Device& device, Image& im);
     std::vector<Image> images_;
     std::size_t current_ = 0;
-    std::uint64_t uses_ = 0;
+    std::uint64_t frame_ = 0;
     gpu::Shader kernel_{};
     bool tried_ = false;
     gpu::Buffer args_{}, list_{};
     gpu::View args_view_{}, list_view_{};
-    std::uint32_t entries_ = kVisListEntries, capacity_ = 0, slots_ = 0;
+    std::uint32_t entries_ = kVisListEntries, draws_ = kVisDraws, capacity_ = 0, slots_ = 0;
     gpu::ReadTicket ticket_{};
     bool reading_ = false;
     std::uint32_t read_slots_ = 0;

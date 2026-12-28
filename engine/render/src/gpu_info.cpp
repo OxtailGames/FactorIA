@@ -274,6 +274,18 @@ GpuIdentity native_gpu_identity(Backend backend, const NativeDevice& native, con
     return id;
 }
 
+int native_gl_fragment_storage_blocks() {
+#if defined(SOKOL_GLCORE)
+    GLint n = 0;
+    glGetIntegerv(0x90DA /* GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS */, &n);
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
+    }  // a driver without storage buffers does not know the name: it leaves 0 and no error for the frame
+    return n;
+#else
+    return -1;
+#endif
+}
+
 void native_release_adapter(const void* adapter) {
 #if defined(SOKOL_D3D11)
     if (adapter) static_cast<IDXGIAdapter*>(const_cast<void*>(adapter))->Release();

@@ -8453,11 +8453,12 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
             const render::GpuDrawSlice slice = renderScene.gpu_scene()->slice(
                 *ctx.gpuJob, batch.gpu, ctx.gpuView, std::size_t(&part - mi.mesh->parts.data()));
             if (!slice.clustered || !slice.cluster.data.id || part.alphaClip) continue;
-            // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit.
-            const std::uint64_t most = std::max<std::uint64_t>(std::uint64_t(std::max(slice.cluster.a[2], 0)),
-                                                               std::uint64_t(std::max(slice.cluster.b[2], 0)) *
-                                                                   std::uint64_t(batch.mainCount));
-            if (most > render::kVisDraws) continue;
+            // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit
+            // (as many instances as the bucket can hold: how many are visible is known on the GPU only). More goes forward.
+            const std::uint64_t most = std::max<std::uint64_t>(
+                std::uint64_t(std::max(slice.cluster.a[2], 0)),
+                std::uint64_t(std::max(slice.cluster.b[2], 0)) * std::uint64_t(slice.cluster.instances));
+            if (most > visibility.draw_cap()) continue;
             const PartDraw pd = part_draw(ctx, mi, part);
             std::array<const render::VtView*, render::kVtMaps> pages;
             if (pd.mat || pd.error || pd.groundBlend || vt_maps(pd, pages)) continue;
@@ -8465,8 +8466,17 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         }
     }
     if (visDraws.empty()) return;
-    if (!gpu.cluster_program(render::ClusterProgram::Vis) || !gpu.cluster_program(render::ClusterProgram::Resolve) ||
-        !visibility.prepare(gpu, physW, physH)) {  // the job's size: a view's image is not the game target's
+    bool built = gpu.cluster_program(render::ClusterProgram::Vis) && gpu.cluster_program(render::ClusterProgram::Resolve);
+    // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
+    // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
+    built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
+                                                             false, false)) == gpu::ResourceState::Valid;
+    if (!built && !clusterVisibilityWarned) {
+        clusterVisibilityWarned = true;
+        FA_WARN("render", "render.clusterVisibility: this graphics backend could not build its shaders; the clusters "
+                          "draw forward");
+    }
+    if (!built || !visibility.prepare(gpu, physW, physH)) {  // the job's size: a view's image is not the game target's
         visDraws.clear();
         return;
     }
@@ -8502,6 +8512,7 @@ void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_
     const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve);
     gpu::CommandList& cl = gpu.commands();
     const float width = float(physW), height = float(physH);
+    const bool bottomUp = !gpu.device().features().originTopLeft;  // row 0 of the image is NDC -1 (OpenGL)
     for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
@@ -8525,12 +8536,14 @@ void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_
         view.fa_vr_s[0] = int(slot) + 1;
         view.fa_vr_s[1] = debugView == DebugView::ClusterTiles ? 1 : 0;
         view.fa_vr_s[2] = render::winds_backwards(mi, ctx.fr.cam.view) ? 1 : 0;
+        view.fa_vr_s[3] = bottomUp ? 1 : 0;
         apply_uniforms(cl, UB_mesh_visbuf_fa_vr_view, view);
         mesh_visbuf_fa_vr_grid_t grid{};
         grid.fa_vr_t[0] = int(std::uint32_t(slot) * visibility.capacity());
         grid.fa_vr_t[1] = visibility.across();
         grid.fa_vr_screen[0] = width;
         grid.fa_vr_screen[1] = height;
+        grid.fa_vr_screen[2] = bottomUp ? 1.0f : 0.0f;
         apply_uniforms(cl, UB_mesh_visbuf_fa_vr_grid, grid);
         if (declares(prog, UB_mesh_fa_mesh_fs_params))
             apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, *d.part, pd, MeshBufferUse{}, false));
@@ -8685,8 +8698,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
         // Mesh clusters through the visibility buffer: their ids are drawn first and the pass goes on from that depth. A
         // picture over the whole of a single-sampled target of one eye at the full shading rate; any other draws them forward.
         visDraws.clear();
-        if (clusterVisibility && !goesOn && mesh3d_on() && !shared && !partial && !ctx.shadingRate.id &&
-            render::cluster_visibility_runs(gpu.device().backend()))
+        if (clusterVisibility && !goesOn && mesh3d_on() && !shared && !partial && !ctx.shadingRate.id)
             draw_visibility(ctx, mp, vuScene);
         cl.begin_pass(mp);
         if (partial) apply_view(cl, camPx);

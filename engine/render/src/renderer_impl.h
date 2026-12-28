@@ -1506,7 +1506,8 @@ struct Renderer::Impl {
     };
     render::VisibilityBuffer visibility;
     std::vector<VisDraw> visDraws;  // of the job being drawn
-    bool clusterVisibility = true;  // render.clusterVisibility is not "off"
+    bool clusterVisibility = false;        // the clusters draw through the visibility buffer (set_cluster_visibility)
+    bool clusterVisibilityWarned = false;  // why it does not run here was said
     // Draws the ids of the camera's clusters and lists their tiles (outside the main pass), and takes the main pass on
     // from that depth. Nothing, with visDraws empty, when the picture or no part of it can be drawn so.
     void draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs);

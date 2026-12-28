@@ -457,6 +457,7 @@ struct Limits {
     int maxColorAttachments = 0;
     int maxTextureBindingsPerStage = 0;
     int maxStorageBufferBindingsPerStage = 0;
+    int maxStorageBuffersFragment = -1;  // GL only: GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS (may be 0); -1 = no other limit
     int maxStorageImageBindingsPerStage = 0;
     int glMaxVertexUniformComponents = 0;       // GL only
     int glMaxCombinedTextureImageUnits = 0;     // GL only

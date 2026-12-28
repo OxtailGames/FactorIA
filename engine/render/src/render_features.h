@@ -41,6 +41,7 @@ struct FeatureEnv {
     bool shadingRateImage = false;  // a pass can be shaded at a rate read from an image (xrFoveation)
     bool drawIndirect = false;      // a draw can take its arguments from a buffer the GPU wrote (indirectDraws)
     int storageBuffers = 0;         // maxStorageBufferBindingsPerStage (0 = not asked, a FeatureEnv made by hand)
+    int fragmentStorageBuffers = -1;  // the fragment stage's own (OpenGL, may be 0); -1 = no other limit than storageBuffers
     bool float32 = false;  // R32F and RGBA32F render and can be sampled (the shadow atlas of M73.2 is an R32F target)
     // hdrOutput: whether the window can show HDR now (the display the window is on offers an encoding the renderer writes), and
     // why not. Renderer::supports fills both with set_hdr_env() from the display of the last frame; a FeatureEnv made by hand
@@ -89,9 +90,14 @@ inline constexpr int kClusterGlBindings = 11, kClusterStorageBuffers = 8;
 constexpr int cluster_storage_bindings(FeatureBackend backend) {
     return backend == FeatureBackend::Gl ? kClusterGlBindings : kClusterStorageBuffers;
 }
-// Where the visibility buffer of the mesh clusters runs (render.clusterVisibility): Metal on macOS, the one backend it
-// was measured on. The one rule of the renderer and of the clusterVisibility row of render.supports.
-bool cluster_visibility_runs(gpu::Backend backend);
+// The storage blocks the resolve of the visibility buffer reads in the fragment stage: the clusters' data, list, rows and
+// counters.
+inline constexpr int kClusterResolveStorageBuffers = 4;
+// Whether the visibility buffer of the mesh clusters runs here (render.clusterVisibility "on"): where the clusters draw and the
+// fragment stage reads them. False puts the reason in `why`. The one rule of the renderer and of render.supports.
+bool cluster_visibility_supported(const FeatureEnv& env, std::string* why);
+// Where "auto" turns it on: where it was measured to be faster, Metal on macOS.
+bool cluster_visibility_measured(gpu::Backend backend);
 // Puts what the device reports about ray tracing into `env`: `features` (rayQuery and accelerationStructure both needed) and `why`, the
 // device's own sentence for a device that does not trace (Device::ray_tracing_status).
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why);

@@ -48,29 +48,22 @@ bool VisibilityBuffer::prepare(Gpu& gpu, int width, int height) {
         !valid(device, args_view_) || !valid(device, list_view_))
         return false;
 
-    ++uses_;
     for (std::size_t i = 0; i < images_.size(); ++i)
         if (images_[i].w == width && images_[i].h == height) {
             current_ = i;
-            images_[i].used = uses_;
+            images_[i].used = frame_;
             return true;
         }
-    const auto release = [&](Image& im) {
-        if (im.texture.id) device.destroy_view(im.texture);
-        if (im.target.id) device.destroy_view(im.target);
-        if (im.image.id) device.destroy_image(im.image);
-        im = {};
-    };
     if (images_.size() >= std::size_t(kVisImages)) {
         const auto oldest = std::min_element(images_.begin(), images_.end(),
                                              [](const Image& a, const Image& b) { return a.used < b.used; });
-        release(*oldest);
+        release(device, *oldest);
         images_.erase(oldest);
     }
     Image im;
     im.w = width;
     im.h = height;
-    im.used = uses_;
+    im.used = frame_;
     gpu::ImageDesc d{};
     d.usage.colorAttachment = true;
     d.width = width;
@@ -90,12 +83,32 @@ bool VisibilityBuffer::prepare(Gpu& gpu, int width, int height) {
         im.texture = device.make_view(vd);
     }
     if (!valid(device, im.target) || !valid(device, im.texture)) {
-        release(im);
+        release(device, im);
         return false;
     }
     images_.push_back(im);
     current_ = images_.size() - 1;
     return true;
+}
+
+void VisibilityBuffer::release(gpu::Device& device, Image& im) {
+    if (im.texture.id) device.destroy_view(im.texture);
+    if (im.target.id) device.destroy_view(im.target);
+    if (im.image.id) device.destroy_image(im.image);
+    im = {};
+}
+
+void VisibilityBuffer::end_frame(Gpu& gpu) {
+    ++frame_;
+    for (auto it = images_.begin(); it != images_.end();) {
+        if (frame_ - it->used < kVisIdleFrames) {
+            ++it;
+            continue;
+        }
+        release(gpu.device(), *it);
+        it = images_.erase(it);
+    }
+    current_ = 0;  // prepare() sets it again before any use
 }
 
 gpu::PassDesc VisibilityBuffer::pass(gpu::View depth, gpu::PixelFormat depthFormat) const {
@@ -180,20 +193,17 @@ std::size_t VisibilityBuffer::bytes() const {
 void VisibilityBuffer::destroy(Gpu& gpu) {
     gpu::Device& device = gpu.device();
     if (reading_) device.release_buffer_read(ticket_);
-    for (Image& im : images_) {
-        if (im.texture.id) device.destroy_view(im.texture);
-        if (im.target.id) device.destroy_view(im.target);
-        if (im.image.id) device.destroy_image(im.image);
-    }
+    for (Image& im : images_) release(device, im);
     images_.clear();
     for (const gpu::View v : {args_view_, list_view_})
         if (v.id) device.destroy_view(v);
     for (const gpu::Buffer b : {args_, list_})
         if (b.id) device.destroy_buffer(b);
     if (kernel_.id) gpu.destroy_shader(kernel_);
-    const std::uint32_t entries = entries_;
+    const std::uint32_t entries = entries_, draws = draws_;
     *this = VisibilityBuffer{};
     entries_ = entries;
+    draws_ = draws;
 }
 
 }  // namespace fa::render

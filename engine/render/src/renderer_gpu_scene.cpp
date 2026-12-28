@@ -1339,6 +1339,7 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.ctrl = job.passes.ctrl();
         d.rows = job.rows.view;
         d.prevs = job.prevs.view;
+        d.instances = cut.instances;
         d.a[0] = int(cut.listBase + std::uint32_t(of) * cut.listCapacity);
         d.a[1] = int(cut.ctrlBase + 4 + std::uint32_t(of));
         d.a[2] = int(cut.listCapacity);

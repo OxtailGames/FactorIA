@@ -1,7 +1,7 @@
-// shdc-slang: metal_macos
+// shdc-slang: glsl430:metal_macos:metal_ios:metal_sim:hlsl5:spirv_vk
 // shdc-prune: only the stages a program names are kept, see compile_shaders.sh
 // The visibility buffer of the mesh clusters (docs/design/ARCHITECTURE_MESH_CLUSTERS.md, "The visibility buffer"). Metal on
-// macOS only: it is where it was measured. Three steps:
+// every backend that draws clusters; `auto` turns it on only where it was measured (Metal on macOS). Three steps:
 //   vis     the clusters of the camera into one R32UI image: which material, which draw, which triangle.
 //   tiles   a kernel lists, for each material, the 8 x 8 tiles of the image that hold pixels of it.
 //   resolve for each material, its tiles: the surface of a pixel rebuilt from its triangle, then the material's own fragment
@@ -92,7 +92,7 @@ void main() {
 @vs tile_vs
 layout(binding=4) uniform fa_vr_grid {
     ivec4 fa_vr_t;       // x = the slot's first entry of the list, y = tiles across
-    vec4 fa_vr_screen;   // xy = the image in pixels
+    vec4 fa_vr_screen;   // xy = the image in pixels, z = 1 where row 0 of the image is NDC -1 (OpenGL)
 };
 struct fa_vt_word { uint v; };
 layout(binding=10) readonly buffer fa_vr_tiles_buf { fa_vt_word w[]; } fa_vr_tiles;
@@ -104,7 +104,8 @@ void main() {
     uint v = uint(gl_VertexIndex);
     vec2 corner = vec2(v == 1u || v == 4u || v == 5u ? 1.0 : 0.0, v == 2u || v == 3u || v == 5u ? 1.0 : 0.0);
     vec2 px = (vec2(float(tile % across), float(tile / across)) + corner) * 8.0;
-    gl_Position = vec4(px.x / fa_vr_screen.x * 2.0 - 1.0, 1.0 - px.y / fa_vr_screen.y * 2.0, 0.5, 1.0);
+    vec2 ndc = px / fa_vr_screen.xy * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, fa_vr_screen.z > 0.5 ? ndc.y : -ndc.y, 0.5, 1.0);
 }
 @end
 
@@ -121,7 +122,8 @@ void main() {
 layout(binding=3) uniform fa_vr_view {
     mat4 fa_vr_view_proj;
     vec4 fa_vr_size;   // xy = the image in pixels, zw = the batch's uvScale
-    ivec4 fa_vr_s;     // x = slot + 1, y = 1 shows the tiles instead, z = 1 the batch's front faces wind the other way
+    ivec4 fa_vr_s;     // x = slot + 1, y = 1 shows the tiles instead, z = 1 the batch's front faces wind the other way,
+                       // w = 1 where row 0 of the image is NDC -1 (OpenGL)
 };
 @image_sample_type fa_vr_ids uint
 layout(binding=15) uniform utexture2D fa_vr_ids;
@@ -141,6 +143,11 @@ bool fa_vis_front = true;
 vec3 fa_inst_tint = vec3(1.0);
 @include_block fa_tint
 @include_block fa_vertex_data
+
+vec2 fa_vis_ndc(vec2 frag) {
+    vec2 ndc = frag / fa_vr_size.xy * 2.0 - 1.0;
+    return vec2(ndc.x, fa_vr_s.w == 1 ? ndc.y : -ndc.y);
+}
 
 // The weights of the three corners at a point of the screen (NDC), corrected for perspective, from the clip positions
 // (x, y, w): the edge functions taken about the point itself, so that a triangle of a pixel keeps its precision.
@@ -166,7 +173,7 @@ void main() {
     uint first = (id & 127u) * 3u;
     VertexData corner[3];
     vec3 clip[3];
-    for (uint k = 0u; k < 3u; ++k) {
+    [[unroll]] for (uint k = 0u; k < 3u; ++k) {
         fa_mc_fetch_at(draw, first + k);
         mat4 model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0));
         fa_inst_tint = fa_decode_tint(fa_inst_m2.w);
@@ -174,12 +181,13 @@ void main() {
         vec4 c = fa_vr_view_proj * vec4(corner[k].world_pos, 1.0);
         clip[k] = vec3(c.x, c.y, c.w);
     }
-    vec2 ndc = vec2(gl_FragCoord.x / fa_vr_size.x * 2.0 - 1.0, 1.0 - gl_FragCoord.y / fa_vr_size.y * 2.0);
+    vec2 ndc = fa_vis_ndc(gl_FragCoord.xy);
     float area, other;
     vec3 l = fa_vis_weights(clip[0], clip[1], clip[2], ndc, area);
-    // One pixel to the right and one down, on the plane of the triangle: the derivatives of a quad that never leaves it.
-    vec3 dx = fa_vis_weights(clip[0], clip[1], clip[2], ndc + vec2(2.0 / fa_vr_size.x, 0.0), other) - l;
-    vec3 dy = fa_vis_weights(clip[0], clip[1], clip[2], ndc - vec2(0.0, 2.0 / fa_vr_size.y), other) - l;
+    // The next pixel along x and along y of gl_FragCoord (as dFdx and dFdy of the backend), on the plane of the triangle: the
+    // derivatives of a quad that never leaves it.
+    vec3 dx = fa_vis_weights(clip[0], clip[1], clip[2], fa_vis_ndc(gl_FragCoord.xy + vec2(1.0, 0.0)), other) - l;
+    vec3 dy = fa_vis_weights(clip[0], clip[1], clip[2], fa_vis_ndc(gl_FragCoord.xy + vec2(0.0, 1.0)), other) - l;
     fa_vis_front = (area > 0.0) != (fa_vr_s.z == 1);
     mat3 world = mat3(corner[0].world_pos, corner[1].world_pos, corner[2].world_pos);
     mat3 normal = mat3(corner[0].world_normal, corner[1].world_normal, corner[2].world_normal);

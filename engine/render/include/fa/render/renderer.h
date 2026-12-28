@@ -1106,7 +1106,8 @@ public:
     // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
     void set_mesh_clusters(bool on, float pixelError);
     // factoria.json "render.clusterVisibility" ("auto", "on", "off"): whether a camera draws its clusters through the
-    // visibility buffer (materials once a pixel) where the backend can. After set_gpu_driven.
+    // visibility buffer (materials once a pixel): "on" wherever the backend can (else a warning, once), "auto" where it
+    // was measured to be faster (Metal on macOS), "off" never. init() starts at "auto".
     void set_cluster_visibility(std::string_view mode);
     bool gpu_driven() const;
     // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and

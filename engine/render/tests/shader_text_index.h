@@ -32,6 +32,7 @@
 #include "shaders/mesh.glsl.h"
 #include "shaders/mesh_clip.glsl.h"
 #include "shaders/mesh_cluster.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/motion_blur.glsl.h"
 #include "shaders/motion_object.glsl.h"
 #include "shaders/ocean_fft.glsl.h"
@@ -104,6 +105,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &mesh_clip_glsl300es_pack_texts,
     &mesh_clip_glsl430_pack_texts,
     &mesh_cluster_glsl430_pack_texts,
+    &mesh_visbuf_glsl430_pack_texts,
     &motion_blur_glsl300es_pack_texts,
     &motion_blur_glsl430_pack_texts,
     &motion_object_glsl300es_pack_texts,
@@ -267,6 +269,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &mesh_cluster_prepass_shader_desc,
     &mesh_cluster_shadow_shader_desc,
     &mesh_cluster_shadow_clip_shader_desc,
+    &mesh_visbuf_resolve_shader_desc,
+    &mesh_visbuf_tiles_shader_desc,
+    &mesh_visbuf_vis_shader_desc,
     &motion_blur_motion_shader_desc,
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,
