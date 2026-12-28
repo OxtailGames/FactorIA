@@ -59,7 +59,7 @@ struct Source {
     const sdf::MeshSdf* field = nullptr;   // null: the box itself (cube, plane, quad)
     std::uint32_t fieldOffset = kNoField;  // where the field is in the GPU's field buffer (kNoField: not there)
     Vec3 albedo{0.5f, 0.5f, 0.5f}, emissive{0, 0, 0};  // linear
-    bool sampled = false;                              // its light is a Light of type 3: a bounce ray does not take it too
+    bool sampled = false;  // its light is a Light of type 3: a bounce ray does not take it too
 };
 
 struct Ground {  // one terrain

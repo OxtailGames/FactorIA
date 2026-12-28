@@ -54,8 +54,8 @@ struct SoftFrame {
     std::vector<ResourceId> reads;         // what those passes come after (the sky's bake)
     int debug = 0;                         // 0 none, 1 the fields, 2 the clipmap, 3 the lit points
     bool fine = false;                     // SceneSettings.softwareRays "high": one ray for each 2x2 pixels, not 4x4
-    int gather = 0;    // a GatherQuality above Off: probes on the screen (M126.4) instead of those rays
-    bool raw = false;  // with `gather`: a value for every pixel, unfiltered (DLSS Ray Reconstruction)
+    int gather = 0;       // a GatherQuality above Off: probes on the screen (M126.4) instead of those rays
+    bool raw = false;     // with `gather`: a value for every pixel, unfiltered (DLSS Ray Reconstruction)
     bool glossy = false;  // with `gather`: rough surfaces reflect it (no ReflectionProbe gives them their own)
     float skyTop[3] = {}, skyHorizon[3] = {};  // the sky a surface reflects where there is no skybox (fa_env_sky)
 };
@@ -93,8 +93,7 @@ public:
     // The world of this frame, from the scene's meshes, terrains and lights. Call once a frame before add_passes;
     // `sceneKey` changing empties it.
     void update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                      std::uint64_t frame,
-                      bool emitters = false);
+                      std::uint64_t frame, bool emitters = false);
     // Where the fields of the meshes are made: jobs, in any case. `exact` (a replay, a headless run) waits for them in the
     // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
     // and reads the geometry of one mesh at most.

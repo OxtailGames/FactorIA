@@ -572,8 +572,8 @@ TEST_CASE("global illumination gather: baked light stays as it is, and a Realtim
     CHECK(gathered < ambient - 30.0);  // the box is one the gather lights
     const double bakedAlone = box_level(false, true);
     const double bakedGather = box_level(true, true);
-    MESSAGE("box: ambient " << ambient << ", gathered " << gathered << ", baked " << bakedAlone << ", baked with the gather "
-                            << bakedGather);
+    MESSAGE("box: ambient " << ambient << ", gathered " << gathered << ", baked " << bakedAlone
+                            << ", baked with the gather " << bakedGather);
     CHECK(std::fabs(bakedGather - bakedAlone) < 2.0);
     // A lamp in a room with no ambient light: a grid's light would come on top of what the gather finds.
     const auto lamp_lit = [&](bool grid) {
@@ -827,35 +827,35 @@ void reference_room(World& w, GatherRoom& r, int which) {
         l.castShadows = true;
     };
     switch (which) {
-    case 0:  // a Cornell room: a lamp under the ceiling, a red wall, a box
-        lamp_at({0.0f, 2.4f, 0.0f}, 0.25f);
-        w.get<MeshRenderer>(w.find("left"))->color = Color{0.8f, 0.15f, 0.1f, 1.0f};
-        add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
-        break;
-    case 1: {  // a corridor lit through one small door (the sky outside)
-        auto* left = w.get<Transform>(w.find("left"));
-        left->position.z = -2.0f;
-        left->scale.z = 2.6f;  // a door of 1.4 m from here
-        add_box(w, "left2", {-3.15f, 1.5f, 2.0f}, {0.3f, 3, 2.6f}, 0.8f);
-        break;
-    }
-    case 2: {  // outdoors, a sun and two boxes
-        const Entity sun = make(w, "sun", {0, 5, 0});
-        w.get<Transform>(sun)->rotation = {-50, 35, 0};
-        auto& l = w.add<Light>(sun);
-        l.type = LightType::Directional;
-        l.intensity = 0.8f;
-        l.castShadows = true;
-        add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
-        add_box(w, "wall", {-1.2f, 0.9f, -0.6f}, {0.3f, 1.8f, 2.4f}, 0.8f);
-        break;
-    }
-    default: {  // lit by a small glowing mesh alone
-        const Entity lamp = add_box(w, "lamp", {1.0f, 2.9f, -0.5f}, {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
-        w.get<MeshRenderer>(lamp)->emissiveStrength = 16.0f;
-        add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
-        break;
-    }
+        case 0:  // a Cornell room: a lamp under the ceiling, a red wall, a box
+            lamp_at({0.0f, 2.4f, 0.0f}, 0.25f);
+            w.get<MeshRenderer>(w.find("left"))->color = Color{0.8f, 0.15f, 0.1f, 1.0f};
+            add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
+            break;
+        case 1: {  // a corridor lit through one small door (the sky outside)
+            auto* left = w.get<Transform>(w.find("left"));
+            left->position.z = -2.0f;
+            left->scale.z = 2.6f;  // a door of 1.4 m from here
+            add_box(w, "left2", {-3.15f, 1.5f, 2.0f}, {0.3f, 3, 2.6f}, 0.8f);
+            break;
+        }
+        case 2: {  // outdoors, a sun and two boxes
+            const Entity sun = make(w, "sun", {0, 5, 0});
+            w.get<Transform>(sun)->rotation = {-50, 35, 0};
+            auto& l = w.add<Light>(sun);
+            l.type = LightType::Directional;
+            l.intensity = 0.8f;
+            l.castShadows = true;
+            add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
+            add_box(w, "wall", {-1.2f, 0.9f, -0.6f}, {0.3f, 1.8f, 2.4f}, 0.8f);
+            break;
+        }
+        default: {  // lit by a small glowing mesh alone
+            const Entity lamp = add_box(w, "lamp", {1.0f, 2.9f, -0.5f}, {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
+            w.get<MeshRenderer>(lamp)->emissiveStrength = 16.0f;
+            add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
+            break;
+        }
     }
     (void)r;
 }
@@ -931,7 +931,7 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
             flat = own.draw(room.w, 4);
         }
         MESSAGE(std::string(names[which]) << ": reference brightness " << brightness(reference) << ", without GI error "
-                             << mean_error(flat, reference));
+                                          << mean_error(flat, reference));
         for (const render::GatherQuality quality :
              {render::GatherQuality::Low, render::GatherQuality::Medium, render::GatherQuality::High}) {
             Own own(g);
@@ -943,8 +943,8 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
             build(room, GlobalIllumination::Gather);
             own.settle(room.w);
             const Image got = own.draw(room.w, 32);
-            MESSAGE(std::string(names[which]) << " quality " << int(quality) << ": brightness " << brightness(got) << ", error "
-                                 << mean_error(got, reference));
+            MESSAGE(std::string(names[which]) << " quality " << int(quality) << ": brightness " << brightness(got)
+                                              << ", error " << mean_error(got, reference));
             CHECK(mean_error(got, reference) < bounds[which]);
         }
     }
@@ -997,10 +997,12 @@ TEST_CASE("global illumination gather: a moving lamp leaves no trail, and a came
     own.settle(room.w);
     const double later_cut = compare(own.draw(room.w, 32), reference);
     MESSAGE("worst difference " << trail << " once settled after the lamp moved (" << frames << " frames), " << cut
-                                << " 8 frames after a cut, " << later_cut << " once settled, mean " << mean_error(jumped, reference));
+                                << " 8 frames after a cut, " << later_cut << " once settled, mean "
+                                << mean_error(jumped, reference));
     CHECK(frames <= 600);
     CHECK(trail < 12.0);
-    CHECK(mean_error(jumped, reference) < 8.0);  // the light the new view brings into the clipmap is still being worked out
+    CHECK(mean_error(jumped, reference) <
+          8.0);  // the light the new view brings into the clipmap is still being worked out
     CHECK(later_cut < 16.0);
 }
 

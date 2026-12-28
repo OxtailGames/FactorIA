@@ -371,9 +371,8 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
     emitterRoom_ = 0;
     if (emitters) {
         int own = 0;
-        world.each<Light>([&](Entity e, Light& l) {
-            own += entity_active(world, e) && l.type != LightType::Directional ? 1 : 0;
-        });
+        world.each<Light>(
+            [&](Entity e, Light& l) { own += entity_active(world, e) && l.type != LightType::Directional ? 1 : 0; });
         emitterRoom_ = std::min(kEmitterMost, soft::kMaxLights - own);
     }
     add_meshes(scene, linear, frame);

@@ -267,8 +267,8 @@ void ClipWorld::add(const Source& s) {
                   std::fabs(position.z - r.position.z) > 0.005;
     for (int c = 0; c < 3 && !shaped; ++c)
         shaped = !same(cols[c], Vec3{r.basis[c * 3], r.basis[c * 3 + 1], r.basis[c * 3 + 2]}, 1e-5f);
-    const bool repainted = !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f) ||
-                                      r.sampled != s.sampled);
+    const bool repainted =
+        !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f) || r.sampled != s.sampled);
     const bool shifted = !shaped && !same(r.model.transform_point(Vec3{0, 0, 0}), t, 1e-4f);
     r.field = s.field;
     if (!shaped && !repainted && !shifted) return;
