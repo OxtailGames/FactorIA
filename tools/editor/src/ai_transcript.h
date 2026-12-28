@@ -43,6 +43,8 @@ struct AiTranscriptHost {
     std::function<std::optional<toolui::Thumbnail>(const std::string& path)> picture;
     // The same for the picture seen large; without one, `picture` is shown large.
     std::function<std::optional<toolui::Thumbnail>(const std::string& path)> full;
+    // A number of a review sheet's block was chosen (n: 1-based), or the sheet is to be opened (n: 0).
+    std::function<void(const std::string& sheet, int n)> sheet;
     // A tool call or a reasoning is to be unfolded or folded (AiConversation::set_open, which needs the items).
     std::function<void(std::size_t block, bool open)> fold;
     // The buttons under a block, asked again at each build: which ones there are must follow from what the block says.

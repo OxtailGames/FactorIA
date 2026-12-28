@@ -588,6 +588,11 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
             return;
         }
     };
+    view.sheet = [this, &host](const std::string& sheet, int n) {
+        later([act = host.openSheet, sheet, n] {
+            if (act) act(sheet, n);
+        });
+    };
     view.attach = [this, &host](const std::string& path) {
         later([attach = host.compose.attach, path] {
             if (attach) attach(path);

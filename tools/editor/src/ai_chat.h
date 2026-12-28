@@ -50,7 +50,8 @@ struct ChatItem {
     bool isError = false;
     int depth = 0;
     std::string role;
-    std::vector<std::string> images;  // User: project-relative paths of the pictures sent with the message
+    std::vector<std::string> images;  // User: the pictures sent with the message. Info with `sheet`: its thumbnails
+    std::string sheet;                // Info: the review sheet a run of this chat made, offered as a block
 
     // Run and Revert (docs/EDITOR.md, "Revert an AI run"). Saved with the chat, so the button works after a restart.
     std::string checkpointId;  // Run: the checkpoint taken before the run. Revert: the one the project went back to

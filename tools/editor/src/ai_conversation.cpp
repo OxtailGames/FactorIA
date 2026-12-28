@@ -689,7 +689,20 @@ void AiConversation::build(const ChatItem& c, std::uint32_t index, std::vector<A
             out.push_back(std::move(b));
             break;
         case ChatItem::Kind::Info:
-        case ChatItem::Kind::Error: read_text(c, index, 0, AiMarkState{}, 0, out); break;
+        case ChatItem::Kind::Error: {
+            read_text(c, index, 0, AiMarkState{}, 0, out);
+            if (c.sheet.empty() || c.images.empty() || out.empty()) break;
+            AiBlock p;
+            p.kind = AiBlockKind::Picture;
+            p.item = index;
+            p.sub = out.back().sub + 1;
+            p.depth = c.depth;
+            p.info = c.sheet;  // a review sheet's thumbnails, numbered: a press picks
+            p.pictures = c.images;
+            p.text = p.markdown = c.sheet;
+            out.push_back(std::move(p));
+            break;
+        }
     }
 }
 

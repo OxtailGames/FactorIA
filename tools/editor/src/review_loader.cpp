@@ -113,6 +113,17 @@ void ReviewLoader::request_sheet(const std::string& projectDir, const std::strin
     push(std::move(j));
 }
 
+void ReviewLoader::request_block(const std::string& projectDir, const std::string& sheet, const std::string& chat,
+                                 std::uint64_t gen) {
+    Job j;
+    j.kind = ReviewLoaded::Kind::Block;
+    j.gen = gen;
+    j.projectDir = projectDir;
+    j.sheet = sheet;
+    j.key = chat;
+    push(std::move(j));
+}
+
 void ReviewLoader::request_picture(const std::string& projectDir, const std::string& key, const stdfs::path& file,
                                    int maxSide, bool projectFile, std::uint64_t gen) {
     Job j;
@@ -257,8 +268,10 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
             review_sort_history(out.history);
             break;
         }
-        case ReviewLoaded::Kind::Sheet: {
+        case ReviewLoaded::Kind::Sheet:
+        case ReviewLoaded::Kind::Block: {
             out.sheet = job.sheet;
+            out.key = job.key;
             const ReviewOutcome m = review_load(job.projectDir, job.sheet);
             if (!m.ok)
                 out.error = m.message + (m.hint.empty() ? std::string() : " " + m.hint);

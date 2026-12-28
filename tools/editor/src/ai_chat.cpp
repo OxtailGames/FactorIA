@@ -135,6 +135,7 @@ Json ChatItem::to_json() const {
     if (depth) j["depth"] = depth;
     if (!role.empty()) j["role"] = role;
     if (!images.empty()) j["images"] = images;
+    if (!sheet.empty()) j["sheet"] = sheet;
     if (!checkpointId.empty()) j["checkpoint"] = checkpointId;
     if (!modified.empty()) j["modified"] = modified;
     if (!added.empty()) j["added"] = added;
@@ -163,6 +164,7 @@ ChatItem ChatItem::from_json(const Json& j) {
     c.isError = j.value("isError", false);
     c.depth = j.value("depth", 0);
     c.role = str_of(j, "role");
+    c.sheet = str_of(j, "sheet");
     if (j.contains("images") && j["images"].is_array()) {
         for (const auto& i : j["images"]) {
             if (i.is_string()) c.images.push_back(i.get<std::string>());

@@ -22,7 +22,7 @@
 namespace fa::editor {
 
 struct ReviewLoaded {
-    enum class Kind { List, Sheet, Picture };
+    enum class Kind { List, Sheet, Picture, Block };  // Block: a manifest for the conversation's block
     Kind kind = Kind::List;
     std::uint64_t gen = 0;
     std::string error;  // "" when it worked
@@ -54,6 +54,9 @@ public:
     // `projectDir` is the editor's native folder string (stdfs::path(projectDir) names it on every system).
     void request_list(const std::string& projectDir, std::uint64_t gen);
     void request_sheet(const std::string& projectDir, const std::string& sheet, std::uint64_t gen);
+    // The manifest of a sheet a chat's run made; the result's `key` is `chat`.
+    void request_block(const std::string& projectDir, const std::string& sheet, const std::string& chat,
+                       std::uint64_t gen);
     // `projectFile`: the picture is a candidate's own file (the Compare view's source pictures), which a pick may move: while one is
     // open, reading_project_file() is true (Windows cannot move a file another thread holds open). `projectDir`: the project whose
     // importLimits apply to the picture, named by the request itself so a thumbnail still waiting when the project changes keeps its own

@@ -794,3 +794,45 @@ TEST_CASE("the AI panel: a pick is asked with the files it moves, a note cut to 
     window.click(*node("review:cancel"));
     CHECK(chosen == ReviewPickChoice::Cancel);
 }
+
+TEST_CASE("the AI panel: a run's review sheet is a block of numbered thumbnails, chosen by click or number") {
+    Window window("fa_ai_sheet_block");
+    std::vector<std::pair<std::string, int>> chosen;
+    window.host.openSheet = [&](const std::string& id, int n) { chosen.emplace_back(id, n); };
+    ChatItem sheet;
+    sheet.kind = ChatItem::Kind::Info;
+    sheet.sheet = "sheet-20260101-000000-a";
+    sheet.text = "Review sheet sheet-20260101-000000-a";
+    for (int i = 1; i <= 24; ++i)
+        sheet.images.push_back(".factoria/review/sheet-20260101-000000-a/thumbs/" + std::to_string(i) + ".png");
+    // Saved with the chat.
+    CHECK(ChatItem::from_json(sheet.to_json()).sheet == sheet.sheet);
+    CHECK(ChatItem::from_json(sheet.to_json()).images == sheet.images);
+    window.items = {said(ChatItem::Kind::User, "make candidates"), sheet};
+    window.settle();
+    CHECK(window.still());
+    CHECK(window.says("#24"));  // every number, not only the first ten a message's pictures show
+    const auto node = [&](const std::string& name) -> const toolui::Node* {
+        for (const auto& [known, id] : window.panel.transcript().tracked())
+            if (known == name) return window.shell.ui().find(id);
+        return nullptr;
+    };
+    const std::string base = "ai:sheet:" + sheet.sheet;
+    REQUIRE(node(base + ":3"));
+    window.click(*node(base + ":3"));
+    REQUIRE(chosen.size() == 1);
+    CHECK(chosen.back() == std::pair<std::string, int>{sheet.sheet, 3});
+    window.press(UiKey::Num2);  // the keyboard is not in the block: a digit is not a pick
+    CHECK(chosen.size() == 1);
+    REQUIRE(node(base + ":5"));
+    window.shell.ui().set_focus(node(base + ":5")->id);
+    window.shell.ui().invalidate();
+    window.settle();
+    window.press(UiKey::Num2);  // now it is
+    REQUIRE(chosen.size() == 2);
+    CHECK(chosen.back().second == 2);
+    REQUIRE(node(base));
+    window.click(*node(base));
+    CHECK(chosen.back().second == 0);
+    CHECK(window.still());
+}

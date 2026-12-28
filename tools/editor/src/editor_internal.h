@@ -1889,8 +1889,10 @@ public:
     // review_pick_plan, plus what the window itself forbids: a pick still running, an older sheet of asset candidates (superseded).
     ReviewPickPlan review_plan_for(const ReviewSheetView& sheet, int n, bool drop, const std::string& note) const;
     // A toast with Open in Review; `slot`: a sheet of asset candidates for that slot (assets.generate_image with a count).
+    void open_review_at(const std::string& sheet, int n);  // and asks to pick `n` once the sheet is read
+    void review_ask_waiting();
     void review_announce_sheet(const std::string& sheet, const std::string& label, const std::string& slot,
-                               const std::string& who);
+                               const std::string& who, const std::string& chat = std::string());
     void start_level_seeds_sheet();  // the Level generator's "Sheet of N seeds"
     void review_show_sheet(
         const std::string& id);  // shows that sheet (its manifest and pictures are read on the reader thread)
@@ -2428,7 +2430,9 @@ public:
         std::uint64_t frame = 0;
     };
     struct ReviewUi : ReviewState {  // what the view shows (review_view.h), and what the Editor keeps behind it
-        bool wasShown = false, listDirty = true, sheetDirty = false;
+        int askN = 0;           // the number to ask for once the sheet shown is read
+    int blockRequests = 0;  // sheets the reader still reads for the conversation
+    bool wasShown = false, listDirty = true, sheetDirty = false;
         std::uint64_t gen = 1;       // the listing's generation (a project switch bumps it): older results are dropped
         std::uint64_t sheetGen = 1;  // the shown sheet's generation (another sheet bumps it): its manifest and pictures
         std::uint64_t build = 0;     // counts the builds of the view: a texture knows the last one that used it

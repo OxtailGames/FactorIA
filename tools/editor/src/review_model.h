@@ -67,11 +67,17 @@ std::string review_superseded_by(const std::map<std::string, std::string>& super
 // string) the sheet belongs to, set by the caller: an offer made on an agent thread is dropped when another project is open by then.
 struct ReviewAnnounce {
     std::string sheet, label, slot, project;
+    std::string chat;  // the chat whose run made it, "" for a tool that is not one
 };
 // The sheet a command's `result` announces (its "sheet" member, which must be a review sheet id: "sheet-..."), with the `label` of its
 // arguments and the `slot` of its result; `sheet` is empty when the result announces nothing. One rule for the editor's queue
 // (Editor::run_queued) and for an AI module command on an agent thread (make_proxy_registry).
 ReviewAnnounce review_announce_from(const Json& result, const Json& args);
+
+// The thumbnails of a sheet as project-relative paths, in the order of their numbers, for the block of the conversation that
+// offers it: "" where an item has none or names a file outside the sheet's folder. At most kReviewBlockMaxPictures.
+inline constexpr std::size_t kReviewBlockMaxPictures = 64;
+std::vector<std::string> review_block_pictures(const ReviewSheetView& sheet);
 
 // The note of a pick is at most this many bytes (review.pick and assets.pick refuse a longer one). review_cut_note cuts a longer note
 // on a character boundary, never inside a UTF-8 sequence (a cut "é" would make the arguments invalid JSON text).

@@ -1541,7 +1541,8 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     if (r.ok && r.result.is_object() && info && !info->readOnly && name != "review.pick" && name != "assets.pick") {
         const ReviewAnnounce a = review_announce_from(r.result, args);
         if (!a.sheet.empty())
-            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI");
+            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI",
+                                  queue_.current_tag());
     }
     if (elapsed() > 100.0) FA_WARN("editor", "command {} took {:.0f} ms on the UI thread", name, elapsed());
     return r;

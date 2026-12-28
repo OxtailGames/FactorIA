@@ -10,6 +10,7 @@
 #include "fa/toolui/canvas.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
+#include "review_model.h"
 
 namespace fa::editor {
 
@@ -53,6 +54,9 @@ bool change_row(const AiBlock& b) {
     return b.kind == AiBlockKind::ChangeGroup || b.kind == AiBlockKind::ChangeEntry ||
            b.kind == AiBlockKind::ChangeNote;
 }
+// How many pictures a block of them shows: a message's, or the thumbnails of a review sheet (b.info: its id).
+std::size_t shown_pictures(const AiBlock& b) { return b.info.empty() ? 10 : kReviewBlockMaxPictures; }
+
 bool headed(const AiBlock& b) {
     if (change_row(b)) return false;
     return folding(b) || b.kind == AiBlockKind::ChangeAsk || (b.kind == AiBlockKind::Code && !b.continued) ||
@@ -153,7 +157,7 @@ float AiTranscript::guess(const AiBlock& b) const {
         lines = float(breaks + 1) + std::floor(float(b.text.size() - breaks) / perLine_);
     }
     if (headed(b)) lines += 1.4f;
-    if (b.kind == AiBlockKind::Picture) return kThumb * scale_ + line_;
+    if (b.kind == AiBlockKind::Picture) return (b.info.empty() ? 1.0f : 2.0f) * (kThumb * scale_ + line_);
     return lines * line_ + line_ * 0.4f;
 }
 
@@ -218,8 +222,10 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
     if (b.kind == AiBlockKind::Picture) {
         const int gap = px(theme.space(Space::X8)), side = px(kThumb);
         const int per = std::max(1, (bodyWidth + gap) / (side + gap));
-        const int rows = (static_cast<int>(std::min<std::size_t>(b.pictures.size(), 10)) + per - 1) / per;
-        out.body = std::max(1, rows) * (side + gap) - gap;
+        const bool sheet = !b.info.empty();  // numbered, and a button that opens the sheet under them
+        const int rows = (static_cast<int>(std::min<std::size_t>(b.pictures.size(), shown_pictures(b))) + per - 1) / per;
+        out.body = std::max(1, rows) * (side + (sheet ? px(theme.size(toolui::Size::Control)) : 0) + gap) - gap;
+        if (sheet) out.body += gap + px(theme.size(toolui::Size::Control));
         out.height = out.above + out.body;
         heights_.set(i, float(out.height));
         return out;
@@ -629,17 +635,35 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
         row.height = row.minHeight = logical(laid.body);
         row.gap = Space::X8;
         row.wrap = true;
+        const bool sheet = !b.info.empty();
+        if (sheet) {
+            // 1-9 press the numbers while the keyboard is in the block.
+            NodeDesc scope;
+            scope.layout = row;
+            scope.layout.direction = toolui::Direction::Column;
+            scope.layout.wrap = false;
+            scope.input.shortcutScope = true;
+            ui.open("sheet", scope);
+            row.height = row.minHeight = toolui::kAuto;
+        }
         ui.row("pictures", row);
-        for (std::size_t p = 0; p < b.pictures.size() && p < 10; ++p) {
+        for (std::size_t p = 0; p < b.pictures.size() && p < shown_pictures(b); ++p) {
             const std::string& path = b.pictures[p];
+            const int number = int(p) + 1;
             const std::optional<toolui::Thumbnail> t = host.picture ? host.picture(path) : std::nullopt;
             NodeDesc picture;
             picture.kind = "aiPicture";
             picture.role = toolui::Role::Button;
             picture.name = t ? toolui::literal_text(path) : toolui::Text("editor.ai.picture.unreadable"_k);
             picture.tooltip = toolui::literal_text(path);
-            picture.enabled = t.has_value();
-            if (!t) picture.reason = {"editor.ai.picture.cannot"_k, Json{{"path", path}}};
+            // A number of a sheet can be chosen whether its thumbnail reads or not.
+            picture.enabled = sheet || t.has_value();
+            if (!picture.enabled) picture.reason = {"editor.ai.picture.cannot"_k, Json{{"path", path}}};
+            if (sheet) {
+                picture.name = {"editor.ai.sheets.number"_k, Json{{"n", number}}};
+                picture.tooltip = {"editor.ai.sheets.numberTip"_k, Json{{"n", number}}};
+                if (number <= 9) picture.input.shortcut = toolui::Shortcut{toolui::UiKey(int(toolui::UiKey::Num0) + number)};
+            }
             picture.input.click = picture.input.focus = picture.input.hover = true;
             picture.decor.skin = toolui::Skin::Button;
             if (t) {
@@ -653,14 +677,42 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
             }
             picture.layout.width = picture.layout.height = kThumb;
             const std::string key = "p" + std::to_string(p);
+            if (sheet) {
+                toolui::Layout cell;
+                cell.width = kThumb;
+                cell.shrink = 0.0f;
+                ui.column(key, cell);
+            }
             const std::string id = ui.child_id(key);
+            if (sheet) tracked_.emplace_back("ai:sheet:" + b.info + ":" + std::to_string(number), id);
             ui.leaf(key, picture);
-            if (ui.response(id).clicked()) {
+            const bool clicked = ui.response(id).clicked();
+            if (sheet) {
+                NodeDesc under;
+                under.role = toolui::Role::Text;
+                under.name = under.text = toolui::literal_text("#" + std::to_string(number));
+                under.decor.ink = ColorRole::TextDim;
+                under.layout.height = theme.size(toolui::Size::Control);
+                ui.leaf("n", under);
+                ui.close();  // the cell
+            }
+            if (clicked && sheet) {
+                if (host.sheet) host.sheet(b.info, number);
+            } else if (clicked) {
                 large_ = path;
                 ui.invalidate();
             }
         }
         ui.close();
+        if (sheet) {
+            toolui::ButtonProps open;
+            open.name = "editor.ai.sheets.openSheet"_k;
+            open.tooltip = "editor.ai.sheets.openSheetTip"_k;
+            open.layout.alignSelf = toolui::Align::Start;
+            tracked_.emplace_back("ai:sheet:" + b.info, ui.child_id("open"));
+            if (toolui::button(ui, "open", open).clicked && host.sheet) host.sheet(b.info, 0);
+            ui.close();  // the block
+        }
     } else if (laid.canvas) {
         std::shared_ptr<const toolui::Canvas> canvas = laid.canvas;
         std::size_t from, fromByte, to, toByte;

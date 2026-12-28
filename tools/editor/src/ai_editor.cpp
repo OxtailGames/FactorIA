@@ -112,6 +112,7 @@ AiPanelHost Editor::ai_panel_host() {
     host.eraseChat = [this](const std::string& id) {
         if (!ai_chat_busy(id)) chat_.erase(id);
     };
+    host.openSheet = [this](const std::string& sheet, int n) { open_review_at(sheet, n); };
     host.openProviderDocs = [this] {
         auto doc = read_doc("ai-providers");
         docsTitle_ = "AI_PROVIDERS.md";

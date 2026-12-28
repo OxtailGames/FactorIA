@@ -238,10 +238,11 @@ std::shared_ptr<CommandRegistry> Editor::make_proxy_registry(AiRun& run) {
         CommandInfo info = *reg->info(name);
         CommandHandler inner = reg->handler(name);
         if (!inner) continue;
-        reg->add(std::move(info), [this, inner, project = projectDir_](const Json& args) -> Json {
+        reg->add(std::move(info), [this, inner, project = projectDir_, chat = r->chatId](const Json& args) -> Json {
             Json out = inner(args);
             if (ReviewAnnounce a = review_announce_from(out, args); !a.sheet.empty()) {
                 a.project = project;  // poll_review drops it if another project is open by then
+                a.chat = chat;
                 std::lock_guard<std::mutex> lock(reviewInboxMu_);
                 reviewInbox_.push_back(std::move(a));
             }

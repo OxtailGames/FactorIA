@@ -113,6 +113,8 @@ struct AiPanelHost {
     std::function<void(const std::string& kind)> startReview;  // with *reviewCount and *reviewFocus
     std::function<void(bool shown)> showReviews;
     std::function<void(toolui::Ui& ui)> sheets;  // declares the review sheets
+    // A number chosen in a sheet's block of the conversation (0: only open it).
+    std::function<void(const std::string& sheet, int n)> openSheet;
     std::function<void(const std::string& id)> selectReview;
     std::function<void(const ai::Review& review)> sendReview;
     std::function<void(const std::string& folder)> releaseLock;

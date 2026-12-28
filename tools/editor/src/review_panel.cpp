@@ -54,6 +54,22 @@ void Editor::open_review(const std::string& sheet, bool focus) {
     wake_in(0.0, "sheets");
 }
 
+void Editor::open_review_at(const std::string& sheet, int n) {
+    open_review(sheet);
+    if (n <= 0) return;
+    review_.askN = n;
+    if (review_.sheet && review_.sheetId == sheet) review_ask_waiting();
+}
+
+// The number chosen in the conversation, once its sheet is read: selected, and asked for unless the sheet takes no pick.
+void Editor::review_ask_waiting() {
+    const int n = std::exchange(review_.askN, 0);
+    if (!review_.sheet || !review_.sheet->item(n)) return;
+    review_.selected = n;
+    if (review_.sheet->is_picked() || !review_superseded_by(review_.superseded, *review_.sheet).empty()) return;
+    if (!reviewPickJob_.running() && !review_.pickPending) review_request_pick(n);
+}
+
 void Editor::review_show_sheet(const std::string& id) {
     if (id == review_.sheetId && (review_.sheet || review_.sheetLoading)) return;
     review_release_textures();  // the pictures of the sheet shown before are not kept
@@ -61,6 +77,7 @@ void Editor::review_show_sheet(const std::string& id) {
     review_.sheet.reset();
     review_.sheetError.clear();
     review_.selected = 0;
+    review_.askN = 0;
     review_.zoom = 0;
     review_.compareA = 1;
     review_.compareB = 2;
@@ -140,9 +157,14 @@ const ReviewTextureSlot& Editor::review_texture(const std::string& key, const st
 }
 
 void Editor::review_announce_sheet(const std::string& sheet, const std::string& label, const std::string& slot,
-                                   const std::string& who) {
+                                   const std::string& who, const std::string& chat) {
     review_.listDirty = true;
     if (sheet.empty()) return;
+    // The chat whose run made it shows it too, once its thumbnails' names are read (poll_review).
+    if (!chat.empty() && !projectDir_.empty()) {
+        ++review_.blockRequests;
+        reviewLoader_.request_block(projectDir_, sheet, chat, review_.gen);
+    }
     // A toast: the person may be typing elsewhere. The button opens the sheet in the assistant's panel.
     const std::string text = !slot.empty() ? who + " made candidates for " + slot + " on the review sheet " + sheet +
                                                  ": look at them and pick the one that becomes " + slot + "."
@@ -193,7 +215,7 @@ void Editor::poll_review() {
     }
     for (const ReviewAnnounce& a : announced)
         if (a.project == projectDir_)
-            review_announce_sheet(a.sheet, a.label, a.slot, "The AI");  // (another project's sheet is not offered here)
+            review_announce_sheet(a.sheet, a.label, a.slot, "The AI", a.chat);  // (another project's sheet is not offered here)
     // A pick that finished in its child process.
     if (std::optional<ChildCommandOutcome> done = reviewPickJob_.take_result()) {
         review_finish_pick(*done);
@@ -228,6 +250,26 @@ void Editor::poll_review() {
                 if (review_.sheetId.empty() && !review_.rows.empty() && review_.show)
                     review_show_sheet(review_.rows.front().id);
                 break;
+            case ReviewLoaded::Kind::Block: {
+                if (r.gen != review_.gen) break;
+                --review_.blockRequests;
+                AiChat* chat = chat_.find(r.key);
+                if (!chat || !r.error.empty()) break;  // the toast stands
+                const ReviewSheetView made = review_sheet_view(r.manifest);
+                if (std::any_of(chat->items.begin(), chat->items.end(),
+                                [&](const ChatItem& c) { return c.sheet == r.sheet; }))
+                    break;
+                ChatItem item;
+                item.kind = ChatItem::Kind::Info;
+                item.sheet = r.sheet;
+                item.images = review_block_pictures(made);
+                item.text = "Review sheet " + r.sheet +
+                            (made.label.empty() ? std::string() : " (\"" + made.label + "\")") +
+                            ": click a number, or press it here, to pick it.";
+                chat->items.push_back(std::move(item));
+                chat->scrollDown = true;
+                break;
+            }
             case ReviewLoaded::Kind::Sheet: {
                 if (r.gen != review_.sheetGen || r.sheet != review_.sheetId) break;
                 review_.sheetLoading = false;
@@ -243,6 +285,7 @@ void Editor::poll_review() {
                     review_.selected = review_.sheet->is_picked() ? review_.sheet->picked_n() : (count > 0 ? 1 : 0);
                 review_.compareA = std::clamp(review_.compareA, 1, std::max(1, count));
                 review_.compareB = std::clamp(review_.compareB, 1, std::max(1, count));
+                review_ask_waiting();
                 break;
             }
             case ReviewLoaded::Kind::Picture:
@@ -297,6 +340,7 @@ void Editor::poll_review() {
         waiting = waiting || review_.listLoading || review_.sheetLoading || !review_.uploads.empty() || review_.pickPending;
         for (const auto& [key, slot] : review_.textures) waiting = waiting || (!slot.tex.view && slot.error.empty());
     }
+    waiting = waiting || review_.blockRequests > 0;  // the conversation waits for a sheet's thumbnails
     if (waiting) wake_in(0.02, "sheets");
     // The keyboard goes to the thumbnails once there is a picture to put them on.
     if (seen && review_.focus && review_.sheet) {
