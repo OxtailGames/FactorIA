@@ -2958,8 +2958,8 @@ enum class ShadowMethod : std::int32_t { Cascades, Virtual };
 enum class OcclusionMode : std::int32_t { Cpu, Gpu, Auto };
 
 // SceneSettings.softwareRays (M126.3): a world of distance fields that compute shaders trace, for light that bounces on a GPU without
-// ray tracing hardware.
-enum class SoftwareRays : std::int32_t { Off, On };
+// ray tracing hardware. High traces four times the rays of On.
+enum class SoftwareRays : std::int32_t { Off, On, High };
 
 // Scene-wide settings (stored in the scene file under "settings").
 struct SceneSettings {

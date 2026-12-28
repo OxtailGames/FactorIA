@@ -595,6 +595,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     u.misc[0] = float(f.frame % 65536);
     u.misc[1] = float(f.debug);
     u.misc[2] = 1.0f;
+    u.trace[0] = f.fine ? 2.0f : 4.0f;
 
     const std::string prefix = job + "/";
     const bool lights = pendingUpload_;
@@ -689,8 +690,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         if (lights) pass.after = {prefix + "soft-update"};
         const gpu::View storage = img->storage;
         const PrepassRef prepass = f.prepass;
-        const int w = f.width, h = f.height, step = f.debug ? 1 : 2;
-        pass.execute = [this, u, ambient, prepare, storage, prepass, w, h, step, drawCalls](const PassContext& pc) {
+        const int w = f.width, h = f.height, each = f.debug != 0 ? 1 : f.fine ? 2 : 4;
+        pass.execute = [this, u, ambient, prepare, storage, prepass, w, h, each, drawCalls](const PassContext& pc) {
             const Target* pre = prepass.target(pc);
             if (!pre) return;
             if (prepare) prepare();
@@ -712,7 +713,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
             list.set_pipeline(gpu_->compute_pipeline(gatherShader_));
             list.set_bindings(b);
             list.set_uniforms(UB_softrays_soft_params, gpu::Range{&params, sizeof(params)});
-            const int across = (w + step - 1) / step, down = (h + step - 1) / step;
+            const int across = (w + each - 1) / each, down = (h + each - 1) / each;
             list.dispatch((across + 7) / 8, (down + 7) / 8, 1);
             list.end_pass();
             gpu_->note_work();

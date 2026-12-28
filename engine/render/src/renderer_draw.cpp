@@ -8063,6 +8063,7 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& graph, std::vect
     f.height = ctx.camPx.h;
     f.camKey = history_key(fr, plan.eye);
     f.frame = frameSerial;
+    f.fine = ctx.world.settings().softwareRays == SoftwareRays::High;
     f.denoise = render::make_denoise_camera(fr.cam, f.camKey, postSerial, sceneKey, originShifts,
                                             ctx.postPlan.prevViewProj, ctx.postPlan.prevValid);
     f.ambient = &ctx.ssgiAmbient;

@@ -31,7 +31,8 @@ in a few seconds in a pale room. A still scene ends with no work done on the wor
 | `Terrain3D` (with one earth colour, whatever its layers show) | voxel volumes, water |
 | the nearest level of a `LodGroup` | its other levels and HLOD stand-ins |
 
-Lights: the first `Directional` light as the sun, `Point` and `Spot` lights (an area light counts as a point), at most 64; emissive
+Lights: the first `Directional` light as the sun, `Point` and `Spot` lights (an area light counts as a point), at most 64 (of more,
+those that matter near the camera); emissive
 materials; unlit meshes glow with their colour. Their shadows on the bounced light are traced through the distance fields, not read
 from the shadow maps. The albedo of a surface is the average of its texture and colour, so a red and white checkered wall bounces
 pink.
@@ -41,8 +42,9 @@ the whole world converging, at a bounded cost per frame.
 
 ## The distance field of a model
 
-Each mesh is traced as a distance field, made from its triangles the first time it is needed (on a worker thread; small meshes at
-once) and kept in `.factoria/cache/sdf`. Until it is ready the mesh is not in the world. The model's import setting `distanceField`
+Each mesh is traced as a distance field, made from its triangles the first time it is needed (on a worker thread) and kept in
+`.factoria/cache/sdf`. Until it is ready the mesh is not in the world; a screenshot or a run without a window waits for it. A mesh a
+script keeps changing has no field until it rests. The model's import setting `distanceField`
 in `assets.json` decides which have one:
 
 - `"auto"` (default): meshes at least 0.5 m long;
@@ -88,6 +90,7 @@ pictures), or leave it to the quality presets of your game to turn on: a script 
 - Light probes, probe volumes and lightmaps: what software rays change is worked out against the ambient light of the sky or
   `ambientLight`, so on a surface that one of these lights instead the result is wrong. Use one or the other in a scene.
 - It draws nothing in the eyes of an XR view.
-- One traced world is shared by all cameras of a frame, centred on the first.
+- One traced world is shared by the cameras of a split screen, centred on the first. `CameraView` textures and `camera.capture`
+  are drawn without the effect.
 
 How it is built: [the design page](design/ARCHITECTURE_SOFTWARE_RAYS.md) (repository only, not in the binary).

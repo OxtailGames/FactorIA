@@ -29,9 +29,13 @@ voxels; a coarse level with one 16-bit distance per brick corner covers the rest
 - A file holds every count before the data and `deserialize` checks each against the size of the file before it allocates
   (`tools/fuzz/targets/mesh_sdf.cpp`). Its name is a hash of the geometry and the build settings.
 
-Fields are built when a mesh first enters the world, not by the importer: one mesh's geometry is read per frame, a mesh of up to 2000
-triangles builds at once, a larger one in a job (cancelled when the world is released). Meshes made at run time (procedural,
-broken pieces) go the same way and are not cached. A mesh whose geometry changes gets a new field.
+Fields are built when a mesh first enters the world, not by the importer, always in a job. An interactive frame reads one mesh's
+geometry and takes the builds that have ended; a run without a window (and not `timedLoads`) and a replay wait for them in the frame,
+and a capture waits before its picture (`Renderer::finish_software_rays`), so neither depends on how fast the machine is. Releasing
+the world cancels the builds and waits for them, so none writes into the cache of a project that was closed. Meshes made at run time
+(procedural, broken pieces) are not cached; one that keeps changing gets no field until it has been still for 8 frames, and is not in
+the world meanwhile. A field that is not on the GPU (waiting for its upload, moved when the buffer is compacted, or its mesh gone) is
+marked in the instance's row, and the march reads nothing of it: the pages decide there.
 
 ## The clipmaps
 
@@ -44,8 +48,11 @@ slots (12 MB).
 A table per level maps a page to its slot, addressed toroidally: a window that moves keeps what it has and only the pages that came
 in are composed. Positions are kept in the floating origin's absolute coordinates, so an origin shift rebuilds nothing.
 
-Each frame the world is told everything that is in it; what changed, came or went dirties the pages of its box, old and new. Dirty
-pages are composed nearest first, finest level first, 96 per frame at most. Terrain is composed from its height field, not from a mesh.
+Each frame the world is told everything that is in it; what changed, came or went dirties the pages of its box, old and new. At most
+96 pages are composed per frame: each level has a quarter of them (what one does not use the others take), oldest first, so something
+that never stops moving does not keep the coarse levels waiting. A page that needs a slot when the pool is full waits, costs nothing
+meanwhile and is composed when a slot is free. Terrain is composed from its height field, not from a mesh. A still frame allocates
+nothing and looks no name up (the passes of the frame graph allocate, as any pass does).
 
 ## Tracing
 
@@ -74,15 +81,19 @@ off the other.
 A cell of the list takes the surface point next to its centre and computes `albedo * (sun + lights + bounce) + emissive`: the sun
 and the lights shadowed by marches, the bounce from 4 cosine-distributed rays that read the cache of the update before (the sky
 where they leave the world). Each update takes half of the new value for the first 40 updates of a page and the last 8 are averaged;
-a page then rests. A change anywhere in the world (a mesh or a light that moved) starts every page's updates again, with the value
-it has counting half, because a wall that goes lights pages far from it. A cell whose nearest instance changed starts from the new
-value. 48 pages a frame, never lit first, then the longest without an update, nearest level first: a world where something
-always moves lights every page in turn, at the same cost per frame.
+a page then rests. A change (a mesh or a light that moved) starts again the updates of the pages it can reach, with the value they
+have counting half: those within 8 to 48 m of the box (three times its size), those whose way to the sun within 64 m crosses it, and
+those within the range of a lamp that reaches it. A light that changes reaches its range; the sun or the sky reach everything. A cell whose nearest instance changed starts from the new
+value. 48 pages a frame, never lit first, then the longest without an update (a page near the camera counts as having waited
+longer): a world where something always moves lights every page in turn, at the same cost per frame.
 
 Why 48 updates: each update carries the light one bounce on, and in a room of albedo 0.8 what is left of a removed lamp after `n`
 updates is about `0.9^n` of it: 1% after 40.
 
 ## The frame
+
+Over 64 lights, those that matter where the camera is stay (brightness times the square of range over distance; one already kept
+counts a quarter more, so the set does not flicker), in the order of their entities.
 
 1. `job/soft-update` (compute): uploads what changed (pages, table, instances, fields, lights) from a 4 MB staging ring, then lights
    the listed pages and copies the result over the cache. Once per frame, whatever the number of cameras.
@@ -107,4 +118,6 @@ denoiser and apply about 5 ms, lighting 48 pages under 2 ms; the CPU part is und
   which would keep every page's light converging for a shadow the screen-space occlusion already hints at.
 - Reflections that trace these fields are a consumer of their own; so is a path through water.
 - Metals get no diffuse light and nothing else from the trace.
-- The traced world follows the first camera of the frame; a second camera far from it sees a coarser one, or none.
+- There is one traced world per renderer, composed round the first camera that traces in the frame: the other views of a split
+  screen share it, and one far from the first sees a coarser one, or none. `CameraView` textures and `camera.capture` are drawn
+  without software rays, so they neither move the world nor show the effect.

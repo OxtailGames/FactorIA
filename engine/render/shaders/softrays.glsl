@@ -37,6 +37,7 @@ layout(binding=1) uniform soft_params {
     vec4 to_world1;
     vec4 to_world2;
     vec4 misc;           // x = frame, y = debug view (0 none, 1 fields, 2 clipmap, 3 cache), z = intensity, w = sign of the draw
+    vec4 trace;          // x = pixels each way for one ray of the gather: 4 ("on") or 2 ("high")
 };
 @end
 
@@ -128,8 +129,24 @@ bool soft_level(vec3 p, out int level, out vec3 rel) {
     return false;
 }
 
-// The value of a page at `c` (voxels from its corner), in voxels, with its gradient and the nearest instance.
-float soft_value(int slot, vec3 c, out vec3 grad, out uint id) {
+// Keeps the two nearest instances: `id` at distance `best`, then `other` at `second`.
+void soft_nearer(float d, uint who, inout float best, inout uint id, inout float second, inout uint other) {
+    if (d < best) {
+        if (who != id) {
+            second = best;
+            other = id;
+        }
+        best = d;
+        id = who;
+    } else if (who != id && d < second) {
+        second = d;
+        other = who;
+    }
+}
+
+// The value of a page at `c` (voxels from its corner), in voxels, with its gradient, the instance nearest at the corner
+// closest to the surface and the next other one.
+float soft_value(int slot, vec3 c, out vec3 grad, out uint id, out uint other) {
     ivec3 i = clamp(ivec3(c), ivec3(0), ivec3(7));
     vec3 f = c - vec3(i);
     int at = slot * SOFT_PAGE_WORDS + SOFT_HEADER_WORDS + i.x + i.y * 9 + i.z * 81;
@@ -157,14 +174,16 @@ float soft_value(int slot, vec3 c, out vec3 grad, out uint id) {
                 mix(x10 - x00, x11 - x01, f.z),
                 mix(x01, x11, f.y) - mix(x00, x10, f.y));
     float best = abs(d0);
+    float second = 1e9;
     id = w0 >> 16;
-    if (abs(d1) < best) { best = abs(d1); id = w1 >> 16; }
-    if (abs(d2) < best) { best = abs(d2); id = w2 >> 16; }
-    if (abs(d3) < best) { best = abs(d3); id = w3 >> 16; }
-    if (abs(d4) < best) { best = abs(d4); id = w4 >> 16; }
-    if (abs(d5) < best) { best = abs(d5); id = w5 >> 16; }
-    if (abs(d6) < best) { best = abs(d6); id = w6 >> 16; }
-    if (abs(d7) < best) { best = abs(d7); id = w7 >> 16; }
+    other = SOFT_NONE;
+    soft_nearer(abs(d1), w1 >> 16, best, id, second, other);
+    soft_nearer(abs(d2), w2 >> 16, best, id, second, other);
+    soft_nearer(abs(d3), w3 >> 16, best, id, second, other);
+    soft_nearer(abs(d4), w4 >> 16, best, id, second, other);
+    soft_nearer(abs(d5), w5 >> 16, best, id, second, other);
+    soft_nearer(abs(d6), w6 >> 16, best, id, second, other);
+    soft_nearer(abs(d7), w7 >> 16, best, id, second, other);
     return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
@@ -257,14 +276,16 @@ vec3 soft_instance_normal(int who, vec3 p, float e) {
 }
 
 // The first surface along `dir` (unit) before `tmax`: `id` is the instance there and `n` its normal, toward the ray's side.
-// `near_fields` marches the instances' own fields next to surfaces (the finest level).
-bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, out float t, out uint id, out vec3 n) {
+// `near_fields` marches the instances' own fields next to surfaces (the finest level) for the first `near_reach` metres.
+// After `steps` steps the ray counts as a hit with id SOFT_NONE.
+bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, int steps, float near_reach, out float t, out uint id,
+                out vec3 n) {
     t = 0.0;
     id = SOFT_NONE;
     n = -dir;
     vec3 safe = vec3(abs(dir.x) < 1e-6 ? 1e-6 : dir.x, abs(dir.y) < 1e-6 ? 1e-6 : dir.y,
                      abs(dir.z) < 1e-6 ? 1e-6 : dir.z);
-    for (int i = 0; i < 96; ++i) {
+    for (int i = 0; i < steps; ++i) {
         if (t > tmax) {
             return false;
         }
@@ -285,31 +306,22 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, out float t, 
         }
         vec3 grad;
         uint who;
-        float v = soft_value(slot, (rel - vec3(page)) * 8.0, grad, who) * h;
+        uint who2;
+        float v = soft_value(slot, (rel - vec3(page)) * 8.0, grad, who, who2) * h;
         uint head = soft_pool.data[slot * SOFT_PAGE_WORDS].v;
-        // Past eight metres a hit is a clipmap voxel wide anyway (the threshold below), so the pages alone are enough.
+        // Past `near_reach` a hit is taken about a clipmap voxel wide (the threshold below), so the pages alone do.
         bool pages = true;
-        if (near_fields && level == 0 && v < 1.5 * h && (head & 0x80000000u) != 0u && t < 8.0) {
-            // The meshes nearest at the corners of this voxel: a mesh that is the nearest at none of them is smaller
-            // than the voxel and not nearer than what the pages hold.
+        if (near_fields && level == 0 && v < 1.5 * h && (head & 0x80000000u) != 0u && t < near_reach) {
+            // The two meshes nearest at the corners of this voxel; a third as close is left to the pages.
             float best = 2.0 * h;
             int nearest = -1;
             float voxel = 0.0;
             bool away = false;
-            vec3 c = (rel - vec3(page)) * 8.0;
-            ivec3 i = clamp(ivec3(c), ivec3(0), ivec3(7));
-            int at = slot * SOFT_PAGE_WORDS + SOFT_HEADER_WORDS + i.x + i.y * 9 + i.z * 81;
-            uint done0 = SOFT_NONE;
-            uint done1 = SOFT_NONE;
-            uint done2 = SOFT_NONE;
-            for (int k = 0; k < 8; ++k) {
-                uint candidate = soft_pool.data[at + (k & 1) + ((k >> 1) & 1) * 9 + (k >> 2) * 81].v >> 16;
-                if (candidate >= SOFT_NONE || candidate == done0 || candidate == done1 || candidate == done2) {
+            for (int k = 0; k < 2; ++k) {
+                uint candidate = k == 0 ? who : who2;
+                if (candidate >= SOFT_NONE) {
                     continue;
                 }
-                done2 = done1;
-                done1 = done0;
-                done0 = candidate;
                 float own;
                 float d = soft_instance(int(candidate), p, own);
                 away = away || own < 0.0;  // the pages still hold its surface: they decide this step
@@ -445,7 +457,7 @@ bool soft_blocked(vec3 from, vec3 dir, float tmax) {
     float t;
     uint id;
     vec3 n;
-    return soft_march(from, dir, tmax, true, t, id, n);
+    return soft_march(from, dir, tmax, true, 96, 8.0, t, id, n);
 }
 
 void main() {
@@ -457,7 +469,8 @@ void main() {
     vec3 centre = vec3(float(i & 7u), float((i >> 3u) & 7u), float(i >> 6u)) + 0.5;
     vec3 grad;
     uint id;
-    float v = soft_value(slot, centre, grad, id) * h;
+    uint id2;
+    float v = soft_value(slot, centre, grad, id, id2) * h;
     uint at = uint(slot) * 512u + i;
     soft_cell result = soft_cell(0u, 0u);
     float len = length(grad);
@@ -519,7 +532,7 @@ void main() {
             float t;
             uint hid;
             vec3 hn;
-            if (soft_march(start, d, 200.0, true, t, hid, hn)) {
+            if (soft_march(start, d, 200.0, true, 96, 8.0, t, hid, hn)) {
                 vec3 seen;
                 if (soft_cached(start + d * t, hn, seen)) {
                     bounced += seen;
@@ -561,21 +574,27 @@ layout(binding=8, rgba16f) uniform writeonly image2D soft_out_img;
 void main() {
     ivec2 full = ivec2(size.xy);
     int debug_view = int(misc.y + 0.5);
-    int stride = debug_view == 0 ? 2 : 1;
-    ivec2 px = ivec2(gl_GlobalInvocationID.xy) * stride;
-    if (px.x >= full.x || px.y >= full.y) {
+    // Debug views: one pixel each. The light: one ray for each area of 4x4 pixels ("on") or 2x2 ("high").
+    int each = debug_view != 0 ? 1 : int(trace.x);
+    ivec2 corner = ivec2(gl_GlobalInvocationID.xy) * each;
+    if (corner.x >= full.x || corner.y >= full.y) {
         return;
     }
-    vec2 t = soft_tex((vec2(px) + 0.5) / vec2(full));
+    ivec2 px = corner;
+    if (each == 4) {
+        // The 2x2 block of the area that has the ray: another one every frame, all four in four frames.
+        int f = int(misc.x);
+        px = min(corner + ivec2((((f & 3) + 1) >> 1) & 1, f & 1) * 2, full - ivec2(1));
+    }
     vec3 result = vec3(0.0);
     if (debug_view != 0) {
-        vec3 view = soft_view_pos(t, 1.0);
+        vec3 view = soft_view_pos(soft_tex((vec2(px) + 0.5) / vec2(full)), 1.0);
         vec3 dir = normalize(soft_to_world(cam.z > 0.5 ? vec3(0.0, 0.0, -1.0) : view));
         vec3 from = eye.xyz + (cam.z > 0.5 ? soft_to_world(vec3(view.xy, 0.0)) : vec3(0.0));
         float d;
         uint id;
         vec3 n;
-        if (soft_march(from, dir, 300.0, debug_view != 2, d, id, n)) {
+        if (soft_march(from, dir, 300.0, debug_view != 2, 96, 8.0, d, id, n)) {
             vec3 p = from + dir * d;
             float facing = 0.25 + 0.75 * abs(dot(n, dir));
             if (debug_view == 1) {
@@ -598,8 +617,13 @@ void main() {
         return;
     }
     vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+    // The ray's block shows the sky: the first of the area that does not takes its place, so no edge goes dark.
+    for (int k = 0; each == 4 && pre.a < 0.5 && k < 4; ++k) {
+        px = min(corner + ivec2(k & 1, k >> 1) * 2, full - ivec2(1));
+        pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+    }
     if (pre.a >= 0.5) {
-        vec3 world = eye.xyz + soft_to_world(soft_view_pos(t, pre.r));
+        vec3 world = eye.xyz + soft_to_world(soft_view_pos(soft_tex((vec2(px) + 0.5) / vec2(full)), pre.r));
         vec3 n = normalize(soft_to_world(soft_oct_decode(pre.gb)));
         int level;
         vec3 rel;
@@ -611,7 +635,8 @@ void main() {
         float reach;
         uint id;
         vec3 hn;
-        if (soft_march(start, d, 300.0, true, reach, id, hn)) {
+        bool met = soft_march(start, d, 64.0, true, 64, 2.0, reach, id, hn);
+        if (met) {
             if (!soft_cached(start + d * reach, hn, result)) {
                 result = vec3(0.0);
             }
@@ -620,10 +645,12 @@ void main() {
             result = soft_ambient(d);
         }
     }
-    for (int k = 0; k < 4; ++k) {
-        ivec2 q = px + ivec2(k & 1, k >> 1);
-        if (q.x < full.x && q.y < full.y) {
-            imageStore(soft_out_img, q, vec4(result, 1.0));
+    for (int y = 0; y < each; ++y) {
+        for (int x = 0; x < each; ++x) {
+            ivec2 q = corner + ivec2(x, y);
+            if (q.x < full.x && q.y < full.y) {
+                imageStore(soft_out_img, q, vec4(result, 1.0));
+            }
         }
     }
 }

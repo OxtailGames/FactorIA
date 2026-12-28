@@ -50,6 +50,7 @@ struct SoftFrame {
     std::function<void()> prepare;         // run by each compute pass before it reads `ambient`
     std::vector<ResourceId> reads;         // what those passes come after (the sky's bake)
     int debug = 0;                         // 0 none, 1 the fields, 2 the clipmap, 3 the lit points
+    bool fine = false;                     // SceneSettings.softwareRays "high": one ray for each 2x2 pixels, not 4x4
 };
 
 // What the main pass draws once the passes are declared.
