@@ -648,8 +648,7 @@ TEST_CASE("gpu scene: the only user of a variant changing its mesh or its level 
     };
     // Nothing else of the layout changes: the same buckets, the same capacities.
     live("its mesh", [&] { w.get<MeshRenderer>(one)->mesh = "sphere"; });
-    live("its distances",
-         [&] { w.get<MeshRenderer>(two)->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])"); });
+    live("its distances", [&] { w.get<MeshRenderer>(two)->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])"); });
 }
 
 TEST_CASE("gpu scene: a mesh the CPU draws beside the records keeps its own tint") {

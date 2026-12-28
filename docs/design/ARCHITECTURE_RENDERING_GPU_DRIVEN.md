@@ -80,7 +80,8 @@ visible, occluded, draws}` while it draws. Off, nothing is allocated or dispatch
 previous frame's matrix, the world box, the chain of levels and the tint. The CPU compares each held MeshRenderer and
 its drawn matrix with the record every frame (on the render job threads) and writes only the records that changed; an
 entity destroyed, hidden or no longer eligible leaves in the same frame. A still scene writes no record and allocates
-nothing. A rebase of the floating origin moves every matrix, so it writes every record once. A change of a
+nothing. A rebase of the floating origin moves the records with the world, the previous matrices too, so it writes
+every record once and adds no motion. A change of a
 MeshRenderer other than `tint` makes the record anew, so that frame has no motion vector for it.
 
 **Buckets.** Records whose MeshRenderer differs in nothing but `tint` share a variant; a bucket is one level of one
@@ -114,17 +115,20 @@ drawn every frame, so nothing cached can go stale. Virtual shadow maps are not s
 | --- | --- |
 | blended, `transmission`, `subsurface` | drawn in order or in a pass of their own |
 | skinned, morph targets, runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | vertices of their own, or new each frame: not in the pool |
-| meshes with a second UV set, second colour or wind stream; lightmapped meshes | the stream starts at 0, the pool's vertices do not |
+| meshes with a second UV set, second colour or wind stream | the stream starts at 0, the pool's vertices do not |
 | custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values | the box does not bound the vertices, or the row carries other values |
 | `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |
 | `lodCrossFade` above 0 with `lods`, four or more `lods`, HLOD groups and proxies, streaming proxies | two levels at once, or chosen for a group |
-| lit by probes or reflections chosen per mesh, render-target textures, virtual textures | per-mesh values |
+| render-target textures, virtual textures | per-mesh values |
 | highlighted or flashing, `Shells`, `Crowd` | drawn apart |
 
 **The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, with ray
-tracing on (or `softwareRays`), with virtual textures, virtual shadow maps, a `LodGroup`, a `ReflectionProbe` or
-`RealtimeGI`, in a render debug view, or when a camera has a tag mask or is a studio camera. Records end at 262,144,
-variants at 512 and rows of one view at 524,288: what does not fit is drawn by the CPU.
+tracing on (or `softwareRays`), with virtual textures, virtual shadow maps, a `LodGroup`, a `ReflectionProbe`,
+`RealtimeGI`, a `ProbeVolume`, lightmaps or baked light probes (`SceneSettings.lightmaps`: which mesh gets which light
+is chosen per mesh, each frame), in a render debug view, or when a camera (a render target's and a `CameraView`'s
+included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 and rows of one view at
+524,288: what does not fit is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the
+CPU draws the static meshes from the next frame until the renderer starts again.
 
 **What reads the list of visible meshes** works from an estimate that costs little: `meshes`, `meshesCulled`,
 `shadowCasters`, `triangles` and `gpuDriven.occluded` are counted by the GPU and read back a few frames later; texture streaming asks, for

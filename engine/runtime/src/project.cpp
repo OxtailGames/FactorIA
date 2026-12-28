@@ -2074,7 +2074,7 @@ constexpr const char* kSchemaText =
         "gpuDriven": {
           "type": "boolean",
           "default": false,
-          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. Blended, skinned, morphed and lightmapped meshes, materials with their own vertex stage and others stay on the CPU path. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and in the cases render.supports lists, the CPU path draws everything."
+          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. Blended, skinned and morphed meshes, materials with their own vertex stage and others stay on the CPU path. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and for a whole scene with lightmaps or baked probes, ray tracing, a headset and some other cases, the CPU path draws everything."
         },
         "textureStreaming": {
           "type": "object",
