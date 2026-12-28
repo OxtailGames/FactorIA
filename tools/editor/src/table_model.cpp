@@ -71,8 +71,10 @@ bool passes(const TableColumn& column, const std::string& text, std::string_view
 }
 
 std::string_view trimmed(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.remove_suffix(1);
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
+        s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+        s.remove_suffix(1);
     return s;
 }
 
@@ -182,8 +184,8 @@ std::vector<std::vector<std::string>> table_parse_tsv(std::string_view text) {
     return rows;
 }
 
-Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view, const std::vector<int>& rows, int first,
-                              int last, std::string_view text) {
+Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view, const std::vector<int>& rows,
+                              int first, int last, std::string_view text) {
     const int columns = int(doc.columns.size());
     if (rows.empty() || first < 0 || last < first || last >= columns)
         return err("No cell is selected.", "Click the cell where the paste starts.");
@@ -202,8 +204,7 @@ Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view,
                        "Paste it in parts, or import it with CSV.");
         const std::string& id = doc.rows[std::size_t(row)].id;
         auto v = table_parse_cell(col, value);
-        if (!v.ok())
-            return err("row '" + id + "', column '" + col.name + "': " + v.error().message, v.error().hint);
+        if (!v.ok()) return err("row '" + id + "', column '" + col.name + "': " + v.error().message, v.error().hint);
         cells.push_back(Json::object({{"row", id}, {"column", col.name}, {"value", std::move(*v)}}));
         return {};
     };
@@ -240,8 +241,7 @@ std::vector<int> table_view(const TableViewInput& input, const std::atomic<bool>
     const std::string needle = lower_ascii(filter.text);
     for (int r = 0; r < rows; ++r) {
         if (cancel && (r & 255) == 0 && cancel->load()) return {};
-        if (filter.problemsOnly &&
-            (!input.problems || input.problems->count(doc.rows[std::size_t(r)].id) == 0))
+        if (filter.problemsOnly && (!input.problems || input.problems->count(doc.rows[std::size_t(r)].id) == 0))
             continue;
         bool ok = true;
         for (const auto& [c, wanted] : colFilters)

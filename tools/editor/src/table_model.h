@@ -64,7 +64,7 @@ using TableComputed = std::vector<std::vector<Json>>;
 // What the rows shown are made of. It holds what it reads, so a worker can run table_view() while the model changes.
 struct TableViewInput {
     std::shared_ptr<const TableDoc> doc;
-    std::shared_ptr<const TableComputed> computed;         // null: none read
+    std::shared_ptr<const TableComputed> computed;          // null: none read
     std::shared_ptr<const std::set<std::string>> problems;  // ids of the rows with a mark (only for problemsOnly)
     std::vector<TableSortKey> sort;
     TableFilter filter;
@@ -270,8 +270,8 @@ std::vector<std::vector<std::string>> table_parse_tsv(std::string_view text);
 // `first` and `last` the selected columns. One value fills all of them; a block goes down the view and to the right from the
 // first selected cell, cut at the edges. The id and computed columns are left as they are. An error names the row and column
 // of the first value that does not fit, and then nothing is written.
-Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view, const std::vector<int>& rows, int first,
-                              int last, std::string_view text);
+Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view, const std::vector<int>& rows,
+                              int first, int last, std::string_view text);
 inline constexpr std::size_t kTableMaxPasteCells = 100000;
 
 }  // namespace fa::editor
