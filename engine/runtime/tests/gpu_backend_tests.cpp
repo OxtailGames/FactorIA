@@ -542,3 +542,26 @@ TEST_CASE("mesh clusters: render.meshClusters is off by default, round-trips and
     REQUIRE_FALSE(b.ok());
     CHECK((b.error().message + " " + b.error().hint).find("/render/meshClusters") != std::string::npos);
 }
+
+TEST_CASE("cluster visibility: render.clusterVisibility is auto by default, round-trips and teaches when wrong") {
+    TempProject plain("clustervis-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK(s->renderClusterVisibility == "auto");
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject off("clustervis-off", R"(, "render": { "clusterVisibility": "off" })");
+    auto t = load_project(off.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderClusterVisibility == "off");
+    CHECK(t->to_json()["render"]["clusterVisibility"] == "off");
+    t->renderClusterVisibility = "auto";
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject bad("clustervis-bad", R"(, "render": { "clusterVisibility": "of" })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    const std::string said = b.error().message + " " + b.error().hint;
+    CHECK(said.find("/render/clusterVisibility") != std::string::npos);
+    CHECK(said.find("off") != std::string::npos);
+}

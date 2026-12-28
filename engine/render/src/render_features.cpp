@@ -1,5 +1,9 @@
 #include "render_features.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <cstring>
 #include <functional>
 #include <string_view>
@@ -164,6 +168,12 @@ std::vector<FeatureDef> build_table() {
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
          "factoria.json render.meshClusters (with render.gpuDriven): a model with a cluster file is drawn as small "
          "clusters chosen by their error on screen. Needs what gpuDriven needs; elsewhere the whole mesh is drawn."});
+    t.push_back(
+        {"clusterVisibility", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.clusterVisibility: the clusters of opaque meshes are drawn as ids first and each "
+         "material is evaluated once a pixel. Needs what meshClusters needs, read in the fragment stage too. \"auto\" "
+         "turns it on where it was measured to be faster (Metal on a Mac); \"on\" wherever it is supported."});
     t.push_back(
         {"float32Targets", FeatureKind::Capability, kEveryGpu, "float32", nullptr,
          "Render targets of 32-bit float (R32F and RGBA32F) that can be sampled: what the shadow atlas of the "
@@ -827,6 +837,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"indirectDraws", Feature::ComputeShaders},
     {"gpuDriven", Feature::ComputeShaders},
     {"meshClusters", Feature::ComputeShaders},
+    {"clusterVisibility", Feature::ComputeShaders},
     {"postMaterials", Feature::CustomShaders},
     {"motionVectors", Feature::PostFx3D},
     {"temporalUpscaler", Feature::Upscalers},
@@ -1056,6 +1067,12 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
                       "rate image)";
         return env.shadingRateImage;
     }
+    if (std::strcmp(f.name, "clusterVisibility") == 0) {
+        std::string reason;
+        const bool yes = cluster_visibility_supported(env, &reason);
+        if (!yes && why) *why = reason;
+        return yes;
+    }
     if (std::strcmp(f.name, "indirectDraws") == 0 || std::strcmp(f.name, "gpuDriven") == 0 ||
         std::strcmp(f.name, "meshClusters") == 0) {
         // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
@@ -1161,6 +1178,7 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
     env.maxArrayLayers = limits.maxImageArrayLayers;
     env.maxArrayTextureSize = limits.maxImageSizeArray;
     env.storageBuffers = limits.maxStorageBufferBindingsPerStage;
+    env.fragmentStorageBuffers = limits.maxStorageBuffersFragment;
     const gpu::PixelFormatCaps half = caps(PixelFormat::Rgba16F);
     env.halfTargets = half.render && half.blend && half.filter;
     const gpu::PixelFormatCaps packed = caps(PixelFormat::Rg11B10F);
@@ -1180,6 +1198,36 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
         env.metalfxWhy = s.reason;
     }
     return env;
+}
+
+bool cluster_visibility_supported(const FeatureEnv& env, std::string* why) {
+    const auto no = [&](std::string reason) {
+        if (why) *why = std::move(reason);
+        return false;
+    };
+    if (env.gpuBackend == gpu::Backend::Recording) return no("there is no GPU (the headless backend draws nothing)");
+    if (!env.drawIndirect || !env.compute)
+        return no(
+            "this graphics backend or GPU cannot draw mesh clusters (it needs compute shaders and indirect draws: "
+            "never GLES3 or WebGL2)");
+    const int needed = cluster_storage_bindings(env.backend);
+    if (env.storageBuffers > 0 && env.storageBuffers < needed)
+        return no("this GPU driver binds " + std::to_string(env.storageBuffers) +
+                  " storage buffers in a shader stage and the clusters need " + std::to_string(needed));
+    if (env.fragmentStorageBuffers >= 0 && env.fragmentStorageBuffers < kClusterResolveStorageBuffers)
+        return no("this GPU driver reads " + std::to_string(env.fragmentStorageBuffers) +
+                  " storage buffers in the fragment stage and the visibility buffer needs " +
+                  std::to_string(kClusterResolveStorageBuffers) + ": the clusters are drawn forward");
+    return true;
+}
+
+bool cluster_visibility_measured(gpu::Backend backend) {
+#if defined(__APPLE__) && TARGET_OS_OSX
+    return backend == gpu::Backend::Metal;
+#else
+    (void)backend;
+    return false;
+#endif
 }
 
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why) {
@@ -1236,6 +1284,8 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
                                                         : "effect";
         row["supported"] = ok;
         row["status"] = ok ? std::string("supported") : why;
+        if (ok && std::strcmp(f.name, "clusterVisibility") == 0 && !cluster_visibility_measured(env.gpuBackend))
+            row["status"] = "supported; not measured here: \"auto\" leaves it off, \"on\" uses it";
         row["doc"] = f.doc;
         Json backends = Json::object();
         for (int b = 0; b < kFeatureBackendCount; ++b)
@@ -1253,7 +1303,8 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
         } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0 ||
                    std::strcmp(f.name, "xrFoveation") == 0 || std::strcmp(f.name, "indirectDraws") == 0 ||
-                   std::strcmp(f.name, "gpuDriven") == 0 || std::strcmp(f.name, "meshClusters") == 0) {
+                   std::strcmp(f.name, "gpuDriven") == 0 || std::strcmp(f.name, "meshClusters") == 0 ||
+                   std::strcmp(f.name, "clusterVisibility") == 0) {
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).

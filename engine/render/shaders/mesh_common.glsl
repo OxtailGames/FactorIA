@@ -278,6 +278,39 @@ float fa_wind_sway(vec3 origin, float freq, float t) {
 }
 @end
 
+// The tint and the vertex data on their own, so that the pass that rebuilds a surface from the visibility image (mesh_visbuf.glsl)
+// computes them as the vertex stages do.
+@block fa_tint
+vec3 fa_decode_tint(float enc) {
+    if (enc < 0.5) return vec3(1.0);
+    int c = 16777215 - clamp(int(enc), 0, 16777215);
+    return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
+}
+@end
+
+@block fa_vertex_data
+// World space from the model matrix: the VertexData vertex() receives.
+VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
+    VertexData v;
+    v.world_pos = (model * vec4(position, 1.0)).xyz;
+#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+    v.world_pos += fa_wind_offset(model, position);
+#endif
+    // Normal matrix = cofactor matrix of the upper 3x3 (inverse transpose up to a positive scale), so one
+    // 64-byte matrix per instance is enough. s flips the handedness of mirrored instances.
+    vec3 c0 = model[0].xyz;
+    vec3 c1 = model[1].xyz;
+    vec3 c2 = model[2].xyz;
+    float s = dot(c0, cross(c1, c2)) < 0.0 ? -1.0 : 1.0;
+    v.world_normal = (cross(c1, c2) * normal.x + cross(c2, c0) * normal.y + cross(c0, c1) * normal.z) * s;
+    v.world_tangent = vec4(c0 * tangent.x + c1 * tangent.y + c2 * tangent.z, tangent.w * s);
+    v.uv = texcoord0 * fa_uv_scale.xy;
+    v.color = vec4(color.rgb * fa_inst_tint, color.a);
+    v.object_pos = position;
+    return v;
+}
+@end
+
 @block fa_vs_common
 layout(binding=0) uniform fa_mesh_vs_params {
     mat4 fa_view_proj;
@@ -355,11 +388,7 @@ layout(binding=6) uniform fa_inst_base {
 // The tint of the instance being drawn (fa_inst_begin() sets it; white until then and for a draw from buffers), multiplied into the vertex
 // colour of fa_vertex_data, so vertex() sees it in v.color and the standard surface (fa_base_color * i.vertex_color) applies it.
 vec3 fa_inst_tint = vec3(1.0);
-vec3 fa_decode_tint(float enc) {
-    if (enc < 0.5) return vec3(1.0);
-    int c = 16777215 - clamp(int(enc), 0, 16777215);
-    return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
-}
+@include_block fa_tint
 @include_block fa_inst_flags
 @include_block fa_types
 #ifdef FA_PREPASS_VS
@@ -439,26 +468,7 @@ vec3 fa_wind_offset(mat4 model, vec3 position) {
 }
 #endif
 
-// World space from the model matrix: the VertexData vertex() receives.
-VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
-    VertexData v;
-    v.world_pos = (model * vec4(position, 1.0)).xyz;
-#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
-    v.world_pos += fa_wind_offset(model, position);
-#endif
-    // Normal matrix = cofactor matrix of the upper 3x3 (inverse transpose up to a positive scale), so one
-    // 64-byte matrix per instance is enough. s flips the handedness of mirrored instances.
-    vec3 c0 = model[0].xyz;
-    vec3 c1 = model[1].xyz;
-    vec3 c2 = model[2].xyz;
-    float s = dot(c0, cross(c1, c2)) < 0.0 ? -1.0 : 1.0;
-    v.world_normal = (cross(c1, c2) * normal.x + cross(c2, c0) * normal.y + cross(c0, c1) * normal.z) * s;
-    v.world_tangent = vec4(c0 * tangent.x + c1 * tangent.y + c2 * tangent.z, tangent.w * s);
-    v.uv = texcoord0 * fa_uv_scale.xy;
-    v.color = vec4(color.rgb * fa_inst_tint, color.a);
-    v.object_pos = position;
-    return v;
-}
+@include_block fa_vertex_data
 
 #ifdef FA_OUTLINE
 // The inverted hull of a material with "outline": the vertex pushed out along its normal, by outlineWidth metres or, with
@@ -854,6 +864,10 @@ vec4 fa_vt_tint(vec4 info, vec4 tap, float alpha) {
 // which stays a branch (`[branch]` in the HLSL; its condition is a uniform, so the implicit-gradient sample of the other
 // side is allowed there): a plain map does not pay for the page lookups and the two extra samples.
 #extension GL_EXT_control_flow_attributes : enable
+#ifdef FA_VIS_RESOLVE
+// No 2 x 2 quad on a full tile: the gradients of the triangle, computed by the resolve (mip bias applied).
+#define FA_VT_READ(result, tex, info, uv) { result = textureGrad(sampler2D(tex, fa_smp), uv, fa_vis_ddx_uv, fa_vis_ddy_uv); }
+#else
 #define FA_VT_READ(result, tex, info, uv) \
     { \
         vec2 fa_vdx = dFdx(uv); \
@@ -870,6 +884,7 @@ vec4 fa_vt_tint(vec4 info, vec4 tap, float alpha) {
             result = texture(sampler2D(tex, fa_smp), uv, fa_mip_bias); \
         } \
     }
+#endif
 @end
 
 @block fa_fs_head
@@ -1027,16 +1042,28 @@ layout(binding=1) uniform fa_mesh_fs_params {
 // antialiasing accumulates jittered frames, so the textures keep the detail of the accumulated picture; 0 everywhere else (an image drawn
 // without them is the same bit for bit). The scene's texture reads add it: texture(sampler2D(t, t_smp), uv, fa_mip_bias). Fragment stage only.
 #define fa_mip_bias (fa_env_horizon.w)
+#ifndef FA_FRONT_FACING
+#define FA_FRONT_FACING gl_FrontFacing
+#endif
 
 // The varyings are declared in the order of the vertex stage's outputs (the instance values first): sokol-shdc matches them
 // by that order.
 @include_block fa_inst_flags
 @include_block fa_inst_in
+// The resolve of the visibility image (mesh_visbuf.glsl) rebuilds these from the triangle: globals there, not varyings.
+#ifdef FA_VIS_RESOLVE
+vec3 fa_world_pos;
+vec3 fa_world_normal;
+vec4 fa_world_tangent;
+vec2 fa_uv;
+vec4 fa_vertex_color;
+#else
 in vec3 fa_world_pos;
 in vec3 fa_world_normal;
 in vec4 fa_world_tangent;
 in vec2 fa_uv;
 in vec4 fa_vertex_color;
+#endif
 
 @include_block fa_types
 @include_block fa_pv_globals
@@ -1263,7 +1290,12 @@ vec2 fa_weather_origin() {
 
 // The metres one pixel covers on the ground (the derivatives of the world position: every pixel of the 2 x 2 quad must run it).
 float fa_world_footprint() {
+#ifdef FA_VIS_RESOLVE
+    vec3 spread = abs(fa_vis_ddx_world) + abs(fa_vis_ddy_world);  // fwidth, from the triangle: a quad here spans others
+    return max(spread.x, spread.z);
+#else
     return max(fwidth(fa_world_pos.x), fwidth(fa_world_pos.z));
+#endif
 }
 // The footprint of this fragment, taken once at the start of main() (fa_world_footprint() is a derivative: it runs where every pixel of the quad does,
 // before any branch, discard or early return, like fa_rt_slope).
@@ -1600,7 +1632,11 @@ vec3 fa_sky_light(in SurfaceInput i, in Surface s) {
 @block fa_fs_light
 // The lightmap varying of the vertex stage (M73.4a, declared last there too: the varyings of the two stages match by order). Declared
 // here, before the light functions, because a baked light is skipped on a lightmapped fragment (fa_light_baked, light_data.glsl).
+#ifdef FA_VIS_RESOLVE
+vec3 fa_lm = vec3(0.0);  // a clustered mesh is never lightmapped
+#else
 in vec3 fa_lm;
+#endif
 @include_block fa_cube_face
 @include_block fa_light_data
 @include_block fa_decals
@@ -2105,7 +2141,7 @@ void main() {
     fa_footprint = fa_world_footprint();
     SurfaceInput i;
     i.world_pos = fa_world_pos;
-    i.front_facing = gl_FrontFacing;
+    i.front_facing = FA_FRONT_FACING;
     i.world_normal = normalize(fa_world_normal);
     if (!i.front_facing) { i.world_normal = -i.world_normal; }
     i.world_tangent = fa_world_tangent;

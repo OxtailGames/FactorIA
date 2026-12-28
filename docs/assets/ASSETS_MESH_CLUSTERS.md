@@ -120,7 +120,17 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 | Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
 | `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
 | An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
-| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures, ray tracing or a headset; a render debug view other than the two below; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
+| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures, ray tracing or a headset; a render debug view other than `clusters`, `clusterLevels` and `clusterTiles`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
+
+**Shading once a pixel.** The engine can first draw which triangle each pixel of the camera shows and then run the
+material once a pixel, so overlapping clustered meshes stop paying for the layers behind. The picture is the same within
+rounding. `render.clusterVisibility` is `"auto"` by default, which does it where it was measured to be faster: on a Mac
+(Metal). `"on"` does it on every graphics backend that draws clusters and can build it (compute shaders and indirect
+draws: never GLES3 or WebGL2); it has not been measured there. `"off"` shades fragments as they come. Alpha-masked
+materials, MSAA, split screen and the other cases of the
+[design page](../design/ARCHITECTURE_MESH_CLUSTERS.md#the-visibility-buffer) (repository only, not in the binary) are
+shaded as the fragments come either way. `render.supports` says what this machine does. The `overdraw` debug view shows
+the layers a scene has (it draws the meshes whole).
 
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 
@@ -140,7 +150,9 @@ until the list fits again. `game.render_stats` counts these as `fallbacks`.
 
 **Seeing it.** `game.render_stats` has `meshClusters {instances, clustersTested, clustersDrawn, triangles, bytes,
 fallbacks}` while clusters are drawn (read back from the GPU a few frames later). `render.debug_view` with `clusters` or
-`clusterLevels` paints each cluster, or each level, in a colour of its own.
+`clusterLevels` paints each cluster, or each level, in a colour of its own. While the visibility buffer draws,
+`meshClusters.visibility {materialsResolved, tiles, tileFallbacks, bytes}` says how much it resolved, and the
+`clusterTiles` view paints each resolved material with its 8 x 8 tiles.
 
 ## Numbers
 

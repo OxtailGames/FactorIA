@@ -1587,6 +1587,7 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     features_.clipDistance = b == SG_BACKEND_D3D11 || b == SG_BACKEND_METAL_MACOS || b == SG_BACKEND_METAL_IOS ||
                              b == SG_BACKEND_METAL_SIMULATOR;
     limits_ = from_sg(sg_query_limits());
+    limits_.maxStorageBuffersFragment = native_gl_fragment_storage_blocks();
     if (features_.drawIndirect) limits_.maxDrawIndirectCount = kMaxDrawIndirectCount;
 #if defined(SOKOL_METAL)
     // Metal ray tracing (gpu/metal_accel.h): on when this GPU and this OS can trace, else the reason is kept for

@@ -969,6 +969,16 @@
           "default": false,
           "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one, and with render.gpuDriven the GPU picks and draws the clusters each instance needs at its size on screen, in the picture and in the shadow maps. false (the default) makes, ships and draws none. Per model: the import setting \"clusters\" of assets.json."
         },
+        "clusterVisibility": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "default": "auto",
+          "description": "render.meshClusters: draw the clusters of opaque meshes as ids first and evaluate each material once per pixel, so a dense scene with much overdraw costs less; the picture is the same. auto (the default) does it where it was measured to be faster (Metal on a Mac); on does it wherever the graphics backend can (compute shaders and indirect draws: never GLES3 or WebGL2); off always draws forward. render.supports says what this machine does."
+        },
         "meshClusterError": {
           "type": "number",
           "exclusiveMinimum": 0,

@@ -39,6 +39,7 @@
 #include "command_capture.h"
 #include "decal_atlas.h"
 #include "light_clusters.h"
+#include "renderer_visbuf.h"
 #include "morph.h"
 #include "portal_graph.h"
 #include "renderer_env.h"
@@ -111,6 +112,7 @@
 #include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/quad.glsl.h"
 #include "renderer_hdri.h"
 #include "renderer_sky_phys.h"
@@ -131,7 +133,9 @@ inline bool is_counting_view(DebugView v) {
     return v == DebugView::Overdraw || v == DebugView::Cost || v == DebugView::UvDensity;
 }
 // The views of the mesh clusters draw the picture as it is, with the clusters in colours: the GPU-driven path stays on.
-inline bool is_cluster_view(DebugView v) { return v == DebugView::Clusters || v == DebugView::ClusterLevels; }
+inline bool is_cluster_view(DebugView v) {
+    return v == DebugView::Clusters || v == DebugView::ClusterLevels || v == DebugView::ClusterTiles;
+}
 // The highest count of their RGBA8 image (a GPU that cannot blend half floats): one count = 8/255, so 31 counts = 248/255.
 constexpr int kDebugViewByteCap = 31;
 
@@ -1493,6 +1497,27 @@ struct Renderer::Impl {
     bool gpuDriven = false;
     bool gpuDrivenPool = false;  // set_gpu_driven turned the geometry pool on, so turning it off is its to do
     render::GpuScene gpuScene;
+    // The visibility buffer of the mesh clusters (renderer_visbuf.h): the parts of a camera's picture that it draws.
+    struct VisDraw {
+        const MeshBatch* batch;
+        const SubMesh* part;
+        render::GpuDrawSlice slice;
+        bool doubleSided;
+    };
+    render::VisibilityBuffer visibility;
+    std::vector<VisDraw> visDraws;         // of the job being drawn
+    bool clusterVisibility = false;        // the clusters draw through the visibility buffer (set_cluster_visibility)
+    bool clusterVisibilityWarned = false;  // why it does not run here was said
+    // Draws the ids of the camera's clusters and lists their tiles (outside the main pass), and takes the main pass on
+    // from that depth. Nothing, with visDraws empty, when the picture or no part of it can be drawn so.
+    void draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs);
+    // The materials of visDraws over their tiles, inside the main pass.
+    void resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs);
+    bool resolved(const MeshBatch& batch, const SubMesh& part) const {
+        for (const VisDraw& v : visDraws)
+            if (v.batch == &batch && v.part == &part) return true;
+        return false;
+    }
     LodFades lodFades;  // the levels of detail the cameras picked and the cross-fades running (renderer_lod.h)
     InstanceParamCache instanceParams;  // the packed per-instance material params of each entity (mesh_batch.h)
     struct JobPlan {

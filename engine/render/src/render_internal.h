@@ -2312,8 +2312,21 @@ gpu::PixelFormat pick_ldr_cut_format(gpu::PixelFormat display, bool hdrOutput, b
 
 // The programs that draw mesh clusters (render.meshClusters; mesh_cluster.glsl): the vertex stage that pulls its vertices
 // from a model's cluster buffer with the fragment stage of the engine's program of that pass. Debug is a whole program of
-// its own, for the views "clusters" and "clusterLevels".
-enum class ClusterProgram : int { Main, MainClip, Shadow, ShadowClip, Prepass, PrepassClip, Gbuffer, Debug, Count };
+// its own, for the views "clusters" and "clusterLevels". Vis and Resolve are the whole programs of the visibility buffer
+// (mesh_visbuf.glsl; only where cluster_visibility_supported() says so).
+enum class ClusterProgram : int {
+    Main,
+    MainClip,
+    Shadow,
+    ShadowClip,
+    Prepass,
+    PrepassClip,
+    Gbuffer,
+    Debug,
+    Vis,
+    Resolve,
+    Count
+};
 // What a cluster is drawn with: the indices 0 .. this - 1 (128 triangles; the ones it does not have are degenerate).
 inline constexpr int kClusterIndices = 384;
 

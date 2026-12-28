@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iterator>
@@ -15,6 +16,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "fa/core/image.h"
@@ -29,6 +31,7 @@
 #include "renderer_clusters.h"
 #include "renderer_gpu_scene.h"
 #include "renderer_test_access.h"
+#include "renderer_visbuf.h"
 #include "test_util.h"
 
 using namespace fa;
@@ -207,14 +210,16 @@ void add_sun(World& w, Vec3 rotation = {-40, 30, 0}) {
     l.castShadows = true;
 }
 
-Image frames(Gfx& g, World& w, int n = 3) {
+template <class G>
+Image frames(G& g, World& w, int n = 3) {
     Image img;
     for (int i = 0; i < n; ++i) img = g.render(w);
     return img;
 }
 
 // The picture with the clusters, once the models' are on the GPU (read and decoded on a job thread).
-Image clustered(Gfx& g, World& w, float pixelError = 1.0f) {
+template <class G>
+Image clustered(G& g, World& w, float pixelError = 1.0f) {
     g.renderer.set_gpu_driven(true);
     g.renderer.set_mesh_clusters(true, pixelError);
     Image img;
@@ -780,12 +785,12 @@ TEST_CASE(
     Shape large = little();
     large.rings = 64;
     large.sectors = 128;
-    const std::string small = write_model("mc_scene_small", little()), huge = write_model("mc_scene_huge", large);
+    const std::string smallKey = write_model("mc_scene_small", little()), huge = write_model("mc_scene_huge", large);
     World w;
     const Entity camera = add_camera(w, {0, 0, 4});
     add_sun(w);
     add_mesh(w, "cube", {3, 0, 0});
-    const Entity first = add_mesh(w, small, {0, 0, 0});
+    const Entity first = add_mesh(w, smallKey, {0, 0, 0});
     clustered(g, w);
     render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
     const std::size_t one = scene.cluster_model_bytes();
@@ -808,7 +813,7 @@ TEST_CASE(
     w.destroy(second);
     g.renderer.clear_asset_cache();
     frames(g, w, 2);
-    add_mesh(w, small, {0, 0, 0});
+    add_mesh(w, smallKey, {0, 0, 0});
     for (int i = 0; i < 10 && !g.renderer.clusters_loading(); ++i) g.render(w);
     CHECK(g.renderer.clusters_loading());
     w.destroy(camera);
@@ -1077,4 +1082,529 @@ TEST_CASE("mesh clusters: an instance its parent shears loses no cluster that is
     }
     CHECK(checked > 1000);
     CHECK(lost == 0);
+}
+
+// ---------------------------------------------------------------- the visibility buffer (render.clusterVisibility)
+
+namespace {
+
+bool resolves(Gfx& g) {
+    return able(g) && render::cluster_visibility_supported(
+                          render::feature_env_from_device(*RendererTestAccess::device(g.renderer)), nullptr);
+}
+
+// The renderer on the Vulkan backend, next to gfx()'s of the platform.
+struct OnVulkan {
+    Renderer renderer;
+    Image render(World& world) {
+        renderer.update(world);
+        renderer.begin_frame();
+        renderer.render_world(world, 0.0f);
+        renderer.end_frame();
+        Image img;
+        std::string err;
+        const bool captured = renderer.capture(img, &err);
+        INFO("capture error: " << err);
+        REQUIRE(captured);
+        return img;
+    }
+    ~OnVulkan() { renderer.shutdown(); }
+};
+
+struct VisibilityBack {
+    ~VisibilityBack() {
+        gfx().renderer.set_cluster_visibility("auto");
+        gfx().renderer.set_render_scale(1.0f);
+        render::VisibilityBuffer* vis = RendererTestAccess::visibility(gfx().renderer);
+        vis->set_list_entries(render::kVisListEntries);
+        vis->set_draw_cap(render::kVisDraws);
+    }
+};
+
+void write_checker() {
+    Image img;
+    img.width = img.height = 256;
+    img.rgba.assign(256 * 256 * 4, 255);
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x) {
+            const std::size_t at = std::size_t(y * 256 + x) * 4;
+            const bool dark = ((x / 16) + (y / 16)) % 2 == 0;
+            img.rgba[at] = dark ? 20 : 235;
+            img.rgba[at + 1] = dark ? 30 : 225;
+            img.rgba[at + 2] = dark ? 60 : 200;
+        }
+    REQUIRE(save_png(img, "assets/mc_checker.png").ok());
+}
+
+// Pixels whose colour is more than `tolerance` (of 255) from the same pixel.
+int differing(const Image& want, const Image& got, int tolerance) {
+    int n = 0;
+    for (std::size_t at = 0; at + 3 < want.rgba.size(); at += 4) {
+        bool off = false;
+        for (std::size_t c = 0; c < 3; ++c) off = off || std::abs(want.rgba[at + c] - got.rgba[at + c]) > tolerance;
+        n += off ? 1 : 0;
+    }
+    return n;
+}
+
+struct VisScene {
+    World w;
+    Entity cam{}, moving{};
+    VisScene() {
+        write_checker();
+        Shape mapped;
+        mapped.attributes = true;
+        const std::string bumpy = write_model("vis_mapped", mapped);
+        Shape both;
+        both.twoParts = true;  // the lower half is a clip mask: drawn forward in the same picture
+        const std::string cut = write_model("vis_cut", both);
+        Shape open;
+        open.doubleSided = true;
+        const std::string plain = write_model("vis_plain", open);
+        cam = add_camera(w, {0, 0.8f, 5.5f});
+        w.get<Transform>(cam)->rotation = {-8, 0, 0};
+        add_sun(w, {-18, 40, 0});  // low, with shadows
+        w.settings().fogDensity = 0.02f;
+        w.settings().fogColor = Color{0.5f, 0.55f, 0.65f, 1};
+        add_mesh(w, bumpy, {-2.3f, 0, 0});
+        const Entity mirrored = add_mesh(w, bumpy, {2.3f, 0, 0});
+        w.get<Transform>(mirrored)->scale = {-1.0f, 1.0f, 1.0f};
+        add_mesh(w, cut, {0, 0, -0.5f});
+        const Entity glow = add_mesh(w, plain, {-1.2f, 1.6f, -1.5f}, 0.7f);
+        w.get<MeshRenderer>(glow)->emissive = Color{0.9f, 0.3f, 0.1f, 1};
+        const Entity textured = add_mesh(w, plain, {1.2f, 1.6f, -1.5f}, 0.8f);
+        w.get<MeshRenderer>(textured)->texture = "assets/mc_checker.png";
+        w.get<MeshRenderer>(textured)->uvScale = {3, 2};
+        moving = add_mesh(w, plain, {0, -1.3f, 0.5f}, 0.5f);
+        // Ordinary meshes: a floor behind that takes the shadows and a post in front.
+        const Entity floor = add_mesh(w, "cube", {0, -2.4f, -1});
+        w.get<Transform>(floor)->scale = {14, 0.3f, 10};
+        const Entity post = add_mesh(w, "cube", {-1.0f, -0.4f, 2.0f});
+        w.get<Transform>(post)->scale = {0.25f, 2.5f, 0.25f};
+        const Entity paint = make(w, "paint", {-2.3f, 0.1f, 0.8f});
+        w.get<Transform>(paint)->scale = {0.9f, 0.9f, 1.5f};
+        w.add<Decal>(paint).color = Color{0.05f, 0.2f, 0.9f, 1};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("cluster visibility: the picture is the forward one, and a still scene draws it twice the same") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, s.w);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == 0);
+    CHECK(g.renderer.stats().clusterVisibilityBytes == 0);
+    CHECK(RendererTestAccess::visibility(g.renderer)->bytes() == 0);
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, s.w, 4);
+    const RenderStats stats = g.renderer.stats();
+    CHECK(stats.clusterMaterialsResolved >= 4);
+    CHECK(stats.clusterTiles > 0);
+    CHECK(stats.clusterTileFallbacks == 0);
+    CHECK(stats.clusterVisibilityBytes > 0);
+    CHECK(holes(want, got) == 0);
+    MESSAGE("resolved " << stats.clusterMaterialsResolved << " materials over " << stats.clusterTiles
+                        << " tiles; pixels of " << covered(want) << " off by more than 3: " << differing(want, got, 3)
+                        << ", than 16: " << differing(want, got, 16));
+    CHECK(differing(want, got, 3) <= covered(want) / 100);
+    CHECK(differing(want, got, 16) <= covered(want) / 500);
+    CHECK(diff_images(got, frames(g, s.w, 1), 0.0f).maxError == 0.0);
+
+    // A share of the list too small for a material: it draws every tile, and the picture is the same.
+    RendererTestAccess::visibility(g.renderer)->set_list_entries(64);
+    const Image full = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterTileFallbacks > 0);
+    CHECK(diff_images(got, full, 0.0f).maxError == 0.0);
+    RendererTestAccess::visibility(g.renderer)->set_list_entries(render::kVisListEntries);
+
+    // Another size and back, and off and on while running.
+    g.renderer.set_render_scale(0.5f);
+    const Image tight = frames(g, s.w, 3);
+    CHECK(g.renderer.stats().clusterMaterialsResolved >= 4);
+    g.renderer.set_render_scale(1.0f);
+    CHECK(diff_images(got, frames(g, s.w, 4), 0.0f).maxError == 0.0);
+    g.renderer.set_cluster_visibility("off");
+    CHECK(diff_images(want, frames(g, s.w, 3), 0.0f).maxError == 0.0);
+    CHECK(RendererTestAccess::visibility(g.renderer)->bytes() == 0);
+    // "auto" draws through the buffer where that was measured, forward elsewhere.
+    g.renderer.set_cluster_visibility("auto");
+    const bool measured = render::cluster_visibility_measured(RendererTestAccess::device(g.renderer)->backend());
+    CHECK(diff_images(measured ? got : want, frames(g, s.w, 3), 0.0f).maxError == 0.0);
+    CHECK((g.renderer.stats().clusterMaterialsResolved > 0) == measured);
+    g.renderer.set_cluster_visibility("on");
+    frames(g, s.w, 3);
+
+    // The debug view of the tiles is another picture of the same frame.
+    g.renderer.set_debug_view(DebugView::ClusterTiles);
+    const Image tiles = frames(g, s.w, 2);
+    CHECK(differing(got, tiles, 16) > covered(want) / 20);
+    g.renderer.set_debug_view(DebugView::None);
+}
+
+TEST_CASE("cluster visibility: a checker at a grazing angle samples as the forward draw does, edges included") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    write_checker();
+    Shape smooth;
+    smooth.bump = 0.0f;
+    const std::string mesh = write_model("vis_ground", smooth);
+    World w;
+    const Entity cam = add_camera(w, {0, 21.0f, 0});
+    w.get<Transform>(cam)->rotation = {-12, 0, 0};
+    add_sun(w);
+    const Entity ground = add_mesh(w, mesh, {0, 0, 0}, 20.0f);
+    w.get<MeshRenderer>(ground)->texture = "assets/mc_checker.png";
+    w.get<MeshRenderer>(ground)->uvScale = {8, 8};
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, w, 0.001f);
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == 1);
+    CHECK(holes(want, got) == 0);
+    MESSAGE("grazing: pixels of " << covered(want) << " off by more than 8: " << differing(want, got, 8)
+                                  << ", than 32: " << differing(want, got, 32));
+    CHECK(differing(want, got, 8) <= covered(want) / 100);
+    CHECK(differing(want, got, 32) <= covered(want) / 500);
+}
+
+TEST_CASE("cluster visibility: moving instances with motion blur and TAA are as in the forward draw") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    g.renderer.set_cluster_visibility("off");
+    const Image coarse = clustered(g, s.w);
+    // The velocity of the prepass is what it was: a moving instance smears the same, with and without the temporal
+    // antialiasing. Both dither by the frame, so two forward runs are not the same picture either: the measure is theirs.
+    PostProcess& post = s.w.add<PostProcess>(s.cam);
+    post.motionBlurEnabled = true;
+    post.motionBlurIntensity = 1.0f;
+    const auto run = [&](const char* mode) {
+        g.renderer.set_cluster_visibility(mode);
+        Image img;
+        for (int i = 0; i < 24; ++i) {
+            s.w.get<Transform>(s.moving)->position = {-1.0f + 0.08f * float(i), -1.3f, 0.5f};
+            img = g.render(s.w);
+        }
+        return img;
+    };
+    for (const bool temporal : {false, true}) {
+        post.temporalAAEnabled = temporal;
+        (void)run("off");
+        const Image first = run("off");
+        const Image second = run("off");
+        const Image resolved = run("on");
+        const int noise = differing(first, second, 24), off = differing(second, resolved, 24);
+        MESSAGE("motion blur" << std::string(temporal ? " and TAA" : "") << ": off by more than 24: " << off
+                              << " (forward to forward " << noise << ")");
+        CHECK(off <= 2 * noise + covered(coarse) / 500);
+    }
+}
+
+TEST_CASE("cluster visibility: an overflowing cluster list still has no hole") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    g.renderer.set_cluster_visibility("off");
+    const Image coarse = clustered(g, s.w);
+    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(8);
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, s.w, 6);
+    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
+    CHECK(g.renderer.stats().clusterFallbacks > 0);
+    CHECK(g.renderer.stats().clusterMaterialsResolved > 0);
+    CHECK(holes(coarse, got) == 0);
+}
+
+TEST_CASE("cluster visibility: a camera with a render target resolves, a split screen draws forward") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    // A second camera looks down into a texture that a box in the main picture shows (and that it does not see itself).
+    const Entity other = add_camera(s.w, {0, 6, -1});
+    s.w.get<Transform>(other)->rotation = {-90, 0, 0};
+    Camera* second = s.w.get<Camera>(other);
+    second->renderTarget = "side";
+    second->renderTargetSize = {128, 128};
+    const Entity screen = add_mesh(s.w, "cube", {1.0f, 0.2f, 3.5f}, 0.5f);
+    s.w.get<MeshRenderer>(screen)->texture = "target:side";
+    s.w.get<MeshRenderer>(screen)->unlit = true;
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, s.w);
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved >= 8);  // both views
+    CHECK(holes(want, got) == 0);
+    MESSAGE("two views: off by more than 16: " << differing(want, got, 16) << " of " << covered(want));
+    CHECK(differing(want, got, 16) <= covered(want) / 250);
+
+    // Two halves of one screen: a camera that does not cover its target draws its clusters forward.
+    s.w.set_active(screen, false);
+    second->renderTarget.clear();
+    second->viewport = Rect{0.5f, 0, 0.5f, 1};
+    s.w.get<Camera>(s.cam)->viewport = Rect{0, 0, 0.5f, 1};
+    g.renderer.set_cluster_visibility("off");
+    const Image halves = frames(g, s.w, 4);
+    g.renderer.set_cluster_visibility("on");
+    const Image same = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == 0);
+    CHECK(diff_images(halves, same, 0.0f).maxError == 0.0);
+}
+
+TEST_CASE("cluster visibility: a material that could pass the draws of an id is drawn forward") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("vis_many", Shape{});
+    World w;
+    add_camera(w, {0, 0, 9});
+    add_sun(w);
+    for (int i = 0; i < 12; ++i)  // a bucket of 16 instances
+        add_mesh(w, mesh, {float(i % 4) * 2.2f - 3.3f, float(i / 4) * 2.2f - 2.2f, 0});
+    // A list of 4 clusters overflows, so each visible instance draws its roots: 16 x roots at most, past a cap of 15 although
+    // neither the list nor the roots of one instance are.
+    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(4);
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, w);
+    render::VisibilityBuffer* vis = RendererTestAccess::visibility(g.renderer);
+    vis->set_draw_cap(15);
+    g.renderer.set_cluster_visibility("on");
+    const Image kept = frames(g, w, 6);
+    CHECK(g.renderer.stats().clusterFallbacks > 0);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == 0);
+    CHECK(diff_images(want, kept, 0.0f).maxError == 0.0);
+    vis->set_draw_cap(render::kVisDraws);
+    const Image got = frames(g, w, 6);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == 1);
+    CHECK(holes(want, got) == 0);
+    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
+}
+
+TEST_CASE("cluster visibility: the images of old sizes are freed, and all of it when clusters or the setting go off") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    render::VisibilityBuffer* vis = RendererTestAccess::visibility(g.renderer);
+    g.renderer.set_cluster_visibility("on");
+    clustered(g, s.w);
+    const std::size_t buffers = render::kVisSlots * render::kVisArgsBytes + std::size_t(render::kVisListEntries) * 4;
+    const std::size_t full = vis->bytes();
+    CHECK(full > buffers);
+    g.renderer.set_render_scale(0.5f);
+    frames(g, s.w, 1);
+    const std::size_t both = vis->bytes();
+    CHECK(both > full);  // the old size is kept for a few frames: two cameras, dynamic resolution
+    frames(g, s.w, int(render::kVisIdleFrames) + 1);
+    CHECK(vis->bytes() == buffers + (both - full));
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    CHECK(vis->bytes() == 0);
+    clustered(g, s.w);
+    CHECK(vis->bytes() > buffers);
+    g.renderer.set_cluster_visibility("off");
+    CHECK(vis->bytes() == 0);
+}
+
+TEST_CASE("cluster visibility: past 32 materials the rest is drawn forward in the same picture") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("vis_slots", Shape{});
+    World w;
+    add_camera(w, {0, 0, 14});
+    add_sun(w);
+    for (int i = 0; i < 34; ++i) {  // a texture each, so a material each
+        const std::string texture = "assets/vis_slot" + std::to_string(i) + ".png";
+        Image img;
+        img.width = img.height = 4;
+        img.rgba.assign(4 * 4 * 4, 255);
+        for (std::size_t at = 0; at < img.rgba.size(); at += 4) {
+            img.rgba[at] = std::uint8_t(40 + (i % 6) * 40);
+            img.rgba[at + 1] = std::uint8_t(40 + (i / 6) * 40);
+        }
+        REQUIRE(save_png(img, texture).ok());
+        const Entity e = add_mesh(w, mesh, {float(i % 6) * 2.2f - 5.5f, float(i / 6) * 2.2f - 5.5f, 0});
+        w.get<MeshRenderer>(e)->texture = texture;
+    }
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, w);
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, w, 6);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == int(render::kVisSlots));
+    CHECK(holes(want, got) == 0);
+    MESSAGE("34 materials: off by more than 16: " << differing(want, got, 16) << " of " << covered(want));
+    CHECK(differing(want, got, 16) <= covered(want) / 250);
+}
+
+TEST_CASE("cluster visibility: a custom material is drawn forward in the same picture") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const MaterialScope materials;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    VisScene s;
+    const std::string mesh = write_model("vis_glow", Shape{});
+    const Entity glow = add_mesh(s.w, mesh, {0, 0.2f, 1.0f}, 0.6f);
+    s.w.get<MeshRenderer>(glow)->material = "materials/glow.material.json";
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, s.w);
+    // Not the material that stands for one that failed to load, which would be the same in both pictures.
+    s.w.get<MeshRenderer>(glow)->material = "materials/no_such.material.json";
+    CHECK(differing(want, frames(g, s.w, 4), 16) > covered(want) / 200);
+    s.w.get<MeshRenderer>(glow)->material = "materials/glow.material.json";
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved >= 4);
+    CHECK(holes(want, got) == 0);
+    CHECK(differing(want, got, 16) <= covered(want) / 500);
+}
+
+TEST_CASE("cluster visibility: a GL driver with few storage buffers in the fragment stage is refused with its count") {
+    render::FeatureEnv env;
+    env.backend = render::FeatureBackend::Gl;
+    env.gpuBackend = gpu::Backend::Gl;
+    env.compute = env.drawIndirect = true;
+    env.storageBuffers = 16;
+    env.fragmentStorageBuffers = 3;
+    std::string why;
+    CHECK_FALSE(render::cluster_visibility_supported(env, &why));
+    CHECK_MESSAGE(why.find("reads 3 storage buffers in the fragment stage") != std::string::npos, why);
+    env.fragmentStorageBuffers = 4;
+    CHECK(render::cluster_visibility_supported(env, &why));
+}
+
+TEST_CASE("cluster visibility: a camera cut has no hole in its first frame") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("vis_jump", Shape{});
+    World w;
+    w.settings().occlusionMode = OcclusionMode::Gpu;
+    const Entity cam = add_camera(w, {0, 0, 5});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0}, 1.6f);
+    add_mesh(w, mesh, {0, 0, -4}, 1.0f);  // hidden by the first one
+    for (int i = 0; i < 3; ++i) add_mesh(w, mesh, {float(i - 1) * 2.5f, 0, -30}, 1.0f);
+    g.renderer.set_cluster_visibility("on");
+    clustered(g, w);
+    w.get<Transform>(cam)->position = {0, 0, -40};
+    w.get<Transform>(cam)->rotation = {0, 180, 0};
+    const Image want = whole(g, w);
+    w.get<Transform>(cam)->position = {0, 0, 5};
+    w.get<Transform>(cam)->rotation = {0, 0, 0};
+    clustered(g, w);
+    w.get<Transform>(cam)->position = {0, 0, -40};
+    w.get<Transform>(cam)->rotation = {0, 180, 0};
+    const Image first = frames(g, w, 1);
+    CHECK(g.renderer.stats().clusterMaterialsResolved > 0);
+    CHECK(covered(want) > 100);
+    CHECK(holes(want, first) == 0);
+}
+
+TEST_CASE("cluster visibility: a resized window draws as the forward draw") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    struct SizeBack {
+        ~SizeBack() { gfx().renderer.set_target_size(320, 180); }
+    } size;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    g.renderer.set_cluster_visibility("on");
+    clustered(g, s.w);
+    for (const auto& [width, height] : {std::pair{411, 233}, std::pair{203, 301}, std::pair{320, 180}}) {
+        g.renderer.set_target_size(width, height);
+        g.renderer.set_cluster_visibility("off");
+        const Image want = frames(g, s.w, 3);
+        g.renderer.set_cluster_visibility("on");
+        const Image got = frames(g, s.w, 3);
+        INFO("window " << width << " x " << height);
+        CHECK(got.width == width);
+        CHECK(g.renderer.stats().clusterMaterialsResolved >= 4);
+        CHECK(holes(want, got) == 0);
+        CHECK(differing(want, got, 16) <= covered(want) / 250);
+    }
+}
+
+TEST_CASE("cluster visibility: on Vulkan the picture is the forward one") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!gpu_backend_available(GpuBackend::Vulkan)) return;
+    OnVulkan vk;
+    RendererDesc d;
+    d.designWidth = 320;
+    d.designHeight = 180;
+    d.headless = true;
+    d.backend = GpuBackend::Vulkan;
+    std::string error;
+    if (!vk.renderer.init(d, g.gpu.environment(), &error)) {
+        CHECK_MESSAGE(!std::getenv("FA_VULKAN_REQUIRE"), error);
+        MESSAGE("no Vulkan device here: " << error);
+        return;
+    }
+    std::string why;
+    if (!render::cluster_visibility_supported(render::feature_env_from_device(*RendererTestAccess::device(vk.renderer)),
+                                              &why)) {
+        MESSAGE("no visibility buffer on this Vulkan device: " << why);
+        return;
+    }
+    VisScene s;
+    vk.renderer.set_cluster_visibility("auto");  // not measured there: forward
+    clustered(vk, s.w);
+    const Image want = frames(vk, s.w, 4);  // as many frames as the other, for what settles over time
+    CHECK(vk.renderer.stats().clusterMaterialsResolved == 0);
+    vk.renderer.set_cluster_visibility("on");
+    const Image got = frames(vk, s.w, 4);
+#if defined(__APPLE__)
+    // MoltenVK: Metal's compiler dies on the resolve as SPIRV-Cross writes it, so the clusters stay forward.
+    if (vk.renderer.stats().clusterMaterialsResolved == 0) {
+        MESSAGE("MoltenVK did not build the resolve: drawn forward");
+        CHECK(differing(want, got, 3) == 0);
+        return;
+    }
+#endif
+    CHECK(vk.renderer.stats().clusterMaterialsResolved >= 4);
+    CHECK(vk.renderer.stats().clusterTiles > 0);
+    CHECK(holes(want, got) == 0);
+    MESSAGE("Vulkan: pixels of " << covered(want) << " off by more than 3: " << differing(want, got, 3)
+                                 << ", than 16: " << differing(want, got, 16));
+    CHECK(differing(want, got, 3) <= covered(want) / 100);
+    CHECK(differing(want, got, 16) <= covered(want) / 500);
 }

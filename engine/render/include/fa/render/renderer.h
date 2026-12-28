@@ -119,7 +119,8 @@ enum class DebugView : std::uint8_t {
     SoftwareClipmap,  // the same march through the clipmaps alone, coloured by level
     SoftwareCache,    // the lit points where those rays land
     Clusters,         // render.meshClusters: each cluster a mesh is drawn with in a colour of its own
-    ClusterLevels     // ... and each level of the hierarchy
+    ClusterLevels,    // ... and each level of the hierarchy
+    ClusterTiles      // the tiles each material of the visibility buffer is resolved over (render.clusterVisibility)
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -296,6 +297,10 @@ struct RenderStats {
     // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.
     int clusterInstances = 0, clusterFallbacks = 0;
     long long clustersTested = 0, clustersDrawn = 0, clusterTriangles = 0, clusterBytes = 0;
+    // The visibility buffer (render.clusterVisibility): the materials resolved this frame, and of an earlier frame the
+    // tiles they were drawn on and the materials whose list did not fit (drawn over the whole picture).
+    int clusterMaterialsResolved = 0, clusterTileFallbacks = 0;
+    long long clusterTiles = 0, clusterVisibilityBytes = 0;
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =
@@ -1100,6 +1105,10 @@ public:
     // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
     // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
     void set_mesh_clusters(bool on, float pixelError);
+    // factoria.json "render.clusterVisibility" ("auto", "on", "off"): whether a camera draws its clusters through the
+    // visibility buffer (materials once a pixel): "on" wherever the backend can (else a warning, once), "auto" where it
+    // was measured to be faster (Metal on macOS), "off" never. init() starts at "auto".
+    void set_cluster_visibility(std::string_view mode);
     bool gpu_driven() const;
     // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
     // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().

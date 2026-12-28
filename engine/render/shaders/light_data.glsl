@@ -358,8 +358,13 @@ void fa_apply_decals(vec3 world_pos, vec3 geo_normal, inout vec3 albedo, inout v
     // The two tests are on uniforms (the view and the draw), so every fragment of a quad takes the same branch and the derivatives below
     // stay in uniform control flow; the cluster's decal count (per fragment) is only tested after them.
     if (fa_counts.y < 0.5 || fa_counts.w < 0.5) { return; }
+#ifdef FA_VIS_RESOLVE
+    vec3 dpx = fa_vis_ddx_world;  // from the triangle (mesh_visbuf.glsl)
+    vec3 dpy = fa_vis_ddy_world;
+#else
     vec3 dpx = dFdx(world_pos);
     vec3 dpy = dFdy(world_pos);
+#endif
     vec4 cl = fa_cluster_texel(world_pos);
     int dcount = int(cl.w);
     if (dcount < 1) { return; }

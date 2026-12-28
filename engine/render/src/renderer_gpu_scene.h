@@ -66,6 +66,7 @@ struct GpuCullCamera {
 struct GpuClusterDraw {
     gpu::View data{}, list{}, rows{}, ctrl{}, prevs{};  // data.id 0: this part draws nothing
     std::int32_t a[4]{}, b[4]{};                        // fa_mc_draw
+    std::uint32_t instances = 0;  // the most its bucket holds: an overflowing list draws the roots of each visible one
 };
 
 // Where one indirect draw of a bucket reads.

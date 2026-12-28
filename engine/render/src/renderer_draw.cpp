@@ -8435,6 +8435,133 @@ SsgiFrame Renderer::Impl::ssgi_frame(const DrawContext& ctx, const JobPlan& plan
     return f;
 }
 
+// ---------------------------------------------------------------- the visibility buffer of the mesh clusters
+
+void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs) {
+    if (!ctx.gpuJob || mp.format.samples > 1 ||
+        (debugView != DebugView::None && debugView != DebugView::ClusterTiles) || ctx.fr.noProbes || ctx.fr.giCapture)
+        return;
+    for (const MeshBatch& batch : ctx.opaqueBatches) {
+        if (batch.mainCount == 0 || !batch.gpu) continue;
+        const MeshItem& mi = ctx.opaque[batch.rep];
+        if (mi.material || mi.lm.mesh) continue;
+        // The retro vertex snap and affine mapping move what the resolve rebuilds from the triangle.
+        const Retro3dLook retro = mesh_retro(ctx.fr, ctx.retroScene, *mi.mr);
+        if (retro.snap > 0 || retro.affine) continue;
+        for (const SubMesh& part : mi.mesh->parts) {
+            if (visDraws.size() >= render::kVisSlots) break;
+            const render::GpuDrawSlice slice = renderScene.gpu_scene()->slice(
+                *ctx.gpuJob, batch.gpu, ctx.gpuView, std::size_t(&part - mi.mesh->parts.data()));
+            if (!slice.clustered || !slice.cluster.data.id || part.alphaClip) continue;
+            // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit
+            // (as many instances as the bucket can hold: how many are visible is known on the GPU only). More goes forward.
+            const std::uint64_t most = std::max<std::uint64_t>(std::uint64_t(std::max(slice.cluster.a[2], 0)),
+                                                               std::uint64_t(std::max(slice.cluster.b[2], 0)) *
+                                                                   std::uint64_t(slice.cluster.instances));
+            if (most > visibility.draw_cap()) continue;
+            const PartDraw pd = part_draw(ctx, mi, part);
+            std::array<const render::VtView*, render::kVtMaps> pages;
+            if (pd.mat || pd.error || pd.groundBlend || vt_maps(pd, pages)) continue;
+            visDraws.push_back({&batch, &part, slice, part.doubleSided});
+        }
+    }
+    if (visDraws.empty()) return;
+    bool built =
+        gpu.cluster_program(render::ClusterProgram::Vis) && gpu.cluster_program(render::ClusterProgram::Resolve);
+    // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
+    // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
+    built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
+                                                             false, false)) == gpu::ResourceState::Valid;
+    // The job's size: a view's image is not the game target's.
+    built = built && visibility.prepare(gpu, physW, physH);
+    gpu::PassDesc vp;
+    if (built) {
+        vp = visibility.pass(mp.depth, mp.format.depth);
+        for (const VisDraw& d : visDraws)
+            built =
+                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided,
+                                                                 false)) == gpu::ResourceState::Valid;
+    }
+    if (!built) {
+        if (!clusterVisibilityWarned)
+            FA_WARN("render", "render.clusterVisibility: this graphics backend could not build its shaders or images; "
+                              "the clusters draw forward");
+        clusterVisibilityWarned = true;
+        visDraws.clear();
+        return;
+    }
+    gpu::CommandList& cl = gpu.commands();
+    mesh_visbuf_fa_vis_camera_t camera{};
+    std::memcpy(camera.fa_vis_view_proj, vs.fa_view_proj, sizeof camera.fa_vis_view_proj);
+    cl.begin_pass(vp);
+    for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
+        const VisDraw& d = visDraws[slot];
+        const MeshItem& mi = ctx.opaque[d.batch->rep];
+        const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided, false));
+        gpu::Bindings b;
+        render::bind_cluster(gpu, b, d.slice.cluster, false);
+        cl.set_bindings(b);
+        render::apply_cluster(cl, d.slice.cluster, int(slot) + 1);
+        apply_uniforms(cl, UB_mesh_visbuf_fa_vis_camera, camera);
+        draw_culled(cl, d.slice);
+        ++stats.drawCalls;
+    }
+    cl.end_pass();
+    visibility.classify(gpu, std::uint32_t(visDraws.size()));
+    visibility.read_back(gpu);
+    mp.depthLoad = gpu::LoadAction::Load;
+    stats.clusterMaterialsResolved += int(visDraws.size());
+    stats.clusterTiles = static_cast<long long>(visibility.counts().tiles);
+    stats.clusterTileFallbacks = int(visibility.counts().fallbacks);
+    stats.clusterVisibilityBytes = static_cast<long long>(visibility.bytes());
+}
+
+void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs) {
+    const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve);
+    gpu::CommandList& cl = gpu.commands();
+    const float width = float(physW), height = float(physH);
+    const bool bottomUp = !gpu.device().features().originTopLeft;  // row 0 of the image is NDC -1 (OpenGL)
+    for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
+        const VisDraw& d = visDraws[slot];
+        const MeshItem& mi = ctx.opaque[d.batch->rep];
+        const PartDraw pd = part_draw(ctx, mi, *d.part);
+        cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false));
+        gpu::Bindings b;
+        // The material's textures first: bind_textures drops every slot the fragment program has no texture at.
+        bind_textures(ctx, b, pd, prog, MaterialInputs{}, false, true);
+        render::bind_cluster(gpu, b, d.slice.cluster, false);  // the indices 0 .. 5 are the quad of a tile
+        b.views[VIEW_mesh_visbuf_fa_vr_ids] = visibility.ids();
+        b.samplers[SMP_mesh_visbuf_fa_vr_smp] = gpu.sampler(SamplerKind::Nearest);
+        b.views[VIEW_mesh_visbuf_fa_vr_tiles_buf] = visibility.tiles();
+        cl.set_bindings(b);
+        render::apply_cluster(cl, d.slice.cluster, 0);
+        mesh_visbuf_fa_vr_view_t view{};
+        std::memcpy(view.fa_vr_view_proj, vs.fa_view_proj, sizeof view.fa_vr_view_proj);
+        view.fa_vr_size[0] = width;
+        view.fa_vr_size[1] = height;
+        view.fa_vr_size[2] = mi.mr->uvScale.x;
+        view.fa_vr_size[3] = mi.mr->uvScale.y;
+        view.fa_vr_s[0] = int(slot) + 1;
+        view.fa_vr_s[1] = debugView == DebugView::ClusterTiles ? 1 : 0;
+        view.fa_vr_s[2] = render::winds_backwards(mi, ctx.fr.cam.view) ? 1 : 0;
+        view.fa_vr_s[3] = bottomUp ? 1 : 0;
+        apply_uniforms(cl, UB_mesh_visbuf_fa_vr_view, view);
+        mesh_visbuf_fa_vr_grid_t grid{};
+        grid.fa_vr_t[0] = int(std::uint32_t(slot) * visibility.capacity());
+        grid.fa_vr_t[1] = visibility.across();
+        grid.fa_vr_screen[0] = width;
+        grid.fa_vr_screen[1] = height;
+        grid.fa_vr_screen[2] = bottomUp ? 1.0f : 0.0f;
+        apply_uniforms(cl, UB_mesh_visbuf_fa_vr_grid, grid);
+        if (declares(prog, UB_mesh_fa_mesh_fs_params))
+            apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, *d.part, pd, MeshBufferUse{}, false));
+        if (declares(prog, UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+        cl.draw_indexed_indirect(visibility.args(), slot * render::kVisArgsBytes, 1);
+        ++stats.drawCalls;
+    }
+}
+
 void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phase) {
     Frame& fr = ctx.fr;
     const JobPlan& plan = ctx.plan;
@@ -8577,6 +8704,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                          shared ? stereoWide.h : gameTarget.h);
         mp.shadingRate = ctx.shadingRate;
         if (ctx.shadingRate.id) stats.foveation = std::min(stereoView->foveation, 3);
+        // Mesh clusters through the visibility buffer: their ids are drawn first and the pass goes on from that depth. A
+        // picture over the whole of a single-sampled target of one eye at the full shading rate; any other draws them forward.
+        visDraws.clear();
+        if (clusterVisibility && !goesOn && mesh3d_on() && !shared && !partial && !ctx.shadingRate.id)
+            draw_visibility(ctx, mp, vuScene);
         cl.begin_pass(mp);
         if (partial) apply_view(cl, camPx);
 
@@ -8744,11 +8876,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                                                 std::size_t(&part - drawParts.data()));
                     // Mesh clusters: a program that pulls its vertices, with the engine's fragment stage, the clip one or
                     // the colours of the debug views. Such a part has one pass.
-                    const render::ClusterProgram clusterKind = is_cluster_view(debugView)
-                                                                   ? render::ClusterProgram::Debug
-                                                               : pd.clip ? render::ClusterProgram::MainClip
-                                                                         : render::ClusterProgram::Main;
+                    const bool colouredView = debugView == DebugView::Clusters || debugView == DebugView::ClusterLevels;
+                    const render::ClusterProgram clusterKind = colouredView ? render::ClusterProgram::Debug
+                                                               : pd.clip    ? render::ClusterProgram::MainClip
+                                                                            : render::ClusterProgram::Main;
                     const MaterialProgram* clusterProg = nullptr;
+                    if (culled.clustered && !isBlend && resolved(batch, part)) continue;  // drawn by its tiles
                     if (culled.clustered) {
                         clusterProg = gpu.cluster_program(clusterKind, &render::ClipMaterial::fragment_desc);
                         if (!clusterProg || !culled.cluster.data.id) continue;
@@ -8905,6 +9038,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
             }
         };
         if (shared) apply_view(cl, widePx);
+        if (!visDraws.empty()) resolve_visibility(ctx, vuScene);  // first: other meshes draw over by depth
         if (!goesOn && mesh3d_on()) draw_meshes(opaqueBatches, opaque, false);
         if (opaqueOnly) {
             cl.end_pass();

@@ -124,6 +124,11 @@ Json RenderStats::to_json() const {
         out["meshClusters"] = Json{{"instances", clusterInstances},  {"clustersTested", clustersTested},
                                    {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
                                    {"bytes", clusterBytes},          {"fallbacks", clusterFallbacks}};
+    if (clusterInstances > 0 && clusterMaterialsResolved > 0)  // drawn through the visibility buffer
+        out["meshClusters"]["visibility"] = Json{{"materialsResolved", clusterMaterialsResolved},
+                                                 {"tiles", clusterTiles},
+                                                 {"tileFallbacks", clusterTileFallbacks},
+                                                 {"bytes", clusterVisibilityBytes}};
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -811,6 +816,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         im.sync_framegen_latency();
     }
     im.initialized = true;
+    set_cluster_visibility("auto");
     return true;
 }
 
@@ -884,6 +890,7 @@ void Renderer::shutdown() {
         im.clipMaterial.destroy();
         im.foliage.destroy();
         im.gpuScene.reset(im.gpu);
+        im.visibility.destroy(im.gpu);
         im.assets.reset();
         destroy_target(
             im.gpu.device(),
@@ -1202,6 +1209,23 @@ void Renderer::set_mesh_clusters(bool on, float pixelError) {
                 "render.meshClusters: every mesh is drawn whole: the clusters need render.gpuDriven and a backend "
                 "with compute shaders and indirect draws. Set \"render\": {{\"gpuDriven\": true}} in factoria.json.");
     im.gpuScene.set_clusters(on && able, pixelError);
+    if (!(on && able)) im.visibility.destroy(im.gpu);
+}
+void Renderer::set_cluster_visibility(std::string_view mode) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    std::string why;
+    const bool supported = render::cluster_visibility_supported(render::feature_env_from_device(im.gpu.device()), &why);
+    im.clusterVisibility =
+        supported &&
+        (mode == "on" || (mode == "auto" && render::cluster_visibility_measured(im.gpu.device().backend())));
+    if (mode == "on" && !supported && !im.clusterVisibilityWarned) {
+        im.clusterVisibilityWarned = true;  // once: every settings reload comes through here
+        FA_WARN("render",
+                "render.clusterVisibility \"on\": {}. \"auto\" (the default) asks for nothing where it cannot run.",
+                why);
+    }
+    if (!im.clusterVisibility) im.visibility.destroy(im.gpu);
 }
 bool Renderer::gpu_driven() const { return impl_ && impl_->gpuDriven; }
 void Renderer::set_geometry_pool(bool on) {
@@ -1787,6 +1811,9 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
 render::GpuScene* RendererTestAccess::gpu_scene(Renderer& r) { return r.impl_ ? &r.impl_->gpuScene : nullptr; }
+render::VisibilityBuffer* RendererTestAccess::visibility(Renderer& r) {
+    return r.impl_ ? &r.impl_->visibility : nullptr;
+}
 void RendererTestAccess::deny_probe_captures(Renderer& r, bool deny) {
     if (r.impl_) r.impl_->probes.pvCapturesDenied = deny;
 }
@@ -1904,6 +1931,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::SoftwareCache, "softwareCache", "Software rays: lit points"},
     {DebugView::Clusters, "clusters", "Mesh clusters"},
     {DebugView::ClusterLevels, "clusterLevels", "Mesh cluster levels"},
+    {DebugView::ClusterTiles, "clusterTiles", "Mesh cluster material tiles"},
 };
 }  // namespace
 
@@ -3270,6 +3298,7 @@ void Renderer::end_frame() {
         impl_->gpu.note_commit();
     }
     impl_->inFrame = false;
+    impl_->visibility.end_frame(impl_->gpu);
 }
 
 std::string Renderer::create_runtime_texture(const Image& img, std::string* error, bool keepCpuCopy) {

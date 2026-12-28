@@ -27,6 +27,8 @@
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/mesh_cluster.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/quad.glsl.h"
 #include "shaders/sky.glsl.h"
 #include "shaders/ssao.glsl.h"
@@ -1300,11 +1302,13 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
             fragmentOf = mesh_gbuffer_shader_desc;
             break;
         case ClusterProgram::Debug: vertexOf = mesh_cluster_color_shader_desc; break;
+        case ClusterProgram::Vis: vertexOf = mesh_visbuf_vis_shader_desc; break;
+        case ClusterProgram::Resolve: vertexOf = mesh_visbuf_resolve_shader_desc; break;
         default: break;
     }
     const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
     gpu::ShaderDesc d = vertex;
-    if (which != ClusterProgram::Debug) {
+    if (which != ClusterProgram::Debug && which != ClusterProgram::Vis && which != ClusterProgram::Resolve) {
         // The fragment stage and its slots, with the vertex stage and its slots in place of the other program's.
         d = fragmentOf ? gpu::generated_shader_desc(*device_, fragmentOf) : clipFragment(*device_, which);
         d.vertexFunc = vertex.vertexFunc;
@@ -1333,9 +1337,15 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
     const gpu::Shader shader = make_shader(*device_, d, "mesh-cluster");
     if (!shader_valid(shader)) {
         if (shader.id) device_->destroy_shader(shader);
-        FA_ERROR("render",
-                 "render.meshClusters: a shader that draws clusters failed to compile for this graphics backend (see "
-                 "the log lines above), so what it draws is missing. Turn render.meshClusters off.");
+        if (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)
+            FA_ERROR("render",
+                     "render.clusterVisibility: a shader of the visibility buffer failed to compile for this graphics "
+                     "backend (see the log lines above), so the clusters draw forward.");
+        else
+            FA_ERROR(
+                "render",
+                "render.meshClusters: a shader that draws clusters failed to compile for this graphics backend (see "
+                "the log lines above), so what it draws is missing. Turn render.meshClusters off.");
         return nullptr;
     }
     out = program_slots(shader, d);
@@ -1357,6 +1367,12 @@ gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram w
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.alphaToCoverageEnabled = a2c;
     d.label = "mesh-cluster";
+    // The tiles of a material: the pixels are chosen by the id the shader reads, over the depth the ids were drawn into.
+    if (which == ClusterProgram::Resolve) {
+        d.depth.compare = gpu::CompareFunc::Always;
+        d.depth.writeEnabled = false;
+        d.cullMode = gpu::CullMode::None;
+    }
     return find_or_make(key, format, d);
 }
 
