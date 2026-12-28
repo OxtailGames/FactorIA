@@ -289,6 +289,58 @@ TEST_CASE("ai change apply: the scene's entries wait for their scene, the files 
     CHECK(told);
 }
 
+TEST_CASE("ai change apply: a scene somebody else edited during the run is asked about") {
+    Rig r;
+    r.run();
+    const std::string mine = r.ed->chat_.current().id;
+    r.ed->chat_.current().items[r.item].scenePath = "scenes/main.scene.json";
+    AiChat& other = r.ed->chat_.add(100);
+    other.title = "Second";
+    ChatItem it;
+    it.kind = ChatItem::Kind::Run;
+    it.checkpointId = "meanwhile";
+    it.sceneChanged = true;
+    it.scenePath = "scenes/main.scene.json";
+    it.startedAt = 105;
+    it.endedAt = 120;
+    other.items.push_back(it);
+    r.ed->chat_.select(r.ed->chat_.index_of(mine));
+    r.act("player", "undo");
+    CHECK(contains(r.view().question, "Second"));
+    CHECK(r.x("player") == doctest::Approx(5.0));
+    r.act("player", "cancel");
+
+    // A run that started once this one was over left its marks in the values: nothing to ask here.
+    AiChat* later = r.ed->chat_.find(r.ed->chat_.tabs.back().id);
+    REQUIRE(later);
+    later->items.back().startedAt = 200;
+    later->items.back().endedAt = 210;
+    r.ed->chat_.current().items[r.item].sceneOthers = true;
+    r.act("player", "undo");
+    CHECK(contains(r.view().question, "by hand"));
+    CHECK_FALSE(contains(r.view().question, "Second"));
+    r.act("player", "overwrite");
+    CHECK(r.x("player") == doctest::Approx(1.0));
+}
+
+TEST_CASE("ai change apply: a run knows whether the person edited the scene while it was going") {
+    for (const bool person : {false, true}) {
+        CAPTURE(person);
+        Rig r;
+        AiRun run(r.ed->chat_.current().id);
+        run.startedAt = 100;
+        r.ed->ai_run_checkpoint_begin(run, "Move the player");
+        const std::uint64_t edits = r.ed->sceneEdits_;
+        r.move("player", 5);
+        r.ed->note_scene_edit();
+        r.ed->aiSceneEdits_ += r.ed->sceneEdits_ - edits;
+        if (person) r.ed->begin_edit("person");
+        r.ed->ai_run_checkpoint_finish(run, r.ed->chat_.current());
+        REQUIRE_FALSE(r.ed->chat_.current().items.empty());
+        CHECK(r.ed->chat_.current().items.back().sceneOthers == person);
+    }
+}
+
 TEST_CASE("ai change apply: what another run is working in is left, what it also changed is asked about") {
     Rig r;
     r.run();

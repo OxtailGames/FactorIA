@@ -60,6 +60,8 @@ void ChangeStore::open(const stdfs::path& dir) {
     ++generation_;
     ++revision_;
     entries_.clear();
+    dropped_.clear();
+    limit_ = kKeptModels;
     std::erase_if(jobs_, [](const Job& j) { return !j.writes; });
     if (running_) cancel_ = true;
 }
@@ -100,12 +102,17 @@ void ChangeStore::publish(const std::string& checkpoint, std::uint64_t generatio
     e.view = {std::move(model), std::move(marks), false};
     e.used = ++clock_;
     ++revision_;
-    while (entries_.size() > kKeptModels) {
+    // Only models count: that a run has none takes no memory, and forgetting it would read its file again.
+    for (;;) {
+        std::size_t held = 0;
         auto oldest = entries_.end();
-        for (auto it = entries_.begin(); it != entries_.end(); ++it)
-            if (!it->second.view.pending && (oldest == entries_.end() || it->second.used < oldest->second.used))
-                oldest = it;
-        if (oldest == entries_.end()) break;
+        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+            if (!it->second.view.model) continue;
+            ++held;
+            if (oldest == entries_.end() || it->second.used < oldest->second.used) oldest = it;
+        }
+        if (held <= limit_) break;
+        dropped_.insert(oldest->first);
         entries_.erase(oldest);
     }
 }
@@ -138,6 +145,7 @@ ChangeView ChangeStore::get(const std::string& checkpoint) {
     it->second.used = ++clock_;
     if (fresh) {
         it->second.view.pending = true;
+        if (dropped_.erase(checkpoint) > 0 && limit_ < kKeptFiles) ++limit_;
         post(
             [this, checkpoint, dir = dir_, generation = generation_] {
                 const Json j = read_file(model_file(dir, checkpoint));

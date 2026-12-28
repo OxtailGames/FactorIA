@@ -166,7 +166,7 @@ void Editor::draw_ai_compare(ImVec2 min, ImVec2 size) {
     if (ImGui::IsItemActive() && size.x > 0.0f) aiCompare_.set_split((ImGui::GetIO().MousePos.x - min.x) / size.x);
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     ImGui::SetItemTooltip("Drag, or the left and right arrows. Escape closes the comparison.");
-    if (!ImGui::GetIO().WantTextInput) {
+    if (!typing()) {
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         if (focused && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true))
             aiCompare_.set_split(aiCompare_.split() - AiComparison::kStep);

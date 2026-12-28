@@ -257,13 +257,22 @@ bool load_manifest(const stdfs::path& file, Manifest& m) {
     return true;
 }
 
+// Partial checkpoints live in a folder of their own: a version that does not know them would take one for a whole checkpoint, and
+// restoring that deletes every file it does not list.
+constexpr const char* kPartialDir = "partial";
+stdfs::path manifest_path(const stdfs::path& store, const Manifest& m) {
+    return (m.partial ? store / kPartialDir : store) / (m.info.id + ".json");
+}
+
 std::vector<Manifest> load_all(const std::string& projectDir) {  // newest first
     std::vector<Manifest> out;
-    std::error_code ec;
-    for (stdfs::directory_iterator it(store_dir(projectDir), ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() != ".json" || it->path().filename() == "stat-cache.json") continue;
-        Manifest m;
-        if (load_manifest(it->path(), m)) out.push_back(std::move(m));
+    for (const stdfs::path& dir : {store_dir(projectDir), store_dir(projectDir) / kPartialDir}) {
+        std::error_code ec;  // a project without partial checkpoints has no folder of them
+        for (stdfs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->path().extension() != ".json" || it->path().filename() == "stat-cache.json") continue;
+            Manifest m;
+            if (load_manifest(it->path(), m)) out.push_back(std::move(m));
+        }
     }
     std::sort(out.begin(), out.end(), [](const Manifest& a, const Manifest& b) {
         if (a.info.created != b.info.created) return a.info.created > b.info.created;
@@ -287,7 +296,7 @@ void prune(const std::string& projectDir, const std::string& keepId) {
             ++count;
             for (const auto& [p, e] : m.files) used.insert(e.hash);
         } else {
-            fs::remove_file(store / (m.info.id + ".json"), ec);
+            fs::remove_file(manifest_path(store, m), ec);
         }
     }
     std::vector<stdfs::path> doomed;
@@ -388,7 +397,7 @@ Result<CheckpointCreated> create_locked(const std::string& projectDir, const std
     for (const auto& [p, e] : m.files) m.info.bytes += e.size;
     const std::string text = manifest_json(m).dump(2);
     std::string err;
-    if (!write_atomic(store_dir(projectDir) / (m.info.id + ".json"), text.data(), text.size(), &err))
+    if (!write_atomic(manifest_path(store_dir(projectDir), m), text.data(), text.size(), &err))
         return Error{"Cannot save the checkpoint: " + err + ".",
                      "Check the disk space and the permissions of .factoria/checkpoints."};
     prune(projectDir, protectId);
@@ -645,7 +654,7 @@ Result<CheckpointStaged> checkpoint_stage_restore(const std::string& projectDir,
 
     const std::string text = manifest_json(safety).dump(2);
     std::string err;
-    if (!write_atomic(store / (safety.info.id + ".json"), text.data(), text.size(), &err))
+    if (!write_atomic(manifest_path(store, safety), text.data(), text.size(), &err))
         return Error{"Cannot save the safety checkpoint: " + err + ".", "Nothing was changed."};
     out.restored.safetyId = safety.info.id;
     prune(projectDir, id);

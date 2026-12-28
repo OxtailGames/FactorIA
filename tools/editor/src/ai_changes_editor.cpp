@@ -354,6 +354,26 @@ std::map<std::size_t, std::string> Editor::ai_change_shared(const std::string& c
     return who;
 }
 
+// Who else edited the scene while `run` was going: what the run is shown to have changed in it may be theirs. Later edits are
+// told by the values themselves (plan_change).
+std::string Editor::ai_change_scene_sharers(const std::string& chatId, const ChatItem& run) {
+    std::vector<std::string> names;
+    for (const AiChat& t : chat_.tabs) {
+        if (t.id == chatId) continue;
+        const AiRun* running = ai_run_of(t.id);
+        bool shared = running && running->active() && running->sceneEdited && running->startedAt <= run.endedAt;
+        for (const ChatItem& r : t.items)
+            shared =
+                shared || (r.kind == ChatItem::Kind::Run && r.revertedBy.empty() && r.sceneChanged &&
+                           r.scenePath == run.scenePath && r.startedAt <= run.endedAt && r.endedAt >= run.startedAt);
+        if (shared) names.push_back(t.title.empty() ? "New chat" : t.title);
+    }
+    if (run.sceneOthers) names.push_back("the scene was also edited by hand during the run");
+    std::string text;
+    for (const std::string& name : names) text += (text.empty() ? "" : ", ") + name;
+    return text;
+}
+
 void Editor::ai_change_apply(const std::string& chatId, std::size_t item, std::vector<std::size_t> entries, bool redo,
                              AiChangeAnswer answer, const std::set<std::size_t>& asked) {
     AiChat* chat = chat_.find(chatId);
@@ -495,7 +515,10 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
     const bool held = refused.size() > read.refused.size();
 
     ChangePlan plan = plan_change(model, scene, redo, world());
-    const std::map<std::size_t, std::string> who = ai_change_shared(chatId, run.startedAt, files);
+    std::map<std::size_t, std::string> who = ai_change_shared(chatId, run.startedAt, files);
+    if (const std::string also = redo || scene.empty() ? std::string() : ai_change_scene_sharers(chatId, run);
+        !also.empty())
+        for (const std::size_t i : scene) who[i] = also;
     std::set<std::size_t> changed(plan.changed.begin(), plan.changed.end());
     changed.insert(read.changed.begin(), read.changed.end());
     for (const auto& w : who) changed.insert(w.first);

@@ -508,6 +508,15 @@ TEST_CASE("checkpoint: restoring a few files at a time keeps a partial copy that
     CHECK(read_all(p.dir.path / "scripts/player.js") == "changed\n");
     CHECK(reg.call("checkpoint.list").result["checkpoints"].size() == 1);
 
+    // Out of the folder older versions read: they would take one for a whole checkpoint and delete what it does not list.
+    const stdfs::path store = p.dir.path / ".factoria/checkpoints";
+    std::vector<std::string> whole;
+    for (const auto& f : stdfs::directory_iterator(store))
+        if (f.path().extension() == ".json" && f.path().filename() != "stat-cache.json")
+            whole.push_back(f.path().filename().string());
+    CHECK(whole == std::vector<std::string>{id + ".json"});
+    CHECK(stdfs::exists(store / "partial" / (safety + ".json")));
+
     // A partial copy says nothing about the other files: restoring it whole leaves them alone.
     write_all(p.dir.path / "scripts/player.js", "later\n");
     REQUIRE(reg.call("checkpoint.restore", Json::object({{"id", safety}})).ok);

@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -30,8 +31,10 @@ class ChangeStore {
 public:
     using Source = std::function<ChangeSource(const std::atomic<bool>& cancel)>;  // called on the worker
 
-    static constexpr std::size_t kKeptFiles = 60;   // runs whose changes stay on disk
-    static constexpr std::size_t kKeptModels = 32;  // held in memory
+    static constexpr std::size_t kKeptFiles = 60;  // runs whose changes stay on disk
+    // Held in memory. One that was let go and is asked for again raises it, up to kKeptFiles: what a conversation shows at once
+    // is never read over and over.
+    static constexpr std::size_t kKeptModels = 32;
 
     ChangeStore() = default;
     ~ChangeStore();  // stops the model in the making; marks asked for are still written
@@ -69,6 +72,8 @@ private:
     std::deque<Job> jobs_;
     std::map<std::string, Entry> entries_;
     std::filesystem::path dir_;
+    std::size_t limit_ = kKeptModels;
+    std::set<std::string> dropped_;  // let go since the folder was opened
     std::uint64_t generation_ = 0, revision_ = 0, clock_ = 0;
     std::atomic<bool> cancel_{false};
     bool running_ = false, quit_ = false;

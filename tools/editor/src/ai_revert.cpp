@@ -34,6 +34,7 @@ void Editor::ai_remember_scene(const std::string& checkpointId, bool dirty) {
     s.scenePath = scenePath_;
     s.scene = std::make_shared<const Json>(snapshot_state());
     s.dirty = dirty;
+    s.othersEdits = sceneEdits_ - aiSceneEdits_;
     aiScenes_.push_back(std::move(s));
     if (aiScenes_.size() > kKeepScenes) aiScenes_.erase(aiScenes_.begin());
 }
@@ -84,12 +85,13 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
             std::erase_if(*list, [&](const std::string& f) { return !keep.contains(f); });
     }
     const std::string sceneRel = project_relative(scenePath_, projectDir_);
-    bool sceneChanged = false;
+    bool sceneChanged = false, othersEdited = false;
     std::shared_ptr<const Json> now;
     auto remembered =
         std::find_if(aiScenes_.begin(), aiScenes_.end(), [&](const SceneAtCheckpoint& s) { return s.id == id; });
     if (remembered != aiScenes_.end()) {
         now = std::make_shared<const Json>(snapshot_state());
+        othersEdited = remembered->othersEdits != sceneEdits_ - aiSceneEdits_;
         sceneChanged = remembered->scenePath != scenePath_ || *remembered->scene != *now;
     }
     // The world is one for every chat: it differs from the start of this run also when another chat edited it. Only a run that
@@ -122,6 +124,7 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
     cap_list(it.added, it.omitted);
     cap_list(it.deleted, it.omitted);
     it.sceneChanged = sceneChanged;
+    it.sceneOthers = sceneChanged && othersEdited;
     it.startedAt = run.startedAt;
     it.endedAt = static_cast<i64>(std::time(nullptr));
     if (sceneChanged) it.scenePath = sceneRel;

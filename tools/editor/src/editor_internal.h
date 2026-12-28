@@ -145,10 +145,10 @@ struct sapp_event;
 
 namespace fa::editor {
 
-struct AtScript;   // the autotest's script under construction (autotest_common.h)
+struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
-struct ImageDock;  // image_editor.cpp
-struct ImageHost;  // image_panel.h
+struct ImageDock;        // image_editor.cpp
+struct ImageHost;        // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
 class ImagePanel;
@@ -2006,6 +2006,7 @@ public:
                                    const std::map<std::size_t, std::string>& who);
     std::map<std::size_t, std::string> ai_change_shared(const std::string& chatId, i64 startedAt,
                                                         const std::map<std::size_t, std::string>& files);
+    std::string ai_change_scene_sharers(const std::string& chatId, const ChatItem& run);
     void ai_change_refused(const std::vector<std::string>& refused);
     // "Compare" (ai_compare.cpp): the viewport as it was when a run started, beside it as it is now.
     void ai_compare_take(const std::string& checkpoint);
@@ -2057,7 +2058,8 @@ public:
     bool gfxUp_ = false;
     bool uiUp_ = false;
     bool dirty_ = false;
-    std::uint64_t sceneEdits_ = 0;  // grows with every edit of the open scene (note_scene_edit)
+    std::uint64_t sceneEdits_ = 0;    // grows with every edit of the open scene (note_scene_edit)
+    std::uint64_t aiSceneEdits_ = 0;  // those of them the assistant's chats made
     PlayState play_ = PlayState::Edit;
     struct PlayRun {
         bool active = false;
@@ -2763,6 +2765,7 @@ public:
         std::string id, scenePath;
         std::shared_ptr<const Json> scene;  // shared with the thread that reads what a run changed
         bool dirty = false;
+        std::uint64_t othersEdits = 0;  // sceneEdits_ without the chats' when it was taken
     };
     std::vector<SceneAtCheckpoint> aiScenes_;
     struct AiRevertRequest {

@@ -315,10 +315,11 @@ repeated at its end):
 - **Put back** restores what the run had made after an Undo.
 
 A value or file that changed after the run is never written silently: the block asks, with **Write over them**, **Leave
-those** (the rest is done) or **Cancel**, and asks again when something else changed while you were deciding. A file that another chat of the same time also changed is asked about too; one in
-a folder a running chat holds, or with unsaved changes in the editor, is left as it is and said so. Entries of a scene
-need that scene open, and nothing is undone while the game runs or the chat is running. These buttons are the person's: an
-agent driving the editor cannot press them.
+those** (the rest is done) or **Cancel**, and asks again when something else changed while you were deciding. A file
+that another chat of the same time also changed is asked about too, and so is what the run did in a scene that another
+chat, or you, edited while it was going; a file in a folder a running chat holds, or with unsaved changes in the editor,
+is left as it is and said so. Entries of a scene need that scene open, and nothing is undone while the game runs or the
+chat is running. These buttons are the person's: an agent driving the editor cannot press them.
 
 **Compare** (on the heading) shows the viewport as it was when the run started, left of a line, beside the viewport as it is
 now, both from the same camera. Drag the line or press the left and right arrows; **Escape** or **Close comparison** ends it and

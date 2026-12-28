@@ -142,6 +142,7 @@ Json ChatItem::to_json() const {
     if (!deleted.empty()) j["deleted"] = deleted;
     if (omitted) j["omitted"] = omitted;
     if (sceneChanged) j["sceneChanged"] = true;
+    if (sceneOthers) j["sceneOthers"] = true;
     if (startedAt) j["startedAt"] = startedAt;
     if (endedAt) j["endedAt"] = endedAt;
     if (!scenePath.empty()) j["scenePath"] = scenePath;
@@ -182,6 +183,7 @@ ChatItem ChatItem::from_json(const Json& j) {
     c.checkpointId = str_of(j, "checkpoint");
     c.omitted = j.value("omitted", 0);
     c.sceneChanged = j.value("sceneChanged", false);
+    c.sceneOthers = j.value("sceneOthers", false);
     c.startedAt = static_cast<i64>(num_of(j, "startedAt"));
     c.endedAt = static_cast<i64>(num_of(j, "endedAt"));
     c.scenePath = str_of(j, "scenePath");

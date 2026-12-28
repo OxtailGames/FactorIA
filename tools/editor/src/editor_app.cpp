@@ -1525,6 +1525,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     const CommandInfo* info = engine_->commands().info(name);
     const bool mutating = info && !info->readOnly && command_edits_scene(name, args);
     CommandResult r;
+    const std::uint64_t edits = sceneEdits_;
     if (mutating && play_ == PlayState::Edit) {
         // A command with an inverse is a Command step, any other one a snapshot; a refused call leaves no step (edit_command).
         r = edit_command("ai:" + name + ":" + std::to_string(uiFrame_), name, args, nullptr, false, false);
@@ -1532,8 +1533,10 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         r = engine_->commands().call(name, args);
         after_command(name, args, r);
     }
-    if (!queue_.current_tag().empty())
+    if (!queue_.current_tag().empty()) {
+        aiSceneEdits_ += sceneEdits_ - edits;
         ai_note_command(queue_.current_tag(), name, args, r);  // which chat's run changed what
+    }
     // A sheet the AI (or an MCP client) made for the person: offered as a review sheet, without taking the focus. Any command that
     // changes the project and answers with a review sheet id (review.sheet; assets.generate_image with a count: a sheet of candidates
     // for a slot); never a pick, which answers a sheet instead of making one.

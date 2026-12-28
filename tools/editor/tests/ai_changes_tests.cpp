@@ -369,6 +369,37 @@ TEST_CASE("models are made and read away from the caller, and marks outlive the 
     CHECK(!again.get("../outside").pending);
 }
 
+TEST_CASE("more runs on show than models are held for: they are read a few times, not for ever") {
+    Folder folder;
+    const auto source = [](const std::atomic<bool>&) {
+        World before, after;
+        before.create("player");
+        ChangeSource src;
+        src.scenePath = "scenes/main.scene.json";
+        src.before = snapshot(before);
+        src.after = snapshot(after);
+        return src;
+    };
+    ChangeStore store;
+    store.open(folder.path);
+    std::vector<std::string> runs;
+    for (std::size_t i = 0; i < ChangeStore::kKeptModels + 8; ++i) {
+        runs.push_back("20260101-000000-" + std::to_string(i + 1));
+        store.build(runs.back(), source);
+    }
+    store.wait();
+    for (int round = 0; round < 20; ++round) {
+        for (const std::string& run : runs) (void)store.get(run);
+        store.wait();
+    }
+    const std::uint64_t settled = store.revision();
+    for (int round = 0; round < 3; ++round) {
+        for (const std::string& run : runs) CHECK(store.get(run).model != nullptr);
+        CHECK(!store.busy());
+    }
+    CHECK(store.revision() == settled);
+}
+
 TEST_CASE("closing stops the model in the making, and another folder forgets it") {
     Folder folder;
     std::atomic<bool> started{false};
