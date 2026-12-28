@@ -1,5 +1,9 @@
 #include "render_features.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <cstring>
 #include <functional>
 #include <string_view>
@@ -164,6 +168,11 @@ std::vector<FeatureDef> build_table() {
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
          "factoria.json render.meshClusters (with render.gpuDriven): a model with a cluster file is drawn as small "
          "clusters chosen by their error on screen. Needs what gpuDriven needs; elsewhere the whole mesh is drawn."});
+    t.push_back(
+        {"clusterVisibility", FeatureKind::Capability, bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.clusterVisibility: the clusters of opaque meshes are drawn as ids first and each "
+         "material is evaluated once a pixel. On Metal on a Mac, where it was measured to be faster; elsewhere the "
+         "clusters are drawn forward."});
     t.push_back(
         {"float32Targets", FeatureKind::Capability, kEveryGpu, "float32", nullptr,
          "Render targets of 32-bit float (R32F and RGBA32F) that can be sampled: what the shadow atlas of the "
@@ -827,6 +836,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"indirectDraws", Feature::ComputeShaders},
     {"gpuDriven", Feature::ComputeShaders},
     {"meshClusters", Feature::ComputeShaders},
+    {"clusterVisibility", Feature::ComputeShaders},
     {"postMaterials", Feature::CustomShaders},
     {"motionVectors", Feature::PostFx3D},
     {"temporalUpscaler", Feature::Upscalers},
@@ -1074,6 +1084,15 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
         }
         return yes;
     }
+    if (std::strcmp(f.name, "clusterVisibility") == 0) {
+        const bool yes = env.drawIndirect && env.compute && cluster_visibility_runs(env.gpuBackend);
+        if (!yes && why)
+            *why = env.gpuBackend == gpu::Backend::Recording
+                       ? "there is no GPU (the headless backend draws nothing)"
+                       : "mesh clusters are drawn forward here: the visibility buffer is used where it was measured to "
+                         "be faster, which is Metal on a Mac";
+        return yes;
+    }
     if (std::strcmp(f.name, "singlePassStereo") == 0) {
         // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
         if (!env.clipDistance && why)
@@ -1180,6 +1199,15 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
         env.metalfxWhy = s.reason;
     }
     return env;
+}
+
+bool cluster_visibility_runs(gpu::Backend backend) {
+#if defined(__APPLE__) && TARGET_OS_OSX
+    return backend == gpu::Backend::Metal;
+#else
+    (void)backend;
+    return false;
+#endif
 }
 
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why) {

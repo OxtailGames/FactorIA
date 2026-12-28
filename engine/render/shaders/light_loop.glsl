@@ -89,7 +89,11 @@ void fa_cluster_begin(vec3 world_pos) {
     // together (main() calls it before any discard or per-pixel branch). The derivative is taken outside the `if` (a gradient inside flow control is
     // an error for fxc where it cannot prove the condition uniform); only the use of it depends on the draw reading a mask.
     float rt_depth = dot(fa_ct_fwd.xyz, world_pos) + fa_ct_fwd.w;
+#ifdef FA_VIS_RESOLVE
+    float rt_dd = abs(dot(fa_ct_fwd.xyz, fa_vis_ddx_world)) + abs(dot(fa_ct_fwd.xyz, fa_vis_ddy_world));  // no quad
+#else
     float rt_dd = fwidth(rt_depth);
+#endif
     if (fa_ct_b.y > 0.5 || fa_ct_b.w > 0.5) fa_rt_slope = min(1.5 * rt_dd, 0.1 * rt_depth);
     fa_cl_ndir = int(fa_cl_info.z);
     ivec2 c = fa_cluster_lookup(world_pos);

@@ -89,6 +89,9 @@ inline constexpr int kClusterGlBindings = 11, kClusterStorageBuffers = 8;
 constexpr int cluster_storage_bindings(FeatureBackend backend) {
     return backend == FeatureBackend::Gl ? kClusterGlBindings : kClusterStorageBuffers;
 }
+// Where the visibility buffer of the mesh clusters runs (render.clusterVisibility): Metal on macOS, the one backend it
+// was measured on. The one rule of the renderer and of the clusterVisibility row of render.supports.
+bool cluster_visibility_runs(gpu::Backend backend);
 // Puts what the device reports about ray tracing into `env`: `features` (rayQuery and accelerationStructure both needed) and `why`, the
 // device's own sentence for a device that does not trace (Device::ray_tracing_status).
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why);

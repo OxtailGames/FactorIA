@@ -36,6 +36,7 @@ class WaterRenderer;
 class ShellsRenderer;
 class OceanFft;
 class GpuScene;
+class VisibilityBuffer;
 class Ssgi;
 class SoftRays;
 class AssetVirtual;
@@ -110,6 +111,7 @@ struct RendererTestAccess {
     static render::Gpu* gpu(Renderer& r);
     // M129.3a: the records of render.gpuDriven and their cuts of mesh clusters (renderer_gpu_scene.h); null before init.
     static render::GpuScene* gpu_scene(Renderer& r);
+    static render::VisibilityBuffer* visibility(Renderer& r);
     // M126.2b: the pool of the ProbeVolumes after the last frame (renderer_probe_volumes.h).
     static render::PvCounters probe_volume_counters(const Renderer& r);
     // M128.2: the virtual textures of the asset cache; null before init.
