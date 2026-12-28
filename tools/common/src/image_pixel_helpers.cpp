@@ -283,7 +283,7 @@ Json run_helper(const std::string& projectDir, const Json& a, const char* cmd, s
     std::optional<Image> before;
     {
         FrameScope scope(projectDir, d.rel, d.json, previewArgs, cmd);
-        before = picture_before(projectDir, d.json);
+        before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     }
     Json perFrame = Json::array();
     Json extra = Json::object();
@@ -877,7 +877,7 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
                   "Example: \"into\":\"sprite\".");
     const int W = d.json.value("width", 0), H = d.json.value("height", 0);
     FrameScope frameScope(projectDir, d.rel, d.json, a, cmd);
-    const std::optional<Image> before = picture_before(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     assets_detail::require_usable_manifest(projectDir);
     std::vector<std::string> warnings;
     Json extra = Json::object();

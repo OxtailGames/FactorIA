@@ -278,7 +278,7 @@ Json tile_set(const std::string& projectDir, const Json& a) {
     if (!enabled && (w || h))
         arg_error(cmd, w ? "/width" : "/height", "`enabled` is false, so there is no tile size to set.",
                   "Leave out width and height to turn tile mode off.");
-    const auto before = picture_before(projectDir, d.json);
+    const auto before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     if (!enabled) {
         d.json.erase("tile");
     } else if (!w && !h) {
@@ -482,7 +482,7 @@ Json tileset_build(const std::string& projectDir, const Json& a) {
     std::optional<Image> before;
     if (exists) {
         d = open_doc(projectDir, rel, cmd);
-        before = picture_before(projectDir, d.json);
+        before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     } else {
         d.rel = rel;
         d.json = Json::object({{"format", kImageDocFormat}, {"width", 1}, {"height", 1}, {"layers", Json::array()}});

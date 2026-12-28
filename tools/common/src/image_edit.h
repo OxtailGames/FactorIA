@@ -108,9 +108,9 @@ std::optional<Image> render_document_json(const std::string& projectDir, const J
 // The same, with the onion skin the command asked for: what the preview shows. Never used to compare pictures.
 std::optional<Image> render_preview_json(const std::string& projectDir, const Json& doc);
 
-// The picture before a command changes the document, only to tell what changed in the result: none while the caller asked for no
-// comparison (ImageComparisonOff in fa/tooling/image_paint.h), so never use it as pixels to work on.
-std::optional<Image> picture_before(const std::string& projectDir, const Json& doc);
+// The picture before a command changes the document, only to tell what changed in the result. None for a command that does
+// not bake while its caller asked for no comparison (ImageComparisonOff in fa/tooling/image_paint.h), so never use it as pixels to work on.
+std::optional<Image> picture_before(const std::string& projectDir, const Json& doc, bool bake);
 
 // Saves `doc` as `rel` (validates, writes, bakes) after a command changed it, and builds the result: the bake result plus
 // `region` (the box that changed in the picture, compared with `before`), `changed`, and the picture as `$image`.

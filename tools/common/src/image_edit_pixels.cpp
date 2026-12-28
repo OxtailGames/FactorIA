@@ -129,7 +129,7 @@ Json image_edit(const std::string& projectDir, const Json& a) {
     if (std::find(kActions.begin(), kActions.end(), type) == kActions.end())
         arg_error(cmd, "/action/type", "unknown action '" + type + "'.",
                   did_you_mean(type, kActions) + " Types: " + join(kActions, ", ") + ".");
-    const std::optional<Image> before = picture_before(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     assets_detail::require_usable_manifest(projectDir);
     std::vector<std::string> warnings;
     Json extra = Json::object({{"action", type}, {"layer", layer_summary(ref)}});
@@ -405,7 +405,7 @@ Json image_paint(const std::string& projectDir, const Json& a) {
     Mask sel;
     const bool hasSel = a.contains("selection") && a["selection"].is_string();
     if (hasSel) sel = load_selection(projectDir, d.rel, a["selection"].get<std::string>(), W, H, cmd);
-    const std::optional<Image> before = picture_before(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     assets_detail::require_usable_manifest(projectDir);
     std::vector<std::string> warnings;
     Json extra = Json::object();

@@ -334,7 +334,7 @@ TEST_CASE("image edits: without the comparison the files are the same and the do
         // a command that bakes still tells what it changed, and one that works on the picture still gets it
         const ImageComparisonOff off;
         baked_result = b.ok("image.layer.set", {{"path", kDoc}, {"layer", "ink"}, {"set", {{"opacity", 0.5}}}});
-        CHECK(baked_result.contains("region"));
+        CHECK(baked_result["region"] == compared["region"]);  // the stroke's box, not the whole canvas
         b.ok("image.normal.generate", {{"path", kDoc}, {"bake", false}});
     }
 }

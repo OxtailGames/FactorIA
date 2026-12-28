@@ -367,8 +367,8 @@ std::optional<Image> render_preview_json(const std::string& projectDir, const Js
     return render_frame_json(projectDir, doc, fs ? fs->frame() : 0, fs ? fs->onion() : std::nullopt);
 }
 
-std::optional<Image> picture_before(const std::string& projectDir, const Json& doc) {
-    if (ImageComparisonOff::active()) return std::nullopt;
+std::optional<Image> picture_before(const std::string& projectDir, const Json& doc, bool bake) {
+    if (!bake && ImageComparisonOff::active()) return std::nullopt;
     return render_document_json(projectDir, doc);
 }
 
