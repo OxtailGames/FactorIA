@@ -49,7 +49,8 @@ void note(Ui& ui, std::string_view key, const Text& text, bool wrap = false) {
 }  // namespace
 
 MaterialGraphPanel::MaterialGraphPanel(PictureStore& pictures, bool threaded)
-    : store_(pictures), thumbs_(pictures, threaded), canvas_(std::make_unique<Canvas>()) {}
+    : store_(pictures), thumbs_(pictures, threaded), canvas_(std::make_unique<Canvas>()), currentPicture_(pictures),
+      savedPicture_(pictures) {}
 
 MaterialGraphPanel::~MaterialGraphPanel() = default;
 
@@ -79,6 +80,13 @@ void MaterialGraphPanel::reset_document_state() {
     seenRevision_ = 0;
     ++serial_;
     thumbs_.clear();
+    currentPicture_.drop();
+    savedPicture_.drop();
+    savedGiven_ = false;
+    previewSeen_ = {};
+    entry_ = {};
+    renaming_ = {};
+    message_.clear();
 }
 
 void MaterialGraphPanel::forget_project() {
@@ -89,6 +97,11 @@ void MaterialGraphPanel::forget_project() {
     polledAt_ = -1;
     model_ = nullptr;
     canvas_ = std::make_unique<Canvas>();
+    models_.clear();
+    modelsListed_ = false;
+    view_.model.clear();
+    code_.reset();
+    codeShown_.clear();
 }
 
 void MaterialGraphPanel::document_changed() {
@@ -226,7 +239,8 @@ bool MaterialGraphPanel::update(Ui& ui, const MaterialGraphHost& host) {
     changed = changed || files != filesSeen_;
     if (m.path() != shownPath_) return true;
     if (!m.is_open()) return changed;
-    if (!m.gesture_open() && !dragging() && (polledAt_ < 0 || !host.filesRevision || ui.now() - polledAt_ >= kPollSeconds)) {
+    if (!m.gesture_open() && !dragging() &&
+        (polledAt_ < 0 || !host.filesRevision || ui.now() - polledAt_ >= kPollSeconds)) {
         // With no list of changes to go by the file is looked at every time; else when one arrived, and now and then
         // while something else keeps the frames coming.
         polledAt_ = ui.now();
@@ -236,6 +250,7 @@ bool MaterialGraphPanel::update(Ui& ui, const MaterialGraphHost& host) {
         thumbs_.set_document(m.project_dir(), m.path(), &m.material_json(), m.content_revision(), filesSeen_);
         if (thumbs_.update(wanted_)) changed = true;
     }
+    if (update_preview(host)) changed = true;
     if (m.revision() != seenRevision_) changed = true;
     return changed;
 }
@@ -297,6 +312,7 @@ void MaterialGraphPanel::declare(Ui& ui, const MaterialGraphHost& host) {
         body.align = toolui::Align::Stretch;
         ui.row("body", body);
         canvas(ui, host);
+        if (view_.side) side(ui, host);
         ui.close();
         status(ui, host);
         popups(ui, host);
@@ -325,6 +341,10 @@ void MaterialGraphPanel::declare(Ui& ui, const MaterialGraphHost& host) {
         }
         if (waiting) ui.wake_in(kPictureWait);
     }
+    if (m.is_open()) {
+        const double wait = preview_wait(host);
+        if (wait >= 0.0) ui.wake_in(wait);
+    }
 }
 
 void MaterialGraphPanel::toolbar(Ui& ui, const MaterialGraphHost& host) {
@@ -348,7 +368,8 @@ void MaterialGraphPanel::toolbar(Ui& ui, const MaterialGraphHost& host) {
         p.layout.width = 280.0f;
         track("gr:open", ui.child_id("open"));
         const std::string rows = ui.child_id("open.list") + "/rows/";
-        for (const std::string& rel : documents_) track("gr:file:" + rel, rows + toolui::menus::escaped_key("o:" + rel));
+        for (const std::string& rel : documents_)
+            track("gr:file:" + rel, rows + toolui::menus::escaped_key("o:" + rel));
         const toolui::DropDownResult r = toolui::drop_down(ui, "open", p);
         if (r.changed && !r.value.empty() && r.value != m.path()) open(host, r.value, false, false);
     }
@@ -420,6 +441,18 @@ void MaterialGraphPanel::toolbar(Ui& ui, const MaterialGraphHost& host) {
             if (!view_.pictures) thumbs_.clear();
             seenRevision_ = 0;
             ui.invalidate();
+        }
+    }
+    {
+        toolui::ButtonProps p = button_of("editor.graph.side_button"_k, is, none);
+        p.style = toolui::ButtonStyle::Toggle;
+        p.on = view_.side;
+        p.tooltip = "editor.graph.side_button_tip"_k;
+        track("gr:side", ui.child_id("side"));
+        if (toolui::button(ui, "side", p).clicked) {
+            view_.side = !view_.side;
+            ui.invalidate();
+            ui.wake_in(0.0);
         }
     }
     ui.close();
@@ -507,8 +540,8 @@ void MaterialGraphPanel::status(Ui& ui, const MaterialGraphHost& host) {
     p.text = state == "hand_edited" || state == "unmanaged" ? Text("editor.graph.snippet_hand"_k)
              : state == "unreadable"                        ? Text("editor.graph.snippet_unreadable"_k)
              : state == "in_sync"                           ? Text("editor.graph.snippet_in_sync"_k)
-             : state == "draft"                             ? Text("editor.graph.snippet_draft"_k)
-                                  : Text("editor.graph.snippet_other"_k, Json{{"state", state}});
+             : state == "draft" ? Text("editor.graph.snippet_draft"_k)
+                                : Text("editor.graph.snippet_other"_k, Json{{"state", state}});
     p.tooltip = state == "hand_edited" || state == "unmanaged" ? Text("editor.graph.snippet_hand_tip"_k)
                 : state == "unreadable"                        ? literal_text(m.snippet_error())
                 : state == "in_sync"                           ? Text("editor.graph.snippet_in_sync_tip"_k)
@@ -550,9 +583,8 @@ void MaterialGraphPanel::questions(Ui& ui, const MaterialGraphHost& host) {
         toolui::DialogButton cancel = answer("cancel", "editor.graph.cancel"_k);
         cancel.cancel = true;
         props.buttons = {overwrite, reload, cancel};
-        names = {{"gr:conflict:overwrite", "overwrite"},
-                 {"gr:conflict:reload", "reload"},
-                 {"gr:conflict:cancel", "cancel"}};
+        names = {
+            {"gr:conflict:overwrite", "overwrite"}, {"gr:conflict:reload", "reload"}, {"gr:conflict:cancel", "cancel"}};
     } else if (asked.kind == MaterialGraphQuestion::Kind::Snippet) {
         key = "snippet";
         props.title = "editor.graph.force_title"_k;

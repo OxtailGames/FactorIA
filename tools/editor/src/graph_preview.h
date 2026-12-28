@@ -52,7 +52,7 @@ class Renderer;
 
 namespace fa::editor {
 
-enum class PreviewShape { Sphere, Cube, Quad };
+enum class PreviewShape { Sphere, Cube, Quad, Model };  // Model: the mesh of set_model()
 
 enum class PreviewState {
     Empty,      // no document
@@ -121,6 +121,11 @@ public:
     void clear();
     void set_shape(PreviewShape newShape);
     PreviewShape shape() const { return shape_; }
+    // The model (.gltf or .glb, project-relative) the Model shape draws, fitted to the picture. "" or one that cannot be
+    // read: a sphere, and model_message() says why.
+    void set_model(const std::string& rel);
+    const std::string& model() const { return model_; }
+    const std::string& model_message() const { return modelMessage_; }
     // Draw again every few frames (a graph that reads the clock moves).
     void set_animated(bool on) { animated_ = on; }
     bool animated() const { return animated_; }
@@ -229,6 +234,9 @@ private:
     Json overrides_ = Json::object();
     bool immediate_ = false, animated_ = false;
     PreviewShape shape_ = PreviewShape::Sphere;
+    std::string model_, boundsOf_, modelMessage_;
+    Vec3 modelCentre_{0, 0, 0};
+    float modelScale_ = 0.0f;  // 0: nothing of boundsOf_ to draw
     int compiles_ = 0;
     int animFrame_ = 0;
     // The animation frame of the last tick that redraws the animated pictures (a multiple of kAnimateEvery): every post

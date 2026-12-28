@@ -13,37 +13,45 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/image.h"
 #include "fa/toolui/tree.h"
 #include "fa/toolui/widgets/canvas.h"
 #include "fa/toolui/widgets/node_graph.h"
 #include "fa/toolui/widgets/pickers.h"
+#include "fa/toolui/widgets/text.h"
 #include "graph_model.h"
+#include "graph_preview.h"
 #include "image_picture.h"
 #include "material_graph_thumbs.h"
 
 namespace fa::editor {
 
-class GraphPreview;
-
 inline constexpr double kGraphMinZoom = 0.3, kGraphMaxZoom = 2.5;
 
 struct MaterialGraphHost {
-    GraphModel* model = nullptr;      // the editor's; the panel does nothing without one
-    GraphPreview* preview = nullptr;  // none: no preview, and no compiler's errors on the nodes
+    GraphModel* model = nullptr;                          // the editor's; the panel does nothing without one
+    GraphPreview* preview = nullptr;                      // none: no preview, and no compiler's errors on the nodes
     std::function<std::vector<std::string>()> documents;  // the *.material.json of the project, relative, sorted
     std::function<void(const std::string& message, int level)> notify;
     std::function<void(const GraphEditOutcome&)> edited;  // every edit ends here: the Undo step, or why it failed
     std::function<void()> filesChanged;                   // the panel wrote files of the project
     // Another number when files of the project changed: the open material is looked at again. None: at every update.
     std::function<std::uint64_t()> filesRevision;
-    toolui::ColorAt dropper;  // the editor's eyedropper; none: the colours have no button for it
+    toolui::ColorAt dropper;       // the editor's eyedropper; none: the colours have no button for it
+    Renderer* renderer = nullptr;  // draws the material's preview; none: the preview says so
+    std::function<std::vector<std::string>()> models;  // the .gltf and .glb of the project, for the preview's shape
+    std::function<void(const std::string& material)> tryOnCamera;  // a post material: add it to the scene's camera
 };
 
 // What the panel keeps that is not a widget's own.
 struct MaterialGraphViewState {
     toolui::CanvasView canvas;
     bool fitNext = true;
-    bool pictures = true;  // on the nodes
+    bool pictures = true;                   // on the nodes
+    bool side = true;                       // the column with the preview and the properties
+    bool animate = false, compare = false;  // of the preview
+    PreviewShape shape = PreviewShape::Sphere;
+    std::string model;  // of the Model shape
     std::string newKind = "mesh";
     std::string openError, pendingOpen;  // the last open that failed, and of which file
 };
@@ -98,6 +106,7 @@ public:
     bool dragging() const { return moving_ || !editing_.empty(); }
     int canvas_builds() const { return canvasBuilds_; }  // how often the whole graph was read (the tests count them)
     const GraphThumbs& thumbs() const { return thumbs_; }
+    const std::string& code_shown() const { return codeShown_; }
 
     // The nodes of the last build, by what an autotest calls them ("gr:save", "gr:canvas", "gr:in:noise.scale").
     const std::vector<std::pair<std::string, std::string>>& nodes() const { return nodes_; }
@@ -111,11 +120,35 @@ private:
     struct Canvas;  // the graph as the node graph widget reads it
     struct Input;   // an input of a node that no link feeds
     enum class Popup { None, Palette, NodeMenu, GroupMenu, LinkMenu, Text };
+    // A picture of the preview in the texture it is uploaded to.
+    struct PreviewTexture {
+        PictureStore* store;
+        std::uint64_t texture = 0;
+        int width = 0, height = 0;
+        std::uint64_t serial = 0;  // of the image that is in it
+        explicit PreviewTexture(PictureStore& s) : store(&s) {}
+        PreviewTexture(const PreviewTexture&) = delete;
+        PreviewTexture& operator=(const PreviewTexture&) = delete;
+        ~PreviewTexture();
+        void drop();
+        std::uint32_t show(const Image& image, std::uint64_t now);  // the view of it; 0: nothing to show
+    };
+    struct Entry {  // the form of a new param or texture
+        bool open = false, texture = false, focus = false, ranged = false;
+        int type = 0;
+        double lo = 0.0, hi = 1.0;
+        std::array<double, 4> value{};
+        std::string name, doc, error;
+    };
+    struct Renaming {
+        bool open = false, texture = false, focus = false;
+        std::string name, text;
+    };
     struct Menu {
         Popup kind = Popup::None;
-        Rect at;                  // framebuffer pixels
+        Rect at;                    // framebuffer pixels
         toolui::CanvasPoint point;  // canvas units
-        std::string key;          // the node or group
+        std::string key;            // the node or group
         std::optional<toolui::GraphLink> link;
         std::optional<toolui::GraphPort> from;  // the socket a link was dropped from
         std::string text;                       // of a comment or a group's title
@@ -158,8 +191,27 @@ private:
     void delete_selection(const MaterialGraphHost& host);
     toolui::CanvasPoint view_centre() const;
     void report(const MaterialGraphHost& host, const GraphEditOutcome& outcome);
-    void finish_edit(const MaterialGraphHost& host, bool keep);  // ends a value gesture
-    void give_up(const MaterialGraphHost& host);                 // a move or a value half way
+    void reference(toolui::Ui& ui, const MaterialGraphHost& host, const std::string& node, const std::string& kind,
+                   const std::string& ref, const std::string& track, float width);
+    // material_graph_side.cpp
+    bool update_preview(const MaterialGraphHost& host);
+    double preview_wait(const MaterialGraphHost& host) const;  // seconds; negative: no frame is needed
+    void side(toolui::Ui& ui, const MaterialGraphHost& host);
+    void preview_section(toolui::Ui& ui, const MaterialGraphHost& host);
+    void selection_section(toolui::Ui& ui, const MaterialGraphHost& host);
+    void params_section(toolui::Ui& ui, const MaterialGraphHost& host);
+    void textures_section(toolui::Ui& ui, const MaterialGraphHost& host);
+    void problems_section(toolui::Ui& ui, const MaterialGraphHost& host);
+    void code_section(toolui::Ui& ui, const MaterialGraphHost& host);
+    void open_entry(bool texture);
+    void entry_form(toolui::Ui& ui, const MaterialGraphHost& host);
+    void entry_actions(toolui::Ui& ui, const MaterialGraphHost& host, bool texture, const std::string& name);
+    void entry_done(const MaterialGraphHost& host, const GraphEditOutcome& outcome, bool texture);
+    void entry_message(toolui::Ui& ui, bool texture);
+    void rename_row(toolui::Ui& ui, const MaterialGraphHost& host);
+    void select_issue(const std::string& pointer, GraphModel& model);  // "/graph/nodes/2/..." selects that node
+    void finish_edit(const MaterialGraphHost& host, bool keep);        // ends a value gesture
+    void give_up(const MaterialGraphHost& host);                       // a move or a value half way
     void reset_document_state();
 
     PictureStore& store_;
@@ -174,11 +226,11 @@ private:
     GraphModel* model_ = nullptr;              // the host's, of the last declare()
 
     std::unique_ptr<Canvas> canvas_;
-    toolui::Selection selection_;     // node keys and "group:<id>"
+    toolui::Selection selection_;         // node keys and "group:<id>"
     std::set<std::string> seenSelected_;  // the model's selection as the panel knows it
     std::optional<toolui::GraphLink> selectedLink_;
-    std::vector<std::string> wanted_;     // the nodes whose pictures the last build drew
-    Vec2 canvasSize_;                     // logical units, of the last build
+    std::vector<std::string> wanted_;  // the nodes whose pictures the last build drew
+    Vec2 canvasSize_;                  // logical units, of the last build
     // a drag of nodes or groups
     bool moving_ = false;
     std::map<std::string, Vec2> movedNodes_;
@@ -186,9 +238,9 @@ private:
     // a value being dragged or typed: "node.port", one gesture of the model
     std::string editing_;
     bool editingSeen_ = false;
-    std::string refused_;  // why the last link was not made
+    std::string refused_;       // why the last link was not made
     std::uint64_t serial_ = 1;  // another for every document: what a widget holds for one is not put into the next
-    std::string shownPath_;  // the document the state above belongs to
+    std::string shownPath_;     // the document the state above belongs to
     std::vector<std::string> documents_;
     std::uint64_t filesSeen_ = 0;
     bool filesLooked_ = false;
@@ -197,6 +249,21 @@ private:
     int seenCompiles_ = -1;           // of the preview
     int canvasBuilds_ = 0;
     bool picturesBusy_ = false;
+    // the side column
+    bool previewOpen_ = true;
+    bool savedGiven_ = false;  // the preview has the saved version of savedGivenAt_
+    std::uint64_t savedGivenAt_ = 0;
+    std::array<std::uint64_t, 5> previewSeen_{};
+    PreviewTexture currentPicture_, savedPicture_;
+    std::vector<std::string> models_;
+    bool modelsListed_ = false;
+    std::uint64_t modelsSeen_ = 0;
+    Entry entry_;
+    Renaming renaming_;
+    std::string message_;  // what the last rename or delete of a param or texture said
+    bool messageTexture_ = false;
+    std::unique_ptr<toolui::TextEditor> code_;
+    std::string codeShown_;
 };
 
 }  // namespace fa::editor

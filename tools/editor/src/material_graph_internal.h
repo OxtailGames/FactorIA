@@ -24,14 +24,14 @@ struct MaterialGraphPanel::Input {
 struct MaterialGraphPanel::Canvas : toolui::VectorGraphModel {
     struct Node {
         std::string id, type, category, doc, comment;
-        std::string refKind, ref;  // "param" or "texture" and the name it reads
-        std::vector<Input> values;  // the inputs no link feeds that take a typed value
+        std::string refKind, ref;           // "param" or "texture" and the name it reads
+        std::vector<Input> values;          // the inputs no link feeds that take a typed value
         std::vector<std::string> problems;  // what the checker and the compiler say about it
         bool picture = false;               // it has a preview in its body
     };
     std::vector<Node> info;  // in the order of `nodes`
     std::map<std::string, std::size_t, std::less<>> byId;
-    std::map<std::string, std::string, std::less<>> inputType, outputType;  // of "node.port"
+    std::map<std::string, std::string, std::less<>> inputType, outputType;      // of "node.port"
     std::map<std::string, std::vector<std::string>, std::less<>> linkProblems;  // of "from>to"
     std::vector<std::string> params, textures;  // the names the material declares, sorted
     bool pictures = false;

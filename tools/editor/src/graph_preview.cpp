@@ -16,6 +16,7 @@
 #include "fa/core/strings.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/postprocess.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/shaders.h"
@@ -338,6 +339,15 @@ void GraphPreview::clear() {
 void GraphPreview::set_shape(PreviewShape newShape) {
     if (newShape == shape_) return;
     shape_ = newShape;
+    cur_.redraw = saved_.redraw = true;
+}
+
+void GraphPreview::set_model(const std::string& rel) {
+    if (rel == model_) return;
+    model_ = rel;
+    modelMessage_.clear();
+    boundsOf_.clear();
+    modelScale_ = 0.0f;
     cur_.redraw = saved_.redraw = true;
 }
 
@@ -746,7 +756,33 @@ void GraphPreview::draw(Slot& s, Renderer* renderer, bool markReady) {
         if (!mr) return;
         mr->material = s.liveMaterial;
         mr->materialParams = params;
-        switch (shape_) {
+        t->position = Vec3{0, 0, 0};
+        if (shape_ == PreviewShape::Model && !model_.empty() && boundsOf_ != model_) {  // once for every model chosen
+            boundsOf_ = model_;
+            modelScale_ = 0.0f;
+            modelMessage_.clear();
+            const auto geometry = load_mesh_geometry(model_);
+            if (!geometry) {
+                modelMessage_ = clip("The preview cannot read " + model_ + ": " + geometry.error().message);
+            } else {
+                const Vec3 lo = geometry.value()->bmin, hi = geometry.value()->bmax;
+                const float extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+                if (extent > 0.0f && std::isfinite(extent)) {
+                    modelCentre_ = (lo + hi) * 0.5f;
+                    modelScale_ = 170.0f / extent;
+                } else {
+                    modelMessage_ = clip("The model " + model_ + " has nothing to draw.");
+                }
+            }
+        }
+        const PreviewShape drawn = shape_ == PreviewShape::Model && modelScale_ <= 0.0f ? PreviewShape::Sphere : shape_;
+        switch (drawn) {
+            case PreviewShape::Model:
+                mr->mesh = model_;
+                t->rotation = Vec3{-12.0f, 30.0f + spin, 0.0f};
+                t->scale = Vec3{modelScale_, modelScale_, modelScale_};
+                t->position = Mat4::rotate_euler_deg(t->rotation).transform_point(modelCentre_ * modelScale_) * -1.0f;
+                break;
             case PreviewShape::Sphere:
                 mr->mesh = "sphere";
                 t->rotation = Vec3{0, spin, 0};

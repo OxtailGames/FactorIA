@@ -24,7 +24,7 @@ namespace {
 constexpr float kRow = 24.0f, kCommentRow = 20.0f, kPicture = 40.0f, kRowGap = 4.0f;
 constexpr double kNodeWidth = 180.0;
 constexpr double kNumberWidth = 64.0, kColorWidth = 84.0, kComponentWidth = 44.0;  // of a value in its row
-constexpr std::size_t kMaxPictureNodes = 4000;  // beyond it no node has a picture
+constexpr std::size_t kMaxPictureNodes = 4000;                                     // beyond it no node has a picture
 constexpr double kGroupMargin = 24.0, kGroupTitle = 32.0;
 constexpr std::size_t kPaletteOthers = 2;  // how many types of another kind the node list explains
 
@@ -136,7 +136,8 @@ std::optional<Text> MaterialGraphPanel::Canvas::refuses(const toolui::GraphPort&
     return Text("editor.graph.types_differ"_k, Json{{"from", out->second}, {"to", in->second}});
 }
 
-void MaterialGraphPanel::Canvas::build(const fa::editor::GraphModel& model, const GraphPreview* preview, bool withPictures) {
+void MaterialGraphPanel::Canvas::build(const fa::editor::GraphModel& model, const GraphPreview* preview,
+                                       bool withPictures) {
     nodes.clear();
     links.clear();
     groups.clear();
@@ -215,7 +216,8 @@ void MaterialGraphPanel::Canvas::build(const fa::editor::GraphModel& model, cons
                 const std::size_t row = drawn.inputs.size();
                 drawn.inputs.push_back(std::move(s));
                 inputType[id + "." + port.name] = port.type;
-                if (linkedInputs.count(id + "." + port.name) || graph_port_class(port.type) == 5 || port.type == "param")
+                if (linkedInputs.count(id + "." + port.name) || graph_port_class(port.type) == 5 ||
+                    port.type == "param")
                     continue;
                 Input input{port.name, port.type, port.doc, port.defaultValue, Json()};
                 if (values_at != node.end() && values_at->is_object())
@@ -332,7 +334,8 @@ void MaterialGraphPanel::Canvas::make_room_for_pictures() {
         for (; clear && other != order.end() && nodes[*other].at.y < bottom; ++other) {
             const std::size_t j = *other;
             if (j == i) continue;
-            clear = !(nodes[j].at.y + height[j] > top && nodes[j].at.x < right && nodes[j].at.x + nodes[j].width > left);
+            clear =
+                !(nodes[j].at.y + height[j] > top && nodes[j].at.x < right && nodes[j].at.x + nodes[j].width > left);
         }
         if (!clear) continue;
         node.body = with.body;
@@ -361,7 +364,8 @@ void MaterialGraphPanel::sync(GraphModel& m) {
     }
     canvas_->build(m, host_->preview, view_.pictures);
     ++canvasBuilds_;
-    if (selectedLink_ && std::find(canvas_->links.begin(), canvas_->links.end(), *selectedLink_) == canvas_->links.end())
+    if (selectedLink_ &&
+        std::find(canvas_->links.begin(), canvas_->links.end(), *selectedLink_) == canvas_->links.end())
         selectedLink_.reset();
 }
 
@@ -385,9 +389,7 @@ void MaterialGraphPanel::canvas(Ui& ui, const MaterialGraphHost& host) {
     props.field = [this](Ui& inside, std::string_view id, std::string_view socket) {
         node_field(inside, *host_, id, socket);
     };
-    props.hoverTooltip = [this, &ui](const toolui::GraphHover& hover) {
-        return hover_text(ui, hover);
-    };
+    props.hoverTooltip = [this, &ui](const toolui::GraphHover& hover) { return hover_text(ui, hover); };
     props.layout.grow = 1.0f;
     props.layout.minWidth = 0.0f;
     props.layout.minHeight = 0.0f;
@@ -437,30 +439,7 @@ void MaterialGraphPanel::node_body(Ui& ui, const MaterialGraphHost& host, std::s
     const std::size_t index = canvas_->byId.find(key)->second;
     const float inner = static_cast<float>(canvas_->nodes[index].width - 2.0 * toolui::kGraphPadding);
     const std::string id = found->id;
-    if (!found->refKind.empty()) {
-        const bool param = found->refKind == "param";
-        const std::vector<std::string>& names = param ? canvas_->params : canvas_->textures;
-        std::vector<toolui::DropOption> options;
-        options.reserve(names.size());
-        for (const std::string& name : names) {
-            toolui::DropOption o;
-            o.key = name;
-            o.name = literal_text(name);
-            options.push_back(std::move(o));
-        }
-        toolui::DropDownProps p;
-        p.name = param ? Text("editor.graph.param_read"_k) : Text("editor.graph.texture_read"_k);
-        p.options = options;
-        p.value = found->ref;
-        p.enabled = !names.empty();
-        p.reason = param ? Text("editor.graph.no_params"_k) : Text("editor.graph.no_textures"_k);
-        p.layout.width = inner;
-        p.layout.height = kRow;
-        p.layout.shrink = 0.0f;
-        track("gr:ref:" + id, ui.child_id("ref"));
-        const toolui::DropDownResult r = toolui::drop_down(ui, "ref", p);
-        if (r.changed && r.value != found->ref) report(host, host.model->set_ref(id, r.value));
-    }
+    if (!found->refKind.empty()) reference(ui, host, id, found->refKind, found->ref, "gr:ref:" + id, inner);
     if (!found->comment.empty()) {
         toolui::LabelProps p;
         p.text = literal_text(found->comment);
@@ -505,6 +484,33 @@ void MaterialGraphPanel::node_body(Ui& ui, const MaterialGraphHost& host, std::s
     }
 }
 
+void MaterialGraphPanel::reference(Ui& ui, const MaterialGraphHost& host, const std::string& node,
+                                   const std::string& kind, const std::string& ref, const std::string& name,
+                                   float width) {
+    const bool param = kind == "param";
+    const std::vector<std::string>& names = param ? canvas_->params : canvas_->textures;
+    std::vector<toolui::DropOption> options;
+    options.reserve(names.size());
+    for (const std::string& each : names) {
+        toolui::DropOption o;
+        o.key = each;
+        o.name = literal_text(each);
+        options.push_back(std::move(o));
+    }
+    toolui::DropDownProps p;
+    p.name = param ? Text("editor.graph.param_read"_k) : Text("editor.graph.texture_read"_k);
+    p.options = options;
+    p.value = ref;
+    p.enabled = !names.empty();
+    p.reason = param ? Text("editor.graph.no_params"_k) : Text("editor.graph.no_textures"_k);
+    p.layout.width = width;
+    p.layout.height = kRow;
+    p.layout.shrink = 0.0f;
+    track(name, ui.child_id("ref"));
+    const toolui::DropDownResult r = toolui::drop_down(ui, "ref", p);
+    if (r.changed && r.value != ref) report(host, host.model->set_ref(node, r.value));
+}
+
 void MaterialGraphPanel::node_field(Ui& ui, const MaterialGraphHost& host, std::string_view key,
                                     std::string_view socket) {
     const Canvas::Node* found = canvas_->find(key);
@@ -539,8 +545,8 @@ void MaterialGraphPanel::value_widget(Ui& ui, const MaterialGraphHost& host, con
     if (graph_value_is_color(port, count) && !unset) {
         toolui::ColorFieldProps p;
         p.name = literal_text(port);
-        p.value = Color(float(graph_value_at(shown, 0)), float(graph_value_at(shown, 1)), float(graph_value_at(shown, 2)),
-                        count == 4 ? float(graph_value_at(shown, 3)) : 1.0f);
+        p.value = Color(float(graph_value_at(shown, 0)), float(graph_value_at(shown, 1)),
+                        float(graph_value_at(shown, 2)), count == 4 ? float(graph_value_at(shown, 3)) : 1.0f);
         p.alpha = count == 4;
         p.hdr = port == "emission";
         p.dropper = host.dropper;
@@ -799,8 +805,8 @@ void MaterialGraphPanel::copy_selection(Ui& ui, const MaterialGraphHost& host, b
 
 void MaterialGraphPanel::paste(Ui& ui, const MaterialGraphHost& host, std::optional<toolui::CanvasPoint> at) {
     const toolui::CanvasPoint where = at ? *at : view_centre();
-    report(host, host.model->paste(ui.clipboard().get(),
-                                   Vec2(static_cast<float>(where.x), static_cast<float>(where.y))));
+    report(host,
+           host.model->paste(ui.clipboard().get(), Vec2(static_cast<float>(where.x), static_cast<float>(where.y))));
 }
 
 void MaterialGraphPanel::align(const MaterialGraphHost& host, const std::string& how) {
@@ -959,7 +965,8 @@ void MaterialGraphPanel::palette(Ui& ui, const MaterialGraphHost& host) {
         search.layout.width = 280.0f;
         track("gr:filter", ui.child_id("search"));
         const std::string rows = ui.child_id("search.results") + "/rows/";
-        for (const toolui::SearchEntry& e : entries) track("gr:add:" + e.key, rows + toolui::menus::escaped_key("o:" + e.key));
+        for (const toolui::SearchEntry& e : entries)
+            track("gr:add:" + e.key, rows + toolui::menus::escaped_key("o:" + e.key));
         const toolui::SearchBoxResult r = toolui::search_box(ui, "search", search);
         // The keyboard is in the field as soon as the list opens.
         if (menu_.first) ui.set_focus(ui.child_id("search"));
@@ -1057,8 +1064,8 @@ void MaterialGraphPanel::popups(Ui& ui, const MaterialGraphHost& host) {
             {"spread_x", "editor.graph.align_spread_x"_k}, {"spread_y", "editor.graph.align_spread_y"_k},
         };
         for (const auto& [side, label] : sides)
-            how.push_back(menu_item(ui, side, label, [this, &host, how_to = std::string(side)] { align(host, how_to); },
-                                    several));
+            how.push_back(menu_item(
+                ui, side, label, [this, &host, how_to = std::string(side)] { align(host, how_to); }, several));
         toolui::menus::Item sub = toolui::menus::submenu(ui.strings().resolve("editor.graph.align"_k), std::move(how));
         sub.key = sub.atName = "align";
         props.items.push_back(std::move(sub));
@@ -1068,8 +1075,9 @@ void MaterialGraphPanel::popups(Ui& ui, const MaterialGraphHost& host) {
             if (g.key == menu.key) title = g.title;
         props.items.push_back(menu_item(ui, "rename", "editor.graph.rename_group"_k,
                                         [this, menu, title] { open_text(menu.at, "group:" + menu.key, title); }));
-        props.items.push_back(menu_item(ui, "delete", "editor.graph.delete_group"_k,
-                                        [this, &host, menu] { report(host, host.model->remove_nodes({}, {menu.key})); }));
+        props.items.push_back(menu_item(ui, "delete", "editor.graph.delete_group"_k, [this, &host, menu] {
+            report(host, host.model->remove_nodes({}, {menu.key}));
+        }));
     } else if (menu.kind == Popup::LinkMenu && menu.link) {
         props.items.push_back(menu_item(ui, "cut", "editor.graph.cut_link"_k, [this, &host, menu] {
             report(host, host.model->disconnect(menu.link->toNode + "." + menu.link->toSocket));

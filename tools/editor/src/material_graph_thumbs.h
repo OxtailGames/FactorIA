@@ -18,7 +18,7 @@
 
 namespace fa::editor {
 
-inline constexpr int kGraphThumbSide = 96;   // pixels
+inline constexpr int kGraphThumbSide = 96;     // pixels
 inline constexpr int kGraphThumbColumns = 10;  // of the atlas, which is square: 100 pictures, the least used one goes
 
 class GraphThumbs {

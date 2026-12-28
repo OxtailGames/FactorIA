@@ -1,5 +1,6 @@
 // The node graph: what a drag from a socket does, what is refused and why, the keyboard, the groups, the widgets of the
 // nodes, a graph that changes in the middle of a drag, and the automatic layout.
+#include <cmath>
 #include <map>
 #include <optional>
 #include <string>
@@ -369,6 +370,42 @@ TEST_CASE("node graph: widgets inside the visible nodes, at a zoom that can be r
     board.view.zoomX = board.view.zoomY = 0.5;
     s.frame();
     CHECK(board.last.bodies == 0);
+}
+
+TEST_CASE("node graph: a socket can hold a widget of the host in its row, in rows as tall as the node says") {
+    VectorGraphModel model = three();
+    model.nodes[1].inputs[1].field = 40;
+    model.nodes[1].row = 24;
+    model.nodes.push_back(node("far", 5000, 5000, {{"x", "X", "number"}}, {}));
+    model.nodes.back().inputs[0].field = 40;
+    Board board(model);
+    int presses = 0;
+    board.props.field = [&](Ui& ui, std::string_view key, std::string_view socket) {
+        ButtonProps button_;
+        button_.name = literal_text(std::string(key) + " " + std::string(socket));
+        button_.layout.width = 40;
+        if (button(ui, "go", button_).clicked) ++presses;
+    };
+    Stage& s = board.start();
+    CHECK(board.last.fields == 1);                    // one socket in sight asks for one
+    const std::string go = "graph/field-b%252Fy/go";  // the node key and the socket, escaped twice
+    REQUIRE(s.has(go));
+    s.click_on(go);
+    CHECK(presses == 1);
+    CHECK(board.moves.empty());
+    CHECK(board.linked.empty());
+    // It sits in the row of its socket, and the socket under it is where the taller rows put it.
+    const Rect field = s.at(go).rect;
+    const Vec2 second = board.socket("b", false, 1);
+    CHECK(field.x > second.x);
+    CHECK(std::fabs(field.y + field.h * 0.5f - second.y) < 4.0f);
+    CHECK(board.socket("b", false, 1).y - board.socket("b", false, 0).y == doctest::Approx(24.0));
+    CHECK(graph_node_height(board.of("b")) ==
+          doctest::Approx(graph_node_height(board.of("a")) + 24.0 + 4.0).epsilon(0.2));
+    // Too small to read, none is declared.
+    board.view.zoomX = board.view.zoomY = 0.5;
+    s.frame();
+    CHECK(board.last.fields == 0);
 }
 
 TEST_CASE("node graph: the registry names nodes and sockets, and a still graph asks for no frame") {

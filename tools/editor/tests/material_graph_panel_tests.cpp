@@ -15,6 +15,7 @@
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/material_graph.h"
+#include "graph_preview.h"
 #include "material_graph_panel.h"
 #include "shell.h"
 
@@ -85,9 +86,8 @@ struct Window {
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         write(kMat, kDissolve);
         register_material_graph_commands(registry, dir.generic_string());
-        model = std::make_unique<GraphModel>(dir.generic_string(), [this](const std::string& n, const Json& args) {
-            return registry.call(n, args);
-        });
+        model = std::make_unique<GraphModel>(
+            dir.generic_string(), [this](const std::string& n, const Json& args) { return registry.call(n, args); });
         panel = std::make_unique<MaterialGraphPanel>(textures, false);
         host.model = model.get();
         host.documents = [this] {
@@ -438,4 +438,183 @@ TEST_CASE("the Graph panel: a material with no graph is refused, and one can be 
     CHECK(window.model->is_open());
     CHECK(window.model->path() == kOther);
     CHECK_FALSE(window.node("gr:error"));
+}
+
+namespace {
+
+// A window whose panel has a preview with no GPU: it says so, and nothing waits for it.
+struct WithPreview : Window {
+    GraphPreview preview;
+    explicit WithPreview(const char* name, bool open = true) : Window(name, open), preview(dir.generic_string()) {
+        host.preview = &preview;
+        settle();
+    }
+    // Brings a control of the side column into sight and clicks it.
+    void reach(const std::string& name) {
+        const std::string id = panel->node(name);
+        REQUIRE_MESSAGE(!id.empty(), name);
+        (void)shell.ui().scroll_into_view(id);
+        settle();
+        click_on(name);
+    }
+    void enter(const std::string& name, const std::string& text) {
+        reach(name);
+        press(UiKey::A, shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl);
+        type(text);
+        press(UiKey::Enter);
+    }
+    Json file() const { return Json::parse(read(kMat)); }
+};
+
+}  // namespace
+
+TEST_CASE("the Graph panel: the side column holds the preview, the lists and the code, and asks for no frame") {
+    WithPreview window("fa_graph_ui_side", false);
+    REQUIRE(window.panel->open(window.host, kMat, false, false));
+    window.settle();
+    window.pictures();
+    for (const char* name : {"gr:side", "gr:section:preview", "gr:section:node", "gr:section:params",
+                             "gr:section:textures", "gr:section:problems", "gr:section:code", "gr:preview",
+                             "gr:preview:state", "gr:shape:Sphere", "gr:shape:Model", "gr:animate", "gr:compare",
+                             "gr:params:add", "gr:params:reset", "gr:param:dissolve", "gr:textures:add"})
+        CHECK_MESSAGE(window.node(name), std::string(name));
+    named_and_with_roles(window);
+    CHECK(window.preview.state() == PreviewState::NoRenderer);
+    toolui::FrameNeed need = window.need();
+    CHECK_FALSE(need.build);
+    CHECK_FALSE(need.draw);
+    CHECK(need.wakeIn < 0.0);
+
+    // Animate with nothing to draw it with: still no frame.
+    window.reach("gr:animate");
+    window.pictures();
+    CHECK(window.panel->view().animate);
+    CHECK(window.preview.animated());
+    CHECK(window.need().wakeIn < 0.0);
+
+    // Out of sight the preview does not move; put away, the column is gone.
+    window.click_on("gr:side");
+    CHECK_FALSE(window.node("gr:preview"));
+    CHECK_FALSE(window.preview.animated());
+    window.click_on("gr:side");
+    CHECK(window.node("gr:preview"));
+}
+
+TEST_CASE("the Graph panel: the Model shape lists the models of the project, asked only when it is chosen") {
+    WithPreview window("fa_graph_ui_models");
+    int asked = 0;
+    window.host.models = [&asked] {
+        ++asked;
+        return std::vector<std::string>{"assets/models/a.glb", "assets/models/b.gltf"};
+    };
+    window.settle();
+    CHECK(asked == 0);
+    window.reach("gr:shape:Model");
+    CHECK(window.panel->view().shape == PreviewShape::Model);
+    CHECK(window.node("gr:model:message"));
+    window.reach("gr:model");
+    window.click_on("gr:model:assets/models/b.gltf");
+    CHECK(window.panel->view().model == "assets/models/b.gltf");
+    CHECK(window.preview.model() == "assets/models/b.gltf");
+    CHECK(asked == 1);
+}
+
+TEST_CASE("the Graph panel: a parameter is made, tried in the preview, made the default, renamed and deleted") {
+    WithPreview window("fa_graph_ui_params");
+    window.reach("gr:params:add");
+    REQUIRE(window.node("gr:entry:name"));
+    window.enter("gr:entry:name", "glow");
+    window.reach("gr:entry:create");
+    REQUIRE(window.edits.size() == 1);
+    CHECK(window.edits[0].step != 0);
+    CHECK(window.file()["params"]["glow"]["type"] == "float");
+    CHECK_FALSE(window.node("gr:entry:name"));
+
+    // A value tried in the preview is not written, until it is made the default.
+    window.enter("gr:param:glow", "0.5");
+    CHECK(window.preview.param_overrides().value("glow", 0.0) == doctest::Approx(0.5));
+    CHECK(window.file()["params"]["glow"]["default"] == 0.0);
+    window.reach("gr:param:default:glow");
+    CHECK(window.file()["params"]["glow"]["default"] == 0.5);
+    CHECK(window.preview.param_overrides().empty());
+    CHECK(window.edits.size() == 2);
+
+    window.reach("gr:param:rename:glow");
+    window.enter("gr:param:newname:glow", "shine");
+    CHECK(window.file()["params"].contains("shine"));
+    CHECK_FALSE(window.file()["params"].contains("glow"));
+    CHECK(window.edits.size() == 3);
+
+    // One a node reads is not deleted: it says why and selects the node.
+    window.reach("gr:param:delete:dissolve");
+    CHECK(window.file()["params"].contains("dissolve"));
+    CHECK(window.node("gr:entry:message"));
+    CHECK(window.model->selection() == std::set<std::string>{"amount"});
+    window.reach("gr:param:delete:shine");
+    CHECK_FALSE(window.file()["params"].contains("shine"));
+    CHECK(window.edits.size() == 4);
+}
+
+TEST_CASE("the Graph panel: a texture is made and deleted, and a name that is taken is refused in the form") {
+    WithPreview window("fa_graph_ui_textures");
+    window.reach("gr:textures:add");
+    window.enter("gr:entry:name", "dissolve");
+    window.reach("gr:entry:create");
+    CHECK(window.node("gr:entry:error"));
+    CHECK(window.edits.empty());
+    window.enter("gr:entry:name", "maskMap");
+    window.reach("gr:entry:create");
+    REQUIRE(window.edits.size() == 1);
+    CHECK(window.file()["textures"].contains("maskMap"));
+    CHECK(window.node("gr:texture:maskMap"));
+    window.reach("gr:texture:delete:maskMap");
+    CHECK_FALSE(window.file().value("textures", Json::object()).contains("maskMap"));
+    CHECK(window.edits.size() == 2);
+}
+
+TEST_CASE("the Graph panel: the selected node is edited beside the canvas, and a link cut there") {
+    WithPreview window("fa_graph_ui_inspect");
+    window.model->select_only({"noise"});
+    window.settle();
+    REQUIRE(window.node("gr:side:in:noise.scale"));
+    CHECK(window.node("gr:reset:noise.scale"));
+    window.enter("gr:side:in:noise.scale", "3");
+    CHECK(window.model->input_value("noise", "scale").get<double>() == doctest::Approx(3.0));
+    CHECK(window.edits.size() == 1);
+    window.reach("gr:reset:noise.scale");
+    CHECK(window.model->input_value("noise", "scale").is_null());
+    CHECK(window.edits.size() == 2);
+    CHECK_FALSE(window.node("gr:reset:noise.scale"));
+
+    window.model->select_only({"burn"});
+    window.settle();
+    window.reach("gr:cut:burn.noise");
+    CHECK(window.model->link_count() == 2);
+    window.reach("gr:side:delete");
+    CHECK(window.model->node_count() == 3);
+}
+
+TEST_CASE("the Graph panel: a problem selects its node, and the code shown is the checker's") {
+    WithPreview window("fa_graph_ui_problems", false);
+    Json broken = Json::parse(kDissolve);
+    broken["graph"]["nodes"][0]["inputs"]["nothing"] = 1.0;
+    window.write(kMat, broken.dump(2));
+    REQUIRE_MESSAGE(window.panel->open(window.host, kMat, false, false), window.model->error());
+    window.settle();
+    const MaterialGraphReport& report = window.model->report();
+    REQUIRE(report.errors.size() + report.warnings.size() > 0);
+    const std::string first = report.errors.empty() ? "gr:problem:w0" : "gr:problem:e0";
+    REQUIRE(window.node(first));
+    window.reach(first);
+    CHECK(window.model->selection() == std::set<std::string>{"noise"});
+
+    window.write(kMat, kDissolve);
+    window.panel->close(window.host);
+    REQUIRE(window.panel->open(window.host, kMat, false, false));
+    window.settle();
+    CHECK(window.panel->code_shown().empty());
+    window.reach("gr:section:code");
+    CHECK(window.node("gr:code"));
+    CHECK(window.panel->code_shown() == window.model->report().snippet);
+    CHECK_FALSE(window.panel->code_shown().empty());
 }

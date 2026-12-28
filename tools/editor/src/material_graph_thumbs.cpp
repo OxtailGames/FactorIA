@@ -72,7 +72,8 @@ std::map<std::string, std::uint64_t> GraphThumbs::node_hashes(const Json& docume
             if (source == index.end() || target == index.end()) continue;
             list[target->second].from.emplace_back(source->second, to.substr(b + 1) + "<" + from.substr(a + 1));
         }
-    for (Node& n : list) std::sort(n.from.begin(), n.from.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    for (Node& n : list)
+        std::sort(n.from.begin(), n.from.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     // Sources before what they feed, with a stack of our own: a chain can be as long as the graph. A link that closes a
     // cycle counts for nothing (the checker refuses the graph anyway).
     std::vector<std::pair<std::size_t, std::size_t>> stack;  // node, next source to look at
@@ -145,12 +146,12 @@ void GraphThumbs::run(Job& job) {
         auto program = std::make_shared<Program>();
         program->hashes = node_hashes(job.document, job.salt);
         const std::string dir = job.projectDir;
-        auto made = GraphNodePreviews::load(
-            job.projectDir, job.material, job.document, [dir](const std::string& rel) -> Result<Image> {
-                auto path = resolve_project_path(dir, rel);
-                if (!path.ok()) return path.error();
-                return load_image(fs::path_to_utf8(*path));
-            });
+        auto made = GraphNodePreviews::load(job.projectDir, job.material, job.document,
+                                            [dir](const std::string& rel) -> Result<Image> {
+                                                auto path = resolve_project_path(dir, rel);
+                                                if (!path.ok()) return path.error();
+                                                return load_image(fs::path_to_utf8(*path));
+                                            });
         if (made.ok())
             program->previews = std::make_shared<const GraphNodePreviews>(std::move(*made));
         else
