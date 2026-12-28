@@ -59,8 +59,8 @@ void write_grid(const stdfs::path& dir, int side) {
         {"scenes", Json::array({{{"nodes", {0}}}})},
         {"nodes", Json::array({{{"mesh", 0}}})},
         {"meshes",
-         Json::array({{{"primitives",
-                        Json::array({{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}}, {"indices", 2}}})}}})},
+         Json::array(
+             {{{"primitives", Json::array({{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}}, {"indices", 2}}})}}})},
         {"buffers", Json::array({{{"uri", "grid.bin"}, {"byteLength", positions + normals + triangles}}})},
         {"bufferViews", views},
         {"accessors",

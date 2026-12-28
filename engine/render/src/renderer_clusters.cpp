@@ -465,10 +465,11 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
             }
             const std::size_t need = w.words.size() * 4;
             if (bytes_ + need > budget_ && !make_room(gpu, need)) {
-                FA_WARN("render",
-                        "render.meshClusters: {} is drawn as a plain mesh: the clusters of the models in use fill their "
-                        "GPU budget of {} MB. Use fewer or smaller clustered models at once.",
-                        key, budget_ >> 20);
+                FA_WARN(
+                    "render",
+                    "render.meshClusters: {} is drawn as a plain mesh: the clusters of the models in use fill their "
+                    "GPU budget of {} MB. Use fewer or smaller clustered models at once.",
+                    key, budget_ >> 20);
                 e.words.reset();
                 e.need = need;
                 e.state = Entry::State::NoRoom;
@@ -641,8 +642,8 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         cut.listMost = std::max<std::uint64_t>(leaves * cut.instances, 1);
         const std::uint64_t perInstance = (cut.model->clusters + 63u) / 64u + cut.model->levels;
         cut.runsMost = std::max<std::uint64_t>(perInstance * cut.instances, 1);
-        listWants.push_back({std::min<std::uint64_t>(cut.listMost, listCap_),
-                             std::uint32_t(cut.model->parts.size()), !cut.shadow});
+        listWants.push_back(
+            {std::min<std::uint64_t>(cut.listMost, listCap_), std::uint32_t(cut.model->parts.size()), !cut.shadow});
         runWants.push_back({std::min<std::uint64_t>(cut.runsMost, listCap_), 1, !cut.shadow});
     }
     const std::vector<std::uint32_t> listShare = share_lists(listWants, kListEntries);

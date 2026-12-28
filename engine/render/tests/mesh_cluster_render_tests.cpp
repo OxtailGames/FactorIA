@@ -992,8 +992,12 @@ TEST_CASE("mesh clusters: an instance its parent shears loses no cluster that is
         // The instance slides over the right, left, top and bottom edges of the screen.
         const float along = 1.0f + float(view % 10) * 0.6f;
         const int side = view / 10;
-        const Vec3 eye{side == 0 ? -(8 * wide) - 4.0f + along : side == 1 ? 8 * wide + 4.0f - along : 0.0f,
-                       side == 2 ? -(8 * tall) - 1.0f + along * 0.4f : side == 3 ? 8 * tall + 1.0f - along * 0.4f : 0.0f,
+        const Vec3 eye{side == 0   ? -(8 * wide) - 4.0f + along
+                       : side == 1 ? 8 * wide + 4.0f - along
+                                   : 0.0f,
+                       side == 2   ? -(8 * tall) - 1.0f + along * 0.4f
+                       : side == 3 ? 8 * tall + 1.0f - along * 0.4f
+                                   : 0.0f,
                        8.0f};
         w.get<Transform>(cam)->position = eye;
         frames(g, w, 2);
@@ -1010,7 +1014,8 @@ TEST_CASE("mesh clusters: an instance its parent shears loses no cluster that is
             bool seen = false;
             for (std::size_t t = 0; !seen && t + 2 < c->triangles.size(); t += 3) {
                 Vec3 p[3];
-                for (int k = 0; k < 3; ++k) p[k] = model.transform_point(c->positions[c->triangles[t + std::size_t(k)]]);
+                for (int k = 0; k < 3; ++k)
+                    p[k] = model.transform_point(c->positions[c->triangles[t + std::size_t(k)]]);
                 const Vec3 n = cross(p[1] - p[0], p[2] - p[0]), to = eye - p[0];
                 if (!(dot(n, to) > 0.01f * length(n) * length(to))) continue;  // back facing, or edge on
                 for (const Vec3& v : p) {

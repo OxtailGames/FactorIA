@@ -115,8 +115,8 @@ TEST_CASE("assets.import: what the message about a stale cluster file says to do
     std::filesystem::copy_file(p.tmp.path / "source" / "grid.bin", p.file("assets/grid.bin"),
                                std::filesystem::copy_options::overwrite_existing);
 
-    const Json again = p.ok("assets.import", {{"source", "assets/grid.gltf"}, {"path", "assets/grid.gltf"},
-                                              {"overwrite", true}});
+    const Json again =
+        p.ok("assets.import", {{"source", "assets/grid.gltf"}, {"path", "assets/grid.gltf"}, {"overwrite", true}});
     const Json& made = again["details"]["clusters"];
     CHECK(made["triangles"] == 1152);
     REQUIRE(made.contains("file"));
