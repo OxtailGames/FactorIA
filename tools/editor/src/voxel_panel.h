@@ -76,6 +76,8 @@ private:
     void update_slice(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);
     void update_swatches(const VoxelUi& u, const VoxelDoc& doc);
     void run(const VoxelHost& host, std::string command, Json args);
+    // Before what was pressed in the same build: a text given up by a press on Remove is about what it was typed for.
+    void run_first(const VoxelHost& host, std::string command, Json args);
 
     std::vector<std::pair<std::string, std::string>> nodes_;
     std::vector<std::function<void()>> later_;  // commands, run when the panel is declared: they reload the document

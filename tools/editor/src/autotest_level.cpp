@@ -18,6 +18,8 @@
 #include "imgui_internal.h"
 #include "level_guides.h"
 #include "level_model.h"
+#include "level_panel.h"
+#include "sokol_app.h"
 #include "surface_pick.h"
 
 namespace fa::editor {
@@ -655,6 +657,17 @@ void Editor::at_section_L5(AtScript& at) {
         m->undo0 = undo_depth();
     });
     wait_until([this, built] { return at_panel_rect("Level") && level_.doc && built(); });
+    // the section starts closed and its header opens it: only then does the panel read the body for what it draws
+    wait_until([this] { return at_visible("lev:guides"); });
+    for (const auto type : {SAPP_EVENTTYPE_MOUSE_MOVE, SAPP_EVENTTYPE_MOUSE_DOWN, SAPP_EVENTTYPE_MOUSE_UP})
+        step(3, [this, type] {
+            const LevelPanel* panel = level_panel();
+            if (panel != nullptr && !panel->guides_shown()) inject_mouse(type, at_widget("lev:guides"));
+        });
+    step(1, [this] {
+        const LevelPanel* panel = level_panel();
+        at_check(panel != nullptr && panel->guides_shown(), "a press on the header opens the guides");
+    });
 
     // ---- the body: the guide entity gives it, the capsule fits under the 3 m ceiling
     step(1, [this, fit_at] {

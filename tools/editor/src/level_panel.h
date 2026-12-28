@@ -73,7 +73,7 @@ private:
     void mark(const char* name, std::string id);
     void take_keys(toolui::Ui& ui, std::string list);
     void run(const LevelHost& host, std::string command, Json args, std::function<void()> done = {});
-    void run_from(const LevelHost& host, const LevelDoc& next);
+    void run_from(const LevelHost& host, std::function<LevelDoc(const LevelDoc&)> edit);
     bool button(toolui::Ui& ui, const char* key, const char* node, const toolui::Text& name, const toolui::Text& tip,
                 bool enabled, const toolui::Text& reason);
     void set_slot(const LevelHost& host, const std::string& slot, const char* field, Json value);

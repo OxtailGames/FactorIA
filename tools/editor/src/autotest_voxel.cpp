@@ -311,7 +311,11 @@ void Editor::at_section_V1(AtScript& at) {
     snap("editor_voxel_panel.png");
     step(3, [this] {
         const VoxelPanel* panel = voxel_panel();
-        at_check(panel != nullptr && !panel->nodes().empty(), "the Voxel panel drew every mode");
+        bool slice = false;
+        if (panel != nullptr && shell_->shown("voxel"))
+            for (const auto& [name, id] : panel->nodes())
+                slice = slice || (name == "vox:canvas" && shell_->ui().find(id) != nullptr);
+        at_check(slice, "the Voxel panel drew every mode");
         at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 ||
                      voxel_.toolMode == VoxelToolMode::Off,
                  "the preview belongs to the document");

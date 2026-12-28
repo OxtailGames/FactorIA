@@ -109,6 +109,11 @@ void VoxelPanel::run(const VoxelHost& host, std::string command, Json args) {
     });
 }
 
+void VoxelPanel::run_first(const VoxelHost& host, std::string command, Json args) {
+    run(host, std::move(command), std::move(args));
+    std::rotate(later_.begin(), later_.end() - 1, later_.end());
+}
+
 void VoxelPanel::declare(toolui::Ui& ui, const VoxelHost& host) {
     nodes_.clear();
     later_.clear();
@@ -505,7 +510,7 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
         const toolui::TextFieldResult typed = toolui::text_field(ui, "name", name);
         ui.close();
         if (typed.committed && !typed.value.empty() && typed.value != doc.layers[static_cast<std::size_t>(named)].name)
-            run(host, "voxel.set_layer", voxel_set_layer_args(u.openPath, named, typed.value, -1));
+            run_first(host, "voxel.set_layer", voxel_set_layer_args(u.openPath, named, typed.value, -1));
         const int next = ui.focus() == fieldId ? named : u.sel.layer;
         if (next != nameLayer_) {
             nameLayer_ = next;
@@ -556,11 +561,22 @@ void VoxelPanel::declare_frames(toolui::Ui& ui, const VoxelHost& host, const Vox
             b.reason = reason;
             return toolui::button(ui, key, b).clicked;
         };
+        // The duration is read when the command runs: one typed just now is written first.
+        const auto add_frame = [&](int from) {
+            later_.push_back([&host, from] {
+                const VoxelUi& at = *host.state;
+                if (!host.run || !at.doc || at.doc->frames.empty()) return;
+                const int shown = std::clamp(at.sel.frame, 0, static_cast<int>(at.doc->frames.size()) - 1);
+                host.run(
+                    "voxel.add_frame",
+                    voxel_add_frame_args(at.openPath, from, at.doc->frames[static_cast<std::size_t>(shown)].duration));
+            });
+        };
         if (button("add", "vox:add-frame", "editor.voxel.addFrame"_k, host.editable, "editor.voxel.gameRuns"_k))
-            run(host, "voxel.add_frame", voxel_add_frame_args(u.openPath, -1, duration));
+            add_frame(-1);
         if (button("duplicate", "vox:duplicate-frame", "editor.voxel.duplicate"_k, host.editable,
                    "editor.voxel.gameRuns"_k))
-            run(host, "voxel.add_frame", voxel_add_frame_args(u.openPath, u.sel.frame, duration));
+            add_frame(u.sel.frame);
         if (button("remove", "vox:remove-frame", "editor.voxel.remove"_k, host.editable && count > 1,
                    count > 1 ? Text("editor.voxel.gameRuns"_k) : Text("editor.voxel.lastFrame"_k)))
             run(host, "voxel.remove_frame", voxel_remove_frame_args(u.openPath, u.sel.frame));
@@ -583,7 +599,7 @@ void VoxelPanel::declare_frames(toolui::Ui& ui, const VoxelHost& host, const Vox
         const toolui::NumberFieldResult r = toolui::number_field(ui, "duration", number);
         const float typed = static_cast<float>(std::clamp(r.value, 0.001, 3600.0));
         if (r.committed && typed != duration)
-            run(host, "voxel.set_frame", voxel_set_frame_args(u.openPath, u.sel.frame, typed));
+            run_first(host, "voxel.set_frame", voxel_set_frame_args(u.openPath, u.sel.frame, typed));
         ui.close();
         ui.edit_target(u.openPath);
     }

@@ -18,6 +18,8 @@ namespace {
 constexpr double kLevelPollSeconds = 0.3;               // how often the open file is looked at
 constexpr std::int64_t kLevelRereadBytes = 256 * 1024;  // a file up to this size is read and compared at every look
 
+constexpr double kLevelSceneSeconds = 0.25;  // a script writes a component without moving a revision
+
 // What the panel shows that something else than the panel changes: the viewport tool, a command, the scene.
 struct Seen {
     std::uint64_t docVersion = 0;
@@ -30,7 +32,16 @@ struct Seen {
     int checkFocus = -1;
     float body[6] = {};
     int from[6] = {};
-    bool operator==(const Seen&) const = default;
+};
+
+// What of the scene the panel shows, and the state of the scene it was read from: finding it walks entities.
+struct SceneRead {
+    const World* world = nullptr;
+    std::uint64_t revision = 0, list = 0, generation = 0, docVersion = 0;
+    std::size_t entities = 0;
+    bool guides = false, inScene = false;
+    double at = 0.0;
+    LevelBody body;
 };
 
 }  // namespace
@@ -39,6 +50,7 @@ struct LevelDock {
     LevelPanel panel;
     LevelHost host;
     Seen seen;
+    SceneRead scene;
 };
 
 LevelDock& Editor::level_dock() {
@@ -67,13 +79,13 @@ const LevelHost& Editor::level_host() {
     LevelDock& d = level_dock();
     d.host.state = &level_;
     d.host.editable = play_ == PlayState::Edit;
-    d.host.selectedDocument.clear();
-    if (engine_) {
-        const Entity sel = selected();
-        if (!sel.is_null())
-            if (const LevelGeometry* g = world().get<LevelGeometry>(sel)) d.host.selectedDocument = g->document;
-    }
-    d.host.inScene = engine_ && !level_geometry_entity().is_null();
+    const Entity sel = engine_ ? selected() : kNullEntity;
+    const LevelGeometry* shown = sel.is_null() ? nullptr : world().get<LevelGeometry>(sel);
+    if (!shown)
+        d.host.selectedDocument.clear();
+    else if (d.host.selectedDocument != shown->document)
+        d.host.selectedDocument = shown->document;
+    d.host.inScene = d.scene.inScene;
     d.host.checkRunning = level_check_running();
     d.host.checkStale = level_check_stale();
     return d.host;
@@ -83,6 +95,7 @@ LevelPanel* Editor::level_panel() { return levelDock_ ? &levelDock_->panel : nul
 
 void Editor::declare_level_panel() {
     LevelDock& d = level_dock();
+    d.scene.inScene = engine_ && !level_geometry_entity().is_null();
     d.panel.declare(shell_->ui(), level_host());
 }
 
@@ -92,29 +105,67 @@ void Editor::update_level_panel() {
     LevelUi& u = level_;
     if (!u.openPath.empty() && files_due(u.lastPollAt, u.seen, kLevelPollSeconds)) level_reload(false);
     LevelDock& d = level_dock();
+    const bool guides = d.panel.guides_shown();
+    const World& w = world();
+    SceneRead& sc = d.scene;
+    if (sc.world != &w || sc.revision != w.revision() || sc.list != w.list_revision() ||
+        sc.generation != w.scene_generation() || sc.entities != w.entity_count() || sc.docVersion != u.docVersion ||
+        sc.guides != guides || time_ < sc.at || time_ - sc.at >= kLevelSceneSeconds) {
+        sc = {&w,
+              w.revision(),
+              w.list_revision(),
+              w.scene_generation(),
+              u.docVersion,
+              w.entity_count(),
+              guides,
+              !level_geometry_entity().is_null(),
+              time_,
+              guides ? level_body() : LevelBody{}};
+    }
     const LevelHost& host = level_host();
     const LevelCheckJob* job = u.checkJob.get();
-    Seen now{u.docVersion,  u.openPath,      u.error,
-             u.noUndoNote,  u.selectedGroup, u.selectedSlot,
-             u.toolStatus,  u.checkNote,     host.selectedDocument,
-             u.selected,    u.toolMode,      u.snap,
-             host.editable, host.inScene,    job && job->done.load(std::memory_order_acquire),
-             u.checkShow,   u.guideCapsule,  u.guideStep,
-             u.guideJump,   u.guideReach,    u.guideSlope,
-             job,           u.checkFocus};
-    if (d.panel.guides_shown()) {
-        const LevelBody b = level_body();
+    // Compared in place: a still panel copies nothing.
+    Seen& seen = d.seen;
+    bool changed = false;
+    const auto take = [&changed](auto& kept, const auto& now) {
+        if (kept == now) return;
+        kept = now;
+        changed = true;
+    };
+    take(seen.docVersion, u.docVersion);
+    take(seen.openPath, u.openPath);
+    take(seen.error, u.error);
+    take(seen.noUndoNote, u.noUndoNote);
+    take(seen.selectedGroup, u.selectedGroup);
+    take(seen.selectedSlot, u.selectedSlot);
+    take(seen.toolStatus, u.toolStatus);
+    take(seen.checkNote, u.checkNote);
+    take(seen.selectedDocument, host.selectedDocument);
+    take(seen.selected, u.selected);
+    take(seen.toolMode, u.toolMode);
+    take(seen.snap, u.snap);
+    take(seen.editable, host.editable);
+    take(seen.inScene, host.inScene);
+    take(seen.checkDone, job && job->done.load(std::memory_order_acquire));
+    take(seen.checkShow, u.checkShow);
+    take(seen.capsule, u.guideCapsule);
+    take(seen.step, u.guideStep);
+    take(seen.jump, u.guideJump);
+    take(seen.reach, u.guideReach);
+    take(seen.slope, u.guideSlope);
+    take(seen.job, static_cast<const void*>(job));
+    take(seen.checkFocus, u.checkFocus);
+    if (guides) {
+        const LevelBody& b = sc.body;
         const float values[6] = {b.height, b.radius, b.stepHeight, b.slopeLimit, b.jumpHeight, b.reach};
         const LevelBodySource sources[6] = {b.heightFrom,     b.radiusFrom,     b.stepHeightFrom,
                                             b.slopeLimitFrom, b.jumpHeightFrom, b.reachFrom};
         for (int i = 0; i < 6; ++i) {
-            now.body[i] = values[i];
-            now.from[i] = static_cast<int>(sources[i]);
+            take(seen.body[i], values[i]);
+            take(seen.from[i], static_cast<int>(sources[i]));
         }
     }
-    if (now == d.seen) return;
-    d.seen = std::move(now);
-    shell_->ui().invalidate();
+    if (changed) shell_->ui().invalidate();
 }
 
 void Editor::level_forget_panel() {

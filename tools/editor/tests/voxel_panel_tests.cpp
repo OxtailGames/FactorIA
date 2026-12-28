@@ -274,3 +274,51 @@ TEST_CASE("the Voxel panel: a press on a button leaves the keys on the slice") {
     other.send(InputEvent::up(to.x, to.y, 90.3));
     CHECK(other.commands.size() == 1);
 }
+
+TEST_CASE("the Voxel panel: text left in a field is written before the button that took the keyboard acts") {
+    // a press and its release that arrive in one frame: the field gives its text up in the build that sees the click
+    const auto type_and_press = [](Window& w, const char* field, const char* text, const char* button) {
+        REQUIRE(w.node(field));
+        w.shell->reveal(std::string(w.node(field)->id));  // the frames are under the fold of a short panel
+        w.settle();
+        w.click(field);
+        CHECK(w.shell->ui().focus().starts_with(w.node(field)->id));
+        w.send(InputEvent::key_down(
+            UiKey::A, w.shell->ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl, w.time + 0.2));
+        w.send(InputEvent::typed(text));
+        CHECK(w.commands.empty());
+        const toolui::Node* n = w.node(button);
+        REQUIRE(n);
+        const fa::Vec2 at{n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f};
+        toolui::Ui& ui = w.shell->ui();
+        (void)ui.feed(InputEvent::move(at.x, at.y, w.time + 1.0));
+        (void)ui.feed(InputEvent::down(at.x, at.y, w.time + 1.0));
+        (void)ui.feed(InputEvent::up(at.x, at.y, w.time + 1.05));
+        w.settle();
+    };
+    {
+        Window w;
+        w.open(document(8, 4, 8, 3));
+        w.state.sel.layer = 1;
+        w.settle();
+        type_and_press(w, "vox:layer-name", "Roof", "vox:remove-layer");
+        REQUIRE(w.commands.size() == 2);
+        CHECK(w.commands[0].first == "voxel.set_layer");
+        CHECK(w.commands[0].second["layer"].get<int>() == 1);
+        CHECK(w.commands[0].second["name"].get<std::string>() == "Roof");
+        CHECK(w.commands[1].first == "voxel.remove_layer");
+        CHECK(w.commands[1].second["layer"].get<int>() == 1);
+    }
+    {
+        Window w;
+        w.open(document(8, 4, 8, 1, 3));
+        w.state.sel.frame = 1;
+        w.settle();
+        type_and_press(w, "vox:duration", "0.5", "vox:remove-frame");
+        REQUIRE(w.commands.size() == 2);
+        CHECK(w.commands[0].first == "voxel.set_frame");
+        CHECK(w.commands[0].second["frame"].get<int>() == 1);
+        CHECK(w.commands[1].first == "voxel.remove_frame");
+        CHECK(w.commands[1].second["frame"].get<int>() == 1);
+    }
+}

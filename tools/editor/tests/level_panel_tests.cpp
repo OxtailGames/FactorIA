@@ -312,3 +312,41 @@ TEST_CASE("the Blockout panel: the mode texts are the ones of the model") {
         CHECK(level["hint"][keys[std::size_t(i)]] == std::string(fa::editor::level_tool_mode_hint(mode)));
     }
 }
+
+TEST_CASE(
+    "the Blockout panel: a number left in a field and the button that took the keyboard both reach the document") {
+    Window w;
+    std::vector<fa::LevelDoc> written;
+    w.host.runFrom = [&w, &written](const std::string& command, const Json& args, const fa::LevelDoc& basis) {
+        w.commands.emplace_back(command, args);
+        CHECK(basis == *w.state.doc);
+        const auto doc = fa::parse_level_doc(args["doc"], "a.level.json");
+        REQUIRE(doc.ok());
+        written.push_back(*doc);
+        w.state.doc = std::make_shared<const fa::LevelDoc>(*doc);
+        ++w.state.docVersion;
+        return true;
+    };
+    auto doc = std::make_shared<fa::LevelDoc>(*document(2));
+    doc->guides = fa::LevelGuides{};
+    doc->guides->height = 2.0f;
+    w.open(doc);
+    w.section("lev:guides");
+    CHECK(w.panel.guides_shown());
+    w.click("lev:gridSize");
+    w.send(InputEvent::key_down(
+        UiKey::A, w.shell->ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl, w.time + 0.2));
+    w.send(InputEvent::typed("1.5"));
+    CHECK(w.commands.empty());
+    const toolui::Node* n = w.node("lev:clearGuides");
+    REQUIRE(n);
+    const fa::Vec2 at{n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f};
+    toolui::Ui& ui = w.shell->ui();
+    (void)ui.feed(InputEvent::move(at.x, at.y, w.time + 1.0));
+    (void)ui.feed(InputEvent::down(at.x, at.y, w.time + 1.0));
+    (void)ui.feed(InputEvent::up(at.x, at.y, w.time + 1.05));
+    w.settle();
+    REQUIRE(written.size() == 2);
+    CHECK(w.state.doc->gridSize == 1.5f);
+    CHECK_FALSE(w.state.doc->guides.has_value());
+}

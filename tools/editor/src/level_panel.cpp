@@ -208,11 +208,13 @@ void LevelPanel::run(const LevelHost& host, std::string command, Json args, std:
     });
 }
 
-// An edit that writes the whole document: refused when the file changed since it was read.
-void LevelPanel::run_from(const LevelHost& host, const LevelDoc& next) {
-    const std::shared_ptr<const LevelDoc> basis = host.state->doc;
-    later_.push_back([&host, basis, args = level_replace_args(host.state->openPath, next)] {
-        if (host.runFrom) host.runFrom("level.restore", args, *basis);
+// An edit that writes the whole document: refused when the file changed since it was read. It is made of the document as it
+// is when the command runs, so two edits of one build (a number given up by a press on a button) do not undo each other.
+void LevelPanel::run_from(const LevelHost& host, std::function<LevelDoc(const LevelDoc&)> edit) {
+    later_.push_back([&host, path = host.state->openPath, edit = std::move(edit)] {
+        const std::shared_ptr<const LevelDoc> basis = host.state->doc;
+        if (!host.runFrom || !basis || host.state->openPath != path) return;
+        host.runFrom("level.restore", level_replace_args(path, edit(*basis)), *basis);
     });
 }
 
@@ -419,9 +421,11 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
         const toolui::NumberFieldResult typed = toolui::number_field(ui, "grid", grid);
         const float size = static_cast<float>(std::clamp(typed.value, 0.001, 100.0));
         if (typed.committed && size != doc.gridSize) {
-            LevelDoc copy = doc;
-            copy.gridSize = size;
-            run_from(host, copy);
+            run_from(host, [size](const LevelDoc& now) {
+                LevelDoc copy = now;
+                copy.gridSize = size;
+                return copy;
+            });
         }
         ui.close();
 
@@ -440,13 +444,13 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
                 if (!(r.value >= lo && r.value <= hi) && host.warn)
                     host.warn(std::format("{} {:.4g} is outside {:g} to {:g}: it was set to {:g}.", which, given, lo,
                                           hi, std::clamp(r.value, lo, hi)));
-                run_from(host, level_set_guide(doc, which, given));
+                run_from(host, [which, given](const LevelDoc& now) { return level_set_guide(now, which, given); });
             }
             panel_note(ui, "source", literal_text(level_body_source_text(body, from)));
             if (optional && from == LevelBodySource::Document &&
                 button(ui, "clear", (std::string("lev:clear-") + which).c_str(), "editor.level.clear"_k,
                        "editor.level.clearTip"_k, host.editable, "editor.level.gameRuns"_k))
-                run_from(host, level_set_guide(doc, which, std::nullopt));
+                run_from(host, [which](const LevelDoc& now) { return level_set_guide(now, which, std::nullopt); });
             ui.close();
         };
         row("height", "lev:height", "editor.level.height"_k, "editor.level.heightTip"_k, body.height, body.heightFrom,
@@ -465,9 +469,11 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
         if (button(ui, "clear-guides", "lev:clearGuides", "editor.level.clearGuides"_k, "editor.level.clearGuidesTip"_k,
                    host.editable && doc.guides.has_value(),
                    host.editable ? Text("editor.level.noGuides"_k) : Text("editor.level.gameRuns"_k))) {
-            LevelDoc copy = doc;
-            copy.guides.reset();
-            run_from(host, copy);
+            run_from(host, [](const LevelDoc& now) {
+                LevelDoc copy = now;
+                copy.guides.reset();
+                return copy;
+            });
         }
         ui.close();
         mark("lev:capsule", ui.child_id("capsule"));
