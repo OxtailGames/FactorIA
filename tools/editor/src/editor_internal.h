@@ -2000,6 +2000,21 @@ public:
     void draw_ai_revert_dialog();
     void ai_revert_apply(bool includeShared);
     void ai_remember_scene(const std::string& checkpointId, bool dirty);  // the world as it is now, for ai_revert_apply
+    // What other chats' runs that overlapped or followed one (started at `startedAt`) changed, for plan_revert.
+    std::vector<RunRecord> ai_other_runs(const std::string& chatId, i64 startedAt);
+    // What a run changed, by entry, and the person's Keep and Undo (ai_changes_editor.cpp).
+    struct AiChangesState& ai_changes_state();  // the open project's (<project>/.factoria/ai/changes)
+    void ai_build_changes(const std::string& checkpoint, std::shared_ptr<const Json> before,
+                          std::shared_ptr<const Json> after, const CheckpointDiff& diff);
+    void ai_changes_host(struct AiPanelHost& host);
+    std::size_t ai_changes_signature();  // changes when the panel's change blocks must be built again
+    bool ai_changes_busy() const;        // a model is being made or read
+    // "keep", "undo", "redo", "open", "overwrite", "skip" or "cancel" on `count` entries from `first` of a run's item.
+    void ai_change_act(std::size_t item, std::size_t first, std::size_t count, const std::string& act);
+    enum class AiChangeAnswer { Ask, Overwrite, Skip };  // what to do with what changed since the run
+    void ai_change_apply(const std::string& chatId, std::size_t item, std::vector<std::size_t> entries, bool redo,
+                         AiChangeAnswer answer);
+    bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
     void ai_on_files_dropped();  // sokol file drop: images become pending attachments of the active chat
     void ai_attach_path(const std::string& path);
@@ -2517,8 +2532,9 @@ public:
     std::unordered_map<std::string, ImageSizeEntry> imageSizes_;
 
     // console
-    std::shared_ptr<class LogPanel> log_;    // what the toolkit's Log remembers (log_panel.cpp)
-    std::shared_ptr<struct AiDock> aiDock_;  // the AI Assistant panel and what it shows (ai_editor.h)
+    std::shared_ptr<class LogPanel> log_;               // what the toolkit's Log remembers (log_panel.cpp)
+    std::shared_ptr<struct AiDock> aiDock_;             // the AI Assistant panel and what it shows (ai_editor.h)
+    std::shared_ptr<struct AiChangesState> aiChanges_;  // what each run changed (ai_changes_editor.cpp)
 
     // validation / docs
     std::shared_ptr<struct ConsoleViews> views_;  // the Console's tabs, the plays' view and the validation report
@@ -2751,7 +2767,7 @@ public:
     // that checkpoint puts the world back as ONE undo step. Memory only; after a restart the scene is read from disk instead.
     struct SceneAtCheckpoint {
         std::string id, scenePath;
-        Json scene;
+        std::shared_ptr<const Json> scene;  // shared with the thread that reads what a run changed
         bool dirty = false;
     };
     std::vector<SceneAtCheckpoint> aiScenes_;

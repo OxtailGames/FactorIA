@@ -44,7 +44,7 @@ void Editor::ai_remember_scene(const std::string& checkpointId, bool dirty) {
     SceneAtCheckpoint s;
     s.id = checkpointId;
     s.scenePath = scenePath_;
-    s.scene = snapshot_state();
+    s.scene = std::make_shared<const Json>(snapshot_state());
     s.dirty = dirty;
     aiScenes_.push_back(std::move(s));
     if (aiScenes_.size() > kKeepScenes) aiScenes_.erase(aiScenes_.begin());
@@ -96,10 +96,13 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
     }
     const std::string sceneRel = project_relative(scenePath_, projectDir_);
     bool sceneChanged = false;
+    std::shared_ptr<const Json> now;
     auto remembered =
         std::find_if(aiScenes_.begin(), aiScenes_.end(), [&](const SceneAtCheckpoint& s) { return s.id == id; });
-    if (remembered != aiScenes_.end())
-        sceneChanged = remembered->scenePath != scenePath_ || remembered->scene != snapshot_state();
+    if (remembered != aiScenes_.end()) {
+        now = std::make_shared<const Json>(snapshot_state());
+        sceneChanged = remembered->scenePath != scenePath_ || *remembered->scene != *now;
+    }
     // The world is one for every chat: it differs from the start of this run also when another chat edited it. Only a run that
     // sent a scene command of its own (or no one else could have) gets the scene.
     if (overlapped && !own.contains(sceneRel)) sceneChanged = false;
@@ -108,6 +111,14 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
         close_tracker({});
         return;
     }
+    // The scene of before and after, for the entries of the change: the same one twice when this run left it alone,
+    // neither when the one of before is not held or was another scene.
+    std::shared_ptr<const Json> before, after;
+    if (remembered != aiScenes_.end() && remembered->scenePath == scenePath_) {
+        before = remembered->scene;
+        after = sceneChanged ? now : before;
+    }
+    ai_build_changes(id, std::move(before), std::move(after), changes);
     ChatItem it;
     it.kind = ChatItem::Kind::Run;
     it.checkpointId = id;
@@ -289,6 +300,33 @@ int Editor::ai_last_revertable_run() const {
     return -1;
 }
 
+std::vector<RunRecord> Editor::ai_other_runs(const std::string& chatId, i64 startedAt) {
+    std::vector<RunRecord> others;
+    if (startedAt > 0) {
+        for (AiChat& t : chat_.tabs) {
+            if (t.id == chatId) continue;
+            RunRecord rec;
+            rec.chat = t.title.empty() ? "New chat" : t.title;
+            bool any = false;
+            for (const ChatItem& r : t.items) {
+                if (r.kind != ChatItem::Kind::Run || !r.revertedBy.empty() || r.endedAt < startedAt) continue;
+                for (const auto* list : {&r.modified, &r.added, &r.deleted})
+                    rec.files.insert(list->begin(), list->end());
+                if (r.sceneChanged && !r.scenePath.empty()) rec.files.insert(r.scenePath);
+                any = true;
+            }
+            if (const AiRun* running = ai_run_of(t.id); running && running->active()) {
+                const std::set<std::string> touched = aiTouch_.touched(t.id);
+                rec.files.insert(touched.begin(), touched.end());
+                rec.running = true;
+                any = true;
+            }
+            if (any) others.push_back(std::move(rec));
+        }
+    }
+    return others;
+}
+
 void Editor::ai_revert_request(const std::string& chatId, int item) {
     AiChat* chat = chat_.find(chatId);
     if (!chat || item < 0 || static_cast<std::size_t>(item) >= chat->items.size() || !engine_) return;
@@ -313,30 +351,7 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
         if (!req.scene.empty()) req.own.insert(req.scene);
         // Other chats' runs that were going while this one was, or came after it: whatever they changed is in the checkpoint's
         // diff too. (A run saved before chats could run side by side has no start time: it is treated as alone.)
-        std::vector<RunRecord> others;
-        if (c.startedAt > 0) {
-            for (AiChat& t : chat_.tabs) {
-                if (t.id == chatId) continue;
-                RunRecord rec;
-                rec.chat = t.title.empty() ? "New chat" : t.title;
-                bool any = false;
-                for (const ChatItem& r : t.items) {
-                    if (r.kind != ChatItem::Kind::Run || !r.revertedBy.empty() || r.endedAt < c.startedAt) continue;
-                    for (const auto* list : {&r.modified, &r.added, &r.deleted})
-                        rec.files.insert(list->begin(), list->end());
-                    if (r.sceneChanged && !r.scenePath.empty()) rec.files.insert(r.scenePath);
-                    any = true;
-                }
-                if (const AiRun* running = ai_run_of(t.id); running && running->active()) {
-                    const std::set<std::string> touched = aiTouch_.touched(t.id);
-                    rec.files.insert(touched.begin(), touched.end());
-                    rec.running = true;
-                    any = true;
-                }
-                if (any) others.push_back(std::move(rec));
-            }
-        }
-        req.plan = plan_revert(req.own, req.scene, truncated, others);
+        req.plan = plan_revert(req.own, req.scene, truncated, ai_other_runs(chatId, c.startedAt));
     } else if (c.kind == ChatItem::Kind::Revert && !c.isUndo && !c.undone) {
         req.undo = true;
         req.target = c.safetyId;
@@ -518,7 +533,7 @@ void Editor::ai_revert_apply(bool includeShared) {
     if (restoreScene && remembered != aiScenes_.end() && remembered->scenePath == scenePath_) {
         undo_.push_back(UndoEntry::snapshot(worldBefore));
         redo_.clear();
-        restore_scene(remembered->scene);
+        restore_scene(*remembered->scene);
         dirty_ = remembered->dirty;
         lastEditKey_.clear();
     } else if (restoreScene) {
@@ -529,7 +544,7 @@ void Editor::ai_revert_apply(bool includeShared) {
     SceneAtCheckpoint before;
     before.id = safety;
     before.scenePath = pathBefore;
-    before.scene = worldBefore;
+    before.scene = std::make_shared<const Json>(worldBefore);
     before.dirty = dirtyBefore;
     aiScenes_.push_back(std::move(before));
     if (aiScenes_.size() > kKeepScenes) aiScenes_.erase(aiScenes_.begin());

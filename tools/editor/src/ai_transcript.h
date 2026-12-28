@@ -48,6 +48,10 @@ struct AiTranscriptHost {
     // The buttons under a block, asked again at each build: which ones there are must follow from what the block says.
     std::function<void(const AiBlock& block, std::vector<AiBlockButton>& out)> buttons;
     std::function<void(const AiBlock& block, const std::string& key)> press;
+    // Of a row of a run's changes: "keep", "undo" or "redo" its entries, or "open" what it names (an entity, a file).
+    std::function<void(const AiBlock& block, std::string_view act)> change;
+    // The world no longer holds what the run left in an entry (asked of the rows in sight only).
+    std::function<bool(const AiBlock& block)> stale;
     // A file dropped on the conversation.
     std::function<void(const std::string& path)> attach;
 };
@@ -131,6 +135,7 @@ private:
                         std::size_t i);
     void place(toolui::Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host);
     void input(toolui::Ui& ui, const AiConversation& conversation);
+    void declare_row(toolui::Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host, const Shown& at);
     void declare_block(toolui::Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host,
                        const Shown& at);
     void declare_menu(toolui::Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host);
@@ -151,7 +156,7 @@ private:
     std::vector<std::pair<std::string, std::string>> tracked_;
     std::unordered_map<std::uint64_t, int> feet_;  // rows of buttons that took another height than expected
     std::uint64_t moved_ = 0, build_ = 0, laidOut_ = 0, look_ = 0;
-    float scale_ = 1.0f, line_ = 18.0f, perLine_ = 60.0f;
+    float scale_ = 1.0f, line_ = 18.0f, perLine_ = 60.0f, row_ = 24.0f;
     int width_ = 0, view_ = 0;  // of the blocks and of the view, pixels
     int pad_ = 0;               // at the left of the blocks
 

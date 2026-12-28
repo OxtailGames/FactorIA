@@ -445,3 +445,159 @@ TEST_CASE("the conversation view: a selection dragged past the edge scrolls, and
     CHECK(window.still());
     CHECK(window.view.selected_text(window.conversation, false).starts_with("message 0"));
 }
+
+namespace {
+
+// A run that changed `fields` values of one entity, and a second entity with one.
+std::shared_ptr<const fa::editor::ChangeModel> run_model(std::size_t fields) {
+    auto m = std::make_shared<fa::editor::ChangeModel>();
+    m->checkpoint = "c1";
+    const auto group = [&](const char* entity, std::size_t count) {
+        fa::editor::ChangeGroup g;
+        g.entity = entity;
+        g.title = entity;
+        g.first = static_cast<std::uint32_t>(m->changes.size());
+        g.count = static_cast<std::uint32_t>(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            fa::editor::Change c;
+            c.group = static_cast<std::uint32_t>(m->groups.size());
+            c.component = entity;
+            c.field = "v" + std::to_string(i);
+            c.beforeText = "1";
+            c.afterText = "2";
+            m->changes.push_back(std::move(c));
+        }
+        m->groups.push_back(std::move(g));
+    };
+    group("player", fields);
+    group("crate", 1);
+    return m;
+}
+
+// The view of one run's changes.
+struct ChangeWindow : Window {
+    std::shared_ptr<const fa::editor::ChangeModel> model;
+    std::shared_ptr<fa::editor::ChangeMarks> marks = std::make_shared<fa::editor::ChangeMarks>();
+    std::vector<std::string> acts;
+
+    ChangeWindow(const char* name, std::size_t fields) : Window(name), model(run_model(fields)) {
+        ChatItem run = said(ChatItem::Kind::Run, "");
+        run.checkpointId = "c1";
+        run.modified = {"scripts/a.js"};
+        items = {run};
+        conversation.set_changes([this](const ChatItem&) { return fa::editor::AiChanges{model, marks, ""}; });
+        host.change = [this](const fa::editor::AiBlock& b, std::string_view act) {
+            acts.push_back(std::string(act) + " " + std::to_string(static_cast<int>(b.kind)) + " " +
+                           std::to_string(b.row));
+        };
+    }
+    const toolui::Node* row(const std::string& text) {
+        for (const toolui::Node& n : shell.ui().nodes())
+            if (n.kind == "aiChange" && n.name.starts_with(text)) return &n;
+        return nullptr;
+    }
+    std::string said_act(const char* act, fa::editor::AiBlockKind kind, int at) const {
+        return std::string(act) + " " + std::to_string(static_cast<int>(kind)) + " " + std::to_string(at);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the conversation view: a few changes are shown as rows, before -> after") {
+    using fa::editor::AiBlockKind;
+    ChangeWindow window("fa_ai_view_changes", 3);
+    window.settle();
+    CHECK(window.still());
+    REQUIRE(window.row("player"));
+    REQUIRE(window.row("player.v0: 1 -> 2"));
+    CHECK(window.row("crate.v0: 1 -> 2"));
+    // Nothing to press until a row is under the pointer or has the focus.
+    CHECK_FALSE(window.find(toolui::Role::Button, "Undo"));
+    const toolui::Node* row = window.row("player.v1");
+    REQUIRE(row);
+    const auto at = row->rect;
+    window.time += 1.0;
+    window.send(InputEvent::move(at.x + 4.0f, at.y + at.h * 0.5f, window.time));
+    REQUIRE(window.find(toolui::Role::Button, "Undo"));
+    CHECK(window.find(toolui::Role::Button, "Keep"));
+    CHECK_FALSE(window.find(toolui::Role::Button, "Put back"));
+    window.click(*window.find(toolui::Role::Button, "Undo"));
+    CHECK(window.acts == std::vector<std::string>{window.said_act("undo", AiBlockKind::ChangeEntry, 1)});
+    // A click on the row itself shows what changed: it undoes nothing.
+    window.acts.clear();
+    row = window.row("player.v2");
+    REQUIRE(row);
+    window.click(row->rect.x + 4.0f, row->rect.y + row->rect.h * 0.5f);
+    CHECK(window.acts == std::vector<std::string>{window.said_act("open", AiBlockKind::ChangeEntry, 2)});
+    // With the focus on the row, Enter shows it too and Tab reaches its buttons.
+    window.acts.clear();
+    window.press(UiKey::Enter);
+    CHECK(window.acts == std::vector<std::string>{window.said_act("open", AiBlockKind::ChangeEntry, 2)});
+    window.acts.clear();
+    window.press(UiKey::Tab);
+    window.press(UiKey::Enter);
+    CHECK(window.acts == std::vector<std::string>{window.said_act("keep", AiBlockKind::ChangeEntry, 2)});
+    CHECK(window.still());
+}
+
+TEST_CASE("the conversation view: an entry kept or undone says so, and only what fits it is offered") {
+    ChangeWindow window("fa_ai_view_marks", 3);
+    window.marks->set(0, fa::editor::ChangeMark::Undone);
+    window.settle();
+    const toolui::Node* row = window.row("player.v0");
+    REQUIRE(row);
+    window.time += 1.0;
+    window.send(InputEvent::move(row->rect.x + 4.0f, row->rect.y + row->rect.h * 0.5f, window.time));
+    CHECK(window.find(toolui::Role::Button, "Put back"));
+    CHECK_FALSE(window.find(toolui::Role::Button, "Undo"));
+    CHECK_FALSE(window.find(toolui::Role::Button, "Keep"));
+    CHECK(window.find(toolui::Role::Text, "Undone"));
+}
+
+TEST_CASE("the conversation view: 5,000 changes make the nodes of 50") {
+    std::array<std::size_t, 2> nodes{};
+    const std::array<std::size_t, 2> counts{50, 5000};
+    for (std::size_t n = 0; n < counts.size(); ++n) {
+        ChangeWindow window("fa_ai_view_many", counts[n]);
+        window.settle();
+        CHECK(window.still());
+        // Many changes start folded: one row for each entity.
+        CHECK(window.row("crate"));
+        CHECK_FALSE(window.row("player.v"));
+        std::size_t heading = 0;
+        while (heading < window.conversation.size() &&
+               window.conversation.block(heading).kind != fa::editor::AiBlockKind::ChangeGroup)
+            ++heading;
+        window.conversation.set_open(heading, true, window.items);
+        window.settle();
+        CHECK(window.still());
+        CHECK(window.view.following());
+        nodes[n] = window.shell.ui().nodes().size();
+        CHECK(window.row("player.v" + std::to_string(counts[n] - 1)));
+    }
+    CHECK(nodes[0] == nodes[1]);
+}
+
+TEST_CASE("the conversation view: a run without entries lists its files, and a question waits under its heading") {
+    using fa::editor::AiBlockKind;
+    ChangeWindow window("fa_ai_view_ask", 2);
+    const auto model = window.model;
+    window.model = nullptr;
+    window.settle();
+    REQUIRE(window.conversation.size() == 1);
+    CHECK(window.conversation.block(0).text.find("scripts/a.js") != std::string::npos);
+    window.model = model;
+    window.conversation.set_changes(
+        [&window](const ChatItem&) { return fa::editor::AiChanges{window.model, window.marks, "player / player.v0"}; });
+    std::vector<std::string> keys;
+    window.host.buttons = [&](const fa::editor::AiBlock& b, std::vector<fa::editor::AiBlockButton>&) {
+        if (b.kind == AiBlockKind::ChangeAsk) keys.push_back(b.text);
+    };
+    window.settle();
+    REQUIRE(window.conversation.size() > 2);
+    CHECK(window.conversation.block(0).kind == AiBlockKind::Change);
+    CHECK(window.conversation.block(0).row == 3);  // entries nobody has looked at
+    CHECK(window.conversation.block(1).kind == AiBlockKind::ChangeAsk);
+    CHECK(!keys.empty());
+    CHECK(keys.front() == "player / player.v0");
+}

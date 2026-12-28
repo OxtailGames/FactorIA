@@ -53,7 +53,7 @@ struct CheckpointRestored {
 // Where a checkpoint keeps the saved content of each of `paths` (project-relative), reading its list once: an empty
 // path in the result = the checkpoint holds no such file. For reading many files away from the editor's thread.
 Result<std::vector<std::filesystem::path>> checkpoint_objects(const std::string& projectDir, const std::string& id,
-                                                             const std::vector<std::string>& paths);
+                                                              const std::vector<std::string>& paths);
 
 Result<CheckpointCreated> checkpoint_create(const std::string& projectDir, const std::string& label);
 std::vector<CheckpointInfo> checkpoint_list(const std::string& projectDir);  // newest first

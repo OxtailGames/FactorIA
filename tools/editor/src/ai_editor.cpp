@@ -151,6 +151,7 @@ AiPanelHost Editor::ai_panel_host() {
     host.answer = [this](std::uint64_t id, AiAnswer answer) { ai_answer_card(id, answer); };
     host.revert = [this](std::size_t item) { ai_revert_request(chat_.current().id, static_cast<int>(item)); };
     host.undoRevert = host.revert;
+    ai_changes_host(host);
 
     const std::filesystem::path root = fs::path_from_utf8(projectDir_);
     const auto hasEntity = [this](const std::string& name) { return engine_ && !world().find(name).is_null(); };
@@ -240,6 +241,7 @@ std::size_t Editor::ai_panel_signature() {
                 (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) + (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
     mix(at, std::hash<float>()(aiInputH_));
+    mix(at, ai_changes_signature());
     const auto read = [&](const ai::AiConfig& cfg) { mix(at, hash(cfg.role(ai::kRoleOrchestrator).provider)); };
     if (!ai_with_project_config(read)) {
         std::lock_guard<std::mutex> lock(aiMu_);
@@ -407,6 +409,7 @@ void Editor::update_ai_panel() {
         wake_in(0.0, "ai");
     }
     if (d.thumbs.busy()) wake_in(0.03, "ai pictures");
+    if (ai_changes_busy()) wake_in(0.03, "ai changes");
 }
 
 void Editor::track_ai() {

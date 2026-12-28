@@ -38,12 +38,13 @@ struct ChangeLine {
 struct Change {
     ChangeKind kind = ChangeKind::Field;
     std::uint32_t group = 0;
-    std::string component, field;  // of a scene entry
-    Json before, after;            // see ChangeKind; a field's values with the defaults filled in
+    std::string component, field;       // of a scene entry
+    Json before, after;                 // see ChangeKind; a field's values with the defaults filled in
     std::string beforeText, afterText;  // a field's values as read by a person
-    bool tooLarge = false;  // the values were not kept: this entry cannot be undone alone
-    int count = 0;          // fields of a component, or components of an added or removed entity
-    int children = 0;       // of an added or removed entity
+    bool tooLarge = false;              // the values were not kept: this entry cannot be undone alone
+    bool colour = false;                // of a colour field: the texts are #rrggbb or #rrggbbaa
+    int count = 0;                      // fields of a component, or components of an added or removed entity
+    int children = 0;                   // of an added or removed entity
     // A file.
     ChangeFileState file = ChangeFileState::Modified;
     bool text = false;
@@ -68,8 +69,8 @@ struct ChangeModel {
     std::string checkpoint, scenePath;
     std::vector<ChangeGroup> groups;
     std::vector<Change> changes;
-    std::size_t omitted = 0;  // entries past the limit
-    bool noScene = false;     // the scene of before the run is not kept any more: only files are listed
+    std::size_t omitted = 0;    // entries past the limit
+    bool noScene = false;       // the scene of before the run is not kept any more: only files are listed
     bool noCheckpoint = false;  // the checkpoint is gone: nothing to compare the files with
 };
 
@@ -86,7 +87,7 @@ struct ChangeMarks {
 
 struct ChangeLimits {
     std::size_t entries = 10000;
-    std::size_t valueBytes = 4u << 20;  // of before and after values kept in all
+    std::size_t valueBytes = 4u << 20;   // of before and after values kept in all
     std::size_t textBytes = 256u << 10;  // a longer text file is listed by size only
     std::size_t diffLines = 200;         // kept of one file's diff
     std::size_t diffBytes = 1u << 20;    // of diff lines kept in all
@@ -127,10 +128,10 @@ struct ChangeStep {
     Json args;
 };
 struct ChangePlan {
-    std::vector<ChangeStep> steps;      // in the order to run them
-    std::vector<std::size_t> scene;     // the entries the steps cover (or that are already as asked)
-    std::vector<std::size_t> files;     // file entries: the caller restores them
-    std::vector<std::size_t> changed;   // entries whose value is no longer the one that was left: ask before writing
+    std::vector<ChangeStep> steps;        // in the order to run them
+    std::vector<std::size_t> scene;       // the entries the steps cover (or that are already as asked)
+    std::vector<std::size_t> files;       // file entries: the caller restores them
+    std::vector<std::size_t> changed;     // entries whose value is no longer the one that was left: ask before writing
     std::vector<std::size_t> impossible;  // entries that cannot be done (gone, too large)
 };
 // Undo (`redo` false) or put back the entries, against what the world holds now. Entries already in the state asked for

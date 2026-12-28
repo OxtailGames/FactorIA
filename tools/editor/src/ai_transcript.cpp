@@ -46,11 +46,18 @@ bool mono(AiBlockKind k) {
 }
 bool welled(AiBlockKind k) { return k == AiBlockKind::Code || k == AiBlockKind::Tool; }
 bool folding(const AiBlock& b) { return b.kind == AiBlockKind::Tool || b.kind == AiBlockKind::Thinking || b.folds; }
-bool warning(const AiBlock& b) { return b.kind == AiBlockKind::Info && b.isError; }
+bool warning(const AiBlock& b) {
+    return (b.kind == AiBlockKind::Info && b.isError) || b.kind == AiBlockKind::ChangeAsk;
+}
+bool change_row(const AiBlock& b) {
+    return b.kind == AiBlockKind::ChangeGroup || b.kind == AiBlockKind::ChangeEntry ||
+           b.kind == AiBlockKind::ChangeNote;
+}
 bool headed(const AiBlock& b) {
-    return folding(b) || (b.kind == AiBlockKind::Code && !b.continued) || (warning(b) && !b.continued) ||
-           b.kind == AiBlockKind::Change || b.kind == AiBlockKind::Revert || b.kind == AiBlockKind::Permission ||
-           b.kind == AiBlockKind::Candidates;
+    if (change_row(b)) return false;
+    return folding(b) || b.kind == AiBlockKind::ChangeAsk || (b.kind == AiBlockKind::Code && !b.continued) ||
+           (warning(b) && !b.continued) || b.kind == AiBlockKind::Change || b.kind == AiBlockKind::Revert ||
+           b.kind == AiBlockKind::Permission || b.kind == AiBlockKind::Candidates;
 }
 
 toolui::Text headline(const AiBlock& b) {
@@ -63,6 +70,11 @@ toolui::Text headline(const AiBlock& b) {
         case AiBlockKind::Thinking: return "editor.ai.block.thinking"_k;
         case AiBlockKind::Code: return b.info.empty() ? "editor.ai.block.code"_k : toolui::literal_text(b.info);
         case AiBlockKind::Change:
+            if (b.changes)  // `row`: the entries the person has not kept or taken back
+                return {b.reverted ? "editor.ai.changes.reverted"_k
+                        : !b.row   ? "editor.ai.changes.seen"_k
+                                   : "editor.ai.changes.title"_k,
+                        Json{{"count", b.changes->changes.size()}}};
             if (!b.files) return b.reverted ? "editor.ai.block.sceneReverted"_k : "editor.ai.block.scene"_k;
             return {b.reverted       ? "editor.ai.block.changeReverted"_k
                     : b.sceneChanged ? "editor.ai.block.changeScene"_k
@@ -70,6 +82,7 @@ toolui::Text headline(const AiBlock& b) {
                     Json{{"count", b.files}}};
         case AiBlockKind::Revert: return b.undone ? "editor.ai.block.revertUndone"_k : "editor.ai.block.revert"_k;
         case AiBlockKind::Info: return "editor.ai.block.warning"_k;
+        case AiBlockKind::ChangeAsk: return "editor.ai.changes.ask"_k;
         default: return toolui::literal_text(b.info);
     }
 }
@@ -132,6 +145,7 @@ std::size_t AiTranscript::Heights::find(double y) const {
 }
 
 float AiTranscript::guess(const AiBlock& b) const {
+    if (change_row(b)) return row_;
     float lines = 0.0f;
     if (!b.text.empty()) {
         std::size_t breaks = 0;
@@ -188,6 +202,12 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
     out.look = look_;
     out.key = "b" + std::to_string(b.item) + "." + std::to_string(b.sub);
     out.name = name_of(b);
+    if (change_row(b)) {  // one line of a fixed height: nothing to lay out
+        out.body = px(theme.size(toolui::Size::Control));
+        out.height = out.body;
+        heights_.set(i, float(out.height));
+        return out;
+    }
     out.above = px(theme.space(b.kind == AiBlockKind::Speaker ? Space::X12 : b.continued ? Space::X2 : Space::X6));
     if (b.continued && (b.kind == AiBlockKind::Code || b.kind == AiBlockKind::Table || b.kind == AiBlockKind::List ||
                         b.kind == AiBlockKind::Paragraph))
@@ -732,6 +752,245 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
     ui.close();
 }
 
+// ---- the rows of a run's changes -------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::size_t kTip = 1500;  // bytes of one value in a row's tooltip
+
+std::optional<Color> colour_of(const std::string& text) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != '#') return std::nullopt;
+    std::uint32_t v = 0;
+    for (std::size_t i = 1; i < text.size(); ++i) {
+        const char c = text[i];
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (d < 0) return std::nullopt;
+        v = v * 16 + static_cast<std::uint32_t>(d);
+    }
+    if (text.size() == 7) v = (v << 8) | 0xFFu;
+    const auto byte = [v](int shift) { return static_cast<float>((v >> shift) & 0xFFu) / 255.0f; };
+    return Color(byte(24), byte(16), byte(8), byte(0));
+}
+
+std::string whole_value(const Json& v, const std::string& read) {
+    std::string out = v.is_string()                             ? v.get<std::string>()
+                      : v.is_structured() && read.size() >= 200 ? v.dump(-1, ' ', false, Json::error_handler_t::replace)
+                                                                : read;
+    if (out.size() <= kTip) return out;
+    std::size_t end = kTip;
+    while (end > 0 && (static_cast<unsigned char>(out[end]) & 0xC0) == 0x80) --end;
+    return out.substr(0, end) + "...";
+}
+
+void swatch(Ui& ui, std::string_view key, Color colour, float scale) {
+    const toolui::Theme& theme = ui.theme();
+    const float side = theme.size(toolui::Size::Box);
+    auto canvas = std::make_shared<toolui::Canvas>();
+    canvas->width = canvas->height = std::round(side * scale);
+    toolui::CanvasOp box;
+    box.kind = toolui::CanvasOp::Kind::Box;
+    box.color = colour;
+    box.radius = theme.radius(toolui::Radius::Small) * scale;
+    box.p[0] = {0.0f, 0.0f};
+    box.p[1] = {canvas->width, canvas->height};
+    canvas->ops.push_back(box);
+    toolui::CanvasOp line = box;
+    line.kind = toolui::CanvasOp::Kind::Border;
+    line.color = theme.color(ColorRole::LineStrong);
+    line.width = std::max(1.0f, std::round(scale));
+    canvas->ops.push_back(line);
+    NodeDesc node;
+    node.kind = "aiSwatch";
+    node.canvas = std::move(canvas);
+    node.layout.width = node.layout.height = node.canvas->width / scale;
+    node.layout.shrink = 0.0f;
+    ui.leaf(key, node);
+}
+
+}  // namespace
+
+// A group (an entity, the scene's settings, a file), one of its entries, or the note of what is left out. The buttons
+// are there while the pointer or the keyboard is on the row.
+void AiTranscript::declare_row(Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host,
+                               const Shown& at) {
+    const AiBlock& b = conversation.block(at.index);
+    const Laid& laid = *at.laid;
+    const toolui::Theme& theme = ui.theme();
+    const float height = float(laid.height) / scale_;
+    toolui::TextLook dim;
+    dim.font = FontStep::Small;
+    const auto words = [&](std::string_view key, const toolui::Text& text, const toolui::TextLook& look, float grow) {
+        toolui::Layout layout;
+        layout.grow = grow;
+        layout.shrink = 1.0f;
+        layout.minWidth = 0.0f;
+        ui.text(key, text, look, layout);
+    };
+
+    NodeDesc row;
+    row.kind = "aiChange";
+    row.layout.direction = toolui::Direction::Row;
+    row.layout.width = float(width_) / scale_;
+    row.layout.height = row.layout.minHeight = height;
+    row.layout.shrink = 0.0f;
+    row.layout.align = toolui::Align::Center;
+    row.layout.gap = Space::X6;
+    row.layout.paddingX = Space::X8;
+    const std::string id = ui.child_id(laid.key);
+    if (b.kind == AiBlockKind::ChangeNote || !b.changes) {
+        ui.open(laid.key, row);
+        words("note",
+              {b.info == "noScene"        ? "editor.ai.changes.noScene"_k
+               : b.info == "noCheckpoint" ? "editor.ai.changes.noCheckpoint"_k
+                                          : "editor.ai.changes.omitted"_k,
+               Json{{"count", b.files}}},
+              dim, 1.0f);
+        ui.close();
+        return;
+    }
+    const ChangeModel& m = *b.changes;
+    const ChangeMarks none;
+    const ChangeMarks& marks = b.marks ? *b.marks : none;
+    const bool group = b.kind == AiBlockKind::ChangeGroup;
+    if (group ? b.row >= m.groups.size() : b.row >= m.changes.size()) return;
+
+    // The marks of what the row stands for.
+    std::size_t first = b.row, count = 1;
+    if (group) {
+        first = m.groups[b.row].first;
+        count = std::min<std::size_t>(m.groups[b.row].count, m.changes.size() - std::min(m.changes.size(), first));
+    }
+    std::size_t kept = 0, undone = 0;
+    for (std::size_t i = first; i < first + count; ++i) {
+        kept += marks.of(i) == ChangeMark::Kept;
+        undone += marks.of(i) == ChangeMark::Undone;
+    }
+
+    const auto within = [&id](const std::string& node) {
+        return node.starts_with(id) && (node.size() == id.size() || node[id.size()] == '/');
+    };
+    const bool hot = within(ui.focus()) || within(ui.hot());
+
+    row.role = toolui::Role::Row;
+    row.name = toolui::literal_text(laid.name);
+    row.input.click = row.input.focus = row.input.hover = true;
+    row.decor.skin = toolui::Skin::Row;
+    if (!group) {
+        const Change& c = m.changes[b.row];
+        if (c.kind == ChangeKind::Field)
+            row.tooltip =
+                toolui::literal_text(c.component + "." + c.field + "\n" + whole_value(c.before, c.beforeText) +
+                                     "\n-> " + whole_value(c.after, c.afterText));
+    }
+    ui.open(laid.key, row);
+    if (ui.response(id).clicked()) {
+        ui.set_focus(id);  // the view takes it for a press on its text: a row keeps it, for Enter and Tab
+        if (host.change) host.change(b, "open");
+    }
+
+    if (group) {
+        const ChangeGroup& g = m.groups[b.row];
+        if (b.folds) {
+            toolui::ButtonProps fold;
+            fold.name = g.title.empty() ? toolui::Text("editor.ai.changes.settings"_k) : toolui::literal_text(g.title);
+            fold.icon = b.open ? toolui::Icon::ChevronDown : toolui::Icon::ChevronRight;
+            fold.bare = true;
+            if (toolui::button(ui, "fold", fold).clicked && host.fold) {
+                leave_end(conversation);
+                host.fold(at.index, !b.open);
+                ui.invalidate();
+            }
+        }
+        toolui::TextLook strong;
+        strong.bold = true;
+        words("title", g.settings ? toolui::Text("editor.ai.changes.settings"_k) : toolui::literal_text(b.text), strong,
+              1.0f);
+        if (!g.isFile) words("count", {"editor.ai.changes.entries"_k, Json{{"count", count}}}, dim, 0.0f);
+    } else {
+        const Change& c = m.changes[b.row];
+        NodeDesc indent;
+        indent.layout.width = theme.space(Space::X16);
+        indent.layout.shrink = 0.0f;
+        ui.leaf("indent", indent);
+        const std::string what = c.field.empty() ? c.component : c.component + "." + c.field;
+        const auto kind = [&](const toolui::Text& text) { words("kind", text, toolui::TextLook{}, 1.0f); };
+        switch (c.kind) {
+            case ChangeKind::Field: {
+                words("what", toolui::literal_text(what), dim, 0.0f);
+                const std::optional<Color> was = c.colour ? colour_of(c.beforeText) : std::nullopt;
+                const std::optional<Color> is = c.colour ? colour_of(c.afterText) : std::nullopt;
+                if (was) swatch(ui, "wasColour", *was, scale_);
+                words("was", toolui::literal_text(c.tooLarge ? std::string("...") : c.beforeText), dim, 0.0f);
+                NodeDesc arrow;
+                arrow.decor.icon = toolui::Icon::ChevronRight;
+                arrow.decor.ink = ColorRole::TextDim;
+                arrow.layout.width = arrow.layout.height = theme.size(toolui::Size::Box);
+                arrow.layout.shrink = 0.0f;
+                ui.leaf("to", arrow);
+                if (is) swatch(ui, "isColour", *is, scale_);
+                words("is", toolui::literal_text(c.tooLarge ? std::string("...") : c.afterText), toolui::TextLook{},
+                      1.0f);
+                break;
+            }
+            case ChangeKind::ComponentAdded:
+                kind({"editor.ai.changes.componentAdded"_k, Json{{"name", c.component}}});
+                break;
+            case ChangeKind::ComponentRemoved:
+                kind({"editor.ai.changes.componentRemoved"_k, Json{{"name", c.component}}});
+                break;
+            case ChangeKind::EntityAdded: kind({"editor.ai.changes.entityAdded"_k, Json{{"count", c.children}}}); break;
+            case ChangeKind::EntityRemoved:
+                kind({"editor.ai.changes.entityRemoved"_k, Json{{"count", c.children}}});
+                break;
+            case ChangeKind::EntityMoved:
+                if (c.beforeText != c.afterText)
+                    kind({"editor.ai.changes.reparented"_k, Json{{"from", c.beforeText}, {"to", c.afterText}}});
+                else
+                    kind("editor.ai.changes.reordered"_k);
+                break;
+            case ChangeKind::File: words("what", toolui::literal_text(laid.name), dim, 1.0f); break;
+        }
+        if (!b.reverted && marks.of(b.row) != ChangeMark::Undone && host.stale && host.stale(b)) {
+            NodeDesc sign;
+            sign.kind = "aiSign";
+            sign.role = toolui::Role::Text;
+            sign.name = "editor.ai.changes.stale"_k;
+            sign.tooltip = "editor.ai.changes.stale"_k;
+            sign.decor.icon = toolui::Icon::Warning;
+            sign.decor.tip = true;
+            sign.input.hover = true;
+            sign.layout.width = sign.layout.height = theme.size(toolui::Size::Box);
+            sign.layout.shrink = 0.0f;
+            ui.leaf("stale", sign);
+        }
+    }
+
+    if (!b.reverted) {
+        if (undone == count)
+            words("mark", "editor.ai.changes.undone"_k, dim, 0.0f);
+        else if (kept + undone == count)
+            words("mark", "editor.ai.changes.kept"_k, dim, 0.0f);
+        const auto act = [&](const char* key, const toolui::Text& name, const toolui::Text& tip, toolui::Icon icon) {
+            toolui::ButtonProps props;
+            props.name = name;
+            props.tooltip = tip;
+            props.icon = icon;
+            props.bare = true;
+            const std::string button = ui.child_id(key);
+            tracked_.emplace_back(std::string("ai:change:") + key, button);
+            if (toolui::button(ui, key, props).clicked && host.change) host.change(b, key);
+        };
+        if (hot) {
+            if (kept + undone < count)
+                act("keep", "editor.ai.changes.keep"_k, "editor.ai.changes.keepTip"_k, toolui::Icon::Check);
+            if (undone < count)
+                act("undo", "editor.ai.changes.undo"_k, "editor.ai.changes.undoTip"_k, toolui::Icon::Undo);
+            if (undone > 0) act("redo", "editor.ai.changes.redo"_k, "editor.ai.changes.redoTip"_k, toolui::Icon::Redo);
+        }
+    }
+    ui.close();
+}
+
 void AiTranscript::declare_menu(Ui& ui, const AiConversation& conversation, const AiTranscriptHost&) {
     if (!menu_.empty()) {
         toolui::PopupMenuProps popup;
@@ -839,6 +1098,7 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
     look_ = look;
     scale_ = s;
     line_ = theme.font(FontStep::Body) * s * 1.35f;
+    row_ = std::round(theme.size(toolui::Size::Control) * s);
     const float bar = theme.size(toolui::Size::Bar);
     const Rect was = ui.last_rect(rootId_);
     const int pad = static_cast<int>(std::lround(theme.space(Space::X12) * s));
@@ -896,7 +1156,12 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
             ui.leaf(at, hint);
         }
     }
-    for (const Shown& one : shown_) declare_block(ui, conversation, host, one);
+    for (const Shown& one : shown_) {
+        if (change_row(conversation.block(one.index)))
+            declare_row(ui, conversation, host, one);
+        else
+            declare_block(ui, conversation, host, one);
+    }
     ui.close();
     // In logical units: the first block starts above the view by what is left of it.
     ui.set_scroll(rootId_ + "/body", {0.0f, shown_.empty() ? 0.0f : float(-shown_.front().top) / s});

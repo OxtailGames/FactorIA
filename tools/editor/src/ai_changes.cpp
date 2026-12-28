@@ -47,7 +47,9 @@ std::size_t weight(const Json& v, std::size_t limit) {
 // An entity field that names nobody is null or "" depending on who wrote it.
 bool same_value(const Json& a, const Json& b) {
     if (a == b) return true;
-    const auto nobody = [](const Json& v) { return v.is_null() || (v.is_string() && v.get_ref<const std::string&>().empty()); };
+    const auto nobody = [](const Json& v) {
+        return v.is_null() || (v.is_string() && v.get_ref<const std::string&>().empty());
+    };
     return nobody(a) && nobody(b);
 }
 
@@ -141,7 +143,9 @@ std::string value_text(const FieldInfo* f, const Json& v, const Flat& names) {
         if (f && f->kind == FieldKind::Entity && !s.empty()) return entity_label(names, names, s);
         return cut_utf8(s, kValueText);
     }
-    if (v.is_number()) return number_text(v);
+    // The unit the Inspector shows.
+    const char* const unit = f && f->doc.find("degrees") != std::string::npos ? "\xC2\xB0" : "";
+    if (v.is_number()) return number_text(v) + unit;
     if (f && f->kind == FieldKind::Color) {
         float ch[4] = {0, 0, 0, 1};
         bool plain = v.is_array() && (v.size() == 3 || v.size() == 4);
@@ -164,7 +168,7 @@ std::string value_text(const FieldInfo* f, const Json& v, const Flat& names) {
     }
     if (v.is_array() && v.size() <= 4 && std::all_of(v.begin(), v.end(), [](const Json& x) { return x.is_number(); })) {
         std::string out;
-        for (const Json& x : v) out += (out.empty() ? "" : ", ") + number_text(x);
+        for (const Json& x : v) out += (out.empty() ? "" : ", ") + number_text(x) + unit;
         return out;
     }
     if (weight(v, kValueText * 4) > kValueText * 4)
@@ -222,6 +226,7 @@ struct Builder {
         c.after = is;
         c.beforeText = value_text(info, was, before);
         c.afterText = value_text(info, is, after);
+        c.colour = info && info->kind == FieldKind::Color;
         add(std::move(c));
     }
 
@@ -354,8 +359,7 @@ struct Builder {
             const std::size_t n = static_cast<std::size_t>(in.gcount());
             if (!n) break;
             sha.update(chunk.data(), n);
-            if (text.size() <= limits.textBytes)
-                text.append(chunk, 0, std::min(n, limits.textBytes + 1 - text.size()));
+            if (text.size() <= limits.textBytes) text.append(chunk, 0, std::min(n, limits.textBytes + 1 - text.size()));
             size += n;
         }
         hash = sha.finish_hex();
@@ -383,8 +387,8 @@ struct Builder {
             c.text = true;
             const std::size_t room = limits.diffBytes > diffBytes ? limits.diffBytes - diffBytes : 0;
             const std::size_t maxLines = std::min(limits.diffLines, room / std::max<std::size_t>(limits.lineBytes, 1));
-            c.linesCut = !diff_text_lines(a, b, maxLines, limits.lineBytes, c.linesAdded, c.linesRemoved, c.lines,
-                                          cancel);
+            c.linesCut =
+                !diff_text_lines(a, b, maxLines, limits.lineBytes, c.linesAdded, c.linesRemoved, c.lines, cancel);
             for (const ChangeLine& l : c.lines) diffBytes += l.text.size() + 1;
         }
         add(std::move(c));
@@ -496,7 +500,8 @@ bool diff_text_lines(const std::string& before, const std::string& after, std::s
     return true;
 }
 
-ChangeModel build_change_model(const ChangeSource& source, const ChangeLimits& limits, const std::atomic<bool>* cancel) {
+ChangeModel build_change_model(const ChangeSource& source, const ChangeLimits& limits,
+                               const std::atomic<bool>* cancel) {
     ChangeModel out;
     out.checkpoint = source.checkpoint;
     out.scenePath = source.scenePath;
@@ -521,8 +526,8 @@ ChangeModel build_change_model(const ChangeSource& source, const ChangeLimits& l
 // ---- kept on disk -------------------------------------------------------------------------------------------------
 
 namespace {
-constexpr const char* kKinds[] = {"field",       "componentAdded", "componentRemoved", "entityAdded",
-                                  "entityRemoved", "entityMoved",    "file"};
+constexpr const char* kKinds[] = {
+    "field", "componentAdded", "componentRemoved", "entityAdded", "entityRemoved", "entityMoved", "file"};
 constexpr const char* kStates[] = {"modified", "added", "deleted"};
 constexpr char kMarks[] = {'.', 'k', 'u'};  // by ChangeMark
 
@@ -561,6 +566,7 @@ Json change_model_json(const ChangeModel& m) {
             if (!c.beforeText.empty()) j["beforeText"] = c.beforeText;
             if (!c.afterText.empty()) j["afterText"] = c.afterText;
             if (c.tooLarge) j["tooLarge"] = true;
+            if (c.colour) j["colour"] = true;
             if (c.count) j["count"] = c.count;
             if (c.children) j["children"] = c.children;
             if (c.kind == ChangeKind::File) {
@@ -623,6 +629,7 @@ ChangeModel change_model_from_json(const Json& j) {
             c.beforeText = string_member(cj, "beforeText");
             c.afterText = string_member(cj, "afterText");
             c.tooLarge = bool_member(cj, "tooLarge");
+            c.colour = bool_member(cj, "colour");
             c.count = int_member(cj, "count");
             c.children = int_member(cj, "children");
             c.file = static_cast<ChangeFileState>(std::max(0, index_of(kStates, string_member(cj, "state"))));
@@ -835,7 +842,8 @@ ChangePlan plan_change(const ChangeModel& m, std::span<const std::size_t> entrie
         if (target.is_null() ? !has : (has && now == target)) continue;
         if (left.is_null() ? has : (!has || now != left)) plan.changed.push_back(i);
         if (target.is_null()) {
-            removals.push_back({"scene.remove_component", Json::object({{"id", g.entity}, {"component", c.component}})});
+            removals.push_back(
+                {"scene.remove_component", Json::object({{"id", g.entity}, {"component", c.component}})});
         } else {
             set(g.entity, c.component, target);
         }
