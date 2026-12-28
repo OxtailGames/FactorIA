@@ -1723,26 +1723,30 @@ public:
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
-    // Project trust (trust_dialog.cpp, docs/editor/EDITOR_SETUP.md "Project trust"): the modal "This project wants to run code on your computer".
+    // Project trust (trust_dialog.cpp, docs/editor/EDITOR_SETUP.md "Project trust"): the page "Project trust" of the Settings
+    // window, and the question asked over the editor when a project is opened.
     // boot() reads the status once (trust_check_after_boot); a project that is not trusted and has plugins, or tools and tests that
-    // ask for more than {read, state}, opens the modal over the editor. Trust this version / this folder records it and reopens the
-    // project (the plugins are loaded by the engine's init, which runs before this window exists: the reopen is what makes the grant
-    // count); Not now leaves the project open as it is. File > Project Trust... shows the same window for any project.
+    // ask for more than {read, state}, opens the question. Trust this version / this folder records it and reopens the
+    // project so the engine loads what was held back; Not now leaves the project open as it is. File > Project Trust... opens
+    // the page for any project.
     // The check hashes what the project would run, so it runs on a worker thread (trust_check_start): "Checking the project's
-    // code..." shows meanwhile and the modal opens when it is done. trust_check_join (boot, before the old project goes;
+    // code..." shows meanwhile and the question opens when it is done. trust_check_join (boot, before the old project goes;
     // ~Editor) waits for it and drops its result. trust_check_pending(): a check runs or waits to run; what acts on trust_
     // (the autotest, a plugin's or a test's gate) waits until it is false.
     enum class TrustCheck {
         Menu,
         Boot,
         Quiet
-    };  // open the window / open the modal if it must ask / only refresh trust_
+    };  // the menu's / ask if it must / only refresh trust_
     void trust_check_after_boot();
     void trust_check_start(TrustCheck why);
-    void trust_check_poll();  // every frame (draw_trust_window): takes a finished check's status
+    void trust_check_poll();  // every frame (build_ui): takes a finished check's status
     void trust_check_join();
     bool trust_check_pending() const { return trustChecking_; }
-    void draw_trust_window();  // trust_dialog.cpp
+    void settings_trust_page(SettingsForm& form);
+    // The "checking" note and the question of an opened project, over the editor; {name, node id} of their widgets.
+    void declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes);
+    void run_trust_act();  // after the build: what a button of either asked for
     void trust_grant(TrustMode mode);
     // "Not now" of the record question (trust_prompt_state.h): the editor's own folder for it ("" when it has none to
     // use), and the answer for the project of trust_.
@@ -1765,7 +1769,7 @@ public:
     TrustCheck trustWhy_ = TrustCheck::Quiet;        // UI thread: why the running check was started
     std::optional<TrustCheck> trustNext_;            // UI thread: asked while one ran, started when it ends
     ProjectTrustStatus trust_;  // the status read when the project opened (or after a grant / forget)
-    bool trustShown_ = false;   // the window is open (asked by boot, or by the menu)
+    bool trustShown_ = false;   // the question is up (asked when the project opened)
     bool trustAsked_ =
         false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
     std::string trustError_;  // a grant or forget that failed, shown in the window
@@ -1870,12 +1874,14 @@ public:
     void
     set_android_format(const std::string& format);  // the Export window's format combo: saves export.android.format
 
-    // Set Up This Computer window (setup_panel.cpp; File > Set Up This Computer..., the "Set up" buttons of the Export and
+    // The page "Set up this computer" of the Settings window (setup_panel.cpp; File > Set Up This Computer..., the "Set up" buttons of the Export and
     // Platform settings windows): the five components fa::setup_status looks at and fa::setup_install on a worker thread
     // (setup_job.h has the logic). Nothing is installed without a click; the Android SDK license is shown first.
     void open_setup_window();
-    void draw_setup_window();
-    void draw_setup_license_dialog();  // the modal that shows the Android SDK license before its install
+    void settings_setup_page(SettingsForm& form);
+    // The dialog that shows a license before its install, over the editor; {name, node id} of its widgets.
+    void declare_setup_license(std::vector<std::pair<std::string, std::string>>& nodes);
+    void run_setup_act();  // after the build: the answer to it
     void poll_setup();  // every frame: takes a finished install, status and license text in; keeps the status fresh
     // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set Up window.
     void request_setup(const SetupAction& action);
@@ -2465,17 +2471,15 @@ public:
     KeystoreForm keystoreRunningForm_;
 
     // Set Up This Computer window
-    bool showSetup_ = false, setupFocus_ = false;
-    int setupScroll_ = 0;             // frames left to scroll the Set up window to its report
+    bool setupScrollToReport_ = false;  // an install started or ended: the page scrolls to it once it is declared
     SetupJob setupJob_;               // the install that runs (one at a time)
     SetupStatusCache setupStatus_;    // what each component says now; refreshed on a worker, never downloads
     bool setupRefreshAgain_ = false;  // an install finished: look again when the refresh in flight is done
     std::shared_ptr<SetupCache> setupCache_ =
         std::make_shared<SetupCache>();      // one Android listing for the license and the install
-    std::optional<SetupOutcome> setupLast_;  // the last install's report (or error), shown in the window
+    std::optional<SetupOutcome> setupLast_;  // the last install's report (or error), shown in the page
     SetupLicenseLoad setupLicense_;          // the Android SDK license text, loaded when the dialog opens
-    bool setupLicenseOpen_ = false, setupLicenseRequest_ = false,
-         setupLicenseTick_ = false;  // the dialog; the "I accept" checkbox
+    bool setupLicenseOpen_ = false, setupLicenseTick_ = false;  // the dialog; its "I accept" checkbox
     SetupAction setupPending_;       // what the license dialog installs when it is accepted
     std::optional<SetupContext>
         setupTestContext_;  // tests: a fake downloader and process runner instead of the real ones

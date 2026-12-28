@@ -121,6 +121,14 @@ public:
         return row_end(props);
     }
 
+    // A setting that takes the page's whole width: its name as a heading with what `control` declares under it.
+    template <class Control>
+    void block(std::string_view id, Control&& control) {
+        block_begin(id);
+        std::forward<Control>(control)();
+        ui.close();
+    }
+
     // The usual controls, a row each. `mark` is the name agents and scripts know the control by.
     bool text(std::string_view id, std::string mark, std::string& value, const toolui::Text& placeholder = {},
               const toolui::Text& error = {}, bool enabled = true, const toolui::Text& reason = {});
@@ -150,6 +158,8 @@ private:
     toolui::Text tip_;
     toolui::FormRowProps row_begin(std::string_view id, bool enabled, const toolui::Text& reason);
     toolui::FormRowResult row_end(const toolui::FormRowProps& props);
+    void open_row(std::string_view id, toolui::NodeDesc desc);  // the node a search goes to, lit when it did
+    void block_begin(std::string_view id);
     void note_of(std::string_view key, const toolui::Text& text, toolui::ColorRole ink);
 };
 

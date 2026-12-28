@@ -11,6 +11,7 @@
 #include "settings_icons.h"
 #include "settings_platform_dialogs.h"
 #include "settings_platform_page.h"
+#include "settings_trust_page.h"
 #include "settings_window.h"
 
 namespace fa::editor {
@@ -45,6 +46,15 @@ struct SettingsDock {
     BackgroundJob<std::vector<ExportStatus>> rowsJob;
     std::vector<ExportStatus> rows;
     bool rowsStale = true;
+
+    // ---- Set up this computer ----
+    std::string setupHome;  // the folder `setupHomeExists` was looked at for, "": look again
+    bool setupHomeExists = false;
+    std::size_t setupLogSize = 0;  // lines of the log when it last followed the newest
+    int setupAnswer = 0;           // the license dialog: 1 accepted, -1 declined
+
+    // ---- Project trust ----
+    TrustAct trustAct = TrustAct::None;  // what the page or the question asked for, done after the build
 };
 
 }  // namespace fa::editor

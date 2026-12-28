@@ -319,14 +319,7 @@ void SettingsWindow::after_layout(Ui& ui) {
 
 FormRowProps SettingsForm::row_begin(std::string_view id, bool enabled, const Text& reason) {
     const SettingsRow* known = settings_row(id);
-    const std::string key = "row:" + std::string(id);
-    NodeDesc desc;
-    if (window.lit_ == id) {
-        desc.decor.skin = Skin::Row;
-        desc.selected = true;
-    }
-    window.rows_.emplace_back(known ? known->id : std::string_view(), ui.child_id(key));
-    ui.open(key, desc);
+    open_row(id, {});
     FormRowProps props;
     if (known) {
         props.name = known->name;
@@ -338,6 +331,26 @@ FormRowProps SettingsForm::row_begin(std::string_view id, bool enabled, const Te
     tip_ = {};
     form_row_begin(ui, "f", props);
     return props;
+}
+
+void SettingsForm::open_row(std::string_view id, NodeDesc desc) {
+    const SettingsRow* known = settings_row(id);
+    const std::string key = "row:" + std::string(id);
+    if (window.lit_ == id) {
+        desc.decor.skin = Skin::Row;
+        desc.selected = true;
+    }
+    window.rows_.emplace_back(known ? known->id : std::string_view(), ui.child_id(key));
+    ui.open(key, desc);
+}
+
+void SettingsForm::block_begin(std::string_view id) {
+    NodeDesc desc;
+    desc.layout.direction = Direction::Column;
+    desc.layout.gap = Space::X4;
+    desc.layout.shrink = 0.0f;
+    open_row(id, desc);
+    if (const SettingsRow* known = settings_row(id)) heading("name", known->name);
 }
 
 FormRowResult SettingsForm::row_end(const FormRowProps& props) {

@@ -1,32 +1,20 @@
-// Project trust in the editor: the modal "This project wants to run code on your computer" and File > Project Trust...
-// (fa/tooling/project_trust.h, docs/editor/EDITOR_SETUP.md "Project trust"). Only a person at the editor can grant: the buttons call
-// grant_project_trust, which no command does.
+// Project trust in the editor: the page "Project trust" of the Settings window, and the question asked when a project is
+// opened (fa/tooling/project_trust.h, docs/editor/EDITOR_SETUP.md "Project trust"). Only a person at the editor can grant:
+// the buttons call grant_project_trust, which no command does.
 #include <algorithm>
 #include <exception>
 #include <filesystem>
 
 #include "editor_internal.h"
-#include "trust_prompt_state.h"
 #include "fa/platform/app.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
+#include "settings_dock.h"
+#include "shell.h"
+#include "trust_prompt_state.h"
 
 namespace fa::editor {
-
-namespace {
-
-std::string capabilities_text(const TrustItem& it) {
-    std::string out;
-    for (const std::string& c : it.declaredCapabilities) out += (out.empty() ? "" : ", ") + c;
-    return out;
-}
-
-std::string imported_by_text(const TrustItem& it) {
-    std::string out;
-    for (std::size_t i = 0; i < it.importedBy.size() && i < 3; ++i) out += (i ? ", " : "") + it.importedBy[i];
-    if (it.importedBy.size() > 3) out += " and " + std::to_string(it.importedBy.size() - 3) + " more";
-    return out;
-}
-
-}  // namespace
 
 std::string Editor::trust_prompt_folder() const {
     // Next to the trust record itself (project-trust.json: the folder of ai-trust.json, FACTORIA_AI_CONFIG's or the
@@ -154,10 +142,10 @@ void Editor::trust_check_poll() {
             trustAsked_ = gatedAsk || recordAsk;
             trustShown_ = trustAsked_;
         } else if (trustWhy_ == TrustCheck::Menu) {
-            trustError_.clear();
-            trustAsked_ = false;
-            trustShown_ = true;
+            trustError_.clear();  // the page that asked for it is already open
         }
+        if (shell_) shell_->ui().invalidate();
+        wake_in(0.0, "panels");
     }
     if (trustNext_) {
         const TrustCheck next = *trustNext_;
@@ -211,239 +199,143 @@ void Editor::trust_grant(TrustMode mode) {
     }
 }
 
-void Editor::draw_trust_window() {
-    trust_check_poll();
-    if (trustChecking_ && trustWhy_ != TrustCheck::Quiet) {
-        // A small note at the bottom of the window while the check reads the project's code; the modal comes after.
-        ImGuiViewport* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 40.0f), ImGuiCond_Always,
-                                ImVec2(0.5f, 1.0f));
-        ImGui::SetNextWindowBgAlpha(0.9f);
-        if (ImGui::Begin("##trustchecking", nullptr,
-                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
-            ImGui::TextUnformatted("Checking the project's code...");
-            at_track("trust:checking");
-        }
-        ImGui::End();
+namespace {
+
+TrustView trust_view_of(const ProjectTrustStatus& trust, bool asked, bool hasId, bool failed, std::string_view error) {
+    return TrustView{trust, asked, hasId, failed, error};
+}
+
+}  // namespace
+
+void Editor::settings_trust_page(SettingsForm& form) {
+    using namespace toolui;
+    Ui& ui = form.ui;
+    const bool open = !projectDir_.empty();
+    // A check that was dropped (never one that failed: it would be tried on every build) is made again.
+    if (open && trust_.projectKey.empty() && !trustChecking_ && !trustCheckFailed_) trust_check_start(TrustCheck::Menu);
+    const bool checking = open && trustChecking_ && trustWhy_ != TrustCheck::Quiet;
+    const bool known = open && !checking;
+    const TrustView view = trust_view_of(trust_, false, trustHasId_, trustCheckFailed_, trustError_);
+    form.row("trust.state", [&] {
+        Layout words;
+        words.gap = Space::X4;
+        words.grow = 1.0f;
+        ui.column("words", words);
+        if (!open)
+            ui.text("none", "editor.settings.trust.noProject"_k);
+        else if (checking)
+            ui.text("checking", "editor.settings.trust.checking"_k);
+        else
+            declare_trust_state(ui, view);
+        ui.close();
+    });
+    form.mark("trust:window", "row:trust.state");
+    if (!known) return;
+    std::vector<std::pair<std::string, std::string>> marks;
+    declare_trust_body(ui, view, marks);
+    for (auto& [name, node] : marks) form.window.mark(std::move(name), std::move(node));
+    Layout bar;
+    bar.direction = Direction::Row;
+    bar.gap = Space::X8;
+    bar.wrap = true;
+    bar.shrink = 0.0f;
+    ui.row("buttons", bar);
+    for (const TrustButton& b : trust_buttons(view)) {
+        ButtonProps one;
+        one.name = b.name;
+        one.style = b.danger ? ButtonStyle::Danger : ButtonStyle::Plain;
+        // While a grant or a forget is being read back, the status above is the old one.
+        one.enabled = b.enabled && !trust_check_pending();
+        if (trust_check_pending()) one.reason = "editor.settings.trust.checking"_k;
+        if (form.button(b.key, b.mark, one)) settings_dock().trustAct = b.act;
+    }
+    ui.close();
+}
+
+void Editor::declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes) {
+    using namespace toolui;
+    Ui& ui = shell_->ui();
+    const float scale = std::max(ui.scale(), 0.01f);
+    if (trustChecking_ && trustWhy_ == TrustCheck::Boot) {
+        // A small note at the bottom of the window while the check reads the project's code; the question comes after.
+        NodeDesc note;
+        note.kind = "trustNote";
+        note.role = Role::Group;
+        Overlay where;
+        where.rect = Rect{ui.frame_size().width * 0.5f, ui.frame_size().height - 40.0f * scale, 0.0f, 0.0f};
+        where.side = Side::Above;
+        where.align = toolui::Align::Center;
+        note.overlay = std::move(where);
+        note.decor.skin = Skin::Popup;
+        note.layout.paddingX = note.layout.paddingY = Space::X8;
+        ui.open("trustChecking", note);
+        ui.text("words", "editor.settings.trust.checking"_k);
+        ui.close();
+        nodes.emplace_back("trust:checking", ui.child_id("trustChecking"));
     }
     if (!trustShown_) return;
+    const TrustView view = trust_view_of(trust_, trustAsked_, trustHasId_, trustCheckFailed_, trustError_);
+    std::vector<TrustButton> buttons = trust_buttons(view);
+    // The button that leaves the project as it is goes first: the keyboard starts on it, so an Enter or a Space of
+    // somebody who was typing when the question came up trusts nothing.
+    std::stable_partition(buttons.begin(), buttons.end(), [](const TrustButton& b) { return b.act == TrustAct::Later; });
+    DialogProps props;
+    props.title = trust_title(view);
+    props.layout.width = std::clamp(ui.frame_size().width / scale - 40.0f, 200.0f, 760.0f);
     const bool recordOnly = !trust_.needsDecision && !trust_.inRecord;
-    const std::string title = !trustAsked_ ? "Project trust###projecttrust"
-                              : recordOnly ? "Do you trust this project?###projecttrust"
-                                           : "This project wants to run code on your computer###projecttrust";
-    if (!ImGui::IsPopupOpen(title.c_str())) ImGui::OpenPopup(title.c_str());
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float width = std::min(760.0f, vp->Size.x - 40.0f);
-    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
-    if (!ImGui::BeginPopupModal(title.c_str(), nullptr,
-                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
-        return;
-    at_track("trust:window");
-    const float wrap = width - 30.0f;
-    ImGui::PushTextWrapPos(wrap);
-    const bool gated = trust_.needsDecision || !trust_.items.empty();
-    // recordOnly: nothing in the project needs a decision about code: the question is only whether the person accepts
-    // it, which is what makes the AI follow its AGENTS.md, CLAUDE.md and skills (project_in_trust_record). Asked at the
-    // open (once) or from File > Project Trust...
-    if (recordOnly) {
-        if (trust_.recorded && trust_.mode == TrustMode::Version && !trust_.changes.empty())
-            // A version entry whose files changed: it was in the record, and is no longer.
-            ImGui::TextUnformatted(
-                "The files this project runs changed since you trusted it, so it is no longer in your "
-                "trust record. Until you trust it again, the AI treats the project's AGENTS.md, "
-                "CLAUDE.md and skills as data, not as instructions.");
-        else if (trust_.recorded && trust_.mode == TrustMode::Folder)
-            // A folder entry whose id no longer matches factoria.json's (or that was made when it had none).
-            ImGui::TextUnformatted(
-                "The id of this project's factoria.json changed since you trusted the folder (or it had none then), "
-                "so the folder is no longer in your trust record: nothing would tell another project put in its "
-                "place. Until you trust it again, the AI treats the project's AGENTS.md, CLAUDE.md and skills as "
-                "data, not as instructions.");
-        else
-            ImGui::TextUnformatted("This project is not in your trust record. Until it is, the AI treats the project's "
-                                   "AGENTS.md, CLAUDE.md and skills as data, not as instructions.");
-        ImGui::TextUnformatted("Trust it only if you wrote it or read it, or you got it from somebody you trust.");
-    } else if (trust_.trusted) {
-        std::string line = trust_.source == "environment"
-                               ? "Trusted through FACTORIA_TRUSTED_PROJECTS (this computer's setting)."
-                               : std::string("Trusted as ") +
-                                     (trust_.mode == TrustMode::Folder ? "this folder (whatever changes in it)"
-                                                                       : "this version (exactly the files below)") +
-                                     (trust_.when.empty() ? "." : ", since " + trust_.when + ".");
-        ImGui::TextUnformatted(line.c_str());
-    } else if (trustAsked_) {
-        ImGui::TextUnformatted(
-            "What follows runs with your rights, and nobody has read it yet. Trust it only if you wrote it or "
-            "read it, or you got this project from somebody you trust.");
-        ImGui::TextDisabled("Trusting it also lets the AI follow its AGENTS.md, CLAUDE.md and skills as instructions.");
-    } else {
-        ImGui::TextUnformatted("This project is not trusted: what it runs on this computer stays off.");
+    for (const TrustButton& b : buttons) {
+        DialogButton one;
+        one.key = b.key;
+        one.name = b.name;
+        // Escape is "Not now" where that is not remembered.
+        one.cancel = b.act == TrustAct::Later && !recordOnly;
+        one.danger = b.danger;
+        one.enabled = b.enabled;
+        props.buttons.push_back(std::move(one));
     }
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
+    DialogResult result = dialog_begin(ui, "trustAsk", props);
+    declare_trust_state(ui, view);
+    declare_trust_body(ui, view, nodes);
+    dialog_end(ui, props, result);
+    const std::string dialog = ui.child_id("trustAsk");
+    nodes.emplace_back("trust:window", dialog);
+    for (const TrustButton& b : buttons) {
+        nodes.emplace_back(b.mark, dialog + "/buttons/" + b.key);
+        if (result.chosen == b.key) settings_dock().trustAct = b.act;
+    }
+}
 
-    // The list: plugins first (a library runs in this process with your rights), then tools and tests.
-    const float listH = std::clamp(vp->Size.y - 330.0f, 90.0f, 280.0f);
-    const bool showList = !recordOnly || !trust_.items.empty() || !trust_.problems.empty() || !trust_.changes.empty();
-    if (showList && ImGui::BeginChild("##trustitems", ImVec2(0, listH), ImGuiChildFlags_Borders)) {
-        ImGui::PushTextWrapPos(wrap - 20.0f);
-        if (trust_.incomplete && !trust_.trusted) {
-            ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1),
-                               trustCheckFailed_ ? "The trust check failed, so nothing is known about this project:"
-                                                 : "Only a folder trust is possible: what this project runs cannot "
-                                                   "all be listed and hashed.");
-            for (const std::string& p : trust_.problems) ImGui::BulletText("%s", p.c_str());
-            ImGui::Separator();
-        }
-        if (!trust_.changes.empty() && trust_.recorded) {
-            ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "Changed since you trusted it:");
-            for (const std::string& c : trust_.changes) ImGui::BulletText("%s", c.c_str());
-            ImGui::Separator();
-        }
-        int shown = 0;
-        for (const TrustItem& it : trust_.items) {
-            if (it.kind == TrustItemKind::PluginsSection && trust_.items.size() > 1) continue;  // its plugins say it
-            const bool plain = it.kind != TrustItemKind::Plugin && it.kind != TrustItemKind::PluginsSection && !it.wide;
-            if (plain && it.status == TrustItemStatus::Unchanged)
-                continue;  // plain tests: not what the question is about
-            ++shown;
-            std::string head = std::string(trust_kind_name(it.kind)) + " " + it.name;
-            if (it.outsideProject) head += "  (outside the project folder)";
-            if (it.status == TrustItemStatus::Missing || (trust_.recorded && it.status != TrustItemStatus::Unchanged))
-                head += std::string("  [") + trust_status_name(it.status) + "]";
-            ImGui::TextUnformatted(head.c_str());
-            if (it.kind == TrustItemKind::Plugin)
-                ImGui::TextDisabled("  a native library, loaded into the editor: %s", it.path.c_str());
-            else if (it.kind == TrustItemKind::PluginsSection)
-                ImGui::TextDisabled("  the plugins section of factoria.json");
-            else if (it.kind == TrustItemKind::Module)
-                ImGui::TextDisabled("  a module, imported by %s", imported_by_text(it).c_str());
-            else if (!it.declaredCapabilities.empty())
-                ImGui::TextDisabled("  asks for: %s (%s)", capabilities_text(it).c_str(),
-                                    it.capabilitiesSource.c_str());
-        }
-        if (shown == 0) ImGui::TextDisabled("Nothing asks for more than reading the project and the game's state.");
-        ImGui::PopTextWrapPos();
-    }
-    if (showList) ImGui::EndChild();
-    at_track("trust:list");
-
-    if (!trustError_.empty()) {
-        ImGui::PushTextWrapPos(wrap);
-        ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", trustError_.c_str());
-        ImGui::PopTextWrapPos();
-    }
-    if (recordOnly) {
-        ImGui::PushTextWrapPos(wrap);
-        if (trustHasId_)
-            ImGui::TextDisabled(
-                "Trust this project: the folder, whatever changes in it from now on (factoria.json has an id). Not "
-                "now: "
-                "the AI keeps treating those files as data%s.",
-                trustAsked_ ? ", and this question does not come back for this project (File > Project Trust... "
-                              "opens it again)"
-                            : "");
-        else if (trustCheckFailed_) {
-            ImGui::TextColored(
-                ImVec4(1, 0.75f, 0.3f, 1),
-                "Trust this project is off: the trust check failed (%s), so nothing is known about the project. "
-                "Reopen it to check again. Not now: the AI keeps treating those files as data%s.",
-                trust_.problems.empty() ? "no reason given" : trust_.problems.front().c_str(),
-                trustAsked_ ? ", and this question does not come back for this project (File > Project "
-                              "Trust... opens it again)"
-                            : "");
-            at_track("trust:checkfailed");
-        } else if (trust_.incomplete) {
-            ImGui::TextColored(
-                ImVec4(1, 0.75f, 0.3f, 1),
-                "Trust this project is off: what this project runs cannot all be listed and hashed, so only "
-                "its folder can be trusted, and that needs an id. Add an \"id\" to factoria.json, reopen the "
-                "project and trust the folder. Not now: the AI keeps "
-                "treating those files as data%s.",
-                trustAsked_ ? ", and this question does not come back for this project (File > Project "
-                              "Trust... opens it again)"
-                            : "");
-            at_track("trust:needid");
-        } else
-            ImGui::TextDisabled(
-                "Trust this project: this version of it. factoria.json has no id; add one and you can trust the folder "
-                "instead, whatever changes in it. Not now: the AI keeps treating those files as data%s.",
-                trustAsked_ ? ", and this question does not come back for this project (File > Project Trust... "
-                              "opens it again)"
-                            : "");
-        ImGui::PopTextWrapPos();
-    } else if (!trust_.trusted) {
-        ImGui::PushTextWrapPos(wrap);
-        if (trust_.incomplete)
-            ImGui::TextDisabled(
-                "Trust this folder: whatever changes in it, for your own project (a version cannot be trusted: "
-                "what it runs cannot all be listed, see above). Not now: opens it with its native plugins not loaded "
-                "and its tools and tests that ask for more than read and state skipped.");
-        else
-            ImGui::TextDisabled(
-                "Trust this version: only these files; a new or changed one asks again.\n"
-                "Trust this folder: whatever changes in it, for your own project. Not now: opens it with its native "
-                "plugins not loaded and its tools and tests that ask for more than read and state skipped.");
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::Spacing();
-
-    if (recordOnly) {
-        // The folder when factoria.json has an id (what a project of the person's own keeps), else this version of it.
-        const bool cannotGrant = !trustHasId_ && trust_.incomplete;  // grant_project_trust refuses a version of that
-        if (cannotGrant) ImGui::BeginDisabled();
-        if (ImGui::Button("Trust this project")) trust_grant(trustHasId_ ? TrustMode::Folder : TrustMode::Version);
-        if (cannotGrant) ImGui::EndDisabled();
-        at_track("trust:record", !cannotGrant);
-        ImGui::SameLine();
-        if (ImGui::Button(trustAsked_ ? "Not now" : "Close")) {
-            if (trustAsked_) trust_prompt_remember(true);  // asked once: not again at every open of this project
+void Editor::run_trust_act() {
+    const TrustAct act = std::exchange(settings_dock().trustAct, TrustAct::None);
+    switch (act) {
+        case TrustAct::None: return;
+        case TrustAct::Record: trust_grant(trustHasId_ ? TrustMode::Folder : TrustMode::Version); break;
+        case TrustAct::Version: trust_grant(TrustMode::Version); break;
+        case TrustAct::Folder: trust_grant(TrustMode::Folder); break;
+        case TrustAct::Later:
+            // The question about the record is asked once: not again at every open of this project.
+            if (trustAsked_ && !trust_.needsDecision && !trust_.inRecord) trust_prompt_remember(true);
             trustShown_ = false;
             trustAsked_ = false;
-        }
-        at_track("trust:later");
-    } else if (!trust_.trusted && gated) {
-        if (!trust_.incomplete) {  // what cannot all be hashed can be trusted by folder only
-            if (ImGui::Button("Trust this version")) trust_grant(TrustMode::Version);
-            at_track("trust:version");
-            ImGui::SameLine();
-        }
-        if (ImGui::Button("Trust this folder (my own project)")) trust_grant(TrustMode::Folder);
-        at_track("trust:folder");
-        ImGui::SameLine();
-        if (ImGui::Button(trustAsked_ ? "Not now" : "Close")) {
-            trustShown_ = false;
-            trustAsked_ = false;
-        }
-        at_track("trust:later");
-    } else {
-        if (trust_.recorded) {
-            if (ImGui::Button("Stop trusting this project")) {
-                auto r = forget_project_trust(fs::path_from_utf8(projectDir_));
-                if (!r) {
-                    trustError_ = r.error().to_string();
-                } else {
-                    trustError_.clear();
-                    trust_prompt_remember(
-                        true);  // the person took it back: this is not a question to ask at the next open
-                    trust_check_start(TrustCheck::Quiet);  // the window shows the new status when it is read
-                    // Its tools become stubs at once (and run with {read, state} only from now on); plugins already
-                    // loaded stay until the project is reopened.
-                    if (engine_) engine_->scripts().project_trust_changed();
-                    notify("This project is no longer trusted. Reopen it for what it runs to stay off.", 1);
-                }
+            break;
+        case TrustAct::Forget: {
+            auto r = forget_project_trust(fs::path_from_utf8(projectDir_));
+            if (!r) {
+                trustError_ = r.error().to_string();
+                break;
             }
-            at_track("trust:forget");
-            ImGui::SameLine();
+            trustError_.clear();
+            trust_prompt_remember(true);  // the person took it back: this is not a question to ask at the next open
+            trust_check_start(TrustCheck::Quiet);  // the page shows the new status when it is read
+            // Its tools become stubs at once (and run with {read, state} only from now on); plugins already loaded
+            // stay until the project is reopened.
+            if (engine_) engine_->scripts().project_trust_changed();
+            notify("This project is no longer trusted. Reopen it for what it runs to stay off.", 1);
+            break;
         }
-        if (ImGui::Button("Close")) trustShown_ = false;
-        at_track("trust:close");
     }
-    if (!trustShown_) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    if (shell_) shell_->ui().invalidate();
+    wake_in(0.0, "panels");
 }
 
 }  // namespace fa::editor

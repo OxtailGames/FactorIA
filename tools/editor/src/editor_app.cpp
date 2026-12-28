@@ -2860,6 +2860,7 @@ void Editor::build_ui() {
     modeler_poll_compare();   // section M6: the Model panel's comparison with a reference picture
     poll_platform_settings();
     poll_setup();
+    trust_check_poll();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
     draw_main_menu();
 
@@ -3028,14 +3029,12 @@ void Editor::build_ui() {
     draw_play_sessions_window();
     draw_ai_settings_window();
     draw_ai_memory_window();
-    draw_setup_window();
     draw_docs_window();
     draw_toasts();
     draw_mark_popup();
     feedback_share_tick();
     draw_share_settings_window();
     draw_update_popup();
-    draw_trust_window();
     draw_share_consent();
     draw_send_window();
     draw_disk_update_notice();

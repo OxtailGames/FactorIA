@@ -41,6 +41,8 @@ SettingsDock& Editor::settings_dock() {
         "graphics", [this](SettingsForm& form) { settings_graphics_page(form, false); },
         [this](SettingsForm& form) { settings_graphics_page(form, true); });
     window.set_page("interface", [this](SettingsForm& form) { settings_interface_page(form); });
+    window.set_page("setup", [this](SettingsForm& form) { settings_setup_page(form); });
+    window.set_page("trust", [this](SettingsForm& form) { settings_trust_page(form); });
     for (const char* id : {"general", "windows", "macos", "linux", "android", "ios"})
         window.set_page(
             id, [this, id](SettingsForm& form) { settings_platform_page(form, id, false); },
@@ -71,6 +73,14 @@ void Editor::update_settings_panel() {
     run_platform_acts();
     if (!shell_ || !settings_ || !shell_->shown("settings")) return;
     settings_->window.after_layout(shell_->ui());
+    if (setupScrollToReport_ && settings_->window.page() == "setup") {
+        for (const auto& [name, node] : settings_->window.nodes()) {
+            if (name != "setup:report" || !shell_->ui().find(node)) continue;
+            setupScrollToReport_ = false;
+            if (shell_->ui().scroll_into_view(node)) shell_->ui().invalidate();
+            break;
+        }
+    }
     if (!at_recording() || shell_->stage()) return;
     for (const auto& [name, node] : settings_->window.nodes())
         if (shell_->ui().find(node)) at_track_node(name, node);

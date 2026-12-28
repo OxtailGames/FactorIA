@@ -210,10 +210,12 @@ void Editor::settings_setup_buttons(SettingsForm& form, std::string_view platfor
 
 // The dialogs of the pages, at the window's level.
 void Editor::declare_settings_dialogs() {
-    if (!shell_ || !settings_) return;
-    SettingsDock& d = *settings_;
+    if (!shell_ || (!settings_ && !trustShown_ && !trustChecking_ && !setupLicenseOpen_)) return;
+    SettingsDock& d = settings_dock();
     Ui& ui = shell_->ui();
     d.dialogNodes.clear();
+    declare_trust_question(d.dialogNodes);
+    declare_setup_license(d.dialogNodes);
     if (!keystoreOpen_ && !d.keystoreDialog.empty()) {
         ui.forget_within(d.keystoreDialog);
         d.keystoreDialog.clear();
@@ -238,6 +240,8 @@ void Editor::declare_settings_dialogs() {
 // After the build: what the dialogs and the pages asked for.
 void Editor::run_platform_acts() {
     if (!settings_) return;
+    run_trust_act();
+    run_setup_act();
     SettingsDock& d = *settings_;
     if (at_recording() && shell_)
         for (const auto& [name, node] : d.dialogNodes)

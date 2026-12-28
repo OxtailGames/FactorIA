@@ -951,7 +951,8 @@ void Editor::at_section_J(AtScript& at) {
         atWaitUntil_ = [this] { return setupStatus_.has() && !setupStatus_.refreshing(); };
     });
     step(4, [this] {
-        at_check(showSetup_, "File > Set Up This Computer... opens the window");
+        at_check(shell_->shown("settings") && settings_->window.page() == "setup",
+                 "File > Set Up This Computer... opens the Settings window at its page");
         const SetupStatus& st = setupStatus_.status();
         std::string ids;
         for (const SetupComponent& c : st.components) ids += c.id + " ";
@@ -970,7 +971,7 @@ void Editor::at_section_J(AtScript& at) {
         at_check(!setupJob_.running() && !setupLast_, "nothing is installed until a button is pressed");
     });
     snap("editor_setup_window.png");
-    step(2, [this] { showSetup_ = false; });
+    step(2, [this] { showSettings_ = false; });
 
     // The Export window: the "Set up" button that fixes each row that is not ready.
     step(2, [this, inject_setup] {
@@ -1014,7 +1015,8 @@ void Editor::at_section_J(AtScript& at) {
         };
     });
     step(4, [this, otherOs] {
-        at_check(showSetup_, "pressing a Set up button opens the Set Up window");
+        at_check(shell_->shown("settings") && settings_->window.page() == "setup",
+                 "pressing a Set up button opens the Set Up page");
         at_check(setupLast_.has_value() && !setupLast_->ok && !setupLast_->cancelled,
                  "the setup ran (setup_install) and failed where the autotest cannot download: " +
                      (setupLast_ ? setupLast_->error : std::string("no result")));
@@ -1022,13 +1024,22 @@ void Editor::at_section_J(AtScript& at) {
                      setupLast_->options.platforms == std::vector<std::string>{otherOs},
                  "...it was the player of that platform");
         at_check(setupStatus_.status().host != "injected-autotest", "when it finished the status was read again");
-        bool rechecked = !exportStatus_.empty();
-        for (const ExportStatus& st : exportStatus_) rechecked = rechecked && st.hint != "injected-autotest";
-        at_check(rechecked, "...and so were the Export rows");
+        at_check(!showExport_ && exportChecked_ < 0.0,
+                 "the Set Up page took the Export window's place, and its rows are marked to be read again");
         at_check(at_visible("setup:copy-report"), "the window shows the report with Copy report");
     });
     snap("editor_setup_failed.png");
-    step(2, [this] { showSetup_ = false; });
+    step(2, [this] {
+        showSettings_ = false;
+        showExport_ = true;
+        exportFocus_ = true;
+    });
+    step(4, [this] {
+        bool rechecked = !exportStatus_.empty();
+        for (const ExportStatus& st : exportStatus_) rechecked = rechecked && st.hint != "injected-autotest";
+        at_check(rechecked, "...and so were the Export rows");
+        showExport_ = false;
+    });
 
     // The license dialog, first with a license that cannot be loaded: the dialog says so and installs nothing.
     step(2, [this, inject_setup] {
@@ -1115,8 +1126,7 @@ void Editor::at_section_J(AtScript& at) {
                  560);  // at the end of the tab: below the fold on a small display
     click("setup:open-general");
     step(4, [this, inject_setup] {
-        at_check(showSetup_, "...that opens the Set Up window");
-        showSetup_ = false;
+        at_check(shell_->shown("settings") && settings_->window.page() == "setup", "...that opens the Set Up page");
         // Opening the window read this computer again (a Linux runner has CMake and no Xcode to offer): back to the injected
         // status, which drops that read if it is still running.
         open_platform_settings(SettingsTab::Android);
