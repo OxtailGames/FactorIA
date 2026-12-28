@@ -72,7 +72,7 @@ void Editor::panel_closed(std::size_t panel) {
     } else if (id == "sceneSettings") {
         if (todUi_.active || todPreview_.posed()) tod_close();  // the authored values come back
     } else if (id == "settings") {
-        graphicsSupportStale_ = true;  // opening it again asks the renderer again
+        settings_panel_closed();
     } else if (id == "music") {
         if (music_.preview && music_.preview->playing()) music_.preview->stop();
     } else if (id == "boneTools") {

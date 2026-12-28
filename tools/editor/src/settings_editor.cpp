@@ -4,9 +4,10 @@
 
 #include "editor_internal.h"
 #include "fa/render/renderer.h"
+#include "settings_dock.h"
 #include "settings_graphics_page.h"
 #include "settings_interface_page.h"
-#include "settings_window.h"
+#include "ui_backend.h"
 #include "shell.h"
 
 namespace fa::editor {
@@ -40,6 +41,16 @@ SettingsDock& Editor::settings_dock() {
         "graphics", [this](SettingsForm& form) { settings_graphics_page(form, false); },
         [this](SettingsForm& form) { settings_graphics_page(form, true); });
     window.set_page("interface", [this](SettingsForm& form) { settings_interface_page(form); });
+    for (const char* id : {"general", "windows", "macos", "linux", "android", "ios"})
+        window.set_page(
+            id, [this, id](SettingsForm& form) { settings_platform_page(form, id, false); },
+            [this, id](SettingsForm& form) { settings_platform_page(form, id, true); });
+    settings_->icons.set_limits(import_limits());
+    settings_->icons.set_textures(
+        [](const Image& picture, std::uint32_t& image, std::uint32_t& view) {
+            return ui::make_texture(picture.width, picture.height, picture.rgba.data(), image, view);
+        },
+        [this](std::uint32_t image, std::uint32_t view) { retiredTextures_.push_back({uiFrame_, image, view}); });
     return *settings_;
 }
 
@@ -49,11 +60,15 @@ void Editor::declare_settings_panel() {
         d.project = projectDir_;
         d.window.forget();
     }
+    d.wasOpen = true;
+    d.platformWasSeen = !d.platformPage.empty();
+    d.platformPage.clear();
     d.window.declare(shell_->ui());
 }
 
 // After the frame: what the window scrolls to, and its widgets by name for the autotest and agents.
 void Editor::update_settings_panel() {
+    run_platform_acts();
     if (!shell_ || !settings_ || !shell_->shown("settings")) return;
     settings_->window.after_layout(shell_->ui());
     if (!at_recording() || shell_->stage()) return;
@@ -63,6 +78,7 @@ void Editor::update_settings_panel() {
 
 void Editor::open_settings(std::string_view page) {
     settings_dock().window.show(page);
+    showExport_ = false;  // a floating window: it would lie on top of the panel it sent the user to
     open_panel("settings");
     wake_in(0.0, "panels");
 }

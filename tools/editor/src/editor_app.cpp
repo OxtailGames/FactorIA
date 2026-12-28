@@ -769,11 +769,6 @@ bool Editor::boot(const std::string& dirIn) {
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
         free_retired_textures(true);
-        for (auto& [path, p] : iconPreviews_) {
-            (void)path;
-            if (p.tex.view || p.tex.image) ui::destroy_texture(p.tex.image, p.tex.view);
-        }
-        iconPreviews_.clear();
         image_release_textures();
         vector_release_textures();
         voxel_release_textures();
@@ -2940,6 +2935,7 @@ void Editor::build_ui() {
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_ai_revert_dialog();
         declare_review_pick_dialog();
+        declare_settings_dialogs();
         shell_->end(flags);
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
@@ -3030,7 +3026,6 @@ void Editor::build_ui() {
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
-    draw_platform_settings_window();
     draw_ai_settings_window();
     draw_ai_memory_window();
     draw_setup_window();

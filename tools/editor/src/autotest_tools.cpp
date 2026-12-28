@@ -311,7 +311,7 @@ void Editor::at_build_tools_script() {
             at_section_begin(id);
             stop();
             select_id("");
-            showExport_ = showPlatformSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
+            showExport_ = showSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
             showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showProfiler_ = false;
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)

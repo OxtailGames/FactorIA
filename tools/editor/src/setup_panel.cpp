@@ -8,6 +8,7 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "settings_dock.h"
 
 namespace fa::editor {
 
@@ -145,12 +146,12 @@ void Editor::poll_setup() {
         exportChecked_ = -100;      // the Export rows may be ready now
         if (changed && platformSettings_.loaded() && !platformSettings_.machine_dirty()) {
             platformSettings_.reload_machine();  // setup wrote the JDK and SDK it installed into export.json
-            (void)platformSettings_.toolchain(true);
+            if (settings_) settings_->toolchain.reset();
         }
     }
 
     // What the windows that show the status need: fresh while one of them is open, never while an install changes the folders.
-    const bool wanted = showSetup_ || showExport_ || showPlatformSettings_;
+    const bool wanted = showSetup_ || showExport_ || platform_settings_shown();
     if (!setupJob_.running() && !setupStatus_.refreshing() &&
         (setupRefreshAgain_ || (wanted && setupStatus_.stale(time_, 20.0)))) {
         setupRefreshAgain_ = false;

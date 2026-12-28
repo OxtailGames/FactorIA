@@ -119,7 +119,7 @@ void Editor::at_section_UW(AtScript& at) {
             graph_release_textures();
             showGraph_ = false;
             platformSettings_.clear();
-            showPlatformSettings_ = platformCloseAsk_ = false;
+            platformCloseAsk_ = false;
             dirty_ = false;
             if (!in_project(w->a)) pendingOpen_ = w->a;
         });

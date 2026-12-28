@@ -150,7 +150,7 @@ struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
 struct VoxelDock;        // voxel_editor.cpp
 struct LevelDock;        // level_editor.cpp
-struct SettingsDock;     // settings_editor.cpp
+struct SettingsDock;     // settings_dock.h
 class SettingsForm;      // settings_window.h
 struct LevelHost;        // level_panel.h
 class LevelPanel;
@@ -1851,22 +1851,24 @@ public:
     const ReviewTextureSlot& review_texture(const std::string& key, const std::filesystem::path& file, int maxSide,
                                             bool projectFile);
 
-    // Platform settings window (platform_settings_panel.cpp; File > Platform Settings..., the Export window's Settings...
-    // buttons): the game icon and what each platform's export needs, as a working copy that Save writes with
-    // fa::save_export_settings (platform_settings.h has the logic).
+    // The platform pages of the Settings window (settings_platform_editor.cpp; File > Platform Settings..., the Export
+    // window's Settings... buttons): the game icon and what each platform's export needs, as a working copy that Save
+    // writes with fa::save_export_settings (platform_settings.h has the logic).
     void open_platform_settings(SettingsTab tab = SettingsTab::General);
-    void draw_platform_settings_window();
-    void
-    poll_platform_settings();  // every frame: factoria.json changed on disk, icon pictures, a keystore being created
+    bool platform_settings_shown() const;
+    void settings_platform_page(SettingsForm& form, std::string_view id, bool footer);
+    void search_toolchain();  // aside: the JDK and SDK the machine settings find
+    void settings_setup_buttons(SettingsForm& form, std::string_view platform);
+    void settings_panel_closed();
+    void declare_settings_dialogs();  // the keystore and the unsaved question, at the window's level
+    void run_platform_acts();         // after the build: what they and the pages asked for
+    void poll_platform_settings();    // every frame: factoria.json changed on disk, what was read aside, keytool
     void reset_platform_settings_state();    // project switch: forgets the working copy
     void request_close_platform_settings();  // closes now, or asks first when there are unsaved changes
     void set_windows_format(
         const std::string& format);  // the Export window's Windows format combo: saves export.windows.format
     void
     set_android_format(const std::string& format);  // the Export window's format combo: saves export.android.format
-    // A project picture scaled down for a preview (<project>/<relPath>, at most 256 px a side), loaded again when the file
-    // changes; nullptr when it cannot be read.
-    const TextureEntry* icon_preview(const std::string& relPath);
 
     // Set Up This Computer window (setup_panel.cpp; File > Set Up This Computer..., the "Set up" buttons of the Export and
     // Platform settings windows): the five components fa::setup_status looks at and fa::setup_install on a worker thread
@@ -2450,24 +2452,12 @@ public:
     bool phoneAllowMismatch_ =
         false;  // ServeWebOptions::allowPlayerMismatch; the autotest's stand-in has no build fingerprint
 
-    // Platform settings window
-    bool showPlatformSettings_ = false, platformFocus_ = false, platformCloseAsk_ = false, platformDiskChanged_ = false;
+    // Platform pages of the Settings window
+    bool platformCloseAsk_ = false;  // the panel was closed, or Close pressed, with unsaved changes
     PlatformSettings platformSettings_;
-    SettingsTab platformTab_ = SettingsTab::General;  // the tab shown (platformTabSet_: select it next frame)
-    bool platformTabSet_ = false;
-    int platformBgMode_ = -1;      // Android adaptive background: -1 = by its value, 0 colour, 1 image
-    std::string platformMessage_;  // what the last Save said when it failed
     double platformPolled_ = -10;
     std::uint64_t platformSeen_ = 0;
-    IconChecks iconChecks_;  // the icon files the window shows, checked when they change
-    struct IconPreview {
-        TextureEntry tex;
-        std::int64_t mtime = -2;
-        double checkedAt = -1e9;
-        std::uint64_t seen = 0;
-    };
-    std::map<std::string, IconPreview> iconPreviews_;          // the pictures the window shows (icon_preview)
-    bool keystoreOpen_ = false, keystoreOpenRequest_ = false;  // the Create keystore... popup
+    bool keystoreOpen_ = false;  // the Create keystore... dialog
     KeystoreForm keystoreForm_;
     std::string keystoreError_;
     KeystoreJob keystoreJob_;

@@ -66,6 +66,8 @@ public:
     void forget();
 
     void declare(toolui::Ui& ui);
+    // What the password fields remember is dropped: the panel was closed.
+    void drop_secrets(toolui::Ui& ui);
     // After the frame is laid out: scrolls to a row asked for, and asks for a build when the width changed what is shown.
     void after_layout(toolui::Ui& ui);
 
@@ -100,6 +102,7 @@ private:
     toolui::Selection resultSelection_;
     std::vector<std::pair<std::string, std::string>> nodes_;
     std::vector<std::pair<std::string_view, std::string>> rows_;
+    std::vector<std::string> secrets_;  // password fields that were typed in: forgotten once the keyboard leaves
 };
 
 // What a page is declared with: its rows of the catalog, and the controls they hold.
@@ -128,6 +131,9 @@ public:
     bool number(std::string_view id, std::string mark, double& value, toolui::NumberFieldProps props);
     bool slider(std::string_view id, std::string mark, double& value, toolui::SliderProps props);
     void shown(std::string_view id, const toolui::Text& value);  // read only
+    // A password of a row (or of the child `key` of what is open): the field never shows what is kept, `value` takes
+    // what is typed in it, and the widget forgets it when the keyboard leaves. True when `value` changed.
+    bool secret(std::string_view key, std::string mark, toolui::TextFieldProps props, std::string& value);
 
     // Between rows: a title, a sentence, what is wrong.
     void heading(std::string_view key, const toolui::Text& title);
@@ -145,12 +151,6 @@ private:
     toolui::FormRowProps row_begin(std::string_view id, bool enabled, const toolui::Text& reason);
     toolui::FormRowResult row_end(const toolui::FormRowProps& props);
     void note_of(std::string_view key, const toolui::Text& text, toolui::ColorRole ink);
-};
-
-// What the editor keeps for its Settings panel (Editor::settings_dock(), settings_editor.cpp).
-struct SettingsDock {
-    SettingsWindow window;
-    std::string project;  // the one the window was last declared for
 };
 
 }  // namespace fa::editor

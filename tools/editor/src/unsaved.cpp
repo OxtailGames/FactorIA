@@ -75,20 +75,6 @@ bool Editor::save_unsaved_graph() {
     return false;
 }
 
-bool Editor::save_unsaved_platform_settings() {
-    if (auto r = platformSettings_.save(); !r.ok()) {
-        platformMessage_ = r.error().message + " " + r.error().hint;
-        notify(platformMessage_, 2);
-        return false;
-    }
-    platformMessage_.clear();
-    iconChecks_.clear();
-    platformBgMode_ = -1;
-    exportChecked_ = -100;  // the Export window's rows read what was just saved
-    notify("Platform settings saved.", 0);
-    return true;
-}
-
 bool Editor::save_unsaved_graphics_settings() {
     // A factoria.json the window could not read gave the working copy its defaults: writing them would drop what it says.
     std::string why = graphicsLoadError_;

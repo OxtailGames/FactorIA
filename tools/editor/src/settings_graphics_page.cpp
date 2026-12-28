@@ -269,9 +269,11 @@ void Rows::ray_tracing() {
         form.note("rtDevice", "editor.settings.graphics.canTrace"_k);
     } else {
         page.lines.rayTracing = "This machine cannot trace rays: " + device.why;
-        page.lines.cannotShow = page.project ? "This window cannot show the effect" : "";
+        page.lines.cannotShow =
+            page.project ? std::string(form.ui.strings().resolve("editor.settings.graphics.cannotShow"_k))
+                         : std::string();
         form.warning("rtDevice", literal_text(page.lines.rayTracing));
-        form.warning("rtCannotShow", "editor.settings.graphics.cannotShow"_k);
+        if (page.project) form.warning("rtCannotShow", literal_text(page.lines.cannotShow));
     }
     // Every tooltip is the doc string of the field in render.ray_tracing or render.path_tracer.
     const auto doc = [&](const char* command, const char* field) {

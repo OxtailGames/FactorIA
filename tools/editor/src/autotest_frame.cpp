@@ -7,7 +7,7 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/platform/app.h"
-#include "settings_window.h"
+#include "settings_dock.h"
 #include "sokol_app.h"
 
 namespace fa::editor {

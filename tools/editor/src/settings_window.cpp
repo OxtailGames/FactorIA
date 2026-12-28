@@ -101,7 +101,18 @@ std::string SettingsWindow::row_node(std::string_view row) const {
     return {};
 }
 
+void SettingsWindow::drop_secrets(Ui& ui) {
+    for (const std::string& id : secrets_) ui.forget_within(id);
+    secrets_.clear();
+}
+
 void SettingsWindow::declare(Ui& ui) {
+    // Before the fields are declared again: what a build declared is not forgotten in it.
+    std::erase_if(secrets_, [&](const std::string& id) {
+        if (ui.response(id).focused) return false;
+        ui.forget_within(id);
+        return true;
+    });
     nodes_.clear();
     rows_.clear();
     if (litNew_) {
@@ -476,6 +487,22 @@ void SettingsForm::shown(std::string_view id, const Text& value) {
         props.layout.grow = 1.0f;
         label(ui, "v", props);
     });
+}
+
+bool SettingsForm::secret(std::string_view key, std::string mark, TextFieldProps props, std::string& value) {
+    props.password = true;
+    props.reportsEdits = false;  // no undo step holds it
+    props.value.clear();
+    const TextFieldResult typed = text_field(ui, key, props);
+    this->mark(std::move(mark), key);
+    if (!typed.changed) return false;
+    const std::string id = ui.child_id(key);
+    if (std::find(window.secrets_.begin(), window.secrets_.end(), id) == window.secrets_.end())
+        window.secrets_.push_back(id);
+    ui.invalidate();
+    if (typed.value == value) return false;
+    value = typed.value;
+    return true;
 }
 
 void SettingsForm::heading(std::string_view key, const Text& title) {

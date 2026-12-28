@@ -16,6 +16,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -707,8 +708,8 @@ void Editor::at_section_H(AtScript& at) {
 
 void Editor::at_section_I(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------- I. Platform settings window
-    // Opened from the Settings... button of the Android row in the Export window, then through the tabs. Edits make it dirty,
+    // ------------------------------------------------- I. Platform pages of the Settings window
+    // Opened from the Settings... button of the Android row in the Export window, then through the pages. Edits make it dirty,
     // the Export window's format menu keeps working next to pending edits, Save writes factoria.json (and only that: this
     // computer's file is untouched), closing with unsaved changes asks, and File > Platform Settings... opens it again.
     // This computer's settings live in a scratch file (FACTORIA_EXPORT_CONFIG, set by on_init): never the user's own.
@@ -738,8 +739,8 @@ void Editor::at_section_I(AtScript& at) {
     scroll_until("export:settings:android", 6, Vec2{700, 400}, 560);
     click("export:settings:android");
     step(4, [this] {
-        at_check(showPlatformSettings_, "the Android row's Settings... button opens the Platform settings window");
-        at_check(platformTab_ == SettingsTab::Android, "...on the Android tab");
+        at_check(platform_settings_shown(), "the Android row's Settings... button opens the Settings window");
+        at_check(settings_->window.page() == "android", "...on the Android page");
         at_check(platformSettings_.loaded() && !platformSettings_.dirty(), "...with nothing to save yet");
         at_check(platformSettings_.info.name == "Autotest Platformer",
                  "it shows the game's own name (" + platformSettings_.info.name + ")");
@@ -771,19 +772,19 @@ void Editor::at_section_I(AtScript& at) {
     click("platform:keystore-cancel");
     step(4, [this] { at_check(!keystoreOpen_, "Cancel closes the keystore window"); });
     click("platform:tab:general");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::General, "clicking the General tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "general", "clicking General in the page list shows it"); });
     snap("editor_platform_general.png");
     click("platform:tab:macos");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Macos, "clicking the macOS tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "macos", "clicking macOS in the page list shows it"); });
     snap("editor_platform_macos.png");
     click("platform:tab:ios");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Ios, "clicking the iOS tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "ios", "clicking iOS in the page list shows it"); });
     snap("editor_platform_ios.png");
     click("platform:tab:linux");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Linux, "clicking the Linux tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "linux", "clicking Linux in the page list shows it"); });
     snap("editor_platform_linux.png");
     click("platform:tab:windows");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Windows, "clicking the Windows tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "windows", "clicking Windows in the page list shows it"); });
     snap("editor_platform_windows.png");
 
     // The Export window's format menu, with edits pending here: the format is saved at once and the working copy follows.
@@ -795,7 +796,7 @@ void Editor::at_section_I(AtScript& at) {
         at_check(saved.ok() && saved->android.versionCode == 0, "...and nothing else of the pending edits");
         at_check(platformSettings_.project.android.format == "aab" &&
                      platformSettings_.project.android.versionCode == 12,
-                 "...while the Platform settings window keeps its other edits");
+                 "...while the platform settings keep its other edits");
         at_check(platformSettings_.dirty(), "...which are still unsaved");
         at_check(!platformSettings_.project_file_changed(),
                  "factoria.json written by the editor itself is not reported as changed behind its back");
@@ -809,7 +810,7 @@ void Editor::at_section_I(AtScript& at) {
         at_check(saved.ok() && saved->android.versionCode == 0, "...and nothing else of the pending edits");
         at_check(platformSettings_.project.windows.format == "msix" &&
                      platformSettings_.project.android.versionCode == 12,
-                 "...while the Platform settings window keeps its other edits");
+                 "...while the platform settings keep its other edits");
         at_check(platformSettings_.dirty(), "...which are still unsaved");
         at_check(!platformSettings_.project_file_changed(),
                  "factoria.json written by the editor itself is not reported as changed behind its back");
@@ -850,12 +851,12 @@ void Editor::at_section_I(AtScript& at) {
     step(2, [this] { platformSettings_.project.windows.icon = "assets/icon.png"; });
     click("platform:close");
     step(4, [this] {
-        at_check(platformCloseAsk_ && showPlatformSettings_, "Close with unsaved changes asks instead of closing");
+        at_check(platformCloseAsk_ && platform_settings_shown(), "Close with unsaved changes asks instead of closing");
     });
     snap("editor_platform_unsaved.png");
     click("platform:close-discard");
     step(4, [this] {
-        at_check(!showPlatformSettings_ && !platformCloseAsk_, "Discard closes the window");
+        at_check(!platform_settings_shown() && !platformCloseAsk_, "Discard closes the window");
         auto saved = load_export_settings(projectDir_);
         at_check(saved.ok() && saved->windows.icon.empty(), "...without saving the edit");
     });
@@ -863,15 +864,15 @@ void Editor::at_section_I(AtScript& at) {
     step(3, [] {});
     click("menu:platform-settings");
     step(4, [this] {
-        at_check(showPlatformSettings_ && platformTab_ == SettingsTab::General,
-                 "File > Platform Settings... opens the window on General");
+        at_check(platform_settings_shown() && settings_->window.page() == "general",
+                 "File > Platform Settings... opens Settings on General");
         at_check(platformSettings_.loaded() && !platformSettings_.dirty() &&
                      platformSettings_.project.icon == "assets/icon.png",
                  "...with what was saved");
     });
     snap("editor_platform_reopened.png");
     click("platform:close");
-    step(4, [this] { at_check(!showPlatformSettings_, "Close with nothing unsaved just closes"); });
+    step(4, [this] { at_check(!platform_settings_shown(), "Close with nothing unsaved just closes"); });
     step(2, [this] { showExport_ = false; });
 }
 
@@ -926,6 +927,10 @@ void Editor::at_section_J(AtScript& at) {
         }
         exportChecked_ = time_ + 100000.0;
         exportLast_.reset();  // the report of section H would push the rows out of view
+        // The platform pages read their own rows aside: the same answers there.
+        settings_dock().rowsJob.cancel();
+        settings_dock().rows = exportStatus_;
+        settings_dock().rowsStale = false;
     };
     auto action_labels = [this](const std::string& platform) {
         std::vector<std::string> out;
@@ -1098,13 +1103,13 @@ void Editor::at_section_J(AtScript& at) {
         showExport_ = false;
     });
 
-    // The Platform settings window: a button on General, and the tabs offer what their row needs.
+    // The platform pages: a button on General, and each page offers what its row needs.
     step(2, [this, inject_setup] {
-        inject_setup();
         open_platform_settings(SettingsTab::General);
+        inject_setup();
     });
     step(4, [this] {
-        at_check(at_visible("setup:open-general"), "Platform settings > General has a Set Up This Computer... button");
+        at_check(at_visible("setup:open-general"), "Settings > General has a Set Up This Computer... button");
     });
     scroll_until("setup:open-general", -6, Vec2{512, 320},
                  560);  // at the end of the tab: below the fold on a small display
@@ -1114,28 +1119,28 @@ void Editor::at_section_J(AtScript& at) {
         showSetup_ = false;
         // Opening the window read this computer again (a Linux runner has CMake and no Xcode to offer): back to the injected
         // status, which drops that read if it is still running.
-        inject_setup();
         open_platform_settings(SettingsTab::Android);
+        inject_setup();
     });
     step(4, [this] {
-        at_check(at_visible("setup:tab:android:android"),
-                 "the Android tab offers Install Android build tools next to the JDK and SDK status");
+        at_check(at_visible("setup:platform:android:android"),
+                 "the Android page offers Install Android build tools next to the JDK and SDK status");
     });
     step(2, [this, otherOs] { open_platform_settings(*settings_tab_for_platform(otherOs)); });
     step(4, [this, otherOs] {
-        at_check(at_visible("setup:tab:" + otherOs + ":players-" + otherOs),
-                 "the " + otherOs + " tab offers to download its player");
+        at_check(at_visible("setup:platform:" + otherOs + ":players-" + otherOs),
+                 "the " + otherOs + " page offers to download its player");
         open_platform_settings(SettingsTab::Ios);
     });
     step(4, [this] {
-        at_check(at_visible("setup:tab:ios:cmake") && at_visible("setup:tab:ios:xcode"),
-                 "the iOS tab offers CMake and Xcode");
+        at_check(at_visible("setup:platform:ios:cmake") && at_visible("setup:platform:ios:xcode"),
+                 "the iOS page offers CMake and Xcode");
     });
     snap("editor_setup_ios_tab.png");
     step(2, [this] {
         request_close_platform_settings();
         platformCloseAsk_ = false;
-        showPlatformSettings_ = false;
+        showSettings_ = false;
         exportChecked_ = -100;
         setupRefreshAgain_ = true;  // what the windows show is read from this computer again
     });
