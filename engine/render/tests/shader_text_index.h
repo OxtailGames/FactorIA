@@ -193,6 +193,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &gi2d_seed_shader_desc,
     &gi2d_seed_emit_shader_desc,
     &gpu_cull_gpu_cull_shader_desc,
+    &gpu_cull_gpu_pyramid_shader_desc,
     &ground_decal_shader_desc,
     &ground_layers_shader_desc,
     &ground_mesh_shader_desc,

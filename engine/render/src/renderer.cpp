@@ -118,7 +118,8 @@ Json RenderStats::to_json() const {
         out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
     }
     if (gpuInstances > 0)  // render.gpuDriven at work: any other frame answers as before
-        out["gpuDriven"] = Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"draws", gpuDraws}};
+        out["gpuDriven"] =
+            Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;

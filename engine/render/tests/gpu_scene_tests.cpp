@@ -295,6 +295,60 @@ TEST_CASE("gpu scene: twenty thousand cubes are the CPU path's picture") {
     CHECK(g.renderer.stats().meshes == meshes);
 }
 
+TEST_CASE("gpu scene: a wall hides what is behind it, and nothing is missing when the view changes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 0, 0});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    w.add<Light>(sun).type = LightType::Directional;
+    // 200 x 100 cubes at 30 units, and a wall halfway that covers all but the top tenth of them.
+    for (int i = 0; i < 20000; ++i)
+        add_mesh(w, "cube", {float(i % 200 - 100) * 0.25f, float(i / 200 - 50) * 0.25f, -30},
+                 i % 2 ? Color::hex(0x4080c0) : Color::hex(0xc06040), 0.2f);
+    const Entity wall = add_mesh(w, "cube", {0, -0.7f, -15}, Color::hex(0x808080));
+    w.get<Transform>(wall)->scale = {27, 11.4f, 0.2f};
+    if (!supported(g, w)) return;
+    // What each view looks like with nothing culled by depth.
+    const auto truth = [&] {
+        w.settings().occlusionMode = OcclusionMode::Cpu;
+        const Image img = shot(g, w, false);
+        w.settings().occlusionMode = OcclusionMode::Gpu;
+        return img;
+    };
+    const Image front = truth();
+    frames(g, w);  // the CPU path's own pyramid
+    g.renderer.set_gpu_driven(true);
+    check_same(front, frames(g, w, 8));
+    const RenderStats stats = g.renderer.stats();
+    CHECK(stats.gpuInstances == 20001);
+    CHECK(stats.gpuOccluded >= 17000);
+    CHECK(stats.gpuVisible >= 1500);
+    CHECK(stats.gpuVisible + stats.gpuOccluded <= 20001);
+
+    // The wall leaves: what it hid is there in that very frame.
+    const Vec3 at = w.get<Transform>(wall)->position;
+    w.get<Transform>(wall)->position = {0, 500, 0};
+    const Image noWall = g.render(w);
+    w.get<Transform>(wall)->position = at;
+    frames(g, w, 4);
+    // A cut to the other side of the cubes, where nothing hides them.
+    w.get<Transform>(cam)->position = {0, 0, -60};
+    w.get<Transform>(cam)->rotation = {0, 180, 0};
+    const Image cut = g.render(w);
+
+    g.renderer.set_gpu_driven(false);
+    check_same(truth(), cut);
+    w.get<Transform>(cam)->position = {0, 0, 0};
+    w.get<Transform>(cam)->rotation = {0, 0, 0};
+    w.get<Transform>(wall)->position = {0, 500, 0};
+    check_same(truth(), noWall);
+}
+
 TEST_CASE("gpu scene: what changes in the world changes in the same frame") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

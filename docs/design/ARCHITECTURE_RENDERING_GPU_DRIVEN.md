@@ -74,7 +74,7 @@ to parts without them, or have them in the pool too.
 factoria.json `"render": {"gpuDriven": true}` (`Renderer::set_gpu_driven`, off by default). Code:
 `engine/render/src/renderer_gpu_scene.{h,cpp}` and `shaders/gpu_cull.glsl`. The picture is the one of the CPU path;
 `render.supports gpuDriven` says whether the open GPU has it, and `game.render_stats` has `gpuDriven {instances,
-visible, draws}` while it draws. Off, nothing is allocated or dispatched.
+visible, occluded, draws}` while it draws. Off, nothing is allocated or dispatched.
 
 **Records.** Each entity the path takes has a record of 128 bytes in a buffer that stays on the GPU: the matrix, the
 previous frame's matrix, the world box, the chain of levels and the tint. The CPU compares each held MeshRenderer and
@@ -90,9 +90,19 @@ those of the CPU path: the kernel writes the same 64-byte instance rows.
 
 **Culling.** One dispatch for a camera: each record picks its level by the rule of `engine/scene/src/lod.cpp`, is
 tested against the camera and against every shadow map (a local light also by its range), and appends a row to the
-lists it is in. Order inside a bucket is the GPU's, not the scene's. A record has no occlusion test: `Occluder`s,
-areas and portals do not cull it. A bucket is drawn in every view it can cast into, also when no row passed, so
-`drawCalls` follows the materials and the views, not the meshes.
+lists it is in. Order inside a bucket is the GPU's, not the scene's. `Occluder`s, areas and portals do not cull a
+record. A bucket is drawn in every view it can cast into, also when no row passed, so `drawCalls` follows the materials
+and the views, not the meshes.
+
+**Occlusion.** With `occlusionMode` `gpu` or `auto`, on a camera the depth pyramid serves, the records are culled by it
+in the same frame, in two halves. The prepass draws the records seen the frame before; a compute pass makes a pyramid of
+the farthest depth from that prepass; the kernel tests every record in the frustum against it, lists those that pass for
+the main pass and, of those, the ones the prepass did not draw, which a second prepass pass draws. So a camera cut, a
+fast turn or a wall that leaves shows what appears in that very frame: a record is only hidden behind depth drawn in this
+frame, from this view. A record stays when in doubt (a box that crosses the near plane or the edge of the screen). With
+no depth prepass the records are not occlusion culled. The CPU path's meshes keep the pyramid of the frame before. This
+costs two more lists of rows, the pyramid (about a third of the render size in floats) and, in the second prepass pass,
+one more indirect draw for each bucket and part.
 
 **The CPU path keeps**, in the same frame and in its usual order:
 
@@ -113,13 +123,13 @@ tracing on (or `softwareRays`), with virtual textures, virtual shadow maps, a `L
 variants at 512 and rows of one view at 524,288: what does not fit is drawn by the CPU.
 
 **What reads the list of visible meshes** works from an estimate that costs little: `meshes`, `meshesCulled`,
-`shadowCasters` and `triangles` are counted by the GPU and read back a few frames later; texture streaming asks, for
+`shadowCasters`, `triangles` and `gpuDriven.occluded` are counted by the GPU and read back a few frames later; texture streaming asks, for
 each variant, as for one mesh of its biggest record's scale spread over all of them (never a blurrier mip than one of
 them needs); the shadow cascades are fitted to the boxes of all casters and receivers.
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each
-other):
+other; `occlusionMode` `cpu`):
 
 | Cubes | Off | On, all still | On, 1 % moving |
 | --- | --- | --- | --- |

@@ -286,8 +286,9 @@ struct RenderStats {
     int meshesCulled = 0;  // MeshRenderer entities outside the camera frustum: not drawn in the main pass
     int meshBatches = 0;  // instanced batches drawn (meshes with the same mesh, textures and material values share one)
     // M129.1b (render.gpuDriven), all 0 while it is off or draws nothing: the records the GPU holds, those the camera
-    // drew (counted by the GPU, read back a few frames later) and the indirect draws recorded for them.
-    int gpuInstances = 0, gpuVisible = 0, gpuDraws = 0;
+    // drew (counted by the GPU, read back a few frames later), those in its view it left out because what it had drawn hid
+    // them (SceneSettings.occlusionMode) and the indirect draws recorded for them.
+    int gpuInstances = 0, gpuVisible = 0, gpuOccluded = 0, gpuDraws = 0;
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =

@@ -32,17 +32,11 @@ struct GpuInstance {
     std::uint32_t info[4];  // chain, flags, generation, 0
 };
 static_assert(sizeof(GpuInstance) == 128);
-struct GpuChain {
-    std::uint32_t bucket[4];
-    float threshold[4];
-    std::uint32_t info[4];  // by screen size, levels
+// A chain of levels or a bucket (gc_table).
+struct GpuTable {
+    std::uint32_t a[4], b[4], c[4];
 };
-static_assert(sizeof(GpuChain) == 48);
-struct GpuBucket {
-    float bmin[4], bmax[4];
-    std::uint32_t info[4];  // first row, first argument row, parts, capacity
-};
-static_assert(sizeof(GpuBucket) == 48);
+static_assert(sizeof(GpuTable) == 48);
 struct GpuView {
     float c[16];
     float sphere[4];
@@ -123,27 +117,34 @@ struct Store {
 
 struct GpuScene::Job {
     std::string name;
-    Store rows, prevs, args, state, views;
+    Store rows, prevs, args, state, views, pyramid;
     std::uint64_t used = 0;  // frameSerial
     std::uint32_t viewCount = 0, rowsPerView = 0, argsPerView = 0;
+    // With the depth pyramid `viewCount` ends in the second list and the main one (gpu_cull.glsl).
+    bool occlusion = false;
+    int depthW = 0, depthH = 0, levels = 0;
+    gpu_cull_gpu_cull_params_t params{};
     std::uint64_t layout = 0;  // the one `zero` was made for
     std::uint32_t zeroViews = 0;
     std::vector<std::uint32_t> zero;  // the arguments with every instanceCount at 0
     gpu::ReadTicket ticket{};
     std::uint64_t ticketLayout = 0;
+    std::uint32_t ticketViews = 0, ticketMain = 0;
+    bool ticketOcclusion = false;
     bool reading = false, counted = false;
     GpuSceneCounts last;
 };
 
 struct GpuScene::Gpu_ {
     gpu::Device* device = nullptr;
-    gpu::Shader shader{};
+    gpu::Shader shader{}, pyramidShader{};
     bool shaderTried = false;
     bool failed = false;  // a buffer could not be made: the CPU path draws from then on
-    Store instances, chains, buckets;
-    std::uint32_t capacity = 0;  // records `instances` holds
-    bool all = true;             // upload every record
-    std::uint64_t layout = 0;    // of chains and buckets
+    Store instances, tables;
+    std::uint32_t capacity = 0;    // records `instances` holds
+    bool all = true;               // upload every record
+    std::uint64_t layout = 0;      // of the tables
+    std::uint32_t bucketBase = 0;  // the first bucket in them
     struct Staging {
         gpu::Buffer buffer{};
         std::size_t bytes = 0;
@@ -212,7 +213,7 @@ struct GpuScene::Gpu_ {
     }
     void drop(Job& j) {
         if (j.reading) device->release_buffer_read(j.ticket);
-        for (Store* s : {&j.rows, &j.prevs, &j.args, &j.state, &j.views}) s->destroy(*device);
+        for (Store* s : {&j.rows, &j.prevs, &j.args, &j.state, &j.views, &j.pyramid}) s->destroy(*device);
     }
     void destroy() {
         if (!device) return;
@@ -222,10 +223,10 @@ struct GpuScene::Gpu_ {
             if (s.buffer.id) device->destroy_buffer(s.buffer);
         staging.clear();
         instances.destroy(*device);
-        chains.destroy(*device);
-        buckets.destroy(*device);
+        tables.destroy(*device);
         if (shader.id) device->destroy_shader(shader);
-        shader = {};
+        if (pyramidShader.id) device->destroy_shader(pyramidShader);
+        shader = pyramidShader = {};
         shaderTried = false;
         capacity = 0;
         layout = 0;
@@ -239,7 +240,8 @@ GpuScene::~GpuScene() = default;
 void GpuScene::reset(Gpu& gpu) {
     if (buffers_->device) {
         if (buffers_->shader.id) gpu.destroy_shader(buffers_->shader);  // drops its pipeline too
-        buffers_->shader = {};
+        if (buffers_->pyramidShader.id) gpu.destroy_shader(buffers_->pyramidShader);
+        buffers_->shader = buffers_->pyramidShader = {};
         buffers_->destroy();
         buffers_->device = nullptr;
     }
@@ -621,9 +623,13 @@ bool GpuScene::prepare(Gpu& gpu) {
         g.shaderTried = true;
         g.shader =
             make_shader(device, gpu::generated_shader_desc(device, gpu_cull_gpu_cull_shader_desc), "gpu_cull_gpu_cull");
+        g.pyramidShader = make_shader(device, gpu::generated_shader_desc(device, gpu_cull_gpu_pyramid_shader_desc),
+                                      "gpu_cull_gpu_pyramid");
     }
-    if (g.failed || !g.shader.id || device.state(g.shader) != gpu::ResourceState::Valid) return false;
-    return gpu.compute_pipeline(g.shader).id != 0;
+    for (const gpu::Shader shader : {g.shader, g.pyramidShader})
+        if (!shader.id || device.state(shader) != gpu::ResourceState::Valid || !gpu.compute_pipeline(shader).id)
+            return false;
+    return !g.failed;
 }
 
 bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
@@ -684,47 +690,46 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
     }
 
     if (g.layout != layoutVersion_) {
-        std::vector<GpuChain> chains(std::max<std::size_t>(variants_.size() * 2, 1));
-        std::vector<GpuBucket> buckets(std::max<std::size_t>(variants_.size() * 8, 1));
+        // The chains (variant * 2 + winding), then the buckets (variant * 8 + winding * 4 + level).
+        const std::size_t chainCount = std::max<std::size_t>(variants_.size() * 2, 1);
+        std::vector<GpuTable> tables(chainCount + std::max<std::size_t>(variants_.size() * 8, 1));
         for (std::size_t i = 0; i < variants_.size(); ++i) {
             const Variant& v = variants_[i];
             for (std::size_t m = 0; m < 2; ++m) {
                 if (!v.users[m]) continue;
-                GpuChain& c = chains[i * 2 + m];
-                c.info[0] = v.mr->lodMode == LodMode::ScreenSize ? 1 : 0;
-                c.info[1] = v.levels;
+                GpuTable& c = tables[i * 2 + m];
+                c.c[0] = v.mr->lodMode == LodMode::ScreenSize ? 1 : 0;
+                c.c[1] = v.levels;
                 for (std::uint32_t k = 0; k < v.levels; ++k) {
-                    c.bucket[k] = std::uint32_t(i * 8 + m * 4 + k);
-                    c.threshold[k] = v.threshold[k];
+                    c.a[k] = std::uint32_t(i * 8 + m * 4 + k);
+                    c.b[k] = std::bit_cast<std::uint32_t>(v.threshold[k]);
                     const Bucket& from = buckets_[i * 8 + m * 4 + k];
-                    GpuBucket& b = buckets[i * 8 + m * 4 + k];
+                    GpuTable& b = tables[chainCount + i * 8 + m * 4 + k];
                     const MeshAsset& mesh = *v.mesh[k];
-                    std::memcpy(b.bmin, &mesh.bmin, sizeof(Vec3));
-                    std::memcpy(b.bmax, &mesh.bmax, sizeof(Vec3));
-                    b.info[0] = from.firstRow;
-                    b.info[1] = from.firstArg;
-                    b.info[2] = from.parts;
-                    b.info[3] = from.capacity;
+                    std::memcpy(b.a, &mesh.bmin, sizeof(Vec3));
+                    std::memcpy(b.b, &mesh.bmax, sizeof(Vec3));
+                    b.c[0] = from.firstRow;
+                    b.c[1] = from.firstArg;
+                    b.c[2] = from.parts;
+                    b.c[3] = from.capacity;
                 }
             }
         }
-        g.chains.fit(device, chains.size() * sizeof(GpuChain), usage, "gpu-scene-chains", failed);
-        g.buckets.fit(device, buckets.size() * sizeof(GpuBucket), usage, "gpu-scene-buckets", failed);
-        if (failed || !g.copy(gpu, frameSerial, chains.data(), chains.size() * sizeof(GpuChain), g.chains.buffer, 0) ||
-            !g.copy(gpu, frameSerial, buckets.data(), buckets.size() * sizeof(GpuBucket), g.buckets.buffer, 0))
+        g.tables.fit(device, tables.size() * sizeof(GpuTable), usage, "gpu-scene-tables", failed);
+        if (failed || !g.copy(gpu, frameSerial, tables.data(), tables.size() * sizeof(GpuTable), g.tables.buffer, 0))
             return false;
         g.layout = layoutVersion_;
+        g.bucketBase = std::uint32_t(chainCount);
     }
     return true;
 }
 
 GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vector<GpuCullView>& views,
                               const GpuCullCamera& camera, std::uint64_t frameSerial, std::uint64_t postSerial,
-                              bool gameFrame) {
+                              bool gameFrame, int depthW, int depthH) {
     Gpu_& g = *buffers_;
     if (!live_ || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
     gpu::Device& device = *g.device;
-    const gpu::Pipeline pipeline = gpu.compute_pipeline(g.shader);
     if (gameFrame) step_history(postSerial);
     if (!upload(gpu, frameSerial)) {
         g.failed = true;
@@ -752,24 +757,38 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
         device.release_buffer_read(job->ticket);
         job->reading = false;
         const std::size_t words = bytes.size() / 4;
-        if (job->ticketLayout == layoutVersion_ && words > std::size_t(argRows_) * 5 * job->viewCount) {
+        if (job->ticketLayout == layoutVersion_ && words > std::size_t(argRows_) * 5 * job->ticketViews + 1) {
             std::vector<std::uint32_t> a(words);
             std::memcpy(a.data(), bytes.data(), words * 4);
             GpuSceneCounts c;
             for (const Bucket& b : buckets_)
                 for (std::uint32_t p = 0; p < b.parts; ++p) {
-                    const std::size_t at = std::size_t(b.firstArg + p) * 5;
+                    const std::size_t at = std::size_t(job->ticketMain * argRows_ + b.firstArg + p) * 5;
                     if (p == 0) c.visible += a[at + 1];
                     c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
                 }
-            c.casters = a[std::size_t(argRows_) * 5 * job->viewCount];
+            const std::size_t tail = std::size_t(argRows_) * 5 * job->ticketViews;
+            c.casters = a[tail];
+            if (job->ticketOcclusion && a[tail + 1] > c.visible) c.occluded = a[tail + 1] - c.visible;
             job->last = c;
             job->counted = true;
         }
     }
 
-    const std::uint32_t viewCount = std::uint32_t(views.size());
-    const std::size_t argWords = std::size_t(argRows_) * 5 * viewCount + 1;
+    const std::uint32_t culled = std::uint32_t(views.size());
+    job->occlusion = depthW > 0 && depthH > 0;
+    const std::uint32_t viewCount = culled + (job->occlusion ? 2 : 0);
+    const std::size_t argWords = std::size_t(argRows_) * 5 * viewCount + 2;
+    // The pyramid: level 0 is half the depth image, each level half the one above, down to one texel.
+    job->depthW = job->occlusion ? depthW : 0;
+    job->depthH = job->occlusion ? depthH : 0;
+    job->levels = 0;
+    std::size_t texels = 0;
+    for (int w = (job->depthW + 1) / 2, h = (job->depthH + 1) / 2; w > 0 && h > 0; w = (w + 1) / 2, h = (h + 1) / 2) {
+        texels += std::size_t(w) * std::size_t(h);
+        ++job->levels;
+        if (w == 1 && h == 1) break;
+    }
     gpu::BufferUsage rowUsage{};
     rowUsage.storageBuffer = true;
     rowUsage.vertexBuffer = true;
@@ -785,10 +804,12 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     stateUsage.storageBuffer = true;
     bool failed = false;
     job->rows.fit(device, std::size_t(rows_) * viewCount * kRowBytes, rowUsage, "gpu-scene-rows", failed, true);
-    job->prevs.fit(device, std::size_t(rows_) * kPrevBytes, rowUsage, "gpu-scene-prevs", failed, true);
+    job->prevs.fit(device, std::size_t(rows_) * (job->occlusion ? 2 : 1) * kPrevBytes, rowUsage, "gpu-scene-prevs",
+                   failed, true);
     job->args.fit(device, argWords * 4, argUsage, "gpu-scene-args", failed);
     job->views.fit(device, viewCount * sizeof(GpuView), viewUsage, "gpu-scene-views", failed);
-    job->state.fit(device, slots_.size() * 4, stateUsage, "gpu-scene-lod-state", failed, true);
+    job->state.fit(device, slots_.size() * 4, stateUsage, "gpu-scene-state", failed, true);
+    job->pyramid.fit(device, std::max<std::size_t>(texels, 4) * 4, stateUsage, "gpu-scene-pyramid", failed, true);
     if (failed) {
         g.failed = true;
         return nullptr;
@@ -797,8 +818,9 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     std::vector<GpuView> items(viewCount);
     for (std::uint32_t v = 0; v < viewCount; ++v) {
         GpuView& out = items[v];
-        std::memcpy(out.c, views[v].viewProj.m, sizeof(out.c));
-        std::memcpy(out.sphere, &views[v].sphere, sizeof(out.sphere));
+        const GpuCullView& view = views[v < culled ? v : 0];  // the pyramid's two lists are the camera's
+        std::memcpy(out.c, view.viewProj.m, sizeof(out.c));
+        std::memcpy(out.sphere, &view.sphere, sizeof(out.sphere));
         out.base[0] = v * rows_;
         out.base[1] = v * argRows_;
         out.base[2] = (v == 0 ? 1u : 0u) | (camera.depthZeroToOne ? 2u : 0u);
@@ -822,17 +844,17 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     job->viewCount = viewCount;
     job->rowsPerView = rows_;
     job->argsPerView = argRows_;
-    if (!g.copy(gpu, frameSerial, job->zero.data(), argWords * 4, job->args.buffer, 0) ||
-        !g.copy(gpu, frameSerial, items.data(), items.size() * sizeof(GpuView), job->views.buffer, 0)) {
+    if (!g.copy(gpu, frameSerial, items.data(), items.size() * sizeof(GpuView), job->views.buffer, 0)) {
         g.failed = true;
         return nullptr;
     }
 
-    gpu_cull_gpu_cull_params_t params{};
+    gpu_cull_gpu_cull_params_t& params = job->params;
+    params = {};
     params.counts[0] = int(slots_.size());
-    params.counts[1] = int(viewCount);
+    params.counts[1] = int(culled);
     params.counts[2] = camera.prevValid ? 1 : 0;
-    params.counts[3] = int(argWords - 1);
+    params.counts[3] = int(argWords - 2);
     params.camera[0] = camera.position.x;
     params.camera[1] = camera.position.y;
     params.camera[2] = camera.position.z;
@@ -840,33 +862,115 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     params.lod_view[0] = camera.perspective ? 1.0f : 0.0f;
     params.lod_view[1] = std::tan(radians(camera.fovY) * 0.5f);
     params.lod_view[2] = camera.halfHeight;
+    params.occlusion[0] = job->occlusion ? 1 : 0;
+    params.occlusion[1] = int(culled);
+    params.occlusion[2] = int(culled + 1);
+    params.occlusion[3] = int(g.bucketBase);
+    params.pyramid[0] = (job->depthW + 1) / 2;
+    params.pyramid[1] = (job->depthH + 1) / 2;
+    params.pyramid[2] = job->levels;
+    params.pyramid[3] = int(rows_);
+    params.depth_size[0] = float(job->depthW);
+    params.depth_size[1] = float(job->depthH);
 
+    if (!dispatch(gpu, *job, frameSerial)) return nullptr;
+    if (!job->occlusion) read_counts(*job);  // with the pyramid the lists are done after occlude()
+    return job;
+}
+
+// Zeroes the draw arguments and runs the culling kernel for the first phase (or the only one).
+bool GpuScene::dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
+    Gpu_& g = *buffers_;
+    if (!g.copy(gpu, frameSerial, job.zero.data(), job.zero.size() * 4, job.args.buffer, 0)) {
+        g.failed = true;
+        return false;
+    }
+    run_kernel(gpu, job);
+    return true;
+}
+
+void GpuScene::run_kernel(Gpu& gpu, Job& job) {
+    Gpu_& g = *buffers_;
     gpu::CommandList& cl = gpu.commands();
     cl.begin_compute_pass("gpu-cull");
-    cl.set_pipeline(pipeline);
+    cl.set_pipeline(gpu.compute_pipeline(g.shader));
     gpu::Bindings b{};
     b.views[VIEW_gpu_cull_gc_instances_buf] = g.instances.view;
-    b.views[VIEW_gpu_cull_gc_chains_buf] = g.chains.view;
-    b.views[VIEW_gpu_cull_gc_buckets_buf] = g.buckets.view;
-    b.views[VIEW_gpu_cull_gc_views_buf] = job->views.view;
-    b.views[VIEW_gpu_cull_gc_rows_buf] = job->rows.view;
-    b.views[VIEW_gpu_cull_gc_prevs_buf] = job->prevs.view;
-    b.views[VIEW_gpu_cull_gc_args_buf] = job->args.view;
-    b.views[VIEW_gpu_cull_gc_state_buf] = job->state.view;
+    b.views[VIEW_gpu_cull_gc_tables_buf] = g.tables.view;
+    b.views[VIEW_gpu_cull_gc_views_buf] = job.views.view;
+    b.views[VIEW_gpu_cull_gc_pyramid_buf] = job.pyramid.view;
+    b.views[VIEW_gpu_cull_gc_rows_buf] = job.rows.view;
+    b.views[VIEW_gpu_cull_gc_prevs_buf] = job.prevs.view;
+    b.views[VIEW_gpu_cull_gc_args_buf] = job.args.view;
+    b.views[VIEW_gpu_cull_gc_state_buf] = job.state.view;
     cl.set_bindings(b);
-    cl.set_uniforms(UB_gpu_cull_gpu_cull_params, gpu::Range{&params, sizeof(params)});
-    cl.dispatch(int((slots_.size() + 63) / 64), 1, 1);
+    cl.set_uniforms(UB_gpu_cull_gpu_cull_params, gpu::Range{&job.params, sizeof(job.params)});
+    cl.dispatch(int((std::size_t(job.params.counts[0]) + 63) / 64), 1, 1);
     cl.end_pass();
     gpu.note_work();
+}
 
-    if (!job->reading && device.async_read_supported()) {
-        if (auto ticket = device.request_buffer_read(job->args.buffer, 0, argWords * 4)) {
-            job->ticket = ticket.value();
-            job->ticketLayout = layoutVersion_;
-            job->reading = true;
-        }
+void GpuScene::read_counts(Job& job) {
+    gpu::Device& device = *buffers_->device;
+    if (job.reading || !device.async_read_supported()) return;
+    if (auto ticket = device.request_buffer_read(job.args.buffer, 0, job.zero.size() * 4)) {
+        job.ticket = ticket.value();
+        job.ticketLayout = layoutVersion_;
+        job.ticketViews = job.viewCount;
+        job.ticketMain = main_view(job);
+        job.ticketOcclusion = job.occlusion;
+        job.reading = true;
     }
-    return job;
+}
+
+bool GpuScene::occluding(const Job& job) const { return job.occlusion; }
+std::uint32_t GpuScene::main_view(const Job& job) const { return job.occlusion ? job.viewCount - 1 : 0; }
+std::uint32_t GpuScene::late_view(const Job& job) const { return job.occlusion ? job.viewCount - 2 : 0; }
+
+void GpuScene::occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp) {
+    Gpu_& g = *buffers_;
+    if (!job.occlusion) return;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_compute_pass("gpu-pyramid");
+    cl.set_pipeline(gpu.compute_pipeline(g.pyramidShader));
+    gpu::Bindings b{};
+    b.views[VIEW_gpu_cull_gp_pyramid_buf] = job.pyramid.view;
+    b.views[VIEW_gpu_cull_gp_prepass_tex] = depth;
+    b.samplers[SMP_gpu_cull_gp_prepass_smp] = gpu.sampler(render::SamplerKind::Nearest);
+    gpu_cull_gpu_pyramid_params_t params{};
+    params.source[1] = job.depthW;
+    params.source[2] = job.depthH;
+    params.source[3] = 1;
+    params.target[1] = (job.depthW + 1) / 2;
+    params.target[2] = (job.depthH + 1) / 2;
+    params.target[3] = bottomUp ? 1 : 0;
+    for (int level = 0; level < job.levels; ++level) {
+        // Bound again for each level: that is where the backends put the barrier after the level it reads.
+        cl.set_bindings(b);
+        cl.set_uniforms(UB_gpu_cull_gpu_pyramid_params, gpu::Range{&params, sizeof(params)});
+        cl.dispatch((params.target[1] + 7) / 8, (params.target[2] + 7) / 8, 1);
+        params.source[0] = params.target[0];
+        params.source[1] = params.target[1];
+        params.source[2] = params.target[2];
+        params.source[3] = 0;
+        params.target[0] += params.target[1] * params.target[2];
+        params.target[1] = (params.target[1] + 1) / 2;
+        params.target[2] = (params.target[2] + 1) / 2;
+    }
+    cl.end_pass();
+    job.params.occlusion[0] = 2;
+    run_kernel(gpu, job);
+    read_counts(job);
+}
+
+bool GpuScene::without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
+    if (!job.occlusion) return true;
+    // The two extra lists stay allocated and empty.
+    job.occlusion = false;
+    job.params.occlusion[0] = 0;
+    if (!dispatch(gpu, job, frameSerial)) return false;
+    read_counts(job);
+    return true;
 }
 
 GpuSceneCounts GpuScene::counts(const Job& job) const {
@@ -927,7 +1031,9 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
     s.prevs = job.prevs.buffer;
     s.args = job.args.buffer;
     s.rowOffset = (std::size_t(view) * job.rowsPerView + b.firstRow) * kRowBytes;
-    s.prevOffset = std::size_t(b.firstRow) * kPrevBytes;
+    // Only the lists a prepass draws have previous models: the first (or only) one and, after it, the pyramid's second.
+    const bool late = job.occlusion && view == late_view(job);
+    s.prevOffset = (std::size_t(late ? job.rowsPerView : 0) + b.firstRow) * kPrevBytes;
     s.argsOffset = (std::size_t(view) * job.argsPerView + b.firstArg + part) * kArgBytes;
     return s;
 }

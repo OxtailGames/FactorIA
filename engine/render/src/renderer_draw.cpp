@@ -443,6 +443,8 @@ struct Renderer::Impl::DrawContext {
     // render.gpuDriven: the culled lists of this camera (renderer_gpu_scene.h), set by cull_and_batch; the batches with
     // MeshBatch::gpu are drawn from them. Null: no such batch.
     render::GpuScene::Job* gpuJob = nullptr;
+    // The culling view of the camera's list: what the prepass and the main pass draw differ with the depth pyramid.
+    std::uint32_t gpuView = 0;
     std::vector<Mat4> mainMats, shadowMats;
     std::vector<float> mainExtraData,
         shadowExtraData;  // the per-instance params of the batches that have them (MeshBatch::mainExtra)
@@ -1662,6 +1664,11 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         ctx.postPlan.request_reactive();
     }
     if (mesh3d_on()) plan_prepass(ctx);
+    // The pyramid needs the prepass: a frame that has none culls the records by the frustum alone.
+    if (ctx.gpuJob && !ctx.doPrepass && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
+        if (!renderScene.gpu_scene()->without_occlusion(gpu, *ctx.gpuJob, frameSerial)) ctx.gpuJob = nullptr;
+        ctx.gpuView = 0;
+    }
     plan_quad_motion(ctx);
     plan_debug_view(ctx);
     ctx.contactOn = wantContact && ctx.doPrepass;
@@ -3583,6 +3590,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     // M129.1b: the records of render.gpuDriven are culled by a compute pass against the camera and every shadow view; one
     // batch per bucket joins the opaque lists, after the CPU's (which have their places in the instance streams by now).
     ctx.gpuJob = nullptr;
+    ctx.gpuView = 0;
     render::GpuScene* gpuRecords = renderScene.gpu_scene();
     if (!gpuRecords || gpuRecords->empty() || !ctx.fr.wantWorld) return;
     std::vector<render::GpuCullView> cullViews{{ctx.fr.cam.viewProj, {0, 0, 0, -1}}};
@@ -3605,14 +3613,20 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.halfHeight = ctx.fr.cam.halfH;
     cc.depthZeroToOne = z01;
     cc.prevValid = ctx.postPlan.prevValid;
-    ctx.gpuJob = gpuRecords->cull(gpu, ctx.plan.name, cullViews, cc, frameSerial, postSerial, framePost);
+    // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
+    // its prepass.
+    const bool pyramid = ctx.hiz != nullptr;
+    ctx.gpuJob = gpuRecords->cull(gpu, ctx.plan.name, cullViews, cc, frameSerial, postSerial, framePost,
+                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0);
     if (!ctx.gpuJob) return;
+    ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
     gpuRecords->append(shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
     // The counts are the GPU's of a few frames ago (before the first ones arrive: every record).
     const render::GpuSceneCounts counted = gpuRecords->counts(*ctx.gpuJob);
     stats.gpuInstances = int(counted.instances);
     stats.gpuVisible += int(counted.visible);
     stats.meshesCulled += int(counted.instances - counted.visible);
+    stats.gpuOccluded += int(counted.occluded);
     stats.shadowCasters += int(counted.casters);
     stats.meshes += int(counted.visible);
     stats.triangles += int(std::min<std::uint64_t>(counted.triangles, std::uint64_t(1) << 30));
@@ -6948,11 +6962,14 @@ void Renderer::Impl::coverage_pass(DrawContext& ctx, const Target& t) {
 // Draws the opaque meshes of the job into `t` (with `water`, the Water surfaces of the blended meshes alone: their material's prepass program,
 // WaterRenderer::prepass_ready). Reads: ctx.opaque / opaqueBatches (ctx.blended / blendedBatches), ctx.mainInst, ctx.vuScene, ctx.fuScene,
 // ctx.fr.cam, the custom prepass programs of the materials. Writes: `t`; stats.drawCalls.
-void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity,
-                                  bool water) {
+void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity, bool water,
+                                  bool late) {
     const std::vector<MeshBatch>& batches = water ? ctx.blendedBatches : ctx.opaqueBatches;
     const std::vector<MeshItem>& items = water ? ctx.blended : ctx.opaque;
-    PassDesc pd = pass_into(t, water ? "water-prepass" : backFaces ? "prepass-back" : "prepass");
+    PassDesc pd = pass_into(t, late        ? "prepass-late"
+                               : water     ? "water-prepass"
+                               : backFaces ? "prepass-back"
+                                           : "prepass");
     // M76: the motion vectors are the second attachment, cleared to the sentinel ("no object wrote here"). The programs write it only for
     // an instance that has a previous model (fa_vel_on), and a pass without it uses pipelines with one attachment: the output is dropped.
     const bool vel = velocity && velocity->colorAtt.id && (ctx.prevInst.id || ctx.gpuJob) && !backFaces && !water;
@@ -6966,6 +6983,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
     pd.colorStore = gpu::StoreAction::Store;
     pd.depthLoad = gpu::LoadAction::Clear;
     pd.clearDepth = 1.0f;
+    // M129.1b, the depth pyramid: the second half of the camera's prepass draws what the first one did not, on top of it.
+    if (late) pd.colorLoad = pd.depthLoad = gpu::LoadAction::Load;
+    if (!water && !backFaces && ctx.gpuJob && renderScene.gpu_scene()->occluding(*ctx.gpuJob))
+        pd.depthStore = gpu::StoreAction::Store;
     gpu::CommandList& cl = gpu.commands();
     cl.begin_pass(pd);
     mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
@@ -6982,7 +7003,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         velU.fa_vel_on[1] = ctx.prevTime;
     }
     for (const MeshBatch& batch : batches) {
-        if (batch.mainCount == 0) continue;
+        if (batch.mainCount == 0 || (late && !batch.gpu)) continue;
         const MeshItem& mi = items[batch.rep];
         if (water != (mi.water != nullptr))
             continue;  // the camera's prepass has no Water (it is blended); the water's has nothing else
@@ -7045,7 +7066,8 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     wind));  // the engine's program of a fading draw: with the dither
                 render::GpuDrawSlice culled;
                 if (batch.gpu)
-                    culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, 0,
+                    culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu,
+                                                            late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
                                                             std::size_t(&part - mi.mesh->parts.data()));
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
@@ -7179,7 +7201,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             cl.set_pipeline(pipe);
             render::GpuDrawSlice culled;
             if (batch.gpu)
-                culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, 0,
+                culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
                                                         std::size_t(&part - mi.mesh->parts.data()));
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
@@ -8661,7 +8683,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                 pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
                         render::GpuDrawSlice culled;
                         if (batch.gpu)
-                            culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, 0,
+                            culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
                                                                     std::size_t(&part - drawParts.data()));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
@@ -9256,7 +9278,14 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             [this, &ctx, prepassRes, velRes](const PassContext& c) {
                 const Target* t = transient_targets().get(c.handle(prepassRes));
                 const Target* v = velRes.valid() ? transient_targets().get(c.handle(velRes)) : nullptr;
-                if (t) prepass_pass(ctx, *t, false, v);
+                if (!t) return;
+                prepass_pass(ctx, *t, false, v);
+                // M129.1b: what the camera drew makes the depth pyramid, the records are tested against it, and those
+                // that turn out to be in view and were not in that list are drawn on top.
+                if (ctx.gpuJob && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
+                    renderScene.gpu_scene()->occlude(gpu, *ctx.gpuJob, t->texView, gpu.is_gl());
+                    prepass_pass(ctx, *t, false, v, false, true);
+                }
             },
             true);
         // The pages the pixels of this picture need (renderer_vsm.cpp): a compute pass marks them, the CPU reads them later.

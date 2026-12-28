@@ -1069,6 +1069,9 @@ GeometryPoolStats Assets::geometry_pool_stats() const {
 GeometryPool* Assets::upload_pool() {
     // The copy into a page is a command outside a pass: a mesh first asked for inside one has its own buffers.
     if (!geometryPool_ || accelInput_ || gpu_.commands().pass_state() != gpu::PassState::None) return nullptr;
+    // Outside a frame too (set_geometry_pool reloads the meshes at once): a read back asked for next must commit the
+    // copy first, or it waits for work that nothing submits.
+    gpu_.note_work();
     return pool_.get();
 }
 

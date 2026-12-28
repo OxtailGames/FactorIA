@@ -33,6 +33,7 @@ struct GpuSceneCounts {
     std::uint32_t instances = 0;  // records held
     std::uint32_t visible = 0;    // drawn by the camera
     std::uint32_t casters = 0;    // drawn into at least one shadow map
+    std::uint32_t occluded = 0;   // in the camera's frustum but hidden behind what it drew (the depth pyramid)
     std::uint64_t triangles = 0;  // of the visible ones
 };
 
@@ -97,8 +98,19 @@ public:
     // ---- called by a camera's job ----
     // Writes the changed records (once a frame) and dispatches the culling for `views`; null when there is nothing to
     // draw or a buffer cannot be made.
+    // With `depthW` and `depthH` (the camera's depth prepass, in pixels) the camera is also culled by what it draws: this
+    // lists what it saw the frame before, and occlude() makes the other two lists once that is in the depth image.
     Job* cull(Gpu& gpu, const std::string& job, const std::vector<GpuCullView>& views, const GpuCullCamera& camera,
-              std::uint64_t frameSerial, std::uint64_t postSerial, bool gameFrame);
+              std::uint64_t frameSerial, std::uint64_t postSerial, bool gameFrame, int depthW = 0, int depthH = 0);
+    bool occluding(const Job& job) const;
+    // The culling view of what the main pass draws, and of what the prepass draws after occlude(). 0 without the pyramid.
+    std::uint32_t main_view(const Job& job) const;
+    std::uint32_t late_view(const Job& job) const;
+    // Makes the depth pyramid from `depth` (the prepass image holding the first list and the CPU's meshes; `bottomUp`: its
+    // row 0 is the bottom of the picture) and culls the camera against it. Outside passes.
+    void occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp);
+    // The frame has no depth prepass after all: culls again as without the pyramid. Outside passes.
+    bool without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     // Appends one representative item and one batch per bucket to the camera's opaque lists. `shadowViews`: for each
     // view of GpuCullView after the camera, the index of the job's shadow view.
     void append(const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
@@ -155,6 +167,9 @@ private:
     void layout();
     void step_history(std::uint64_t postSerial);
     bool upload(Gpu& gpu, std::uint64_t frameSerial);
+    bool dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial);
+    void run_kernel(Gpu& gpu, Job& job);
+    void read_counts(Job& job);
 
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_, slotOf_, held_, changed_, moved_, dirty_;
