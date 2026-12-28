@@ -797,27 +797,27 @@ public:
     std::shared_ptr<ShareAutotestNet> atShareNet_;
     std::unique_ptr<ScopedShareEnv>
         atShareEnv_;  // the autotest: a fake transport and a config folder of its own, no network
-    // Post-processing panel (postfx_panel.cpp; Panels > Post-processing): the stack a camera draws in the order the effects run, with
-    // each effect's switch, fields, the source of each value (the camera's own PostProcess, a volume),
-    // and what this renderer draws (render.supports); edits and the preset buttons are postprocess.set / postprocess.apply_preset
-    // calls through edit_command (one undo step each) on the camera's own PostProcess or on a volume; the A/B checkbox switches
-    // the renderer's stack off without touching the data (Renderer::set_post_bypass). The autotest drives postfx_edit / postfx_preset.
-    void draw_postfx_panel();
-    void postfx_release();  // the panel closed: the A/B switch goes back to "stack on"
+    // The "Post-processing" section of the Inspector (postfx_panel.cpp; the level row, a camera or a PostProcess volume):
+    // the stack a camera draws in the order the effects run, with each effect's switch, fields, the source of each value
+    // (the camera's own PostProcess, a volume), what this renderer draws (render.supports) and the custom passes. Edits
+    // and the look buttons are postprocess.set / postprocess.apply_preset calls through edit_command (one undo step
+    // each); the A/B checkbox switches the renderer's stack off without touching the data (Renderer::set_post_bypass).
+    void declare_postfx_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers,
+                                const std::string& entity);  // "": the level row (the main camera)
+    // PostProcess.customPasses of the edit target (`list`): add, enable, reorder, remove, position, material and params,
+    // each one a postprocess.set of the whole array (postfx_custom.h).
+    void declare_postfx_custom(toolui::Ui& ui, InspectorHost& host, const Json& list);
+    void update_postfx_section();      // every frame: the A/B switch released when out of sight; built again on changes
+    bool postfx_fits(Entity e);        // a Camera or a PostProcess: the section is shown for it
+    void postfx_release();             // the A/B switch goes back to "stack on"
     // postprocess.set on the edit target; false (and postFx_.error) when refused; ownStep: never merged with the edit
     // before (a click, not a drag); entry: the customPasses index being edited, part of the undo key (a drag on one
     // pass never merges into another's)
     bool postfx_edit(const Json& fields, bool ownStep = false, int entry = -1);
     bool postfx_preset(const std::string& name);  // postprocess.apply_preset on the edit target
-    // The "Custom passes" section of the panel: the edit target's PostProcess.customPasses (`list`) with add, enable,
-    // reorder, remove, position, material and param edits; each one is a postprocess.set of the whole array
-    // (postfx_custom.h), one undo step. `resolved`: the stack the camera draws (how many passes volumes add, what the
-    // renderer could not parse).
-    void draw_postfx_custom(const Json& list, const Json& resolved);
     std::string
     postfx_target_id();  // the entity an edit goes to: the chosen volume, else the camera (the main one when none chosen)
     PostFxUi postFx_;
-    bool showPostFx_ = false;
     // Animation panel (anim_editor.cpp; Panels > Animation): the clips of the selected entity's Animator as a dopesheet and a curve
     // view (anim_clips_panel.cpp, on the toolkit), a time ruler to scrub, event markers, record mode and the onion skin. Every edit of a clip is an anim.* command through
     // anim_edit(), so the Console and the AI see the same calls; a clip file is not part of the scene, so its undo steps are

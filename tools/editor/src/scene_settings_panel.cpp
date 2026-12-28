@@ -11,6 +11,7 @@
 #include <format>
 #include <functional>
 
+#include "edit_host.h"
 #include "editor_internal.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
@@ -35,43 +36,6 @@ std::string settings_field_tip(const FieldInfo& f) {
     }
     return tip;
 }
-
-// What the drawers ask, for the settings of the scene: all of it as the Inspector answers, but the edit.
-class SettingsHost final : public InspectorHost {
-public:
-    SettingsHost(InspectorHost& base, std::function<void(const std::string&, const InspectorChange&)> edit)
-        : base_(base), edit_(std::move(edit)) {}
-    toolui::ColorAt dropper() override { return base_.dropper(); }
-    std::span<const toolui::DropOption> asset_options(const std::string& type, bool looked,
-                                                      std::uint64_t& revision) override {
-        return base_.asset_options(type, looked, revision);
-    }
-    std::span<const toolui::DropOption> entities(std::uint64_t& revision) override { return base_.entities(revision); }
-    std::string entity_label(const std::string& id) override { return base_.entity_label(id); }
-    void show_entity(const std::string& id) override { base_.show_entity(id); }
-    void show_asset(const std::string& path) override { base_.show_asset(path); }
-    std::string asset_note(const std::string& type, const std::string& path) override {
-        return base_.asset_note(type, path);
-    }
-    Json full_value(const std::string& component, const std::string& field) override {
-        return base_.full_value(component, field);
-    }
-    FieldRange range(const std::string& component, const std::string& field, std::size_t from,
-                     std::size_t count) override {
-        return base_.range(component, field, from, count);
-    }
-    Result<Json> material_info(const std::string& path) override { return base_.material_info(path); }
-    void edit(const std::string&, const std::string& field, const InspectorChange& change) override {
-        edit_(field, change);
-    }
-    void named(const std::string& name, std::string_view node, bool enabled) override {
-        base_.named(name, node, enabled);
-    }
-
-private:
-    InspectorHost& base_;
-    std::function<void(const std::string&, const InspectorChange&)> edit_;
-};
 
 }  // namespace
 
@@ -281,7 +245,7 @@ void Editor::declare_scene_settings_section(toolui::Ui& ui, InspectorHost& host,
         ++s.readAt;
     }
     const Json& values = s.values;
-    SettingsHost settings(host, [this](const std::string& field, const InspectorChange& change) {
+    EditHost settings(host, [this](const std::string& field, const InspectorChange& change) {
         if (change.value) {
             Json next = *change.value;
             const bool params = !material_field_of_params(field).empty() && next.is_object();

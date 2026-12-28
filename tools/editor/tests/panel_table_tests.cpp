@@ -11,7 +11,10 @@
 #include <string_view>
 
 #include "fa/core/fs.h"
+#include "fa/toolui/text.h"
 #include "fa_test_paths.h"
+#include "level_sections.h"
+#include "postfx_ui.h"
 #include "shell.h"
 
 using namespace fa;
@@ -60,7 +63,6 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"levelGen", "right panel, with the selection"},
     {"scenePaint", "right panel, with the selection"},
     {"cells", "right panel, with the selection"},
-    {"postFx", "right panel, with the selection"},
     {"settings", kSettings},
     {"feedback", kHelp},
 };
@@ -102,6 +104,7 @@ const Loose kLoose[] = {
     {"Dress-up", "dressup_section.cpp", "toolkit view", "Inspector"},
     {"Scene settings", "scene_settings_panel.cpp", "toolkit view", "right panel, on the level's name"},
     {"Lightmap", "lightmap_panel.cpp", "toolkit view", "right panel, on the level's name"},
+    {"Post-processing", "postfx_panel.cpp", "toolkit view", "right panel, with the selection"},
 };
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,
@@ -171,4 +174,14 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
     CHECK_MESSAGE(doc.find(table) != std::string::npos,
                   "docs/design/TOOLUI.md, \"Panels and windows\", must hold this:\n\n"
                       << table);
+}
+
+TEST_CASE("editor: the level's sections have their names") {
+    toolui::Strings strings;
+    REQUIRE(strings.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"));
+    REQUIRE(strings.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"));
+    for (const LevelSectionEntry& entry : level_section_entries()) {
+        CHECK_MESSAGE(strings.has(entry.name.key()), entry.id);
+        CHECK_MESSAGE(strings.has(entry.about.key()), entry.id);
+    }
 }

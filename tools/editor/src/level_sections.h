@@ -28,7 +28,7 @@ struct LevelSectionEntry {
     toolui::Icon icon;
 };
 
-const std::array<LevelSectionEntry, 2>& level_section_entries();
+const std::array<LevelSectionEntry, 3>& level_section_entries();
 const Json& level_section_strings();
 
 // What the two sections keep between builds.

@@ -25,16 +25,19 @@ void mix(std::size_t& into, std::size_t value) { into ^= value + 0x9E3779B9u + (
 
 }  // namespace
 
-const std::array<LevelSectionEntry, 2>& level_section_entries() {
-    static const std::array<LevelSectionEntry, 2> entries{{
+const std::array<LevelSectionEntry, 3>& level_section_entries() {
+    static const std::array<LevelSectionEntry, 3> entries{{
         {"sceneSettings", "editor.panel.sceneSettings"_k, "editor.sceneRow.settingsAbout"_k, toolui::Icon::Scene},
         {"lightmap", "editor.panel.lightmap"_k, "editor.sceneRow.lightmapAbout"_k, toolui::Icon::Light},
+        {"postFx", "editor.panel.postFx"_k, "editor.postfx.about"_k, toolui::Icon::Light},
     }};
     return entries;
 }
 
 const Json& level_section_strings() {
-    static const Json table = Json::parse(R"json({"editor": {"sceneRow": {
+    static const Json table = Json::parse(R"json({"editor": {"panel": {
+        "sceneSettings": "Scene settings", "lightmap": "Lightmap", "postFx": "Post-processing"
+    }, "sceneRow": {
         "settingsAbout": "The settings of the whole scene: the sky, fog, ambient light, gravity, music and colour space",
         "lightmapAbout": "Bake the scene's baked lights, its sky and its static meshes into lightmaps",
         "headerNote": "What belongs to the whole scene. Select an entity to see its components.",
@@ -175,9 +178,15 @@ bool Editor::open_level_section(std::string_view id) {
         std::find_if(entries.begin(), entries.end(), [&](const LevelSectionEntry& entry) { return id == entry.id; });
     if (found == entries.end()) return false;
     if (!engine_) return true;
-    select_level();
     LevelSections& s = level_state();
-    (found == entries.begin() ? s.settingsOpen : s.lightmapOpen) = true;
+    if (id == "postFx") {
+        // A selected camera or volume keeps the selection: it has the section of its own.
+        if (selection_.size() != 1 || !postfx_fits(selected())) select_level();
+        postFx_.sectionOpen = true;
+    } else {
+        select_level();
+        (id == "sceneSettings" ? s.settingsOpen : s.lightmapOpen) = true;
+    }
     open_panel("inspector");
     s.reveal = found->id;
     s.revealTries = kRevealTries;
@@ -201,6 +210,18 @@ void Editor::add_level_sections(InspectorDrawers& drawers) {
     };
     add(level_section_entries()[0], -2, &Editor::declare_scene_settings_section);
     add(level_section_entries()[1], -1, &Editor::declare_lightmap_section);
+
+    InspectorSection post;  // of the level (the main camera's stack), of a camera and of a volume
+    post.id = level_section_entries()[2].id;
+    post.order = -1;
+    post.applies = [this](const InspectorSelection& selection) {
+        if (selection.ids.empty()) return level_selected();
+        return selection.ids.size() == 1 && postfx_fits(world().find_by_id(selection.ids.front()));
+    };
+    post.draw = [this, &drawers](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& selection) {
+        declare_postfx_section(ui, host, drawers, selection.ids.empty() ? std::string() : selection.ids.front());
+    };
+    drawers.add_section(std::move(post));
 }
 
 // Every frame: what ends with the section (the preview of the time of day), and when it must be built again.
@@ -275,7 +296,7 @@ void Editor::reveal_level_section(const std::string& bodyId) {
         toolui::NodeIndex clipped = toolui::kNoNode;
         done = seen || (ui.scroll_into_view(node, &clipped) && clipped != toolui::kNoNode);
     }
-    if (done || --s.revealTries <= 0 || !level_selected()) {
+    if (done || --s.revealTries <= 0 || (!level_selected() && s.reveal != "postFx")) {
         s.reveal.clear();
         return;
     }

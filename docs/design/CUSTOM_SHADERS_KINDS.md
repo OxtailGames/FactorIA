@@ -172,7 +172,7 @@ a call and either in another kind. Which image is bound, and when it is valid, i
   one warning per `path|reason` (`warnedCustomPass`, cleared on a scene change). A hot reload swaps the material's programs as for
   the other kinds.
 - **Reported.** `render.supports` has the Engine feature `postMaterials`; `postprocess.get {resolved: true}` has `customPasses`
-  and `customPassProblems`; the editor's Post-processing panel edits the list (`postfx_custom.h` makes each edit one whole-array
+  and `customPassProblems`; the editor's Post-processing section edits the list (`postfx_custom.h` makes each edit one whole-array
   `postprocess.set`, one undo step).
 
 ## Meshes drawn from a compute buffer (M72.4, P18a)

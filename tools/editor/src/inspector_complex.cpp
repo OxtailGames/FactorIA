@@ -720,12 +720,14 @@ InspectorChange draw_material_params_field(InspectorField& f) {
     }
     if (specs->empty()) f.ui.text("note", "editor.inspector.noParams"_k, kNote);
     const bool ofScene = f.type.name == "SceneSettings";
+    const bool ofPass = f.type.name == "PostProcess";  // a custom pass of the post-processing section
     for (const MaterialParamSpec& s : *specs) {
         const bool set = material_param_overridden(s, overrides);
         const Json value = material_param_value(s, overrides);
         std::string tip = s.doc + (s.doc.empty() ? "" : "\n") + s.type;
         if (s.min && s.max) tip += std::format(" ({} to {})", *s.min, *s.max);
         tip += !set      ? "\nUsing the material's default."
+               : ofPass  ? "\nSet on this pass (the material's default is overridden)."
                : ofScene ? "\nSet on this scene (the material's default is overridden)."
                          : "\nSet on this entity (the material's default is overridden).";
         const std::string key = "p." + s.name;

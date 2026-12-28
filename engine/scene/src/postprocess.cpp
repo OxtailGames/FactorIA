@@ -752,7 +752,7 @@ void register_postprocess_component(TypeRegistry& r) {
             "(the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to "
             "the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the "
             "rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the "
-            "editor's Post-processing panel.");
+            "editor's Post-processing section.");
 }
 
 }  // namespace fa

@@ -1,5 +1,5 @@
 // What the post-processing stack of a camera is and where each of its values comes from (the `postprocess.get` command with
-// `resolved: true`, and the editor's Post-processing panel). Pure CPU: it needs no renderer and no GPU, so a run with graphics=false
+// `resolved: true`, and the editor's Post-processing section). Pure CPU: it needs no renderer and no GPU, so a run with graphics=false
 // answers like a window does. The stack is the one the renderer draws (render/src/postprocess_resolve.h): the camera's own
 // PostProcess, then the volumes the camera is inside, by
 // priority.
