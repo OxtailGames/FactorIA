@@ -12,6 +12,7 @@
 #include "doctest.h"
 #include "editor_internal.h"
 #include "fa_test_paths.h"
+#include "fa/editor/agent_ui.h"
 #include "fa/runtime/engine.h"
 #include "imgui.h"
 
@@ -427,4 +428,20 @@ TEST_CASE("the animation graph forms: the bones of a mask are read off the main 
     REQUIRE(r.node("ag:mask:tree"));
     r.rest();
     CHECK(r.still());
+}
+
+TEST_CASE("the animation graph: reading a lost file again is the person's, by its real node id too") {
+    Rig r;
+    stdfs::remove(r.dir / "anim" / "g.animgraph.json");
+    for (int i = 0; i < 400 && !r.node("ag:reload"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        r.time += 0.3;
+        r.frame();
+    }
+    const toolui::Node* reload = r.node("ag:reload");
+    REQUIRE(reload);
+    CHECK(std::string_view(reload->id).ends_with("/graph/reload"));
+    CHECK(agent_node_access("editor/dock/panel/animation/area/graph/reload", {}, true, false).person);
+    CHECK(agent_node_access(reload->id, "ag:reload", true, false).person);
+    CHECK_FALSE(agent_node_access("editor/dock/panel/animation/area/graph/bar/fit", "ag:fit", true, false).person);
 }

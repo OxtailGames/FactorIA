@@ -68,6 +68,7 @@ constexpr Rule kRules[] = {
     {"editor/attach/**", nullptr},
     // The Animation panel edits clips through anim.* commands; its forms may replace files.
     {"editor/dock/panel/animation/**", nullptr},
+    {"editor/dock/panel/animation/area/graph/reload", kDiscard},
     {"editor/dock/panel/animation/area/clips/generate/body/overwrite", kReplace},
     {"editor/dock/panel/animation/area/clips/generate/body/generate-replace", kReplace},
     {"editor/dock/panel/animation/area/clips/autorig/body/overwrite", kReplace},
