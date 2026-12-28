@@ -180,7 +180,8 @@ private:
     Pop pop_ = Pop::None;
     std::string popRow_, popColumn_;  // by id and name: they survive a reading of the file
     std::string popAnchor_;           // the node the popup opens from
-    bool popFresh_ = false;           // opened by this build: its first field takes the keyboard
+    bool popFresh_ = false;           // just opened: the next build of the popups takes it as fresh_
+    bool fresh_ = false;              // this build shows a popup for the first time: its first field takes the keys
     std::string renameTo_;
     std::string columnText_;           // the new name in the rename column popup
     toolui::TextEditor columnEditor_;  // the JSON of a column

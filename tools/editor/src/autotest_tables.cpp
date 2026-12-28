@@ -150,7 +150,14 @@ void Editor::at_section_T5(AtScript& at) {
             out += (out.empty() ? "" : ",") + table_.model->doc().rows[std::size_t(r)].id;
         return out;
     };
-    auto picked_rows = [this, loaded] { return loaded() ? table_.model->selected_rows() : std::vector<int>(); };
+    // The rows picked in the grid, as the panel holds them (the model hears of them when an action needs them).
+    auto picked_rows = [this, loaded] {
+        std::vector<int> rows;
+        if (loaded())
+            for (const std::string& id : table_.panel->selection().keys)
+                rows.push_back(table_.model->doc().row_index(id));
+        return rows;
+    };
     auto refused = [this] { return table_.panel->error(); };
 
     // ---- the fixture tables, and the panel on the first one
@@ -291,7 +298,8 @@ void Editor::at_section_T5(AtScript& at) {
     step(4, [this, view_ids] {
         at_check(view_ids() == "crown", "the filter of one column's value shows its rows (" + view_ids() + ")");
     });
-    key(SAPP_KEYCODE_ESCAPE);
+    key(SAPP_KEYCODE_ENTER);   // keeps what was typed
+    key(SAPP_KEYCODE_ESCAPE);  // closes the menu
     wait_until([this] { return at_visible("tbl:resetview"); });
     click_widget("tbl:resetview");
     click_widget("tbl:problems");

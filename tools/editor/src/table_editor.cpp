@@ -232,10 +232,9 @@ void Editor::table_reload(bool force) {
     u.loading.cancel();  // a newer read takes its place
     u.viewing.cancel();
     if (bytes > kReadAsideBytes) {
-        u.loading.start("table",
-                        [path = u.path, languages, sort, filter](const std::atomic<bool>& cancel) {
-                            return read_table(path, languages, sort, filter, cancel);
-                        });
+        u.loading.start("table", [path = u.path, languages, sort, filter](const std::atomic<bool>& cancel) {
+            return read_table(path, languages, sort, filter, cancel);
+        });
         return;
     }
     const std::atomic<bool> never{false};
@@ -303,7 +302,7 @@ const std::vector<std::string>& Editor::table_row_ids(const std::string& table) 
 void Editor::table_scan_used_by(bool again) {
     TableUi& u = table_;
     if (!again && u.usedByAsked) return;
-    if (time_ < u.usedByHoldUntil) {
+    if (!again && time_ < u.usedByHoldUntil) {  // Refresh is an explicit request: it scans at once
         wake_in(u.usedByHoldUntil - time_, "table");
         return;
     }
@@ -445,19 +444,17 @@ TableHost Editor::table_host() {
     host.files = &u.files;
     host.filesRevision = u.filesRevision;
     using Scan = TableHost::Scan;
-    host.scan = !u.usedByAsked                               ? Scan::NotAsked
-                : u.usedBy.running() || u.usedBy.ready()     ? Scan::Running
-                : u.usedByOk                                 ? Scan::Done
-                                                             : Scan::Failed;
+    host.scan = !u.usedByAsked                           ? Scan::NotAsked
+                : u.usedBy.running() || u.usedBy.ready() ? Scan::Running
+                : u.usedByOk                             ? Scan::Done
+                                                         : Scan::Failed;
     host.usedBy = &u.usedByLines;
     host.usedByRevision = u.usedByRevision;
     host.open = [this](const std::string& rel) { open_table_document(rel); };
     host.edit = [this](const std::string& key, const std::string& command, const Json& args) {
         return table_edit(key, command, args);
     };
-    host.hasCommand = [this](const std::string& command) {
-        return engine_ && engine_->commands().has(command);
-    };
+    host.hasCommand = [this](const std::string& command) { return engine_ && engine_->commands().has(command); };
     host.assets = [this](const std::string& type, bool looked, std::uint64_t& revision) {
         return table_.assets.read(type, projBrowser_, looked, revision);
     };
@@ -499,8 +496,7 @@ void Editor::update_table_panel() {
     if (!showTable_ || !shell_ || !engine_) return;
     // A big table that was replaced is freed aside, once the panel holds the new one.
     if (u.previous && u.previous.use_count() == 1) {
-        if (u.previous->rows() > kOrderAsideRows)
-            std::thread([old = std::move(u.previous)] {}).detach();
+        if (u.previous->rows() > kOrderAsideRows) std::thread([old = std::move(u.previous)] {}).detach();
         u.previous.reset();
     }
     if (u.loading.ready()) table_take(u.loading.take());

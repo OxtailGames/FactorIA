@@ -778,11 +778,11 @@ void TablePanel::declare_grid(Ui& ui, const TableHost& host) {
     grid_.panelKeys = true;
     grid_.layout = filling();
     grid_.cell = [this, &host](Ui& inCell, const toolui::CellInfo& cell) { declare_cell(inCell, host, cell); };
-    if (!reveal_.empty() && rows_->index_of(reveal_) && ui.find(gridId_)) {
-        ui.reveal(gridId_, reveal_);
+    gridId_ = ui.child_id("grid");
+    if (!reveal_.empty() && rows_->index_of(reveal_)) {
+        ui.reveal(gridId_, reveal_);  // the table below takes it in this build
         reveal_.clear();
     }
-    gridId_ = ui.child_id("grid");
     const toolui::TableResult result = toolui::table(ui, "grid", grid_);
     grid_input(ui, host, result);
     if (m.rows() == 0) {
@@ -1085,6 +1085,8 @@ void TablePanel::declare_side(Ui& ui, const TableHost& host) {
 void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
     TableModel* m = host.model.get();
     if (pop_ == Pop::None) return;
+    // Taken before the popup is built: an entry of it may open another one, which is fresh in the next build.
+    fresh_ = std::exchange(popFresh_, false);
     if (!m || !m->loaded() || (!popRow_.empty() && m->doc().row_index(popRow_) < 0) ||
         (!popColumn_.empty() && m->column_index(popColumn_) < 0)) {
         close_pop();  // what it was about is gone
@@ -1109,7 +1111,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
     };
     // The keyboard goes to the first field of a popup that opens.
     auto first_field = [&](std::string_view key) {
-        if (popFresh_) ui.set_focus(ui.child_id(key));
+        if (fresh_) ui.set_focus(ui.child_id(key));
     };
     switch (pop_) {
         case Pop::None: break;
@@ -1181,7 +1183,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                     json.rows = 8;
                     json.maxRows = 16;
                     node("tbl:column:json", ui.child_id("json") + "/view");
-                    if (popFresh_) ui.set_focus(ui.child_id("json") + "/view");
+                    if (fresh_) ui.set_focus(ui.child_id("json") + "/view");
                     toolui::text_editor(ui, "json", columnEditor_, json);
                     if (!adding) {
                         toolui::CheckboxProps box;
@@ -1264,7 +1266,6 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
             popover("list-pop", "editor.table.apply"_k, 340.0f, [&] { declare_list(ui, host, row, column); });
             break;
     }
-    popFresh_ = false;
 }
 
 void TablePanel::declare_choice(Ui& ui, const TableHost& host, int row, int column) {
@@ -1347,11 +1348,10 @@ void TablePanel::declare_choice(Ui& ui, const TableHost& host, int row, int colu
         const std::string id = ui.child_id("search");
         lists_.emplace_back("tbl:rowpick:", id + ".results");
         node("tbl:rowsearch", id);
-        if (popFresh_) ui.set_focus(id);
+        if (fresh_) ui.set_focus(id);
         chosen = toolui::search_box(ui, "search", search).chosen;
     }
     toolui::popover_end(ui, result);
-    popFresh_ = false;
     if (!chosen.empty()) {
         take(chosen == kInspectorNoFile ? Json(nullptr) : Json(chosen));
     } else if (result.closed) {
@@ -1659,7 +1659,7 @@ void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
     path.tooltip = "editor.table.csvPath"_k;
     path.value = csvPath_;
     node("tbl:csv:path", ui.child_id("path"));
-    if (popFresh_) ui.set_focus(ui.child_id("path"));
+    if (fresh_) ui.set_focus(ui.child_id("path"));
     csvPath_ = toolui::text_field(ui, "path", path).value;
     if (button_of(ui, "browse", "editor.table.browse"_k) && host.pickCsv)
         later_ = [this, &host] {

@@ -273,3 +273,35 @@ TEST_CASE("the Table panel: while the game runs nothing is edited") {
     CHECK(w.edits.empty());
     CHECK(w.still());
 }
+
+TEST_CASE("the Table panel: a cell selected from outside is scrolled into view") {
+    Window w;
+    w.open(4000, 8);
+    REQUIRE_FALSE(w.cell("r3500", "id"));
+    w.panel.select_cell(w.shell->ui(), "r3500", "n3");
+    w.settle();
+    CHECK(w.cell("r3500", "id"));
+    CHECK(w.cell("r3500", "n3"));
+    CHECK(w.still());
+}
+
+TEST_CASE("the Table panel: the field of a popup opened from the column menu takes the keys") {
+    Window w;
+    w.open(4, 3);
+    const toolui::Node* head = w.shell->ui().find(w.panel.grid_id() + "/header/~scroll/n0");
+    REQUIRE(head);
+    const float x = head->rect.x + head->rect.w * 0.5f, y = head->rect.y + head->rect.h * 0.5f;
+    w.time += 2.0;
+    w.send(InputEvent::move(x, y, w.time));
+    w.send(InputEvent::down(x, y, w.time, toolui::PointerButton::Secondary));
+    w.send(InputEvent::up(x, y, w.time + 0.05, toolui::PointerButton::Secondary));
+    w.settle();
+    REQUIRE(w.panel.pop() == TablePanel::Pop::Column);
+    w.click("tbl:colmenu:renamecol");
+    REQUIRE(w.panel.pop() == TablePanel::Pop::RenameColumn);
+    w.type("cost");
+    w.press(UiKey::Enter);
+    REQUIRE(w.edits.size() == 1);
+    CHECK(w.edits[0].command == "data.rename_column");
+    CHECK(w.edits[0].args["to"] == "cost");
+}
