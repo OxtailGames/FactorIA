@@ -404,6 +404,10 @@ the toolkit's menus and tooltips. The toolkit declares the toolbar, the dock and
 panel a rectangle (a `foreign` node) and the panel is an ImGui window there, with no title, border, docking or move, so
 its popups draw above. ImGui's DockSpace is not used.
 
+A panel the toolkit draws declares its body itself (`Shell::set_panel_body`). One that draws part of itself with ImGui
+still (the Animation panel's 3D and graph views) gives that part a `foreign` node of its body, and its ImGui window takes
+that node's room (`Shell::set_panel_room`). The table of panels below still counts that one as ImGui's.
+
 | Part | Drawn with |
 |---|---|
 | Toolbar, dock, tabs, status line, Pause and Stop over a game in the whole window | the toolkit |

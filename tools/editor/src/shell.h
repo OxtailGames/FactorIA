@@ -84,6 +84,8 @@ public:
     // True once after the dock gave the keyboard to a panel with a body (its tab was picked): the panel says which of its
     // widgets takes it.
     bool take_keys(std::string_view id);
+    // The ImGui window of the panel takes the room of this node of its body instead of the whole body ("" = all of it).
+    void set_panel_room(std::string_view id, std::string nodeId);
     // Instead of the rows and the dock: the scene alone takes the whole window (Play). The layout is not touched, so
     // what was open comes back with the next declare_dock().
     void declare_stage();
@@ -145,6 +147,7 @@ private:
     std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
     std::function<void()> viewHeader_;
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
+    std::array<std::string, kShellPanels> roomIds_;                  // set_panel_room()
     std::size_t keysFor_ = kShellPanels;                             // take_keys()
 };
 

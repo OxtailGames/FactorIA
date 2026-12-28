@@ -503,7 +503,7 @@ TEST_CASE("the Vector panel: Mod+G groups what is selected once, from the canvas
     window.settle();
     window.time += 1.0;
     const bool mac = window.shell.ui().input_settings().mac;
-    const std::uint32_t mod = mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    const auto mod = static_cast<std::uint8_t>(mac ? toolui::mods::kSuper : toolui::mods::kCtrl);
     window.send(InputEvent::key_down(UiKey::G, mod, window.time));
     window.send(InputEvent::key_up(UiKey::G, mod, window.time));
     window.settle();

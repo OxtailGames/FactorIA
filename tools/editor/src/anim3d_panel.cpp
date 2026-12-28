@@ -261,33 +261,6 @@ void Editor::anim3d_scan_lists() {
 }
 
 // ------------------------------------------------------------------------------------------------------------ the panel --
-bool Editor::draw_animation_mode_row() {
-    Anim3DUi& u = anim3d_;
-    const bool was = u.mode3d;
-    AnimGraphPanel& graph = anim_graph_panel();
-    if (ImGui::RadioButton("2D clips##a3m2", !u.mode3d && !graph.shown)) u.mode3d = graph.shown = false;
-    at_track("a3:mode2d");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The clips of the selected entity's Animator (sprites, transforms, any field).");
-    ImGui::SameLine();
-    if (ImGui::RadioButton("3D bone clips##a3m3", u.mode3d && !graph.shown)) {
-        u.mode3d = true;
-        graph.shown = false;
-    }
-    at_track("a3:mode3d");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The bone clips (*.anim.json, factoria.anim3d/1) of a rigged model: posed in a 3D view, with "
-                          "bone tools and IK handles.");
-    if (u.mode3d && !was) u.floatNext = true;
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Graph##a3mg", graph.shown)) graph.shown = graph.floatNext = true;
-    at_track("a3:modegraph");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The animation graph (*.animgraph.json, or the fields of an Animator) as a diagram: states, "
-                          "transitions, blend spaces, layers and masks.");
-    return u.mode3d;
-}
-
 void Editor::anim3d_prepare_window() {
     Anim3DUi& u = anim3d_;
     if (!u.floatNext || !u.mode3d) return;

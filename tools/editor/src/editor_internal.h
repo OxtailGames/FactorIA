@@ -152,6 +152,7 @@ struct ImageHost;        // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
 class ImagePanel;
+class AnimClipsPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
@@ -638,6 +639,8 @@ public:
         return shell_->begin_panel(id, title, flags);
     }
     void at_track_node(const std::string& name, const std::string& nodeId);  // at_track() of a toolkit node
+    // at_track() of what a toolkit canvas draws: a rectangle of pixels inside the node `nodeId`.
+    void at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId);
     // Back to the welcome screen (no project): the UI and the engine are torn down on the next frame like in open_project.
     void close_project() { pendingWelcome_ = true; }
     void draw_viewport();
@@ -787,17 +790,19 @@ public:
     postfx_target_id();  // the entity an edit goes to: the chosen volume, else the camera (the main one when none chosen)
     PostFxUi postFx_;
     bool showPostFx_ = false;
-    // Animation panel (anim_panel.cpp; Panels > Animation): the clips of the selected entity's Animator as a dopesheet and a curve
-    // view, a time ruler to scrub, event markers, record mode and the onion skin. Every edit of a clip is an anim.* command through
+    // Animation panel (anim_editor.cpp; Panels > Animation): the clips of the selected entity's Animator as a dopesheet and a curve
+    // view (anim_clips_panel.cpp, on the toolkit), a time ruler to scrub, event markers, record mode and the onion skin. Every edit of a clip is an anim.* command through
     // anim_edit(), so the Console and the AI see the same calls; a clip file is not part of the scene, so its undo steps are
     // entries of the same stack (`{"$clip": {path, clip}}`: the arguments of anim.restore) and undo() / redo() run them.
-    void draw_animation_panel();
-    void draw_anim_toolbar(const std::shared_ptr<const ClipAsset>& clip, const std::string& path);
-    void draw_anim_time_area(const std::shared_ptr<const ClipAsset>& clip, const std::string& path);
-    void draw_anim_curves(const std::shared_ptr<const ClipAsset>& clip, const std::string& path, ImVec2 origin,
-                          ImVec2 size);
-    void anim_key_menu(const std::shared_ptr<const ClipAsset>& clip, const std::string& path);
-    void anim_event_popups(const std::string& path);
+    AnimClipsPanel& anim_clips();
+    void declare_animation_panel();  // the panel's body in the dock
+    void update_animation_panel();   // once a frame: playback and the pose
+    void draw_animation_bridge();    // the 3D and graph views, still drawn with ImGui
+    void track_animation();          // the autotest's names of the panel's controls
+    void anim_show_autorig();        // the panel, on its clips, at Auto-rig
+    std::shared_ptr<AnimClipsPanel> animClips_;
+    std::string animModesId_;  // the node of the 2D | 3D | Graph switch
+    bool animImGui_ = false;   // what was declared leaves the room to ImGui
     void anim_refresh_owner();
     Entity anim_owner();
     std::string anim_clip_path();  // the file of the clip being edited ("" = none)
@@ -808,15 +813,12 @@ public:
     void anim_unpose();  // puts the rest values back (before a save, a scene edit, Play)
     void anim_set_playhead(double t, bool pose = true);
     void anim_apply_clip_undo(const Json& entry, bool forward);  // an undo / redo step of a clip file
-    void draw_anim_generate();  // the "Generate a clip" section: anim2d.generate for a rig prefab (anim_generate.cpp)
     bool anim_generate_clip(std::string* error = nullptr);
     bool anim_record_edit(const std::string& key, const Json& args, CommandResult& out, std::string* error);
     void anim_cancel_step();  // Esc during a recorded gizmo drag: the key it wrote goes away
     void anim_update_onion(Renderer& r);
     void anim_draw_onion(ImDrawList* dl, Renderer& r);
     void anim_draw_record_frame(ImDrawList* dl, ImVec2 imgMin, ImVec2 size);
-    double anim_x_to_time(float x) const { return anim_.viewStart + double(x - anim_.timeX0) / double(anim_.pps); }
-    float anim_time_to_x(double t) const { return anim_.timeX0 + float((t - anim_.viewStart) * double(anim_.pps)); }
     bool anim_recording() const { return anim_.recording && showAnimation_; }
     AnimUi anim_;
     // Timeline panel (timeline_panel.cpp; Panels > Timeline): the *.timeline.json of the selected entity's Timeline component, or one
@@ -943,7 +945,6 @@ public:
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
     // bone tools (a rotation gizmo, IK handles, mirror pose) and the generators. The rules are in anim3d_model.h: every edit is the anim3d.* / ik3d.key
     // call an AI would make, and its undo is an entry of the editor's stack (`{"$clip3d": {path, clip}}`: the arguments of anim3d.restore).
-    bool draw_animation_mode_row();  // the 2D | 3D switch; true when the 3D mode is on
     // The "Motion matching" section of the Animation panel and the two paths of the viewport (motion_debug.cpp): what anim3d.motion_debug says about the
     // selected entity's MotionMatcher, read once per frame. `collapsedInEdit`: the section starts closed while the game is stopped (the 3D clip editor needs the room).
     void draw_motion_debug_section(bool collapsedInEdit);
@@ -989,6 +990,7 @@ public:
     Vec2 anim3d_time_point(double t) const;  // the ruler at time t (the autotest scrubs by it)
     Anim3DUi anim3d_;
     // The "Graph" tab of the Animation panel (anim_graph_panel.cpp).
+    friend class AnimClipsPanel;
     friend class AnimGraphPanel;
     AnimGraphPanel& anim_graph_panel();
     bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
@@ -1385,7 +1387,7 @@ public:
     void bone_finish_chain();
     void bone_cancel_chain();
     bool bone_bind(std::string* error = nullptr);
-    void draw_bone_autorig();  // the "Auto-rig" section: rig2d.create from a folder of part pictures (bone_autorig.cpp)
+    void draw_bone_autorig_link();  // the button that opens the form in the Animation panel
     bool bone_autorig(std::string* error = nullptr);
     void rig2d_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a rig prefab file (rig2d.restore)
     bool bone_paint_at(Vec2 localPoint, bool firstOfStroke);

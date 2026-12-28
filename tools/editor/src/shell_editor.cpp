@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "ai_editor.h"
+#include "anim_clips_panel.h"
 #include "editor_internal.h"
 #include "log_panel.h"
 #include "log_views.h"
@@ -51,6 +52,7 @@ void Editor::panel_closed(std::size_t panel) {
         if (levelGen_.running()) levelGen_.cancel(level_gen_caller());
     } else if (id == "animation") {
         if (anim_.posed) anim_unpose();  // the entity goes back to its rest values
+        if (animClips_) animClips_->release();
     } else if (id == "timeline") {
         if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();
     } else if (id == "table") {
@@ -112,6 +114,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("music", [this] { declare_music_panel(); });
     shell_->set_panel_body("ai", [this] { declare_ai_panel(); });
     shell_->set_panel_body("image", [this] { declare_image_panel(); });
+    shell_->set_panel_body("animation", [this] { declare_animation_panel(); });
     shell_->set_panel_body("vector", [this] { declare_vector_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
@@ -478,6 +481,25 @@ void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
                            y < node->clip.y + node->clip.h;
     // The script waits for it (at_widget), or an agent asked: scroll what is around it until it can be seen.
     if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
+        toolui::NodeIndex clipped = toolui::kNoNode;
+        if (shell_->ui().scroll_into_view(nodeId, &clipped) && clipped == toolui::kNoNode) shell_->ui().invalidate();
+    }
+}
+
+void Editor::at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId) {
+    if (!at_recording() || !shell_) return;
+    const toolui::Node* node = shell_->ui().find(nodeId);
+    if (!node) return;
+    const float x = px.x + px.w * 0.5f, y = px.y + px.h * 0.5f;
+    const bool shown = node->shown && x >= node->clip.x && y >= node->clip.y && x < node->clip.x + node->clip.w &&
+                       y < node->clip.y + node->clip.h;
+    atWidgets_[name] = Vec2{x / dpi_, y / dpi_};
+    atWidgetFrame_[name] = uiFrame_;
+    atWidgetEnabled_[name] = node->enabled;
+    atWidgetShown_[name] = shown;
+    agent_record(name, Vec2{px.x / dpi_, px.y / dpi_}, Vec2{(px.x + px.w) / dpi_, (px.y + px.h) / dpi_}, node->enabled,
+                 shown);
+    if (!shown && (name == atScrollTo_ || agent_wants_scroll(name))) {
         toolui::NodeIndex clipped = toolui::kNoNode;
         if (shell_->ui().scroll_into_view(nodeId, &clipped) && clipped == toolui::kNoNode) shell_->ui().invalidate();
     }

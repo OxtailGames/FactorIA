@@ -66,6 +66,12 @@ constexpr Rule kRules[] = {
     {"editor/dock/panel/ai/area/ai/aireview/**", kAiSetup},
     {"editor/dock/panel/ai/area/ai/aireview/buttons/cancel", nullptr},
     {"editor/attach/**", nullptr},
+    // The Animation panel edits clips through anim.* commands; its two forms may replace files.
+    {"editor/dock/panel/animation/**", nullptr},
+    {"editor/dock/panel/animation/area/clips/generate/body/overwrite", kReplace},
+    {"editor/dock/panel/animation/area/clips/generate/body/generate-replace", kReplace},
+    {"editor/dock/panel/animation/area/clips/autorig/body/overwrite", kReplace},
+    {"editor/dock/panel/animation/area/clips/autorig/body/create-replace", kReplace},
     // The Log lists and filters for anybody. Its command line is the person's: what is typed there runs as theirs.
     {"editor/dock/panel/console/**", nullptr},
     {"editor/dock/panel/console/area/bottom/command", kCommandLine},
