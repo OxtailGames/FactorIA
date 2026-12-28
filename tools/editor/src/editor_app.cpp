@@ -1856,6 +1856,7 @@ void Editor::on_frame(double dt) {
         update_log_panel();
         update_sound_panel();
         update_timeline_panel();
+        update_table_panel();
         update_music_panel();
         update_animation_panel();
         update_ai_panel();
@@ -2753,7 +2754,7 @@ void Editor::step_history(bool forward) {
         {"$modeler", &Editor::modeler_apply_undo},         // modeler_panel.cpp
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
-        {"$table", &Editor::table_apply_undo},             // table_panel.cpp
+        {"$table", &Editor::table_apply_undo},             // table_editor.cpp
         {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_editor.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
@@ -2949,6 +2950,7 @@ void Editor::build_ui() {
         track_log();
         track_sound();
         track_timeline();
+        track_table();
         track_dialogue();
         track_music();
         track_animation();
@@ -2987,7 +2989,6 @@ void Editor::build_ui() {
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showAnimation_) draw_animation_bridge();
-        if (showTable_) draw_table_panel();
         if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
