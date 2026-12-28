@@ -55,7 +55,22 @@ ray tracing on), it gets the raw signal instead.
 
 ## What it costs
 
-MEASURES
+One scene (a market street of one of the example games, emissive signs, no light entity) at 1920 x 1080 on an Apple M5, Release,
+medians of five rounds on a machine that was also doing other work. The error is against a converged picture traced through the
+same distance fields (16 rays for every pixel): the mean difference out of 255, and the share of pixels more than 10 off.
+
+| | GPU ms added | GPU ms added while every lit point is updated | Ray memory MiB | Error: mean | pixels off |
+|---|---|---|---|---|---|
+| `"none"`, `"probes"` (no probes baked) | 0 | | 0 | 9.3 | 59 % |
+| `"screen"` | 7.1 | | 0 | 9.4 | 55 % |
+| `"gather"`, preset `medium` | 7.4 | 8.4 | 89 | 2.0 | 3.5 % |
+| `"gather"`, preset `high` | 9.1 | 10.2 | 100 | 1.9 | 2.6 % |
+| `"gather"`, preset `ultra` | 11.3 | 12.7 | 101 | 1.8 | 2.5 % |
+| `softwareRays: "on"`, for comparison | 10.5 | 11.2 | 80 | 1.2 | 1.3 % |
+| `softwareRays: "high"` | 19.4 | 21.6 | 80 | 1.2 | 1.2 % |
+
+The CPU time of a frame stayed between 1.5 and 3 ms in all of them. At presets `medium` and `high` `"gather"` costs a little less than `softwareRays`
+`"on"`; at every preset it is less exact on a still picture.
 
 ## Limits
 
