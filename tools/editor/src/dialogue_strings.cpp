@@ -82,7 +82,7 @@ Json dialogue_panel_strings() {
         "menuPlay": "Play from here",
         "menuGoto": "Go to its text",
         "menuUnpin": "Reset its place",
-        "out": {"one": "{count} choice or jump", "other": "{count} choices or jumps"},
+        "choices": {"one": "{count} choice", "other": "{count} choices"},
         "ends": "ends",
         "lines": {"one": "{count} line", "other": "{count} lines"},
         "missingNode": "missing: {name}",

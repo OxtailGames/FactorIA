@@ -178,6 +178,7 @@ void DialoguePanel::forget_file() {
     missingTargets_ = 0;
     viewSet_ = fitWanted_ = askReset_ = dragging_ = false;
     selectedNode_.clear();
+    litRange_ = {};
     menuNode_.clear();
     menu_.clear();
     preview_.reset();
@@ -801,9 +802,6 @@ void DialoguePanel::sync_graph(toolui::Ui& ui, const DialoguePanelHost& host) {
     keyIndex_.clear();
     missingTargets_ = 0;
     const std::size_t count = std::min({n, std::size_t(layout_.node_count()), toolui::kMaxGraphNodes});
-    std::vector<int> out(count, 0);
-    for (const DialogueLink& l : links_)
-        if (l.from >= 0 && std::size_t(l.from) < count) ++out[std::size_t(l.from)];
     const std::string start = doc.start_node();
     bool started = false;
     const toolui::Strings& strings = ui.strings();
@@ -819,10 +817,10 @@ void DialoguePanel::sync_graph(toolui::Ui& ui, const DialoguePanelHost& host) {
         g.body = kBoxBody;
         g.inputs = {
             {"in", strings.resolve(count_text("editor.dialogue.lines"_k, std::size_t(summaries_[i].lines))), "", true}};
-        g.outputs = {{"out",
-                      out[i] > 0 ? strings.resolve(count_text("editor.dialogue.out"_k, std::size_t(out[i])))
-                                 : strings.resolve("editor.dialogue.ends"_k),
-                      "", false}};
+        std::string leaves =
+            strings.resolve(count_text("editor.dialogue.choices"_k, std::size_t(summaries_[i].choices)));
+        if (summaries_[i].ends) leaves += ", " + strings.resolve("editor.dialogue.ends"_k);
+        g.outputs = {{"out", std::move(leaves), "", false}};
         int errors = 0, warnings = 0;
         m.node_counts(i, &errors, &warnings);
         const bool isStart = !started && source.name == start;
@@ -956,14 +954,24 @@ void DialoguePanel::declare_graph(toolui::Ui& ui, const DialoguePanelHost& host)
             fitWanted_ = false;
         }
     }
-    // The box of the cursor is the selected one, whenever the cursor goes to another node.
+    // The box of the cursor is the selected one, whenever the cursor goes to another node; a selection of several lines
+    // of the text selects the box of every node it covers.
     const std::string here = node_at_cursor();
-    if (!dragging_ && here != selectedNode_) {
+    const std::pair<int, int> range = selectedFirst_ == selectedLast_ ? std::pair<int, int>{}
+                                                                      : std::pair{selectedFirst_, selectedLast_};
+    if (!dragging_ && (here != selectedNode_ || range != litRange_)) {
         selectedNode_ = here;
-        if (here.empty())
-            graphSelection_.clear();
-        else
-            graphSelection_.select(here);
+        litRange_ = range;
+        graphSelection_.clear();
+        const std::vector<DialogueNode>& all = model_->doc().nodes;
+        for (std::size_t i = 0; range.first > 0 && i < all.size() && i < count && i < std::size_t(layout_.node_count());
+             ++i)
+            if (all[i].line <= range.second && std::max(all[i].line, all[i].endLine) >= range.first)
+                graphSelection_.keys.insert(layout_.key(int(i)));
+        if (!here.empty()) {
+            graphSelection_.keys.insert(here);
+            graphSelection_.cursor = here;
+        }
     }
 
     toolui::GraphViewProps props;
@@ -1016,8 +1024,10 @@ void DialoguePanel::declare_graph(toolui::Ui& ui, const DialoguePanelHost& host)
         go(*r.activated, true);
     else if (r.picked && view_ == DialogueView::Split)
         go(*r.picked, true);
-    else if (r.changed && !graphSelection_.cursor.empty() && !dragging_)
+    else if (r.changed && !graphSelection_.cursor.empty() && !dragging_) {
         go(graphSelection_.cursor, false);
+        selectedNode_ = graphSelection_.cursor;  // the cursor follows the box: several selected boxes stay so
+    }
 
     if (r.context) {
         menuNode_ =

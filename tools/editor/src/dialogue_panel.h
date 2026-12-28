@@ -106,6 +106,7 @@ public:
     int cursor_line() const { return cursorLine_; }  // 1-based, as the status line says it
     int cursor_column() const { return cursorColumn_; }
     toolui::TextEditor& editor() { return *editor_; }
+    std::size_t graph_selected() const { return graphSelection_.keys.size(); }
     const std::string& text_id() const { return textId_; }  // the node the keyboard is in
     NewForm& new_form() { return newForm_; }
     bool new_open() const { return newOpen_; }
@@ -197,6 +198,7 @@ private:
     std::string graphId_, menuNode_;
     // The node of the cursor the box and the row were lit for.
     std::string selectedNode_, listedCursor_;
+    std::pair<int, int> litRange_;  // a selection of several lines the graph's selection shows; zeros with none
     std::vector<toolui::menus::Item> menu_;
 
     // The preview.

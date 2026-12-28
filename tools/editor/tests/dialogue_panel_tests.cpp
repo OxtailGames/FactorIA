@@ -285,6 +285,21 @@ TEST_CASE("the Dialogue panel: in Split a click on a box leaves the keyboard in 
     CHECK(w.still());
 }
 
+TEST_CASE("the Dialogue panel: a selection over several nodes selects their boxes") {
+    Window w;
+    w.open(kElder);
+    w.click("dlg:view:split");
+    w.panel.editor().set_caret(std::size_t(w.model.offset_of(w.model.doc().find_node("start")->line, 1)));
+    w.panel.editor().set_caret(std::size_t(w.model.offset_of(w.model.doc().find_node("who")->line, 1)), true);
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.panel.graph_selected() == 2);
+    w.panel.editor().set_caret(0);
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.panel.graph_selected() <= 1);
+}
+
 TEST_CASE("the Dialogue panel: Play, a choice, a variable, Stop and Close, by the controls") {
     Window w;
     w.open(kElder);
