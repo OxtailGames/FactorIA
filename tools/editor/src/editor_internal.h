@@ -1321,17 +1321,20 @@ public:
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
-    // Bone tools (bone_tools.cpp; Panels > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
-    // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
-    // skin.set_weights and scene.set_component through edit_command.
-    void draw_bone_tools_panel();
-    bool bone_tools_active() const { return showBoneTools_ && bone_.tool != BoneTool::Off; }
+    // Bone tools (bone_tools.cpp; a section of the Inspector, bone_section.cpp): draw a bone chain by clicking, bind a
+    // sprite to bones, the weight colours of the selected bone and a brush to paint them, IK targets as handles. They call
+    // bones.create, skin.bind, skin.auto_weights, skin.set_weights and scene.set_component through edit_command.
+    void declare_bone_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void set_bone_tool(BoneTool tool);
+    bool bone_rig(Entity e);                   // the section is offered on it
+    bool bone_same_rig(Entity a, Entity b);    // an armed tool follows the selection from one to the other
+    void bone_end_gesture(bool cancel);        // a stroke or an IK drag; cancel takes it back
+    bool bone_tools_active() const { return showInspector_ && bone_.tool != BoneTool::Off; }
     bool bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void bone_finish_chain();
     void bone_cancel_chain();
     bool bone_bind(std::string* error = nullptr);
-    void draw_bone_autorig_link();  // the button that opens the form in the Animation panel
     bool bone_autorig(std::string* error = nullptr);
     void rig2d_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a rig prefab file (rig2d.restore)
     bool bone_paint_at(Vec2 localPoint, bool firstOfStroke);
@@ -2277,7 +2280,7 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false,
+    bool showAnimation_ = false, showScenePaint_ = false,
          showWorldMap_ = false, showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showVehicle_ = false;
     VehiclePanelState vehiclePanel_;

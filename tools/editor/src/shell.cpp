@@ -65,8 +65,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "Where the time goes while the game plays: each engine system and script class, GPU time, memory"),
     FA_ABOUT("animation", kFile,
              "The clips of the selected entity's Animator: dopesheet, curves, record mode, events and onion skin"),
-    FA_ABOUT("boneTools", kSelection,
-             "Draw a bone chain in the viewport, bind a sprite to bones, paint weights and drag IK targets"),
     FA_ABOUT(
         "image", kFile,
         "Paint and edit an image document (*.image.json): layers, brushes, selections and effects; Save bakes the PNG"),
@@ -141,7 +139,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
         {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
-        {"boneTools", "Bone tools", "Bone tools", "editor.panel.boneTools"_k, Icon::Move, kLower, 360, 520},
         {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kCentre, 720, 600},
         {"vector", "Vector", "Vector", "editor.panel.vector"_k, Icon::Link, kCentre, 900, 600},
         {"sound", "Sound", "Sound", "editor.panel.sound"_k, Icon::Sound, kCentre, 640, 600},

@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "bone_section.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "foliage_section.h"
@@ -27,6 +28,10 @@ namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
 using fa::Json;
 using fa::Vec2;
+using fa::editor::BoneHost;
+using fa::editor::BoneSection;
+using fa::editor::BoneTool;
+using fa::editor::BoneUi;
 using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
@@ -324,6 +329,45 @@ struct Splines {
     void key(toolui::UiKey k) {
         w.send(InputEvent::key_down(k));
         w.send(InputEvent::key_up(k));
+        w.settle();
+    }
+};
+
+struct Bones {
+    Window w;
+    BoneSection section;
+    BoneUi state;
+    BoneHost host;
+    std::vector<std::string> done;  // "tool 1", "finish", "bind", "auto", "autorig"...
+
+    Bones() {
+        host.state = &state;
+        host.rig = true;
+        host.parentName = "a hero with a rather long name";
+        host.spriteName = "an arm with a rather long name";
+        host.bones = {{"b1", "hero/a shoulder with a long name/an upper arm"}, {"b2", "hero/leg"}};
+        host.skinName = "arm";
+        host.skinBones = {{"0", "upper"}, {"1", "lower"}};
+        host.chains = {"hand -> a target with a rather long name"};
+        host.setTool = [this](BoneTool tool) {
+            done.push_back("tool " + std::to_string(static_cast<int>(tool)));
+            state.tool = tool;
+            w.shell->ui().invalidate();
+        };
+        host.finish = [this] { done.emplace_back("finish"); };
+        host.cancel = [this] { done.emplace_back("cancel"); };
+        host.useSelected = [this] { done.emplace_back("use"); };
+        host.bind = [this] { done.emplace_back("bind"); };
+        host.autoWeights = [this] { done.emplace_back("auto"); };
+        host.autorig = [this] { done.emplace_back("autorig"); };
+        host.named = w.named();
+        w.height = 880.0f;
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void changed() {
+        w.names.clear();
+        w.shell->ui().invalidate();
         w.settle();
     }
 };
@@ -706,4 +750,90 @@ TEST_CASE("the Spline section: what follows a spline offers to select it; in Pla
     sp.changed();
     CHECK(sp.w.node("spl:playing"));
     CHECK_FALSE(sp.w.node("spl:use:0"));
+}
+
+TEST_CASE("the Bone section: still, it asks for no frame; a mode reaches the host and nothing is cut at 240 px") {
+    Bones b;
+    CHECK(b.w.still());
+    for (const char* name : {"bone:section", "bone:tool:chain", "bone:tool:weights", "bone:tool:ik", "bone:bindroot",
+                             "bone:bind", "bone:rig:open"})
+        CHECK_MESSAGE(b.w.node(name), name);
+    CHECK_FALSE(b.w.node("bone:armed"));
+    CHECK_FALSE(b.w.node("bone:radius"));
+    b.w.click("bone:tool:weights");
+    CHECK(b.state.tool == BoneTool::Weights);
+    b.changed();
+    for (const char* name : {"bone:armed", "bone:radius", "bone:strength", "bone:weights:bone", "bone:autoweights"})
+        CHECK_MESSAGE(b.w.node(name), name);
+    b.w.click("bone:mode:set");
+    CHECK(b.state.mode == 1);
+    b.w.click("bone:autoweights");
+    CHECK(b.done.back() == "auto");
+    for (const BoneTool tool : {BoneTool::Chain, BoneTool::Weights, BoneTool::Ik}) {
+        b.state.tool = tool;
+        b.state.error = "skin.bind: a reason that is long enough to need more than one line in a narrow window";
+        b.w.width = 240.0f;
+        b.changed();
+        b.w.check_nothing_cut();
+        CHECK(b.w.still());
+    }
+    // the mode that is on, pressed again, gives the tool up
+    b.w.width = 360.0f;
+    b.state.tool = BoneTool::Ik;
+    b.changed();
+    b.w.click("bone:tool:ik");
+    CHECK(b.state.tool == BoneTool::Off);
+}
+
+TEST_CASE("the Bone section: the chain's buttons wait for points, a name is typed and the root is picked from a list") {
+    Bones b;
+    b.state.tool = BoneTool::Chain;
+    b.changed();
+    b.w.click("bone:chain:finish");  // no points yet: greyed out
+    b.w.click("bone:chain:cancel");
+    CHECK(b.done.empty());
+    b.state.chain = {{0.0f, 0.0f}, {0.0f, 10.0f}};
+    b.changed();
+    b.w.click("bone:chain:finish");
+    b.w.click("bone:chain:cancel");
+    CHECK(b.done == std::vector<std::string>{"finish", "cancel"});
+
+    b.w.click("bone:chain:prefix");
+    b.w.send(InputEvent::typed("x"));
+    CHECK(b.state.chainPrefix != "bone");
+    CHECK(b.state.chainPrefix.find('x') != std::string::npos);
+
+    b.w.click("bone:bindroot");
+    b.w.settle();
+    REQUIRE(b.w.node("bone:bindroot:leg"));
+    b.w.click("bone:bindroot:leg");
+    CHECK(b.state.bindRoot == "b2");
+
+    b.w.click("bone:bindselected");  // the selection is no bone: greyed out
+    b.w.click("bone:bind");
+    CHECK(b.done.back() == "bind");
+    CHECK(std::count(b.done.begin(), b.done.end(), "use") == 0);
+}
+
+TEST_CASE("the Bone section: a sprite with no rig starts folded; in Play it offers nothing") {
+    Bones b;
+    b.host.rig = false;
+    b.changed();
+    CHECK(b.w.node("bone:section"));
+    CHECK_FALSE(b.w.node("bone:tool:chain"));
+    b.section.open();
+    b.changed();
+    CHECK(b.w.node("bone:tool:chain"));
+    b.host.playing = true;
+    b.changed();
+    CHECK(b.w.node("bone:playing"));
+    CHECK_FALSE(b.w.node("bone:tool:chain"));
+    CHECK_FALSE(b.w.node("bone:bind"));
+    b.host.playing = false;
+    b.host.flat = false;  // a perspective view: the tools say so and keep the auto-rig link
+    b.changed();
+    CHECK(b.w.node("bone:notflat"));
+    CHECK_FALSE(b.w.node("bone:tool:chain"));
+    b.w.click("bone:rig:open");
+    CHECK(b.done.back() == "autorig");
 }

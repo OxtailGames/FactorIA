@@ -376,24 +376,29 @@ posed (the panel starts over). It is in the fifth shard.
 
 ## Bone tools
 
-Panels > Bone tools (a tab next to Inspector) is for the 2D view: with a perspective main camera it says so. Pick one tool; while it
-is on the viewport clicks belong to it and the gizmo handles are off (click the tool again to leave it). Every edit is one command
-with one Undo step.
+A section of the Inspector, shown when one sprite, skinned sprite, `Bone2D`, `IK2D` or parent of bones is selected (it starts
+folded on a sprite with no rig). Panels > Bone tools, the command palette and the quick open show it for whatever one entity is
+selected (bones can hang from any). It is for the 2D view: with a perspective main camera it says so. Press one of **Draw chain**,
+**Weights** or **IK targets**; while it is on, the viewport clicks belong to it, the gizmo handles are off and a line over the
+viewport says so. Press it again or Esc to leave. The tool follows the selection within a rig (up and down the hierarchy, and
+between a skinned sprite and its bones); selecting anything else, closing the Inspector, Play and the other viewport tools turn it
+off. Every edit is one command with one Undo step.
 
 - **Draw chain.** Select the entity the bones hang from (a character's root, or the last bone of a chain to extend it), then click
   the joints in the viewport from the root to the tip. A rubber band shows the next bone. **Finish chain** (or Enter) makes the
-  bones with `bones.create`, named `<prefix>_1`, `<prefix>_2`...; Esc or **Cancel** drops the points. The first bone is selected
-  afterwards.
+  bones with `bones.create`, named `<prefix>_1`, `<prefix>_2`...; Esc or **Cancel chain** drops the points (a second Esc leaves the
+  tool). The first bone is selected afterwards.
 - **Bind a sprite to bones.** Select the sprite, pick the root bone (the sprite follows it and every bone below it; **Use the
-  selected bone** copies the selection) and the mesh columns and rows, then **Bind sprite to bones** (`skin.bind`). The picture does
+  selected bone** takes the selected one) and the mesh columns and rows, then **Bind sprite to bones** (`skin.bind`). The picture does
   not change: the bind pose is recorded.
 - **Weights.** With a skinned sprite selected, the mesh vertices show as dots coloured by the weight of one bone (blue none, red
-  all); selecting a bone of the skin in the Hierarchy picks it, or use the menu. Drag over the sprite to paint with the brush:
+  all); selecting a bone of the skin in the Hierarchy picks it, or use the list. Drag over the sprite to paint with the brush:
   **Add** raises the bone's weight by the strength, **Set** gives it exactly that weight, **Smooth** blends the vertices toward
-  their neighbours; radius is in the sprite's units. A drag is one undo step (`skin.set_weights`). A skin still on automatic
+  their neighbours; radius is in the sprite's units. A drag is one undo step (`skin.set_weights`); Esc or leaving the window during
+  it takes the stroke back. A skin still on automatic
   weights is turned into explicit ones by the first stroke, or by **Start from automatic weights**.
 - **IK targets.** A diamond marks the target of every `IK2D` that has one; drag it to move the target entity (`Transform.position`,
-  one undo step) and the chain solves at once. The solved bone rotations stay in the scene: they are the bones' own
+  one undo step; Esc or leaving the window during the drag takes it back) and the chain solves at once. The solved bone rotations stay in the scene: they are the bones' own
   `Transform.rotation`, so Undo takes them back and a clip that drives those bones overrides them again when it plays.
   The editor poses a clip (the Animation panel, `anim.pose`, `anim.filmstrip`, the onion skin) in the engine's order: the clip,
   then `Puppet2D` (its face and body parameters turn the bones), then `IK2D`, so the pose on screen is the one the game plays.

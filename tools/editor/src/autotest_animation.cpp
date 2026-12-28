@@ -830,8 +830,7 @@ void Editor::at_section_C2(AtScript& at) {
                 &err);
             at_check(r.ok, "...and an IK target: " + err);
             select_id("rig");
-            showBoneTools_ = true;
-            focus_window("Bone tools");
+            open_panel("boneTools");  // what the menu entry, the command palette and the quick open call
             c->undo = undo_depth();
         });
         wait_until([this] { return at_visible("bone:tool:chain"); });
@@ -871,7 +870,6 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.meshRows = 4;
             c->undo = undo_depth();
         });
-        scroll_to("bone:bind", "Bone tools");
         click_widget("bone:bind");
         step(5, [this, c] {
             const SpriteSkin* skin = world().get<SpriteSkin>(world().find_by_id("limb"));
@@ -883,7 +881,6 @@ void Editor::at_section_C2(AtScript& at) {
         });
 
         // ---- weights: the overlay, then a brush stroke
-        scroll_to("bone:tool:weights", "Bone tools", 6);
         click_widget("bone:tool:weights");
         step(2, [this] { select_id("limb"); });
         step(5, [this] {
@@ -891,7 +888,6 @@ void Editor::at_section_C2(AtScript& at) {
                      "the weights tool draws a dot on each of the 15 mesh vertices (" +
                          std::to_string(bone_.weightDots) + ")");
         });
-        scroll_to("bone:mode:set", "Bone tools");
         click_widget("bone:mode:set");
         step(3, [this, c] {
             at_check(bone_.mode == 1, "the Set brush mode is on");
@@ -948,7 +944,6 @@ void Editor::at_section_C2(AtScript& at) {
             at_check(r.ok, "an IK2D on bone_2 targets the Target: " + err);
             select_id("rig");
         });
-        scroll_to("bone:tool:ik", "Bone tools", 6);
         click_widget("bone:tool:ik");
         step(4, [this, c, bone_named] {
             at_check(bone_.tool == BoneTool::Ik && bone_.ikHandles == 1,
@@ -994,7 +989,7 @@ void Editor::at_section_C2(AtScript& at) {
             std::string why;
             at_check(write_rig_parts(engine_->commands(), project_file, "chain", "assets/autotest_chain", why),
                      "part pictures for a chain rig were written: " + why);
-            select_id("");
+            select_id("rig");
             bone_.rigSource = "assets/autotest_chain";
             bone_.rigOutEdited = false;
             bone_.rigTemplate = "chain";
@@ -1003,7 +998,6 @@ void Editor::at_section_C2(AtScript& at) {
             c->undo = undo_depth();
         });
         // The form is in the Animation panel: the bone tools have a button to it.
-        scroll_to("bone:rig:open", "Bone tools");
         click_widget("bone:rig:open");
         wait_until([this] { return at_visible("bone:rig:create"); });
         step(2, [this] {
@@ -1044,8 +1038,7 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.rigError.clear();
         });
         step(2, [this] {
-            bone_.tool = BoneTool::Off;
-            showBoneTools_ = false;
+            set_bone_tool(BoneTool::Off);
             select_id("");
         });
     }

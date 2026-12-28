@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "bone_section.h"
 #include "foliage_section.h"
 #include "painter_pictures.h"
 #include "review_loader.h"
@@ -21,10 +22,10 @@
 
 namespace fa::editor {
 
-enum class ToolKind { Terrain, Foliage, Tilemap, Spline };
-inline constexpr std::size_t kToolKinds = 4;
+enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone };
+inline constexpr std::size_t kToolKinds = 5;
 inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{ToolKind::Terrain, ToolKind::Foliage,
-                                                                ToolKind::Tilemap, ToolKind::Spline};
+                                                                ToolKind::Tilemap, ToolKind::Spline, ToolKind::Bone};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {
@@ -91,6 +92,7 @@ struct ToolSections {
     FoliageSection foliage;
     TilemapSection tilemap;
     SplineSection spline;
+    BoneSection bones;
     std::array<std::string, kToolKinds> armedFor;  // the entity an armed tool was armed on
     std::uint32_t otherTools = 0;                  // the other viewport tools that were on: one more gives ours up
     std::uint64_t focusLosses = 0;

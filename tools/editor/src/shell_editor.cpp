@@ -31,7 +31,7 @@ using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
     return {&showViewport_, &showHierarchy_,     &showInspector_, &showConsole_,    &showProject_,  &showAi_,
-            &showFeedback_, &showProfiler_,      &showAnimation_, &showBoneTools_,  &showImage_,    &showVector_,
+            &showFeedback_, &showProfiler_,      &showAnimation_, &showImage_,    &showVector_,
             &showSound_,    &showMusic_,         &showModeler_,   &showParticle_,   &showLevelGen_, &showPostFx_,
             &showGraph_,    &showSceneSettings_, &showLightmap_,  &showCells_,      &showGraphics_, &showTimeline_,
             &showDialogue_, &showTable_,         &showDressup_,   &showWorldMap_, &showVoxel_,
@@ -73,8 +73,6 @@ void Editor::panel_closed(std::size_t panel) {
         graphicsSupportStale_ = true;  // opening it again asks the renderer again
     } else if (id == "music") {
         if (music_.preview && music_.preview->playing()) music_.preview->stop();
-    } else if (id == "boneTools") {
-        if (bone_.tool != BoneTool::Off) bone_cancel_chain(), bone_.tool = BoneTool::Off;
     } else if (id == "softTool") {
         soft_tool_end_drag(false);
     } else if (id == "voxel") {

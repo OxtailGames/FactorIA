@@ -478,7 +478,6 @@ panel that is ported, comes or goes changes both.
 | Engine Feedback | ImGui panel | Help |
 | Profiler | ImGui panel | try and publish |
 | Animation | toolkit panel | opens with its file or the selection |
-| Bone tools | ImGui panel | right panel, with the selection |
 | Image | toolkit panel | opens with its file or the selection |
 | Vector | toolkit panel | opens with its file or the selection |
 | Sound | toolkit panel | opens with its file or the selection |
@@ -524,5 +523,6 @@ panel that is ported, comes or goes changes both.
 | Foliage tool | toolkit view | Inspector |
 | Tilemap tool | toolkit view | Inspector |
 | Spline tool | toolkit view | Inspector |
+| Bone tools | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 29 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 30 of the 55.

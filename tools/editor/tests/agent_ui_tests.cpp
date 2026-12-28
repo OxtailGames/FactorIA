@@ -767,7 +767,8 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     const std::string section = "editor/dock/panel/inspector/body/section-foliage/tool-keys/foliage/";
     for (const char* name : {"ter:mode:sculpt", "ter:holes:cut", "fol:mode:add", "fol:mode:remove", "fol:scatter",
                              "fol:clear", "tm:mode:eraser", "tm:palette", "tm:layer:0",
-                             "spl:editing", "spl:closed", "spl:row:0", "spl:delete"}) {
+                             "spl:editing", "spl:closed", "spl:row:0", "spl:delete", "bone:tool:chain", "bone:bind",
+                             "bone:autoweights"}) {
         CAPTURE(name);
         const AgentAccess access = agent_node_access(section + "x", name, true, false);
         CHECK(access.classified);

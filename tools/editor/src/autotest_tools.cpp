@@ -342,7 +342,7 @@ void Editor::at_build_tools_script() {
             level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
             showVehicle_ = false;
-            showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
+            showAnimation_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
             particle_ = ParticleUi{};
             showParticle_ = false;

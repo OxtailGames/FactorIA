@@ -44,6 +44,7 @@ const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
         {"foliageTool", "foliage", "editor.foliage.title"_k, "editor.foliage.about"_k, toolui::Icon::Duplicate},
         {"tilemapTool", "tilemap", "editor.tilemap.title"_k, "editor.tilemap.about"_k, toolui::Icon::Grid},
         {"splineTool", "spline", "editor.spline.title"_k, "editor.spline.about"_k, toolui::Icon::Link},
+        {"boneTools", "bones", "editor.bone.title"_k, "editor.bone.about"_k, toolui::Icon::Move},
     }};
     return entries;
 }
@@ -57,6 +58,7 @@ bool Editor::tool_applies(ToolKind kind, Entity e) {
         case ToolKind::Foliage: return world().has<Foliage>(e);
         case ToolKind::Tilemap: return world().has<Tilemap>(e);
         case ToolKind::Spline: return world().has<Spline>(e);
+        case ToolKind::Bone: return bone_rig(e);
     }
     return false;
 }
@@ -67,6 +69,7 @@ bool Editor::tool_armed(ToolKind kind) const {
         case ToolKind::Foliage: return foliage_.mode != FoliageMode::Off;
         case ToolKind::Tilemap: return tilemap_.mode != TilemapMode::Off;
         case ToolKind::Spline: return spline_.editing;
+        case ToolKind::Bone: return bone_.tool != BoneTool::Off;
     }
     return false;
 }
@@ -91,6 +94,11 @@ void Editor::disarm_tool(ToolKind kind) {
         case ToolKind::Spline:
             spline_end_drag(false);
             spline_.editing = false;
+            break;
+        case ToolKind::Bone:
+            bone_end_gesture(false);
+            bone_cancel_chain();
+            bone_.tool = BoneTool::Off;
             break;
     }
     if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
@@ -121,7 +129,6 @@ std::uint32_t Editor::other_viewport_tools() {
     if (worldmap_tool_active()) bits |= 4u;
     if (scene_paint_active()) bits |= 8u;
     if (soft_tool_active()) bits |= 32u;
-    if (bone_tools_active()) bits |= 64u;
     return bits;
 }
 
@@ -189,6 +196,7 @@ void Editor::cancel_strokes_on_focus_loss() {
     if (tilemap_stroke_active()) tilemap_stroke_cancel();
     spline_end_drag(true);
     spline_type_end(false);
+    bone_end_gesture(true);
 }
 
 void Editor::update_tool_sections() {
@@ -200,8 +208,8 @@ void Editor::update_tool_sections() {
     const bool anotherTaken = (others & ~s.otherTools) != 0;
     s.otherTools = others;
 
-    const bool strokeNow =
-        terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() || spline_.drag.active;
+    const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
+                           spline_.drag.active || bone_.gesture.active;
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
@@ -213,9 +221,14 @@ void Editor::update_tool_sections() {
             continue;
         }
         const std::string id = selection.size() == 1 ? selection.primary() : std::string();
-        const bool fits = !id.empty() && tool_applies(kind, selected());
+        // The bone tools go along from one part of a rig to another.
+        const bool fits = !id.empty() && (kind == ToolKind::Bone
+                                              ? armed.empty() || armed == id ||
+                                                    bone_same_rig(w.find_by_id(armed), selected())
+                                              : tool_applies(kind, selected()));
         // Closing the Inspector gives the tool up, as closing its window did (another tab on top does not).
-        if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits || (!armed.empty() && armed != id)) {
+        if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits ||
+            (kind != ToolKind::Bone && !armed.empty() && armed != id)) {
             disarm_tool(kind);
             continue;
         }
@@ -225,12 +238,14 @@ void Editor::update_tool_sections() {
                 terrain_.pickingHeight = false;
             else if (kind == ToolKind::Spline && spline_.selected >= 0)
                 spline_.selected = -1;  // the first Escape lets go of the point
+            else if (kind == ToolKind::Bone && !bone_.chain.empty())
+                bone_cancel_chain();  // the first Escape forgets the chain being drawn
             else
                 disarm_tool(kind);
         }
     }
-    s.strokeSeen =
-        terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() || spline_.drag.active;
+    s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
+                   spline_.drag.active || bone_.gesture.active;
     note_foliage_instances();
     // A number of a point being typed or dragged ends with what it was for, and is one undo step however long it rests.
     if (spline_.typed.active) {
@@ -288,6 +303,19 @@ void Editor::update_tool_sections() {
             mix(shown, h->undo_depth());
             mix(shown, static_cast<std::size_t>(h->any_unsaved() ? 1 : 0));
         }
+    const BoneUi& b = bone_;
+    mix(shown, static_cast<std::size_t>(b.tool));
+    mix(shown, static_cast<std::size_t>(b.mode));
+    mix(shown, static_cast<std::size_t>(b.boneIndex));
+    mix(shown, static_cast<std::size_t>(b.strokes));
+    mix(shown, b.chain.size());
+    mix(shown, b.chainParent);
+    mix(shown, b.bindRoot);
+    mix(shown, b.skinId);
+    mix(shown, b.radius);
+    mix(shown, b.strength);
+    mix(shown, b.error);
+    mix(shown, s.armedFor[index_of(ToolKind::Bone)]);
     const bool changed = shown != s.shown;
     s.shown = shown;
 
@@ -325,6 +353,7 @@ bool Editor::open_tool_section(std::string_view id) {
     if (!engine_ || !toolSections_) return true;
     if (play_ != PlayState::Edit) {
         const char* why = "Stop the game to paint tiles: the tool changes the scene.";
+        if (kind == ToolKind::Bone) why = "Stop the game to edit bones: the tools change the scene.";
         if (kind == ToolKind::Terrain) why = "Stop the game to edit the terrain: the brush changes the scene.";
         if (kind == ToolKind::Foliage) why = "Stop the game to paint foliage: the brush changes the scene.";
         if (kind == ToolKind::Spline) why = "Stop the game to edit the spline: the tool changes the scene.";
@@ -332,6 +361,15 @@ bool Editor::open_tool_section(std::string_view id) {
         return true;
     }
     World& w = world();
+    if (kind == ToolKind::Bone) {  // any entity: bones hang from whatever is selected
+        if (selection_peek().size() != 1 || selected().is_null()) {
+            notify("Select the entity the bones hang from (or the sprite to bind): the bone tools are a section of its "
+                   "Inspector.",
+                   1);
+            return true;
+        }
+        bone_.openedFor = selection_peek().primary();
+    }
     if (selection_peek().size() != 1 || !tool_applies(kind, selected())) {
         std::vector<Entity> with;
         switch (kind) {
@@ -339,6 +377,7 @@ bool Editor::open_tool_section(std::string_view id) {
             case ToolKind::Foliage: w.each<Foliage>([&](Entity e, Foliage&) { with.push_back(e); }); break;
             case ToolKind::Tilemap: w.each<Tilemap>([&](Entity e, Tilemap&) { with.push_back(e); }); break;
             case ToolKind::Spline: w.each<Spline>([&](Entity e, Spline&) { with.push_back(e); }); break;
+            case ToolKind::Bone: break;  // (every entity will do: it has one by now)
         }
         if (with.size() != 1) {
             const char* what = "a Tilemap component (a layer of a map). The tool paints the selected layer in "
@@ -378,6 +417,7 @@ bool Editor::open_tool_section(std::string_view id) {
             s.spline.open();
             set_spline_editing(true);
             break;
+        case ToolKind::Bone: s.bones.open(); break;  // no mode on its own: the three are unlike
     }
     shell_->ui().invalidate();
     wake_in(0.0, "inspector");
@@ -424,6 +464,10 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
             if (kind == ToolKind::Spline && !e.is_null() &&
                 (world().has<SplineMesh>(e) || world().has<SplineJunction>(e)))
                 return true;
+            // (an armed bone tool stays offered wherever in its rig the selection went)
+            if (kind == ToolKind::Bone && tool_armed(kind) && toolSections_ &&
+                toolSections_->armedFor[index_of(kind)] == selection.ids.front())
+                return !e.is_null();
             return tool_applies(kind, e);
         };
         section.draw = [draw = std::move(draw)](toolui::Ui& ui, InspectorHost& host,
@@ -451,6 +495,9 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
     // Also of what follows a spline: its points are another entity's.
     add("spline", ToolKind::Spline, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
         declare_spline_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("bones", ToolKind::Bone, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_bone_section(ui, host, sel.ids.front(), sel.playing);
     });
 }
 
