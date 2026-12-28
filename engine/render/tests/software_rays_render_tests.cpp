@@ -154,6 +154,9 @@ TEST_CASE("software rays: under an open uniform sky the traced light is the ambi
     const double measured = level(on, 80, 60);
     MESSAGE("open floor " << measured << ", ambient " << 0.8 * 0.4 * 255.0);
     CHECK(measured == doctest::Approx(0.8 * 0.4 * 255.0).epsilon(0.08));
+    room.w.settings().softwareRays = SoftwareRays::High;  // a ray for each 2x2 pixels: more rays, the same light
+    const double fine = level(own.draw(room.w, 30), 80, 60);
+    CHECK(fine == doctest::Approx(0.8 * 0.4 * 255.0).epsilon(0.08));
 }
 
 TEST_CASE("software rays: a closed room is dark, and a still one settles to nothing done") {
@@ -452,9 +455,9 @@ TEST_CASE("software rays: a still frame allocates no more for hundreds of meshes
         REQUIRE_MESSAGE(own.ok, own.error);
         Room room;
         for (int i = 0; i < balls; ++i) {
-            const Entity e = make(room.w, ("ball" + std::to_string(i)).c_str(),
-                                  {-2.5f + 0.25f * float(i % 20), 0.4f + 0.3f * float(i / 400),
-                                   -2.5f + 0.25f * float(i / 20 % 20)});
+            const Entity e =
+                make(room.w, ("ball" + std::to_string(i)).c_str(),
+                     {-2.5f + 0.25f * float(i % 20), 0.4f + 0.3f * float(i / 400), -2.5f + 0.25f * float(i / 20 % 20)});
             room.w.get<Transform>(e)->scale = {0.5f, 0.5f, 0.5f};
             room.w.add<MeshRenderer>(e).mesh = "sphere";
         }

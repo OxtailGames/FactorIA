@@ -44,8 +44,8 @@ constexpr std::size_t kInstanceBytes = std::size_t(soft::kMaxInstances) * soft::
 constexpr std::size_t kLightBytes = std::size_t(soft::kMaxLights) * 64;
 constexpr std::size_t kListBytes = std::size_t(soft::kCachePagesPerFrame) * sizeof(soft::CacheEntry);
 constexpr std::size_t kTableBytes = std::size_t(soft::kTableEntries) * 4;
-constexpr std::uint32_t kSignalId = 40;      // DenoiseSignal::id of the gathered light
-constexpr std::uint64_t kQuietFrames = 8;    // a runtime mesh that changed waits this long without another change
+constexpr std::uint32_t kSignalId = 40;    // DenoiseSignal::id of the gathered light
+constexpr std::uint64_t kQuietFrames = 8;  // a runtime mesh that changed waits this long without another change
 constexpr std::uint64_t kForgetFrames = 600;
 
 std::uint64_t mix_hash(std::uint64_t a, std::uint64_t b) { return (a ^ b) * 1099511628211ull; }
@@ -156,7 +156,7 @@ void SoftRays::take(Field& f) {
 SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads, bool hurry) {
     Field& f = fields_[&mesh];
     if (f.used == frame + 1) return f;  // once a frame for each mesh, however many instances it has
-    if (f.name != mesh.key) {  // new, or another mesh where one that is gone was
+    if (f.name != mesh.key) {           // new, or another mesh where one that is gone was
         drop(f);
         f = Field{};
         f.name = mesh.key;
@@ -601,7 +601,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     const bool lights = pendingUpload_;
     pendingUpload_ = false;
     const std::size_t listed = lights ? lightList_.size() : 0;
-    const Vec3 sunDirection = clip_->sun_direction(), sunColor = clip_->sun_color(), groundColor = clip_->terrain_albedo();
+    const Vec3 sunDirection = clip_->sun_direction(), sunColor = clip_->sun_color(),
+               groundColor = clip_->terrain_albedo();
     u.sun_dir[0] = sunDirection.x;
     u.sun_dir[1] = sunDirection.y;
     u.sun_dir[2] = sunDirection.z;

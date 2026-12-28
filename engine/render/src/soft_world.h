@@ -45,8 +45,8 @@ inline constexpr std::uint32_t kNoId = 0xfffeu;
 inline constexpr std::uint32_t kInstanceBox = 0;
 inline constexpr std::uint32_t kInstanceField = 1;
 inline constexpr std::uint32_t kInstanceAway = 2;
-inline constexpr int kChangedBoxes = 32;       // boxes of one frame's changes kept apart for relighting
-inline constexpr float kSunReach = 64.0f;      // how far a change's shadow from the sun is followed
+inline constexpr int kChangedBoxes = 32;   // boxes of one frame's changes kept apart for relighting
+inline constexpr float kSunReach = 64.0f;  // how far a change's shadow from the sun is followed
 
 // One mesh of the scene, handed over every frame it is part of the world.
 struct Source {
@@ -66,7 +66,7 @@ struct Ground {  // one terrain
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // world box, local coordinates of this frame
 };
 
-struct Light {  // a point, spot or area light (an area light is a point at its centre)
+struct Light {             // a point, spot or area light (an area light is a point at its centre)
     std::uint64_t id = 0;  // the entity
     Vec3 position{0, 0, 0};
     float range = 1.0f;
@@ -197,9 +197,9 @@ private:
     std::vector<Light> lights_;
     Vec3 sunDirection_{0, 1, 0}, sunColor_{0, 0, 0};
 
-    std::vector<std::int32_t> table_;       // per entry: the pool slot, or -1
-    std::vector<std::uint8_t> dirty_;       // per entry: 0 clean, 1 to compose, 2 waiting for room in the pool
-    std::vector<std::uint32_t> dirtyAt_;    // per entry: the frame it was first marked
+    std::vector<std::int32_t> table_;     // per entry: the pool slot, or -1
+    std::vector<std::uint8_t> dirty_;     // per entry: 0 clean, 1 to compose, 2 waiting for room in the pool
+    std::vector<std::uint32_t> dirtyAt_;  // per entry: the frame it was first marked
     int dirtyCount_ = 0, waiting_ = 0;
     int maxPages_ = kMaxPages;
     std::vector<std::pair<std::uint64_t, int>> levelOrder_[kLevels];  // scratch of compose: (turn, offset)

@@ -311,9 +311,9 @@ void ClipWorld::add_ground(const Ground& g, Vec3 albedo) {
     bool moved = !found;
     if (found)
         moved = found->g.version != g.version || std::fabs(found->lo.x - lo.x) > 0.01 ||
-                  std::fabs(found->lo.y - lo.y) > 0.01 || std::fabs(found->lo.z - lo.z) > 0.01 ||
-                  std::fabs(found->hi.x - hi.x) > 0.01 || std::fabs(found->hi.y - hi.y) > 0.01 ||
-                  std::fabs(found->hi.z - hi.z) > 0.01;
+                std::fabs(found->lo.y - lo.y) > 0.01 || std::fabs(found->lo.z - lo.z) > 0.01 ||
+                std::fabs(found->hi.x - hi.x) > 0.01 || std::fabs(found->hi.y - hi.y) > 0.01 ||
+                std::fabs(found->hi.z - hi.z) > 0.01;
     if (!found) found = &grounds_.emplace_back();
     found->seen = frame_;
     found->g = g;  // the sampler is this frame's
@@ -369,7 +369,8 @@ void ClipWorld::choose_lights(std::span<const Light> lights) {
         for (std::size_t i = 0; i < lights.size(); ++i) {
             const Light& l = lights[i];
             const Vec3 to = l.position - eye;
-            float score = (l.color.x + l.color.y + l.color.z) * std::min(1.0f, l.range * l.range / (dot(to, to) + 1e-4f));
+            float score =
+                (l.color.x + l.color.y + l.color.z) * std::min(1.0f, l.range * l.range / (dot(to, to) + 1e-4f));
             for (const Light& had : lights_)
                 if (had.id == l.id) {
                     score *= 1.25f;
@@ -391,8 +392,8 @@ void ClipWorld::choose_lights(std::span<const Light> lights) {
 void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec3 sunColor) {
     choose_lights(lights);
     const bool sunSame = same(sunDirection, sunDirection_, 1e-4f) && same(sunColor, sunColor_, 1e-4f);
-    const bool same_list = chosen_.size() == lights_.size() &&
-                           std::equal(chosen_.begin(), chosen_.end(), lights_.begin(), same_light);
+    const bool same_list =
+        chosen_.size() == lights_.size() && std::equal(chosen_.begin(), chosen_.end(), lights_.begin(), same_light);
     if (sunSame && same_list) return;
     sunDirection_ = sunDirection;
     sunColor_ = sunColor;
@@ -599,63 +600,63 @@ void ClipWorld::compose(int maxPages) {
                 const int entry = entry_of(level, x, y, z);
                 dirty_[std::size_t(entry)] = 0;
                 --dirtyCount_;
-            const DVec3 lo{double(x) * size, double(y) * size, double(z) * size}, hi = lo + DVec3{size, size, size};
-            const std::size_t first = candidates_.size();
-            bool reached = false;
-            for (std::size_t i = 0; i < records_.size(); ++i) {
-                const Record& r = records_[i];
-                if (!r.used) continue;
-                const float d = box_distance(lo, hi, r.lo, r.hi);
-                if (d > h * kBandVoxels) continue;
-                candidates_.push_back(int(i));
-                reached = reached || d <= h * kReachVoxels;
-            }
-            bool ground = false;
-            for (const GroundRecord& g : grounds_) {
-                if (box_distance(lo, hi, g.lo, g.hi) > h * kReachVoxels || !g.g.sampler) continue;
-                float low = 1e30f, high = -1e30f;
-                for (int sz = 0; sz <= 4; ++sz)
-                    for (int sx = 0; sx <= 4; ++sx) {
-                        TerrainSample s;
-                        if (!g.g.sampler->sample(float(lo.x + size * sx / 4 - origin_.x),
-                                                 float(lo.z + size * sz / 4 - origin_.z), s))
-                            continue;
-                        low = std::min(low, s.height);
-                        high = std::max(high, s.height);
-                    }
-                const float y0 = float(lo.y - origin_.y), y1 = float(hi.y - origin_.y);
-                if (high >= low && y1 >= low - 2.0f * h && y0 <= high + 2.0f * h) ground = true;
-            }
-            const std::int32_t had = table_[std::size_t(entry)];
-            if (!reached && !ground) {
-                candidates_.resize(first);
-                release(level, entry);
-                continue;
-            }
-            int slot = had;
-            if (slot < 0) {
-                if (!freePages_.empty()) {
-                    slot = freePages_.back();
-                    freePages_.pop_back();
-                } else if (pages_.size() < std::size_t(maxPages_)) {
-                    slot = int(pages_.size());
-                    pages_.emplace_back();
-                    pool_.resize(pages_.size() * kPageWords, 0);
-                } else {
+                const DVec3 lo{double(x) * size, double(y) * size, double(z) * size}, hi = lo + DVec3{size, size, size};
+                const std::size_t first = candidates_.size();
+                bool reached = false;
+                for (std::size_t i = 0; i < records_.size(); ++i) {
+                    const Record& r = records_[i];
+                    if (!r.used) continue;
+                    const float d = box_distance(lo, hi, r.lo, r.hi);
+                    if (d > h * kBandVoxels) continue;
+                    candidates_.push_back(int(i));
+                    reached = reached || d <= h * kReachVoxels;
+                }
+                bool ground = false;
+                for (const GroundRecord& g : grounds_) {
+                    if (box_distance(lo, hi, g.lo, g.hi) > h * kReachVoxels || !g.g.sampler) continue;
+                    float low = 1e30f, high = -1e30f;
+                    for (int sz = 0; sz <= 4; ++sz)
+                        for (int sx = 0; sx <= 4; ++sx) {
+                            TerrainSample s;
+                            if (!g.g.sampler->sample(float(lo.x + size * sx / 4 - origin_.x),
+                                                     float(lo.z + size * sz / 4 - origin_.z), s))
+                                continue;
+                            low = std::min(low, s.height);
+                            high = std::max(high, s.height);
+                        }
+                    const float y0 = float(lo.y - origin_.y), y1 = float(hi.y - origin_.y);
+                    if (high >= low && y1 >= low - 2.0f * h && y0 <= high + 2.0f * h) ground = true;
+                }
+                const std::int32_t had = table_[std::size_t(entry)];
+                if (!reached && !ground) {
                     candidates_.resize(first);
-                    dirty_[std::size_t(entry)] = 2;  // kept for when there is room
-                    ++waiting_;
+                    release(level, entry);
                     continue;
                 }
-                Page& p = pages_[std::size_t(slot)];
-                p = Page{true, level, x, y, z, 0, 0, 0};
-                table_[std::size_t(entry)] = slot;
-                tableChanged_ = true;
+                int slot = had;
+                if (slot < 0) {
+                    if (!freePages_.empty()) {
+                        slot = freePages_.back();
+                        freePages_.pop_back();
+                    } else if (pages_.size() < std::size_t(maxPages_)) {
+                        slot = int(pages_.size());
+                        pages_.emplace_back();
+                        pool_.resize(pages_.size() * kPageWords, 0);
+                    } else {
+                        candidates_.resize(first);
+                        dirty_[std::size_t(entry)] = 2;  // kept for when there is room
+                        ++waiting_;
+                        continue;
+                    }
+                    Page& p = pages_[std::size_t(slot)];
+                    p = Page{true, level, x, y, z, 0, 0, 0};
+                    table_[std::size_t(entry)] = slot;
+                    tableChanged_ = true;
+                }
+                jobsList.push_back({slot, entry, level, std::uint32_t(first), std::uint32_t(candidates_.size() - first),
+                                    had < 0, ground, 0.0f});
             }
-            jobsList.push_back({slot, entry, level, std::uint32_t(first), std::uint32_t(candidates_.size() - first),
-                                had < 0, ground, 0.0f});
         }
-    }
     if (jobsList.empty()) {
         retry_waiting();  // the empty ones above may have given slots back
         return;

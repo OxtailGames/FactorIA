@@ -111,7 +111,7 @@ public:
 
 private:
     struct Field {
-        std::string name;           // the mesh's key: the entry is of this mesh only while that is its key
+        std::string name;  // the mesh's key: the entry is of this mesh only while that is its key
         std::uint64_t nameHash = 0;
         std::uint64_t version = 0;  // MeshAsset::geometryVersion + 1 it was made from (0: not made)
         std::uint64_t wanted = 0;   // the same, as last seen
@@ -154,10 +154,10 @@ private:
 
     std::unique_ptr<soft::ClipWorld> clip_;  // made by the first update_world: nothing is held while the setting is off
     std::vector<TerrainSampler> samplers_;
-    std::vector<Terrain> terrains_;    // of this frame, for samplers_
+    std::vector<Terrain> terrains_;     // of this frame, for samplers_
     std::vector<soft::Light> sunless_;  // the local lights of this frame
     std::unordered_map<const MeshAsset*, Field> fields_;
-    std::vector<Field*> resolved_;                    // per mesh of the scene this frame (null: not part of the world)
+    std::vector<Field*> resolved_;  // per mesh of the scene this frame (null: not part of the world)
     std::vector<std::shared_ptr<struct Build>> orphans_;  // builds whose mesh is gone, until their jobs end
     std::vector<Copy> copies_;
     std::vector<float> packedLights_;
