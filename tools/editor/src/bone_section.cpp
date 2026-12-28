@@ -121,8 +121,7 @@ void BoneSection::declare_chain(toolui::Ui& ui, const BoneHost& host) {
     if (tool_button(ui, "finish", "editor.bone.finish"_k, "editor.bone.finishTip"_k, b.chain.size() >= 2))
         host.finish();
     tool_mark(ui, host.named, "bone:chain:cancel", "cancel");
-    if (tool_button(ui, "cancel", "editor.bone.cancel"_k, "editor.bone.cancelTip"_k, !b.chain.empty()))
-        host.cancel();
+    if (tool_button(ui, "cancel", "editor.bone.cancel"_k, "editor.bone.cancelTip"_k, !b.chain.empty())) host.cancel();
     ui.close();
 }
 
@@ -133,8 +132,8 @@ void BoneSection::declare_bind(toolui::Ui& ui, const BoneHost& host) {
                host.spriteName.empty() ? Text("editor.bone.spriteNone"_k)
                                        : Text("editor.bone.sprite"_k, Json{{"name", host.spriteName}}));
     tool_row(ui, "root-row", "editor.bone.root"_k);
-    b.bindRoot = bone_drop_down(ui, host.named, "bone:bindroot", "root", "editor.bone.root"_k,
-                                "editor.bone.rootTip"_k, host.bones, b.bindRoot);
+    b.bindRoot = bone_drop_down(ui, host.named, "bone:bindroot", "root", "editor.bone.root"_k, "editor.bone.rootTip"_k,
+                                host.bones, b.bindRoot);
     ui.close();
     tool_mark(ui, host.named, "bone:bindselected", "use");
     if (tool_button(ui, "use", "editor.bone.useSelected"_k, "editor.bone.useSelectedTip"_k, host.boneSelected))
@@ -168,12 +167,10 @@ void BoneSection::declare_weights(toolui::Ui& ui, const BoneHost& host) {
         panel_note(ui, "noskin", "editor.bone.noSkin"_k);
         return;
     }
-    panel_note(ui, "skin",
-               Text("editor.bone.skin"_k, Json{{"name", host.skinName}, {"bones", host.skinBones.size()}}));
+    panel_note(ui, "skin", Text("editor.bone.skin"_k, Json{{"name", host.skinName}, {"bones", host.skinBones.size()}}));
     tool_row(ui, "bone-row", "editor.bone.bone"_k);
-    const std::string picked =
-        bone_drop_down(ui, host.named, "bone:weights:bone", "bone", "editor.bone.bone"_k, "editor.bone.boneTip"_k,
-                       host.skinBones, std::to_string(b.boneIndex));
+    const std::string picked = bone_drop_down(ui, host.named, "bone:weights:bone", "bone", "editor.bone.bone"_k,
+                                              "editor.bone.boneTip"_k, host.skinBones, std::to_string(b.boneIndex));
     for (const BoneChoice& bone : host.skinBones)
         if (bone.key == picked) b.boneIndex = std::stoi(bone.key);
     ui.close();
@@ -200,8 +197,7 @@ void BoneSection::declare_weights(toolui::Ui& ui, const BoneHost& host) {
     ui.close();
     tool_row(ui, "strength-row", "editor.bone.strength"_k);
     tool_mark(ui, host.named, "bone:strength", "strength");
-    tool_slider(ui, "strength", "editor.bone.strength"_k, b.strength, 0.0f, 1.0f, 0.01, 2,
-                "editor.bone.strengthTip"_k);
+    tool_slider(ui, "strength", "editor.bone.strength"_k, b.strength, 0.0f, 1.0f, 0.01, 2, "editor.bone.strengthTip"_k);
     ui.close();
     tool_mark(ui, host.named, "bone:autoweights", "auto");
     if (tool_button(ui, "auto", "editor.bone.autoWeights"_k, "editor.bone.autoWeightsTip"_k)) host.autoWeights();

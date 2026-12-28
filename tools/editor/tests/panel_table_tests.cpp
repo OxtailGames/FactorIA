@@ -63,7 +63,6 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"scenePaint", "right panel, with the selection"},
     {"cells", "right panel, with the selection"},
     {"postFx", "right panel, with the selection"},
-    {"vehicle", "right panel, with the selection"},
     {"sceneSettings", "right panel, on the level's name"},
     {"lightmap", "right panel, on the level's name"},
     {"graphics", kSettings},
@@ -100,6 +99,7 @@ const Loose kLoose[] = {
     {"Tilemap tool", "tilemap_section.cpp", "toolkit view", "Inspector"},
     {"Spline tool", "spline_section.cpp", "toolkit view", "Inspector"},
     {"Bone tools", "bone_section.cpp", "toolkit view", "Inspector"},
+    {"Vehicle tool", "vehicle_section.cpp", "toolkit view", "Inspector"},
 };
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,

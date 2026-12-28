@@ -125,12 +125,7 @@ struct BoneUi {
     std::string openedFor;     // the entity the menu entry opened the section on: offered there whatever it has
     std::string boneFollowed;  // the selected bone the weights last went to: a pick in the list stays until another
     // A stroke of the weight brush or a drag of an IK target: one undo step, which Escape and losing the window take back
-    struct Gesture {
-        bool active = false, wrote = false;
-        std::string key;
-        UndoStack redoBefore;
-        bool dirtyBefore = false;
-    } gesture;
+    EditGesture gesture;
     // ---- chain
     std::vector<Vec2> chain;  // clicked points, in the parent's local space
     std::string chainPrefix = "bone";

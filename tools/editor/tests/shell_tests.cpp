@@ -562,9 +562,9 @@ TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over 
     stdfs::remove_all(dir);
     stdfs::create_directories(dir);
     // The bits of the old mask are the ImGui editor's own list of panels (toolui's layout store), which still had Audio.
-    const unsigned console = 3, vehicle = 39;
-    REQUIRE(fa::editor::shell_panel_index("vehicle") == fa::editor::kShellPanels - 1);
-    const unsigned long long mask = 1ull | (1ull << console) | (1ull << vehicle);
+    const unsigned console = 3, devices = 38;
+    REQUIRE(fa::editor::shell_panel_index("devices") == fa::editor::kShellPanels - 1);
+    const unsigned long long mask = 1ull | (1ull << console) | (1ull << devices);
     const std::string ini = "[FactorIAEditor][Panels]\nOpen=" + std::to_string(mask) + "\nDrawOnDemand=0\n";
     {
         std::ofstream out(dir / "old.ini", std::ios::binary);
@@ -574,16 +574,16 @@ TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over 
         fa::editor::Shell shell(dir / "layout.json", dir / "old.ini", {});
         CHECK(shell.layout().contains("viewport"));
         CHECK(shell.layout().contains("console"));
-        CHECK(shell.layout().contains("vehicle"));
+        CHECK(shell.layout().contains("devices"));
         CHECK_FALSE(shell.layout().contains("hierarchy"));
         CHECK(shell.store().settings().value("drawOnDemand", true) == false);
-        CHECK(shell.layout().close(shell.panels(), "vehicle") == toolui::DockClose::Closed);
+        CHECK(shell.layout().close(shell.panels(), "devices") == toolui::DockClose::Closed);
         CHECK(shell.store().flush());
     }
     // The second start reads the layout file, not the ImGui one.
     fa::editor::Shell again(dir / "layout.json", dir / "old.ini", {});
     CHECK(again.layout().contains("console"));
-    CHECK_FALSE(again.layout().contains("vehicle"));
+    CHECK_FALSE(again.layout().contains("devices"));
     std::ifstream in(dir / "old.ini", std::ios::binary);
     const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(kept == ini);

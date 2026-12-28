@@ -503,20 +503,12 @@ void Editor::set_bone_tool(BoneTool tool) {
 }
 
 void Editor::bone_end_gesture(bool cancel) {
-    BoneUi::Gesture& g = bone_.gesture;
-    const bool takeBack =
-        g.active && g.wrote && cancel && play_ == PlayState::Edit && lastEditKey_ == g.key && !undo_.empty();
-    g.active = false;
     bone_.painting = false;
     bone_.hasDab = false;
     bone_.paintKey.clear();
     bone_.ikTarget.clear();
     bone_.ikKey.clear();
-    if (!takeBack) return;
-    undo();
-    redo_ = std::move(g.redoBefore);
-    dirty_ = g.dirtyBefore;
-    lastEditKey_.clear();
+    end_edit_gesture(bone_.gesture, cancel);
 }
 
 void Editor::declare_bone_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {

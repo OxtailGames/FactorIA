@@ -329,10 +329,10 @@ void Editor::at_build_tools_script() {
             showDressup_ = false;
             anim_ = AnimUi{};
             bone_ = BoneUi{};
-            terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
-            foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
-            tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
-            spline_ = SplineUi{};    // section SP: the spline tool is not carried over
+            terrain_ = TerrainUi{};    // section T3: the terrain tool is not carried over
+            foliage_ = FoliageUi{};    // section F3: the foliage tool is not carried over
+            tilemap_ = TilemapUi{};    // the tilemap tool is not carried over either
+            spline_ = SplineUi{};      // section SP: the spline tool is not carried over
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
             showSoftTool_ = false;
             worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
@@ -341,7 +341,6 @@ void Editor::at_build_tools_script() {
             showVoxel_ = false;
             level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
-            showVehicle_ = false;
             showAnimation_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
             particle_ = ParticleUi{};

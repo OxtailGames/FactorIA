@@ -1,4 +1,4 @@
-// The Terrain, Foliage, Tilemap and Spline sections of the Inspector built headless with a fake host: a still one asks for no
+// The Terrain, Foliage, Tilemap, Spline, Bone and Vehicle sections of the Inspector built headless with a fake host: a still one asks for no
 // frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
 // view, picks by click and drag, zooms with Ctrl and the wheel and takes the height its grip is dragged to.
 #include <doctest.h>
@@ -16,6 +16,9 @@
 #include "bone_section.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/scene/components.h"
+#include "fa/scene/vehicle.h"
+#include "fa/scene/world.h"
 #include "foliage_section.h"
 #include "shell.h"
 #include "spline_section.h"
@@ -23,6 +26,7 @@
 #include "tilemap_section.h"
 #include "tool_parts.h"
 #include "tool_sections.h"
+#include "vehicle_section.h"
 
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
@@ -48,6 +52,9 @@ using fa::editor::TilemapMode;
 using fa::editor::TilemapPaletteView;
 using fa::editor::TilemapSection;
 using fa::editor::TilemapUi;
+using fa::editor::VehicleHost;
+using fa::editor::VehiclePanelState;
+using fa::editor::VehicleSection;
 using toolui::InputEvent;
 
 namespace {
@@ -149,7 +156,9 @@ struct Window {
         REQUIRE(root);
         const std::string under = area + "/";
         for (const toolui::Node& n : ui.nodes()) {
-            if (std::string_view(n.id).substr(0, under.size()) != under || !n.shown || n.rect.w <= 0.0f) continue;
+            if (std::string_view(n.id).substr(0, under.size()) != under) continue;
+            CHECK_MESSAGE(std::string_view(n.kind) != "error", std::string(n.id));  // two things with one key
+            if (!n.shown || n.rect.w <= 0.0f) continue;
             CHECK_MESSAGE(n.rect.x + n.rect.w <= root->rect.x + root->rect.w + 0.5f, std::string(n.id));
             CHECK_MESSAGE(n.rect.x >= root->rect.x - 0.5f, std::string(n.id));
         }
@@ -369,6 +378,78 @@ struct Bones {
         w.names.clear();
         w.shell->ui().invalidate();
         w.settle();
+    }
+};
+
+// A car with two axles that has been driven for a few seconds, and what its section asks of the editor.
+struct Vehicles {
+    Window w;
+    VehicleSection section;
+    VehiclePanelState state;
+    VehicleHost host;
+    fa::World world;
+    fa::VehicleLayout layout;
+    std::shared_ptr<fa::VehicleRecording> recording;
+    std::vector<std::string> done;
+
+    Vehicles() {
+        const fa::Entity car = world.create("car", "car");
+        world.add<fa::Vehicle>(car);
+        std::vector<fa::VehicleRecording::WheelInfo> infos;
+        int i = 0;
+        for (const char* id : {"front left wheel with a long name", "fr", "rl", "rr"}) {
+            const fa::Entity wheel = world.create(id, id);
+            world.add<fa::Wheel>(wheel);
+            infos.push_back({wheel, id, {}});
+            fa::VehicleWheelLayout lw;
+            lw.wheel = wheel;
+            lw.centre = {i % 2 ? 0.8f : -0.8f, 0.0f, i < 2 ? -1.3f : 1.2f};
+            lw.slot.axle = i < 2 ? 0 : 1;
+            layout.wheels.push_back(lw);
+            host.wheels.push_back({id, id, world.get<fa::Wheel>(wheel)});
+            ++i;
+        }
+        recording = std::make_shared<fa::VehicleRecording>(infos, 600, 1.0f / 60.0f);
+        for (int k = 0; k < 120; ++k) recording->sample(world, {}, car, 1.0f / 60.0f);
+        host.state = &state;
+        host.scene = host.worldScene = "scenes/road.scene.json";
+        host.id = "car";
+        host.vehicle = world.get<fa::Vehicle>(car);
+        host.layout = &layout;
+        host.recording = recording.get();
+        host.component = [](const std::string&, const char* component) {
+            return std::string(component) == "Vehicle" ? Json{{"finalDrive", 3.5}} : Json{{"tyreGrip", 1.1}};
+        };
+        host.nameOf = [](const std::string&) { return std::string("a car with a rather long name"); };
+        host.tune = [this](const std::vector<std::string>& ids, const char* component, const char* field, float) {
+            done.push_back("tune " + std::to_string(ids.size()) + " " + component + "." + field);
+        };
+        host.tuneEnd = [this](bool cancel) { done.emplace_back(cancel ? "cancel" : "end"); };
+        host.apply = [this] { done.emplace_back("apply"); };
+        host.discard = [this](const std::string& scene) {
+            done.push_back("discard " + scene);
+            state.edits.erase(scene);
+        };
+        host.check = [this] { done.emplace_back("check"); };
+        host.named = w.named();
+        w.height = 880.0f;
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void changed() {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+    void reveal(const std::string& name) {
+        const toolui::Node* n = w.node(name);
+        REQUIRE_MESSAGE(n, name);
+        (void)w.shell->reveal(std::string(n->id));
+        w.settle();
+    }
+    void click(const std::string& name) {
+        reveal(name);
+        w.click(name);
     }
 };
 
@@ -687,8 +768,8 @@ TEST_CASE("tool pictures: a full tile atlas starts again, asks for one more fram
 TEST_CASE("the Spline section: still, it asks for no frame; the list follows the picked point and a row picks one") {
     Splines sp(200);
     CHECK(sp.w.still());
-    for (const char* name : {"spl:section", "spl:editing", "spl:closed", "spl:space:3d", "spl:list", "spl:row:0",
-                             "spl:nopoint"})
+    for (const char* name :
+         {"spl:section", "spl:editing", "spl:closed", "spl:space:3d", "spl:list", "spl:row:0", "spl:nopoint"})
         CHECK_MESSAGE(sp.w.node(name), name);
     CHECK_FALSE(sp.w.node("spl:row:150"));  // only the rows in view
     sp.w.click("spl:row:2");
@@ -704,7 +785,8 @@ TEST_CASE("the Spline section: still, it asks for no frame; the list follows the
     CHECK(sp.written.empty());
 }
 
-TEST_CASE("the Spline section: a typed number is one gesture, Delete works from the list and nothing is cut at 240 px") {
+TEST_CASE(
+    "the Spline section: a typed number is one gesture, Delete works from the list and nothing is cut at 240 px") {
     Splines sp(4);
     sp.state.selected = 1;
     sp.changed();
@@ -836,4 +918,88 @@ TEST_CASE("the Bone section: a sprite with no rig starts folded; in Play it offe
     CHECK_FALSE(b.w.node("bone:tool:chain"));
     b.w.click("bone:rig:open");
     CHECK(b.done.back() == "autorig");
+}
+
+TEST_CASE("the Vehicle section: a fold at a time, still it asks for no frame, and nothing is cut at 240 px") {
+    for (const float width : {360.0f, 240.0f}) {
+        Vehicles v;
+        CAPTURE(width);
+        v.w.width = width;
+        v.changed();
+        CHECK(v.w.node("veh:graph:speed"));
+        CHECK(v.w.node("veh:graph:wheel"));
+        CHECK_FALSE(v.w.node("veh:top"));
+        CHECK(v.section.live());
+        CHECK(v.w.still());
+        v.w.check_nothing_cut();
+
+        v.click("veh:head:graphs");
+        v.changed();
+        CHECK_FALSE(v.w.node("veh:graph:speed"));
+        CHECK_FALSE(v.section.live());
+        for (const char* fold : {"wheels", "curves", "tune", "report"}) {
+            CAPTURE(fold);
+            v.click(std::string("veh:head:") + fold);
+            CHECK(v.section.live() == (std::string_view(fold) == "wheels" || std::string_view(fold) == "curves"));
+            CHECK(v.w.still());
+            v.w.check_nothing_cut();
+            v.click(std::string("veh:head:") + fold);
+        }
+        v.click("veh:head:wheels");
+        v.changed();
+        CHECK(v.w.node("veh:top"));
+        v.click("veh:head:wheels");
+        v.click("veh:head:curves");
+        v.changed();
+        CHECK(v.w.node("veh:curve:torque"));
+        CHECK(v.w.node("veh:curve:across"));
+        CHECK(v.w.node("veh:tyre_of"));
+    }
+    Vehicles none;
+    none.host.recording = nullptr;
+    none.changed();
+    CHECK(none.w.node("veh:noRun"));
+    CHECK_FALSE(none.w.node("veh:graph:speed"));
+}
+
+TEST_CASE("the Vehicle section: a tuned number is one gesture, the kept changes are applied or asked about") {
+    Vehicles v;
+    v.click("veh:head:graphs");
+    v.click("veh:head:tune");
+    v.reveal("veh:tune:Vehicle.finalDrive");
+    const Vec2 from = v.w.middle("veh:tune:Vehicle.finalDrive");
+    v.w.drag(from, {from.x + 40.0f, from.y});
+    REQUIRE(v.done.size() >= 2);
+    CHECK(v.done.front() == "tune 1 Vehicle.finalDrive");
+    CHECK(std::count(v.done.begin(), v.done.end(), "end") == 1);
+    CHECK(v.done.back() == "end");
+    // A value of an axle goes to both of its wheels.
+    v.done.clear();
+    v.reveal("veh:tune:Wheel.tyreGrip:1");
+    const Vec2 wheel = v.w.middle("veh:tune:Wheel.tyreGrip:1");
+    v.w.drag(wheel, {wheel.x + 40.0f, wheel.y});
+    REQUIRE_FALSE(v.done.empty());
+    CHECK(v.done.front() == "tune 2 Wheel.tyreGrip");
+
+    v.click("veh:head:tune");
+    v.done.clear();
+    v.state.edits[v.host.scene].set("car", "Vehicle", "finalDrive", 4.0);
+    v.changed();
+    v.click("veh:apply");
+    CHECK(v.done == std::vector<std::string>{"apply"});
+    v.done.clear();
+    v.click("veh:discard");
+    v.changed();
+    CHECK(v.done.empty());
+    v.click("veh:discard:no");
+    CHECK(v.done.empty());
+    v.click("veh:discard");
+    v.click("veh:discard:yes");
+    CHECK(v.done == std::vector<std::string>{"discard scenes/road.scene.json"});
+    CHECK(v.state.edits.empty());
+
+    v.done.clear();
+    v.click("veh:head:report");
+    v.click("veh:check");
+    CHECK(v.done == std::vector<std::string>{"check"});
 }

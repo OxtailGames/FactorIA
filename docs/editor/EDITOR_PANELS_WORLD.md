@@ -409,16 +409,16 @@ clickable too. The outline is the quad's four corners with a dot at the entity's
 perspective view the outline and the marquee need every corner in front of the camera: a billboard with a corner behind it
 is neither outlined nor marquee-selected (the click still hits it).
 
-## Vehicle window
+## Vehicle section
 
-Panels > Vehicle shows what a [vehicle](../VEHICLES.md) does and tunes it. It follows the selection (a vehicle or one of
-its parts); the list at the top picks another.
+With a [vehicle](../VEHICLES.md) or one of its wheels selected, the Inspector has a **Vehicle** section that shows what it
+does and tunes it. Panels > Vehicle selects the only vehicle of the scene when nothing fits, and scrolls to the section.
 
-While the game runs, the window records the shown vehicle (the last 30 s) and stops its own recording when it is
-closed or shows another one. A vehicle that `vehicle.telemetry` is already recording is read from that recording. After
-Stop the last run stays on screen.
+While the game runs, the section records the shown vehicle (the last 30 s), at most ten redraws a second. It records
+only while it is in sight and one of Graphs, Wheels or Curves is open, and then stops its own recording. A vehicle that
+`vehicle.telemetry` is already recording is read from that recording. After Stop the last run stays on screen.
 
-| Tab | What it shows |
+| Fold | What it shows |
 |---|---|
 | Graphs | speed, engine rpm, gear, pedals, steering and g over a window of 2 to 30 s, and one of load, slip ratio, slip angle or travel for every wheel |
 | Wheels | the vehicle from above: each wheel's load, the surface under it and the share of its grip in use |
@@ -426,11 +426,11 @@ Stop the last run stays on screen.
 | Tune | the values of the `Vehicle` and of the wheels of each axle |
 | Report | **Check vehicle** runs [`vehicle.tune_report`](../VEHICLES.md#tune-report) and lists its findings and measurements |
 
-**Tuning.** In Edit mode a change on the Tune tab is an ordinary undo step. While the game runs it changes the running
-vehicle at once, and Stop throws the played scene away as usual, so the window remembers what was changed: **Apply to
-scene (n)** writes those values into the scene as one undo step, and **Discard...** forgets them after asking. The
-changes of another scene wait until it is open again, and closing the project asks about them like any unsaved work.
-Values of entities a script spawned are not remembered.
+**Tuning.** In Edit mode a change in the Tune fold is an ordinary undo step, one per drag or typed value. While the game
+runs it changes the running vehicle at once, and Stop throws the played scene away as usual, so the editor remembers
+what was changed: the section lists it, **Apply to scene (n)** writes those values into the scene as one undo step, and
+**Discard...** forgets them after asking. The changes of another scene wait until it is open again, and closing the
+project asks about them like any unsaved work. Values of entities a script spawned are not remembered.
 
 **Viewport.** With View button > Show colliders on, the viewport also draws each active vehicle's suspension rays,
 centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).

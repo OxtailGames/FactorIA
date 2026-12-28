@@ -28,10 +28,10 @@ struct SplineUse {
 struct SplineHost {
     SplineUi* state = nullptr;  // the picked point and the switch, shared with the viewport tool
     bool playing = false;
-    std::string_view id, name;            // of the selected entity
-    const Spline* spline = nullptr;       // null: the entity has none of its own, `uses` says what it follows
-    const SplineCurve* curve = nullptr;   // built from `spline`
-    std::uint64_t revision = 0;           // another value whenever the curve was built again
+    std::string_view id, name;           // of the selected entity
+    const Spline* spline = nullptr;      // null: the entity has none of its own, `uses` says what it follows
+    const SplineCurve* curve = nullptr;  // built from `spline`
+    std::uint64_t revision = 0;          // another value whenever the curve was built again
     std::vector<SplineUse> uses;
     std::function<const Json&()> points;  // Spline.points as they are now
     std::function<void(bool on)> setEditing;

@@ -19,13 +19,15 @@
 #include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
+#include "vehicle_section.h"
 
 namespace fa::editor {
 
-enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone };
-inline constexpr std::size_t kToolKinds = 5;
-inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{ToolKind::Terrain, ToolKind::Foliage,
-                                                                ToolKind::Tilemap, ToolKind::Spline, ToolKind::Bone};
+// Vehicle has no tool to arm: its section only shows and tunes, and works in play too.
+enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone, Vehicle };
+inline constexpr std::size_t kToolKinds = 6;
+inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{
+    ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap, ToolKind::Spline, ToolKind::Bone, ToolKind::Vehicle};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {
@@ -93,6 +95,8 @@ struct ToolSections {
     TilemapSection tilemap;
     SplineSection spline;
     BoneSection bones;
+    VehicleSection vehicle;
+    std::string bodyId;                            // the Inspector's body as the last build laid it out
     std::array<std::string, kToolKinds> armedFor;  // the entity an armed tool was armed on
     std::uint32_t otherTools = 0;                  // the other viewport tools that were on: one more gives ours up
     std::uint64_t focusLosses = 0;

@@ -30,12 +30,12 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_, &showHierarchy_,     &showInspector_, &showConsole_,    &showProject_,  &showAi_,
-            &showFeedback_, &showProfiler_,      &showAnimation_, &showImage_,    &showVector_,
-            &showSound_,    &showMusic_,         &showModeler_,   &showParticle_,   &showLevelGen_, &showPostFx_,
-            &showGraph_,    &showSceneSettings_, &showLightmap_,  &showCells_,      &showGraphics_, &showTimeline_,
-            &showDialogue_, &showTable_,         &showDressup_,   &showWorldMap_, &showVoxel_,
-            &showLevel_,    &showScenePaint_,    &showSoftTool_,  &showDevices_,    &showVehicle_};
+    return {&showViewport_,      &showHierarchy_, &showInspector_, &showConsole_,  &showProject_,  &showAi_,
+            &showFeedback_,      &showProfiler_,  &showAnimation_, &showImage_,    &showVector_,   &showSound_,
+            &showMusic_,         &showModeler_,   &showParticle_,  &showLevelGen_, &showPostFx_,   &showGraph_,
+            &showSceneSettings_, &showLightmap_,  &showCells_,     &showGraphics_, &showTimeline_, &showDialogue_,
+            &showTable_,         &showDressup_,   &showWorldMap_,  &showVoxel_,    &showLevel_,    &showScenePaint_,
+            &showSoftTool_,      &showDevices_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -43,9 +43,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
 void Editor::panel_closed(std::size_t panel) {
     if (!engine_ || panel >= kShellPanels) return;
     const std::string_view id = shell_panels()[panel].id;
-    if (id == "vehicle") {
-        update_vehicle_recording();
-    } else if (id == "postFx") {
+    if (id == "postFx") {
         if (postFx_.bypassSet) postfx_release();  // the picture gets its stack back
     } else if (id == "levelGen") {
         if (levelGen_.running()) levelGen_.cancel(level_gen_caller());

@@ -501,7 +501,6 @@ panel that is ported, comes or goes changes both.
 | Model paint | ImGui panel | right panel, with the selection |
 | Soft body tool | ImGui panel | right panel, with the selection |
 | Devices | ImGui panel | try and publish |
-| Vehicle | ImGui panel | right panel, with the selection |
 | Export | ImGui window | try and publish |
 | Play sessions | ImGui window | try and publish |
 | Interface settings | toolkit dialog | Settings |
@@ -524,5 +523,6 @@ panel that is ported, comes or goes changes both.
 | Tilemap tool | toolkit view | Inspector |
 | Spline tool | toolkit view | Inspector |
 | Bone tools | toolkit view | Inspector |
+| Vehicle tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 30 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 31 of the 55.

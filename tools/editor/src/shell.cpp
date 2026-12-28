@@ -110,8 +110,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "Edit the points of the selected SoftBody2D's outline in the viewport (P turns it on and off)"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
-    FA_ABOUT("vehicle", kSelection,
-             "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the vehicle"),
 };
 #undef FA_ABOUT
 
@@ -163,7 +161,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
         {"softTool", "Soft body tool", "Soft body tool", "editor.panel.softTool"_k, Icon::Entity, kLower, 340, 320},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
-        {"vehicle", "Vehicle", "Vehicle", "editor.panel.vehicle"_k, Icon::Settings, kBottom, 640, 420},
     }};
     return panels;
 }

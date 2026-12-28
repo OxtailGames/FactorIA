@@ -1558,6 +1558,7 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
     if (curves.items.empty()) canvas.placeholder = props.placeholder;
     canvas.tooltip = props.tooltip;
     canvas.enabled = props.enabled;
+    canvas.takesWheel = props.takesWheel;
     canvas.reason = props.reason;
     canvas.movable = props.enabled;
     canvas.layout.grow = 1.0f;

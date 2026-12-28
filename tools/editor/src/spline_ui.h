@@ -15,7 +15,7 @@
 namespace fa::editor {
 
 struct SplineUi {
-    bool editing = false;  // the tool is on: it owns the viewport clicks while its Spline is selected
+    bool editing = false;           // the tool is on: it owns the viewport clicks while its Spline is selected
     int selected = -1;              // the picked point of the spline `selectedId` (-1: none)
     std::string selectedId;         // the entity id `selected` belongs to
     std::uint64_t pickedFrame = 0;  // Editor::uiFrame_ of the last frame the tool showed a picked point
@@ -40,7 +40,7 @@ struct SplineUi {
         bool twoD = false;
         UndoStack redoBefore;
         bool dirtyBefore = false;
-    } drag, typed;  // `typed`: the number of the section being dragged or typed
+    } drag, typed;          // `typed`: the number of the section being dragged or typed
     std::string typedWhat;  // which number of which point that is
 
     // A built curve per spline entity id. `points`, `closed`, `space`, `width` and `up` are what it was built from: a curve is reused

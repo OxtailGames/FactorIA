@@ -2994,7 +2994,6 @@ void Editor::build_ui() {
             draw_feedback_windows();
         }
         if (showProfiler_) draw_profiler_panel();
-        if (showVehicle_) draw_vehicle_panel();
         draw_devices_panel();
         if (showPostFx_) draw_postfx_panel();
         if (showDressup_) draw_dressup_panel();

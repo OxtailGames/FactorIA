@@ -71,8 +71,7 @@ void SplineSection::declare(toolui::Ui& ui, const SplineHost& host) {
             panel_note(ui, "playing", "editor.spline.playing"_k);
         } else if (!host.spline) {
             tool_mark(ui, host.named, "spl:follows", "follows");
-            panel_note(ui, "follows",
-                       host.uses.empty() ? "editor.spline.followsNothing"_k : "editor.spline.follows"_k);
+            panel_note(ui, "follows", host.uses.empty() ? "editor.spline.followsNothing"_k : "editor.spline.follows"_k);
             ui.row("uses", panel_wrapping_row());
             for (std::size_t i = 0; i < host.uses.size(); ++i) {
                 const std::string key = "use" + std::to_string(i);
@@ -119,8 +118,7 @@ void SplineSection::declare_points(toolui::Ui& ui, const SplineHost& host) {
     ui.row("curve", panel_wrapping_row());
     tool_mark(ui, host.named, "spl:closed", "closed");
     bool loop = closed;
-    const bool loopChanged =
-        tool_check(ui, "closed", "editor.spline.closed"_k, loop, "editor.spline.closedTip"_k);
+    const bool loopChanged = tool_check(ui, "closed", "editor.spline.closed"_k, loop, "editor.spline.closedTip"_k);
     named_choices(ui, host.named, "spl:space", "space", {"3d", "2d"});
     toolui::ChoiceProps space;
     space.name = "editor.spline.space"_k;
@@ -238,8 +236,7 @@ void SplineSection::declare_point(toolui::Ui& ui, const SplineHost& host) {
         vector("position", "spl:position", "editor.spline.position"_k, "editor.spline.positionTip"_k, p.position);
     written("position", position, [&](const Json& points) {
         return spline_set_position(points, pi,
-                                   Vec3{static_cast<float>(position.values[0]),
-                                        static_cast<float>(position.values[1]),
+                                   Vec3{static_cast<float>(position.values[0]), static_cast<float>(position.values[1]),
                                         static_cast<float>(position.values[2])},
                                    flat);
     });

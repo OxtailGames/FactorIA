@@ -13,6 +13,7 @@
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
+#include "fa/scene/vehicle.h"
 #include "inspector_drawers.h"
 #include "inspector_view.h"
 #include "shell.h"
@@ -45,6 +46,7 @@ const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
         {"tilemapTool", "tilemap", "editor.tilemap.title"_k, "editor.tilemap.about"_k, toolui::Icon::Grid},
         {"splineTool", "spline", "editor.spline.title"_k, "editor.spline.about"_k, toolui::Icon::Link},
         {"boneTools", "bones", "editor.bone.title"_k, "editor.bone.about"_k, toolui::Icon::Move},
+        {"vehicle", "vehicle", "editor.vehicle.title"_k, "editor.vehicle.about"_k, toolui::Icon::Settings},
     }};
     return entries;
 }
@@ -59,6 +61,7 @@ bool Editor::tool_applies(ToolKind kind, Entity e) {
         case ToolKind::Tilemap: return world().has<Tilemap>(e);
         case ToolKind::Spline: return world().has<Spline>(e);
         case ToolKind::Bone: return bone_rig(e);
+        case ToolKind::Vehicle: return !vehicle_of(e).is_null();
     }
     return false;
 }
@@ -70,6 +73,7 @@ bool Editor::tool_armed(ToolKind kind) const {
         case ToolKind::Tilemap: return tilemap_.mode != TilemapMode::Off;
         case ToolKind::Spline: return spline_.editing;
         case ToolKind::Bone: return bone_.tool != BoneTool::Off;
+        case ToolKind::Vehicle: return false;
     }
     return false;
 }
@@ -100,6 +104,7 @@ void Editor::disarm_tool(ToolKind kind) {
             bone_cancel_chain();
             bone_.tool = BoneTool::Off;
             break;
+        case ToolKind::Vehicle: break;
     }
     if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
 }
@@ -130,6 +135,17 @@ std::uint32_t Editor::other_viewport_tools() {
     if (scene_paint_active()) bits |= 8u;
     if (soft_tool_active()) bits |= 32u;
     return bits;
+}
+
+void Editor::end_edit_gesture(EditGesture& g, bool cancel) {
+    const bool takeBack =
+        g.active && g.wrote && cancel && play_ == PlayState::Edit && lastEditKey_ == g.key && !undo_.empty();
+    g.active = false;
+    if (!takeBack) return;
+    undo();
+    redo_ = std::move(g.redoBefore);
+    dirty_ = g.dirtyBefore;
+    lastEditKey_.clear();
 }
 
 void Editor::set_terrain_mode(TerrainMode mode) {
@@ -197,6 +213,7 @@ void Editor::cancel_strokes_on_focus_loss() {
     spline_end_drag(true);
     spline_type_end(false);
     bone_end_gesture(true);
+    vehicle_tune_end(false);
 }
 
 void Editor::update_tool_sections() {
@@ -222,10 +239,9 @@ void Editor::update_tool_sections() {
         }
         const std::string id = selection.size() == 1 ? selection.primary() : std::string();
         // The bone tools go along from one part of a rig to another.
-        const bool fits = !id.empty() && (kind == ToolKind::Bone
-                                              ? armed.empty() || armed == id ||
-                                                    bone_same_rig(w.find_by_id(armed), selected())
-                                              : tool_applies(kind, selected()));
+        const bool fits = !id.empty() && (kind == ToolKind::Bone ? armed.empty() || armed == id ||
+                                                                       bone_same_rig(w.find_by_id(armed), selected())
+                                                                 : tool_applies(kind, selected()));
         // Closing the Inspector gives the tool up, as closing its window did (another tab on top does not).
         if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits ||
             (kind != ToolKind::Bone && !armed.empty() && armed != id)) {
@@ -254,6 +270,14 @@ void Editor::update_tool_sections() {
         else if (lastEditKey_ == spline_.typed.key)
             lastEditTime_ = time_;
     }
+    if (vehiclePanel_.typed.active) {
+        const Entity tuned = vehicle_of(selected());
+        if (tuned.is_null() || w.id_of(tuned) != vehiclePanel_.vehicle)
+            vehicle_tune_end(false);
+        else if (lastEditKey_ == vehiclePanel_.typed.key)
+            lastEditTime_ = time_;
+    }
+    update_vehicle_recording();
 
     // What the sections show and nothing else would build them again for.
     std::size_t shown = 0;
@@ -316,6 +340,15 @@ void Editor::update_tool_sections() {
     mix(shown, b.strength);
     mix(shown, b.error);
     mix(shown, s.armedFor[index_of(ToolKind::Bone)]);
+    if (const Entity vehicle = vehicle_of(e); !vehicle.is_null()) {
+        mix(shown, static_cast<std::size_t>(play_));
+        mix(shown, static_cast<std::size_t>(w.entity_revision(vehicle)));
+        mix(shown, scenePath_);
+        for (const auto& [scene, edits] : vehiclePanel_.edits) {
+            mix(shown, scene);
+            mix(shown, edits.count());
+        }
+    }
     const bool changed = shown != s.shown;
     s.shown = shown;
 
@@ -351,7 +384,7 @@ bool Editor::open_tool_section(std::string_view id) {
     if (found == entries.end()) return false;
     const auto kind = static_cast<ToolKind>(found - entries.begin());
     if (!engine_ || !toolSections_) return true;
-    if (play_ != PlayState::Edit) {
+    if (play_ != PlayState::Edit && kind != ToolKind::Vehicle) {
         const char* why = "Stop the game to paint tiles: the tool changes the scene.";
         if (kind == ToolKind::Bone) why = "Stop the game to edit bones: the tools change the scene.";
         if (kind == ToolKind::Terrain) why = "Stop the game to edit the terrain: the brush changes the scene.";
@@ -378,6 +411,7 @@ bool Editor::open_tool_section(std::string_view id) {
             case ToolKind::Tilemap: w.each<Tilemap>([&](Entity e, Tilemap&) { with.push_back(e); }); break;
             case ToolKind::Spline: w.each<Spline>([&](Entity e, Spline&) { with.push_back(e); }); break;
             case ToolKind::Bone: break;  // (every entity will do: it has one by now)
+            case ToolKind::Vehicle: w.each<Vehicle>([&](Entity e, Vehicle&) { with.push_back(e); }); break;
         }
         if (with.size() != 1) {
             const char* what = "a Tilemap component (a layer of a map). The tool paints the selected layer in "
@@ -391,6 +425,9 @@ bool Editor::open_tool_section(std::string_view id) {
             if (kind == ToolKind::Spline)
                 what = "a Spline component (add one in the Inspector or with scene.add_component). The tool edits its "
                        "points in the viewport.";
+            if (kind == ToolKind::Vehicle)
+                what = "a Vehicle component (vehicle.create makes one, from a model or from nothing). Its section of "
+                       "the Inspector graphs, tunes and checks it.";
             notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
             return true;
         }
@@ -418,6 +455,7 @@ bool Editor::open_tool_section(std::string_view id) {
             set_spline_editing(true);
             break;
         case ToolKind::Bone: s.bones.open(); break;  // no mode on its own: the three are unlike
+        case ToolKind::Vehicle: s.vehicle.open(); break;
     }
     shell_->ui().invalidate();
     wake_in(0.0, "inspector");
@@ -426,8 +464,10 @@ bool Editor::open_tool_section(std::string_view id) {
 
 // After a build: the section asked for is scrolled to as soon as it is in the tree.
 void Editor::reveal_tool_section(const std::string& bodyId) {
-    if (!toolSections_ || toolSections_->reveal.empty() || !shell_) return;
+    if (!toolSections_ || !shell_) return;
     ToolSections& s = *toolSections_;
+    s.bodyId = bodyId;
+    if (s.reveal.empty()) return;
     toolui::Ui& ui = shell_->ui();
     const std::string node = bodyId + "/section-" + s.reveal;
     bool done = false;
@@ -498,6 +538,9 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
     });
     add("bones", ToolKind::Bone, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
         declare_bone_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("vehicle", ToolKind::Vehicle, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_vehicle_section(ui, host, sel.ids.front(), sel.playing);
     });
 }
 

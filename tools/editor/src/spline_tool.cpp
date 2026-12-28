@@ -412,7 +412,8 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
     u.drawn = 0;
     if (!engine_ || r.target_width() <= 0) return;
     if (spline_tool_active())
-        draw_tool_status(dl, imgMin, size, "Spline tool - drag points and handles, Ctrl+click adds one (Esc leaves it)");
+        draw_tool_status(dl, imgMin, size,
+                         "Spline tool - drag points and handles, Ctrl+click adds one (Esc leaves it)");
     if (!showOverlay_ || play_ == PlayState::Playing) return;
     World& w = world();
     const Entity primary = selected();

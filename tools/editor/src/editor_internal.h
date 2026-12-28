@@ -46,7 +46,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
-#include "vehicle_panel_model.h"
+#include "vehicle_section.h"
 #include "timebar_model.h"
 #include "dressup_ui.h"
 #include "editor_camera_ui.h"
@@ -304,22 +304,6 @@ struct UnsavedThing {
     std::string what;              // a sentence for the dialogs
     std::function<bool()> save;    // false: not written (a toast says why)
     std::function<void()> forget;  // drops it
-};
-
-// The Vehicle window (vehicle_panel.cpp) and what it keeps between frames.
-struct VehiclePanelState {
-    std::string vehicle;   // id of the vehicle shown
-    std::string followed;  // the selection the combo last followed
-    Entity ownEntity = kNullEntity;
-    std::shared_ptr<VehicleRecording> own;        // the recording the panel started, and stops
-    std::shared_ptr<VehicleRecording> recording;  // what the graphs show: kept after Stop
-    std::string recordingOf;                      // the id it is of
-    float seconds = 10.0f;                        // the window of the graphs
-    int wheelChannel = 0;
-    int curveWheel = 0;
-    std::map<std::string, VehicleEdits> edits;  // made while playing and not applied yet, by scene; never an empty one
-    Json report;                                // of reportOf, in reportScene
-    std::string reportOf, reportScene;
 };
 
 enum class AiAnswer : std::uint8_t;
@@ -1326,9 +1310,11 @@ public:
     // bones.create, skin.bind, skin.auto_weights, skin.set_weights and scene.set_component through edit_command.
     void declare_bone_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     void set_bone_tool(BoneTool tool);
-    bool bone_rig(Entity e);                   // the section is offered on it
-    bool bone_same_rig(Entity a, Entity b);    // an armed tool follows the selection from one to the other
-    void bone_end_gesture(bool cancel);        // a stroke or an IK drag; cancel takes it back
+    bool bone_rig(Entity e);                 // the section is offered on it
+    bool bone_same_rig(Entity a, Entity b);  // an armed tool follows the selection from one to the other
+    void bone_end_gesture(bool cancel);      // a stroke or an IK drag; cancel takes it back
+    // Ends a gesture; `cancel` takes back its undo step, if it made one and it is still the last.
+    void end_edit_gesture(EditGesture& gesture, bool cancel);
     bool bone_tools_active() const { return showInspector_ && bone_.tool != BoneTool::Off; }
     bool bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
@@ -1685,17 +1671,16 @@ public:
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
     void draw_profiler_panel();
-    // The Vehicle window and the vehicle overlay of the viewport (vehicle_panel.cpp; the model has no ImGui).
-    void draw_vehicle_panel();
-    void draw_vehicle_apply();
-    bool apply_vehicle_edits();  // false: not all of them (a toast says why)
-    void draw_vehicle_graphs(const VehicleRecording* recording);
-    void draw_vehicle_wheels(Entity vehicle, const VehicleRecording* recording);
-    void draw_vehicle_curves(Entity vehicle);
-    void draw_vehicle_tune(Entity vehicle);
-    void draw_vehicle_report();
-    void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
+    // The Inspector's Vehicle section and the vehicle overlay of the viewport (vehicle_tool.cpp, vehicle_section.cpp).
+    void declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    Entity vehicle_of(Entity e);  // the Vehicle of a vehicle or of a wheel of it; else null
+    bool vehicle_section_in_sight();
     void update_vehicle_recording();
+    void vehicle_tune(const std::vector<std::string>& ids, const std::string& component, const std::string& field,
+                      float value);
+    void vehicle_tune_end(bool cancel);
+    bool apply_vehicle_edits();  // false: not all of them (a toast says why)
+    void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
     // Level generator window (level_gen_panel.cpp; the model, level_gen_model.h, has no ImGui).
     void draw_level_gen_panel();
     void draw_level_gen_preview(float height);
@@ -2280,9 +2265,8 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showScenePaint_ = false,
-         showWorldMap_ = false, showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
-    bool showVehicle_ = false;
+    bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false,
+         showSoftTool_ = false;
     VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
@@ -3089,7 +3073,7 @@ public:
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_J3(AtScript& at);  // autotest_joints.cpp: the 3D joints of the viewport
     void at_section_WC(AtScript& at);  // autotest_canvas.cpp: the size handles of a WorldCanvas
-    void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle window
+    void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle section
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View button > Viewport view

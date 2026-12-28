@@ -23,11 +23,11 @@ struct BoneChoice {
 struct BoneHost {
     BoneUi* state = nullptr;  // the mode, the chain and the brush, shared with the viewport tool
     bool playing = false;
-    bool flat = true;        // the view is the 2D one, where the tools draw
-    bool rig = false;        // the selected entity is a skin, a bone or an IK chain, or the tools were opened on it
+    bool flat = true;  // the view is the 2D one, where the tools draw
+    bool rig = false;  // the selected entity is a skin, a bone or an IK chain, or the tools were opened on it
     bool boneSelected = false;
-    std::string parentName;  // what the chain hangs from; empty: nothing
-    std::string spriteName;  // the sprite that would be bound; empty: none
+    std::string parentName;             // what the chain hangs from; empty: nothing
+    std::string spriteName;             // the sprite that would be bound; empty: none
     std::vector<BoneChoice> bones;      // every bone of the scene: entity id, path of names
     std::string skinName;               // the skin whose weights are shown; empty: none
     std::vector<BoneChoice> skinBones;  // of it: index in SpriteSkin.bones as text, name
