@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/fs.h"
@@ -17,6 +19,7 @@
 #include "shell.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
+#include "tool_sections.h"
 
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
@@ -390,4 +393,40 @@ TEST_CASE("the Tilemap section: nothing is cut at 240 px, in every mode and on t
             t.w.check_nothing_cut();
         }
     }
+}
+
+TEST_CASE("tool pictures: a full tile atlas starts again, asks for one more frame and settles") {
+    const auto made = fa::fs::make_temp_dir("fa-tool-pictures");
+    REQUIRE(made.ok());
+    const stdfs::path dir = made.value();
+    fa::Image img;
+    img.width = img.height = 256;
+    img.rgba.assign(std::size_t(256) * 256 * 4, 200);
+    const std::string root = fa::fs::path_to_utf8(dir);
+    const std::string file = fa::fs::path_to_utf8(dir / "tiles.png");
+    REQUIRE(fa::save_png(img, file).ok());
+    {
+        fa::editor::ToolPictures pictures;
+        const fa::editor::ToolTileset* set = pictures.tileset(root, file, 1);
+        REQUIRE(set);
+        for (int i = 0; i < 4000 && set->loading; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            pictures.update();
+        }
+        REQUIRE_FALSE(set->loading);
+        REQUIRE_MESSAGE(set->problem.empty(), set->problem);
+        const fa::Tilemap tm;
+        for (int i = 0; i < 80; ++i) (void)pictures.tile(tm, i, false);  // every cell but the preview's
+        pictures.update();
+        CHECK_FALSE(pictures.busy());
+        (void)pictures.tile(tm, 80, false);  // one more than it holds
+        CHECK(pictures.busy());
+        CHECK(pictures.update());
+        CHECK_FALSE(pictures.busy());
+        for (int i = 40; i < 104; ++i) (void)pictures.tile(tm, i, false);  // the most a section shows fits again
+        CHECK_FALSE(pictures.busy());
+        CHECK_FALSE(pictures.update());
+    }
+    std::error_code ignored;
+    stdfs::remove_all(dir, ignored);
 }

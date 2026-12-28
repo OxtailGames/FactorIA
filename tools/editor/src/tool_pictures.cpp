@@ -178,7 +178,7 @@ bool ToolPictures::update() {
 }
 
 bool ToolPictures::busy() const {
-    if (loader_.busy()) return true;
+    if (loader_.busy() || atlasRestarted_) return true;  // a restart: what was built before it is built anew
     if (tilesetPicture_ && tilesetPicture_->pending()) return true;
     if (atlasPicture_ && atlasPicture_->pending()) return true;
     for (const auto& [path, t] : thumbnails_)
