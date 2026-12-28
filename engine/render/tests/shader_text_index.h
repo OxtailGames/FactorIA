@@ -25,6 +25,7 @@
 #include "shaders/hdri.glsl.h"
 #include "shaders/hiz.glsl.h"
 #include "shaders/impostor.glsl.h"
+#include "shaders/indirect_probe.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/mesh_clip.glsl.h"
@@ -89,6 +90,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &hiz_glsl430_pack_texts,
     &impostor_glsl300es_pack_texts,
     &impostor_glsl430_pack_texts,
+    &indirect_probe_glsl430_pack_texts,
     &light_glsl300es_pack_texts,
     &light_glsl430_pack_texts,
     &mesh_glsl300es_pack_texts,
@@ -195,6 +197,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &impostor_impostor_shader_desc,
     &impostor_prepass_shader_desc,
     &impostor_shadow_shader_desc,
+    &indirect_probe_copy_shader_desc,
+    &indirect_probe_draw_shader_desc,
+    &indirect_probe_mark_shader_desc,
     &light_light_shader_desc,
     &mesh_debugview_shader_desc,
     &mesh_debugview_morph_shader_desc,

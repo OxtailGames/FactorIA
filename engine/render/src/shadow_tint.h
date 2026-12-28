@@ -47,6 +47,7 @@ struct TintView {
 // One instanced draw of translucent casters into one tile.
 struct TintDraw {
     gpu::Buffer vertices{}, indices{};
+    int vertexOffset = 0;  // byte offset of the part's first vertex in `vertices` (SubMesh::vertex_offset)
     int indexOffset = 0, indexCount = 0;
     int instanceOffset = 0, instances = 0;  // in ShadowTintPlan::instances, in bytes and instances
     int tintView = 0;                       // the index in ShadowTintPlan::views
@@ -76,6 +77,7 @@ struct TintScreen {
 // One part of a translucent caster, as the job gathered it (before the lights' views are known).
 struct TintCaster {
     gpu::Buffer vertices{}, indices{};
+    int vertexOffset = 0;  // as in TintDraw
     int indexOffset = 0, indexCount = 0;
     gpu::View texture{};
     TintTerms terms;

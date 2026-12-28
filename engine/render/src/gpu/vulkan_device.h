@@ -262,6 +262,7 @@ std::string prepare_validation_layer();
     X(vkCmdSetStencilReference)                                                                                        \
     X(vkCmdDraw)                                                                                                       \
     X(vkCmdDrawIndexed)                                                                                                \
+    X(vkCmdDrawIndexedIndirect)                                                                                        \
     X(vkCmdDispatch)                                                                                                   \
     X(vkCmdDispatchIndirect)                                                                                           \
     X(vkCreateQueryPool)                                                                                               \
@@ -858,6 +859,7 @@ public:
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) override;
     void dispatch_indirect(Buffer args, std::size_t offset) override;
     void use_texture_table(std::span<const View> views) override;
     void write_buffer(const BufferWrite& write) override;
@@ -1039,6 +1041,7 @@ private:
     std::unordered_set<std::shared_ptr<const PipelineState>> boundPipelines_;
     std::uint32_t uniformsSet_ = 0;  // bit i = uniform slot i was set since set_pipeline
     bool bindingsSet_ = false;
+    VkDeviceSize indexOffset_ = 0;  // of the index buffer set_bindings bound (draw_indexed_indirect wants 0)
     // Bit n = descriptor set n (0 uniforms, 1 views and samplers, 2 bindless) must be bound again before the next draw
     // or dispatch: set_pipeline marks all three (its layout may differ), set_uniforms set 0, set_bindings set 1. Sets
     // bound with the same pipeline layout do not disturb each other.
@@ -1644,6 +1647,8 @@ private:
     bool imageView2DOn3D_ = true;
     bool imageView2DOn3DReal_ = true;  // what the device has (imageView2DOn3D_ may be turned off by a test)
     bool anisotropy_ = false;
+    // The most draws of one vkCmdDrawIndexedIndirect (1 without multiDrawIndirect: the list loops).
+    std::uint32_t indirectPerCall_ = 1;
     bool descriptorIndexing_ = false;
     bool nonUniformSampling_ = false;  // shaderSampledImageArrayNonUniformIndexing, enabled (M125: the texture table)
     int framesInFlight_ = kInflightFrames;

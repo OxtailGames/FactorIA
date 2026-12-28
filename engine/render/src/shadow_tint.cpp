@@ -104,6 +104,7 @@ std::uint64_t gather_tint_casters(const MeshItem& mi, bool linear, TextureAsset*
         base.a = alpha;
         TintCaster c;
         c.vertices = part.vb;
+        c.vertexOffset = part.vertex_offset();
         c.indices = part.ib;
         c.indexOffset = part.ibOffset;
         c.indexCount = part.indexCount;
@@ -226,8 +227,8 @@ static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>
     const auto order = [&](std::size_t x, std::size_t y) {
         const TintCaster &a = casters[x], &b = casters[y];
         const auto key = [](const TintCaster& c) {
-            return std::make_tuple(c.quads.empty(), c.vertices.id, c.indices.id, c.indexOffset, c.indexCount,
-                                   c.texture.id, c.textureFix, std::bit_cast<std::uint32_t>(c.uvScale[0]),
+            return std::make_tuple(c.quads.empty(), c.vertices.id, c.vertexOffset, c.indices.id, c.indexOffset,
+                                   c.indexCount, c.texture.id, c.textureFix, std::bit_cast<std::uint32_t>(c.uvScale[0]),
                                    std::bit_cast<std::uint32_t>(c.uvScale[1]));
         };
         const auto ka = key(a), kb = key(b);
@@ -283,6 +284,7 @@ static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>
             }
             if (d.instances == 0) continue;
             d.vertices = c.vertices;
+            d.vertexOffset = c.vertexOffset;
             d.indices = c.indices;
             d.indexOffset = c.indexOffset;
             d.indexCount = c.indexCount;
@@ -552,6 +554,7 @@ void ShadowTint::draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, g
             b.vertexBufferOffsets[0] = d.instanceOffset;
         } else {
             b.vertexBuffers[0] = d.vertices;
+            b.vertexBufferOffsets[0] = d.vertexOffset;
             b.vertexBuffers[1] = plan.instances;
             b.vertexBufferOffsets[1] = d.instanceOffset;
             b.indexBuffer = d.indices;

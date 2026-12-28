@@ -282,6 +282,28 @@ TEST_CASE("ground texture: a road and a ground decal are composed, follow their 
     CHECK(g.renderer.stats().decals == 0);
     CHECK(yellow(at(img, -5.0f, -10.0f)));
     CHECK(cyan(at(img, 0.0f, 12.0f)));
+    // With the meshes in shared buffers (Renderer::set_geometry_pool) the pages are composed again and look the same.
+    // Two meshes: one of them starts past the beginning of the shared vertex buffer.
+    {
+        const Entity disc = make(w, "disc", {-30.0f, 10.0f, 2.0f});
+        auto& m = w.add<MeshRenderer>(disc);
+        m.mesh = "cylinder";
+        m.color = Color{0.9f, 0.9f, 0.1f, 1};
+        m.inGroundTexture = true;
+        w.get<Transform>(disc)->scale = {6.0f, 0.05f, 6.0f};
+        g.renderer.clear_asset_cache();  // other cases leave meshes loaded: the count below is of this world
+        const Image own = settled(g, w);
+        CHECK(yellow(at(own, -30.0f, 2.0f)));
+        g.renderer.set_geometry_pool(true);
+        g.render(w);
+        CHECK(g.renderer.stats().groundPagesComposed > 0);
+        const Image shared = settled(g, w);
+        CHECK(g.renderer.geometry_pool_stats().meshes == 2);
+        CHECK(shared.rgba == own.rgba);
+        g.renderer.set_geometry_pool(false);
+        w.destroy(disc);
+        img = settled(g, w);
+    }
     // Both move: the old places are the ground again, the new ones have them.
     w.get<Transform>(road)->position = {0, 10.0f, 0.0f};
     w.get<Transform>(paint)->position = {20.0f, 10.0f, 12.0f};

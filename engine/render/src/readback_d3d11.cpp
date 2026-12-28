@@ -46,6 +46,49 @@ void native_d3d11_clear_state(Device& gpuDevice) {
     if (ID3D11DeviceContext* ctx = d3d11_context(gpuDevice)) ctx->ClearState();
 }
 
+const void* native_d3d11_make_indirect_buffer(Device& gpuDevice, const BufferDesc& desc) {
+    ID3D11Device* device = d3d11_device(gpuDevice);
+    const std::size_t size = desc.size ? desc.size : desc.data.size;
+    if (!device || size == 0 || size > UINT32_MAX || (desc.data.ptr && desc.data.size != size)) return nullptr;
+    // The bind flags sokol_gfx would have given the same usage (a buffer with no other use is a vertex buffer to it).
+    const bool storage = desc.usage.storageBuffer || desc.usage.accelScratch || desc.usage.accelStorage;
+    D3D11_BUFFER_DESC bd{};
+    bd.ByteWidth = static_cast<UINT>(size);
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    if (desc.usage.indexBuffer) bd.BindFlags |= D3D11_BIND_INDEX_BUFFER;
+    if (desc.usage.vertexBuffer || (!desc.usage.indexBuffer && !storage)) bd.BindFlags |= D3D11_BIND_VERTEX_BUFFER;
+    if (storage) bd.BindFlags |= D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    bd.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+    if (storage) bd.MiscFlags |= D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = desc.data.ptr;
+    ID3D11Buffer* buffer = nullptr;
+    if (FAILED(device->CreateBuffer(&bd, desc.data.ptr ? &init : nullptr, &buffer))) return nullptr;
+    return buffer;
+}
+
+void native_d3d11_release_buffer(const void* buffer) {
+    if (buffer) static_cast<ID3D11Buffer*>(const_cast<void*>(buffer))->Release();
+}
+
+void native_draw_indexed_indirect(Device& gpuDevice, Buffer args, std::size_t offset, int drawCount, int stride,
+                                  PrimitiveType, IndexType) {
+    ID3D11DeviceContext* ctx = d3d11_context(gpuDevice);
+    ID3D11Buffer* buffer = d3d11_buffer(gpuDevice, args);
+    if (!ctx || !buffer) return;
+    // Direct3D 11 has no multi-draw: one call for each.
+    for (int i = 0; i < drawCount; ++i) {
+        const std::size_t at = offset + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
+        ctx->DrawIndexedInstancedIndirect(buffer, static_cast<UINT>(at));
+    }
+}
+
+void native_dispatch_indirect(Device& gpuDevice, Buffer args, std::size_t offset) {
+    ID3D11DeviceContext* ctx = d3d11_context(gpuDevice);
+    ID3D11Buffer* buffer = d3d11_buffer(gpuDevice, args);
+    if (ctx && buffer) ctx->DispatchIndirect(buffer, static_cast<UINT>(offset));
+}
+
 bool native_read_image_rgba8(Device& gpuDevice, Image image, int width, int height, std::vector<std::uint8_t>& out,
                              std::string* error) {
     ID3D11Device* device = d3d11_device(gpuDevice);

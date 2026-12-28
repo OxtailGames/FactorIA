@@ -39,6 +39,7 @@ public:
     void set_full_rate(bool full) override;
     void draw(int base, int count, int instances = 1) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
+    void draw_indexed_indirect(gpu::Buffer args, std::size_t offset, int drawCount, int stride) override;
     void dispatch(int x, int y, int z) override;
     void dispatch_indirect(gpu::Buffer args, std::size_t offset) override;
     void use_texture_table(std::span<const gpu::View> views) override;
@@ -81,6 +82,7 @@ private:
         SetFullRate,
         Draw,
         DrawEx,
+        DrawIndexedIndirect,
         Dispatch,
         DispatchIndirect,
         WriteBuffer,

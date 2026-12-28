@@ -65,7 +65,7 @@ namespace fa::gpu {
 
 // A recording of GPU commands for one frame (see the header comment for the threading and lifetime rules).
 //
-// Inside a render pass: set_pipeline, set_bindings, set_uniforms, set_viewport, set_scissor, draw. Inside a compute
+// Inside a render pass: set_pipeline, set_bindings, set_uniforms, set_viewport, set_scissor, the draws. Inside a compute
 // pass: set_pipeline (a compute pipeline), set_bindings (views and samplers only), set_uniforms, dispatch. Outside a
 // pass: the copies. write_buffer / write_image, debug groups and timed scopes go anywhere.
 class CommandList {
@@ -104,11 +104,21 @@ public:
     // The same with a vertex offset added to every index and a first instance (Features::drawBaseVertex /
     // drawBaseInstance; 0 and 0 work everywhere).
     virtual void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) = 0;
+    // `drawCount` indexed draws whose arguments (DrawIndexedIndirectArgs, `stride` bytes apart) the GPU reads when they
+    // run, from `offset` bytes (a multiple of 4) of `args`, a buffer made with BufferUsage::indirect that an earlier
+    // pass may have written. With the pipeline and bindings of draw(), the index buffer bound with indexBufferOffset 0
+    // (firstIndex counts from its start; GL cannot move it) and `args` not bound as writable. A backend without a native
+    // multi-draw loops over drawCount. Features::drawIndirect; a backend without it records nothing.
+    virtual void draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount,
+                                       int stride = kDrawIndexedIndirectStride) = 0;
     // Runs the compute pipeline on x * y * z thread groups.
     virtual void dispatch(int x, int y, int z) = 0;
     // The same with the three group counts (uint32 each) read by the GPU when the dispatch runs, at `offset` bytes
     // (a multiple of 4) of `args`, a buffer made with BufferUsage::indirect that an earlier pass may have written; a
-    // count of 0 runs nothing. Features::dispatchIndirect; a backend without it records nothing.
+    // count of 0 runs nothing. `args` must not be among the views the dispatch has bound for writing: Direct3D 12 cannot
+    // read arguments from a buffer it holds as a UAV and skips the dispatch (Metal, Vulkan accept it), so a kernel that
+    // also writes that buffer needs its counts copied to another one first. Features::dispatchIndirect; a backend
+    // without it records nothing.
     virtual void dispatch_indirect(Buffer args, std::size_t offset) = 0;
     // The sampled views the next dispatches read through the texture table (Device::texture_table_index), in a compute
     // pass after set_pipeline of a ShaderDesc::usesTextureTable pipeline: D3D12 and Vulkan put them in a readable state,

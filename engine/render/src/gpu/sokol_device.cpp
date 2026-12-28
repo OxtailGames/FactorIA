@@ -960,6 +960,14 @@ Features from_sg(const sg_features& f) {
     o.glTextureViews = f.gl_texture_views;
 #if defined(SOKOL_METAL)
     o.dispatchIndirect = true;
+    o.drawIndirect = true;
+    o.drawIndirectFirstInstance = true;  // [[instance_id]] counts from it too
+#elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    // Feature level 11_0 or OpenGL 4.3, as compute. SV_InstanceID and gl_InstanceID do not count from the first
+    // instance; per-instance vertex streams do.
+    o.dispatchIndirect = f.compute;
+    o.drawIndirect = f.compute;
+    o.drawIndirectFirstInstance = f.compute;
 #endif
     return o;
 }
@@ -1100,6 +1108,8 @@ void SokolCommandList::end_pass() {
     device_.check_thread("CommandList::end_pass");
     passFormat_ = {};
     ownPass_ = false;
+    pipelineId_ = 0;
+    bound_ = false;
     sg_end_pass();
 }
 
@@ -1202,13 +1212,14 @@ void SokolCommandList::set_pipeline(Pipeline pipeline) {
     }
 #endif
     sg_apply_pipeline(to_sg(pipeline));
+    pipelineId_ = pipeline.id;
+    bound_ = false;
 #if defined(SOKOL_METAL)
     accelSkip_ = false;
     const auto it = device_.pipelineAccel_.find(pipeline.id);
     accelSlots_ = it == device_.pipelineAccel_.end() ? nullptr : &it->second;
     tableWanted_ = device_.tablePipelines_.count(pipeline.id) != 0;
     tableBound_ = false;
-    pipelineId_ = pipeline.id;
 #endif
 }
 
@@ -1216,6 +1227,10 @@ void SokolCommandList::set_bindings(const Bindings& bindings) {
     device_.check_thread("CommandList::set_bindings");
     const sg_bindings b = to_sg(bindings);
     sg_apply_bindings(&b);
+    if (device_.features_.drawIndirect) {
+        bindings_ = bindings;
+        bound_ = true;
+    }
 #if defined(SOKOL_METAL)
     // The TLAS of a ray-query kernel is bound by hand on sokol's compute encoder, right after sokol's own bindings
     // (metal_accel.h): sokol_gfx knows no acceleration structure.
@@ -1294,6 +1309,77 @@ void SokolCommandList::dispatch(int x, int y, int z) {
     sg_dispatch(x, y, z);
 }
 
+bool SokolCommandList::indirect_ready(Buffer args, std::size_t offset, int drawCount, int stride) const {
+    const auto wrong = [](const std::string& what) {
+        FA_ERROR("render", "gpu: CommandList::draw_indexed_indirect: {}; the draw is skipped", what);
+        return false;
+    };
+    if (!device_.features_.drawIndirect)
+        return wrong("this backend has no indirect draws (ask Features::drawIndirect and draw with draw_ex)");
+    if (sg_query_pass_state() != SG_PASSSTATE_RENDER) return wrong("no render pass is open");
+    const sg_pipeline pipeline{pipelineId_};
+    if (!pipelineId_ || sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID) return false;
+    const sg_pipeline_desc desc = sg_query_pipeline_desc(pipeline);
+    if (desc.compute || desc.index_type == SG_INDEXTYPE_NONE)
+        return wrong("the pipeline set is not a render pipeline with an index type (PipelineDesc::indexType)");
+    if (!bound_ || !bindings_.indexBuffer.valid())
+        return wrong("no index buffer is bound since set_pipeline (Bindings::indexBuffer)");
+    if (bindings_.indexBufferOffset != 0)
+        return wrong(
+            "Bindings::indexBufferOffset must be 0 (say where the indices start in the arguments' firstIndex)");
+    if (!device_.indirectBuffers_.count(args.id)) return wrong("`args` was not made with BufferUsage::indirect");
+    if (const char* problem =
+            draw_indirect_problem(sg_query_buffer_size(sg_buffer{args.id}), offset, drawCount, stride))
+        return wrong(problem);
+    const auto buffer_ready = [](Buffer b) {
+        return !b.valid() || sg_query_buffer_state(sg_buffer{b.id}) == SG_RESOURCESTATE_VALID;
+    };
+    if (!buffer_ready(args) || !buffer_ready(bindings_.indexBuffer)) return false;
+    for (const Buffer& b : bindings_.vertexBuffers)
+        if (!buffer_ready(b)) return false;
+    for (const View& v : bindings_.views)
+        if (v.valid() && sg_query_view_state(sg_view{v.id}) != SG_RESOURCESTATE_VALID) return false;
+    return true;
+}
+
+void SokolCommandList::draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) {
+    device_.check_thread("CommandList::draw_indexed_indirect");
+    if (!indirect_ready(args, offset, drawCount, stride) || drawCount == 0) return;
+#if defined(SOKOL_METAL)
+    metal_draw_indexed_indirect(args, offset, drawCount, stride, bindings_.indexBuffer, Pipeline{pipelineId_});
+#elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    // sokol_gfx has no indirect draws: after its own pipeline and bindings, on the context they are set in.
+    const sg_pipeline_desc desc = sg_query_pipeline_desc(sg_pipeline{pipelineId_});
+    native_draw_indexed_indirect(device_, args, offset, drawCount, stride,
+                                 static_cast<PrimitiveType>(desc.primitive_type),
+                                 static_cast<IndexType>(desc.index_type));
+#endif
+}
+
+#if defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+bool SokolCommandList::dispatch_indirect_ready(Buffer args, std::size_t offset) const {
+    const auto wrong = [](const char* what) {
+        FA_ERROR("render", "gpu: CommandList::dispatch_indirect: {}; the dispatch is skipped", what);
+        return false;
+    };
+    if (sg_query_pass_state() != SG_PASSSTATE_COMPUTE) return wrong("no compute pass is open");
+    const sg_pipeline pipeline{pipelineId_};
+    if (!pipelineId_ || sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID) return false;
+    if (!sg_query_pipeline_desc(pipeline).compute) return wrong("the pipeline set is not a compute pipeline");
+    if (!device_.indirectBuffers_.count(args.id)) return wrong("`args` was not made with BufferUsage::indirect");
+    if (sg_query_buffer_state(sg_buffer{args.id}) != SG_RESOURCESTATE_VALID) return false;
+    const std::size_t size = sg_query_buffer_size(sg_buffer{args.id});
+    if (offset % 4 != 0 || size < 12 || offset > size - 12)
+        return wrong("`offset` must be a multiple of 4 with three group counts (12 bytes) inside the buffer");
+    // As sg_dispatch: nothing runs when what the bindings name is not usable.
+    if (bound_) {
+        for (const View& v : bindings_.views)
+            if (v.valid() && sg_query_view_state(sg_view{v.id}) != SG_RESOURCESTATE_VALID) return false;
+    }
+    return true;
+}
+#endif
+
 void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
     device_.check_thread("CommandList::dispatch_indirect");
 #if defined(SOKOL_METAL)
@@ -1304,6 +1390,9 @@ void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
         sg_query_buffer_state(sg_buffer{args.id}) != SG_RESOURCESTATE_VALID)
         return;  // sg_dispatch leaves these out too
     if (it != device_.pipelineGroups_.end()) metal_dispatch_indirect(args, offset, it->second.data());
+#elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    if (!device_.features_.dispatchIndirect || !dispatch_indirect_ready(args, offset)) return;
+    native_dispatch_indirect(device_, args, offset);
 #else
     (void)args;
     (void)offset;
@@ -1498,6 +1587,7 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     features_.clipDistance = b == SG_BACKEND_D3D11 || b == SG_BACKEND_METAL_MACOS || b == SG_BACKEND_METAL_IOS ||
                              b == SG_BACKEND_METAL_SIMULATOR;
     limits_ = from_sg(sg_query_limits());
+    if (features_.drawIndirect) limits_.maxDrawIndirectCount = kMaxDrawIndirectCount;
 #if defined(SOKOL_METAL)
     // Metal ray tracing (gpu/metal_accel.h): on when this GPU and this OS can trace, else the reason is kept for
     // ray_tracing_status and the refusals. rayTracingPipeline stays false (inline ray query only).
@@ -1798,8 +1888,37 @@ Buffer SokolDevice::make_buffer(const BufferDesc& desc) {
         sg_fail_buffer(failed);
         return from_sg(failed);
     }
-    const sg_buffer_desc d = to_sg(desc);
+    sg_buffer_desc d = to_sg(desc);
+    bool readsArguments = desc.usage.indirect;
+#if defined(SOKOL_D3D11)
+    // Direct3D 11 reads arguments only from a buffer made for it, which sokol_gfx cannot ask for: made here and injected.
+    const void* injected = nullptr;
+    if (desc.usage.indirect && features_.drawIndirect) {
+        if (desc.usage.writeTransient || desc.usage.stagingBuffer || desc.usage.stagingIndexBuffer) {
+            FA_ERROR("render",
+                     "gpu: make_buffer '{}': on Direct3D 11 a buffer with usage.indirect cannot be writeTransient or a "
+                     "staging buffer; it is made without indirect arguments. Write it with a compute kernel or "
+                     "copy_buffer_to_buffer",
+                     desc.label ? desc.label : "");
+        } else {
+            injected = native_d3d11_make_indirect_buffer(*this, desc);
+            if (!injected) {
+                FA_ERROR("render", "gpu: make_buffer '{}': Direct3D 11 could not create the indirect buffer",
+                         desc.label ? desc.label : "");
+                const sg_buffer failed = sg_alloc_buffer();
+                sg_fail_buffer(failed);
+                return from_sg(failed);
+            }
+        }
+    }
+    d.d3d11_buffer = injected;
+    readsArguments = injected != nullptr;
+#endif
     const Buffer buffer = from_sg(sg_make_buffer(&d));
+#if defined(SOKOL_D3D11)
+    native_d3d11_release_buffer(injected);
+#endif
+    if (readsArguments) indirectBuffers_.insert(buffer.id);
 #if defined(SOKOL_METAL)
     if (accel_ && sg_query_buffer_state(to_sg(buffer)) == SG_RESOURCESTATE_VALID)
         accel_->note_buffer(buffer, desc.usage, desc.size ? desc.size : desc.data.size, desc.label);
@@ -1920,6 +2039,7 @@ void SokolDevice::destroy_buffer(Buffer buffer) {
 #if defined(SOKOL_METAL)
     if (accel_) accel_->forget_buffer(buffer);
 #endif
+    indirectBuffers_.erase(buffer.id);
     sg_destroy_buffer(to_sg(buffer));
 }
 
