@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <span>
+#include <utility>
 
 #include "ai_change_store.h"
 #include "ai_panel_view.h"

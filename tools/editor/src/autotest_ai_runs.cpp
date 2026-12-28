@@ -282,11 +282,16 @@ void Editor::at_section_P(AtScript& at) {
         at_check(run && run->modified == std::vector<std::string>{"scripts/revert_old.js"} &&
                      run->added == std::vector<std::string>{"scripts/revert_new.js"} && run->sceneChanged,
                  "the transcript lists what the run changed: a modified file, an added file, the scene");
-        at_check(at_visible("ai:revert") && at_enabled("ai:revert"), "the run offers a Revert button");
         atWaitCount_ = 0;
-        atWaitUntil_ = [this] { return at_visible("ai:change:keepAll"); };
+        atWaitUntil_ = [this] { return !ai_changes_busy(); };
     });
     snap("editor_ai_run_changed.png");
+    // The run's buttons are above its rows: a small display has them out of sight.
+    scroll_to("ai:revert", "AI Assistant", 6);
+    step(2, [this] {
+        at_check(at_visible("ai:revert") && at_enabled("ai:revert"), "the run offers a Revert button");
+        at_check(at_visible("ai:change:keepAll"), "...and Keep all, once its changes are compared");
+    });
     // One change of the run, by the ids of the real window: a row shows its buttons while it holds the focus.
     const auto focus_change = [this](const std::string& what) {
         std::string id;
@@ -320,6 +325,7 @@ void Editor::at_section_P(AtScript& at) {
         undo();
         at_check(!world().find("RevertCoin").is_null(), "...as ONE Ctrl+Z step");
     });
+    scroll_to("ai:revert", "AI Assistant", 6);
     click("ai:revert");
     step(4, [this] { at_check(at_visible("ai:revert:confirm"), "Revert asks before it changes anything"); });
     snap("editor_ai_revert_confirm.png");
@@ -350,6 +356,9 @@ void Editor::at_section_P(AtScript& at) {
                      stdfs::exists(project_file("scripts/revert_new.js")),
                  "Undo revert brings the run's files back");
         at_check(!world().find("RevertCoin").is_null(), "...and the run's scene");
+    });
+    scroll_to("ai:revert", "AI Assistant", 6);
+    step(2, [this, project_file] {
         at_check(at_visible("ai:revert"), "...and the run can be reverted again");
         std::error_code ec;
         stdfs::remove(project_file("scripts/revert_old.js"), ec);
