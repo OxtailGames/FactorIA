@@ -23,6 +23,7 @@
 #include "settings_trust_page.h"
 #include "settings_ai_pages.h"
 #include "settings_memory_page.h"
+#include "settings_share_page.h"
 #include "settings_tools_page.h"
 #include "settings_window.h"
 #include "shell.h"
@@ -52,6 +53,10 @@ struct Window {
     fa::editor::AgentsState agents;
     fa::editor::MemoryPageState memory;
     std::unique_ptr<fa::editor::AiMemoryModel> memoryModel;  // none: no project
+    fa::ShareSettings share;
+    Json shareStatus = {{"available", true}, {"signedIn", false}, {"outbox", Json::object()}};
+    fa::editor::SharePageView shareRest{share, shareStatus};  // what the page is told besides the two
+    fa::editor::SharePageRequest shareAsked;                  // since a test cleared it
     fa::editor::ToolsState tools;
     fa::editor::ToolsView toolsView{"/home/someone/.factoria/ai.json", "", false};
     fa::editor::ToolsRequest toolsAsked;  // what the tool servers page asked for since a test cleared it
@@ -113,6 +118,15 @@ struct Window {
             "tools",
             [this, asked](SettingsForm& form) { asked(fa::editor::declare_tools_page(form, tools, toolsView)); },
             [this, asked](SettingsForm& form) { asked(fa::editor::declare_tools_footer(form, tools, toolsView)); });
+        window.set_page("feedback", [this](SettingsForm& form) {
+            const auto r = fa::editor::declare_share_page(form, shareRest);
+            if (r.mode) shareAsked.mode = r.mode;
+            if (r.projectMode) shareAsked.projectMode = r.projectMode;
+            shareAsked.signIn = shareAsked.signIn || r.signIn;
+            shareAsked.sendNow = shareAsked.sendNow || r.sendNow;
+            shareAsked.review = shareAsked.review || r.review;
+            shareAsked.resetId = shareAsked.resetId || r.resetId;
+        });
         window.set_page("agents", [this](SettingsForm& form) {
             (void)fa::editor::declare_agents_page(form, agentProviders, agents, std::string());
         });
@@ -563,8 +577,9 @@ TEST_CASE("settings window: the memory page adds, edits, follows a link and dele
         CAPTURE(std::string(name));
         CHECK_FALSE(fa::editor::agent_node_access("editor/settings", name, true, false).person);
     }
-    for (const char* name : {"mem:add", "mem:add:text", "mem:edit:save:mem-1", "mem:delete:mem-1",
-                             "mem:delete:confirm:mem-1", "mem:undo", "mem:tidy", "mem:tidy:apply", "mem:restore:mem-1"}) {
+    for (const char* name :
+         {"mem:add", "mem:add:text", "mem:edit:save:mem-1", "mem:delete:mem-1", "mem:delete:confirm:mem-1", "mem:undo",
+          "mem:tidy", "mem:tidy:apply", "mem:restore:mem-1"}) {
         CAPTURE(std::string(name));
         CHECK(fa::editor::agent_node_access("editor/settings", name, true, false).person);
     }
@@ -729,4 +744,78 @@ TEST_CASE("settings window: a tool server is added, saved, pasted and tested, an
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/settings", name, false, false).person);
     }
+}
+
+TEST_CASE("settings window: the feedback page asks for a mode, says what waits and never lists the credential") {
+    using namespace fa::editor;
+    Window w;
+    const std::string credential = "made-up-credential-74Ty";
+    w.share.credential = credential;
+    w.share.raw = {{"credential", credential}};
+    w.shareRest.projectDir = w.dir.string();
+    w.shareRest.projectName = "game";
+    w.window.show("feedback");
+    w.settle();
+    const auto press = [&](const std::string& name, const char* row) {
+        CAPTURE(name);
+        w.window.go_to(row);
+        w.settle();
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        if (!n->shown || n->rect.y < n->clip.y || n->rect.y + n->rect.h > n->clip.y + n->clip.h) {
+            (void)w.shell.ui().scroll_into_view(n->id);
+            w.settle();
+            n = w.node(name);
+            REQUIRE(n);
+        }
+        w.click(*n);
+    };
+    for (const char* name : {"share:settings:mode:always", "share:settings:mode:ask", "share:settings:mode:never",
+                             "share:settings:installid", "share:settings:signin", "share:settings:sendnow",
+                             "share:settings:project:default", "share:settings:project:effective"}) {
+        CAPTURE(name);
+        CHECK(w.node(name));
+        CHECK(agent_access(name).person);
+    }
+    CHECK(w.registry().find(credential) == std::string::npos);
+
+    press("share:settings:mode:ask", "feedback.mode");
+    CHECK(w.shareAsked.mode == fa::ShareMode::Ask);
+    press("share:settings:project:never", "feedback.project");
+    REQUIRE(w.shareAsked.projectMode.has_value());
+    CHECK(*w.shareAsked.projectMode == fa::ShareMode::Never);
+
+    // Nothing waits and nothing is chosen: neither sending nor signing in (no client in this build) does anything.
+    press("share:settings:sendnow", "feedback.outbox");
+    press("share:settings:signin", "feedback.github");
+    press("share:settings:resetid", "feedback.id");
+    CHECK_FALSE(w.shareAsked.sendNow);
+    CHECK_FALSE(w.shareAsked.signIn);
+    CHECK_FALSE(w.shareAsked.resetId);
+
+    w.share.mode = fa::ShareMode::Ask;
+    w.share.installId = "1f0d6c1e-8a52-4a0e-9b43-2f7f2f9d7a11";
+    w.shareRest.hasSignInClient = true;
+    w.shareStatus["outbox"] = {{"queued", 2}, {"waitingForConfirmation", 1}};
+    w.shell.ui().invalidate();
+    w.settle();
+    press("share:settings:sendnow", "feedback.outbox");
+    press("share:settings:review", "feedback.outbox");
+    press("share:settings:signin", "feedback.github");
+    press("share:settings:resetid", "feedback.id");
+    CHECK(w.shareAsked.sendNow);
+    CHECK(w.shareAsked.review);
+    CHECK(w.shareAsked.signIn);
+    CHECK(w.shareAsked.resetId);
+
+    w.shareRest.signingIn = true;
+    w.shareRest.code = "ABCD-1234";
+    w.shareRest.address = "https://github.com/login/device";
+    w.shell.ui().invalidate();
+    w.settle();
+    CHECK(w.node("share:settings:code"));
+    CHECK(w.node("share:settings:url"));
+    CHECK(w.node("share:settings:open"));
+    CHECK(w.node("share:settings:cancel"));
+    CHECK(w.registry().find(credential) == std::string::npos);
 }

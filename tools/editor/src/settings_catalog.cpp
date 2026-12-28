@@ -22,9 +22,10 @@ namespace {
     X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                                         \
     X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                                            \
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
-    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface") \
-    X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents") \
-    X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                      \
+    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")                           \
+    X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
+    X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")                     \
+    X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                       \
     X("tools", Ai, "Tool servers", "AI Settings External tools MCP servers Scenario", "aiset:tab:tools")
 
 // Setting: id (its page first), name, what it does, its key in the file that keeps it.
@@ -407,19 +408,28 @@ namespace {
       "trackpad")                                                                                                      \
     X("interface.logLines", "Log history (lines)", "How many lines of the log are kept in memory, 1000 to 2000000.",   \
       "logLines")                                                                                                      \
-    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.", "logMemoryMb")                  \
-    X("agents.mode", "Permission mode",                                                                               \
-      "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.", \
+    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.",               \
+      "logMemoryMb")                                                                                                   \
+    X("agents.mode", "Permission mode",                                                                                \
+      "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.",  \
       "permissionMode")                                                                                                \
+    X("feedback.mode", "Send feedback",                                                                                \
+      "Whether what the engine lacked is sent to its developers: always, ask each time, or never.", "")                \
+    X("feedback.project", "This project",                                                                              \
+      "This project's own choice, kept in your settings file and not in the project.", "")                             \
+    X("feedback.id", "Installation id", "A random number that lets the developers count reports once. Reset it here.", \
+      "")                                                                                                              \
+    X("feedback.github", "GitHub", "Optional sign-in: reports then carry your GitHub login.", "")                      \
+    X("feedback.outbox", "Outbox", "What waits to be sent, what failed and why, and Send now.", "")                    \
     X("memory.tidy", "Tidy the memory", "Merge duplicates and drop stale entries: a preview first, then Apply.", "")   \
     X("memory.add", "Add an entry", "A fact, a decision or a preference the assistant keeps about this project.", "")  \
     X("memory.entries", "What is remembered",                                                                          \
-      "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.", "")           \
+      "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.", "")             \
     X("tools.servers", "Servers",                                                                                      \
-      "The MCP servers the AI may use: address or program, headers, environment variables, API key, note, the roles " \
+      "The MCP servers the AI may use: address or program, headers, environment variables, API key, note, the roles "  \
       "that get each one, timeout. Add, edit, test, switch off, remove.",                                              \
       "mcpServers")                                                                                                    \
-    X("tools.paste", "Paste JSON", "Add what a service's documentation gives for Claude Code or another AI tool.",    \
+    X("tools.paste", "Paste JSON", "Add what a service's documentation gives for Claude Code or another AI tool.",     \
       "mcpServers")
 
 struct PageWords {
@@ -453,12 +463,65 @@ const std::vector<SettingsRow>& rows_with_pages() {
 
 // The words of the window itself, which the pages' code asks for.
 void add_words(Json& words) {
-    words["ai"] = {{"unreadable", "ai.json could not be read:"},
-                   {"reading", "Looking at ai.json..."},
-                   {"fixFile",
-                    "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
-words["memory"] = {
-        {"intro", "What the assistant remembers about this project, kept in .factoria/ai/memory.json. It goes into its prompt; text between <private> and </private> is cut out before it is stored."},
+    words["ai"] = {
+        {"unreadable", "ai.json could not be read:"},
+        {"reading", "Looking at ai.json..."},
+        {"fixFile", "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
+    words["feedback"] = {
+        {"intro", "Tell the engine developers what the engine lacked. You send feedback with Send feedback in the "
+                  "Engine Feedback panel; only a short text in engine terms leaves this computer, after a program cut "
+                  "the names of your game out of it."},
+        {"unavailable", "Sharing is not available in this build."},
+        {"mode", "When to send"},
+        {"always", "Always"},
+        {"ask", "Ask me each time"},
+        {"never", "Never"},
+        {"unset", "not chosen"},
+        {"follow", "Follow default"},
+        {"alwaysTip", "Entries that carry a share text (an AI writes one when it reports) go to the engine developers "
+                      "in the background. Send feedback sends the others, after you read them."},
+        {"askTip", "Nothing leaves until you press Send in Send feedback (a notification opens it), where you read "
+                   "each text and choose what goes."},
+        {"neverTip", "Nothing leaves this computer, and Send feedback is off. What waits in the outbox of the projects "
+                     "that follow this default is dropped."},
+        {"unsetNote", "Not chosen yet: nothing is sent."},
+        {"noProject", "Open a project: the choice belongs to a project."},
+        {"projectNote",
+         "{0} can have its own choice (never for a game under NDA). It is kept in your own settings file, not in the "
+         "project, and belongs to this folder: moving the folder drops it back to the default."},
+        {"applies", "Applies now: {0} ({1})."},
+        {"ownChoice", "this project's choice"},
+        {"defaultChoice", "your default"},
+        {"idNote", "A random number that lets the developers count reports once. It is tied to no game and no name."},
+        {"noId", "(made with the first report)"},
+        {"resetId", "Reset id"},
+        {"resetIdTip", "Make a new random id: the developers cannot link new reports to the old ones."},
+        {"authorize", "Open the address below, enter this code and authorize FactorIA. This page finishes by itself."},
+        {"code", "Code: {0}"},
+        {"address", "Address: {0}"},
+        {"openBrowser", "Open in browser"},
+        {"asking", "Asking GitHub for a code..."},
+        {"cancel", "Cancel"},
+        {"signedIn", "Signed in as {0}. Your reports carry your GitHub login."},
+        {"signOut", "Sign out"},
+        {"anonymous",
+         "Not signed in: reports are anonymous. Signing in lets the developers thank you and ask what you meant."},
+        {"signIn", "Sign in with GitHub"},
+        {"noClient", "This build has no GitHub sign-in."},
+        {"outbox", "{0} to send, {1} waiting for your answer (Send feedback)"},
+        {"blocked", "{0} not sent: their project's sharing is never (or not chosen yet)."},
+        {"review", "Review"},
+        {"failed", "{0} failed {1} time(s); next try in {2} s. {3}"},
+        {"lastSend", "Last attempt: {0}. {1}"},
+        {"sendNow", "Send now"},
+        {"sendTip", "Sends what waits in the outbox, now, without waiting for a retry time."},
+        {"sendConfirmedTip", "Sends what you confirmed, now, without waiting for a retry time."},
+        {"sending", "Sending..."},
+        {"off", "Sharing is off or not chosen."},
+        {"nothing", "Nothing waits to be sent."}};
+    words["memory"] = {
+        {"intro", "What the assistant remembers about this project, kept in .factoria/ai/memory.json. It goes into its "
+                  "prompt; text between <private> and </private> is cut out before it is stored."},
         {"noProject", "Open a project: the memory belongs to a project."},
         {"busy", "A Tidy is running."},
         {"fact", "Fact"},
@@ -484,7 +547,8 @@ words["memory"] = {
         {"entries", "Entries"},
         {"empty", "Nothing is remembered yet. Add something above, or ask the assistant to remember it."},
         {"noMatch", "No entry has that text."},
-        {"unreadable", "The memory file cannot be read (the message is above), so no entry is shown. The first change moves the file aside as memory.json.broken (and says so), then the memory starts empty."},
+        {"unreadable", "The memory file cannot be read (the message is above), so no entry is shown. The first change "
+                       "moves the file aside as memory.json.broken (and says so), then the memory starts empty."},
         {"sourceUser", "user: you wrote it (here or through a command you ran)."},
         {"sourceSavers", "savers: a project fact the token savers found and you accepted."},
         {"sourceAi", "ai: the assistant kept it. Check it: an AI can be wrong. Edit it and it becomes yours."},
@@ -498,8 +562,10 @@ words["memory"] = {
         {"cancel", "Cancel"},
         {"restore", "Restore"},
         {"editOwn", "Saving makes the entry yours (source \"user\")."},
-        {"editChanged", "This entry was changed by the assistant or another program while you were editing it. It now says: {0} -- Save replaces that."},
-        {"editGone", "The entry you were editing was removed by another program. What you typed is in the box to add it again."},
+        {"editChanged", "This entry was changed by the assistant or another program while you were editing it. It now "
+                        "says: {0} -- Save replaces that."},
+        {"editGone",
+         "The entry you were editing was removed by another program. What you typed is in the box to add it again."},
         {"confirm", "Delete {0}? It stays under Recently removed."},
         {"confirmLinks", "{0} entries link to it."},
         {"deleteIt", "Delete it"},
@@ -507,7 +573,8 @@ words["memory"] = {
         {"removed", "Recently removed"},
         {"removedNote", "Deleted or merged entries, kept so they can be restored."},
         {"tidy", "Tidy"},
-        {"tidyTip", "Look for duplicates and stale entries. It shows what it would do; nothing changes until you press Apply."},
+        {"tidyTip",
+         "Look for duplicates and stale entries. It shows what it would do; nothing changes until you press Apply."},
         {"askModel", "Ask the AI model too"},
         {"askModelTip", "A text model also proposes merges: it costs tokens."},
         {"tidying", "Tidying..."},
@@ -515,14 +582,16 @@ words["memory"] = {
         {"preview", "Tidy preview (nothing is changed yet):"},
         {"tidied", "Tidied:"},
         {"more", "... and {0} more."},
-        {"stale", "The memory changed since this preview (the assistant or another program wrote it). Press Tidy again to see what it would do now."},
+        {"stale", "The memory changed since this preview (the assistant or another program wrote it). Press Tidy again "
+                  "to see what it would do now."},
         {"nothing", "Nothing to tidy."},
         {"answerDiffers", "A model can answer differently now."},
         {"apply", "Apply"},
-        {"applyTip", "Make these changes. The old file is kept as memory.json.bak; what a merge replaces is under Recently removed."},
+        {"applyTip", "Make these changes. The old file is kept as memory.json.bak; what a merge replaces is under "
+                     "Recently removed."},
         {"dismiss", "Dismiss"},
         {"backup", "The old file: {0}"},
-};
+    };
     words["tools"] = {
         {"intro",
          "External tools let the AI do things FactorIA cannot: generate art with a service such as Scenario, or use a "
@@ -568,9 +637,9 @@ words["memory"] = {
         {"programName", "Program"},
         {"programTip", "The program to run, found on PATH or given as a full path, e.g. npx."},
         {"args", "Arguments"},
-        {"argsTip",
-         "Separated by spaces; use quotes around one that has spaces. {{key}} is replaced by the key below, but what is "
-         "on a command line can be seen in the list of processes: prefer an environment variable."},
+        {"argsTip", "Separated by spaces; use quotes around one that has spaces. {{key}} is replaced by the key below, "
+                    "but what is "
+                    "on a command line can be seen in the list of processes: prefer an environment variable."},
         {"env", "Environment"},
         {"addVariable", "Add variable"},
         {"value", "Value"},
@@ -583,9 +652,9 @@ words["memory"] = {
         {"key", "API key"},
         {"keyHint", "Paste a key here (optional)"},
         {"forgetKey", "Remove key"},
-        {"keyTip",
-         "Written to {0}, readable only by you (mode 600 on Linux and macOS). It fills {{key}} in the headers, arguments "
-         "and variables."},
+        {"keyTip", "Written to {0}, readable only by you (mode 600 on Linux and macOS). It fills {{key}} in the "
+                   "headers, arguments "
+                   "and variables."},
         {"keyEnv", "Or from the variable"},
         {"keyEnvTip",
          "The name of an environment variable that holds the key, so the key itself is never written to a file."},

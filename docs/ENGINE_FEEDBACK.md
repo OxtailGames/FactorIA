@@ -477,7 +477,7 @@ a person can run it too (`factoria call ai.review_feedback '{"id":"FB-0003"}'`).
 
 ### Signing in (optional)
 
-`factoria feedback signin github` (in the editor: Feedback Settings > Sign in with GitHub, which shows the code and opens the
+`factoria feedback signin github` (in the editor: Settings > Feedback > Sign in with GitHub, which shows the code and opens the
 address) uses GitHub's device flow: the code is typed at github.com/login/device. No GitHub
 permission is requested. The GitHub token goes once to the feedback server, which answers a credential; only the credential
 and your login are kept. `factoria feedback signout` forgets them. Reports are accepted without signing in.

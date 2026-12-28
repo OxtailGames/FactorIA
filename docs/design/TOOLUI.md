@@ -511,7 +511,7 @@ panel that is ported, comes or goes changes both.
 | Platform settings | toolkit pages | Settings |
 | AI Settings | ImGui window | Settings |
 | Memory | toolkit page | Settings |
-| Feedback Settings | ImGui window | Settings |
+| Feedback Settings | toolkit page | Settings |
 | Set Up This Computer | toolkit page | Settings |
 | Project Trust | toolkit page, and a dialog on opening | Settings |
 | Documentation | ImGui window | Help |
@@ -526,4 +526,4 @@ panel that is ported, comes or goes changes both.
 | Foliage tool | toolkit view | Inspector |
 | Tilemap tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 33 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 34 of the 55.

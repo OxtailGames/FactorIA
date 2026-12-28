@@ -715,8 +715,7 @@ public:
     // The Memory page of Settings (AI > Memory...; settings_memory_page.cpp, ai_memory_model.h)
     void open_ai_memory();
     void settings_memory_page(SettingsForm& form);  // settings_memory_editor.cpp
-    void
-    reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the page's state
+    void reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the page's state
     // Fills the draft from `cfg`. keepAssets: carry the unsaved edits of the Assets tab over (a Save on another tab).
     // `cfg` is the user's config (ai.json as loaded): the extensions and providers come from it; the asset routes and
     // sites come from the open project's resolved config when a project is open (ai_window_config).
@@ -788,7 +787,8 @@ public:
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
     void draw_share_consent();   // the modal that asks while the mode is unset
     void draw_send_window();  // the Send feedback modal: every entry that would be sent, with its text and a checkbox
-    void draw_share_settings_window();  // File > Feedback Settings
+    void settings_share_page(SettingsForm& form);  // Settings > Feedback
+    bool share_refresh_status();                   // what it shows, read again; true when that changed
     void open_share_settings();
     void open_send_window();   // Send feedback: by the mode, the window, the consent dialog first, or why not
     void build_send_window();  // plans the rows from the feedback file and starts their AI check
@@ -2835,7 +2835,7 @@ public:
     } aiSettings_;
     ai::ProviderFactory aiFactory_;  // test hook: replaces the real providers (autotest mock)
     ai::HttpTransport
-        aiToolTransport_;  // test hook: the HTTP the Test button of a tool server uses (empty = the network)
+        aiToolTransport_;           // test hook: the HTTP the Test button of a tool server uses (empty = the network)
     std::thread aiToolTestThread_;  // the running Test of a tool server (one at a time)
     std::atomic<bool> aiToolTestRunning_{false};
     std::shared_ptr<CancelFlag> aiToolTestCancel_;  // of the running Test: closing the panel stops its wait

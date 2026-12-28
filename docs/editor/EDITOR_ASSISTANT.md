@@ -353,17 +353,18 @@ installation id) and what never is (the game's name, files, paths, scene, entity
 entry's own text, your name). Under that, the next report exactly as it would leave this computer, built from the entries
 that wait now (`feedback.share_preview`; nothing is sent by showing it). The buttons are **Always**, **Ask me each time** and
 **Never**; a discreet **Decide later** closes it for this session and asks again the next time the editor starts. Once you
-choose, it does not come back (change your mind in Feedback Settings). The dialog is not shown in a build without a feedback
+choose, it does not come back (change your mind in **Settings > Feedback**). The dialog is not shown in a build without a feedback
 server address, where there is nothing to send.
 
-**Feedback Settings** (File > Feedback Settings...):
+**Settings > Feedback** (File > Feedback Settings..., or the Settings window's search; an agent driving the editor reads it
+and presses nothing there):
 
 - **Mode** (titled **Default** while a project is open): Always, Ask me each time, Never. This is what every project follows
   unless it has its own choice.
 - **This project: <name>** (only with a project open): **Follow default**, **Always**, **Ask me each time** or **Never** for this
   project alone, and a line that says which mode applies now and where it comes from. The choice is kept in your own
   `feedback-sharing.json`, keyed by the project folder's path, never inside the project (a copied or downloaded project does not inherit it and follows the
-  default); moving the folder drops it back to the default. The four choices wrap onto more lines in a narrow window. Changing the
+  default); moving the folder drops it back to the default. Changing the
   project's choice acts on its waiting items: Ask puts queued ones back to waiting, Never drops them (entries marked skipped), and
   Follow default applies the default to them, except that it never answers yes for what waited (a note says so when the default is Always: those entries stay in Send feedback until you confirm them). After Never, a batch whose upload had already started finishes (the notice says so); nothing after it is sent. A default of Always or Never never touches a project that has its own choice. The Engine Feedback panel's "sharing:" label, the consent dialog,
   Send feedback, the outbox and the sending all use the project's mode. The outbox line says how many items are not sent because
@@ -395,7 +396,7 @@ that is what is sent) or the reasons it did not pass, with the row unchecked. Se
 no model set up there is no check and no message. Nothing is stored until you press Send.
 
 The consent dialog (see above) comes first when no mode is chosen yet and you press Send feedback. With **Never** the button is
-disabled: turn sharing on in File > Feedback Settings. In **Always** mode an entry that already has a `share` text (an AI wrote
+disabled: turn sharing on in Settings > Feedback. In **Always** mode an entry that already has a `share` text (an AI wrote
 it) is queued and sent as it is recorded, as before; entries without one wait for Send feedback. In **Ask me each time** mode,
 when entries with a `share` text wait for your answer, a notification with a **Review** button opens this same window.
 

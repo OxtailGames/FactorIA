@@ -231,8 +231,7 @@ void declare_pairs(SettingsForm& form, ToolsState& state, std::vector<ToolPair>&
     }
     ui.open("more", line());
     panel_label(ui, pairs.empty() ? label : Text());
-    if (press(form, "add", "aiset:tools:" + std::string(kind) + ":add", add))
-        pairs.push_back({{}, {}, ++state.pairs});
+    if (press(form, "add", "aiset:tools:" + std::string(kind) + ":add", add)) pairs.push_back({{}, {}, ++state.pairs});
     ui.close();
     ui.close();
     if (gone != std::string::npos) pairs.erase(pairs.begin() + std::ptrdiff_t(gone));
@@ -293,8 +292,8 @@ void declare_form(SettingsForm& form, ToolsState& state, const ToolsView& view, 
     panel_label(ui, "editor.settings.tools.key"_k);
     const bool kept = !e.apiKey.empty() || !state.newKey.empty();
     TextFieldProps key = field("editor.settings.tools.key"_k,
-                               kept ? Text("editor.settings.tools.kept"_k) : Text("editor.settings.tools.keyHint"_k), {},
-                               true, literal_text(filled(ui, "editor.settings.tools.keyTip"_k, view.path)));
+                               kept ? Text("editor.settings.tools.kept"_k) : Text("editor.settings.tools.keyHint"_k),
+                               {}, true, literal_text(filled(ui, "editor.settings.tools.keyTip"_k, view.path)));
     typed_secret(form, "field", "aiset:tools:key", key, state.newKey);
     if (kept && press(form, "forget", "aiset:tools:key:remove", "editor.settings.tools.forgetKey"_k)) {
         e.apiKey.clear();
@@ -408,11 +407,11 @@ void declare_server(SettingsForm& form, ToolsState& state, const ToolsView& view
     form.mark("aiset:tools:enabled:" + s.name, "enabled");
     if (enabled.changed) s.enabled = !s.enabled;
     panel_note(ui, "name", literal_text(s.name), false, false, false);
-    const std::string kind = word(ui, s.is_stdio() ? Text("editor.settings.tools.kindProgram"_k)
-                                                   : Text("editor.settings.tools.kindWeb"_k));
-    const std::string who = s.roles.empty() ? word(ui, "editor.settings.tools.defaultRoles"_k)
-                                            : std::to_string(s.roles.size()) + " " +
-                                                  word(ui, "editor.settings.tools.rolesWord"_k);
+    const std::string kind =
+        word(ui, s.is_stdio() ? Text("editor.settings.tools.kindProgram"_k) : Text("editor.settings.tools.kindWeb"_k));
+    const std::string who = s.roles.empty()
+                                ? word(ui, "editor.settings.tools.defaultRoles"_k)
+                                : std::to_string(s.roles.size()) + " " + word(ui, "editor.settings.tools.rolesWord"_k);
     panel_note(ui, "target", literal_text(kind + "  " + scrubbed(st.target, secrets) + "  -  " + who), false, false);
     ui.close();
 
@@ -507,7 +506,8 @@ std::vector<std::string> tool_server_secrets(const ai::ToolServer& server) {
 std::string scrubbed(std::string text, const std::vector<std::string>& secrets) {
     for (const std::string& s : secrets) {
         if (s.empty()) continue;
-        for (std::size_t at = text.find(s); at != std::string::npos; at = text.find(s, at + 3)) text.replace(at, s.size(), "***");
+        for (std::size_t at = text.find(s); at != std::string::npos; at = text.find(s, at + 3))
+            text.replace(at, s.size(), "***");
     }
     return text;
 }
@@ -560,7 +560,8 @@ Result<ai::ToolServer> build_tool_form(const ToolsState& state) {
                           "The name is what the AI sees; use letters, digits, '_' or '-' (for example scenario).");
     for (std::size_t i = 0; i < state.servers.size(); ++i)
         if (int(i) != state.editing && state.servers[i].name == s.name)
-            return make_error("There is already a server named '" + s.name + "'", "Pick another name, or edit that one.");
+            return make_error("There is already a server named '" + s.name + "'",
+                              "Pick another name, or edit that one.");
     s.type = s.is_stdio() ? "stdio" : "http";
     s.headers.clear();
     s.args.clear();
@@ -648,8 +649,8 @@ ToolsRequest declare_tools_page(SettingsForm& form, ToolsState& state, const Too
     Ui& ui = form.ui;
     ToolsRequest asked;
     if (!view.configError.empty()) {
-        form.note("configError",
-                  literal_text(word(ui, "editor.settings.ai.unreadable"_k) + " " + view.configError), true);
+        form.note("configError", literal_text(word(ui, "editor.settings.ai.unreadable"_k) + " " + view.configError),
+                  true);
         form.note("configFix", "editor.settings.ai.fixFile"_k);
     }
     form.note("intro", "editor.settings.tools.intro"_k);
@@ -668,8 +669,7 @@ ToolsRequest declare_tools_page(SettingsForm& form, ToolsState& state, const Too
         int edit = -1;
         for (std::size_t i = 0; i < state.servers.size() && i < statuses.size(); ++i)
             declare_server(form, state, view, statuses[i], i, asked, remove, edit);
-        if (view.testing &&
-            press(form, "cancelTest", "aiset:tools:test-cancel", "editor.settings.tools.cancelTest"_k))
+        if (view.testing && press(form, "cancelTest", "aiset:tools:test-cancel", "editor.settings.tools.cancelTest"_k))
             asked.cancelTest = true;
         if (remove < state.servers.size()) {
             state.servers.erase(state.servers.begin() + std::ptrdiff_t(remove));

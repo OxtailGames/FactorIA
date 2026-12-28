@@ -20,7 +20,7 @@ public:
     enum class Kind : std::uint8_t { Group, Entry, RemovedHeader, RemovedNote, Removed };
     struct Row {
         Kind kind = Kind::Entry;
-        std::string key;    // "g:fact", "e:mem-1", "removed", "note", "r:mem-5"
+        std::string key;     // "g:fact", "e:mem-1", "removed", "note", "r:mem-5"
         std::size_t at = 0;  // in entries(), removed(), or the size of the group
     };
 

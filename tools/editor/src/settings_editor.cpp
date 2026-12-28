@@ -45,6 +45,7 @@ SettingsDock& Editor::settings_dock() {
     window.set_page("trust", [this](SettingsForm& form) { settings_trust_page(form); });
     window.set_page("agents", [this](SettingsForm& form) { settings_agents_page(form); });
     window.set_page("memory", [this](SettingsForm& form) { settings_memory_page(form); });
+    window.set_page("feedback", [this](SettingsForm& form) { settings_share_page(form); });
     window.set_page(
         "tools", [this](SettingsForm& form) { settings_tools_page(form, false); },
         [this](SettingsForm& form) { settings_tools_page(form, true); });
@@ -82,6 +83,9 @@ void Editor::update_settings_panel() {
     if (settings_->window.page() == "graphics" && !projectDir_.empty() && graphicsDir_ == projectDir_ &&
         files_due(graphicsPolled_, graphicsSeen_, 0.5))
         graphics_settings_check_disk();
+    if (settings_->window.page() == "feedback" && files_due(share_.settingsPolled, share_.settingsSeen, 1.0) &&
+        share_refresh_status())
+        shell_->ui().invalidate();
     if (setupScrollToReport_ && settings_->window.page() == "setup") {
         for (const auto& [name, node] : settings_->window.nodes()) {
             if (name != "setup:report" || !shell_->ui().find(node)) continue;

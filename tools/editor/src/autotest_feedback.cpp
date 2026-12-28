@@ -13,6 +13,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -219,7 +220,7 @@ void Editor::at_section_E2(AtScript& at) {
                                   "Section E2 gives it one later.");
             };
             ShareUi& s = share_;
-            s.consentOpen = s.consentLater = s.settingsOpen = s.sendOpen = false;
+            s.consentOpen = s.consentLater = s.sendOpen = false;
             s.sendLive = 0;
             s.sendAfterConsent = false;
             s.sendRows.clear();
@@ -605,7 +606,7 @@ void Editor::at_section_E2(AtScript& at) {
         step(2, [this] { open_share_settings(); });
         wait_until([this] { return at_visible("share:settings:signin"); });
         step(3, [this] {
-            at_check(share_.settingsOpen && at_visible("share:settings:mode:always") &&
+            at_check(settings_dock().window.page() == "feedback" && at_visible("share:settings:mode:always") &&
                          at_visible("share:settings:mode:ask") && at_visible("share:settings:mode:never") &&
                          at_visible("share:settings:installid"),
                      "Feedback Settings has the three modes and the installation id");
@@ -696,21 +697,25 @@ void Editor::at_section_E2(AtScript& at) {
             at_check(load_share_settings(share_env()).mode == ShareMode::Never &&
                          load_outbox(share_env()).items.empty(),
                      "the Never radio button writes the mode and the outbox is empty");
-            at_check(at_visible("feedback:send") && at_enabled("feedback:add") && !at_enabled("feedback:send"),
-                     "with sharing off, Send feedback is disabled and Add feedback is not");
         });
         // ---- a mode for this project alone (feedback-sharing.json `projects`, never inside the project)
-        scroll_to("share:settings:project:always", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:always"); });
         step(3, [this] {
             at_check(at_visible("share:settings:project") && at_visible("share:settings:project:default") &&
                          at_visible("share:settings:project:always") && at_visible("share:settings:project:ask") &&
                          at_visible("share:settings:project:never"),
                      "Feedback Settings has \"This project\" with Follow default, Always, Ask and Never");
-            // On a small window the row wraps: every radio button has its centre inside the visible part of the window.
-            at_check(
-                at_shown("share:settings:project:default") && at_shown("share:settings:project:always") &&
-                    at_shown("share:settings:project:ask") && at_shown("share:settings:project:never"),
-                "the project's radio buttons wrap to the window's width: none of them is clipped at its right edge");
+            // The choices stand one under the other: each has its centre inside the visible part of the window.
+            at_check(at_shown("share:settings:project:default") && at_shown("share:settings:project:always") &&
+                         at_shown("share:settings:project:ask") && at_shown("share:settings:project:never"),
+                     "none of the project's radio buttons is clipped");
+            // Settings, a tab over the scene, opened maximized over the bottom panels: give them their room back.
+            shell_->layout().restore();
+        });
+        wait_until([this] { return at_visible("feedback:send") && at_visible("feedback:add"); });
+        step(1, [this] {
+            at_check(at_enabled("feedback:add") && !at_enabled("feedback:send"),
+                     "with sharing off, Send feedback is disabled and Add feedback is not");
         });
         click("share:settings:project:always");
         step(3, [this, x, add_entry] {
@@ -739,7 +744,7 @@ void Editor::at_section_E2(AtScript& at) {
         // sent): on a slow machine clicking Ask now would race with it. Wait until it is done and the outbox is empty.
         wait_until([this] { return !share_.flushRunning.load() && load_outbox(share_env()).items.empty(); });
         // Ask: a new report is queued with the project's key and waits; nothing goes until the person says yes.
-        scroll_to("share:settings:project:ask", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:ask"); });
         click("share:settings:project:ask");
         step(3, [this, x, add_entry, reports] {
             at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Ask,
@@ -771,7 +776,7 @@ void Editor::at_section_E2(AtScript& at) {
             at_check(share_status(share_env(), projectDir_)["outbox"].value("waitingForConfirmation", 0) == 1,
                      "the status counts it as waiting for the person's answer");
         });
-        scroll_to("share:settings:project:never", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:never"); });
         click("share:settings:project:never");
         step(3, [this, x, reports, shared_of] {
             at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Never &&
@@ -781,13 +786,12 @@ void Editor::at_section_E2(AtScript& at) {
                          reports() == x->reportsBeforeAsk,
                      "the project's Never dropped the item that waited and marked its entry skipped; nothing was sent");
         });
-        scroll_to("share:settings:project:default", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:default"); });
         click("share:settings:project:default");
         step(3, [this, grow_panel_row] {
             const ShareSettings st = load_share_settings(share_env());
             at_check(st.projects.empty() && !share_project_mode(st, projectDir_) && share_.mode == ShareMode::Never,
                      "Follow default removes the project's choice: the default (Never) applies again");
-            share_.settingsOpen = false;
             grow_panel_row(false);
         });
     }
@@ -854,7 +858,7 @@ void Editor::at_section_E4(AtScript& at) {
             (void)set_share_mode(share_env(),
                                  ShareMode::Never);  // the harness; only a click sets the mode in the product
             ShareUi& s = share_;
-            s.consentOpen = s.consentLater = s.settingsOpen = s.sendOpen = false;
+            s.consentOpen = s.consentLater = s.sendOpen = false;
             s.mode = ShareMode::Never;
             s.docFile.clear();
             s.docStamp = INT64_MIN;

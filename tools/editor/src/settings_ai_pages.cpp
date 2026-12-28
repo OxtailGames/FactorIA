@@ -52,8 +52,7 @@ AgentsRequest declare_agents_page(SettingsForm& form, const std::vector<AgentPro
     const bool readable = configError.empty();
     unreadable_config(form, configError);
     form.note("intro", "editor.settings.agents.intro"_k);
-    if (providers.empty())
-        form.row("agents.mode", [&] { panel_note(ui, "none", "editor.settings.agents.none"_k); });
+    if (providers.empty()) form.row("agents.mode", [&] { panel_note(ui, "none", "editor.settings.agents.none"_k); });
     for (const AgentProvider& p : providers) {
         ui.open(p.name, column());
         const auto picked = state.picked.find(p.name);

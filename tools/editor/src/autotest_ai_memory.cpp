@@ -88,8 +88,9 @@ void Editor::at_section_M7(AtScript& at) {
     // ---- add: the <private> part is never stored
     click("mem:add:text");
     type("Pixel font<private>sk-secret-123</private> for menus");
-    wait_until([this] { return settings_dock().memory.addText.find("menus") != std::string::npos && at_enabled("mem:add"); },
-               "the add form to take the text");
+    wait_until(
+        [this] { return settings_dock().memory.addText.find("menus") != std::string::npos && at_enabled("mem:add"); },
+        "the add form to take the text");
     step(2, [this] { at_check(at_visible("mem:add:text"), "the add box is drawn"); });
     click("mem:add");
     wait_until([entry] { return entry("mem-5") != nullptr; }, "the new entry to appear");
@@ -109,7 +110,8 @@ void Editor::at_section_M7(AtScript& at) {
     click("mem:edit:mem-1");
     wait_until([this] { return at_visible("mem:edit:text:mem-1"); }, "the edit box of mem-1");
     step(3, [this] {
-        at_check(settings_dock().memory.editId == "mem-1" && settings_dock().memory.editText == "The player is a small cat",
+        at_check(settings_dock().memory.editId == "mem-1" &&
+                     settings_dock().memory.editText == "The player is a small cat",
                  "Edit opens the entry's text in place");
     });
     type(
@@ -156,13 +158,18 @@ void Editor::at_section_M7(AtScript& at) {
                "the Facts group to collapse");
     click("mem:link:mem-2:mem-1");
     wait_until([this] { return at_visible("mem:row:mem-1"); }, "the link to open the group of mem-1");
-    step(3, [this] { at_check(settings_dock().memory.selection.cursor == "e:mem-1", "the entry the link names is picked"); });
+    step(3, [this] {
+        at_check(settings_dock().memory.selection.cursor == "e:mem-1", "the entry the link names is picked");
+    });
 
     // ---- the search
     click("mem:search");
     type("grid");
     wait_until(
-        [this] { return settings_dock().memory.search == "grid" && !at_visible("mem:row:mem-1") && at_visible("mem:row:mem-2"); },
+        [this] {
+            return settings_dock().memory.search == "grid" && !at_visible("mem:row:mem-1") &&
+                   at_visible("mem:row:mem-2");
+        },
         "the search to narrow the list to the grid decision");
     for (int i = 0; i < 4; ++i) {  // the search box is active: it is emptied with the keys, as a person would
         step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_BACKSPACE); });

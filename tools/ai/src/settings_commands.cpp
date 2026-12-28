@@ -292,12 +292,13 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                                        "writing the user's own ai.json (scope \"user\")");
                 if (std::string permProvider; permission_pointer(pointer, permProvider)) {
                     if (scope != "user") {
-                        throw CommandError("rejected_key",
-                                           "'permissionMode' is not allowed in a project's AI settings file: what an "
-                                           "agent may do without asking is the "
-                                           "user's decision (a project copied to another computer must not loosen it)",
-                                           "The user sets it in ~/.factoria/ai.json (editor: Settings > Agent permissions) or "
-                                           "with ai.settings.set scope \"user\".");
+                        throw CommandError(
+                            "rejected_key",
+                            "'permissionMode' is not allowed in a project's AI settings file: what an "
+                            "agent may do without asking is the "
+                            "user's decision (a project copied to another computer must not loosen it)",
+                            "The user sets it in ~/.factoria/ai.json (editor: Settings > Agent permissions) or "
+                            "with ai.settings.set scope \"user\".");
                     }
                     if (!value.is_null() && !value.is_string()) {
                         throw CommandError("invalid_setting",

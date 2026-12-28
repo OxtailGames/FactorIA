@@ -21,9 +21,9 @@ float MemoryRows::height(std::size_t row) const {
 
 namespace {
 
-constexpr std::size_t kListRows = 11;       // controls high
-constexpr std::size_t kLineBytes = 400;     // of an entry's text in its row: it shows one line
-constexpr double kLookAtFileEvery = 1.0;    // seconds, while the page is built anyway
+constexpr std::size_t kListRows = 11;     // controls high
+constexpr std::size_t kLineBytes = 400;   // of an entry's text in its row: it shows one line
+constexpr double kLookAtFileEvery = 1.0;  // seconds, while the page is built anyway
 
 std::string word(Ui& ui, const Text& text) { return std::string(ui.strings().resolve(text)); }
 
@@ -131,8 +131,7 @@ void make_rows(const AiMemoryModel& model, MemoryPageState& state) {
         if (state.folded.count(g.kind)) continue;
         for (const ai::MemoryEntry& e : g.entries)
             if (const ai::MemoryEntry* at = model.find(e.id))
-                state.rows.rows.push_back(
-                    {MemoryRows::Kind::Entry, "e:" + e.id, std::size_t(at - entries.data())});
+                state.rows.rows.push_back({MemoryRows::Kind::Entry, "e:" + e.id, std::size_t(at - entries.data())});
     }
     if (model.removed().empty()) return;
     state.rows.rows.push_back({MemoryRows::Kind::RemovedHeader, "removed", model.removed().size()});
@@ -291,8 +290,8 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
                 const ai::MemoryEntry* target = model.find(to);
                 if (!target) continue;
                 const std::string key = "link" + std::to_string(n++);
-                if (small_button(form, key, "mem:link:" + e.id + ":" + to, literal_text("-> " + to),
-                                 ButtonStyle::Plain, literal_text(target->text))) {
+                if (small_button(form, key, "mem:link:" + e.id + ":" + to, literal_text("-> " + to), ButtonStyle::Plain,
+                                 literal_text(target->text))) {
                     state.folded.erase(target->kind);
                     state.search.clear();
                     state.selection.select("e:" + to);
@@ -340,8 +339,7 @@ void declare_tidy(SettingsForm& form, AiMemoryModel& model) {
         form.mark("mem:tidy:error", "tidyError");
     } else {
         const Text head = rep.dryRun ? Text("editor.settings.memory.preview"_k) : "editor.settings.memory.tidied"_k;
-        form.warning("tidySummary",
-                     literal_text(word(ui, head) + " " + rep.result.value("summary", std::string())));
+        form.warning("tidySummary", literal_text(word(ui, head) + " " + rep.result.value("summary", std::string())));
         form.mark("mem:tidy:summary", "tidySummary");
         const std::vector<std::string> lines = memory_tidy_lines(rep.result);
         if (!lines.empty()) {
@@ -363,8 +361,7 @@ void declare_tidy(SettingsForm& form, AiMemoryModel& model) {
             form.note("tidyAgain", "editor.settings.memory.answerDiffers"_k);
         }
         const std::string backup = rep.dryRun ? std::string() : rep.result.value("backup", std::string());
-        if (!backup.empty())
-            form.note("backup", literal_text(filled(ui, "editor.settings.memory.backup"_k, backup)));
+        if (!backup.empty()) form.note("backup", literal_text(filled(ui, "editor.settings.memory.backup"_k, backup)));
     }
     ui.open("buttons", line());
     if (changed && rep.dryRun && !model.tidy_preview_stale() &&
@@ -479,7 +476,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         make_rows(*model, state);
         const bool nothing = state.rows.rows.empty() || state.rows.rows.front().kind == MemoryRows::Kind::RemovedHeader;
         if (nothing) {
-            const Text empty = model->unreadable() ? Text("editor.settings.memory.unreadable"_k)
+            const Text empty = model->unreadable()        ? Text("editor.settings.memory.unreadable"_k)
                                : model->entries().empty() ? Text("editor.settings.memory.empty"_k)
                                                           : "editor.settings.memory.noMatch"_k;
             form.note("empty", empty);
@@ -495,7 +492,9 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         list_props.typeToFind = false;
         list_props.layout.height = state.rows.line * float(kListRows);
         list_props.layout.shrink = 0.0f;
-        list_props.content = [&](Ui&, const RowInfo& info) { declare_row(form, *model, state, listId, info, nowEpoch); };
+        list_props.content = [&](Ui&, const RowInfo& info) {
+            declare_row(form, *model, state, listId, info, nowEpoch);
+        };
         const std::string before = state.selection.cursor;
         const ListResult result = toolui::list(ui, "list", list_props);
         form.mark("mem:list", "list");
