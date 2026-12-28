@@ -8,6 +8,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -93,6 +94,10 @@ public:
     ImageComposer(const ImageComposer&) = delete;
     ImageComposer& operator=(const ImageComposer&) = delete;
 
+    // Tests: `gate` runs on the worker before each job and may hold it there; it is given the job's cancel flag. Set it
+    // before the first submit.
+    void set_gate(std::function<void(const std::atomic<bool>& cancel)> gate) { gate_ = std::move(gate); }
+
     void submit(ImagePictureJob job);
     void submit(ImageStackPlan plan);
     // The oldest finished result.
@@ -109,6 +114,7 @@ private:
     void loop();
 
     bool threaded_ = true;
+    std::function<void(const std::atomic<bool>&)> gate_;
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::thread thread_;

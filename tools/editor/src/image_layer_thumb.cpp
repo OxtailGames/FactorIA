@@ -64,7 +64,7 @@ Image shrunk(const Image& source, int width, int height) {
 }
 
 // The layers of the small document, with the pictures that stand in for their sources.
-struct Small {
+struct Shrinker {
     const ImageDocument& doc;  // the shell
     const ImageRenderOptions& options;
     double scale = 1;
@@ -198,16 +198,16 @@ Image image_layer_thumb(const ImageDocument& shell, const ImageLayer& layer, con
     o.onion.reset();
     const int longest = std::max(shell.width, shell.height);
     if (scales(layer) && longest > maxSide && maxSide > 0) {
-        Small small{shell, options};
-        small.scale = static_cast<double>(maxSide) / longest;
-        small.frame = options.frame;
-        doc.layers = {small.shrink(alone(layer))};
-        if (small.failed) return {};
-        doc.width = std::max(1, scaled(shell.width, small.scale));
-        doc.height = std::max(1, scaled(shell.height, small.scale));
+        Shrinker shrinker{shell, options};
+        shrinker.scale = static_cast<double>(maxSide) / longest;
+        shrinker.frame = options.frame;
+        doc.layers = {shrinker.shrink(alone(layer))};
+        if (shrinker.failed) return {};
+        doc.width = std::max(1, scaled(shell.width, shrinker.scale));
+        doc.height = std::max(1, scaled(shell.height, shrinker.scale));
         doc.frames.clear();
         o.frame = 0;
-        o.pictures = &small.pictures;
+        o.pictures = &shrinker.pictures;
         Result<ImageRender> made = composite_image_document(doc, o);
         return made ? std::move(made.value().image) : Image{};
     }

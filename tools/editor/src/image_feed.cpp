@@ -103,6 +103,11 @@ void ImageFeed::gesture_frame(ImageModel& model, const std::string& key) {
         kept_.clear();
         touched_.resize(shown.width, shown.height);
         toBlend_.resize(shown.width, shown.height);
+    } else if (!shown.empty() && (touched_.width() != shown.width || touched_.height() != shown.height)) {
+        // The gesture began before there was a picture: what it painted until now was not noted, so all of it is blended.
+        touched_.resize(shown.width, shown.height);
+        touched_.mark_all();
+        toBlend_.resize(shown.width, shown.height);
     }
     const std::vector<ImagePixelRect> rects = model.advance_live();
     for (const ImagePixelRect& r : rects) touched_.mark(r);

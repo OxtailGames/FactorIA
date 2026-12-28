@@ -212,6 +212,7 @@ void ImageComposer::loop() {
             generation = generation_;
         }
         const AppWakeOnExit wake("image compose");
+        if (gate_) gate_(cancel_);
         ImageComposed result = picture ? run(*picture) : run(*stack);
         std::lock_guard<std::mutex> lock(mutex_);
         running_ = runningPicture_ = false;

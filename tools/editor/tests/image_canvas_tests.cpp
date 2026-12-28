@@ -2,12 +2,17 @@
 // (image_picture.h), a stroke painted as it goes equals the stroke painted at once, and a frame of a gesture blends and sends
 // only its rectangles whatever the number of layers (image_feed.h).
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 #include "doctest.h"
 #include "fa/core/command.h"
@@ -16,6 +21,8 @@
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/image_paint.h"
 #include "image_feed.h"
+#include "image_layer_thumb.h"
+#include "image_light.h"
 #include "image_model.h"
 
 using namespace fa;
@@ -92,24 +99,84 @@ int worst_difference(const Image& a, const Image& b) {
     return worst;
 }
 
+template <class Done>
+bool wait_for(Done done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+    while (!done()) {
+        if (std::chrono::steady_clock::now() > deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+// Holds the composer's worker before a job until it is let through; counts the jobs that arrived.
+struct Gate {
+    std::mutex mutex;
+    std::condition_variable wake;
+    int arrived = 0, passes = 0;
+    bool open = false, sawCancel = false;
+
+    std::function<void(const std::atomic<bool>&)> hook() {
+        return [this](const std::atomic<bool>& cancel) {
+            std::unique_lock<std::mutex> lock(mutex);
+            ++arrived;
+            while (!open && passes == 0) wake.wait_for(lock, std::chrono::milliseconds(1));
+            if (passes > 0) --passes;
+            if (cancel.load()) sawCancel = true;
+        };
+    }
+    int count() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return arrived;
+    }
+    void release() {
+        std::lock_guard<std::mutex> lock(mutex);
+        open = true;
+        wake.notify_all();
+    }
+    // As the gate, but it holds its job until the job is told to give up.
+    static std::function<void(const std::atomic<bool>&)> until_cancelled(std::atomic<int>& arrivals,
+                                                                         std::atomic<int>& cancelled) {
+        return [&arrivals, &cancelled](const std::atomic<bool>& cancel) {
+            if (++arrivals == 1 && wait_for([&] { return cancel.load(); })) ++cancelled;
+        };
+    }
+};
+
 struct Project {
     stdfs::path dir;
     CommandRegistry registry;
     std::unique_ptr<ImageModel> model;
     FakeStore store;
     std::unique_ptr<ImageFeed> feed;
-    Project() {
+    bool threaded = false;
+    stdfs::path rootBefore;
+    // Threaded: composes on the worker, which needs this folder to be the project root.
+    explicit Project(bool useThread = false) : threaded(useThread) {
         dir = fs::make_temp_dir("fa_image_canvas").value();
+        if (threaded) {
+            rootBefore = fs::project_root();
+            fs::set_project_root(dir);
+        }
         register_asset_commands(registry, dir.string());
         model = std::make_unique<ImageModel>(
             dir.string(), [this](const std::string& name, const Json& args) { return registry.call(name, args); });
-        feed = std::make_unique<ImageFeed>(store, false);
+        feed = std::make_unique<ImageFeed>(store, threaded);
     }
     ~Project() {
         feed.reset();
         model.reset();
+        if (threaded) fs::set_project_root(rootBefore);
         std::error_code ec;
         stdfs::remove_all(dir, ec);
+    }
+    // Frames until `done` says so: a condition, the deadline only ends a test that would hang.
+    template <class Done>
+    bool frames_until(Done done) {
+        return wait_for([&] {
+            feed->update(*model);
+            return done();
+        });
     }
     // Frames until nothing is left to send.
     int settle() {
@@ -480,4 +547,336 @@ TEST_CASE("a composite older than the one the model shows is dropped") {
     CHECK(worst_difference(p.model->shown_picture(), shown) == 0);
     ImagePictureJob now = p.model->picture_job();
     CHECK(p.model->adopt_picture(now.serial, now.base, shown));
+}
+
+// ---- with the compose thread ----------------------------------------------------------------------------------------
+
+TEST_CASE("the compose thread: a waiting picture job is replaced by a newer one") {
+    Project p(true);
+    make_layers(p, 64, 2, 1);
+    Gate gate;
+    ImageComposer composer(true);
+    composer.set_gate(gate.hook());
+    const auto job = [&](std::uint64_t serial) {
+        ImagePictureJob j = p.model->picture_job();
+        REQUIRE(j.options.keepProjectRoot);
+        j.serial = serial;
+        return j;
+    };
+    composer.submit(job(1));
+    REQUIRE(wait_for([&] { return gate.count() == 1; }));
+    composer.submit(job(2));
+    composer.submit(job(3));  // the second was never started: it is gone
+    CHECK(composer.picture_busy());
+    gate.release();
+    std::vector<ImageComposed> got;
+    REQUIRE(wait_for([&] {
+        while (auto r = composer.take()) got.push_back(std::move(*r));
+        return !composer.busy();
+    }));
+    REQUIRE(got.size() == 2);
+    CHECK(got[0].serial == 1);
+    CHECK(got[1].serial == 3);
+    CHECK(got[0].changed.any());
+    CHECK_FALSE(got[1].changed.any());  // the same picture again
+}
+
+TEST_CASE("the compose thread: reset tells the running job to give up and nothing of before arrives") {
+    Project p(true);
+    make_layers(p, 64, 2, 1);
+    std::atomic<int> arrivals{0}, cancelled{0};
+    ImageComposer composer(true);
+    composer.set_gate(Gate::until_cancelled(arrivals, cancelled));
+    composer.submit(p.model->picture_job());
+    REQUIRE(wait_for([&] { return arrivals.load() == 1; }));
+    composer.submit(p.model->picture_job());  // waiting
+    composer.reset();
+    REQUIRE(wait_for([&] { return !composer.busy(); }));
+    CHECK(cancelled.load() == 1);
+    CHECK(arrivals.load() == 1);  // the waiting one never started
+    CHECK_FALSE(composer.take().has_value());
+    // the next document's picture comes whole: what was composed before is forgotten
+    composer.submit(p.model->picture_job());
+    std::optional<ImageComposed> r;
+    REQUIRE(wait_for([&] { return (r = composer.take()).has_value(); }));
+    CHECK(r->error.empty());
+    CHECK(r->picture.width == 64);
+    CHECK(r->changed.any());
+}
+
+TEST_CASE("the compose thread: a result older than what the model drew meanwhile is dropped") {
+    Project p(true);
+    make_layers(p, 64, 2, 1);
+    Gate gate;
+    p.feed->composer().set_gate(gate.hook());
+    p.feed->update(*p.model);  // asks for the picture of the empty layer
+    REQUIRE(wait_for([&] { return gate.count() == 1; }));
+    REQUIRE(p.model->begin_stroke(false, brush(10), 30, 30));
+    REQUIRE(p.model->end_stroke().ok);
+    const Image newer = p.model->picture();  // drawn on the spot while the worker is held
+    gate.release();
+    REQUIRE(p.frames_until([&] { return !p.feed->composing() && !p.feed->picture().pending(); }));
+    CHECK(worst_difference(p.model->shown_picture(), newer) == 0);
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), newer) == 0);
+}
+
+TEST_CASE("the compose thread: a stroke that starts before its stack is ready goes on by rectangles") {
+    Project p(true);
+    make_layers(p, 300, 2, 2);
+    Gate gate;
+    gate.passes = 1;  // the picture goes through, the stack waits
+    p.feed->composer().set_gate(gate.hook());
+    p.model->select_layer("0");  // a fill: nothing is painted on it, so no stack is asked for
+    REQUIRE(p.frames_until([&] { return !p.feed->composing() && !p.feed->picture().pending(); }));
+    p.model->select_layer("2");
+    REQUIRE(p.frames_until([&] { return gate.count() == 2; }));
+    REQUIRE(p.model->begin_stroke(false, brush(30), 40, 40));
+    p.model->stroke_to(150, 90);
+    p.feed->update(*p.model);
+    CHECK_FALSE(p.feed->live());
+    gate.release();
+    REQUIRE(p.frames_until([&] { return p.feed->live() && !p.feed->composing() && !p.feed->picture().pending(); }));
+    p.model->stroke_to(220, 210);
+    REQUIRE(p.frames_until([&] { return !p.feed->composing() && !p.feed->picture().pending(); }));
+    p.settle();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
+    REQUIRE(p.model->end_stroke().ok);
+    REQUIRE(p.frames_until([&] {
+        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
+    }));
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.exact()) == 0);
+}
+
+TEST_CASE("the compose thread: a stroke that starts before the first picture is there ends up whole on screen") {
+    Project p(true);
+    make_layers(p, 300, 2, 2);
+    Gate gate;
+    p.feed->composer().set_gate(gate.hook());
+    p.feed->update(*p.model);
+    REQUIRE(wait_for([&] { return gate.count() == 1; }));
+    REQUIRE(p.model->begin_stroke(false, brush(30), 40, 40));
+    p.model->stroke_to(150, 90);
+    p.feed->update(*p.model);
+    REQUIRE(p.model->shown_picture().empty());
+    gate.release();
+    REQUIRE(p.frames_until([&] { return p.feed->live() && !p.feed->composing() && !p.feed->picture().pending(); }));
+    p.settle();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
+}
+
+// ---- what a composite holds -----------------------------------------------------------------------------------------
+
+// A canvas of `size` with blended layers under a group that has opacity and a blend mode, the painted layer inside the
+// group, and normal ones over it (with another blend mode over it the stack is not used).
+void make_blends(Project& p, int size, const char* base = "#c0a060ff") {
+    const auto fill = [&](const char* name, const char* color, const char* blend, double opacity, int height) {
+        return Json::object({{"kind", "fill"},
+                             {"name", name},
+                             {"color", color},
+                             {"blend", blend},
+                             {"opacity", opacity},
+                             {"height", height}});
+    };
+    const Json group = Json::object(
+        {{"kind", "group"},
+         {"name", "g"},
+         {"opacity", 0.7},
+         {"blend", "multiply"},
+         {"layers", Json::array({fill("in-under", "#40c080a0", "normal", 1.0, size - 10),
+                                 fill("in-over", "#8040c060", "normal", 0.6, size / 2)})}});
+    const Json layers = Json::array({fill("base", base, "normal", 1.0, size),
+                                     fill("tint", "#2060a080", "overlay", 0.8, size - 30),
+                                     fill("glow", "#ffffff30", "add", 0.5, size / 3), group,
+                                     fill("veil", "#20a06040", "normal", 0.8, size - 20)});
+    CommandResult r = p.registry.call(
+        "image.create", Json::object({{"path", kDoc}, {"width", size}, {"height", size}, {"layers", layers}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(p.model->open(kDoc));
+    p.model->select_layer("3/0");
+    REQUIRE(p.model->add_layer("pixels").ok);  // the painted one, between the two of the group
+    p.model->select_layer("3/1");
+    REQUIRE(p.model->layer("3/1")->name == "pixels");
+}
+
+TEST_CASE("the compose thread: a stroke inside a group with opacity, over blended layers") {
+    Project p(true);
+    make_blends(p, 200);
+    REQUIRE(p.frames_until([&] { return !p.feed->composing() && !p.feed->picture().pending(); }));
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.exact()) == 0);
+    REQUIRE(p.model->begin_stroke(false, brush(30), 30, 30));
+    p.model->stroke_to(170, 150);
+    REQUIRE(p.frames_until([&] { return p.feed->live() && !p.feed->composing() && !p.feed->picture().pending(); }));
+    p.settle();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
+    REQUIRE(p.model->end_stroke().ok);
+    REQUIRE(p.frames_until([&] {
+        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
+    }));
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.exact()) == 0);
+}
+
+TEST_CASE("the compose thread: frames and onion skin") {
+    Project p(true);
+    make_blends(p, 120, "#c0a06060");  // translucent: the ghosts show through it
+    REQUIRE(p.model->begin_stroke(false, brush(20), 20, 20));
+    REQUIRE(p.model->end_stroke().ok);
+    REQUIRE(p.model->add_frame(false).ok);
+    p.model->select_layer("3/1");
+    REQUIRE(p.model->begin_stroke(false, brush(20), 90, 90));
+    REQUIRE(p.model->end_stroke().ok);
+    const auto rest = [&] {
+        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
+    };
+    REQUIRE(p.frames_until(rest));
+    const Image second = p.of_state();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), second) == 0);
+    p.model->set_frame(0);
+    REQUIRE(p.frames_until(rest));
+    const Image first = p.of_state();
+    CHECK(worst_difference(first, second) > 0);
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), first) == 0);
+    p.model->set_frame(1);
+    p.model->set_onion(true);
+    REQUIRE(p.frames_until(rest));
+    CHECK(worst_difference(p.of_state(), second) > 0);  // the ghost of the frame before
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) == 0);
+    REQUIRE(p.model->begin_stroke(false, brush(10), 60, 30));
+    p.model->stroke_to(70, 50);
+    REQUIRE(p.frames_until(rest));
+    p.settle();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
+    p.model->cancel_stroke();
+}
+
+TEST_CASE("the Light preview is the picture lit through the normal layer, made off the thread") {
+    Project p(true);
+    make_blends(p, 96);
+    CommandResult r = p.registry.call(
+        "image.normal.generate", Json::object({{"path", kDoc}, {"from", "height"}, {"strength", 8}, {"name", "n"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(p.model->reload());
+    std::string normal;
+    for (const ImageLayerRow& row : p.model->layer_rows())
+        if (p.model->layer(row.path)->name == "n") normal = row.path;
+    REQUIRE_FALSE(normal.empty());
+    p.model->select_layer("3/1");
+    const auto rest = [&] {
+        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
+    };
+    REQUIRE(p.frames_until(rest));
+
+    NormalLight light;
+    light.point = true;
+    light.x = 20;
+    light.y = 30;
+    light.height = 40;
+    const Image map = [&] {
+        ImageDocument alone = p.model->layer_alone(normal);
+        ImageRenderOptions options = p.model->render_options(alone);
+        auto made = composite_image_document(alone, options);
+        REQUIRE(made.ok());
+        return std::move(made->image);
+    }();
+    ImageLight preview(true);
+    const auto next = [&](int maxSide) {
+        const std::uint64_t before = preview.revision();
+        return wait_for([&] {
+            preview.update(*p.model, normal, light, maxSide, p.feed->painted());
+            return preview.revision() != before && !preview.busy();
+        });
+    };
+    REQUIRE(next(640));
+    CHECK(worst_difference(preview.picture(), light_with_normal_map(p.model->shown_picture(), map, light, 0)) == 0);
+    light.x = 80;
+    REQUIRE(next(640));
+    CHECK(worst_difference(preview.picture(), light_with_normal_map(p.model->shown_picture(), map, light, 0)) == 0);
+
+    // a stroke shows in the lit picture while it goes, without a new composite
+    const Image before = preview.picture();
+    REQUIRE(p.model->begin_stroke(false, brush(20), 30, 30));
+    p.model->stroke_to(70, 70);
+    REQUIRE(p.frames_until([&] { return p.feed->live() && p.feed->painted() > 0 && !p.feed->composing(); }));
+    p.settle();
+    REQUIRE(next(640));
+    CHECK(worst_difference(preview.picture(), before) > 0);
+    CHECK(worst_difference(preview.picture(), light_with_normal_map(p.model->shown_picture(), map, light, 0)) == 0);
+    p.model->cancel_stroke();
+
+    // at a smaller size than the canvas, and a layer that does not exist says why
+    light.x = 48;
+    REQUIRE(next(48));
+    CHECK(preview.picture().width == 48);
+    preview.update(*p.model, "9", light, 48, p.feed->painted());
+    CHECK(preview.picture().empty());
+    CHECK_FALSE(preview.why().empty());
+}
+
+TEST_CASE("a layer thumbnail composed small shows what the layer composed whole shows; its stamp follows it") {
+    Project p(true);
+    const stdfs::path png = p.dir / "assets" / "art" / "blocks.png";
+    stdfs::create_directories(png.parent_path());
+    const auto write = [&](const Image& img) {
+        const std::vector<std::uint8_t> bytes = encode_png(img);
+        std::ofstream out(png, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    Image blocks = noise(128, 128, 3);  // blown up to 4x4 blocks: each pixel of the thumbnail is one block
+    Image big;
+    big.width = big.height = 512;
+    big.rgba.resize(std::size_t(512) * 512 * 4);
+    for (int y = 0; y < 512; ++y)
+        for (int x = 0; x < 512; ++x)
+            std::memcpy(&big.rgba[(std::size_t(y) * 512 + x) * 4],
+                        &blocks.rgba[(std::size_t(y / 4) * 128 + x / 4) * 4], 4);
+    write(big);
+    const Json pixels = Json::object({{"kind", "pixels"}, {"name", "blocks"}, {"source", "assets/art/blocks.png"}});
+    const Json group = Json::object(
+        {{"kind", "group"},
+         {"name", "g"},
+         {"layers",
+          Json::array({pixels, Json::object({{"kind", "fill"},
+                                             {"name", "tint"},
+                                             {"color", "#ff000080"},
+                                             {"blend", "multiply"},
+                                             {"opacity", 0.5},
+                                             {"width", 256},
+                                             {"height", 256}})})}});
+    CommandResult r = p.registry.call(
+        "image.create",
+        Json::object({{"path", kDoc}, {"width", 512}, {"height", 512}, {"layers", Json::array({group, pixels})}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(p.model->open(kDoc));
+
+    ImageDocument shell = p.model->doc();
+    shell.layers.clear();
+    const ImageRenderOptions options = p.model->render_options(p.model->doc());
+    for (const char* path : {"0", "1"}) {
+        CAPTURE(path);
+        const Image thumb = image_layer_thumb(shell, *p.model->layer(path), options);
+        REQUIRE(thumb.width == 128);
+        REQUIRE(thumb.height == 128);
+        ImageDocument alone = p.model->layer_alone(path);
+        auto whole = composite_image_document(alone, options);
+        REQUIRE(whole.ok());
+        Image picked;
+        picked.width = picked.height = 128;
+        picked.rgba.resize(std::size_t(128) * 128 * 4);
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x)
+                std::memcpy(&picked.rgba[(std::size_t(y) * 128 + x) * 4],
+                            &whole->image.rgba[(std::size_t(y * 4 + 2) * 512 + x * 4 + 2) * 4], 4);
+        CHECK(worst_difference(thumb, picked) <= 2);
+    }
+
+    const std::string dir = options.projectDir;
+    const Json layer = *p.model->layer_json("1");
+    const std::uint64_t stamp = image_layer_stamp(layer, dir, 1);
+    CHECK(image_layer_stamp(layer, dir, 1) == stamp);
+    CHECK(image_layer_stamp(layer, dir, 2) != stamp);
+    Json renamed = layer;
+    renamed["x"] = 3;
+    CHECK(image_layer_stamp(renamed, dir, 1) != stamp);
+    write(noise(16, 16, 9));  // the file the layer names: another size, whatever the file clock says
+    CHECK(image_layer_stamp(layer, dir, 1) != stamp);
+    CHECK(image_layer_stamp(*p.model->layer_json("0"), dir, 1) != stamp);
 }

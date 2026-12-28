@@ -97,10 +97,10 @@ void ImageLight::update(ImageModel& model, const std::string& normalLayer, const
         baseKey_ = baseKey;
         base_ = std::make_shared<const Image>(sampled(shown, scale));
     }
-    NormalLight small = light;  // the lamp in the sampled picture's pixels
-    small.x *= scale;
-    small.y *= scale;
-    small.height *= scale;
+    NormalLight lamp = light;  // the lamp in the sampled picture's pixels
+    lamp.x *= scale;
+    lamp.y *= scale;
+    lamp.height *= scale;
 
     std::optional<ImageDocument> alone;  // the normal layer, when it has to be drawn again
     ImageRenderOptions options;
@@ -111,7 +111,7 @@ void ImageLight::update(ImageModel& model, const std::string& normalLayer, const
     }
     const bool here = !threaded_ || (alone && !options.keepProjectRoot);
     auto make = [normalKey, base = base_, kept = normal_, keptError = normalError_, alone = std::move(alone), options,
-                 small, scale](const std::atomic<bool>& cancel) {
+                 lamp, scale](const std::atomic<bool>& cancel) {
         Made made;
         made.normalKey = normalKey;
         made.normal = kept;
@@ -131,7 +131,7 @@ void ImageLight::update(ImageModel& model, const std::string& normalLayer, const
             if (made.error.empty()) made.error = "The normal layer does not draw.";
             return made;
         }
-        made.lit = light_with_normal_map(*base, *made.normal, small, 0);
+        made.lit = light_with_normal_map(*base, *made.normal, lamp, 0);
         return made;
     };
     // A worker may compose only while the project root is this project (ImageModel::render_options).

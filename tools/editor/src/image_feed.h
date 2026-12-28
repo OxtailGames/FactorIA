@@ -30,6 +30,7 @@ public:
     // Changes when this class writes into the model's shown picture (a gesture's rectangles, or their return when it is
     // given up): with ImageModel::revision(), "the picture on screen is another one".
     std::uint64_t painted() const { return painted_; }
+    ImageComposer& composer() { return composer_; }  // tests
     bool composing() const { return composer_.busy(); }  // a whole composite or a stack is on its way
     bool live() const { return fast_; }                  // the gesture is composed by rectangles
     const std::string& error() const { return error_; }
