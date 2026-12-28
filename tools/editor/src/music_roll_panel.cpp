@@ -586,6 +586,7 @@ bool MusicPanel::RollTool::press(toolui::CanvasPoint at, std::uint8_t modifiers,
         } else if (!p.selected_[*hit]) {
             p.select_only(*hit);
         }
+        if (!p.selected_[*hit]) return true;  // Shift took it out: it is not to be dragged, nor the others by it
         // The drag that starts here takes what is selected, with Shift too.
         p.drag_ = resize ? Drag::Resize : Drag::Move;
         p.dragNote_ = *hit;

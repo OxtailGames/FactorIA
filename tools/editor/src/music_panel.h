@@ -210,6 +210,7 @@ private:
     // An edit asked for while the tree is being declared, made once it is closed: what is being declared holds
     // references into the song, and an edit replaces it.
     void later(const MusicHost& host, std::function<MusicEditOutcome()> edit);
+    void then(std::function<void()> act);  // after what this build was already asked to do
 
     // The piano roll (music_roll_panel.cpp).
     void sync_roll(const MusicModel& m);

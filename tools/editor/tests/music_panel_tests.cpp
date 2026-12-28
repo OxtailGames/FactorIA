@@ -391,4 +391,50 @@ TEST_CASE("the Music panel: what a track plays is edited when the text is kept, 
     w.settle();
     CHECK(w.edits == 3);
     CHECK(w.model->json()["sections"][0]["play"][track] == "rest*3");
+
+    // A quick tap on a button (down and up before a frame) takes the focus from the field: both edits are made.
+    w.panel.show_tab(MusicPanel::Tab::Arrangement);
+    w.shell->ui().invalidate();
+    w.settle();
+    const auto tap = [&](const std::string& button) {
+        const toolui::Node* found = w.node(button);
+        REQUIRE_MESSAGE(found, button);
+        const fa::Vec2 at{found->rect.x + found->rect.w * 0.5f, found->rect.y + found->rect.h * 0.5f};
+        w.time += 1.0;
+        (void)w.shell->ui().feed(InputEvent::move(at.x, at.y, w.time));
+        (void)w.shell->ui().feed(InputEvent::down(at.x, at.y, w.time));
+        (void)w.shell->ui().feed(InputEvent::up(at.x, at.y, w.time));
+        w.settle();
+    };
+    type("rest*4");
+    tap("mus:sec_down:" + section);
+    CHECK(w.edits == 5);
+    CHECK(w.model->doc()->sections[1].name == section);
+    CHECK(w.model->json()["sections"][1]["play"][track] == "rest*4");
+}
+
+TEST_CASE("the Music panel: Shift and a click take a note out of the selection, and drag nothing") {
+    Window w;
+    w.create();
+    const int pitch = w.panel.pitch_top() - 3;
+    w.drag(w.note_at(1200, pitch), w.note_at(1700, pitch));
+    w.drag(w.note_at(2900, pitch - 2), w.note_at(3400, pitch - 2));
+    const std::string before = w.model->json().dump();
+    const int edits = w.edits;
+    const auto shift_drag = [&](fa::Vec2 from, fa::Vec2 to) {
+        w.time += 1.0;
+        w.send(InputEvent::move(from.x, from.y, w.time));
+        w.send(InputEvent::down(from.x, from.y, w.time, toolui::PointerButton::Primary, toolui::mods::kShift));
+        w.send(InputEvent::move(to.x, to.y, w.time, toolui::mods::kShift));
+        w.send(InputEvent::up(to.x, to.y, w.time, toolui::PointerButton::Primary, toolui::mods::kShift));
+    };
+    const fa::Vec2 first = w.note_at(1100, pitch), second = w.note_at(2900, pitch - 2);
+    w.press_at(first);
+    w.release_at(first);
+    shift_drag(second, second);
+    REQUIRE(w.panel.selected_count() == 2);
+    shift_drag(second, w.note_at(2900, pitch - 5));
+    CHECK(w.panel.selected_count() == 1);
+    CHECK(w.edits == edits);
+    CHECK(w.model->json().dump() == before);
 }

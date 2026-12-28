@@ -97,7 +97,19 @@ toolui::ButtonProps limited(Text name, bool edit, bool possible, Text limit) {
 }  // namespace
 
 void MusicPanel::later(const MusicHost& host, std::function<MusicEditOutcome()> edit) {
-    act_ = [this, &host, edit = std::move(edit)] { report(host, edit()); };
+    then([this, &host, edit = std::move(edit)] { report(host, edit()); });
+}
+
+void MusicPanel::then(std::function<void()> act) {
+    // One build can ask for two things: a tap on a button also takes the focus from a text, which keeps it.
+    if (!act_) {
+        act_ = std::move(act);
+        return;
+    }
+    act_ = [first = std::move(act_), second = std::move(act)] {
+        first();
+        second();
+    };
 }
 
 void MusicPanel::keep_typed(const MusicHost& host) {
@@ -113,9 +125,13 @@ void MusicPanel::keep_typed(const MusicHost& host) {
                                           {"section", typed.section},
                                           {"track", typed.track},
                                           {"entries", empty ? Json() : Json(typed.value)}});
+        // The text goes first: a button of this same build may move or remove its section.
+        std::function<void()> asked = std::move(act_);
+        act_ = nullptr;
         later(host, [model, change, label = "Arrange " + typed.track + " in " + typed.section] {
             return model->edit(label, Json::array({change}));
         });
+        if (asked) then(std::move(asked));
     }
 }
 
@@ -320,11 +336,11 @@ void MusicPanel::declare_sections(toolui::Ui& ui, const MusicHost& host) {
             }
             op["play"] = playing;
         }
-        act_ = [this, &host, model, op] {
+        then([this, &host, model, op] {
             const MusicEditOutcome out = model->edit("Add section " + newSection_, Json::array({op}));
             report(host, out);
             if (out.ok && model->doc()) newSection_ = model->free_name("section", section_names(*model->doc()));
-        };
+        });
     }
     ui.close();
 
@@ -576,11 +592,11 @@ void MusicPanel::declare_strips(toolui::Ui& ui, const MusicHost& host) {
            110.0f, "editor.music.instrument"_k, edit, &what);
     if (button(ui, "add", "mus:add_track", plain("editor.music.addTrack"_k, edit))) {
         const Json change = Json::object({{"op", "add_track"}, {"track", newTrack_}, {"instrument", newInstrument_}});
-        act_ = [this, &host, model, change] {
+        then([this, &host, model, change] {
             const MusicEditOutcome out = model->edit("Add track " + newTrack_, Json::array({change}));
             report(host, out);
             if (out.ok && model->doc()) newTrack_ = model->free_name("track", track_names(*model->doc()));
-        };
+        });
     }
     ui.close();
 }
