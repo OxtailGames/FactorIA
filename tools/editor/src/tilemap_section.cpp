@@ -225,7 +225,9 @@ void TilemapSection::declare_tile(toolui::Ui& ui, const TilemapHost& host) {
             panel_note(ui, "no-tileset",
                        Text("editor.tilemap.badTileset"_k,
                             Json{{"path", host.map->tileset},
-                                 {"why", tileset->problem.empty() ? std::string("tileSize is zero") : tileset->problem}}),
+                                 {"why", tileset->problem.empty()
+                                             ? std::string("tileSize cuts it into no tiles, or into more than 16,777,216")
+                                             : tileset->problem}}),
                        true);
         // no picture to click on: the index by hand
         tool_row(ui, "tile-row", "editor.tilemap.tileIndex"_k);
