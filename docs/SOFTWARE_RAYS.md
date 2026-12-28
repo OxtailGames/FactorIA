@@ -90,4 +90,4 @@ pictures), or leave it to the quality presets of your game to turn on: a script 
 - It draws nothing in the eyes of an XR view.
 - One traced world is shared by all cameras of a frame, centred on the first.
 
-How it is built: [the design page](design/ARCHITECTURE_SOFTWARE_RAYS.md).
+How it is built: [the design page](design/ARCHITECTURE_SOFTWARE_RAYS.md) (repository only, not in the binary).
