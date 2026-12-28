@@ -483,7 +483,7 @@ panel that is ported, comes or goes changes both.
 | Particles | ImGui panel | opens with its file or the selection |
 | Level generator | ImGui panel | right panel, with the selection |
 | Post-processing | ImGui panel | right panel, with the selection |
-| Graph | ImGui panel | opens with its file or the selection |
+| Graph | toolkit panel | opens with its file or the selection |
 | Scene settings | ImGui panel | right panel, on the level's name |
 | Lightmap | ImGui panel | right panel, on the level's name |
 | Terrain tool | ImGui panel | right panel, with the selection |
