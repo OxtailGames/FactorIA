@@ -2776,6 +2776,7 @@ public:
     std::map<std::string, ai::RoleConfig> aiRolesEdit_;  // the roles being edited in the Roles tab
     std::set<std::string> aiRolesTyping_;                // roles whose model is a text box (Other... picked)
     bool showAiSettings_ = false, aiSettingsFocus_ = false;
+    bool aiSettingsAside_ = false;  // a jump to a page of Settings rolls that window up, not to lie over the page
     int aiSettingsTab_ =
         0;  // tab to select next frame in the AI settings window: 0 none, 1 Roles, 2 Assets, 3 External tools, 4 Extensions, 5 Agents
     struct

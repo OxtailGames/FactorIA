@@ -329,8 +329,10 @@ void Editor::draw_ai_settings_window() {
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (aiSettingsFocus_) {
         ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
         aiSettingsFocus_ = false;
     }
+    if (std::exchange(aiSettingsAside_, false)) ImGui::SetNextWindowCollapsed(true);
     bool open = true;
     d.title = ai_settings_title(projectMode, projectName_);
     const std::string windowTitle = d.title + "###AiSettings";

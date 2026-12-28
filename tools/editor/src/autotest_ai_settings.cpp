@@ -787,7 +787,10 @@ void Editor::at_section_D2(AtScript& at) {
         });
         step(3, [this] {
             at_check(settings_dock().window.page() == "tools", "External tools opens Settings > Tool servers");
-            showAiSettings_ = false;  // the old window lies over the panel; its draft stays
+            const ImGuiWindow* old = ImGui::FindWindowByName("###AiSettings");
+            at_check(old && old->Collapsed && showAiSettings_,
+                     "...and the old window is rolled up, so that it does not lie over the page");
+            showAiSettings_ = false;  // out of the way of the clicks below; its draft stays
         });
         step(4, [this] {
             at_check(settings_dock().tools.servers.empty(), "no tool server yet");
