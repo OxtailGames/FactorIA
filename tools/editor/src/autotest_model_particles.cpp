@@ -281,9 +281,9 @@ void Editor::at_section_P3(AtScript& at) {
         // A key of a curve is dragged from where it is: a view nobody has touched is fitted again to the first key.
         auto drag_key = [this, &step, ps](const std::string& name, const std::string& key, Vec2 by) {
             step(2, [this, name, key, ps] {
-                for (const auto& [at, id] : particle_.panel->nodes()) {
-                    if (at != name) continue;
-                    const auto point = toolui::registry_point(shell_->ui(), id + "/" + key);
+                for (const auto& [named, nodeId] : particle_.panel->nodes()) {
+                    if (named != name) continue;
+                    const auto point = toolui::registry_point(shell_->ui(), nodeId + "/" + key);
                     at_check(point.ok(), "the curve '" + name + "' has the key " + key);
                     ps->start = point.ok() ? Vec2{point.value().x / dpi_, point.value().y / dpi_} : Vec2{-100, -100};
                 }

@@ -143,7 +143,7 @@ struct Rig {
         const auto parts = model().parts();
         const Rect r = ui().last_rect(fx().panel->timeline_id());
         REQUIRE(r.h > 0.0f);
-        const float y = toolui::kTimelineRuler + toolui::kTimelineRow * (float(row) + 0.5f);
+        const auto y = float(toolui::kTimelineRuler + toolui::kTimelineRow * (float(row) + 0.5f));
         const auto at = fx().panel->time_px(ui(), parts.at(std::size_t(row)).at + 0.01, double(y / r.h));
         REQUIRE(at);
         click_at(*at);
