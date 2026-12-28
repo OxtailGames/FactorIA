@@ -261,7 +261,7 @@ void Renderer::Impl::free_stereo_images() {
 // `src` (the part `region` of it, in uv: x, y, width, height) over the whole of `dst`, stored as `src` is (GL: bottom row
 // first). `decode`: `dst` is an sRGB format, which encodes what is written to it.
 void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label,
-                               bool decode, bool premultiplied) {
+                               bool decode, bool premultiplied, bool texelForTexel) {
     PassDesc p = pass_into(dst, label);
     p.colorLoad = gpu::LoadAction::DontCare;
     p.colorStore = gpu::StoreAction::Store;
@@ -271,7 +271,8 @@ void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Ve
     gpu::Bindings b;
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
     b.views[VIEW_blit_tex] = src;
-    b.samplers[SMP_blit_smp] = gpu.sampler(SamplerKind::Linear);
+    // A copy of the same size takes each texel as it is: filtering, however little off its centre, mixes in the next.
+    b.samplers[SMP_blit_smp] = gpu.sampler(texelForTexel ? SamplerKind::Nearest : SamplerKind::Linear);
     cl.set_bindings(b);
     blit_blit_vs_params_t u{};
     u.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;  // 0 turns the picture upside down on GL
@@ -419,8 +420,8 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
 void Renderer::Impl::hand_to_runtime(gpu::Image image, gpu::NativeState state) {
     // The explicit backends track states: a runtime takes a colour image back as RENDER_TARGET /
     // COLOR_ATTACHMENT_OPTIMAL and a depth image as DEPTH_WRITE / DEPTH_STENCIL_ATTACHMENT_OPTIMAL.
-    const gpu::Backend backend = gpu.device().backend();
-    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return;
+    const gpu::Backend api = gpu.device().backend();
+    if (api != gpu::Backend::D3d12 && api != gpu::Backend::Vulkan) return;
     const gpu::NativeUse use{image, {}, state};
     gpu::CommandList& list = gpu.commands();
     if (list.begin_native({&use, 1})) {
@@ -456,10 +457,12 @@ bool RendererDeviceAccess::copy_eye(Renderer& renderer, int eye, gpu::Image imag
     target.format.color = format;
     // The eye's picture holds display values and `format` is an sRGB one: the same bytes end up in the image. Seeing
     // through, its colour is premultiplied and the decode is of the straight colour.
+    const Target& picture = im->eyeImage[std::size_t(eye)];
     if (im->see_through())
-        im->seeThroughFx.decode(im->gpu, target, im->eyeImage[std::size_t(eye)].texView);
+        im->seeThroughFx.decode(im->gpu, target, picture.texView);
     else
-        im->blit_into(target, im->eyeImage[std::size_t(eye)].texView, false, Vec4{}, "eye-submit", true);
+        im->blit_into(target, picture.texView, false, Vec4{}, "eye-submit", true, false,
+                      picture.w == width && picture.h == height);
     im->hand_to_runtime(image);
     return true;
 }

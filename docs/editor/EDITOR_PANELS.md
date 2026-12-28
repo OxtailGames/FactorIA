@@ -88,7 +88,8 @@ and the count line says so when a project has more.
 ## Image panel
 
 Panels > Image opens the Image panel; double-clicking a `*.image.json` in the Project panel opens that document in it
-([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time.
+([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time. Tools are on the left, the
+canvas in the middle and layers, art tools, inspector and art check in a column on the right.
 Every edit runs the same `image.*` command an AI would call (`image.layer.*`, `image.paint`, `image.select`, `image.edit`) and the
 brush, fill and transform use the code of `fa/tooling/image_paint.h`, so a stroke, a fill or a selection made with the mouse is the
 same pixels the command writes. The picture on the canvas is drawn by the one compositor (`composite_image_document`), never a second
@@ -134,8 +135,8 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
   lamp is, **Strength** how strongly the normals change the colour and **Flip green** reads a DirectX map. It is a look
   only: it writes nothing, adds no undo step and stays on while you paint on the normal layer (a stroke in progress on
   the normal layer, or an operation you are still previewing there, shows in the lit picture once it is applied; the
-  rest of the picture is live). The lit picture is made on the CPU from at most 640 pixels on the long side, so a big
-  document lights as fast as a small one; the preview says why when there is no picture to light (no layer picked, a
+  rest of the picture is live). The lit picture is made on the CPU from at most 640 pixels on the long side, on a thread
+  of its own, so it trails a stroke by a little and a big document lights as fast as a small one; the preview says why when there is no picture to light (no layer picked, a
   layer with no pixels...).
 - **Provider pictures.** Under the layer list, **Inpaint selection...** and **Generate layer...** ask for a prompt and make what
   `image.inpaint` and `image.generate_layer` make ([IMAGES.md](../IMAGES.md), "Pictures from a provider"): the plan (provider, selection,
@@ -149,9 +150,10 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
 - **Transform** shows a box with eight handles around the selected pixels (or the whole layer without a selection): drag a handle to
   scale, inside the box to move, outside it to rotate; Shift keeps the aspect ratio or snaps the angle to 15 degrees. The numeric
   fields of the options bar do the same by value, and the **Nearest** box chooses hard pixel edges (on by default in a document with a
-  palette) or smooth ones. **Apply** (or Enter) runs `image.edit` once, **Cancel** (Esc) drops it. It works on the pixels of a
+  palette) or smooth ones. **Apply** (or Enter) runs `image.edit` once, **Cancel** (Esc) drops it. Enter and Esc, here and for
+  a polygon, work with the keyboard anywhere in the panel or the pointer over the canvas. It works on the pixels of a
   `pixels` layer only; for another kind the status line says to convert the layer first.
-- **Layers** (right column, top layer first): a kind badge, an eye (visible), a padlock (locked), the name (double-click to rename),
+- **Layers** (right column, top layer first): a small picture of the layer (made again when that layer changes), a kind badge, an eye (visible), a padlock (locked), the name (double-click to rename),
   a triangle that opens or closes a group; drag a row to reorder it or to drop it into a group; **+ Add** (pixels, indexed, fill,
   gradient, text, group, adjustment), **Duplicate** and **Remove**. The lock and the open/closed state of a group are kept for this
   editor session only, by layer name: they are not in the document. Procedural, svg and provider layers are added with the Console
@@ -172,10 +174,14 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
   transform is one step, and one slider drag is one step. An undo puts back the files the edit changed (the document, the PNGs of
   the layers, the stored selection) from a table the panel keeps in memory; a step of another document opens that document first. The
   editor's stacks hold only a pointer to the step, so the files are not part of a scene's undo history on disk.
-- **Speed.** While a stroke, a slider or a transform is live, the shared compositor draws the document with the changing layer taken
-  from memory instead of its PNG on disk, and nothing is written until the gesture ends. The layers under the one being edited are
-  composited once and reused for every frame of the gesture (the layers above it, and the whole picture when the edited layer is
-  clipped or the onion skin is on, are drawn each time). The status line shows the last composite time in ms.
+- **Speed.** A live stroke, slider or transform writes nothing until it ends, and a thread of its own composes the document.
+  A stroke on a `pixels` or `indexed` layer is blended over the rectangles it touched only, between flattened copies of what is
+  under and above that layer, made when the layer is selected. That needs a layer without effects, adjustments, masks or clip,
+  inside plain unmoved groups if any, nothing above it but `normal` layers and no onion skin. The stroke shown is within one
+  level of the composed picture (on a canvas so large that the copies would take over 512 MB at 16 bits a channel they are kept
+  at 8, and it can differ by a few levels) and the composed one replaces it when the gesture ends. Anything else shows whole
+  pictures, the latest state first, so on a big document the canvas trails the mouse. The status line shows the last composite
+  time in ms.
 - **Art tools.** The **Art tools** header in the side column (folded until opened) holds the actions that turn a rough picture into clean art;
   every one acts on the selected layer, runs the command an AI would call and is ONE undo step:
   - **Detect pixel grid** runs `image.detect_pixel_grid` and shows the cell size, the offset, the number of art pixels and the confidence, or
@@ -188,12 +194,15 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
     selected one (named "<layer> clean" / "<layer> keyed", its PNG in the document's `.layers` folder) and hide the layer they came from. They
     are for a one-time fix of a finished picture; for a change that stays editable and follows every frame, add the `cleanEdges` or
     `removeBackground` effect to the layer instead (the tooltips say so). They refuse a group, an adjustment and a document with frames.
-  - **Check art** bakes the document and opens the **Art check** window.
-- **Art check window.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
+  - **Check art** bakes the document and opens the **Art check** section of the column.
+- **Art check.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
   rule that does not pass, its hint. A rule that carries a fix has a button named by the fix (for example "Remove the light halo"); a click
   runs the fix's own command with its own arguments (`image.clean_edges` writes `<name>.clean.png` next to the picture and leaves the
-  original alone), the window moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
-  the picture. The window also opens from **Check art** in the right-click menu of a texture in the Project panel.
+  original alone), the section moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
+  the picture. It also opens from **Check art** in the right-click menu of a texture in the Project panel.
+- **Eyedropper.** The colour pickers here and in the Inspector have a dropper button: the next press picks the colour
+  under it, from the image canvas where the press is on it, else from the scene's picture (what the game drew, without the gizmos); a press
+  on neither picks nothing. The arrows move the cursor (Shift: by 10) and Enter picks; Esc gives the dropper up.
 - **Field help.** The inspector's `cleanEdges` and `removeBackground` effect fields show their doc string (the one of the command's property) as
   a tooltip.
 
@@ -285,11 +294,12 @@ the file again by itself when it changes on disk and no gesture is running.
 - **Toolbar.** The sound (a menu of the project's patches, documents and recordings), **Save + bake**, **Replace foreign file** (bake
   over a WAV the engine did not make; off by default), **Reload**.
 - **Waveform.** Drag to select a range, Shift-drag or middle-drag to pan, the wheel to zoom (Shift + wheel scrolls), click to place the play cursor.
-  **-**, **+**, **Fit** and **To selection** zoom too. The playhead moves while it plays. A **Spectrogram** (frequency against time) can
-  be shown under it, and the measurements (length, LUFS, peak, true peak, centroid, dominant band) are listed from the rendered samples.
-- **Transport.** Play / Stop (Space while the panel has focus), **Loop** and **Selection** (play only the selected range). Playback goes
+  **Zoom out**, **Zoom in**, **Fit** and **To selection** zoom too. The playhead moves while it plays. A **Spectrogram** (frequency against time)
+  can be shown under it, and the measurements (LUFS, peak, true peak, length, centroid, rise, clipped samples, loop seam) are listed from the
+  rendered samples.
+- **Transport.** Play / Stop (Space while the panel has the keyboard; over the waveform Space held pans with the pointer, and plays when let go), **Loop** and **Selection** (play only the selected range). Playback goes
   through the engine's audio mixer; on a machine with no audio device the null device is advanced by the panel so the playhead still runs.
-- **Macros.** One knob per macro of the patch (`brightness`, `tail`, ...) with the macro's doc as tooltip; drag up and down (Shift for fine steps, double click for 0); the
+- **Macros.** One slider per macro of the patch (`brightness`, `tail`, ...) with the macro's doc as tooltip; drag it (double click for 0); the
   edit is debounced and kept as one `sfx.tweak` undo step.
 - **Inspector.** Every field of the patch, taken from `schemas/sfx.schema.json`, so a new field of the format appears with its
   description, minimum, maximum and default as the tooltip. Lists (layers, oscillators, effects, modulators, variations) can be
@@ -299,7 +309,7 @@ the file again by itself when it changes on disk and no gesture is running.
   heard in turn. **Same loudness** matches their levels by the measured LUFS so the louder one does not win. **Swap** exchanges the slots.
 - **Audio documents.** The chain of steps is a list: add a step of any type, move it up or down, switch it off, hear the chain up to
   it, remove it, and edit its fields. A `loop` step shows two draggable markers on the waveform, the loop start and the loop end.
-  The source and the output are shown with the recipe's freshness.
+  The source file, the output format and the channel count stand above the steps.
 
 **Autotest.** Section K3 of `fa_editor_autotest` opens a patch, drags a macro knob (one undo step, a brighter centroid), plays and stops,
 selects and zooms the waveform, adds variations and compares A and B with and without level matching, undoes and redoes, saves
@@ -320,24 +330,24 @@ the song is rendered again on a worker thread (the last request wins) and the ne
 changes on disk (an AI's edit, another editor) and no gesture is running; the undo steps stay.
 
 - **Toolbar.** The song (a menu of the project's `*.song.json`), **Save + bake** (Ctrl+S while the panel has the keyboard), **Replace foreign file**
-  (bake over a WAV the engine did not make; off by default), **Reload**, and the last edit's name ("Undo: Mute arp").
-- **Transport.** Play / Stop (Space), the **section** menu, **Play section** (starts at the first pass of that section: a section is the granularity of
+  (bake over a WAV the engine did not make; off by default), **Reload**, and the panel's status line (the last edit's name, "Undo: Mute arp").
+- **Transport.** Play / Stop (Space while the panel has the keyboard), the **section** menu, **Play section** (starts at the first pass of that section: a section is the granularity of
   play-from-here), **Loop** (the section plays again and again), the **intensity** slider with **Calm** (0), **Tense** (0.5) and **Intense** (1) buttons, and the
   gain of each layer as a row of bars. The position reads `bar 3 beat 2  00:05.4  loop`; a playhead runs through the roll and the grid while it plays. On a
-  machine with no audio device the null device is advanced by the panel so the playhead still runs. Edits wait while it plays: Stop first.
+  machine with no audio device the null device is advanced by the panel so the playhead still runs. While the game runs the song cannot be edited: stop it first.
 - **Piano roll.** The tracks' patterns as notes on a keyboard. Click and drag on empty space to **draw** a note (it takes the snap length and stretches as you drag),
-  drag a note to **move** it (with the other selected notes), drag its right edge to **resize** it, right click or Delete to **delete**, Shift-click to add to the
-  selection. **Snap** (1/4 to 1/32 and triplets) and the **velocity** a new note gets are in the roll's toolbar, **Scale** shades the rows outside the song's key and mode,
-  **-/+** zoom and **Up/Down** an octave. A **velocity lane** under the roll sets a note's velocity by dragging its bar. A drag is a working copy: letting go makes ONE `music.edit set_pattern`
+  drag a note to **move** it (with the other selected notes), drag its right edge to **resize** it, right click, **Delete** or the Delete key to **delete**,
+  Shift-click to add to the selection. **Snap** (1/4 to 1/32 and triplets) and the **velocity** a new note gets are in the roll's toolbar, **Scale** shades the rows outside the song's key and mode,
+  **-/+** zoom and **Up/Down** an octave. Only the notes in sight are drawn. A **velocity lane** under the roll sets a note's velocity by dragging its bar. A drag is a working copy: letting go makes ONE `music.edit set_pattern`
   with the notes as a list, so it is ONE undo step. The playhead of the pattern shows when the track plays it. The pattern menu, **New pattern**, **Remove pattern** and the bars
-  **-/+** change the pattern; **Insert chord** (a name such as `Am7`) adds the chord's notes at the yellow cursor, **Arpeggio** and **Bass line** replace the pattern with a
+  **-/+** change the pattern; **Insert chord** (a name such as `Am7`) adds the chord's notes at the cursor (where the roll was last clicked), **Arpeggio** and **Bass line** replace the pattern with a
   generated one over a progression.
 - **Drums.** A kit track's patterns as a grid: one row per lane, one cell per step. A click on a cell steps it through hit, accent, ghost note and empty, a right click clears it; the step value
   (`4` to `32` and triplets) and the bars are set above it, **Add lane** / **Remove last lane**, **Clear**, and **Generate** a groove in a style (`music.drums`, with a tom fill).
-- **Arrangement.** The sections in order with their kind, the **repeat** count (**-** / **+**), **up** / **down**, **remove**, **play**, and **Add section**; under each, what every
+- **Arrangement.** A timeline with a row per track and a clip for each pattern that plays, then the sections in order with their kind, the **repeat** count (**-** / **+**), **up** / **down**, **remove**, **play**, and **Add section**; under each, what every
   track plays there (the pattern names, `a a b*2`, or `rest`) and a **muted** box that silences the track in that section only. **Layers** lists the song's layers with the intensity each fades in at
   and the tracks in it; **Add layer** makes one.
-- **Mixer.** One strip per track: volume, pan, **M**ute, **S**olo, its sends to the buses, its effects chain (add and remove any effect the engine has, with every field
+- **Mixer.** Level meters of each rendered stem and of the mix (read ten times a second while the song plays), then one strip per track: volume, pan, **Mute**, **Solo**, its sends to the buses, its effects chain (add and remove any effect the engine has, with every field
   and its range from `audio_step_types()`), and the instrument. **Buses** with volume, mute and effects; the **master** with the song volume, the limiter and its ceiling, the
   loudness target (`style`, `off` or a LUFS number) and **Measure loudness** (`music.mix`: LUFS and peak of the whole mix).
 

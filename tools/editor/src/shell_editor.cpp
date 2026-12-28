@@ -108,7 +108,10 @@ void Editor::build_shell() {
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     shell_->set_panel_body("console", [this] { declare_log_panel(); });
+    shell_->set_panel_body("sound", [this] { declare_sound_panel(); });
+    shell_->set_panel_body("music", [this] { declare_music_panel(); });
     shell_->set_panel_body("ai", [this] { declare_ai_panel(); });
+    shell_->set_panel_body("image", [this] { declare_image_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

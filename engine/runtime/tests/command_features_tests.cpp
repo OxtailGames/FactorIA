@@ -218,7 +218,9 @@ TEST_CASE("command features: an engine starts without an error about a command i
     // would be reported as missing each time that player starts.
     TempProject p;
     for (const FeatureSet& profile : {FeatureSet::full(), FeatureSet::playable()}) {
-        if (kFeaturesFixed && !(profile == player_features())) continue;
+        if constexpr (kFeaturesFixed) {
+            if (!(profile == player_features())) continue;
+        }
         ProfileScope scope(profile);
         Engine e;
         std::string err;

@@ -12,6 +12,8 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "music_panel.h"
+#include "sound_panel.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -97,12 +99,13 @@ void Editor::at_section_K3(AtScript& at) {
             at_check(m.kind() == SoundKind::Patch && m.valid(), "the panel opened the coin patch");
             at_check(m.current() && m.current()->lufs > -60 && m.current()->seconds > 0.05,
                      "...rendered it and measured it");
-            at_check(sound_.waveW > 100 && sound_.waveH > 40, "...and the waveform is on screen");
+            at_check(sound_screen_pos(sound_.panel->shown_seconds(), 1.0).x - sound_screen_pos(0.0, 0.0).x > 100,
+                     "...and the waveform is on screen");
             at_check(at_visible("snd:knob:brightness") && at_visible("snd:save") && at_visible("snd:ab_a") &&
                          at_visible("snd:spectrogram"),
                      "...with its knobs, A/B, Save and spectrogram");
             at_check(at_visible("snd:field:/length"), "...and the inspector lists the patch's fields");
-            at_check(m.current() && m.current()->spectrogram.columns > 0 && sound_.specView != 0,
+            at_check(m.current() && m.current()->spectrogram.columns > 0 && sound_.panel->spectrogram_picture() != 0,
                      "...the spectrogram has its texture");
             ks->centroid = m.current() ? m.current()->centroidHz : 0.0;
         });
@@ -143,41 +146,55 @@ void Editor::at_section_K3(AtScript& at) {
 
         // ---- play on the null device: the playhead moves; stop. Looped: a slow frame (MSVC Debug) can play a short sound
         // to its end before the Stop click, which would then start it again.
-        step(2, [this] { sound_.loopPlay = true; });
+        click_widget("snd:loop");
         click_widget("snd:play");
         wait_until([this] { return sound_.player && sound_.player->playing() && sound_.player->position() > 0.005; });
         step(2, [this, ks] {
-            at_check(sound_.player->playing() && sound_.heard == 3,
+            at_check(sound_.player->playing() && sound_.panel->heard() == 3,
                      "Play started the sound and the playhead is moving");
             ks->position = sound_.player->position();
         });
         click_widget("snd:play");
-        step(3, [this] {
-            at_check(!sound_.player->playing(), "Stop stopped it");
-            sound_.loopPlay = false;
-        });
+        step(3, [this] { at_check(!sound_.player->playing(), "Stop stopped it"); });
+        click_widget("snd:loop");  // and no loop for what follows
 
         // ---- a drag on the waveform selects, To selection zooms
-        step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, sound_screen_pos(sound_.shownSeconds * 0.2, 0.5)); });
-        step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, sound_screen_pos(sound_.shownSeconds * 0.2, 0.5)); });
-        step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, sound_screen_pos(sound_.shownSeconds * 0.4, 0.5)); });
-        step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, sound_screen_pos(sound_.shownSeconds * 0.6, 0.5)); });
-        step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, sound_screen_pos(sound_.shownSeconds * 0.6, 0.5)); });
+        step(2, [this] {
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, sound_screen_pos(sound_.panel->shown_seconds() * 0.2, 0.5));
+        });
+        step(2, [this] {
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, sound_screen_pos(sound_.panel->shown_seconds() * 0.2, 0.5));
+        });
+        step(2, [this] {
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, sound_screen_pos(sound_.panel->shown_seconds() * 0.4, 0.5));
+        });
+        step(2, [this] {
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, sound_screen_pos(sound_.panel->shown_seconds() * 0.6, 0.5));
+        });
         step(3, [this] {
-            at_check(sound_.hasSelection &&
-                         std::abs(sound_.sel0 - sound_.shownSeconds * 0.2) < sound_.shownSeconds * 0.03 &&
-                         std::abs(sound_.sel1 - sound_.shownSeconds * 0.6) < sound_.shownSeconds * 0.03,
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, sound_screen_pos(sound_.panel->shown_seconds() * 0.6, 0.5));
+        });
+        step(3, [this] {
+            at_check(sound_.panel->has_selection() &&
+                         std::abs(sound_.panel->selection().first - sound_.panel->shown_seconds() * 0.2) <
+                             sound_.panel->shown_seconds() * 0.03 &&
+                         std::abs(sound_.panel->selection().second - sound_.panel->shown_seconds() * 0.6) <
+                             sound_.panel->shown_seconds() * 0.03,
                      "a drag on the waveform selected 20% to 60% of the sound");
         });
         click_widget("snd:zoom_selection");
         step(3, [this] {
-            at_check(sound_.viewLen < sound_.shownSeconds * 0.5 && std::abs(sound_.viewStart - sound_.sel0) < 0.01,
+            at_check(sound_.panel->view_length() < sound_.panel->shown_seconds() * 0.5 &&
+                         std::abs(sound_.panel->view_start() - sound_.panel->selection().first) < 0.01,
                      "To selection zoomed to it");
         });
         click_widget("snd:play");
-        wait_until([this] { return sound_.player->playing() && sound_.player->position() > sound_.sel0 + 0.003; });
+        wait_until([this] {
+            return sound_.player->playing() && sound_.player->position() > sound_.panel->selection().first + 0.003;
+        });
         step(2, [this] {
-            at_check(sound_.player->position() >= sound_.sel0 - 0.01 && sound_.player->position() <= sound_.sel1 + 0.05,
+            at_check(sound_.player->position() >= sound_.panel->selection().first - 0.01 &&
+                         sound_.player->position() <= sound_.panel->selection().second + 0.05,
                      "Play with a selection starts at its start");
         });
         click_widget("snd:play");
@@ -185,7 +202,8 @@ void Editor::at_section_K3(AtScript& at) {
         wait_until([this] { return !sound_.player->playing(); });
         click_widget("snd:fit");
         step(2, [this] {
-            at_check(std::abs(sound_.viewLen - sound_.shownSeconds) < 1e-6, "Fit shows the whole sound again");
+            at_check(std::abs(sound_.panel->view_length() - sound_.panel->shown_seconds()) < 1e-6,
+                     "Fit shows the whole sound again");
         });
 
         // ---- variations: added from the inspector, two variants compared A/B
@@ -215,23 +233,27 @@ void Editor::at_section_K3(AtScript& at) {
         click_widget("snd:variant:1:a");
         click_widget("snd:variant:2:b");
         step(2, [this] {
-            at_check(sound_.slotA == SoundSlot{SoundSlotKind::Variant, 1} &&
-                         sound_.slotB == SoundSlot{SoundSlotKind::Variant, 2},
+            at_check(sound_.panel->slot_a() == SoundSlot{SoundSlotKind::Variant, 1} &&
+                         sound_.panel->slot_b() == SoundSlot{SoundSlotKind::Variant, 2},
                      "the variant rows set the A and B slots");
         });
-        wait_until([this] { return sound_.model->slot(sound_.slotA) && sound_.model->slot(sound_.slotB); });
-        step(2, [this] { sound_.loopPlay = true; });  // a coin is short: loop it so the A/B has something to switch
+        wait_until([this] {
+            return sound_.model->slot(sound_.panel->slot_a()) && sound_.model->slot(sound_.panel->slot_b());
+        });
+        click_widget("snd:loop");  // a coin is short: loop it so the A/B has something to switch
         click_widget("snd:ab_a");
         wait_until([this] { return sound_.player->playing() && sound_.player->position() > 0.003; });
         step(2, [this, ks] {
-            at_check(sound_.heard == 1, "Play A plays variant 1");
+            at_check(sound_.panel->heard() == 1, "Play A plays variant 1");
             ks->position = sound_.player->position();
         });
         click_widget("snd:ab_b");
         step(3, [this, ks] {
-            at_check(sound_.heard == 2 && sound_.player->playing(), "Play B switched to variant 2 without stopping");
+            at_check(sound_.panel->heard() == 2 && sound_.player->playing(),
+                     "Play B switched to variant 2 without stopping");
             at_check(sound_.player->position() + 0.2 >= ks->position, "...at the same place of the sound");
-            SoundRenderPtr a = sound_.model->slot(sound_.slotA), b = sound_.model->slot(sound_.slotB);
+            SoundRenderPtr a = sound_.model->slot(sound_.panel->slot_a()),
+                           b = sound_.model->slot(sound_.panel->slot_b());
             at_check(a && b, "...both variants are rendered");
             if (a && b) {
                 const auto g = sound_level_match(a->lufs, b->lufs);
@@ -296,7 +318,8 @@ void Editor::at_section_K3(AtScript& at) {
             at_check(!sound_.model->chain()[0].enabled && undo_depth() == ks->undo + 3, "the checkbox skips a step");
         });
         // a loop step, then its end marker is dragged
-        step(2, [this] { sound_.newStepType = "loop"; });
+        click_widget("snd:step:type");
+        click_widget("snd:step:type:loop");
         click_widget("snd:step:add");
         wait_until([this, settled] {
             return settled() && sound_.model->loop_step() >= 0 && sound_.model->loop_seconds() &&
@@ -396,7 +419,7 @@ void Editor::at_section_M3(AtScript& at) {
         };
         // The note of the roll's track/pattern that starts near `tick` at `pitch`, or null.
         auto note_at = [this](std::int64_t tick, int pitch) -> std::optional<SongRollNote> {
-            for (const SongRollNote& n : music_.model->notes(music_.track, music_.pattern))
+            for (const SongRollNote& n : music_.model->notes(music_.panel->track(), music_.panel->pattern()))
                 if (n.pitch == pitch && std::llabs(n.tick - tick) <= 40) return n;
             return std::nullopt;
         };
@@ -424,15 +447,15 @@ void Editor::at_section_M3(AtScript& at) {
                      "the panel opened the song with its pitched and drum tracks");
             at_check(m.source() && m.source()->layered && m.source()->stems.size() == 3,
                      "...rendered it for playing, as three layers");
-            at_check(!music_.track.empty() && !music_.pattern.empty() &&
-                         !music_.model->notes(music_.track, music_.pattern).empty(),
-                     "...and the roll shows the notes of " + music_.track + "/" + music_.pattern);
+            at_check(!music_.panel->track().empty() && !music_.panel->pattern().empty() &&
+                         !music_.model->notes(music_.panel->track(), music_.panel->pattern()).empty(),
+                     "...and the roll shows the notes of " + music_.panel->track() + "/" + music_.panel->pattern());
             at_check(at_visible("mus:save") && at_visible("mus:intensity") && at_visible("mus:tab_mixer") &&
                          at_visible("mus:velocity_lane"),
                      "...with its transport, tabs and Save");
             ms->undo = undo_depth();
-            ms->notes = music_.model->notes(music_.track, music_.pattern).size();
-            ms->pitch = music_.pitchTop - 3;  // a row above the chords
+            ms->notes = music_.model->notes(music_.panel->track(), music_.panel->pattern()).size();
+            ms->pitch = music_.panel->pitch_top() - 3;  // a row above the chords
         });
         snap("editor_music_panel.png");
 
@@ -446,7 +469,7 @@ void Editor::at_section_M3(AtScript& at) {
         step(3, [this, ms, note_at] {
             const auto n = note_at(960, ms->pitch);
             at_check(n.has_value() && n->duration == 960, "a drag on the empty roll drew a note one beat long");
-            at_check(music_.model->notes(music_.track, music_.pattern).size() == ms->notes + 1 &&
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes + 1 &&
                          undo_depth() == ms->undo + 1,
                      "...as one undo step");
         });
@@ -460,7 +483,7 @@ void Editor::at_section_M3(AtScript& at) {
             const auto n = note_at(1920, ms->pitch + 2);
             at_check(n.has_value() && n->duration == 960 && !note_at(960, ms->pitch),
                      "dragging the note moved it a beat later and two semitones up");
-            at_check(music_.model->notes(music_.track, music_.pattern).size() == ms->notes + 1 &&
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes + 1 &&
                          undo_depth() == ms->undo + 2,
                      "...as one undo step");
         });
@@ -470,7 +493,7 @@ void Editor::at_section_M3(AtScript& at) {
         wait_until(settled);
         step(3, [this, ms, note_at] {
             at_check(!note_at(1920, ms->pitch + 2) &&
-                         music_.model->notes(music_.track, music_.pattern).size() == ms->notes,
+                         music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes,
                      "a right click deleted the note");
             at_check(undo_depth() == ms->undo + 3, "...as one undo step");
         });
@@ -484,7 +507,8 @@ void Editor::at_section_M3(AtScript& at) {
         step(2, [this] { undo(); });
         wait_until(settled);
         step(3, [this, ms] {
-            at_check(music_.model->notes(music_.track, music_.pattern).size() == ms->notes && undo_depth() == ms->undo,
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes &&
+                         undo_depth() == ms->undo,
                      "two more Undos took the drawn note out again");
         });
         step(2, [this] { redo(); });
@@ -497,10 +521,11 @@ void Editor::at_section_M3(AtScript& at) {
 
         // ---- the drum grid
         click_widget("mus:tab_drums");
-        wait_until([this] { return at_visible("mus:drumgrid") && !music_.gridLanes.empty(); });
+        wait_until([this] { return at_visible("mus:drumgrid") && !music_.panel->drum_lanes().empty(); });
         step(2, [this, ms] {
             ms->undo = undo_depth();
-            const auto g = music_drum_grid(*music_.model->pattern(music_.drumTrack, music_.drumPattern));
+            const auto g =
+                music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
             at_check(g.has_value() && g->at("snare", 1, music_.model->doc()->meter) == '.',
                      "the drum grid shows the groove with an empty snare cell");
         });
@@ -509,7 +534,8 @@ void Editor::at_section_M3(AtScript& at) {
         step(4, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, music_drum_cell_pos("snare", 1)); });
         wait_until(settled);
         step(3, [this, ms] {
-            const auto g = music_drum_grid(*music_.model->pattern(music_.drumTrack, music_.drumPattern));
+            const auto g =
+                music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
             at_check(g.has_value() && g->at("snare", 1, music_.model->doc()->meter) == 'x',
                      "a click on the grid put a snare hit on step 2");
             at_check(undo_depth() == ms->undo + 1, "...as one undo step");
@@ -539,7 +565,8 @@ void Editor::at_section_M3(AtScript& at) {
         wait_until(settled);
         step(3, [this, ms] {
             const SongTrack* t = music_.model->track("arp");
-            at_check(t && t->mute && undo_depth() == ms->undo + 1, "the M button muted the arp track as one undo step");
+            at_check(t && t->mute && undo_depth() == ms->undo + 1,
+                     "the Mute button muted the arp track as one undo step");
         });
         step(2, [this] { undo(); });
         wait_until(settled);
@@ -581,9 +608,16 @@ void Editor::at_section_M3(AtScript& at) {
         click_widget("mus:play");
         step(3, [this] { at_check(!music_.preview->playing(), "Stop stopped it"); });
         // a section, looped
+        click_widget("mus:section");
+        wait_until([this] { return at_visible("mus:section:" + music_.model->doc()->sections.at(1).name); });
+        auto pick = [this] { return at_widget("mus:section:" + music_.model->doc()->sections.at(1).name); };
+        step(2, [this, pick] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, pick()); });
+        step(2, [this, pick] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, pick()); });
+        step(4, [this, pick] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, pick()); });
+        click_widget("mus:loop");
         step(2, [this] {
-            music_.section = 1;
-            music_.loopSection = true;
+            at_check(music_.panel->section() == 1 && music_.panel->loop_section(),
+                     "the section list and the Loop box chose what Play section plays");
         });
         click_widget("mus:play_section");
         wait_until(
@@ -593,10 +627,8 @@ void Editor::at_section_M3(AtScript& at) {
             at_check(music_.preview->loop_section() == 1, "...and Loop keeps it looping");
         });
         click_widget("mus:play");
-        step(3, [this] {
-            at_check(!music_.preview->playing(), "Stop stopped the section");
-            music_.loopSection = false;
-        });
+        step(3, [this] { at_check(!music_.preview->playing(), "Stop stopped the section"); });
+        click_widget("mus:loop");
 
         // ---- Save bakes the mix and the layers
         click_widget("mus:save");

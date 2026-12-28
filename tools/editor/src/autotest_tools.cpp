@@ -377,12 +377,10 @@ void Editor::at_build_tools_script() {
             levelGenMessage_.clear();
             levelGenSelId_.clear();
             sound_close_document();  // section K3: the Sound panel, its sound and its playback are not carried over
-            sound_release_textures();
-            if (sound_.player) sound_.player->stop();
+            sound_release();
             sound_ = SoundUi{};
             music_close_document();  // section M3: the Music panel, its song and its playback are not carried over
-            music_.preview.reset();
-            music_.model.reset();
+            music_release();
             music_ = MusicUi{};
             modeler_cancel_variants();
             modeler_cancel_tree();
@@ -395,8 +393,7 @@ void Editor::at_build_tools_script() {
             vector_release_textures();
             vector_ = VectorUi{};      // section J2: the Vector panel, its drawing and its tools are not carried over
             image_release_textures();  // section I2: the Image panel, its document and its tools are not carried over
-            image_ = ImageUi{};
-            artCheck_ = ArtCheckUi{};  // the Art check window is not carried over either
+            image_.reset();
             anim3d_release_textures();  // section O3: the Animation panel's 3D mode, its clip and its sheets are not carried over
             anim3d_ = Anim3DUi{};
             projBrowser_.query = BrowserQuery{};

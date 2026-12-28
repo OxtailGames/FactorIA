@@ -510,3 +510,125 @@ TEST_CASE("toolui keyboard: a node that was turned off gets no keys") {
     for (const UiKey k : {UiKey::Escape, UiKey::Left, UiKey::A, UiKey::Delete}) CHECK_FALSE(key(w, k).used);
     CHECK(w.ui.response("test/name").input.empty());
 }
+
+TEST_CASE("toolui keyboard: Escape and Enter reach a node that confirms from its panel and from under the pointer") {
+    Window w;
+    bool confirms = true, popup = false;
+    const auto declare = [&](Ui& ui) {
+        NodeDesc panel;
+        panel.input.shortcutScope = true;
+        ui.open("panel", panel);
+        ui.leaf("tool", button());
+        NodeDesc canvas = box(200, 100);
+        canvas.role = Role::Canvas;
+        canvas.input.focus = canvas.input.click = true;
+        canvas.input.confirms = confirms;
+        ui.leaf("canvas", canvas);
+        ui.leaf("name", field());
+        if (popup) {
+            NodeDesc d = box(100, 40);
+            d.overlay = Overlay{};
+            d.overlay->rect = Rect{300, 300, 0, 0};
+            d.input.dismiss = Dismiss::Escape;
+            ui.open("popup", d);
+            ui.leaf("item", button());
+            ui.close();
+        }
+        ui.close();
+        ui.leaf("outside", button());
+    };
+    w.build(declare);
+    const auto got = [&] { return w.ui.response("test/panel/canvas").input.size(); };
+    const auto pressed = [&](const char* id) { return w.ui.response(id).clicks; };
+    const auto away = [&] { w.ui.feed(InputEvent::move(700, 500)); };
+
+    // the keyboard on a button of the panel, got with the mouse: both keys are the canvas's
+    click(w, "panel/tool");
+    away();
+    w.build(declare);
+    CHECK(key(w, UiKey::Enter).used);
+    CHECK(key(w, UiKey::Escape).used);
+    CHECK(key(w, UiKey::Enter, mods::kShift).used);
+    CHECK(got() == 3);
+    CHECK(pressed("test/panel/tool") == 0);
+    w.build(declare);
+
+    // the same in a window whose presses take no keyboard: the last press says which panel it is
+    InputSettings settings = w.ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    w.ui.set_input_settings(settings);
+    click(w, "panel/tool");
+    away();
+    w.build(declare);
+    REQUIRE(w.ui.focus().empty());
+    CHECK(key(w, UiKey::Enter).used);
+    CHECK(got() == 1);
+    w.build(declare);
+    click(w, "outside");
+    away();
+    w.build(declare);
+    key(w, UiKey::Escape);
+    CHECK(got() == 0);
+    w.build(declare);
+    settings.pressTakesKeyboard = true;
+    w.ui.set_input_settings(settings);
+    click(w, "panel/tool");
+    away();
+    w.build(declare);
+
+    // walked to with the keyboard, the button is pressed by Enter; Escape is still the canvas's
+    key(w, UiKey::Tab, mods::kShift);
+    key(w, UiKey::Tab);
+    w.build(declare);
+    REQUIRE(w.ui.focus() == "test/panel/tool");
+    key(w, UiKey::Enter);
+    key(w, UiKey::Escape);
+    CHECK(pressed("test/panel/tool") == 1);
+    CHECK(got() == 1);
+    w.build(declare);
+
+    // outside the panel: only with the pointer over the canvas
+    click(w, "outside");
+    away();
+    w.build(declare);
+    key(w, UiKey::Escape);
+    CHECK(got() == 0);
+    w.build(declare);
+    const Vec2 over = middle(w, "panel/canvas");
+    w.ui.feed(InputEvent::move(over.x, over.y));
+    w.build(declare);
+    CHECK(key(w, UiKey::Escape).used);
+    CHECK(key(w, UiKey::Enter).used);
+    CHECK(got() == 2);
+    CHECK(pressed("test/outside") == 0);
+    w.build(declare);
+
+    // a text being typed keeps them, wherever the pointer is
+    click(w, "panel/name");
+    w.ui.feed(InputEvent::move(over.x, over.y));
+    w.build(declare);
+    key(w, UiKey::Escape);
+    key(w, UiKey::Enter);
+    CHECK(got() == 0);
+    w.build(declare);
+
+    // a popup is closed first
+    click(w, "panel/tool");
+    away();
+    popup = true;
+    w.build(declare);
+    key(w, UiKey::Escape);
+    CHECK(w.ui.response("test/panel/popup").dismissed);
+    CHECK(got() == 0);
+
+    // nothing to confirm: the keys are as before
+    popup = false;
+    confirms = false;
+    w.build(declare);
+    click(w, "panel/tool");
+    w.build(declare);
+    key(w, UiKey::Enter);
+    key(w, UiKey::Escape);
+    CHECK(pressed("test/panel/tool") == 1);
+    CHECK(got() == 0);
+}

@@ -2282,7 +2282,7 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
                 "cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest "
                 "sheet was already answered "
                 "(already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The "
-                "editor's Review window calls "
+                "review sheet in the editor's assistant calls "
                 "it with {sheet, n, slot}. "
                 "Example: {\"slot\":\"assets/items/potion.png\",\"n\":2}",
                 Json::parse(R"({"type":"object","properties":{

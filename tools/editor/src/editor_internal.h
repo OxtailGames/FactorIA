@@ -115,8 +115,9 @@
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
 #include "joint_gizmo_model.h"
-#include "art_check_model.h"
-#include "image_ui.h"
+#include "image_model.h"
+#include "image_provider.h"
+#include "eyedropper.h"
 #include "vector_ui.h"
 #include "sound_ui.h"
 #include "graph_ui.h"
@@ -144,8 +145,13 @@ struct sapp_event;
 
 namespace fa::editor {
 
-struct AtScript;         // the autotest's script under construction (autotest_common.h)
+struct AtScript;   // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
+struct ImageDock;  // image_editor.cpp
+struct ImageHost;  // image_panel.h
+struct ImageViewState;
+struct ArtCheckUi;
+class ImagePanel;
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -985,59 +991,39 @@ public:
     bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
     void anim_graph_apply_undo(const Json& entry, bool forward);
     std::unique_ptr<AnimGraphPanel> animGraph_;
-    // Image panel (image_panel.cpp, image_canvas.cpp; Panels > Image, or a double click on a *.image.json in the Project panel): the layered
-    // image document as a canvas with brushes, selections and a transform, a layer list with an inspector, adjustments and effects, a
-    // palette bar and a frame strip. The rules are in image_model.h: every edit it keeps is an image.* command, so the Console and the
-    // AI make the same calls, and its undo steps are entries of the same stack as the scene's (`{"$image": {"step": id}}`).
+    // Image panel (Panels > Image, or a double click on a *.image.json in the Project panel): an ImagePanel
+    // (image_panel*.cpp) over the document of image_model.h. Every edit is an image.* command, and its undo steps are
+    // entries of the same stack as the scene's (`{"$image": {"step": id}}`). The art check is a part of the panel.
+    // image_editor.cpp.
     ImageModel& image_ensure_model();  // makes the panel's model on first use
-    void draw_image_panel();
-    void draw_image_toolbar(ImageModel& m);
-    void draw_image_tools(ImageModel& m);
-    void draw_image_options(ImageModel& m);
-    void draw_image_light_row(ImageModel& m);  // the "Light" preview toggle and its settings (image_panel.cpp)
-    void draw_image_canvas(ImageModel& m, ImVec2 size);
-    void draw_image_palette(ImageModel& m);
-    void draw_image_frames(ImageModel& m);
-    void draw_image_side(ImageModel& m);
-    void draw_image_terrain(ImageModel& m);  // terrain paint preview of a tileset document (image_canvas.cpp)
-    void draw_image_layers(ImageModel& m);
-    void draw_image_provider(ImageModel& m);  // Inpaint selection... / Generate layer... (image_provider_panel.cpp)
-    void image_provider_refresh();
-    void image_provider_start(ImageModel& m);
-    void image_provider_estimate(ImageModel& m);
-    void image_provider_estimate_poll(ImageModel& m);
-    void image_provider_poll(ImageModel& m);
-    void draw_image_layer_inspector(ImageModel& m);
-    void draw_image_operations(ImageModel& m, const ImageLayer& layer, bool effect);
-    void image_canvas_input(ImageModel& m, bool hovered, bool editable);
-    void image_draw_selection(ImageModel& m, ImDrawList* dl);
-    void image_draw_transform(ImageModel& m, ImDrawList* dl, bool editable);
-    void image_update_textures(ImageModel& m);
-    void image_fit();
-    ImVec2 image_to_screen(float x, float y) const;
-    ImVec2 image_from_screen(ImVec2 p) const;
-    bool open_image_document(
-        const std::string& rel);  // opens (or switches to) the document in the panel; false and a toast on failure
-    void image_edited(
-        const ImageEditOutcome& out);  // after an edit: the undo entry, the Project panel, a toast for an error
+    ImageDock& image_dock();           // the panel, its textures and the image provider's requests
+    ImageHost image_host();
+    ImagePanel* image_panel();  // null before it was first shown
+    // What the autotest reads and sets of the panel.
+    ImageViewState& image_view();
+    ArtCheckUi& image_art();
+    ImageProvider& image_provider();
+    void image_provider_recheck();  // the providers configured are looked up again
+    void declare_image_panel();
+    void update_image_panel();
+    void track_image();
+    bool image_focused() const;                        // the keyboard is in the panel: Ctrl+S saves the image
+    bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
+    void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
     void image_collect_steps();  // drops the undo steps no stack entry points to
-    void image_close_document();
     void image_release_textures();
+    // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
+    toolui::ColorAt color_dropper();
+    void answer_eyedropper();  // between two frames
+    Eyedropper eyedropper_;
+    std::uint64_t vpImageFrame_ = 0;  // the uiFrame_ that last drew the viewport's picture
     void image_save();
-    Vec2 image_screen_pos(float x, float y) const {
-        auto p = image_to_screen(x, y);
-        return Vec2{p.x, p.y};
-    }  // the autotest drives the canvas
-    ImageUi image_;
+    Vec2 image_screen_pos(float x, float y) const;    // of a pixel of the picture; the autotest drives the canvas
+    void open_art_check(const std::string& picture);  // shows the panel and checks `picture` (project-relative)
+    std::unique_ptr<ImageModel> image_;
+    std::shared_ptr<ImageDock> imageDock_;
     bool showImage_ = false;
-    // Art check window (art_check_panel.cpp; the "Check art" button of the Image panel and the Project panel's file menu): the rules of
-    // assets.check_art for one picture, a button for every rule that has a fix. The rules are in art_check_model.h.
-    void open_art_check(const std::string& picture);  // shows the window and checks `picture` (project-relative)
-    void draw_art_check_window();
-    void
-    draw_image_art_actions(ImageModel& m);  // the Image panel's "Art" section: grid, pixel art, clean edges, Check art
-    ArtCheckUi artCheck_;
     // Vector panel (vector_panel.cpp, vector_canvas.cpp; Panels > Vector, or a double click on a *.svg in the Project panel): an SVG as a
     // canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and elements of the SVG) and an
     // inspector. The rules are in vector_model.h: every edit it keeps is a vector.* command, so the Console and an AI make the same
@@ -1073,35 +1059,23 @@ public:
     }  // the autotest drives the canvas
     VectorUi vector_;
     bool showVector_ = false;
-    // Sound panel (sound_panel.cpp; Panels > Sound, or a double click on a *.sfx.json, *.audio.json, .wav or .ogg in the Project panel): a sound
+    // Sound panel (Panels > Sound, or a double click on a *.sfx.json, *.audio.json, .wav or .ogg in the Project panel): a sound
     // patch, an audio document or a plain sound file as a waveform and spectrogram with measurements, macro knobs, an inspector, the step chain
     // of a document with draggable loop points, variants and an A/B at the same loudness. The rules are in sound_model.h: every edit it keeps
-    // is a command call (sfx.tweak, sfx.edit, audio.edit, ...), so the Console and an AI make the same edit.
+    // is a command call (sfx.tweak, sfx.edit, audio.edit, ...), so the Console and an AI make the same edit. SoundPanel (sound_panel.cpp)
+    // draws it with the toolkit; sound_editor.cpp ties it to the editor.
     SoundModel& sound_ensure_model();  // makes the panel's model and player on first use
-    void draw_sound_panel();
-    void draw_sound_toolbar(SoundModel& m);
-    void draw_sound_transport(SoundModel& m);
-    void draw_sound_wave(SoundModel& m);
-    void draw_sound_spectrogram(const SoundRender& r);
-    void draw_sound_measures(SoundModel& m);
-    void draw_sound_macros(SoundModel& m);
-    void draw_sound_fields(SoundModel& m, const std::string& pointer, bool top);
-    void draw_sound_json_field(SoundModel& m, const SoundField& f, float width);
-    void draw_sound_chain(SoundModel& m);
-    void draw_sound_step_fields(SoundModel& m, const SoundChainStep& s);
-    void draw_sound_ab(SoundModel& m);
-    void draw_sound_variants(SoundModel& m);
-    void draw_sound_presets(SoundModel& m);
-    void sound_play_clip(SoundRenderPtr clip, double gainDb, int heard, const std::string& name);
-    void sound_toggle_play();
-    void sound_play_slot(int which);  // 1 = A, 2 = B
+    SoundHost sound_host();
+    void declare_sound_panel();
+    void update_sound_panel();
+    void track_sound();  // the autotest's names of the panel's controls
     bool
     open_sound_document(const std::string& rel);  // *.sfx.json, *.audio.json, .wav, .ogg; false and a toast on failure
     void sound_edited(const SoundEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void sound_apply_undo(const Json& entry, bool forward);
     void sound_collect_steps();  // drops the undo steps no stack entry points to
     void sound_close_document();
-    void sound_release_textures();
+    void sound_release();
     void sound_save();
     Vec2 sound_screen_pos(double seconds, double yFraction) const;  // the autotest drives the waveform
     SoundUi sound_;
@@ -1294,25 +1268,23 @@ public:
     CellEdit cells_;
     CellsUi cellsUi_;
     bool showCells_ = false;
-    // Music panel (music_panel.cpp, music_mixer_panel.cpp; Panels > Music, or a double click on a *.song.json in the Project panel): a song as a
-    // piano roll, a drum grid, an arrangement and a mixer, played by the same transport a game's entity.music uses (an intensity slider fades
-    // the layers, a section can be looped). The rules are in music_model.h: every edit it keeps is a command call (music.edit, music.arpeggio,
-    // music.bassline, music.drums), so the Console and an AI make the same edit; Save bakes (music.render).
+    // Music panel (Panels > Music, or a double click on a *.song.json in the Project panel): a song as a piano roll, a
+    // drum grid, an arrangement and a mixer, played by the same transport a game's entity.music uses (an intensity
+    // slider fades the layers, a section can be looped). The rules are in music_model.h: every edit it keeps is a command
+    // call (music.edit, music.arpeggio, music.bassline, music.drums), so the Console and an AI make the same edit; Save
+    // bakes (music.render). MusicPanel (music_panel.cpp, music_roll_panel.cpp, music_mixer_panel.cpp) draws it with the
+    // toolkit; music_editor.cpp ties it to the editor.
     MusicModel& music_ensure_model();  // makes the panel's model and preview on first use
-    void draw_music_panel();
-    void draw_music_toolbar(MusicModel& m);
-    void draw_music_transport(MusicModel& m);
-    void draw_music_roll(MusicModel& m);
-    void draw_music_drums(MusicModel& m);
-    void draw_music_arrangement(MusicModel& m);
-    void draw_music_mixer(MusicModel& m);
-    void music_play(int section, bool loop);  // -1: from the start of the song
-    void music_toggle_play();
+    MusicHost music_host();
+    void declare_music_panel();
+    void update_music_panel();
+    void track_music();                                // the autotest's names of the panel's controls
     bool open_music_document(const std::string& rel);  // *.song.json; false and a toast on failure
     void music_edited(const MusicEditOutcome& out);    // after an edit: the undo entry, a toast for an error
     void music_apply_undo(const Json& entry, bool forward);
     void music_collect_steps();  // drops the undo steps no stack entry points to
     void music_close_document();
+    void music_release();
     void music_save();
     Vec2 music_screen_pos(std::int64_t tick, int pitch) const;          // the autotest drives the piano roll
     Vec2 music_drum_cell_pos(const std::string& lane, int step) const;  // ...and the drum grid

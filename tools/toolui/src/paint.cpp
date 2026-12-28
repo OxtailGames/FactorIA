@@ -415,6 +415,8 @@ struct Painter {
         const auto moved = [&](Vec2 p) { return Vec2{at.x + p.x, at.y + p.y}; };
         for (const CanvasChecker& k : c.checkers)
             list.checkerboard({at.x + k.rect.x, at.y + k.rect.y, k.rect.w, k.rect.h}, k.cell, k.a, k.b);
+        for (const CanvasImage& i : c.images)
+            list.image(i.view, {at.x + i.rect.x, at.y + i.rect.y, i.rect.w, i.rect.h}, i.uv0, i.uv1, i.tint, i.nearest);
         for (const CanvasOp& op : c.ops) {
             const Rect r{at.x + op.p[0].x, at.y + op.p[0].y, op.p[1].x, op.p[1].y};
             switch (op.kind) {

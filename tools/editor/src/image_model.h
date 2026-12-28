@@ -30,7 +30,9 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/image_normal.h"
 #include "fa/tooling/image_paint.h"
+#include "fa/tooling/image_tile.h"
 #include "fa/tooling/pixel_art.h"
+#include "image_compose.h"
 
 namespace fa::editor {
 
@@ -145,16 +147,33 @@ public:
     // What the canvas shows: the composite of the current frame, with the stroke / transform / slider being dragged. Recomposited on
     // demand: call it once per frame.
     const Image& picture();
+    // The same picture made elsewhere (image_compose.h): the panel never calls picture() in a frame, a worker composes
+    // picture_job() and adopt_picture() takes it. picture_serial() moves with every change of what picture() would show.
+    std::uint64_t picture_serial() const { return serial_; }
+    bool picture_dirty() const { return pictureDirty_; }
+    ImagePictureJob picture_job();
+    // `base` is the job's: see picture_current(). False, and nothing changes, when what is shown is newer.
+    bool adopt_picture(std::uint64_t serial, std::string base, Image picture);
+    std::uint64_t shown_serial() const { return shownSerial_; }  // picture_serial() of what is shown
+    // The shown picture was composed with the document, the frame and the onion skin as they are now (a gesture's own layer aside).
+    bool picture_current() const { return pictureBase_ == surroundings(); }
+    // The buffer shown: what picture() or adopt_picture() last put there; the panel writes the live rectangles into it.
+    Image& shown_picture() { return picture_; }
+    // While a gesture paints into a layer only its changed rectangle is composed: stack_key() names the layer's surroundings
+    // ("" when the selected layer cannot be composed that way), stack_plan() the documents under and over it.
+    std::string stack_key();
+    std::optional<ImageStackPlan> stack_plan();
+    // Brings the gesture's pixels up to date and returns the canvas rectangles that changed since the last call.
+    std::vector<ImagePixelRect> advance_live();
+    struct LiveSource {
+        const Image* pixels = nullptr;
+        int x = 0, y = 0;  // canvas position of its top-left pixel
+    };
+    std::optional<LiveSource> live_source() const;
     std::uint64_t revision() const { return pictureRev_; }
-    // The picture lit by a layer used as its normal map (the panel's "Light" preview; nothing is written): the layer `normalLayer` (an
-    // index path) is drawn alone, as a Sprite.normalMap would be, and `light` shines on `picture()` through it with the formula of the
-    // `shade` operation (fa/tooling/image_normal.h). The picture and the normal map are kept until the document, the frame or the
-    // pictures change, so moving the light costs only the lighting pass over at most `maxSide` pixels on the long side. A stroke in
-    // progress shows in the picture at once and in the normal map when it ends. Empty (and `why` says why) when the layer does not exist
-    // or does not draw. Call it on the UI thread, once per frame.
-    const Image& lit_picture(const std::string& normalLayer, const NormalLight& light, int maxSide,
-                             std::string* why = nullptr);
-    std::uint64_t lit_revision() const { return litRev_; }  // changes when lit_picture() gives a different picture
+    // The layer at `path` alone, as a Sprite.normalMap made of it would be drawn (visible, opaque, at its place on the
+    // canvas): what the Light preview takes its normal map from. No layers when there is no such layer.
+    ImageDocument layer_alone(const std::string& path) const;
     // Milliseconds the last composite took (the panel shows it in the status line; the autotest logs it).
     double last_composite_ms() const { return compositeMs_; }
     std::uint64_t composites() const { return composites_; }
@@ -323,10 +342,11 @@ public:
     bool tile_mode() const { return doc_.tile.enabled; }
     // The first tileset layer of the document (null when it has none).
     const ImageLayer* tileset_layer() const;
-    // A small map painted with the tileset's terrain: the shape `pattern` (rows of '#' for terrain, anything else empty) drawn with the
-    // tile of every cell chosen by its neighbours (the engine's autotile rules, fa/scene/autotile.h) from the sheet the document shows.
-    // Empty when the document has no tileset layer or its sheet is not drawn yet.
-    Image terrain_preview(const std::vector<std::string>& pattern);
+    // A small map painted with the tileset's terrain: the shape `pattern` (rows of '#' for terrain, anything else empty)
+    // drawn with the tile of every cell chosen by its neighbours (the engine's autotile rules, fa/scene/autotile.h) from
+    // the sheet in `shown`, a picture of this document. Returns the work, which owns a copy of the sheet's part of `shown`
+    // and may run on any thread; null when the document has no tileset layer or `shown` does not hold its sheet.
+    std::function<Image()> terrain_task(std::vector<std::string> pattern, const Image& shown) const;
 
     // ---- saving ----------------------------------------------------------------------------------------------------
     // Writes the document and bakes its PNG (image.save). Returns the command's result (its `output`, `sha256`, ...).
@@ -349,6 +369,8 @@ public:
     // The text for the status line (what the last action did or why it could not).
     const std::string& status() const { return status_; }
     void set_status(const std::string& s) { status_ = s; }
+    // How a copy of the document is composited as this model does it (the panel's thumbnails).
+    ImageRenderOptions render_options(const ImageDocument& doc) const;
 
 private:
     struct Live {
@@ -379,6 +401,11 @@ private:
         bool wholeLayer = false;  // Move without a selection: the layer's x, y change
         bool stale = true;        // `work` / `grid` must be made again from the points / offsets
         TransformState tf;
+        // what advance_live() has drawn so far
+        std::unique_ptr<ImageStrokeRaster> raster;
+        TileGrid tiles;
+        std::size_t painted = 0;  // points of the stroke already painted
+        ImagePixelRect drawn;     // canvas rectangle where the moved or transformed pixels are drawn
     };
 
     // ---- internals
@@ -394,13 +421,19 @@ private:
     ImageEditOutcome cut_out_layer(const char* command, const char* suffix, const char* label);
     void update_live();
     bool apply_preview_json(ImageDocument& out) const;
+    void apply_live(ImageDocument& doc) const;  // the gesture's pixels or offset put into a copy of the document
+    std::uint64_t files_stamp(const std::set<std::string>& paths) const;
     CommandResult call_image(const std::string& name, Json args, bool frameAware);
     ImageFileSet capture(const std::set<std::string>& paths);
     std::set<std::string> tracked_paths(const Json& doc) const;
     ImageBlob blob_of(const std::string& rel);
     bool restore(const ImageFileSet& files);
     void note_error(const std::string& m);
-    void mark_dirty() { pictureDirty_ = true; }
+    void mark_dirty() {
+        pictureDirty_ = true;
+        ++serial_;
+    }
+    std::string surroundings() const;  // what a composite is made of besides the gesture
     void refresh_selection();
     std::string unique_layer_name(const std::string& base) const;
     std::string find_path_by_name(const std::string& name) const;
@@ -424,13 +457,16 @@ private:
 
     Image picture_;
     bool pictureDirty_ = true;
+    std::uint64_t serial_ = 1;
+    std::uint64_t shownSerial_ = 0;
+    std::string pictureBase_;             // surroundings() of the shown picture
+    std::string stackKey_, stackKeyFor_;  // stack_key() and what it was worked out for
+    // The files around the edited layer as the document read them (stack_key): a layer click looks at no file twice.
+    std::map<std::string, std::uint64_t> fileMarks_;
+    std::uint64_t fileMarksRev_ = 0;  // the docRev_ they belong to
     std::uint64_t pictureRev_ = 0;
     double compositeMs_ = 0;
     std::uint64_t composites_ = 0;
-    // The light preview (lit_picture): the normal layer drawn alone, and the lit result, each with the key it was made for.
-    Image litNormal_, litOut_;
-    std::string litNormalKey_, litNormalError_, litOutKey_;
-    std::uint64_t litRev_ = 0;
     // The flattened layers under the one being edited (see recomposite).
     Image below_;
     std::map<std::string, Image> pics_;  // the stand-in pictures of one composite (see recomposite)

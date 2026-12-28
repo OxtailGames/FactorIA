@@ -1,6 +1,8 @@
 // DTLS byte formats (dtls_wire.h).
 #include "dtls_wire.h"
 
+#include <algorithm>
+
 namespace fa::net::rtc {
 
 namespace {
@@ -73,15 +75,18 @@ std::optional<DtlsFragment> parse_dtls_fragment(ByteView bytes, std::size_t& use
 }
 
 Bytes dtls_handshake_message(std::uint8_t type, std::uint16_t sequence, ByteView body) {
-    DtlsWriter w;
-    w.out.reserve(kDtlsHandshakeHeader + body.size());
-    w.u8_(type);
-    w.u24_(static_cast<std::uint32_t>(body.size()));
-    w.u16_(sequence);
-    w.u24_(0);
-    w.u24_(static_cast<std::uint32_t>(body.size()));
-    w.bytes(body);
-    return w.out;
+    // Sized first and written in place: GCC 14 takes a byte pushed after a reserve() for a wrong delete.
+    const std::uint32_t size = static_cast<std::uint32_t>(body.size());
+    Bytes out(kDtlsHandshakeHeader + body.size());
+    out[0] = type;
+    out[1] = out[9] = static_cast<std::uint8_t>(size >> 16);
+    out[2] = out[10] = static_cast<std::uint8_t>(size >> 8);
+    out[3] = out[11] = static_cast<std::uint8_t>(size);
+    out[4] = static_cast<std::uint8_t>(sequence >> 8);
+    out[5] = static_cast<std::uint8_t>(sequence);
+    // 6 to 8, the offset of the fragment: 0.
+    std::copy(body.begin(), body.end(), out.begin() + std::ptrdiff_t(kDtlsHandshakeHeader));
+    return out;
 }
 
 std::optional<ClientHello> parse_client_hello(ByteView body) {

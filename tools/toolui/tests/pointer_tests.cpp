@@ -188,6 +188,43 @@ void nested_scroll(Ui& ui) {
 
 }  // namespace
 
+TEST_CASE("toolui pointer: a node that takes the secondary button gets its presses and drags, and no menu") {
+    Window w;
+    const auto paint = [](Ui& ui) {
+        ui.column("panel");
+        NodeDesc d = button();
+        d.input.drag = d.input.presses = d.input.context = d.input.secondary = true;
+        ui.leaf("paint", d);
+        ui.close();
+    };
+    w.build(paint);
+    w.ui.feed(InputEvent::down(10, 10, 0.0, PointerButton::Secondary));
+    Response r = w.ui.response("test/panel/paint");
+    CHECK_FALSE(r.context);
+    REQUIRE(r.input.size() == 1);
+    CHECK(r.input[0].kind == FieldInput::Kind::Press);
+    CHECK(r.input[0].secondary);
+    w.build(paint);
+    w.ui.feed(InputEvent::move(60, 12));
+    r = w.ui.response("test/panel/paint");
+    CHECK(r.dragStarted);
+    CHECK(r.secondaryDrag);
+    w.build(paint);
+    w.ui.feed(InputEvent::up(60, 12, 0.0, PointerButton::Secondary));
+    CHECK(w.ui.response("test/panel/paint").clicks == 0);
+    // the main button says it is not the secondary one
+    w.build(paint);
+    w.ui.feed(InputEvent::down(10, 10, 2.0));
+    r = w.ui.response("test/panel/paint");
+    REQUIRE(!r.input.empty());
+    CHECK_FALSE(r.input[0].secondary);
+    w.build(paint);
+    w.ui.feed(InputEvent::move(60, 12, 2.1));
+    r = w.ui.response("test/panel/paint");
+    CHECK(r.dragStarted);
+    CHECK_FALSE(r.secondaryDrag);
+}
+
 TEST_CASE("toolui wheel: the innermost area that can move takes it, then the one around") {
     Window w;
     w.build(nested_scroll);

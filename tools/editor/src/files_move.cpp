@@ -8,6 +8,7 @@
 
 #include "background_job.h"
 #include "editor_internal.h"
+#include "image_panel.h"
 #include "fa/scene/components_world.h"
 #include "fa/tooling/assets_move.h"
 #include "graph_model.h"
@@ -152,7 +153,7 @@ void Editor::follow_moved_documents(const AssetMove& move) {
         if (!model) return;
         if (const std::string now = to(model->path()); !now.empty()) model->open(now);
     };
-    reopen(image_.model);
+    reopen(image_);
     reopen(vector_.model);
     reopen(music_.model);
     reopen(sound_.model);
@@ -190,7 +191,8 @@ void Editor::follow_moved_documents(const AssetMove& move) {
         dialogue_load(now);
     if (const std::string now = to(worldMap_.openPath); !now.empty()) worldmap_open(now);
     if (const std::string now = to(sheetPreviewPath_); !now.empty()) sheetPreviewPath_ = now;
-    if (const std::string now = to(artCheck_.path); !now.empty()) artCheck_.path = now;
+    if (ImagePanel* panel = image_panel())
+        if (const std::string now = to(panel->art().path); !now.empty()) panel->art().path = now;
 
     // Settings read from factoria.json would write the old paths back at their next save (they had nothing unsaved).
     for (const auto& [before, after] : move.rewrites()) {

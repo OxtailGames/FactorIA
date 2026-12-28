@@ -48,6 +48,15 @@ struct CanvasText {
     Rect clip;                               // what of the node it may draw in; empty: all of it
 };
 
+// A picture (a texture's view, as DrawList::image takes it) from uv0 to uv1.
+struct CanvasImage {
+    Rect rect;
+    std::uint32_t view = 0;
+    Vec2 uv0{0.0f, 0.0f}, uv1{1.0f, 1.0f};
+    bool nearest = false;  // pixel art
+    Color tint = Color::white();
+};
+
 // A shape or a text of a picture drawn in order (what a canvas, a graph or a timeline shows: they overlap).
 struct CanvasOp {
     enum class Kind : std::uint8_t { Box, Border, Line, Curve, Dot, Run, Path };
@@ -63,6 +72,7 @@ struct CanvasOp {
 struct Canvas {
     float width = 0.0f, height = 0.0f;    // the size of the node it was made for: another one asks for a build
     std::vector<CanvasChecker> checkers;  // below everything
+    std::vector<CanvasImage> images;      // then these pictures
     std::vector<CanvasOp> ops;            // then these, in their order
     std::vector<CanvasText> runs;         // the texts the ops name
     std::vector<Vec2> points;             // of the Path ops

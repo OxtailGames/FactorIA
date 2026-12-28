@@ -28,12 +28,12 @@ float collider_reach(const World& world, Entity e, const Mat4& m) {
         // Its capsule is what physics has for it, with or without a Collider3D.
         const float own = std::max(c->height * 0.5f, c->radius);
         reach = std::max(reach, (own + length(c->center)) * scale);
-    } else if (const Collider3D* c = world.get<Collider3D>(e); c && c->enabled) {
+    } else if (const Collider3D* body = world.get<Collider3D>(e); body && body->enabled) {
         float own = 1e9f;  // a mesh, a hull or a heightfield: every query asks it
-        if (c->shape == ColliderShape3D::Box) own = length(c->size) * 0.5f;
-        if (c->shape == ColliderShape3D::Sphere) own = c->radius;
-        if (c->shape == ColliderShape3D::Capsule) own = c->height * 0.5f + c->radius;
-        reach = std::max(reach, (own + length(c->offset)) * scale);
+        if (body->shape == ColliderShape3D::Box) own = length(body->size) * 0.5f;
+        if (body->shape == ColliderShape3D::Sphere) own = body->radius;
+        if (body->shape == ColliderShape3D::Capsule) own = body->height * 0.5f + body->radius;
+        reach = std::max(reach, (own + length(body->offset)) * scale);
     }
     return reach;
 }

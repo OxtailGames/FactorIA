@@ -39,16 +39,14 @@ void spring(float& error, float& speed, float seconds, float dt) {
         return;
     }
     const float omega = 2.0f / seconds;
-    const float decay = float(det::exp(double(-omega * dt)));
+    const float decay = det::exp(-omega * dt);
     const float pull = (speed + omega * error) * dt;
     speed = finite((speed - omega * pull) * decay);
     error = finite((error + pull) * decay);
 }
 
 // The share of the way to a goal that a step of `dt` covers, for a lag of `seconds`.
-float eased(float seconds, float dt) {
-    return seconds > 0.001f ? 1.0f - float(det::exp(double(-3.0f * dt / seconds))) : 1.0f;
-}
+float eased(float seconds, float dt) { return seconds > 0.001f ? 1.0f - det::exp(-3.0f * dt / seconds) : 1.0f; }
 
 // `v` (right, up, back) turned by the heading, then pitched: a positive pitch lifts the front, so what is behind goes down.
 Vec3 turned(Vec3 v, float heading, float pitch) {

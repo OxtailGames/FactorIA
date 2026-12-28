@@ -569,7 +569,8 @@ struct Eyes {
     Image left, right;
     RenderStats stats;
     Json info;
-    int skyBuilds = 0;  // times the physical sky drew its environment again once it had settled
+    bool byHalf = false;  // one pass drew each mesh once over each half
+    int skyBuilds = 0;    // times the physical sky drew its environment again once it had settled
 };
 
 // Both eyes of one new picture, with debug lines across it (they last one picture).
@@ -586,15 +587,17 @@ bool both_eyes(Engine& e, Image& left, Image& right) {
 
 // The two eyes of a scene after some frames, with "xr": {"stereo"} as given.
 bool eyes_of(const std::string& stereo, const std::string& world, const std::string& head, const std::string& settings,
-             Eyes& out, int msaa = 1) {
+             Eyes& out, int msaa = 1, int byHalf = -1) {
     StereoGame game(player("", "", world, head), settings, stereo, msaa);
     busy_files(game);
     Engine e;
     std::string err;
     REQUIRE_MESSAGE(e.init(game.config(), nullptr, &err), err);
     if (!e.renderer()) return false;
+    if (byHalf >= 0) RendererTestAccess::set_eyes_by_half(*e.renderer(), byHalf == 1);
     headset(e);
     for (int i = 0; i < 20; ++i) e.frame(kDt);
+    out.byHalf = RendererTestAccess::eyes_by_half(*e.renderer());
     const int builds = RendererTestAccess::sky_builds(*e.renderer()).envView;
     for (int i = 0; i < 4; ++i) e.frame(kDt);
     out.skyBuilds = RendererTestAccess::sky_builds(*e.renderer()).envView - builds;
@@ -640,7 +643,28 @@ TEST_CASE("xr one pass: both eyes in one pass draw the same pictures as two pass
     CHECK(two.stats.shadowCasters == 2 * one.stats.shadowCasters);
     CHECK(two.stats.triangles == one.stats.triangles);
     INFO("draws " << one.stats.drawCalls << " against " << two.stats.drawCalls);
-    CHECK(two.stats.drawCalls - one.stats.drawCalls >= one.stats.meshBatches - 2);
+    if (!one.byHalf) CHECK(two.stats.drawCalls - one.stats.drawCalls >= one.stats.meshBatches - 2);
+}
+
+// How Direct3D draws one pass: a draw for each half instead of one cut at the middle. The picture is the same.
+TEST_CASE("xr one pass: a draw for each half gives the same pictures as twice the instances and as two passes") {
+    if (!one_pass_here()) {
+        MESSAGE("no one-pass path on this backend: skipped");
+        return;
+    }
+    const std::string sky = R"({"fogDensity":0.03,"skyModel":"physical"})";
+    for (const int msaa : {1, 4}) {
+        INFO("msaa " << msaa);
+        Eyes two, halves;
+        if (!eyes_of("twoPass", busy_world(), "", sky, two, msaa)) return;
+        if (!eyes_of("auto", busy_world(), "", sky, halves, msaa, 1)) return;
+        CHECK(halves.stats.stereoPasses == "onePass");
+        CHECK(halves.byHalf);
+        CHECK(differing(halves.left, two.left) < 40);
+        CHECK(differing(halves.right, two.right) < 40);
+        CHECK(halves.stats.drawCalls <= two.stats.drawCalls);
+        CHECK(two.stats.triangles == halves.stats.triangles);
+    }
 }
 
 // The seam between the halves of the wide image: a card that fills one eye's view to its inner edge never shows in the
@@ -893,8 +917,9 @@ TEST_CASE("xr msaa: glass, water, Water2D and the underwater view with four samp
             return;
         }
         CHECK(error_count() == 0);
+        // The smoothed pixels of the edges are no longer red (4 to 6 % of them, by device); an eye without its card is 50 %.
         CHECK(red(four.left).pixels + red(four.right).pixels ==
-              doctest::Approx(red(one.left).pixels + red(one.right).pixels).epsilon(0.05));
+              doctest::Approx(red(one.left).pixels + red(one.right).pixels).epsilon(0.1));
         INFO("left " << differing(one.left, four.left) << ", right " << differing(one.right, four.right));
         CHECK(differing(one.left, four.left) < 1500);  // the edges, smoothed
         CHECK(differing(one.right, four.right) < 1500);

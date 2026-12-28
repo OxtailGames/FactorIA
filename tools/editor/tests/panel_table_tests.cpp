@@ -98,7 +98,7 @@ const Loose kLoose[] = {
     {"Validation report", "log_views.cpp", "toolkit view", "Log"},
     {"AI reviews", "ai_panel_view.cpp", "toolkit view", "AI Assistant"},
     {"Play on phone", "phone_panel.cpp", "ImGui window", "Devices"},
-    {"Art check", "art_check_panel.cpp", "ImGui window", "Image"},
+    {"Art check", "image_panel_side.cpp", "toolkit view", "Image"},
     {"Animation sheets", "anim3d_panel.cpp", "ImGui window", "Animation"},
     {"Review", "review_view.cpp", "toolkit view", "AI Assistant"},
 };
@@ -109,7 +109,6 @@ const std::map<std::string, int> kBegins = {
     {"ai_memory_panel.cpp", 1},
     {"ai_settings.cpp", 1},
     {"anim3d_panel.cpp", 1},
-    {"art_check_panel.cpp", 1},
     {"dialogs.cpp", 4},  // the project dialog, Documentation, toasts, the update notice
     {"export_panel.cpp", 1},
     {"feedback_panel.cpp", 1},  // one ticket of Engine Feedback in a window of its own

@@ -350,7 +350,8 @@ its first or last row, as at the end of a scroll area. Over the view's scroll ba
 What is dragged is `DragData` (`fa/toolui/drag.h`): a kind, JSON data, and a label and icon shown beside the pointer. A
 view's `drag` gives it for the selected rows; its `accept` answers, for what is over a place, yes or no and why (the
 reason is shown with the picture). A place is a row and `Before`, `Into` or `After` (`dropBetween`, `dropInto`), or the
-view itself. What is let go arrives in `dropped`; the view moves nothing. Near an edge the view scrolls, a closed node
+view itself (a tree's `dropsInto` says which rows take things into them: over the others a drop goes before or after).
+What is let go arrives in `dropped`; the view moves nothing. Near an edge the view scrolls, a closed node
 of a tree held over for 0.6 s opens, and Escape gives the drag up.
 
 Outside these views: `ui.start_drag(node, data)` starts one and `ui.drop_target(node)` with `ui.drop_verdict(...)`

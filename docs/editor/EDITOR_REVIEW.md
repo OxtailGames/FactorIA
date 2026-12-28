@@ -1,4 +1,4 @@
-Part of [EDITOR.md](../EDITOR.md): The profiler view, the level generator, the review window and play sessions.
+Part of [EDITOR.md](../EDITOR.md): The profiler view, the level generator, the review sheets and play sessions.
 
 # Editor: review
 

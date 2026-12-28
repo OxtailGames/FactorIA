@@ -667,6 +667,10 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         io.captureContext =
             event.button == PointerButton::Secondary ||
             (io.settings.mac && event.button == PointerButton::Primary && (event.modifiers & mods::kCtrl) != 0);
+        const bool secondary =
+            io.captureContext && target != kNoNode && nodes_[target].enabled && nodes_[target].input.secondary;
+        if (secondary) io.captureContext = false;
+        io.secondary = secondary;
         io.panDrag = pans && !io.captureContext;
         if (io.panDrag && io.spaceHeld) io.spaceFor.clear();  // used to pan: its release says nothing
         bool swallowed = false;
@@ -692,6 +696,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             }
         }
         io.capture = id;
+        io.pressedLast = hit != kNoNode ? std::string(nodes_[hit].id) : std::string();
         if (foreign) {
             io.captureForeign = true;
             pressed_ = id;
@@ -741,7 +746,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             io.doublePress = true;
             note(n, "doubleClick");
         }
-        if (event.button == PointerButton::Primary && !io.captureContext && !io.panDrag && n.input.presses) {
+        if ((event.button == PointerButton::Primary || io.secondary) && !io.captureContext && !io.panDrag &&
+            n.input.presses) {
             const bool again = io.pressNode == id && io.now - io.pressTime <= io.settings.doubleClickSeconds &&
                                distance(p, io.pressPoint) <= io.settings.clickSlop * scale;
             io.pressCount = again ? io.pressCount % 3 + 1 : 1;
@@ -753,6 +759,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             press.kind = FieldInput::Kind::Press;
             press.modifiers = event.modifiers;
             press.presses = io.pressCount;
+            press.secondary = io.secondary;
             press.at = (p - Vec2{r.x, r.y}) * logical_of(id);
             std::vector<FieldInput>& into = io.pending[id].input;
             if (into.size() < kMaxFieldInputs) into.push_back(std::move(press));
@@ -797,10 +804,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
                 }
             }
             if (n && n->enabled && !io.captureContext &&
-                (io.panDrag ? n->input.pan : n->input.drag && io.button == PointerButton::Primary)) {
+                (io.panDrag ? n->input.pan : n->input.drag && (io.button == PointerButton::Primary || io.secondary))) {
                 io.dragging = true;
                 io.pending[io.capture].dragStarted = true;
                 io.pending[io.capture].panDrag = io.panDrag;
+                io.pending[io.capture].secondaryDrag = io.secondary;
                 io.pending[io.capture].modifiers = io.pressModifiers;
                 io.lastAt = io.pressAt;
             } else if (io.touch && !io.panArea.empty()) {
@@ -1053,9 +1061,9 @@ bool Ui::scroll_into_view(std::string_view id, NodeIndex* clippedBy) {
 
 // ---- The keyboard -----------------------------------------------------------------------------------------------------
 
-void Ui::deliver(const InputEvent& event, FieldInput::Kind kind) {
+void Ui::deliver(const InputEvent& event, FieldInput::Kind kind, const std::string* to) {
     InputState& io = *io_;
-    Response& r = io.pending[focus_];
+    Response& r = io.pending[to ? *to : focus_];
     if (r.input.size() < kMaxFieldInputs) {
         FieldInput in;
         in.kind = kind;
@@ -1201,6 +1209,29 @@ bool Ui::dismiss_top(NodeIndex above) {
     return true;
 }
 
+NodeIndex Ui::confirm_claimant(NodeIndex focused) const {
+    const NodeIndex modal = top_modal();
+    const Node* under = hot_.empty() ? nullptr : find(hot_);
+    const NodeIndex hot = under ? NodeIndex(under - nodes_.data()) : kNoNode;
+    // Where the person is working: the keyboard's node, or what was pressed last when the press took no keyboard.
+    if (focused == kNoNode && !io_->pressedLast.empty())
+        if (const Node* last = find(io_->pressedLast)) focused = NodeIndex(last - nodes_.data());
+    for (std::size_t k = 0; k < count_; ++k) {
+        const NodeIndex i = NodeIndex(k);
+        const Node& c = nodes_[i];
+        if (!c.input.confirms || !c.enabled || !c.shown || c.order == kNotPainted || !allowed(i, modal)) continue;
+        if (hot != kNoNode && hot >= i && hot < c.metrics.end) return i;
+        NodeIndex scope = i;
+        while (scope != kNoNode && !nodes_[scope].input.shortcutScope) scope = nodes_[scope].parent;
+        if (scope == kNoNode || focused == kNoNode || focused < scope || focused >= nodes_[scope].metrics.end) continue;
+        bool popup = false;  // the keyboard is in a list or a menu of the panel: its keys are its own
+        for (NodeIndex at = focused; at != scope && at != kNoNode; at = nodes_[at].parent)
+            popup = popup || nodes_[at].input.dismiss != Dismiss::None;
+        if (!popup) return i;
+    }
+    return kNoNode;
+}
+
 void Ui::key_event(const InputEvent& event, InputResult& out) {
     InputState& io = *io_;
     const NodeIndex f = focused_node();
@@ -1306,11 +1337,25 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             out.used = true;
         } else if (io.escapeTaken) {
             out.used = true;  // a repeat of the press that closed it is not the host's either
+        } else if (const NodeIndex to = typing || event.repeat ? kNoNode : confirm_claimant(f); to != kNoNode) {
+            const std::string id(nodes_[to].id);
+            deliver(event, FieldInput::Kind::Key, &id);
+            out.used = true;
         } else if (n && n->enabled) {
             deliver(event, FieldInput::Kind::Key);
             out.used = n->input.text;
         }
         return;
+    }
+    // Enter confirms from the panel too, but not from a control the keyboard was walked to: that one is pressed.
+    if (key == UiKey::Enter && (held & (mods::kCtrl | mods::kSuper)) == 0 && !typing && !event.repeat &&
+        !(n && n->input.click && io.focusVisible)) {
+        if (const NodeIndex to = confirm_claimant(f); to != kNoNode) {
+            const std::string id(nodes_[to].id);
+            deliver(event, FieldInput::Kind::Key, &id);
+            out.used = true;
+            return;
+        }
     }
     if (n) {
         if (n->input.context && n->enabled &&
