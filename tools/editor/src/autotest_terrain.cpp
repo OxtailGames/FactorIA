@@ -69,6 +69,7 @@ struct T3State {
     std::uint64_t before = 0, after = 0;
     std::size_t paintedBefore = 0;
     float centreBefore = 0;
+    float radius0 = 0;
     std::string holesPath;
 };
 
@@ -160,6 +161,29 @@ void Editor::at_section_T3(AtScript& at) {
         at_check(at_visible("ter:sculpt:raise") && at_visible("ter:radius") && at_visible("ter:falloff"),
                  "the panel shows the sculpt tools and the brush settings");
     });
+    // ---- the brush keys: from a button of the section, never while a number of it is typed
+    click("ter:sculpt:raise");
+    step(3, [this, m] {
+        at_check(!vpHovered_ && !vpFocused_, "the keyboard is on the section, not on the viewport");
+        m->radius0 = terrain_.brush.radius;
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_RIGHT_BRACKET);
+    });
+    step(3, [this, m] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_RIGHT_BRACKET);
+        at_check(terrain_.brush.radius > m->radius0, "] after a press on a section button grows the brush");
+        m->radius0 = terrain_.brush.radius;
+    });
+    click("ter:radius");
+    step(3, [this] {
+        at_check(typing(), "a press on the radius field types in it");
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_RIGHT_BRACKET);
+    });
+    step(3, [this, m] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_RIGHT_BRACKET);
+        at_check(terrain_.brush.radius == m->radius0, "...and ] does not move the brush while typing");
+    });
+    click("ter:sculpt:raise");
+    step(2, [this] { terrain_.brush.radius = 4.0f; });
     step(2, [this, heights, m] {
         const std::shared_ptr<TerrainHeights> h = heights();
         m->before = checksum(*h);
@@ -353,6 +377,7 @@ void Editor::at_section_T3(AtScript& at) {
     step(3, [this, heights, m] {
         inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
         at_check(!terrain_.stroke.active(), "Esc ends the stroke");
+        at_check(terrain_tool_active(), "...and the tool stays on: that Esc was the stroke's");
         at_check(checksum(*heights()) == m->before, "...and gives the heights back");
         at_check(!dirty() && !heights()->any_unsaved() && !has_unsaved_work(),
                  "...and the scene and the terrain are as clean as before the stroke");
@@ -373,6 +398,25 @@ void Editor::at_section_T3(AtScript& at) {
                  "a click that misses the terrain keeps it selected and the tool on");
     });
 
+    // ---- what gives the tool up, and what arms it again
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
+        at_check(!terrain_tool_active() && selected_id() == "t3_ground", "Esc with no stroke gives the tool up");
+        open_panel("terrainTool");  // what the menu entry, the command palette and the quick open call
+    });
+    step(3, [this] {
+        at_check(terrain_.mode == TerrainMode::Holes, "Terrain tool arms the mode it was on last");
+        select(Entity{});
+    });
+    step(3, [this] {
+        at_check(!terrain_tool_active(), "another selection gives the tool up");
+        open_panel("terrainTool");
+    });
+    step(3, [this] {
+        at_check(selected_id() == "t3_ground" && terrain_tool_active(),
+                 "with nothing selected, Terrain tool selects the only terrain and arms it");
+    });
     // ---- Play and Stop: the game edits its own copy; Stop gives back the heights, the holes and the splat maps exactly
     step(2, [this, heights, m] {
         m->before = checksum(*heights());

@@ -66,7 +66,7 @@ std::string tm_scene() {
 struct TmState {
     std::vector<int> before, after;  // the tiles (or logic values) of the layer under test around one stroke
     std::size_t undo0 = 0;
-    int strokes0 = 0, picks0 = 0;
+    int strokes0 = 0, picks0 = 0, size0 = 0;
 };
 
 }  // namespace
@@ -274,7 +274,14 @@ void Editor::at_section_TM(AtScript& at) {
     step(4, [this] {
         at_check(tilemap_.mode == TilemapMode::Brush && tilemap_.tile == 5,
                  "a click on a tile after a block goes back to the brush");
+        at_check(!vpHovered_ && !vpFocused_, "the keyboard is on the section, not on the viewport");
     });
+    key(SAPP_KEYCODE_X);
+    step(2, [this] {
+        at_check(tilemap_.tile != 5 && tile_index(tilemap_.tile) == 5, "X after a press on the palette mirrors the tile");
+    });
+    key(SAPP_KEYCODE_X);
+    step(2, [this] { at_check(tilemap_.tile == 5, "...and X again mirrors it back"); });
     click("tm:turn");
     step(4, [this] {
         at_check(tile_index(tilemap_.tile) == 5 && tile_flags(tilemap_.tile) != 0,
@@ -283,7 +290,16 @@ void Editor::at_section_TM(AtScript& at) {
     click("tm:turn");
     click("tm:turn");
     click("tm:turn");
-    step(4, [this] { at_check(tilemap_.tile == 5, "four quarter turns give the tile back as it was"); });
+    step(4, [this, m] {
+        at_check(tilemap_.tile == 5, "four quarter turns give the tile back as it was");
+        m->size0 = tilemap_.brushSize;
+    });
+    key(SAPP_KEYCODE_RIGHT_BRACKET);
+    step(2, [this, m] {
+        at_check(tilemap_.brushSize == m->size0 + 1, "] after a press on a section button grows the brush");
+    });
+    key(SAPP_KEYCODE_LEFT_BRACKET);
+    step(2, [this, m] { at_check(tilemap_.brushSize == m->size0, "...and [ shrinks it"); });
 
     // ---- a brush stroke
     step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
