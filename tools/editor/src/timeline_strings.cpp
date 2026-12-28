@@ -67,7 +67,7 @@ Json timeline_panel_strings() {
         "clip": "Clip",
         "command": "Command",
         "tracks": "Tracks",
-        "tracksTip": "Drag keys and items to move them, the right end of a card, fade or music item to resize it. Double click a property row to add a key. Wheel: zoom, Shift+wheel: scroll. Arrows move the selection, Delete removes it, Space plays.",
+        "tracksTip": "Drag keys and items to move them, the right end of a card, fade or music item to resize it. Double click a property row to add a key. The wheel scrolls; Ctrl (Cmd on a Mac) + wheel or a pinch zooms. Arrows move the selection, Delete removes it, Space plays, comma and period step a frame, Home and End go to the ends.",
         "noTracks": "No tracks yet: press Add track.",
         "tracksMenu": "Timeline",
         "mute": "Mute",

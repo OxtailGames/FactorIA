@@ -486,7 +486,7 @@ panel that is ported, comes or goes changes both.
 | Cells | ImGui panel | right panel, with the selection |
 | Foliage tool | ImGui panel | right panel, with the selection |
 | Graphics | ImGui panel | Settings |
-| Timeline | ImGui panel | opens with its file or the selection |
+| Timeline | toolkit panel | opens with its file or the selection |
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
 | Dialogue | ImGui panel | opens with its file or the selection |
