@@ -1,0 +1,299 @@
+// The Music panel built headless: what a still one costs, the notes a pointer draws and removes, what a huge pattern
+// costs, what moves while the song plays, the drum grid and the mixer.
+#include <doctest.h>
+
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fa/audio/audio.h"
+#include "fa/audio/song_helpers.h"
+#include "fa/core/command.h"
+#include "fa/core/fs.h"
+#include "fa/tooling/asset_import.h"
+#include "music_model.h"
+#include "music_panel.h"
+#include "music_preview.h"
+#include "shell.h"
+
+namespace stdfs = std::filesystem;
+namespace toolui = fa::toolui;
+using fa::Json;
+using fa::editor::MusicHost;
+using fa::editor::MusicModel;
+using fa::editor::MusicPanel;
+using fa::editor::MusicPreview;
+using fa::SongRollNote;
+using toolui::InputEvent;
+using toolui::UiKey;
+
+namespace {
+
+constexpr const char* kSong = "assets/music/t.song.json";
+
+struct Window {
+    stdfs::path dir;
+    fa::CommandRegistry registry;
+    fa::Audio audio;
+    std::unique_ptr<MusicModel> model;
+    std::unique_ptr<MusicPreview> preview;
+    std::unique_ptr<fa::editor::Shell> shell;
+    MusicPanel panel;
+    MusicHost host;
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    std::vector<std::string> files;
+    int saved = 0, edits = 0;
+    double time = 0.0;
+    static constexpr float kWidth = 1024.0f, kHeight = 642.0f;
+
+    Window() {
+        dir = fa::fs::make_temp_dir("fa_music_window").value();
+        fa::register_asset_commands(registry, dir.string());
+        std::string err;
+        REQUIRE_MESSAGE(audio.init(false, &err), err);
+        model = std::make_unique<MusicModel>(
+            dir.string(), [this](const std::string& name, const Json& args) { return registry.call(name, args); });
+        model->set_async(false);
+        model->set_debounce_ticks(0);
+        preview = std::make_unique<MusicPreview>(&audio, [] { return false; });
+        shell = std::make_unique<fa::editor::Shell>(dir / "layout.json", dir / "missing.ini", nullptr);
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        host.model = model.get();
+        host.preview = preview.get();
+        host.files = &files;
+        host.filesRevision = 1;
+        host.open = [this](const std::string& rel) { open(rel); };
+        host.notify = [](const std::string&, int) {};
+        host.save = [this] { ++saved; };
+        host.edited = [this](const fa::editor::MusicEditOutcome& out) {
+            if (out.ok && out.step > 0) ++edits;
+        };
+    }
+    ~Window() {
+        preview.reset();
+        model.reset();
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+
+    void command(const std::string& name, const Json& args) {
+        const fa::CommandResult r = registry.call(name, args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+    }
+    void open(const std::string& rel) {
+        const bool ok = model->open(rel);
+        panel.opened(ok ? std::string() : model->error());
+        settle();
+    }
+    void create() {
+        command("music.create", Json::object({{"path", kSong}, {"picture", false}}));
+        files = {kSong};
+        open(kSong);
+        model->settle();
+        settle();
+    }
+
+    void frame() {
+        panel.idle(host, time);
+        shell->sync(flags);
+        shell->begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
+        toolui::Ui& ui = shell->ui();
+        toolui::NodeDesc area;
+        area.layout.height = 600.0f;
+        area.layout.shrink = 0.0f;
+        ui.open("music-area", area);
+        panel.declare(ui, host);
+        ui.close();
+        shell->end(flags);
+    }
+    void settle() {
+        for (int i = 0; i < 6; ++i) frame();
+    }
+    void send(const InputEvent& event) {
+        (void)shell->ui().feed(event);
+        frame();
+        frame();
+    }
+    const toolui::Node* node(const std::string& name) {
+        for (const auto& [at, id] : panel.nodes())
+            if (at == name) return shell->ui().find(id);
+        return nullptr;
+    }
+    void press_at(fa::Vec2 at, toolui::PointerButton button = toolui::PointerButton::Primary) {
+        time += 1.0;
+        send(InputEvent::move(at.x, at.y, time));
+        send(InputEvent::down(at.x, at.y, time, button));
+    }
+    void release_at(fa::Vec2 at, toolui::PointerButton button = toolui::PointerButton::Primary) {
+        send(InputEvent::up(at.x, at.y, time, button));
+    }
+    void drag(fa::Vec2 from, fa::Vec2 to) {
+        press_at(from);
+        send(InputEvent::move(to.x, to.y, time));
+        release_at(to);
+    }
+    void click_on(const std::string& name) {
+        const toolui::Node* found = node(name);
+        REQUIRE_MESSAGE(found, name);
+        const fa::Vec2 centre{found->rect.x + found->rect.w * 0.5f, found->rect.y + found->rect.h * 0.5f};
+        press_at(centre);
+        release_at(centre);
+    }
+    fa::Vec2 note_at(double tick, int pitch) {
+        const auto at = panel.note_px(shell->ui(), tick, pitch);
+        REQUIRE(at);
+        return *at;
+    }
+    std::size_t notes() const { return model->notes(panel.track(), panel.pattern()).size(); }
+    bool still() {
+        toolui::Ui& ui = shell->ui();
+        const toolui::FrameNeed need = ui.next_frame(ui.now() + 100.0, {int(kWidth), int(kHeight), 1.0f});
+        return !need.build && !need.draw && need.wakeIn < 0.0;
+    }
+    // The pointer is left where nothing lights up under it: a tooltip that is due would be a frame.
+    void rest() {
+        time += 1.0;
+        send(InputEvent::move(1.0f, kHeight - 1.0f, time));
+        settle();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the Music panel: still, it asks for no frame and draws its roll once") {
+    Window w;
+    w.settle();
+    CHECK(w.still());  // nothing open
+    w.create();
+    REQUIRE(w.node("mus:roll"));
+    CHECK(w.node("mus:velocity_lane"));
+    w.rest();
+    const int drawn = w.panel.rolls_drawn();
+    CHECK(drawn > 0);
+    w.settle();
+    CHECK(w.panel.rolls_drawn() == drawn);
+    CHECK(w.panel.idle(w.host, w.time) < 0.0);
+    CHECK(w.still());
+}
+
+TEST_CASE("the Music panel: a drag draws a note, Escape leaves the pattern as it was, a right click removes it") {
+    Window w;
+    w.create();
+    const std::size_t before = w.notes();
+    const int pitch = w.panel.pitch_top() - 3;
+    REQUIRE_FALSE(w.panel.track().empty());
+
+    w.drag(w.note_at(1200, pitch), w.note_at(1700, pitch));
+    CHECK(w.notes() == before + 1);
+    CHECK(w.edits == 1);
+
+    // Escape while a second note is being drawn.
+    w.press_at(w.note_at(2900, pitch));
+    w.send(InputEvent::move(w.note_at(3500, pitch).x, w.note_at(3500, pitch).y, w.time));
+    w.send(InputEvent::key_down(UiKey::Escape, 0, w.time));
+    w.send(InputEvent::key_up(UiKey::Escape, 0));
+    w.release_at(w.note_at(3500, pitch));
+    CHECK(w.notes() == before + 1);
+    CHECK(w.edits == 1);
+
+    const fa::Vec2 on = w.note_at(1100, pitch);
+    w.press_at(on, toolui::PointerButton::Secondary);
+    w.release_at(on, toolui::PointerButton::Secondary);
+    CHECK(w.notes() == before);
+    CHECK(w.edits == 2);
+}
+
+TEST_CASE("the Music panel: a pattern of 50000 notes costs what the notes in sight cost") {
+    const auto measure = [](int count) {
+        Window w;
+        w.create();
+        w.model->set_debounce_ticks(1000000);  // no render of a song this long
+        std::vector<SongRollNote> notes;
+        for (int i = 0; i < count; ++i) {
+            SongRollNote n;
+            n.tick = std::int64_t{i / 3} * 40;  // three at once: a pattern is at most 256 bars
+            n.duration = 40;
+            n.pitch = 55 + (i % 3) * 4;
+            n.velocity = 90;
+            notes.push_back(n);
+        }
+        const std::string track = w.panel.track(), pattern = w.panel.pattern();
+        const auto out = w.model->set_notes(track, pattern, notes, (count / 3 * 40) / 3840 + 1);
+        REQUIRE_MESSAGE(out.ok, out.error);
+        w.settle();
+        REQUIRE(w.panel.roll().notes().size() == static_cast<std::size_t>(count));
+        const fa::Vec2 at = w.note_at(1000, w.panel.pitch_top() - 1);
+        w.press_at(at);
+        w.release_at(at);
+        w.settle();
+        struct Cost {
+            int drawn;
+            std::size_t read, pointer, nodes;
+        };
+        return Cost{w.panel.notes_drawn(), w.panel.notes_read(), w.panel.pointer_read(), w.shell->ui().nodes().size()};
+    };
+    const auto small = measure(3000);
+    const auto huge = measure(50000);
+    CHECK(huge.drawn > 0);
+    CHECK(huge.drawn < 3000);
+    CHECK(huge.read < 3500);
+    CHECK(huge.pointer < 3500);
+    CHECK(huge.drawn == small.drawn);
+    CHECK(huge.nodes == small.nodes);
+}
+
+TEST_CASE("the Music panel: Play asks for frames while the song is heard and draws no roll again; Stop ends it") {
+    Window w;
+    w.create();
+    w.click_on("mus:play");
+    CHECK(w.preview->playing());
+    CHECK(w.panel.idle(w.host, w.time) == 0.0);
+    w.settle();
+    const int drawn = w.panel.rolls_drawn();
+    for (int i = 0; i < 4; ++i) {
+        w.time += 0.02;
+        w.frame();
+    }
+    CHECK(w.panel.rolls_drawn() == drawn);
+    w.click_on("mus:play");
+    CHECK_FALSE(w.preview->playing());
+    w.rest();
+    CHECK(w.still());
+}
+
+TEST_CASE("the Music panel: a click on the drum grid is one step, and the Mixer mutes a track") {
+    Window w;
+    w.create();
+    w.click_on("mus:tab_drums");
+    REQUIRE(w.node("mus:drumgrid"));
+    const auto cell = w.panel.drum_px(w.shell->ui(), "snare", 1);
+    REQUIRE(cell);
+    w.press_at(*cell);
+    w.release_at(*cell);
+    CHECK(w.edits == 1);
+    const auto grid = fa::editor::music_drum_grid(*w.model->pattern(w.panel.drum_track(), w.panel.drum_pattern()));
+    REQUIRE(grid);
+    CHECK(grid->at("snare", 1, w.model->doc()->meter) == 'x');
+    w.rest();
+    CHECK(w.still());
+
+    w.click_on("mus:tab_mixer");
+    REQUIRE(w.node("mus:mute:arp"));
+    w.click_on("mus:mute:arp");
+    CHECK(w.edits == 2);
+    REQUIRE(w.model->track("arp"));
+    CHECK(w.model->track("arp")->mute);
+    w.rest();
+    w.model->settle();
+    w.settle();
+    CHECK(w.still());
+
+    w.click_on("mus:tab_arrangement");
+    CHECK(w.node("mus:timeline"));
+    w.rest();
+    CHECK(w.still());
+}
