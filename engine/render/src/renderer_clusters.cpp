@@ -356,7 +356,8 @@ void ClusterStore::sweep(Gpu& gpu, const std::vector<std::string_view>& used) {
 }
 
 bool ClusterStore::make_room(Gpu& gpu, std::size_t need) {
-    std::size_t idle = 0;  // held by models that are not drawn now, whatever their age
+    if (need > budget_) return false;  // it never fits: nobody leaves for it
+    std::size_t idle = 0;              // held by models that are not drawn now, whatever their age
     for (auto& [key, slot] : entries_) {
         Entry& e = *slot;
         if (!e.model || e.used >= build_) continue;
@@ -383,7 +384,9 @@ std::uint32_t ClusterStore::models() const {
 }
 
 bool ClusterStore::loading() const {
-    // Of the models the last build drew: one nobody draws is not part of a picture.
+    // Of the models the last build drew: one nobody draws is not part of a picture. Without a camera that draws them
+    // nothing moves on, and a capture that waited would draw for nothing.
+    if (updated_ != build_) return false;
     return std::any_of(entries_.begin(), entries_.end(), [this](const auto& e) {
         return e.second->used >= build_ &&
                (e.second->state == Entry::State::Loading || e.second->state == Entry::State::Uploading);
@@ -438,6 +441,7 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
 void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy& copy) {
     if (frameSerial == frame_) return;  // once a frame, however many cameras draw
     frame_ = frameSerial;
+    updated_ = build_;
     gpu::Device& device = gpu.device();
     std::size_t room = kClusterUploadBytes;
     for (auto& [key, slot] : entries_) {

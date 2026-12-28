@@ -770,6 +770,53 @@ TEST_CASE("mesh clusters: a model nothing draws gives its memory back, and one r
     CHECK(scene.cluster_model_bytes() == 0);
 }
 
+TEST_CASE(
+    "mesh clusters: a model larger than the whole budget sends nobody away, and no camera means nothing to wait for") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape large = little();
+    large.rings = 64;
+    large.sectors = 128;
+    const std::string small = write_model("mc_scene_small", little()), huge = write_model("mc_scene_huge", large);
+    World w;
+    const Entity camera = add_camera(w, {0, 0, 4});
+    add_sun(w);
+    add_mesh(w, "cube", {3, 0, 0});
+    const Entity first = add_mesh(w, small, {0, 0, 0});
+    clustered(g, w);
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const std::size_t one = scene.cluster_model_bytes();
+    REQUIRE(one > 0);
+
+    // The small one is not drawn now, long enough to be dropped if its room were of any use.
+    w.destroy(first);
+    frames(g, w, 8);
+    REQUIRE(scene.cluster_models() == 1);
+    scene.set_cluster_budget(one * 3 / 2);
+    clear_recent_logs();
+    const Entity second = add_mesh(w, huge, {0, 0, 0});
+    settle(g, w);
+    CHECK(has(warnings(), "GPU budget"));
+    CHECK(scene.cluster_models() == 1);
+    CHECK(scene.cluster_model_bytes() == one);
+    scene.set_cluster_budget(render::kClusterBudgetBytes);
+
+    // Asked for with a camera, then the camera goes: nothing can go up, so a capture has nothing to wait for.
+    w.destroy(second);
+    g.renderer.clear_asset_cache();
+    frames(g, w, 2);
+    add_mesh(w, small, {0, 0, 0});
+    for (int i = 0; i < 10 && !g.renderer.clusters_loading(); ++i) g.render(w);
+    CHECK(g.renderer.clusters_loading());
+    w.destroy(camera);
+    add_mesh(w, "cube", {-3, 0, 0});  // the scene is built again
+    frames(g, w, 2);
+    CHECK_FALSE(g.renderer.clusters_loading());
+}
+
 TEST_CASE("mesh clusters: a reload drops the clusters of the model that changed and of no other") {
     Gfx& g = gfx();
     REQUIRE_MESSAGE(g.ok, g.error);

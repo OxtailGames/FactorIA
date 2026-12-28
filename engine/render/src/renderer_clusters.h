@@ -130,6 +130,7 @@ private:
     bool make_room(Gpu& gpu, std::size_t need);
     std::map<std::string, std::unique_ptr<Entry>> entries_;
     std::uint64_t epoch_ = 0, frame_ = 0, build_ = 0;
+    std::uint64_t updated_ = 0;  // the last build a camera drew: without one nothing goes up
     std::size_t bytes_ = 0, budget_ = kClusterBudgetBytes;
 };
 
