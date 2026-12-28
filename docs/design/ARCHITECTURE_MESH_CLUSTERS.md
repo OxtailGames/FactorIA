@@ -175,11 +175,50 @@ they do, a page's key will need what picks the cut: the model's cluster buffer (
 the texels per unit of the page's level, and the camera distance bound (the cut of a caster changes when the camera
 moves closer), rounded to steps so that a still camera keeps its pages.
 
+## The visibility buffer
+
+`render.clusterVisibility` (`auto`, `on`, `off`). Code: `engine/render/src/renderer_visbuf.{h,cpp}`,
+`shaders/mesh_visbuf.glsl`, `Impl::draw_visibility` and `Impl::resolve_visibility` (`renderer_draw.cpp`). It changes how
+the camera's opaque clusters are shaded in the main pass, and nothing else: the culling, the depth prepass, the shadow
+maps and the images made from the prepass (normals, motion vectors, the thin G-buffer, so SSR, SSAO, GI, motion blur,
+TAA and decals) are drawn as above. The forward draw shades every fragment that passes the depth test, so a pixel covered
+by several layers can run the material several times; here it runs once. `cluster_visibility_runs` (`render_features.h`)
+is where it runs: Metal on macOS, where it was measured. Elsewhere `auto` and `on` draw forward (`on` warns once), and
+the `clusterVisibility` row of `render.supports` says why.
+
+1. **Ids.** One `R32UI` image of the camera's size, with the depth of the main pass, which the main pass then goes on
+   from: `(slot + 1) << 26 | draw << 7 | triangle`, 0 where no cluster is. A *slot* is one part (material) of one batch,
+   up to 32 a picture; *draw* is the instance of the part's indirect draw, so 2^19 of them a slot. The fragment stage
+   only writes the id.
+2. **Tiles.** A kernel reads the image in 8 x 8 tiles and, for each slot, appends the tiles that hold it to the slot's
+   share of one list (2^18 entries for all slots) and counts them in the slot's indirect draw. A tile with several
+   materials is in several lists. A slot that wants more than its share is marked and draws every tile of the image:
+   nothing is missing, it only costs more. Nothing is read back to decide anything; `game.render_stats` reads the counts.
+3. **Resolve.** For each slot, one indirect draw of its tiles over the main pass. The fragment stage drops the pixels of
+   other slots, reads the three vertices of its triangle from the cluster buffer, finds the perspective-correct weights
+   of the pixel in clip space and the same weights one pixel right and down, and runs the fragment code of the engine's
+   mesh program built with `FA_VIS_RESOLVE`: the inputs are variables filled from the triangle, textures are read with
+   `textureGrad` and the few screen derivatives the lighting takes are the analytic ones. The lighting is not copied, and
+   the other variants of the mesh program compile to the same text as before.
+
+A slot is **not** taken, and its part is drawn forward in the same frame over the same depth, when it has an alpha mask
+(its alpha is needed while rasterising, and the id pass samples no texture), writes or reads the ground or a virtual
+texture, has `groundBlend`, a lightmap, the retro vertex snap or affine mapping (they move what the resolve rebuilds), is
+the 33rd part, or could need more than 2^19 draws (the fallback of a full cluster list draws the root clusters of every
+instance). Custom materials, graph materials included, blended and transmissive ones are never clusters
+([the user's table](../assets/ASSETS_MESH_CLUSTERS.md#how-it-is-drawn)).
+
+The whole camera draws forward with MSAA (an id per sample would need a resolve per sample), a viewport smaller than the
+picture (split screen), both eyes in one pass, a variable shading rate, a debug view other than `clusterTiles`, and in
+the captures of reflection probes and realtime GI. A camera with a render target resolves like the screen's. Headsets,
+probes, realtime GI and tag masks already keep the whole scene off the GPU-driven path.
+
 ## Not done
 
-Nothing streams the pages at run time, there is no visibility buffer or mesh shader path, and there is no displacement.
+Nothing streams the pages at run time, there is no mesh shader path, and there is no displacement.
 Skinned and morphed meshes are not clustered. Collision and ray tracing geometry are the model's own.
 
 The fixed count of 384 sequential indices gives no vertex reuse: the vertex stage runs three times a triangle. A
 compacted index buffer written by a kernel reuses a cluster's vertices and was faster in a standalone Metal test, but
-it needs an index buffer per view with a bound and an overflow path of its own, so it is not built.
+it needs an index buffer per view with a bound and an overflow path of its own, so it is not built. The visibility
+buffer is measured and used on Metal only, and takes no alpha-masked part.
