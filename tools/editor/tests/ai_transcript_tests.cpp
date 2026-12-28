@@ -623,6 +623,7 @@ TEST_CASE("the conversation view: under a long list of changes the buttons are t
         std::vector<AiBlockKind> asked;
         window.host.buttons = [&](const fa::editor::AiBlock& b, std::vector<fa::editor::AiBlockButton>& out) {
             if (b.kind != AiBlockKind::Change && b.kind != AiBlockKind::ChangeFoot) return;
+            using toolui::operator""_k;
             fa::editor::AiBlockButton button{"revert", "ai:revert", "editor.ai.panel.revert"_k, {}};
             out.push_back(std::move(button));
         };
