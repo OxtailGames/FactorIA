@@ -502,6 +502,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
     if (!mat) return;
     SubMesh& sm = part.material;
     sm.materialName = gltf_name(mat->name);  // the same text MeshRenderer.materials and materialColors name
+    sm.gltfMaterial = int(mat - data->materials);
     sm.doubleSided = mat->double_sided;
     sm.blended = mat->alpha_mode == cgltf_alpha_mode_blend;
     sm.alphaClip = mat->alpha_mode == cgltf_alpha_mode_mask;
@@ -826,6 +827,7 @@ public:
             bytes += part.verts.size() * sizeof(MeshVertex) + part.idx.size() * sizeof(std::uint32_t);
             const SubMesh& m = part.material;
             sm.materialName = m.materialName;
+            sm.gltfMaterial = m.gltfMaterial;
             sm.baseColor = m.baseColor;
             sm.normalScale = m.normalScale;
             sm.occlusionStrength = m.occlusionStrength;

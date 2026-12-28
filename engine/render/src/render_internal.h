@@ -592,6 +592,7 @@ struct SubMesh {
     int vertex_offset() const { return baseVertex * int(sizeof(MeshVertex)); }
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     std::string materialName;  // glTF material name ("" = none): the key of MeshRenderer.materialColors
+    int gltfMaterial = -1;     // its index in the glTF file (-1 = none): the part of the model's mesh clusters it draws
     Color baseColor{1, 1, 1, 1};
     TextureAsset* texture = nullptr;       // glTF base color texture (owned by Assets)
     TextureAsset* normalTex = nullptr;     // glTF normalTexture

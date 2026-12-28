@@ -41,7 +41,8 @@ inline constexpr const char* kClusterExtension = ".fclu";
 
 // How far cluster_model goes. Reasons: only whether the model can have clusters; nothing is loaded, built or written.
 // Numbers: what the file would hold, from the cache when it has it, and nothing is written. File: the cache file.
-enum class Make { Reasons, Numbers, File };
+// Cached: the cache file when it holds this model as it is now (`file`), else why it does not; nothing is built.
+enum class Make { Reasons, Numbers, File, Cached };
 
 // `model` is a project-relative path. A model that cannot have clusters is an answer (`why`), not an error. Reads through
 // fa::fs; the build runs on the job workers and the calling thread, so it is not for the main thread of a running game.

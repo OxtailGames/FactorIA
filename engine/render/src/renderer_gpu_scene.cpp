@@ -14,6 +14,7 @@
 #include "color_space.h"
 #include "gpu/sokol_shaders.h"
 #include "render_internal.h"
+#include "renderer_clusters.h"
 #include "render_jobs.h"
 #include "render_scene.h"
 #include "shader_cache.h"
@@ -133,14 +134,23 @@ struct GpuScene::Job {
     bool ticketOcclusion = false;
     bool reading = false, counted = false;
     GpuSceneCounts last;
+    // render.meshClusters: the cuts of this frame, the first `firstCuts` of them made after the first kernel and the others
+    // after the depth pyramid.
+    ClusterPasses passes;
+    std::vector<ClusterCut> cuts;
+    std::size_t firstCuts = 0;
+    ClusterCutCamera cutCamera;
 };
 
 struct GpuScene::Gpu_ {
     gpu::Device* device = nullptr;
+    Gpu* owner = nullptr;
     gpu::Shader shader{}, pyramidShader{};
     bool shaderTried = false;
     bool failed = false;  // a buffer could not be made: the CPU path draws from then on
     Store instances, tables;
+    ClusterStore clusters;
+    ClusterShaders clusterShaders;
     std::uint32_t capacity = 0;    // records `instances` holds
     bool all = true;               // upload every record
     std::uint64_t layout = 0;      // of the tables
@@ -214,6 +224,7 @@ struct GpuScene::Gpu_ {
     void drop(Job& j) {
         if (j.reading) device->release_buffer_read(j.ticket);
         for (Store* s : {&j.rows, &j.prevs, &j.args, &j.state, &j.views, &j.pyramid}) s->destroy(*device);
+        if (owner) j.passes.destroy(*owner);
     }
     void destroy() {
         if (!device) return;
@@ -237,8 +248,18 @@ struct GpuScene::Gpu_ {
 GpuScene::GpuScene() : buffers_(std::make_unique<Gpu_>()) {}
 GpuScene::~GpuScene() = default;
 
+bool GpuScene::clusters_loading() const { return buffers_->clusters.loading(); }
+
 void GpuScene::reset(Gpu& gpu) {
+    buffers_->clusters.reset(&gpu);
+    buffers_->clusterShaders.destroy(gpu);
+    clustersFailed_ = false;
+    forget(gpu);
+}
+
+void GpuScene::forget(Gpu& gpu) {
     if (buffers_->device) {
+        buffers_->owner = &gpu;
         if (buffers_->shader.id) gpu.destroy_shader(buffers_->shader);  // drops its pipeline too
         if (buffers_->pyramidShader.id) gpu.destroy_shader(buffers_->pyramidShader);
         buffers_->shader = buffers_->pyramidShader = {};
@@ -258,6 +279,7 @@ void GpuScene::reset(Gpu& gpu) {
     variantByHash_.clear();
     buckets_ = {};
     live_ = rows_ = argRows_ = 0;
+    clustered_ = false;
     boxesDirty_ = true;
     layoutDirty_ = false;
 }
@@ -311,9 +333,12 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear) {
     assets_ = &assets;
     const std::uint64_t generation = assets.reload_generation() + (assets.mesh_epoch() << 40);
     const bool stale = generation != assetGeneration_ || linear != linear_;
+    // A reload may have put another file behind a mesh of the same name: its clusters are read again.
+    if (assets.reload_generation() != (assetGeneration_ & ((std::uint64_t(1) << 40) - 1)))
+        buffers_->clusters.reset(&gpu);
     assetGeneration_ = generation;
     linear_ = linear;
-    if (stale && live_) reset(gpu);
+    if (stale && live_) forget(gpu);
     buffers_->device = &gpu.device();
     for (Variant& v : variants_) {
         if (!v.live) continue;
@@ -501,6 +526,9 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
            (variants_[index].live || variants_[index].users[0] || variants_[index].users[1]))
         ++index;
     if (index >= kMaxVariants) return kNone;
+    v.clusterCapable = !sm.material && mr.material.empty() &&
+                       std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
+                                    [](const SubMesh& part) { return part.windVb.id != 0; });
     v.live = true;
     v.hash = h;
     v.mr = std::make_unique<MeshRenderer>(mr);
@@ -521,6 +549,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
 }
 
 void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
+    limits_ = world.import_limits();
     // What nobody took this build (destroyed, hidden, its MeshRenderer removed) leaves first, so its slot can be used again.
     if (held_.size() != live_ || live_ != 0)
         for (std::uint32_t s = 0; s < slots_.size(); ++s)
@@ -631,6 +660,127 @@ void GpuScene::step_history(std::uint64_t postSerial) {
         touch(s);
     }
     moved_ = std::move(moving);
+}
+
+// Gives every variant the clusters of its mesh that are on the GPU now.
+void GpuScene::refresh_clusters(Gpu& gpu) {
+    Gpu_& g = *buffers_;
+    const bool on = clustersOn_ && !clustersFailed_;
+    clustered_ = false;
+    for (Variant& v : variants_) {
+        if (!v.live || !v.clusterCapable) continue;
+        std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
+        if (model && !ClusterPasses::prepare(gpu, g.clusterShaders)) {
+            FA_WARN("render",
+                    "render.meshClusters: the culling kernels could not be built for this graphics backend (see the log "
+                    "lines above), so every mesh is drawn whole");
+            clustersFailed_ = true;
+            model = nullptr;
+        }
+        if (model != v.clusters) {
+            v.clusters = model;
+            v.clusterParts.clear();
+            v.twoSided = 0;
+            if (model) {
+                std::uint32_t taken = 0;
+                for (const SubMesh& part : v.mesh[0]->parts) {
+                    int of = -1;
+                    for (std::size_t k = 0; k < model->parts.size(); ++k)
+                        if (model->parts[k].material == part.gltfMaterial && !(taken & (1u << k))) {
+                            of = int(k);
+                            taken |= 1u << k;
+                            if (part.doubleSided) v.twoSided |= 1u << k;
+                            break;
+                        }
+                    v.clusterParts.push_back(of);
+                }
+            }
+            ++layoutVersion_;
+        }
+        clustered_ = clustered_ || v.clusters != nullptr;
+    }
+}
+
+// The cuts of this frame's lists: one for each clustered bucket and each view that draws it.
+bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& views, const GpuCullCamera& camera,
+                         std::uint64_t frameSerial) {
+    job.cuts.clear();
+    job.firstCuts = 0;
+    if (!clustered_) return true;
+    const auto length = [](const Mat4& m, int row) {
+        return std::sqrt(m.m[row] * m.m[row] + m.m[4 + row] * m.m[4 + row] + m.m[8 + row] * m.m[8 + row]);
+    };
+    ClusterCutCamera& cut = job.cutCamera;
+    cut.eye = camera.position;
+    cut.perspective = camera.perspective;
+    cut.depthZeroToOne = camera.depthZeroToOne;
+    cut.pixelsPerUnit = length(views[0].viewProj, 1) * camera.viewHeight * 0.5f;
+    cut.nearDistance = std::max(camera.nearPlane, 1.0e-4f);
+    cut.pixelError = pixelError_;
+    const std::uint32_t culled = std::uint32_t(views.size());
+    const auto add = [&](std::uint32_t view) {
+        const GpuCullView& of = views[view < culled ? view : 0];
+        const bool shadow = view > 0 && view < culled;
+        const bool late = job.occlusion && view == late_view(job);
+        for (std::size_t i = 0; i < buckets_.size(); ++i) {
+            const Bucket& b = buckets_[i];
+            const Variant& v = variants_[i / 8];
+            if (!b.parts || i % 4 != 0 || !v.clusters || (shadow && !v.mr->castShadows)) continue;
+            ClusterCut c;
+            c.model = v.clusters.get();
+            c.bucket = std::uint32_t(i);
+            c.view = view;
+            c.instances = b.capacity;
+            c.rowBase = view * rows_ + b.firstRow;
+            c.prevBase = (late ? rows_ : 0u) + b.firstRow;
+            c.countWord = (view * argRows_ + b.firstArg) * 5 + 1;
+            c.twoSided = v.twoSided;
+            c.mirrored = (i / 4) % 2 != 0;
+            c.viewProj = of.viewProj;
+            c.shadow = shadow;
+            c.occlude = job.occlusion && !shadow && view != 0;
+            c.pixelsPerUnit = cut.pixelsPerUnit;
+            c.eye = {camera.position.x, camera.position.y, camera.position.z, camera.perspective ? 1.0f : 0.0f};
+            if (shadow) {
+                const Mat4& m = of.viewProj;
+                const bool perspective = std::abs(m.m[3]) + std::abs(m.m[7]) + std::abs(m.m[11]) > 1.0e-6f;
+                c.sphere = {of.sphere.x, of.sphere.y, of.sphere.z, of.sphere.w};
+                c.eye = {of.sphere.x, of.sphere.y, of.sphere.z, perspective && of.sphere.w >= 0 ? 1.0f : 0.0f};
+                c.pixelsPerUnit = length(m, 0) * of.texels * 0.5f;
+            }
+            job.cuts.push_back(c);
+        }
+    };
+    add(0);
+    for (std::uint32_t view = 1; view < culled; ++view) add(view);
+    job.firstCuts = job.cuts.size();
+    if (job.occlusion) {
+        add(late_view(job));
+        add(main_view(job));
+    }
+    return lay_out_cuts(gpu, job, frameSerial);
+}
+
+bool GpuScene::lay_out_cuts(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
+    Gpu_& g = *buffers_;
+    if (job.cuts.empty()) return true;
+    const ClusterCopy copy = [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
+        return g.copy(gpu, frameSerial, data, bytes, dst, offset);
+    };
+    return job.passes.lay_out(gpu, job.cuts, copy);
+}
+
+void GpuScene::run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end) {
+    ClusterPasses::Input in;
+    in.rows = job.rows.view;
+    in.counts = job.args.view;
+    in.pyramid = job.pyramid.view;
+    in.pyramidSize[0] = (job.depthW + 1) / 2;
+    in.pyramidSize[1] = (job.depthH + 1) / 2;
+    in.pyramidSize[2] = job.levels;
+    in.depthSize[0] = float(job.depthW);
+    in.depthSize[1] = float(job.depthH);
+    job.passes.run(gpu, buffers_->clusterShaders, job.cuts, first, std::min(end, job.cuts.size()), job.cutCamera, in);
 }
 
 bool GpuScene::prepare(Gpu& gpu) {
@@ -757,7 +907,20 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     Gpu_& g = *buffers_;
     if (!live_ || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
     gpu::Device& device = *g.device;
+    g.owner = &gpu;
     if (gameFrame) step_history(postSerial);
+    // Off, nothing of the clusters is looked at; turned off, what they held goes.
+    if (clustersOn_) {
+        g.clusters.update(gpu, frameSerial,
+                          [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
+                              return g.copy(gpu, frameSerial, data, bytes, dst, offset);
+                          });
+        refresh_clusters(gpu);
+    } else if (clustered_ || g.clusters.bytes()) {
+        refresh_clusters(gpu);
+        g.clusters.reset(&gpu);
+        for (auto& j : g.jobs) j->passes.destroy(gpu);
+    }
     if (!upload(gpu, frameSerial)) {
         give_up();
         return nullptr;
@@ -792,7 +955,9 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
                 for (std::uint32_t p = 0; p < b.parts; ++p) {
                     const std::size_t at = std::size_t(job->ticketMain * argRows_ + b.firstArg + p) * 5;
                     if (p == 0) c.visible += a[at + 1];
-                    c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
+                    // A clustered bucket draws what its cut chose, not these.
+                    if (!variants_[std::size_t(&b - buckets_.data()) / 8].clusters)
+                        c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
                 }
             const std::size_t tail = std::size_t(argRows_) * 5 * job->ticketViews;
             c.casters = a[tail];
@@ -900,8 +1065,25 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     params.depth_size[0] = float(job->depthW);
     params.depth_size[1] = float(job->depthH);
 
+    if (!plan_cuts(gpu, *job, views, camera, frameSerial)) {
+        FA_WARN("render",
+                "render.meshClusters: the lists of the clusters could not be made (out of GPU memory), so every mesh is "
+                "drawn whole");
+        clustersFailed_ = true;
+        refresh_clusters(gpu);
+        job->cuts.clear();
+        job->firstCuts = 0;
+        if (!upload(gpu, frameSerial)) {
+            give_up();
+            return nullptr;
+        }
+    }
     if (!dispatch(gpu, *job, frameSerial)) return nullptr;
-    if (!job->occlusion) read_counts(*job);  // with the pyramid the lists are done after occlude()
+    run_cuts(gpu, *job, 0, job->firstCuts);
+    if (!job->occlusion) {  // with the pyramid the lists are done after occlude()
+        read_counts(*job);
+        job->passes.read_back(gpu, job->cuts, 0);
+    }
     return job;
 }
 
@@ -988,6 +1170,8 @@ void GpuScene::occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp) {
     job.params.occlusion[0] = 2;
     run_kernel(gpu, job);
     read_counts(job);
+    run_cuts(gpu, job, job.firstCuts, job.cuts.size());
+    job.passes.read_back(gpu, job.cuts, main_view(job));
 }
 
 bool GpuScene::without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
@@ -995,8 +1179,12 @@ bool GpuScene::without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial) 
     // The two extra lists stay allocated and empty.
     job.occlusion = false;
     job.params.occlusion[0] = 0;
-    if (!dispatch(gpu, job, frameSerial)) return false;
+    // The cuts of the pyramid's lists are not drawn: the first ones are made again.
+    job.cuts.resize(job.firstCuts);
+    if (!lay_out_cuts(gpu, job, frameSerial) || !dispatch(gpu, job, frameSerial)) return false;
+    run_cuts(gpu, job, 0, job.cuts.size());
     read_counts(job);
+    job.passes.read_back(gpu, job.cuts, 0);
     return true;
 }
 
@@ -1007,6 +1195,17 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
         c.visible = live_;
     }
     c.instances = live_;
+    if (clustered_ || buffers_->clusters.bytes()) {
+        const ClusterCounts& cut = job.passes.counts();
+        c.clustersTested = cut.tested;
+        c.clustersDrawn = cut.drawn;
+        c.clusterTriangles = cut.triangles;
+        c.clusterFallbacks = cut.fallbacks;
+        c.triangles += cut.triangles;
+        c.clusterBytes = buffers_->clusters.bytes() + job.passes.bytes();
+        for (const Variant& v : variants_)
+            if (v.live && v.clusters) c.clusterInstances += v.users[0] + v.users[1];
+    }
     c.visible = std::min(c.visible, live_);
     c.casters = std::min(c.casters, live_);
     return c;
@@ -1062,6 +1261,30 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
     const bool late = job.occlusion && view == late_view(job);
     s.prevOffset = (std::size_t(late ? job.rowsPerView : 0) + b.firstRow) * kPrevBytes;
     s.argsOffset = (std::size_t(view) * job.argsPerView + b.firstArg + part) * kArgBytes;
+    const Variant& v = variants_[(batchGpu - 1) / 8];
+    if (!v.clusters) return s;
+    s.clustered = true;
+    const int of = part < v.clusterParts.size() ? v.clusterParts[part] : -1;
+    for (const ClusterCut& cut : job.cuts) {
+        if (of < 0 || cut.bucket != batchGpu - 1 || cut.view != view) continue;
+        const ClusterPart& cp = cut.model->parts[std::size_t(of)];
+        GpuClusterDraw& d = s.cluster;
+        d.data = cut.model->view;
+        d.list = job.passes.list();
+        d.ctrl = job.passes.ctrl();
+        d.rows = job.rows.view;
+        d.prevs = job.prevs.view;
+        d.a[0] = int(cut.listBase + std::uint32_t(of) * cut.listCapacity);
+        d.a[1] = int(cut.ctrlBase + 4 + std::uint32_t(of));
+        d.a[2] = int(cut.listCapacity);
+        d.a[3] = int(cut.rowBase);
+        d.b[0] = int(cut.prevBase);
+        d.b[1] = int(cp.rootsOffset);
+        d.b[2] = int(cp.rootsCount);
+        s.args = job.passes.draws();
+        s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;
+        break;
+    }
     return s;
 }
 
