@@ -120,7 +120,7 @@
 #include "eyedropper.h"
 #include "vector_model.h"
 #include "sound_ui.h"
-#include "graph_ui.h"
+#include "graph_model.h"
 #include "particle_ui.h"
 #include "modeler_ui.h"
 #include "scene_paint.h"
@@ -156,6 +156,10 @@ class AnimClipsPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
+struct GraphDock;          // material_graph_editor.cpp
+struct MaterialGraphHost;  // material_graph_panel.h
+class MaterialGraphPanel;
+class GraphPreview;
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -1110,22 +1114,20 @@ public:
     ParticleUi particle_;
     bool showParticle_ = false;
 
-    // Graph panel (graph_panel.cpp; Panels > Graph, or a double click on a *.material.json with a graph in the Project
-    // panel): the node-graph editor of a material, with a canvas, a node palette, an inspector for the constants, the
-    // checker's problems and a live preview. The rules are in graph_model.h: every edit is one undo step ({"$graph":
-    // {"step": id}} entries), and Save is material.graph.generate.
-    GraphModel&
-    graph_ensure_model();  // makes the panel's model and preview on first use (and again for another project)
-    void draw_graph_panel();
-    void draw_graph_toolbar(GraphModel& m);
-    void
-    draw_graph_questions(GraphModel& m);  // the modal questions: overwrite a hand-edited snippet, drop unsaved changes
-    void draw_graph_canvas(GraphModel& m);
-    void draw_graph_palette(GraphModel& m);
-    void draw_graph_side(GraphModel& m);
-    void draw_graph_params(
-        GraphModel& m);  // the params of the material: sliders that change the preview only, and "Set as default"
-    void draw_graph_node_inspector(GraphModel& m, const std::string& id);
+    // Graph panel (material_graph_panel*.cpp, material_graph_canvas.cpp, material_graph_editor.cpp; Panels > Graph, or a
+    // double click on a *.material.json with a graph in the Project panel): the node graph of a material on the editor's
+    // own toolkit, with a preview and the material's properties. The rules are in graph_model.h: every edit is one undo
+    // step ({"$graph": {"step": id}} entries), and Save is material.graph.generate.
+    GraphModel& graph_ensure_model();  // makes the panel's model on first use (and again for another project)
+    GraphDock& graph_dock();           // the panel, its preview and its textures
+    MaterialGraphHost graph_host();
+    MaterialGraphPanel* graph_panel();  // null until the panel was first shown
+    GraphPreview* graph_preview();      // the same
+    void declare_graph_panel();
+    void update_graph_panel();
+    void track_graph();
+    bool graph_focused();
+    bool graph_preview_busy() const;  // a compile the autotest waits for
     // *.material.json; false and a toast on failure (or when it asked about unsaved changes first). `discard`: do not
     // ask.
     bool open_graph_document(const std::string& rel, bool startGraph = false, bool discard = false);
@@ -1136,15 +1138,12 @@ public:
     bool graph_try_on_camera(const std::string& material);
     void graph_apply_undo(const Json& entry, bool forward);
     void graph_collect_steps();  // drops the undo steps no stack entry points to
-    void graph_save(bool force, bool overwriteExternal = false);
-    void graph_reset_entry_ui();  // graph_panel.cpp: the params/textures forms of the document that was open
+    void graph_save();           // asks first about a file changed outside or a snippet edited by hand
     void graph_close_document();
     void graph_release_textures();
-    void
-    graph_pre_frame();  // before ui::new_frame: the preview's compile result and its capture (they commit the GPU frame)
-    Vec2 graph_screen_pos(float graphX, float graphY) const;  // the autotest drives the canvas
     Vec2 graph_node_screen(const std::string& id, const std::string& port = "", bool output = false) const;
-    GraphUi graph_;
+    std::unique_ptr<GraphModel> graph_;
+    std::shared_ptr<GraphDock> graphDock_;
     bool showGraph_ = false;
 
     // Scene settings panel (scene_settings_panel.cpp; Panels > Scene settings): the SceneSettings of the open scene (sky,

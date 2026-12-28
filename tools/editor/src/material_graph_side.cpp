@@ -147,10 +147,9 @@ bool MaterialGraphPanel::update_preview(const MaterialGraphHost& host) {
         savedGiven_ = false;
     }
     pv.tick(host.renderer);
-    const std::array<std::uint64_t, 5> now = {pv.image_serial(), pv.saved_image_serial(),
-                                              static_cast<std::uint64_t>(pv.state()),
-                                              static_cast<std::uint64_t>(pv.saved_state()),
-                                              static_cast<std::uint64_t>(pv.compiles())};
+    const std::array<std::uint64_t, 5> now = {
+        pv.image_serial(), pv.saved_image_serial(), static_cast<std::uint64_t>(pv.state()),
+        static_cast<std::uint64_t>(pv.saved_state()), static_cast<std::uint64_t>(pv.compiles())};
     const bool changed = now != previewSeen_;
     previewSeen_ = now;
     return changed;
@@ -164,8 +163,8 @@ double MaterialGraphPanel::preview_wait(const MaterialGraphHost& host) const {
     if (state == PreviewState::NoRenderer || state == PreviewState::Unsupported || state == PreviewState::Empty)
         return -1.0;
     if (pv.debouncing()) return 0.0;
-    const bool saved = pv.compare() && (pv.saved_state() == PreviewState::Waiting ||
-                                        pv.saved_state() == PreviewState::Compiling);
+    const bool saved =
+        pv.compare() && (pv.saved_state() == PreviewState::Waiting || pv.saved_state() == PreviewState::Compiling);
     if (pv.busy() || saved) return kCompileWait;
     return pv.animated() && state == PreviewState::Ready ? 1.0 / 30.0 : -1.0;
 }
@@ -331,7 +330,8 @@ void MaterialGraphPanel::preview_section(Ui& ui, const MaterialGraphHost& host) 
             p.layout = full();
             track("gr:model", ui.child_id("model"));
             const std::string rows = ui.child_id("model.list") + "/rows/";
-            for (const std::string& rel : models_) track("gr:model:" + rel, rows + toolui::menus::escaped_key("o:" + rel));
+            for (const std::string& rel : models_)
+                track("gr:model:" + rel, rows + toolui::menus::escaped_key("o:" + rel));
             const toolui::DropDownResult r = toolui::drop_down(ui, "model", p);
             if (r.changed && r.value != view_.model) {
                 view_.model = r.value;
@@ -524,7 +524,8 @@ void MaterialGraphPanel::params_section(Ui& ui, const MaterialGraphHost& host) {
         ui.row("actions", flow());
         if (over) {
             track("gr:param:reset:" + name, ui.child_id("reset"));
-            if (press(ui, "reset", "editor.graph.reset"_k, true, "editor.graph.reset_param_tip"_k)) set(param.defaultValue);
+            if (press(ui, "reset", "editor.graph.reset"_k, true, "editor.graph.reset_param_tip"_k))
+                set(param.defaultValue);
             track("gr:param:default:" + name, ui.child_id("default"));
             if (press(ui, "default", "editor.graph.set_default"_k, true,
                       Text("editor.graph.set_default_tip"_k, Json{{"path", m.path()}}))) {
@@ -721,8 +722,8 @@ void MaterialGraphPanel::entry_form(Ui& ui, const MaterialGraphHost& host) {
         if (color) {
             toolui::ColorFieldProps p;
             p.name = "editor.graph.default_value"_k;
-            p.value = Color(float(entry_.value[0]), float(entry_.value[1]), float(entry_.value[2]),
-                            float(entry_.value[3]));
+            p.value =
+                Color(float(entry_.value[0]), float(entry_.value[1]), float(entry_.value[2]), float(entry_.value[3]));
             p.dropper = host.dropper;
             p.layout = full();
             p.reportsEdits = false;

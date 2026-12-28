@@ -1,6 +1,7 @@
 // The logic of the editor's Graph panel with no ImGui and no window: the material being edited (a *.material.json with
 // a "graph", docs/SHADERS.md "Node graphs"), the graph as the user is changing it, what the checker says about it, and
-// the undo steps. graph_panel.cpp draws it; graph_preview.h renders it; graph_tests.cpp and the autotest drive it.
+// the undo steps. material_graph_panel*.cpp draw it; graph_preview.h renders it; graph_tests.cpp,
+// material_graph_panel_tests.cpp and the autotest drive it.
 //
 // ONE SET OF CODE. The graph is checked by check_material_document (the code behind `material.graph.validate`) and
 // saved by `material.graph.generate` with the graph as the `graph` argument, so the file and the snippet the editor

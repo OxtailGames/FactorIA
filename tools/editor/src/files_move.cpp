@@ -109,8 +109,7 @@ void Editor::check_asset_move(const AssetMove& move) {
     }
     if (has_unsaved_dialogue() && touches(dialogue_.model.path())) unsaved("dialogue", dialogue_.model.path());
     if (has_unsaved_world_map() && touches(worldMap_.openPath)) unsaved("world map", worldMap_.openPath);
-    if (graph_.model && graph_.model->dirty() && touches(graph_.model->path()))
-        unsaved("graph material", graph_.model->path());
+    if (graph_ && graph_->dirty() && touches(graph_->path())) unsaved("graph material", graph_->path());
     const bool platformDirty = platformSettings_.loaded() && platformSettings_.dirty();
     const bool graphicsDirty =
         !projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_);
@@ -158,7 +157,7 @@ void Editor::follow_moved_documents(const AssetMove& move) {
     reopen(music_.model);
     reopen(sound_.model);
     reopen(particle_.model);
-    reopen(graph_.model);
+    reopen(graph_);
     reopen(modeler_.model);
     if (anim3d_.model) {
         const std::string clip = to(anim3d_.model->path()), rig = to(anim3d_.model->rig_path());

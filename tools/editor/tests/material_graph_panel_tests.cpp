@@ -14,6 +14,7 @@
 #include "alloc_count.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/editor/agent_ui.h"
 #include "fa/tooling/material_graph.h"
 #include "graph_preview.h"
 #include "material_graph_panel.h"
@@ -77,6 +78,7 @@ struct Window {
     std::vector<std::string> notices;
     std::uint64_t files = 1;
     double time = 0.0;
+    bool docked = false;  // the panel in the dock of the editor, at its real ids
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
 
     explicit Window(const char* name, bool open = true)
@@ -124,12 +126,16 @@ struct Window {
         if (panel->update(ui, host)) ui.invalidate();
         shell.sync(flags);
         shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
-        toolui::NodeDesc area;
-        area.layout.height = 720.0f;
-        area.layout.shrink = 0.0f;
-        ui.open("graph-area", area);
-        panel->declare(ui, host);
-        ui.close();
+        if (docked) {
+            shell.declare_dock();
+        } else {
+            toolui::NodeDesc area;
+            area.layout.height = 720.0f;
+            area.layout.shrink = 0.0f;
+            ui.open("graph-area", area);
+            panel->declare(ui, host);
+            ui.close();
+        }
         shell.end(flags);
     }
     void settle() {
@@ -364,6 +370,15 @@ TEST_CASE("the Graph panel: the node list finds a node by name and Enter adds it
     CHECK(window.model->node_count() == 6);
     CHECK(window.model->link_count() == 4);
     CHECK(window.edits.size() == steps + 1);
+
+    // The list narrowed by what is typed, and a row clicked.
+    window.click_on("gr:add");
+    window.type("noise");
+    REQUIRE(window.node("gr:add:noise.fbm"));
+    CHECK_FALSE(window.node("gr:add:math.add"));
+    for (int i = 0; i < 4; ++i) window.frame();
+    window.click_on("gr:add:noise.fbm");
+    CHECK(window.model->node_count() == 7);
 }
 
 TEST_CASE("the Graph panel: delete, duplicate, copy and paste, a group and a comment") {
@@ -617,4 +632,56 @@ TEST_CASE("the Graph panel: a problem selects its node, and the code shown is th
     CHECK(window.node("gr:code"));
     CHECK(window.panel->code_shown() == window.model->report().snippet);
     CHECK_FALSE(window.panel->code_shown().empty());
+}
+
+TEST_CASE("the Graph panel in the dock: what drops or replaces work is a person's, the rest anybody's") {
+    Window window("fa_graph_ui_dock", false);
+    const std::size_t graph = fa::editor::shell_panel_index("graph");
+    REQUIRE(graph < fa::editor::kShellPanels);
+    window.on[graph] = true;
+    window.docked = true;
+    window.shell.set_panel_body("graph", [&window] { window.panel->declare(window.shell.ui(), window.host); });
+    REQUIRE_MESSAGE(window.panel->open(window.host, kMat, false, false), window.model->error());
+    window.settle();
+    const auto person = [&](const std::string& name) {
+        const toolui::Node* found = window.node(name);
+        REQUIRE_MESSAGE(found, name);
+        const std::string id(found->id);
+        INFO(name, " ", id);
+        CHECK(id.starts_with("editor/dock/panel/graph/area/"));
+        CHECK(fa::editor::agent_node_access(id, name, true, false).person != nullptr);
+        CHECK(fa::editor::agent_node_access(id, {}, true, false).person != nullptr);  // by its id alone
+    };
+    // Every control on screen is classified, and these are anybody's.
+    const auto anybody = [&](const char* name) {
+        const toolui::Node* found = window.node(name);
+        REQUIRE_MESSAGE(found, name);
+        const auto access = fa::editor::agent_node_access(found->id, name, true, false);
+        INFO(name, " ", found->id);
+        CHECK(access.classified);
+        CHECK(access.person == nullptr);
+    };
+    for (const char* name : {"gr:open", "gr:new", "gr:add", "gr:save", "gr:fit", "gr:canvas", "gr:params:add"})
+        anybody(name);
+
+    window.click_on("gr:save");
+    window.write("shaders/dissolve.surface.glsl", "// by hand\n");
+    window.drag(window.port("noise", "value", true), window.port("out", "roughness", false));
+    window.click_on("gr:save");
+    person("gr:force");
+    window.click_on("gr:force:cancel");
+
+    window.write(kMat, window.read(kMat) + "\n");
+    window.click_on("gr:save");
+    person("gr:conflict:overwrite");
+    person("gr:conflict:reload");
+    anybody("gr:conflict:cancel");
+    window.click_on("gr:conflict:cancel");
+    ++window.files;
+    window.settle();
+    person("gr:reload");
+
+    window.click_on("gr:new");
+    person("gr:discard");
+    anybody("gr:discard:keep");
 }
