@@ -8022,7 +8022,8 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
         !fr.wantWorld || !gpu.has_device())
         return;
     // Rays the hardware traces for every pixel already bring the bounced light.
-    if (view == 0 && raytracing_on() && rtScene.active() && rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel)
+    if (view == 0 && raytracing_on() && rtScene.active() && rtSettings.enabled &&
+        rtSettings.gi == render::RtGi::PerPixel)
         return;
     std::string why;
     if (!render::SoftRays::supported(gpu.device(), &why)) {
@@ -10040,8 +10041,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         int mainPhase = 0;
         soft_declare(ctx, graph, reads, envRes);  // they stand in for the screen-space bounce where they run
         if (postfx3d_on() && !plan.view && fr.wantWorld && ctx.doPrepass && ctx.postPlan.ssgi.enabled &&
-            !ctx.softApply.valid &&
-            !(ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry))) {
+            !ctx.softApply.valid && !(ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry))) {
             SsgiFrame sf = ssgi_frame(ctx, plan, game);
             ssgi.add_passes(graph, transient_targets(), gpu, ctx.postPlan.ssgi, sf, &stats.drawCalls, plan.name,
                             &ctx.ssgiApply, [&] {

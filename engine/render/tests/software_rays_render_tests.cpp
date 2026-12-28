@@ -202,8 +202,8 @@ TEST_CASE("software rays: a 5 cm wall holds the light back, without it the room 
     room.w.destroy(wall);
     const double soon = level(own.draw(room.w, 30), kFloorX, kFloorY);
     const double open = level(own.draw(room.w, 60), kFloorX, kFloorY);
-    MESSAGE("divider " << shut << ", lamp on this side " << near_lamp << ", and gone again " << gone << ", wall removed: 30 frames " << soon
-                       << ", 90 frames " << open);
+    MESSAGE("divider " << shut << ", lamp on this side " << near_lamp << ", and gone again " << gone
+                       << ", wall removed: 30 frames " << soon << ", 90 frames " << open);
     CHECK(open > shut + 30.0);
     CHECK(soon > shut + 0.6 * (open - shut));
 }

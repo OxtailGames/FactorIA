@@ -47,8 +47,8 @@ struct Source {
     std::uint64_t id = 0;     // the entity
     std::uint64_t shape = 0;  // changes when the geometry (or the field's readiness) does
     Mat4 model;               // world matrix, in the local coordinates of this frame (after the floating origin)
-    Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};    // the mesh's own box
-    const sdf::MeshSdf* field = nullptr;  // null: the box itself (cube, plane, quad)
+    Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};     // the mesh's own box
+    const sdf::MeshSdf* field = nullptr;   // null: the box itself (cube, plane, quad)
     std::uint32_t fieldOffset = kNoField;  // where the field is in the GPU's field buffer (kNoField: not there)
     Vec3 albedo{0.5f, 0.5f, 0.5f}, emissive{0, 0, 0};  // linear
 };
@@ -70,19 +70,19 @@ struct Light {  // a point, spot or area light (an area light is a point at its 
     float cosInner = 1.0f;
 };
 
-struct CacheEntry {  // one page of this frame's lit point update (std430: two vec4)
+struct CacheEntry {   // one page of this frame's lit point update (std430: two vec4)
     float origin[3];  // the page's min corner, local coordinates of this frame
     float voxel;
     std::uint32_t slot, age, level, pad;
 };
 
 struct Counts {
-    int instances = 0;    // meshes in the world
-    int pages = 0;        // pages of the pool in use
-    int updated = 0;      // pages composed this frame
-    int pending = 0;      // table entries still waiting to be composed
-    int dropped = 0;      // surface pages left out this frame because the pool is full
-    int unsettled = 0;    // pages whose lit points still change
+    int instances = 0;      // meshes in the world
+    int pages = 0;          // pages of the pool in use
+    int updated = 0;        // pages composed this frame
+    int pending = 0;        // table entries still waiting to be composed
+    int dropped = 0;        // surface pages left out this frame because the pool is full
+    int unsettled = 0;      // pages whose lit points still change
     int instancesLost = 0;  // meshes over kMaxInstances
 };
 
@@ -102,7 +102,7 @@ public:
     // What this frame rewrote, for the upload.
     std::span<const int> rewritten() const { return rewritten_; }  // pool slots whose words changed
     std::span<const int> headers() const { return headers_; }      // pool slots whose header alone changed
-    std::span<const int> fresh() const { return fresh_; }          // pool slots newly taken: their lit points are cleared
+    std::span<const int> fresh() const { return fresh_; }  // pool slots newly taken: their lit points are cleared
     const std::uint32_t* page_words(int slot) const { return &pool_[std::size_t(slot) * kPageWords]; }
     std::span<const std::int32_t> table() const { return table_; }
     bool table_changed() const { return tableChanged_; }
@@ -194,7 +194,7 @@ private:
     std::vector<int> freePages_;
     std::vector<int> rewritten_, headers_, fresh_;
     std::vector<CacheEntry> lightList_;
-    std::vector<int> candidates_;  // scratch of compose_page
+    std::vector<int> candidates_;                          // scratch of compose_page
     std::vector<std::pair<std::uint64_t, int>> litOrder_;  // scratch of light_pages: (turn, slot)
     std::uint64_t litClock_ = 0;
     bool tableChanged_ = false, instancesChanged_ = false, lightsChanged_ = false;

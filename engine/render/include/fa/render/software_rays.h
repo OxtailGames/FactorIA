@@ -7,12 +7,12 @@
 namespace fa::render {
 
 struct SoftwareRaysStats {
-    bool on = false;    // it has its buffers
-    int instances = 0;  // meshes in the traced world
-    int pages = 0;      // pages of the clipmaps that hold surface
-    int updated = 0;    // pages composed again in the last frame that traced
-    int pending = 0;    // pages still to compose
-    int dropped = 0;    // pages that did not fit
+    bool on = false;        // it has its buffers
+    int instances = 0;      // meshes in the traced world
+    int pages = 0;          // pages of the clipmaps that hold surface
+    int updated = 0;        // pages composed again in the last frame that traced
+    int pending = 0;        // pages still to compose
+    int dropped = 0;        // pages that did not fit
     int instancesLost = 0;  // meshes past the limit
     int lightPages = 0;     // pages whose lit points were computed
     int unsettled = 0;      // pages whose lit points are still converging

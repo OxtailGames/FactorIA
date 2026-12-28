@@ -255,10 +255,10 @@ struct Renderer::Impl {
         waterFx;  // the copy of the picture and the shaders of Water2D, DistortionZone2D and fa_scene_color (water2d.h)
     Ssao ssao;    // PostProcess.ssao*: the ambient occlusion passes of each camera (renderer_ssao.h)
     render::ShadowTint shadowTint;  // the coloured shadows without rays (M127.2, shadow_tint.h)
-    Ssgi ssgi;  // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
-    render::SoftRays softRays;          // SceneSettings.softwareRays (M126.3): the traced world and its passes (soft_rays.h)
-    std::uint64_t softLastUsed = 0;     // the frame (frameSerial) a camera last traced
-    bool softWarned = false;            // "this GPU cannot" was said
+    Ssgi ssgi;                  // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
+    render::SoftRays softRays;  // SceneSettings.softwareRays (M126.3): the traced world and its passes (soft_rays.h)
+    std::uint64_t softLastUsed = 0;  // the frame (frameSerial) a camera last traced
+    bool softWarned = false;         // "this GPU cannot" was said
     SceneFx
         sceneFx;  // depth of field and motion blur (renderer_dof.h): its shaders, pipelines and the autofocus of each camera
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera

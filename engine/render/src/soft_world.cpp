@@ -208,8 +208,8 @@ void ClipWorld::add(const Source& s) {
         hi = fa::max(hi, p);
     }
     // A NaN or endless transform would mark the whole window every frame: such a mesh is left out.
-    const float reach = std::fabs(lo.x) + std::fabs(lo.y) + std::fabs(lo.z) + std::fabs(hi.x) + std::fabs(hi.y) +
-                        std::fabs(hi.z);
+    const float reach =
+        std::fabs(lo.x) + std::fabs(lo.y) + std::fabs(lo.z) + std::fabs(hi.x) + std::fabs(hi.y) + std::fabs(hi.z);
     if (!std::isfinite(reach) || reach > 1e9f) return;
     std::uint32_t index = 0;
     bool added = false;
@@ -319,15 +319,14 @@ void ClipWorld::page_lights(const Page& p, std::uint32_t* header) const {
         count = std::min(count + 1, kPageList);
     }
     header[9] = std::uint32_t(count);
-    for (int k = 0; k < 4; ++k)
-        header[10 + k] = std::uint32_t(ids[2 * k]) | (std::uint32_t(ids[2 * k + 1]) << 16);
+    for (int k = 0; k < 4; ++k) header[10 + k] = std::uint32_t(ids[2 * k]) | (std::uint32_t(ids[2 * k + 1]) << 16);
 }
 
 void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec3 sunColor) {
     const std::size_t n = std::min(lights.size(), std::size_t(kMaxLights));
     const bool sunSame = same(sunDirection, sunDirection_, 1e-4f) && same(sunColor, sunColor_, 1e-4f);
-    const bool same_list = n == lights_.size() &&
-                           (n == 0 || std::memcmp(lights.data(), lights_.data(), n * sizeof(Light)) == 0);
+    const bool same_list =
+        n == lights_.size() && (n == 0 || std::memcmp(lights.data(), lights_.data(), n * sizeof(Light)) == 0);
     if (sunSame && same_list) return;
     sunDirection_ = sunDirection;
     sunColor_ = sunColor;
@@ -577,8 +576,7 @@ std::span<const CacheEntry> ClipWorld::light_pages(int maxPages) {
     litOrder_.clear();
     for (std::size_t slot = 0; slot < pages_.size(); ++slot) {
         const Page& p = pages_[slot];
-        if (p.used && p.todo > 0)
-            litOrder_.emplace_back(p.lit * kLevels + std::uint64_t(p.level), int(slot));
+        if (p.used && p.todo > 0) litOrder_.emplace_back(p.lit * kLevels + std::uint64_t(p.level), int(slot));
     }
     lightList_.clear();
     unsettled_ = int(litOrder_.size());
@@ -624,8 +622,8 @@ bool ClipWorld::sample(Vec3 p, float& distance, int& level) const {
         float total = 0.0f;
         for (int c = 0; c < 8; ++c) {
             const int i = ((z + (c >> 2)) * kPageSamples + y + ((c >> 1) & 1)) * kPageSamples + x + (c & 1);
-            total += decode_distance(values[i]) * (c & 1 ? u : 1.0f - u) * (c & 2 ? v : 1.0f - v) *
-                     (c & 4 ? w : 1.0f - w);
+            total +=
+                decode_distance(values[i]) * (c & 1 ? u : 1.0f - u) * (c & 2 ? v : 1.0f - v) * (c & 4 ? w : 1.0f - w);
         }
         distance = total * voxel_of(level);
         return true;

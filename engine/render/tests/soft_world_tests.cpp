@@ -67,8 +67,10 @@ TEST_CASE("soft world: a march never passes a wall 5 cm thick, and passes once i
             const Vec3 dir = normalize(Vec3{float(j) * 0.02f, float(i) * 0.02f, -1.0f});
             float t = 0.0f;
             ++rays;
-            if (!world.trace(from, dir, 20.0f, t)) ++through;
-            else if (std::fabs(from.z + dir.z * t + 3.0f) > 0.3f) ++wrong;  // about one voxel of level 0
+            if (!world.trace(from, dir, 20.0f, t))
+                ++through;
+            else if (std::fabs(from.z + dir.z * t + 3.0f) > 0.3f)
+                ++wrong;  // about one voxel of level 0
         }
     CHECK(rays == 289);
     CHECK(through == 0);

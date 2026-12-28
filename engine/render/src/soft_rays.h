@@ -55,7 +55,7 @@ struct SoftFrame {
 // What the main pass draws once the passes are declared.
 struct SoftApply {
     bool valid = false;
-    ResourceId signal;  // the denoised light, or the debug picture; the main pass lists it in its reads
+    ResourceId signal;       // the denoised light, or the debug picture; the main pass lists it in its reads
     bool transient = false;  // `signal` is a transient of `targets`, else the imported image `view`
     gpu::View view{};
     PrepassRef prepass, albedo, material;

@@ -44,7 +44,7 @@ constexpr std::size_t kInstanceBytes = std::size_t(soft::kMaxInstances) * soft::
 constexpr std::size_t kLightBytes = std::size_t(soft::kMaxLights) * 64;
 constexpr std::size_t kListBytes = std::size_t(soft::kCachePagesPerFrame) * sizeof(soft::CacheEntry);
 constexpr std::size_t kTableBytes = std::size_t(soft::kTableEntries) * 4;
-constexpr std::uint32_t kSignalId = 40;    // DenoiseSignal::id of the gathered light
+constexpr std::uint32_t kSignalId = 40;      // DenoiseSignal::id of the gathered light
 constexpr std::size_t kNowTriangles = 2000;  // a mesh up to this size gets its field in the frame that first asks
 constexpr std::uint64_t kForgetFrames = 600;
 
@@ -70,8 +70,7 @@ void pack_field(const sdf::MeshSdf& f, std::vector<std::uint32_t>& out) {
     w[9] = coarse;
     w[10] = data;
     for (std::size_t i = 0; i < f.index.size(); ++i) w[index + i] = static_cast<std::uint32_t>(f.index[i]);
-    for (std::size_t i = 0; i < f.coarse.size(); ++i)
-        w[coarse + i / 2] |= std::uint32_t(f.coarse[i]) << (i % 2 * 16);
+    for (std::size_t i = 0; i < f.coarse.size(); ++i) w[coarse + i / 2] |= std::uint32_t(f.coarse[i]) << (i % 2 * 16);
     for (std::size_t i = 0; i < f.data.size(); ++i) w[data + i / 4] |= std::uint32_t(f.data[i]) << (i % 4 * 8);
 }
 
@@ -327,9 +326,10 @@ bool SoftRays::make_shaders(Gpu& gpu) {
                     dev.state(applyShader_) == gpu::ResourceState::Valid;
     state_ = ok ? 1 : -1;
     if (!ok)
-        FA_ERROR("render",
-                 "softwareRays: a shader of shaders/softrays.glsl did not compile on this device; nothing is traced. Hint: "
-                 "set SceneSettings.softwareRays to \"off\"");
+        FA_ERROR(
+            "render",
+            "softwareRays: a shader of shaders/softrays.glsl did not compile on this device; nothing is traced. Hint: "
+            "set SceneSettings.softwareRays to \"off\"");
     return ok;
 }
 
@@ -412,9 +412,8 @@ void SoftRays::upload(gpu::CommandList& list) {
         std::size_t i = 0;
         for (const soft::Light& l : clip_.lights()) {
             if (i + 16 > packed.size()) break;
-            const float one[16] = {l.position.x, l.position.y,  l.position.z,  l.range,
-                                   l.color.x,    l.color.y,     l.color.z,     float(l.type),
-                                   l.direction.x, l.direction.y, l.direction.z, l.cosOuter,
+            const float one[16] = {l.position.x, l.position.y,  l.position.z,  l.range,       l.color.x,     l.color.y,
+                                   l.color.z,    float(l.type), l.direction.x, l.direction.y, l.direction.z, l.cosOuter,
                                    l.cosInner,   0.0f,          0.0f,          0.0f};
             std::copy(one, one + 16, packed.begin() + static_cast<std::ptrdiff_t>(i));
             i += 16;
@@ -695,8 +694,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     }
     in.width = f.width;
     in.height = f.height;
-    const DenoiseOutput denoised =
-        denoiser.add_passes(graph, targets, gpu, f.denoise, signal, in, drawCalls, job);
+    const DenoiseOutput denoised = denoiser.add_passes(graph, targets, gpu, f.denoise, signal, in, drawCalls, job);
     out->transient = denoised.valid;
     out->signal = denoised.valid ? denoised.res : noisy;  // without the denoiser the grain stays, the light is right
     out->view = img->texture;
@@ -814,8 +812,8 @@ void SoftRays::release() {
     images_.clear();
     for (const ApplyPipeline& p : pipelines_) device_->destroy_pipeline(p.pipeline);
     pipelines_.clear();
-    for (gpu::View* v : {&tableView_, &poolView_, &instView_, &lightView_, &fieldView_, &cacheView_, &nextView_,
-                         &listView_}) {
+    for (gpu::View* v :
+         {&tableView_, &poolView_, &instView_, &lightView_, &fieldView_, &cacheView_, &nextView_, &listView_}) {
         if (v->id) device_->destroy_view(*v);
         *v = {};
     }
