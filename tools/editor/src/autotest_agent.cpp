@@ -114,7 +114,7 @@ void Editor::at_section_AU(AtScript& at) {
         two->before = before.ok() ? before.value() : std::string();
         const auto project = fs::read_text(projectDir_ + "/factoria.json");
         two->project = project.ok() ? project.value() : std::string();
-        showGraphics_ = true;
+        open_settings("graphics");
         for (std::string* id : {&two->a, &two->b}) {
             *id = chat_.add(static_cast<i64>(std::time(nullptr))).id;
             auto run = std::make_unique<AiRun>(*id);
@@ -173,7 +173,7 @@ void Editor::at_section_AU(AtScript& at) {
         at_check(fs::write_text(fs::path_to_utf8(scene_file()), two->before).ok() &&
                      fs::write_text(projectDir_ + "/factoria.json", two->project).ok(),
                  "the scene file and factoria.json are put back");
-        showGraphics_ = false;
+        showSettings_ = false;
         graphics_settings_reload();
         reload_scene_from_disk();
     });

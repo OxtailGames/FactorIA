@@ -1,0 +1,593 @@
+// The one table of the Settings window: its pages, every setting (name, what it does, the key that keeps it) and the
+// search over them. A page draws its rows from here by id, so what the search finds is what a page shows.
+#include <algorithm>
+#include <cctype>
+
+#include "settings_window.h"
+
+namespace fa::editor {
+
+using namespace toolui;
+
+namespace {
+
+// Page: id, group, title, the window it was in, the alias of its entry.
+#define FA_PAGES(X)                                                                                       \
+    X("general", Project, "General", "Platform Settings General", "platform:tab:general")                 \
+    X("windows", Project, "Windows", "Platform Settings Windows Export", "platform:tab:windows")          \
+    X("macos", Project, "macOS", "Platform Settings macOS Export", "platform:tab:macos")                  \
+    X("linux", Project, "Linux", "Platform Settings Linux Export", "platform:tab:linux")                  \
+    X("android", Project, "Android", "Platform Settings Android Export Signing", "platform:tab:android")  \
+    X("ios", Project, "iOS", "Platform Settings iOS Export", "platform:tab:ios")                          \
+    X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                            \
+    X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                               \
+    X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                \
+    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")
+
+// Setting: id (its page first), name, what it does, its key in the file that keeps it.
+#define FA_ROWS(X)                                                                                                     \
+    X("general.icon", "Icon",                                                                                          \
+      "A square PNG or JPG (1024x1024 recommended, at least 512x512) that becomes the icon of every platform. A "      \
+      "platform's own page can use another picture.",                                                                  \
+      "icon")                                                                                                          \
+    X("general.name", "Name", "factoria.json: name. The name of the app on every platform.", "name")                   \
+    X("general.id", "Id",                                                                                              \
+      "factoria.json: id. The reverse-DNS identifier (com.example.mygame): Android's applicationId and iOS's bundle "  \
+      "id.",                                                                                                           \
+      "id")                                                                                                            \
+    X("general.version", "Version",                                                                                    \
+      "factoria.json: version. Android's versionName and, unless you set one, the numbers behind its versionCode.",    \
+      "version")                                                                                                       \
+    X("general.orientation", "Orientation",                                                                            \
+      "factoria.json: display.orientation. landscape, portrait or any (phones).", "display.orientation")               \
+    X("general.resolution", "Design resolution", "factoria.json: display.width and display.height.",                   \
+      "display.width display.height")                                                                                  \
+    X("general.setup", "This computer",                                                                                \
+      "Exporting needs a few things that are not part of the game: the Android build tools, the players of the other "  \
+      "platforms, CMake and Xcode. FactorIA can install them for you.",                                                \
+      "")                                                                                                              \
+    X("windows.icon", "Icon",                                                                                          \
+      "factoria.json: export.windows.icon. The icon of the .exe and of the game window. Empty: the game icon.",        \
+      "export.windows.icon")                                                                                           \
+    X("windows.format", "Format",                                                                                      \
+      "factoria.json: export.windows.format. folder: only the folder. msix: also <name>-windows.msix next to it. "     \
+      "The Export window's format menu changes this same setting.",                                                    \
+      "export.windows.format")                                                                                         \
+    X("windows.identityName", "Identity name",                                                                         \
+      "factoria.json: export.windows.msix.identityName. Package/Identity/Name of Partner Center (Product identity), "  \
+      "e.g. 12345MyStudio.MyGame.",                                                                                    \
+      "export.windows.msix.identityName")                                                                              \
+    X("windows.publisher", "Publisher",                                                                                \
+      "factoria.json: export.windows.msix.publisher. Package/Identity/Publisher of Partner Center, copied exactly "    \
+      "(CN=...).",                                                                                                     \
+      "export.windows.msix.publisher")                                                                                 \
+    X("windows.publisherDisplayName", "Publisher name",                                                                \
+      "factoria.json: export.windows.msix.publisherDisplayName. The publisher name players see "                       \
+      "(Package/Properties/PublisherDisplayName).",                                                                    \
+      "export.windows.msix.publisherDisplayName")                                                                      \
+    X("windows.displayName", "Display name",                                                                           \
+      "factoria.json: export.windows.msix.displayName. The name of the app in the Start menu. Empty: the game's name.", \
+      "export.windows.msix.displayName")                                                                               \
+    X("windows.description", "Description",                                                                            \
+      "factoria.json: export.windows.msix.description. The short description Windows shows. Empty: the display name.", \
+      "export.windows.msix.description")                                                                               \
+    X("windows.backgroundColor", "Tile color",                                                                         \
+      "factoria.json: export.windows.msix.backgroundColor. #RRGGBB or transparent.",                                   \
+      "export.windows.msix.backgroundColor")                                                                           \
+    X("windows.version", "Package version",                                                                            \
+      "factoria.json: export.windows.msix.version. Four numbers (1.2.3.0); the Store needs the fourth to be 0. "       \
+      "Empty: the game's version with .0 added.",                                                                      \
+      "export.windows.msix.version")                                                                                   \
+    X("windows.minVersion", "Minimum Windows",                                                                         \
+      "factoria.json: export.windows.msix.minVersion. The oldest Windows 10 build (10.0.17763.0 = version 1809).",     \
+      "export.windows.msix.minVersion")                                                                                \
+    X("macos.icon", "Icon",                                                                                            \
+      "factoria.json: export.macos.icon. The icon of the .app (an .icns with 16 to 1024 px and the @2x sizes). "       \
+      "Empty: the game icon.",                                                                                         \
+      "export.macos.icon")                                                                                             \
+    X("macos.category", "Category",                                                                                    \
+      "factoria.json: export.macos.category (LSApplicationCategoryType in Info.plist). The Mac App Store category of " \
+      "the app; pick one of Apple's game categories or type another one.",                                             \
+      "export.macos.category")                                                                                         \
+    X("macos.minimumSystemVersion", "Minimum macOS",                                                                   \
+      "factoria.json: export.macos.minimumSystemVersion. The oldest macOS the app runs on, as major.minor. 11.0 is "   \
+      "the lowest: the player needs macOS 11.",                                                                        \
+      "export.macos.minimumSystemVersion")                                                                             \
+    X("macos.copyright", "Copyright",                                                                                  \
+      "factoria.json: export.macos.copyright. The notice shown in the app's About information. Empty: none.",          \
+      "export.macos.copyright")                                                                                        \
+    X("macos.buildNumber", "Build number",                                                                             \
+      "factoria.json: export.macos.buildNumber (CFBundleVersion). Up to three whole numbers separated by dots, e.g. "  \
+      "42 or 1.2.3; the Mac App Store needs it to grow with every upload of the same version. Empty: the game's "      \
+      "version. The sandbox capabilities (export.macos.entitlements) are edited in factoria.json.",                    \
+      "export.macos.buildNumber")                                                                                      \
+    X("linux.icon", "Icon",                                                                                            \
+      "factoria.json: export.linux.icon. The PNG of the build (256 px) and the window icon. Empty: the game icon.",    \
+      "export.linux.icon")                                                                                             \
+    X("linux.categories", "Categories",                                                                                \
+      "factoria.json: export.linux.categories. The menu categories of the .desktop file (its Categories= line; the "   \
+      "entries are joined with ';'). Default: Game.",                                                                  \
+      "export.linux.categories")                                                                                       \
+    X("android.format", "Format",                                                                                      \
+      "factoria.json: export.android.format. What the export produces: an APK, an AAB (Google Play bundle) or only "   \
+      "the Gradle project. The Export window's format menu changes this same setting.",                                \
+      "export.android.format")                                                                                         \
+    X("android.headset", "Headset",                                                                                    \
+      "factoria.json: export.android.headset. The headset the app is made for: its manifest, processors, SDK levels "  \
+      "and the checks of its shop (docs/EXPORTING.md, Android headsets). For the game to start in the headset, "       \
+      "factoria.json needs \"xr\": {\"start\": \"auto\"}.",                                                            \
+      "export.android.headset")                                                                                        \
+    X("android.versionCode", "Version code",                                                                           \
+      "factoria.json: export.android.versionCode. A whole number that must grow with every upload to Google Play. 0: " \
+      "derived from the game's version (1.2.3 becomes 10203).",                                                        \
+      "export.android.versionCode")                                                                                    \
+    X("android.minSdk", "Minimum Android",                                                                             \
+      "factoria.json: export.android.minSdk. The lowest Android API level the app installs on. 26 (Android 8.0) is "   \
+      "the lowest; it must not be above the target.",                                                                  \
+      "export.android.minSdk")                                                                                         \
+    X("android.targetSdk", "Target Android",                                                                           \
+      "factoria.json: export.android.targetSdk (also the compileSdk). The Android API level the app is built and "     \
+      "tested against. Default 36; Google Play asks for a recent one for new apps and updates.",                       \
+      "export.android.targetSdk")                                                                                      \
+    X("android.permissions", "Permissions",                                                                            \
+      "factoria.json: export.android.permissions. Extra <uses-permission> entries for what the game's scripts or "     \
+      "features need (the engine itself needs none).",                                                                 \
+      "export.android.permissions")                                                                                    \
+    X("android.icon", "Icon",                                                                                          \
+      "factoria.json: export.android.icon. The launcher icons (48 to 192 px, round and square) are generated from "    \
+      "it unless the adaptive icon says otherwise. Empty: the game icon.",                                             \
+      "export.android.icon")                                                                                           \
+    X("android.foreground", "Adaptive foreground",                                                                     \
+      "factoria.json: export.android.adaptiveIcon.foreground. The 108dp foreground layer of the adaptive icon "        \
+      "(Android 8+): a square PNG of the whole layer (432x432 recommended) on a transparent background; only its "     \
+      "inner 66dp circle is sure to stay visible. Empty: the icon scaled into that safe zone.",                        \
+      "export.android.adaptiveIcon.foreground")                                                                        \
+    X("android.background", "Adaptive background",                                                                     \
+      "factoria.json: export.android.adaptiveIcon.background. The layer behind the foreground: a colour, or an image " \
+      "(432x432 recommended) that fills it. Default: white.",                                                          \
+      "export.android.adaptiveIcon.background")                                                                        \
+    X("android.monochrome", "Monochrome icon",                                                                         \
+      "factoria.json: export.android.adaptiveIcon.monochrome. Optional single-colour PNG with transparency (432x432 "  \
+      "recommended) that Android 13+ tints for themed icons. Empty: the icon is not themed.",                          \
+      "export.android.adaptiveIcon.monochrome")                                                                        \
+    X("android.keystore", "Keystore",                                                                                  \
+      "factoria.json: export.android.signing.keystore. The keystore file (.keystore or .jks) that signs release "      \
+      "builds: project-relative, or absolute (keystores are better kept outside the repository).",                     \
+      "export.android.signing.keystore")                                                                               \
+    X("android.alias", "Key alias",                                                                                    \
+      "factoria.json: export.android.signing.alias. The alias of the signing key inside the keystore (the -alias "     \
+      "given to keytool), e.g. upload.",                                                                               \
+      "export.android.signing.alias")                                                                                  \
+    X("android.passwords", "Passwords",                                                                                \
+      "Never stored in the project. They come from the FACTORIA_ANDROID_KEYSTORE_PASSWORD and "                        \
+      "FACTORIA_ANDROID_KEY_PASSWORD environment variables, or from this computer's settings.",                        \
+      "")                                                                                                              \
+    X("android.jdk", "JDK folder",                                                                                     \
+      "~/.factoria/export.json: android.jdk. The folder of a JDK 17 or newer (it holds bin/java). Empty: FactorIA "    \
+      "looks at JAVA_HOME, Android Studio's bundled JDK and Unity Hub's.",                                             \
+      "android.jdk")                                                                                                   \
+    X("android.sdk", "Android SDK folder",                                                                             \
+      "~/.factoria/export.json: android.sdk. The folder of the Android SDK. Empty: FactorIA looks at ANDROID_HOME, "   \
+      "the usual Android Studio folder and Unity Hub's.",                                                              \
+      "android.sdk")                                                                                                   \
+    X("android.found", "Found",                                                                                        \
+      "What an Android export would use now, with this computer's settings (searching folders only: nothing is "       \
+      "started).",                                                                                                     \
+      "")                                                                                                              \
+    X("android.remember", "Remember passwords",                                                                        \
+      "Keeps the signing passwords on this computer, in plain text, readable only by you. Untick it to remove them "   \
+      "from the file (the environment variables still work). Never put them in the project.",                          \
+      "android.keystorePassword android.keyPassword")                                                                  \
+    X("android.storePassword", "Keystore password",                                                                    \
+      "~/.factoria/export.json: android.keystorePassword. The FACTORIA_ANDROID_KEYSTORE_PASSWORD environment "         \
+      "variable wins over it.",                                                                                        \
+      "android.keystorePassword")                                                                                      \
+    X("android.keyPassword", "Key password",                                                                           \
+      "~/.factoria/export.json: android.keyPassword (optional). The FACTORIA_ANDROID_KEY_PASSWORD environment "        \
+      "variable wins over it. Without one the keystore password is used.",                                             \
+      "android.keyPassword")                                                                                           \
+    X("ios.icon", "Icon",                                                                                              \
+      "factoria.json: export.ios.icon. The App Store icon (1024x1024, no transparency) is made from it. Empty: the "   \
+      "game icon.",                                                                                                    \
+      "export.ios.icon")                                                                                               \
+    X("ios.iconBackground", "Icon background",                                                                         \
+      "factoria.json: export.ios.iconBackground. The App Store rejects icons with transparency, so transparent "       \
+      "pixels of the icon take this colour. Default: white.",                                                          \
+      "export.ios.iconBackground")                                                                                     \
+    X("ios.teamId", "Team ID",                                                                                         \
+      "factoria.json: export.ios.teamId. Your Apple developer Team ID (10 capital letters and digits, at "             \
+      "developer.apple.com/account under Membership details), used to sign device builds. Default: the "               \
+      "FA_IOS_DEVELOPMENT_TEAM environment variable, which wins when it is set.",                                     \
+      "export.ios.teamId")                                                                                             \
+    X("ios.buildNumber", "Build number",                                                                               \
+      "factoria.json: export.ios.buildNumber (CFBundleVersion). Up to three whole numbers separated by dots, e.g. "    \
+      "42 or 1.2.3; it must grow with every App Store upload of the same version. Empty: the game's version.",         \
+      "export.ios.buildNumber")                                                                                        \
+    X("graphics.preset", "Preset", \
+      "render.graphicsPreset. low, medium, high and ultra lower what the scenes ask for (shadows, ambient " \
+      "occlusion, reflections, level-of-detail distances...), never raise it; custom, the default, is no layer: " \
+      "the game looks as its author made it.", \
+      "render.graphicsPreset") \
+    X("graphics.upscalerMode", "Upscaler", \
+      "render.upscaler.mode. stretch is the plain blit (the default); spatial is our edge-adaptive upscale plus " \
+      "sharpen; temporal accumulates jittered frames; metalfx is Apple's MetalFX (Metal only); dlss, xess and fsr " \
+      "are NVIDIA DLSS, Intel XeSS and AMD FSR 3.1 (Windows, each needs its SDK: `factoria setup streamline`, " \
+      "`xess` or `fidelityfx`); auto takes the GPU maker's own SDK when it is installed, else the best this GPU " \
+      "draws. A mode the GPU cannot draw draws as the next best one; read window.upscaler.effectiveMode in a " \
+      "script for what draws.", \
+      "render.upscaler.mode") \
+    X("graphics.upscalerQuality", "Upscaler quality", \
+      "render.upscaler.quality. How much smaller than the window the frame is drawn: native 1, quality 1/1.5, " \
+      "balanced 1/1.7, performance 1/2, ultraPerformance 1/3 of its width and height.", \
+      "render.upscaler.quality") \
+    X("graphics.sharpness", "Sharpness", \
+      "render.upscaler.sharpness, 0 to 1. The contrast-adaptive sharpen of the spatial and temporal modes; the " \
+      "plain stretch has none.", \
+      "render.upscaler.sharpness") \
+    X("graphics.dynEnabled", "Dynamic resolution", \
+      "render.dynamicResolution.enabled. The render scale follows the frame time so the game holds the target: it " \
+      "multiplies into the render scale and the upscaler's quality, between the two scales below, in steps and at " \
+      "most twice a second. Off (the default) draws at the fixed render scale. It runs in the player, not in the " \
+      "editor's own viewport.", \
+      "render.dynamicResolution.enabled") \
+    X("graphics.dynTarget", "Target frame time", \
+      "render.dynamicResolution.targetMs. The frame time to hold: 33.3 is 30 fps, 16.7 is 60 fps, 8.3 is 120 fps " \
+      "(4 to 100). 0, the default, follows one refresh of the display (the OS's rate, else an estimate from the " \
+      "frame times, else 60 Hz).", \
+      "render.dynamicResolution.targetMs") \
+    X("graphics.dynMin", "Minimum scale", \
+      "render.dynamicResolution.minScale, 0.25 to 1. The smallest share of the render size's width and height the " \
+      "controller may use; 0.5 is a quarter of the pixels.", \
+      "render.dynamicResolution.minScale") \
+    X("graphics.dynMax", "Maximum scale", \
+      "render.dynamicResolution.maxScale, 0.25 to 1. The largest share, and where the controller starts.", \
+      "render.dynamicResolution.maxScale") \
+    X("graphics.latMode", "Latency mode", \
+      "render.latency.mode. off (the default) paces nothing. auto takes the SDK of the GPU's maker when it can " \
+      "run (AMD Anti-Lag 2, Intel XeLL, NVIDIA Reflex), else the engine's own pacing. reflex, antilag2 and xell " \
+      "name one SDK; a mode this machine cannot run is greyed out with the reason, and a run falls back to the " \
+      "engine's own pacing. Only a run of the game paces: the editor's own viewport never does.", \
+      "render.latency.mode") \
+    X("graphics.latBoost", "Latency boost", \
+      "render.latency.boost. Keeps the GPU clocks up while the game waits, for less latency at more power (Reflex " \
+      "and XeLL). Anti-Lag 2, the engine's own pacing and off have no such switch.", \
+      "render.latency.boost") \
+    X("graphics.fgMode", "Frame generation", \
+      "render.frameGeneration.mode. off (the default) loads no SDK. auto takes the SDK of the GPU's maker when it " \
+      "can run (NVIDIA DLSS, AMD FSR 3, Intel XeSS). dlss, fsr and xess name one SDK; a mode this machine cannot " \
+      "run is greyed out with the reason, and a run shows the rendered frames only. A generated frame sits " \
+      "between two rendered ones, so the display shows more frames than the game renders. It runs only in a game " \
+      "window on Direct3D 12 or Vulkan with the temporal upscaler (a render scale below 1), and a provider takes " \
+      "part in making the window, so it is chosen when the game starts. The editor's own viewport never generates.", \
+      "render.frameGeneration.mode") \
+    X("graphics.fgMinFps", "Minimum base fps", \
+      "render.frameGeneration.minBaseFps (0 to 1000). The frame rate the game renders at, generated frames not " \
+      "counted, below which generation switches off: a generated frame between two slow ones adds delay and shows " \
+      "artefacts. It comes back at 10% above. 0 never switches off.", \
+      "render.frameGeneration.minBaseFps") \
+    X("graphics.rtEnabled", "Ray tracing", \
+      "render.rayTracing.enabled. Traced shadows, ambient occlusion, reflections and global illumination, where " \
+      "the machine can trace rays.", \
+      "render.rayTracing.enabled") \
+    X("graphics.rtShadows", "Ray-traced shadows", \
+      "render.rayTracing.shadows. Which lights cast traced shadows.", \
+      "render.rayTracing.shadows") \
+    X("graphics.rtAo", "Ray-traced ambient occlusion", \
+      "render.rayTracing.ao. Ambient occlusion by tracing.", \
+      "render.rayTracing.ao") \
+    X("graphics.rtReflections", "Ray-traced reflections", \
+      "render.rayTracing.reflections. Reflections by tracing.", \
+      "render.rayTracing.reflections") \
+    X("graphics.rtTranslucency", "Ray-traced translucency", \
+      "render.rayTracing.translucency. Glass and water by tracing.", \
+      "render.rayTracing.translucency") \
+    X("graphics.rtGi", "Ray-traced global illumination", \
+      "render.rayTracing.gi. Bounced light by tracing.", \
+      "render.rayTracing.gi") \
+    X("graphics.rtRays", "Rays per pixel", \
+      "render.rayTracing.raysPerPixel. More rays, less noise and more cost.", \
+      "render.rayTracing.raysPerPixel") \
+    X("graphics.ptEnabled", "Path tracer", \
+      "render.pathTracer.enabled. A reference picture, not a game mode.", \
+      "render.pathTracer.enabled") \
+    X("graphics.ptSamples", "Samples per frame", \
+      "render.pathTracer.samplesPerFrame.", \
+      "render.pathTracer.samplesPerFrame") \
+    X("graphics.ptMax", "Samples to accumulate", \
+      "render.pathTracer.maxSamples. 0: it never stops.", \
+      "render.pathTracer.maxSamples") \
+    X("graphics.lrEnabled", "Low resolution", \
+      "render.lowRes.enabled. Draws the game at the fixed size below (a console-like 320x240, say) whatever the " \
+      "window is, then scales it to the window. Off (the default) draws at the window's size.", \
+      "render.lowRes.enabled") \
+    X("graphics.lrWidth", "Low resolution width", \
+      "render.lowRes.width, 8 to 4096. The picture's width in pixels.", \
+      "render.lowRes.width") \
+    X("graphics.lrHeight", "Low resolution height", \
+      "render.lowRes.height, 8 to 4096. The picture's height in pixels.", \
+      "render.lowRes.height") \
+    X("graphics.lrScaling", "Low resolution scaling", \
+      "render.lowRes.scaling. integer scales by whole multiples (every pixel the same size, the rest black), fit " \
+      "as large as fits with the right aspect (uneven pixels), stretch fills the window.", \
+      "render.lowRes.scaling") \
+    X("graphics.lrFilter", "Low resolution filter", \
+      "render.lowRes.filter. How a pixel is sampled when scaled up: nearest (hard edges), sharpBilinear (hard " \
+      "with a smooth one-pixel edge, no shimmer at a fractional scale) or linear (soft).", \
+      "render.lowRes.filter") \
+    X("graphics.lrPixelAspect", "Pixel aspect", \
+      "render.lowRes.pixelAspect, 0 or 0.25 to 4. The shape of one pixel on the screen, width over height: 0 is " \
+      "square; 1.1428 shows 256x224 as the nearly 4:3 picture a TV made of it.", \
+      "render.lowRes.pixelAspect") \
+    X("graphics.lrHud", "HUD", \
+      "render.lowRes.hud. low draws the HUD and the UI into the low picture (as pixelated as the game); native " \
+      "draws them at the design size over it (sharp text).", \
+      "render.lowRes.hud") \
+    X("graphics.scMode", "Display screen", \
+      "render.screen.mode. The way the finished picture is shown: none (no pass, the default), crt (scanlines, " \
+      "phosphor mask, curvature, glow), lcd (pixel grid, ghosting, tint), composite (NTSC or PAL colour bleed) or " \
+      "vhs (tracking, noise, chroma shift). It covers the HUD and the UI too. With render.lowRes on, a scanline " \
+      "is one row of the low picture.", \
+      "render.screen.mode") \
+    X("graphics.crtScanlines", "Scanlines", \
+      "render.screen.crt.scanlines, 0 to 1. How dark the gap between two scanlines is.", \
+      "render.screen.crt.scanlines") \
+    X("graphics.crtMask", "Phosphor mask", \
+      "render.screen.crt.mask. The phosphor mask: aperture (vertical RGB stripes), slot (stripes broken into " \
+      "slots) or shadow (RGB dots); none draws no mask.", \
+      "render.screen.crt.mask") \
+    X("graphics.crtMaskStrength", "Mask strength", \
+      "render.screen.crt.maskStrength, 0 to 1. How much the mask tints the pixels.", \
+      "render.screen.crt.maskStrength") \
+    X("graphics.crtCurvature", "Curvature", \
+      "render.screen.crt.curvature, 0 to 1. How much the tube bulges (black outside it).", \
+      "render.screen.crt.curvature") \
+    X("graphics.crtBloom", "Bloom", \
+      "render.screen.crt.bloom, 0 to 1. The glow of bright pixels.", \
+      "render.screen.crt.bloom") \
+    X("graphics.crtPersistence", "Persistence", \
+      "render.screen.crt.persistence, 0 to 1. How much of the last frame's light is still there (phosphor " \
+      "afterglow).", \
+      "render.screen.crt.persistence") \
+    X("graphics.crtVignette", "Vignette", \
+      "render.screen.crt.vignette, 0 to 1. Darkening of the corners.", \
+      "render.screen.crt.vignette") \
+    X("graphics.lcdGrid", "Grid strength", \
+      "render.screen.lcd.gridStrength, 0 to 1. How dark the gaps between the pixels are.", \
+      "render.screen.lcd.gridStrength") \
+    X("graphics.lcdGhosting", "Ghosting", \
+      "render.screen.lcd.ghosting, 0 to 1. How much of the last frame's picture is still there (a slow pixel " \
+      "response).", \
+      "render.screen.lcd.ghosting") \
+    X("graphics.lcdTint", "Tint", \
+      "render.screen.lcd.tint, [r, g, b] each 0 to 1. The colour of the backlight (a green-grey for a handheld).", \
+      "render.screen.lcd.tint") \
+    X("graphics.compStandard", "Video standard", \
+      "render.screen.composite.standard. ntsc: the colour carrier's phase moves every frame (dot crawl); pal: it " \
+      "flips on every line, which cancels most of the crawl and averages the colour of two lines.", \
+      "render.screen.composite.standard") \
+    X("graphics.compArtefacts", "Artefacts", \
+      "render.screen.composite.artefacts, 0 to 1. Chroma bleed, dot crawl and colour fringing.", \
+      "render.screen.composite.artefacts") \
+    X("graphics.vhsTracking", "Tracking", \
+      "render.screen.vhs.tracking, 0 to 1. The tracking bands that roll up the picture.", \
+      "render.screen.vhs.tracking") \
+    X("graphics.vhsNoise", "Noise", \
+      "render.screen.vhs.noise, 0 to 1. Tape noise.", \
+      "render.screen.vhs.noise") \
+    X("graphics.vhsChroma", "Chroma shift", \
+      "render.screen.vhs.chromaShift, 0 to 1. How far the colour is shifted off the picture.", \
+      "render.screen.vhs.chromaShift") \
+    X("graphics.vhsWobble", "Wobble", \
+      "render.screen.vhs.wobble, 0 to 1. The horizontal jitter of the lines.", \
+      "render.screen.vhs.wobble") \
+    X("trust.state", "Trust",                                                                                          \
+      "Whether this computer lets the project run the code it carries (scripts, tools, plugins and extensions), and "  \
+      "what that code is.",                                                                                            \
+      "")                                                                                                              \
+    X("setup.folder", "Installed into",                                                                                \
+      "The folder of this computer where FactorIA installs the tools it needs to export.", "")                         \
+    X("setup.android", "Android build tools", "The JDK and the Android SDK, to build APK and AAB files.", "")          \
+    X("setup.players", "Players of other platforms", "What exports for the other desktops are built from.", "")        \
+    X("setup.webplayer", "Web player", "What a web export is built from.", "")                                         \
+    X("setup.cmake", "CMake", "Builds native code of plugins.", "")                                                    \
+    X("setup.xcode", "Xcode", "Apple's tools, to build for macOS and iOS.", "")                                        \
+    X("setup.appimage", "AppImage tool", "Packs a Linux export into one file.", "")                                    \
+    X("setup.shaders", "Shader compiler", "Compiles the shaders of a project.", "")                                    \
+    X("setup.vscode", "VS Code", "The editor extension for scripts and debugging.", "")                                \
+    X("setup.ffmpeg", "FFmpeg", "Reads and writes video.", "")                                                         \
+    X("setup.launcher", "Launcher", "The factoria command and shortcuts of this computer.", "")                        \
+    X("setup.directstorage", "DirectStorage", "Faster loading on Windows.", "")                                        \
+    X("setup.streamline", "NVIDIA Streamline", "DLSS and Reflex.", "")                                                 \
+    X("setup.xess", "Intel XeSS", "Intel's upscaler and low latency.", "")                                             \
+    X("setup.fidelityfx", "AMD FidelityFX", "AMD's upscaler and frame generation.", "")                                \
+    X("setup.dxc", "DirectX shader compiler", "Compiles shaders for Direct3D.", "")                                    \
+    X("interface.theme", "Theme",                                                                                      \
+      "The colours of the toolbar, the tabs, the menus and the fields of the frame: the system's, dark or light.",     \
+      "theme")                                                                                                         \
+    X("interface.scale", "Scale", "How big the editor's interface is drawn.", "scale")                                 \
+    X("interface.names", "Names beside icons",                                                                         \
+      "Off: Select, Move, Turn, Size, Export, Panels and the tabs behind show only an icon.", "buttonNames")           \
+    X("interface.motion", "Reduce motion",                                                                             \
+      "Nothing slides or fades in the interface. The system's own setting counts too.", "reduceMotion")                \
+    X("interface.playFull", "Play takes the whole window",                                                             \
+      "Play shows the game alone, with Pause and Stop over it.", "playFullWindow")                                     \
+    X("interface.onDemand", "Draw only when needed",                                                                   \
+      "The editor draws a frame when something changes: your input, a command of the AI, a running game, an "          \
+      "animation. The rest of the time it sleeps, which saves battery. Off: a frame on every refresh of the display.", \
+      "drawOnDemand")                                                                                                  \
+    X("interface.trackpad", "Trackpad",                                                                                \
+      "The viewport camera is moved as a trackpad does it: two fingers pan and pinch zooms, instead of the wheel.",    \
+      "trackpad")                                                                                                      \
+    X("interface.logLines", "Log history (lines)",                                                                     \
+      "How many lines of the log are kept in memory, 1000 to 2000000.", "logLines")                                    \
+    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.",              \
+      "logMemoryMb")
+
+struct PageWords {
+    std::string_view id;
+    const char *title, *before;
+};
+struct RowWords {
+    std::string_view id;
+    const char *name, *doc;
+};
+
+#define FA_PAGE_ENTRY(id, group, title, before, alias) \
+    SettingsPage{id, SettingsGroup::group, "editor.settings.page." id ""_k, "editor.settings.before." id ""_k, alias},
+#define FA_PAGE_WORDS(id, group, title, before, alias) PageWords{id, title, before},
+#define FA_ROW_ENTRY(id, name, doc, json) \
+    SettingsRow{id, std::string_view(), "editor.settings.row." id ""_k, "editor.settings.doc." id ""_k, json},
+#define FA_ROW_WORDS(id, name, doc, json) RowWords{id, name, doc},
+
+const SettingsPage kPages[] = {FA_PAGES(FA_PAGE_ENTRY)};
+const PageWords kPageWords[] = {FA_PAGES(FA_PAGE_WORDS)};
+const RowWords kRowWords[] = {FA_ROWS(FA_ROW_WORDS)};
+
+const std::vector<SettingsRow>& rows_with_pages() {
+    static const std::vector<SettingsRow> rows = [] {
+        std::vector<SettingsRow> all = {FA_ROWS(FA_ROW_ENTRY)};
+        for (SettingsRow& row : all) row.page = row.id.substr(0, row.id.find('.'));
+        return all;
+    }();
+    return rows;
+}
+
+// The words of the window itself, which the pages' code asks for.
+void add_words(Json& words) {
+    words["group"] = {{"project", "Project"}, {"computer", "This computer"}, {"editor", "Editor"}, {"ai", "AI"}};
+    words["title"] = "Settings";
+    words["search"] = "Search settings";
+    words["pages"] = "Pages";
+    words["results"] = "Settings found";
+    words["noResults"] = "No setting has these words.";
+    words["themeSystem"] = "As the system";
+    words["themeDark"] = "Dark";
+    words["themeLight"] = "Light";
+    words["themeNote"] = "The panels that are not redrawn yet stay dark.";
+    words["graphics"] = {
+        {"intro",
+         "The preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray "
+         "tracing, the path tracer, the low resolution and the display screen a run of this game starts with "
+         "(factoria.json: render.graphicsPreset, render.upscaler, render.dynamicResolution, render.latency, "
+         "render.frameGeneration, render.rayTracing, render.pathTracer, render.lowRes and render.screen). A game can "
+         "let the player change them at run time (the menu kit's Graphics tab)."},
+        {"noProject", "Open a project to edit its graphics settings."},
+        {"playing", "Game running: edits change the running game and are lost on Stop."},
+        {"preset", "Graphics preset"},
+        {"upscaler", "Upscaler"},
+        {"dynamic", "Dynamic resolution"},
+        {"latency", "Low latency"},
+        {"frameGen", "Frame generation"},
+        {"rayTracing", "Ray tracing"},
+        {"pathTracer", "Path tracer"},
+        {"lowRes", "Low resolution"},
+        {"screen", "Display screen"},
+        {"refresh", "0: follows one refresh of the display."},
+        {"never", "0: never switches off."},
+        {"square", "0: square pixels."},
+        {"ptNote", "A reference picture, not a game mode. 0 samples to accumulate: it never stops."},
+        {"canTrace", "This machine can trace rays (render.supports raytracing)."},
+        {"cannotShow",
+         "This window cannot show the effect, but the settings below are saved in factoria.json: a run on a machine "
+         "that traces uses them."},
+        {"nowNote", "The engine's own readout (the Profiler window shows the same line): base frame rate, presented "
+                    "frame rate and generated frames while a provider runs, or why none does. The editor's own loop "
+                    "never generates, so a game window (factoria run, an export) is where it shows numbers."},
+        {"save", "Save"},
+        {"revert", "Revert"},
+        {"saveTip",
+         "Writes render.graphicsPreset, render.upscaler, render.dynamicResolution, render.latency, "
+         "render.frameGeneration, render.rayTracing, render.pathTracer, render.lowRes and render.screen of "
+         "factoria.json; nothing else in the file changes. Settings at their default are removed from the file."},
+        {"revertTip", "Forgets what you changed here and reads factoria.json again."},
+        {"unsaved", "Unsaved changes"},
+        {"saved", "Everything is saved."},
+        {"noSharpness", "Not used by stretch."},
+        {"dynOff", "Turn Dynamic resolution on first."},
+        {"noBoost", "This latency mode has no boost."},
+        {"fgOff", "Frame generation is off."},
+        {"rtOff", "Turn Ray tracing on first."},
+        {"ptOff", "Turn the path tracer on first."},
+        {"lrOff", "Turn Low resolution on first."}};
+}
+
+void put(Json& into, std::string_view dotted, const char* value) {
+    const std::size_t dot = dotted.find('.');
+    if (dot == std::string_view::npos) {
+        into[std::string(dotted)] = value;
+        return;
+    }
+    put(into[std::string(dotted.substr(0, dot))], dotted.substr(dot + 1), value);
+}
+
+std::string lower(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+}  // namespace
+
+std::span<const SettingsPage> settings_pages() { return kPages; }
+
+std::span<const SettingsRow> settings_rows() { return rows_with_pages(); }
+
+const SettingsPage* settings_page(std::string_view id) {
+    for (const SettingsPage& page : kPages)
+        if (page.id == id) return &page;
+    return nullptr;
+}
+
+const SettingsRow* settings_row(std::string_view id) {
+    for (const SettingsRow& row : rows_with_pages())
+        if (row.id == id) return &row;
+    return nullptr;
+}
+
+Json settings_strings() {
+    Json words = Json::object();
+    add_words(words);
+    for (const PageWords& page : kPageWords) {
+        put(words["page"], page.id, page.title);
+        put(words["before"], page.id, page.before);
+    }
+    for (const RowWords& row : kRowWords) {
+        put(words["row"], row.id, row.name);
+        put(words["doc"], row.id, row.doc);
+    }
+    return Json{{"editor", {{"settings", std::move(words)}}}};
+}
+
+std::vector<const SettingsRow*> settings_search(const Strings& strings, std::string_view query) {
+    std::vector<std::string> words;
+    std::string word;
+    for (const char c : lower(std::string(query)) + " ") {
+        if (c != ' ') {
+            word += c;
+        } else if (!word.empty()) {
+            words.push_back(std::move(word));
+            word.clear();
+        }
+    }
+    std::vector<const SettingsRow*> byName, byRest;
+    if (words.empty()) return byName;
+    for (const SettingsRow& row : rows_with_pages()) {
+        const std::string name = lower(std::string(strings.resolve(row.name)));
+        std::string rest = name + " " + lower(std::string(strings.resolve(row.doc))) + " " + lower(std::string(row.json));
+        if (const SettingsPage* page = settings_page(row.page)) {
+            rest += " " + lower(std::string(strings.resolve(page->title)));
+            rest += " " + lower(std::string(strings.resolve(page->before)));
+        }
+        const auto all_in = [&](const std::string& text) {
+            return std::all_of(words.begin(), words.end(),
+                               [&](const std::string& each) { return text.find(each) != std::string::npos; });
+        };
+        if (all_in(name))
+            byName.push_back(&row);
+        else if (all_in(rest))
+            byRest.push_back(&row);
+    }
+    byName.insert(byName.end(), byRest.begin(), byRest.end());
+    return byName;
+}
+
+}  // namespace fa::editor

@@ -34,7 +34,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
             &showAi_,         &showFeedback_,     &showProfiler_,    &showAnimation_,   &showBoneTools_,
             &showImage_,      &showVector_,       &showSound_,       &showMusic_,       &showModeler_,
             &showParticle_,   &showLevelGen_,     &showPostFx_,      &showGraph_,       &showSceneSettings_,
-            &showLightmap_,   &showTerrainTool_,  &showCells_,       &showFoliageTool_, &showGraphics_,
+            &showLightmap_,   &showTerrainTool_,  &showCells_,       &showFoliageTool_, &showSettings_,
             &showTimeline_,   &showModelCompare_, &showTilemapTool_, &showDialogue_,    &showTable_,
             &showDressup_,    &showSplineTool_,   &showWorldMap_,    &showVoxel_,       &showLevel_,
             &showScenePaint_, &showSoftTool_,     &showDevices_,     &showVehicle_};
@@ -71,7 +71,7 @@ void Editor::panel_closed(std::size_t panel) {
         if (sound_.player && sound_.player->playing()) sound_.player->stop();
     } else if (id == "sceneSettings") {
         if (todUi_.active || todPreview_.posed()) tod_close();  // the authored values come back
-    } else if (id == "graphics") {
+    } else if (id == "settings") {
         graphicsSupportStale_ = true;  // opening it again asks the renderer again
     } else if (id == "music") {
         if (music_.preview && music_.preview->playing()) music_.preview->stop();
@@ -133,6 +133,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("ai", [this] { declare_ai_panel(); });
     shell_->set_panel_body("image", [this] { declare_image_panel(); });
     shell_->set_panel_body("animation", [this] { declare_animation_panel(); }, true);
+    shell_->set_panel_body("settings", [this] { declare_settings_panel(); }, true);
     shell_->set_panel_body("vector", [this] { declare_vector_panel(); });
     shell_->set_panel_body("graph", [this] { declare_graph_panel(); });
     shell_->set_panel_body("voxel", [this] { declare_voxel_panel(); }, true);
@@ -166,7 +167,7 @@ std::filesystem::path Editor::person_settings_file() const {
 
 void Editor::read_person_interface(std::vector<std::string>& warnings) {
     read_person_settings(person_settings_file(), interface_, warnings);
-    savedPerson_ = {interface_.theme, interface_.scale};
+    savedPerson_ = interface_;
 }
 
 // Once a frame: what changed of the switches goes to the layout file, and the file is written a while after the last
@@ -194,13 +195,12 @@ void Editor::save_shell() {
                                          {"seconds", timebarPrefs_.seconds},
                                          {"memoryMB", timebarPrefs_.memoryMB}});
     }
-    if (const std::pair person{interface_.theme, interface_.scale}; person != savedPerson_) {
-        InterfaceSettings was;
-        was.theme = savedPerson_.first;
-        was.scale = savedPerson_.second;
-        savedPerson_ = person;
+    if (interface_.theme != savedPerson_.theme || interface_.scale != savedPerson_.scale ||
+        interface_.logLines != savedPerson_.logLines || interface_.logMemoryMb != savedPerson_.logMemoryMb) {
+        const InterfaceSettings was = savedPerson_;
+        savedPerson_ = interface_;
         if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_, &was); !wrote.ok())
-            notify("Cannot save the theme and the scale: " + wrote.error().message, 1);
+            notify("Cannot save the editor's settings: " + wrote.error().message, 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
     if (const std::string error = store.take_error(); !error.empty()) FA_WARN("editor", "{}", error);
@@ -218,12 +218,13 @@ void Editor::drop_shell() {
     quick_.reset();
     quickPick_ = {};
     aiFocusInput_ = false;
-    // The next project says its own switches; the theme and the scale are the person's and stay.
+    // The next project says its own switches; the theme, the scale and the log's history are the person's and stay.
     const InterfaceSettings was = interface_;
     interface_ = {};
     interface_.theme = was.theme;
     interface_.scale = was.scale;
-    showInterface_ = false;
+    interface_.logLines = was.logLines;
+    interface_.logMemoryMb = was.logMemoryMb;
 }
 
 void Editor::apply_interface() {
@@ -237,25 +238,6 @@ void Editor::apply_interface() {
     input.reduceMotion = interface_.reduceMotion || system_accessibility().reduceMotion;
     ui.set_input_settings(input);
     wake_in(0.0, "panels");  // the frame is built again, at its new size
-}
-
-// The dialog of the interface's settings, while it is open (File menu; Cmd/Ctrl+comma).
-void Editor::declare_interface_dialog() {
-    if (!showInterface_) return;
-    InterfaceSettings now = interface_;
-    now.drawOnDemand = drawOnDemand_;
-    now.playFullWindow = playFullWindow_;
-    const InterfaceDialogResult r = declare_interface_settings(shell_->ui(), now);
-    if (r.changed) {
-        interface_ = now;
-        drawOnDemand_ = now.drawOnDemand;
-        playFullWindow_ = now.playFullWindow;
-        apply_interface();
-    }
-    if (r.closed) {
-        showInterface_ = false;
-        wake_in(0.0, "panels");
-    }
 }
 
 void Editor::open_panel(std::string_view id) {

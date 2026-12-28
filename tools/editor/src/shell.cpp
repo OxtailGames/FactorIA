@@ -6,6 +6,7 @@
 #include "level_panel.h"
 #include "music_panel.h"
 #include "particle_panel.h"
+#include "settings_window.h"
 #include "sound_panel.h"
 #include "table_panel.h"
 #include "timeline_panel.h"
@@ -94,7 +95,7 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "Edit a streamed world cell by cell and save each one to its own file. Edit mode only"),
     FA_ABOUT("foliageTool", kSelection,
              "Paint or erase the instances of the selected Foliage with a brush on its terrain"),
-    FA_ABOUT("graphics", kHelp, "The project's graphics preset and upscaler in factoria.json, with Save and Revert"),
+    FA_ABOUT("settings", kHelp, "Every setting of the project, this computer and the editor, with a search"),
     FA_ABOUT("timeline", kFile,
              "The *.timeline.json of the selected entity's Timeline: tracks on one ruler, a playhead and Check"),
     FA_ABOUT("modelCompare", kFile,
@@ -166,7 +167,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"cells", "Cells", "Cells", "editor.panel.cells"_k, Icon::Grid, kLower, 340, 460},
         {"foliageTool", "Foliage tool", "Foliage tool", "editor.panel.foliageTool"_k, Icon::Duplicate, kLower, 340,
          460},
-        {"graphics", "Graphics", "Graphics", "editor.panel.graphics"_k, Icon::Camera, kLower, 420, 520},
+        {"settings", "Settings", "Settings", "editor.panel.settings"_k, Icon::Settings, kCentre, 900, 640},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
         {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kCentre, 640,
          600},
@@ -242,6 +243,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", dialogue_panel_strings(), "tools/editor/src/dialogue_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", settings_strings(), "tools/editor/src/settings_catalog.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
     const auto& panels = shell_panels();
     for (std::size_t i = 0; i < kShellPanels; ++i) {
         toolui::PanelDef def;
@@ -268,6 +271,11 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (layout().contains("audio")) {
         layout().close(panels_, "audio", {}, true);
         layout().open(panels_, "console");
+    }
+    // So was Graphics, which is a page of the Settings window.
+    if (layout().contains("graphics")) {
+        layout().close(panels_, "graphics", {}, true);
+        layout().open(panels_, "settings");
     }
 }
 

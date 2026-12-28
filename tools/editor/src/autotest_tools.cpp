@@ -355,7 +355,7 @@ void Editor::at_build_tools_script() {
             graph_release_textures();
             showGraph_ = false;
             showSceneSettings_ = false;  // section Q3: the Scene settings panel is not carried over
-            showGraphics_ = false;       // section Q4: the Graphics settings window is not carried over
+            showSettings_ = false;       // section Q4: the Settings window is not carried over
             lightmap_cancel();
             lightmap_ = LightmapUi{};  // section L4: the Lightmap panel and its job are not carried over
             showLightmap_ = false;

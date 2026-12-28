@@ -2940,7 +2940,6 @@ void Editor::build_ui() {
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_ai_revert_dialog();
         declare_review_pick_dialog();
-        declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
@@ -2969,9 +2968,7 @@ void Editor::build_ui() {
         track_vector();
         track_graph();
         at_track_node("ask:field", "editor/status/ask");
-        if (at_recording() && showInterface_)
-            for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
-                at_track_node("settings:names", std::string(node->id));
+        update_settings_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})
@@ -2998,7 +2995,6 @@ void Editor::build_ui() {
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
-        if (showGraphics_) draw_graphics_settings_panel();
         if (showLightmap_) draw_lightmap_panel();
         if (showCells_) draw_cells_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)

@@ -27,12 +27,12 @@ void Editor::at_section_Q4(AtScript& at) {
     step(2, [this, project_file, original] {
         stop();
         *original = read_file(project_file("factoria.json"));
-        showGraphics_ = false;
+        showSettings_ = false;
         graphicsDir_.clear();
     });
     open_panel_by_name("Graphics");
     step(5, [this] {
-        at_check(showGraphics_, "Panels > Graphics shows the Graphics settings window");
+        at_check(showSettings_, "Panels > Graphics shows the Graphics settings window");
         pendingFocus_ = "Graphics";
     });
     step(4, [this] {
@@ -136,7 +136,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "the window has a Low latency group with the mode and the boost");
         at_check(graphicsWork_.latencyMode == "off" && !at_enabled("gfx:latBoost"),
                  "the mode is off by default and the boost is greyed out for it");
-        at_check(graphicsLatencyLine_.find("Off") == 0, "...and the line under it says that nothing is paced");
+        at_check(graphicsLines_.latency.find("Off") == 0, "...and the line under it says that nothing is paced");
         pendingFocus_ = "Graphics";
     });
     click("gfx:latMode");
@@ -153,7 +153,7 @@ void Editor::at_section_Q4(AtScript& at) {
     step(4, [this] {
         at_check(graphicsWork_.latencyMode == "auto", "picking auto sets the working copy");
         at_check(at_enabled("gfx:latBoost"), "...and auto has a boost switch");
-        at_check(graphicsLatencyLine_.find("xell") != std::string::npos,
+        at_check(graphicsLines_.latency.find("xell") != std::string::npos,
                  "...and the line names the SDK this machine can run");
         pendingFocus_ = "Graphics";
     });
@@ -190,8 +190,8 @@ void Editor::at_section_Q4(AtScript& at) {
     step(2,
          [this] { graphicsWork_.latencyMode = "reflex"; });  // as a project file written for another machine would be
     step(4, [this] {
-        at_check(graphicsLatencyLine_.find("Not usable") == 0 &&
-                     graphicsLatencyLine_.find("arrives with the Streamline provider") != std::string::npos,
+        at_check(graphicsLines_.latency.find("Not usable") == 0 &&
+                     graphicsLines_.latency.find("arrives with the Streamline provider") != std::string::npos,
                  "a project that names such a mode shows its reason and what a run does instead");
         at_check(check_graphics_settings(graphicsWork_).empty(), "...but the value is valid, it only cannot run here");
         graphicsWork_.latencyMode = "antilag";
@@ -235,9 +235,9 @@ void Editor::at_section_Q4(AtScript& at) {
                  "the window has a Frame generation group with the mode and the minimum base frame rate");
         at_check(graphicsWork_.frameGenMode == "off" && !at_enabled("gfx:fgMinFps"),
                  "the mode is off by default and the minimum is greyed out for it");
-        at_check(graphicsFrameGenLine_.find("Off") == 0 && graphicsFrameGenHint_.empty(),
+        at_check(graphicsLines_.frameGen.find("Off") == 0 && graphicsLines_.frameGenHint.empty(),
                  "...the line says that nothing is generated and there is no latency advice");
-        at_check(graphicsFrameGenState_.find("Off") == 0 || graphicsFrameGenState_.find("Refused") == 0,
+        at_check(graphicsLines_.frameGenState.find("Off") == 0 || graphicsLines_.frameGenState.find("Refused") == 0,
                  "...and the engine's readout is a line of its own (the editor's loop never generates)");
         pendingFocus_ = "Graphics";
     });
@@ -265,10 +265,10 @@ void Editor::at_section_Q4(AtScript& at) {
     step(4, [this] {
         at_check(graphicsWork_.frameGenMode == "fsr", "picking fsr sets the working copy");
         at_check(at_enabled("gfx:fgMinFps") && at_enabled("gfx:save"), "...the minimum is enabled and Save too");
-        at_check(graphicsFrameGenLine_.find("Usable on this machine") == 0 &&
-                     graphicsFrameGenLine_.find("fewer than 60 frames") != std::string::npos,
+        at_check(graphicsLines_.frameGen.find("Usable on this machine") == 0 &&
+                     graphicsLines_.frameGen.find("fewer than 60 frames") != std::string::npos,
                  "...and the line says it can run here and what the minimum does");
-        at_check(graphicsFrameGenHint_.find("low-latency mode") != std::string::npos,
+        at_check(graphicsLines_.frameGenHint.find("low-latency mode") != std::string::npos,
                  "...with the advice for a low-latency mode while render.latency is off");
         graphicsWork_.frameGenMinBaseFps = 45;  // what the slider sets
         pendingFocus_ = "Graphics";
@@ -286,14 +286,14 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsWork_.latencyMode = "xell";  // a low-latency mode is chosen: the advice goes
     });
     step(4, [this] {
-        at_check(graphicsFrameGenHint_.empty(), "with a low-latency mode set the advice goes");
+        at_check(graphicsLines_.frameGenHint.empty(), "with a low-latency mode set the advice goes");
         graphicsWork_.latencyMode = "off";
         graphicsWork_.frameGenMode = "dlss";  // as a project file written for another machine would be
     });
     step(4, [this] {
-        at_check(graphicsFrameGenLine_.find("Not usable on this machine: needs an NVIDIA RTX GPU") == 0,
+        at_check(graphicsLines_.frameGen.find("Not usable on this machine: needs an NVIDIA RTX GPU") == 0,
                  "a project that names an SDK this machine cannot run shows its reason");
-        at_check(graphicsFrameGenHint_.find("turns NVIDIA Reflex on by itself") != std::string::npos,
+        at_check(graphicsLines_.frameGenHint.find("turns NVIDIA Reflex on by itself") != std::string::npos,
                  "...and the advice says DLSS frame generation turns Reflex on itself");
         at_check(check_graphics_settings(graphicsWork_).empty(), "...but the value is valid, it only cannot run here");
         graphicsWork_.frameGenMode = "fsrr";
@@ -334,7 +334,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_.rayTracing == render::RayTracingSettings{} &&
                      graphicsWork_.pathTracer == render::PathTracerSettings{},
                  "a project with no ray tracing keys shows the defaults (off)");
-        at_check(graphicsRayTracingLine_.find("This machine can trace rays") == 0,
+        at_check(graphicsLines_.rayTracing.find("This machine can trace rays") == 0,
                  "...the line says this machine can trace rays");
         at_check(at_enabled("gfx:rtEnabled") && at_enabled("gfx:ptEnabled"), "...the master switches can be ticked");
         at_check(!at_enabled("gfx:rtShadows") && !at_enabled("gfx:rtAo") && !at_enabled("gfx:rtReflections") &&
@@ -342,7 +342,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...and the effects are greyed out while ray tracing is off");
         at_check(!at_enabled("gfx:ptSamplesPerFrame") && !at_enabled("gfx:ptMaxSamples"),
                  "...and the path tracer's numbers while it is off");
-        at_check(graphicsRayTracingPresetNote_.empty(), "...and no preset caps anything while ray tracing is off");
+        at_check(graphicsLines_.presetNote.empty(), "...and no preset caps anything while ray tracing is off");
         graphicsWork_.preset =
             "low";  // the steps below read the line under the effects for this preset: set here, not left over
         pendingFocus_ = "Graphics";
@@ -372,10 +372,10 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_.rayTracing.ao && graphicsWork_.rayTracing.reflections &&
                      !graphicsWork_.rayTracing.translucency,
                  "ticking Ambient occlusion and Reflections sets them in the working copy");
-        at_check(graphicsWork_.preset == "low" && graphicsRayTracingPresetNote_.find("\"low\"") != std::string::npos &&
-                     graphicsRayTracingPresetNote_.find("shadows (off)") != std::string::npos &&
-                     graphicsRayTracingPresetNote_.find("ao") != std::string::npos &&
-                     graphicsRayTracingPresetNote_.find("never turns") != std::string::npos,
+        at_check(graphicsWork_.preset == "low" && graphicsLines_.presetNote.find("\"low\"") != std::string::npos &&
+                     graphicsLines_.presetNote.find("shadows (off)") != std::string::npos &&
+                     graphicsLines_.presetNote.find("ao") != std::string::npos &&
+                     graphicsLines_.presetNote.find("never turns") != std::string::npos,
                  "...and the line under them says what the preset low caps: it only lowers, never turns an effect on");
         pendingFocus_ = "Graphics";
     });
@@ -398,7 +398,7 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsWork_.preset = "ultra";
     });
     step(4, [this] {
-        at_check(graphicsRayTracingPresetNote_.empty(), "ultra caps nothing: the line is gone");
+        at_check(graphicsLines_.presetNote.empty(), "ultra caps nothing: the line is gone");
         graphicsWork_.preset = "low";
         pendingFocus_ = "Graphics";
     });
@@ -444,11 +444,11 @@ void Editor::at_section_Q4(AtScript& at) {
         pendingFocus_ = "Graphics";
     });
     step(4, [this] {
-        at_check(graphicsRayTracingLine_.find("This machine cannot trace rays: opengl cannot trace rays") == 0 &&
-                     graphicsRayTracingLine_.find("graphics.backend") != std::string::npos,
+        at_check(graphicsLines_.rayTracing.find("This machine cannot trace rays: opengl cannot trace rays") == 0 &&
+                     graphicsLines_.rayTracing.find("graphics.backend") != std::string::npos,
                  "on a device that cannot trace the line gives the renderer's reason and names graphics.backend");
-        at_check(graphicsRayTracingCannotShow_.find("cannot show the effect") != std::string::npos &&
-                     graphicsRayTracingCannotShow_.find("saved in factoria.json") != std::string::npos,
+        at_check(graphicsLines_.cannotShow.find("cannot show the effect") != std::string::npos &&
+                     graphicsLines_.cannotShow.find("saved in factoria.json") != std::string::npos,
                  "...with a note that this window cannot show the effect but the settings are saved");
         at_check(at_enabled("gfx:rtEnabled") && at_enabled("gfx:rtShadows") && at_enabled("gfx:rtGi") &&
                      at_enabled("gfx:rtAo") && at_enabled("gfx:rtRays") && at_enabled("gfx:ptEnabled") &&
@@ -478,7 +478,7 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsSupport_ = Json::object();  // no row at all (an older engine): not usable either
     });
     step(4, [this] {
-        at_check(graphicsRayTracingLine_.find("cannot trace rays") != std::string::npos && at_enabled("gfx:rtEnabled"),
+        at_check(graphicsLines_.rayTracing.find("cannot trace rays") != std::string::npos && at_enabled("gfx:rtEnabled"),
                  "a table with no raytracing row cannot trace either, and the controls stay editable");
         graphicsWork_.rayTracing = render::RayTracingSettings{};
         graphicsWork_.pathTracer = render::PathTracerSettings{};
@@ -561,8 +561,8 @@ void Editor::at_section_Q4(AtScript& at) {
         pendingFocus_ = "Graphics";
     });
     step(4, [this] {
-        at_check(graphicsScreenNote_.find("cannot draw the crt screen") != std::string::npos &&
-                     graphicsScreenNote_.find("opengl cannot draw it.") != std::string::npos,
+        at_check(graphicsLines_.screenNote.find("cannot draw the crt screen") != std::string::npos &&
+                     graphicsLines_.screenNote.find("opengl cannot draw it.") != std::string::npos,
                  "a screen mode the renderer cannot draw gets the renderer's reason as a note");
         at_check(at_enabled("gfx:scMode") && at_enabled("gfx:scCrtScanlines"),
                  "...and the controls stay editable (the project is written for the players' machines)");
@@ -595,7 +595,7 @@ void Editor::at_section_Q4(AtScript& at) {
     // Put the project back as it was.
     step(2, [this, project_file, original] {
         write_file(project_file("factoria.json"), *original);
-        showGraphics_ = false;
+        showSettings_ = false;
         graphicsDir_.clear();
         graphicsWork_ = graphicsSaved_ = GraphicsSettings{};
         graphicsSupport_ = Json();  // the renderer's own table again

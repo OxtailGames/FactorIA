@@ -80,6 +80,7 @@
 #include "frame_policy.h"
 #include "frame_toolbar.h"
 #include "interface_settings.h"
+#include "settings_graphics_page.h"
 #include "quick_field.h"
 #include "frame_probe.h"
 #include "ai_chat.h"
@@ -149,6 +150,8 @@ struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
 struct VoxelDock;        // voxel_editor.cpp
 struct LevelDock;        // level_editor.cpp
+struct SettingsDock;     // settings_editor.cpp
+class SettingsForm;      // settings_window.h
 struct LevelHost;        // level_panel.h
 class LevelPanel;
 struct VoxelHost;  // voxel_panel.h
@@ -602,11 +605,18 @@ public:
     // The theme and the scale are the person's (interface_settings.h): the file, what it holds now, reading it.
     std::filesystem::path person_settings_file() const;
     void read_person_interface(std::vector<std::string>& warnings);
-    std::pair<ThemeChoice, double> savedPerson_{InterfaceSettings{}.theme, InterfaceSettings{}.scale};
-    bool showInterface_ = false;  // the dialog of those settings is open
+    InterfaceSettings savedPerson_;  // what the person's file was last told
     void apply_interface();
-    void declare_interface_dialog();
-    void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }
+    // ---- The Settings window (settings_window.h, settings_editor.cpp)
+    std::shared_ptr<SettingsDock> settings_;
+    bool showSettings_ = false;
+    SettingsDock& settings_dock();
+    void declare_settings_panel();
+    void update_settings_panel();
+    void open_settings(std::string_view page);
+    void open_interface_settings() { open_settings("interface"); }
+    void settings_interface_page(SettingsForm& form);
+    void settings_graphics_page(SettingsForm& form, bool footer);
     // ---- The field at the bottom (quick_field_editor.cpp)
     std::vector<toolui::menus::Item> quick_actions();
     std::vector<QuickFixed> quick_fixed();
@@ -1142,10 +1152,8 @@ public:
     // Graphics settings window (graphics_settings_panel.cpp; Panels > Graphics): the project's render.graphicsPreset,
     // render.upscaler {mode, quality, sharpness}, render.dynamicResolution, render.latency {mode, boost} and render.frameGeneration {mode, minBaseFps} in factoria.json, a working copy with Save and Revert, checked by the
     // engine's own parsers (fa/tooling/graphics_settings.h). The autotest drives the same functions and widgets.
-    void draw_graphics_settings_panel();
     void graphics_settings_reload();                            // reads factoria.json again (opening, Revert)
     bool graphics_settings_save(std::string* error = nullptr);  // Save: false and a message when refused
-    bool showGraphics_ = false;
     GraphicsSettings graphicsWork_, graphicsSaved_;
     std::string graphicsDir_;  // the project the working copy was read for
     std::string graphicsLoadError_, graphicsMessage_;
@@ -1157,11 +1165,7 @@ public:
     double graphicsSupportAt_ = 0.0;
     bool graphicsSupportStale_ = true;
     bool graphicsSupportPinned_ = false;
-    std::string graphicsLatencyLine_, graphicsFrameGenLine_, graphicsFrameGenHint_, graphicsFrameGenState_;
-    std::string graphicsRayTracingLine_, graphicsRayTracingCannotShow_,
-        graphicsRayTracingPresetNote_;  // what the ray tracing group says (the autotest reads them)
-    std::string
-        graphicsScreenNote_;  // what the display screen group says of the chosen mode on this renderer (empty: nothing)
+    GraphicsPageLines graphicsLines_;  // what the Graphics page says of each choice (the autotest reads it)
 
     // Lightmap panel (lightmap_panel.cpp; Panels > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
     // Cancel (lightmap.bake_cancel), the result of the last bake (pages, texels, time) and its errors with the hint. The bake runs on a
