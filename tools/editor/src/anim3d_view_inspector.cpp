@@ -34,8 +34,9 @@ void part(toolui::Ui& ui, AnimNodes& nodes, const char* key, toolui::Text name, 
     toolui::SectionProps props;
     props.name = std::move(name);
     props.defaultOpen = open;
+    const std::string id = ui.child_id(key);  // before the section opens its own scope
     const toolui::SectionResult section = toolui::section_begin(ui, key, props);
-    nodes.emplace_back(std::string("a3:section:") + key, ui.child_id(key) + "/header");
+    nodes.emplace_back(std::string("a3:section:") + key, id + "/header");
     if (section.open) body();
     toolui::section_end(ui, section);
 }
@@ -550,7 +551,6 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             }
             ui.edit_target("");
             toolui::ButtonProps remove = action("editor.anim3d.removeEvent"_k);
-            remove.style = toolui::ButtonStyle::Danger;  // one undo step brings it back
             if (press(ui, nodes_, "evremove", "a3:event:remove", remove)) {
                 ed_.anim3d_commit(m.remove_event(selected));
                 u.selectedEvent = -1;
@@ -649,7 +649,6 @@ void Anim3DView::section_markers(toolui::Ui& ui) {
                 change(marker.name, std::clamp(*moved, 0.0, static_cast<double>(clip->duration)));
             ui.edit_target("");
             toolui::ButtonProps remove = action("editor.anim3d.removeMarker"_k);
-            remove.style = toolui::ButtonStyle::Danger;  // one undo step brings it back
             if (press(ui, nodes_, "mkremove", "a3:marker:remove", remove)) {
                 std::vector<AnimMarker> next = marks;
                 next.erase(next.begin() + selected);

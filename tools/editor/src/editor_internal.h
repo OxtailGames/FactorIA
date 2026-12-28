@@ -947,9 +947,8 @@ public:
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
     // bone tools (a rotation gizmo, IK handles, mirror pose) and the generators. The rules are in anim3d_model.h: every edit is the anim3d.* / ik3d.key
     // call an AI would make, and its undo is an entry of the editor's stack (`{"$clip3d": {path, clip}}`: the arguments of anim3d.restore).
-    // The "Motion matching" section of the Animation panel and the two paths of the viewport (motion_debug.cpp): what anim3d.motion_debug says about the
-    // selected entity's MotionMatcher, read once per frame. `collapsedInEdit`: the section starts closed while the game is stopped (the 3D clip editor needs the room).
-    void draw_motion_debug_section(bool collapsedInEdit);
+    // The two paths of the viewport (motion_debug.cpp) and what the "Motion matching" section of the Animation panel
+    // lists (anim_forms.cpp): what anim3d.motion_debug says about the selected entity's MotionMatcher, once per frame.
     void draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
                                    const std::function<ImVec2(Vec3)>& project_world);
     bool refresh_motion_debug(
