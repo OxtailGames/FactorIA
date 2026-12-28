@@ -17,7 +17,7 @@ using toolui::FontStep;
 using toolui::Radius;
 using toolui::UiKey;
 
-constexpr double kEdgePad = 6.0;        // canvas units around the path of an arrow: its thickness and its head
+constexpr double kEdgePad = 6.0;         // canvas units around the path of an arrow: its thickness and its head
 constexpr std::size_t kLabelBytes = 40;  // of a condition written along an arrow
 
 double squared_distance(CanvasPoint p, CanvasPoint a, CanvasPoint b) {

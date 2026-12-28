@@ -332,11 +332,6 @@ void Shell::set_panel_body(std::string_view id, std::function<void()> body, bool
     bodyKeepsKeys_[i] = keepsKeyboard;
 }
 
-void Shell::set_panel_room(std::string_view id, std::string nodeId) {
-    const std::size_t i = shell_panel_index(id);
-    if (i < kShellPanels) roomIds_[i] = std::move(nodeId);
-}
-
 bool Shell::take_keys(std::string_view id) {
     if (keysFor_ >= kShellPanels || keysFor_ != shell_panel_index(id)) return false;
     keysFor_ = kShellPanels;
@@ -377,7 +372,7 @@ void Shell::end(std::span<bool* const> flags) {
         if (stage_) {
             if (i == 0) body = ui_.find(kStage);
         } else if (layout().contains(shell_panels()[i].id)) {
-            body = ui_.find(roomIds_[i].empty() ? areaIds_[i] : roomIds_[i]);
+            body = ui_.find(areaIds_[i]);
         }
         at.front = body != nullptr && body->shown;
         if (!at.front) continue;

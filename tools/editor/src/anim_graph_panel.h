@@ -56,12 +56,12 @@ public:
     const std::vector<std::pair<std::string, std::string>>& nodes() const { return nodes_; }  // name -> node id
     AnimGraphModel* model() { return model_.get(); }
     std::vector<std::string> selected() const;  // the names of the selected nodes
-    int selected_transition() const;           // its index on the level on screen; -1 none
+    int selected_transition() const;            // its index on the level on screen; -1 none
     const Json& findings() const { return findings_; }
     const Json& live_state() const { return live_; }
     double zoom() const { return view_.zoomX; }
-    double draw_ms() const { return drawMs_; }     // the last time the diagram was drawn
-    int drawn_nodes() const { return drawn_; }     // nodes drawn that time
+    double draw_ms() const { return drawMs_; }        // the last time the diagram was drawn
+    int drawn_nodes() const { return drawn_; }        // nodes drawn that time
     std::uint64_t builds() const { return builds_; }  // times the diagram was built from the graph
     std::uint64_t polls() const { return livePolls_; }
     // The points of the blend space on screen: ag:blend:pointN and its place in pixels of the window.

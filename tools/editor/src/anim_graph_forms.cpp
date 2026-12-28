@@ -41,16 +41,10 @@ namespace {
 
 constexpr int kMaxMaskRows = 2000;
 
-toolui::Text tr(toolui::TextKey key, Json args) {
-    return toolui::Text(key, std::move(args));
-}
+toolui::Text tr(toolui::TextKey key, Json args) { return toolui::Text(key, std::move(args)); }
 
-float rounded(float v) {
-    return std::round(v * 1000.0f) / 1000.0f;
-}
-double rounded(double v) {
-    return std::round(v * 1000.0) / 1000.0;
-}
+float rounded(float v) { return std::round(v * 1000.0f) / 1000.0f; }
+double rounded(double v) { return std::round(v * 1000.0) / 1000.0; }
 
 std::string joined(const Json& list) {
     std::string out;
@@ -298,7 +292,8 @@ void AnimGraphPanel::declare_side(toolui::Ui& ui) {
     if (!model_ || !model_->loaded()) return;
     plotPoints_.clear();
     ui.row("tabs", row_layout());
-    const auto tab = [&](const char* key, const char* at, Tab which, const toolui::Text& name, const toolui::Text& tip) {
+    const auto tab = [&](const char* key, const char* at, Tab which, const toolui::Text& name,
+                         const toolui::Text& tip) {
         toolui::ButtonProps b;
         b.name = name;
         b.tooltip = tip;
@@ -357,8 +352,7 @@ void AnimGraphPanel::declare_selection_tab(Form& f) {
         if (f.button("duplicate", "ag:many:duplicate", "editor.animgraph.duplicate"_k,
                      "editor.animgraph.duplicateManyTip"_k, f.can()))
             duplicate();
-        if (f.button("copy", "ag:many:copy", "editor.animgraph.copyNodes"_k, "editor.animgraph.copyTip"_k))
-            copy(f.ui);
+        if (f.button("copy", "ag:many:copy", "editor.animgraph.copyNodes"_k, "editor.animgraph.copyTip"_k)) copy(f.ui);
         if (f.button("delete", "ag:many:delete", "editor.animgraph.delete"_k, "editor.animgraph.deleteManyTip"_k,
                      f.can(), toolui::ButtonStyle::Danger))
             delete_selection();
@@ -375,11 +369,12 @@ void AnimGraphPanel::declare_selection_tab(Form& f) {
         declare_state_form(f, node.name);
         return;
     }
-    f.heading("special", literal_text(node.name == "*" ? f.ui.strings().resolve("editor.animgraph.anyState"_k)
-                                                        : node.name));
-    f.note("about", node.kind == AnimNodeKind::Entry ? "editor.animgraph.aboutEntry"_k
-                    : node.kind == AnimNodeKind::Any ? "editor.animgraph.aboutAny"_k
-                                                     : "editor.animgraph.aboutExit"_k,
+    f.heading("special",
+              literal_text(node.name == "*" ? f.ui.strings().resolve("editor.animgraph.anyState"_k) : node.name));
+    f.note("about",
+           node.kind == AnimNodeKind::Entry ? "editor.animgraph.aboutEntry"_k
+           : node.kind == AnimNodeKind::Any ? "editor.animgraph.aboutAny"_k
+                                            : "editor.animgraph.aboutExit"_k,
            false);
 }
 
@@ -395,7 +390,8 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
         if (commit(model_->set_state(name, fields))) sync_diagram();
     };
     toolui::Ui& ui = f.ui;
-    if (const auto v = f.text_row("name", "ag:state:name", "editor.animgraph.name"_k, "editor.animgraph.nameTip"_k, name))
+    if (const auto v =
+            f.text_row("name", "ag:state:name", "editor.animgraph.name"_k, "editor.animgraph.nameTip"_k, name))
         if (!v->empty()) rename(name, *v);
 
     const Json& blend = get(def, "blend");
@@ -408,28 +404,39 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
         return clips.empty() ? name : clips.front();
     }();
     const std::string kind = isMachine ? "machine" : isBlend ? "blend" : "clip";
-    if (const auto v = f.choice_row("plays", "ag:state:kind", "editor.animgraph.plays"_k,
-                                    "editor.animgraph.playsTip"_k,
+    if (const auto v = f.choice_row("plays", "ag:state:kind", "editor.animgraph.plays"_k, "editor.animgraph.playsTip"_k,
                                     {{"clip", "editor.animgraph.kindClip"_k},
                                      {"blend", "editor.animgraph.kindBlend"_k},
                                      {"machine", "editor.animgraph.kindMachine"_k}},
                                     kind, {"ag:state:as-clip", "ag:state:as-blend", "ag:state:as-machine"})) {
         if (*v == "clip") {
-            set(Json::object({{"clip", firstClip}, {"blend", nullptr}, {"states", nullptr}, {"transitions", nullptr},
-                              {"entry", nullptr}, {"history", nullptr}}));
+            set(Json::object({{"clip", firstClip},
+                              {"blend", nullptr},
+                              {"states", nullptr},
+                              {"transitions", nullptr},
+                              {"entry", nullptr},
+                              {"history", nullptr}}));
         } else if (*v == "blend") {
             if (numbers.empty())
                 ed_.notify("A blend space needs a number parameter: add one in the Parameters tab.", 1);
             else
                 set(Json::object(
-                    {{"blend", Json::object({{"type", "1d"}, {"x", numbers.front()},
-                                             {"points", Json::array({Json::object({{"clip", firstClip}, {"at", 0}}),
-                                                                     Json::object({{"clip", firstClip}, {"at", 1}})})}})},
-                     {"clip", nullptr}, {"states", nullptr}, {"transitions", nullptr}, {"entry", nullptr},
+                    {{"blend",
+                      Json::object({{"type", "1d"},
+                                    {"x", numbers.front()},
+                                    {"points", Json::array({Json::object({{"clip", firstClip}, {"at", 0}}),
+                                                            Json::object({{"clip", firstClip}, {"at", 1}})})}})},
+                     {"clip", nullptr},
+                     {"states", nullptr},
+                     {"transitions", nullptr},
+                     {"entry", nullptr},
                      {"history", nullptr}}));
         } else {
             set(Json::object({{"states", Json::object({{"idle", Json::object({{"clip", firstClip}})}})},
-                              {"entry", "idle"}, {"clip", nullptr}, {"blend", nullptr}, {"loop", nullptr}}));
+                              {"entry", "idle"},
+                              {"clip", nullptr},
+                              {"blend", nullptr},
+                              {"loop", nullptr}}));
         }
     }
 
@@ -464,13 +471,15 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
     }
     if (!isMachine) {
         const Json& loop = get(def, "loop");
-        if (const auto v = f.choice_row("loop", "ag:state:loop", "editor.animgraph.loop"_k,
-                                        "editor.animgraph.loopTip"_k,
-                                        {{"clip", "editor.animgraph.loopClip"_k},
-                                         {"loop", "editor.animgraph.loops"_k},
-                                         {"once", "editor.animgraph.once"_k}},
-                                        !loop.is_boolean() ? "clip" : loop.get<bool>() ? "loop" : "once",
-                                        {"", "ag:state:loops", "ag:state:once"}))
+        if (const auto v =
+                f.choice_row("loop", "ag:state:loop", "editor.animgraph.loop"_k, "editor.animgraph.loopTip"_k,
+                             {{"clip", "editor.animgraph.loopClip"_k},
+                              {"loop", "editor.animgraph.loops"_k},
+                              {"once", "editor.animgraph.once"_k}},
+                             !loop.is_boolean() ? "clip"
+                             : loop.get<bool>() ? "loop"
+                                                : "once",
+                             {"", "ag:state:loops", "ag:state:once"}))
             set(Json::object({{"loop", *v == "clip" ? Json() : Json(*v == "loop")}}));
 
         const Json& speed = get(def, "speed");
@@ -486,19 +495,19 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
             if (*v == "number")
                 set(Json::object({{"speed", nullptr}}));
             else if (!numbers.empty())
-                set(Json::object({{"speed", *v == "param" ? Json(numbers.front())
-                                                          : Json::object({{"param", numbers.front()}})}}));
+                set(Json::object(
+                    {{"speed", *v == "param" ? Json(numbers.front()) : Json::object({{"param", numbers.front()}})}}));
         }
         if (by == "number") {
             const double now = speed.is_number() ? double(number(def, "speed", 1.0f)) : 1.0;
-            if (const auto v = f.number_row("speed", "ag:state:speed", "editor.animgraph.speed"_k,
-                                            "editor.animgraph.speedTip"_k,
-                                            {.value = now, .step = 0.01, .fallback = 1.0}))
+            if (const auto v =
+                    f.number_row("speed", "ag:state:speed", "editor.animgraph.speed"_k, "editor.animgraph.speedTip"_k,
+                                 {.value = now, .step = 0.01, .fallback = 1.0}))
                 set(Json::object({{"speed", std::abs(*v - 1.0) < 1e-6 ? Json() : Json(rounded(*v))}}));
         } else if (by == "param") {
-            if (const auto v = f.pick_row("speedparam", "ag:state:speedparam", "ag:pick:",
-                                          "editor.animgraph.parameter"_k, "editor.animgraph.speedParamTip"_k,
-                                          options_of(numbers), speed.get<std::string>()))
+            if (const auto v =
+                    f.pick_row("speedparam", "ag:state:speedparam", "ag:pick:", "editor.animgraph.parameter"_k,
+                               "editor.animgraph.speedParamTip"_k, options_of(numbers), speed.get<std::string>()))
                 set(Json::object({{"speed", *v}}));
         } else {
             const auto write = [&](const char* key, const Json& value) {
@@ -509,21 +518,21 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
                     next[key] = value;
                 set(Json::object({{"speed", next}}));
             };
-            if (const auto v = f.pick_row("speedparam", "ag:state:speedparam", "ag:pick:",
-                                          "editor.animgraph.parameter"_k, "editor.animgraph.speedFromTip"_k,
-                                          options_of(numbers), text(speed, "param")))
+            if (const auto v =
+                    f.pick_row("speedparam", "ag:state:speedparam", "ag:pick:", "editor.animgraph.parameter"_k,
+                               "editor.animgraph.speedFromTip"_k, options_of(numbers), text(speed, "param")))
                 write("param", *v);
             for (const char* key : {"scale", "min", "max"}) {
                 const bool scale = std::string_view(key) == "scale";
                 const double none = scale ? 1.0 : std::string_view(key) == "min" ? 0.0 : 10.0;
                 const bool set_ = get(speed, key).is_number();
-                const toolui::Text label = scale ? "editor.animgraph.scale"_k
+                const toolui::Text label = scale                            ? "editor.animgraph.scale"_k
                                            : std::string_view(key) == "min" ? "editor.animgraph.min"_k
                                                                             : "editor.animgraph.max"_k;
-                if (const auto v = f.number_row(
-                        key, std::string("ag:state:") + key, label,
-                        scale ? "editor.animgraph.scaleTip"_k : "editor.animgraph.rangeTip"_k,
-                        {.value = set_ ? double(number(speed, key, 0.0f)) : none, .step = 0.01}))
+                if (const auto v =
+                        f.number_row(key, std::string("ag:state:") + key, label,
+                                     scale ? "editor.animgraph.scaleTip"_k : "editor.animgraph.rangeTip"_k,
+                                     {.value = set_ ? double(number(speed, key, 0.0f)) : none, .step = 0.01}))
                     write(key, rounded(*v));
             }
         }
@@ -545,11 +554,11 @@ void AnimGraphPanel::declare_state_form(Form& f, const std::string& name) {
     if (f.button("start", "ag:state:start", "editor.animgraph.setStart"_k, "editor.animgraph.setStartTip"_k,
                  f.can() && !isStart, toolui::ButtonStyle::Plain, "editor.animgraph.isStart"_k))
         if (commit(model_->set_start(name))) sync_diagram();
-    if (f.button("duplicate", "ag:state:duplicate", "editor.animgraph.duplicate"_k,
-                 "editor.animgraph.duplicateTip"_k, f.can()))
+    if (f.button("duplicate", "ag:state:duplicate", "editor.animgraph.duplicate"_k, "editor.animgraph.duplicateTip"_k,
+                 f.can()))
         duplicate();
-    if (f.button("delete", "ag:state:delete", "editor.animgraph.delete"_k, "editor.animgraph.deleteStateTip"_k,
-                 f.can(), toolui::ButtonStyle::Danger))
+    if (f.button("delete", "ag:state:delete", "editor.animgraph.delete"_k, "editor.animgraph.deleteStateTip"_k, f.can(),
+                 toolui::ButtonStyle::Danger))
         delete_selection();
     ui.close();
     std::vector<std::string> targets;
@@ -578,10 +587,10 @@ void AnimGraphPanel::declare_blend_form(Form& f, const std::string& name, const 
         return 0.0;
     };
 
-    if (const auto v = f.choice_row("kind", "ag:blend:kind", "editor.animgraph.blendKind"_k,
-                                    "editor.animgraph.blendKindTip"_k,
-                                    {{"1d", "editor.animgraph.blend1d"_k}, {"2d", "editor.animgraph.blend2d"_k}},
-                                    twoD ? "2d" : "1d", {"", "ag:blend:2d"})) {
+    if (const auto v =
+            f.choice_row("kind", "ag:blend:kind", "editor.animgraph.blendKind"_k, "editor.animgraph.blendKindTip"_k,
+                         {{"1d", "editor.animgraph.blend1d"_k}, {"2d", "editor.animgraph.blend2d"_k}},
+                         twoD ? "2d" : "1d", {"", "ag:blend:2d"})) {
         Json next = blend;
         next["type"] = *v;
         if (*v == "1d") {
@@ -615,9 +624,9 @@ void AnimGraphPanel::declare_blend_form(Form& f, const std::string& name, const 
         }
         write(next);
     }
-    if (const auto v = f.pick_row("x", "ag:blend:x", "ag:pick:",
-                                  twoD ? "editor.animgraph.axisX"_k : "editor.animgraph.by"_k,
-                                  "editor.animgraph.axisXTip"_k, options_of(numbers), text(blend, "x"))) {
+    if (const auto v =
+            f.pick_row("x", "ag:blend:x", "ag:pick:", twoD ? "editor.animgraph.axisX"_k : "editor.animgraph.by"_k,
+                       "editor.animgraph.axisXTip"_k, options_of(numbers), text(blend, "x"))) {
         Json next = blend;
         next["x"] = *v;
         write(next);
@@ -630,13 +639,12 @@ void AnimGraphPanel::declare_blend_form(Form& f, const std::string& name, const 
             write(next);
         }
         const std::string space = text(blend, "space").empty() ? "cartesian" : text(blend, "space");
-        if (const auto v = f.pick_row(
-                "space", "ag:blend:space", "ag:blend:space:", "editor.animgraph.space"_k,
-                "editor.animgraph.spaceTip"_k,
-                {{"cartesian", "editor.animgraph.cartesian"_k},
-                 {"directional", "editor.animgraph.directional"_k},
-                 {"grid", "editor.animgraph.grid"_k}},
-                space)) {
+        if (const auto v = f.pick_row("space", "ag:blend:space", "ag:blend:space:", "editor.animgraph.space"_k,
+                                      "editor.animgraph.spaceTip"_k,
+                                      {{"cartesian", "editor.animgraph.cartesian"_k},
+                                       {"directional", "editor.animgraph.directional"_k},
+                                       {"grid", "editor.animgraph.grid"_k}},
+                                      space)) {
             Json next = blend;
             if (*v == "cartesian")
                 next.erase("space");
@@ -690,13 +698,16 @@ void AnimGraphPanel::declare_blend_form(Form& f, const std::string& name, const 
                 change("at", Json::array({rounded(at_of(point, 0)), rounded(*v)}));
         if (const auto v = f.number_row("speed", "ag:blend:speed" + n, "editor.animgraph.speed"_k,
                                         "editor.animgraph.pointSpeedTip"_k,
-                                        {.value = double(number(point, "speed", 1.0f)), .min = 0.01, .max = 100.0,
-                                         .step = 0.01, .fallback = 1.0}))
+                                        {.value = double(number(point, "speed", 1.0f)),
+                                         .min = 0.01,
+                                         .max = 100.0,
+                                         .step = 0.01,
+                                         .fallback = 1.0}))
             change("speed", std::abs(*v - 1.0) < 1e-6 ? Json() : Json(rounded(*v)));
         ui.row("remove-row", row_layout());
         if (f.button("remove", "ag:blend:remove" + n, "editor.animgraph.removePoint"_k,
-                     "editor.animgraph.removePointTip"_k, f.can() && points.size() > 1,
-                     toolui::ButtonStyle::Danger, "editor.animgraph.lastPoint"_k)) {
+                     "editor.animgraph.removePointTip"_k, f.can() && points.size() > 1, toolui::ButtonStyle::Danger,
+                     "editor.animgraph.lastPoint"_k)) {
             Json next = blend;
             next["points"].erase(i);
             write(next);
@@ -724,8 +735,8 @@ void AnimGraphPanel::declare_blend_form(Form& f, const std::string& name, const 
                 for (const double other : across) {
                     if (next["points"].size() >= kMaxBlendPoints) break;
                     const double x = axis == 0 ? top + 1.0 : other, y = axis == 0 ? other : top + 1.0;
-                    next["points"].push_back(Json::object(
-                        {{"clip", clips.empty() ? name : clips.front()}, {"at", Json::array({x, y})}}));
+                    next["points"].push_back(
+                        Json::object({{"clip", clips.empty() ? name : clips.front()}, {"at", Json::array({x, y})}}));
                 }
                 write(next);
             }
@@ -939,10 +950,10 @@ void AnimGraphPanel::declare_blend_plot(Form& f, const std::string& name, const 
         if (weights[i] > 0.0f)
             f.note("weight" + std::to_string(i),
                    literal_text(std::format("{} {:.0f}%", def.points[i].clip, double(weights[i]) * 100.0)));
-    f.note("previewAt", twoD ? tr("editor.animgraph.previewAt2"_k,
-                                  Json::object({{"x", std::format("{:.2f}", here.x)},
-                                                {"y", std::format("{:.2f}", here.y)}}))
-                             : tr("editor.animgraph.previewAt"_k, Json::object({{"x", std::format("{:.2f}", here.x)}})));
+    f.note("previewAt",
+           twoD ? tr("editor.animgraph.previewAt2"_k,
+                     Json::object({{"x", std::format("{:.2f}", here.x)}, {"y", std::format("{:.2f}", here.y)}}))
+                : tr("editor.animgraph.previewAt"_k, Json::object({{"x", std::format("{:.2f}", here.x)}})));
     for (std::size_t i = 0; i < issues.size() && i < 8; ++i)
         f.note("issue" + std::to_string(i), literal_text(issues[i].pointer + ": " + issues[i].message), false);
 }
@@ -961,8 +972,8 @@ void AnimGraphPanel::declare_transition_form(Form& f, int index) {
             stamp_selection();
         }
     };
-    f.heading("head", literal_text((from == "*" ? ui.strings().resolve("editor.animgraph.anyState"_k) : from) +
-                                   " -> " + to));
+    f.heading("head",
+              literal_text((from == "*" ? ui.strings().resolve("editor.animgraph.anyState"_k) : from) + " -> " + to));
     if (onExit) f.note("exits", tr("editor.animgraph.takenOnExit"_k, Json::object({{"machine", from}})));
     int order = 0, count = 0;
     for (std::size_t i = 0; i < list.size(); ++i)
@@ -1003,8 +1014,8 @@ void AnimGraphPanel::declare_transition_form(Form& f, int index) {
                                   options_of(targets), to))
         set(Json::object({{"to", *v}}));
     if (!model_->machine().empty())
-        if (const auto v = f.text_row("path", "ag:trans:path", "editor.animgraph.toPath"_k,
-                                      "editor.animgraph.toTip"_k, to))
+        if (const auto v =
+                f.text_row("path", "ag:trans:path", "editor.animgraph.toPath"_k, "editor.animgraph.toTip"_k, to))
             if (!v->empty()) set(Json::object({{"to", *v}}));
 
     const std::string stored = text(t, "when");
@@ -1035,10 +1046,9 @@ void AnimGraphPanel::declare_transition_form(Form& f, int index) {
                                    "editor.animgraph.exitTimeTip"_k, timed))
         set(Json::object({{"exitTime", *v ? Json(1.0) : Json()}}));
     if (timed)
-        if (const auto v = f.number_row("exitvalue", "ag:trans:exitvalue", "editor.animgraph.cycles"_k,
-                                        "editor.animgraph.cyclesTip"_k,
-                                        {.value = double(number(t, "exitTime", 1.0f)), .min = 0.0, .max = 100.0,
-                                         .step = 0.01}))
+        if (const auto v = f.number_row(
+                "exitvalue", "ag:trans:exitvalue", "editor.animgraph.cycles"_k, "editor.animgraph.cyclesTip"_k,
+                {.value = double(number(t, "exitTime", 1.0f)), .min = 0.0, .max = 100.0, .step = 0.01}))
             set(Json::object({{"exitTime", rounded(*v)}}));
 
     const Json& fade = get(t, "fade");
@@ -1092,13 +1102,17 @@ void AnimGraphPanel::declare_transition_form(Form& f, int index) {
                                    "editor.animgraph.frozenTip"_k, frozen))
         set_fade(seconds, curve, *v);
     const bool sync = flag(t, "sync");
-    if (const auto v = f.check_row("sync", "ag:trans:sync", "editor.animgraph.sync"_k, "editor.animgraph.syncTip"_k,
-                                   sync))
+    if (const auto v =
+            f.check_row("sync", "ag:trans:sync", "editor.animgraph.sync"_k, "editor.animgraph.syncTip"_k, sync))
         set(Json::object({{"sync", *v ? Json(true) : Json()}}));
-    if (const auto v = f.number_row("offset", "ag:trans:offset", "editor.animgraph.offset"_k,
-                                    "editor.animgraph.offsetTip"_k,
-                                    {.value = double(number(t, "offset", 0.0f)), .min = 0.0, .max = 100.0,
-                                     .step = 0.01, .fallback = 0.0, .enabled = !sync}))
+    if (const auto v =
+            f.number_row("offset", "ag:trans:offset", "editor.animgraph.offset"_k, "editor.animgraph.offsetTip"_k,
+                         {.value = double(number(t, "offset", 0.0f)),
+                          .min = 0.0,
+                          .max = 100.0,
+                          .step = 0.01,
+                          .fallback = 0.0,
+                          .enabled = !sync}))
         set(Json::object({{"offset", *v == 0.0 ? Json() : Json(rounded(*v))}}));
     const std::string cut = text(t, "interrupt").empty() ? "destination" : text(t, "interrupt");
     if (const auto v = f.pick_row("interrupt", "ag:trans:interrupt", "ag:interrupt:", "editor.animgraph.cutBy"_k,
@@ -1176,8 +1190,8 @@ void AnimGraphPanel::declare_level_form(Form& f) {
             ui.close();
         }
         ui.row("add-choice", row_layout());
-        if (f.button("choice", "ag:level:addchoice", "editor.animgraph.addChoice"_k,
-                     "editor.animgraph.addChoiceTip"_k, f.can() && !names.empty())) {
+        if (f.button("choice", "ag:level:addchoice", "editor.animgraph.addChoice"_k, "editor.animgraph.addChoiceTip"_k,
+                     f.can() && !names.empty())) {
             const std::vector<std::string> params = param_names(false);
             Json next = entry;
             next.insert(next.begin(), Json::object({{"when", params.empty() ? std::string("go") : params.front()},
@@ -1197,10 +1211,9 @@ void AnimGraphPanel::declare_level_form(Form& f) {
                          "editor.animgraph.byConditionsTip"_k, f.can())) {
                 const std::vector<std::string> params = param_names(false);
                 set_machine(Json::object(
-                    {{"entry",
-                      Json::array({Json::object({{"when", params.empty() ? std::string("go") : params.front()},
-                                                 {"to", start}}),
-                                   Json::object({{"to", start}})})}}));
+                    {{"entry", Json::array({Json::object({{"when", params.empty() ? std::string("go") : params.front()},
+                                                          {"to", start}}),
+                                            Json::object({{"to", start}})})}}));
             }
             ui.close();
         }
@@ -1238,8 +1251,8 @@ void AnimGraphPanel::declare_level_form(Form& f) {
             extractPath_ = "anim/" + (stem.empty() ? std::string("entity") : stem) + ".animgraph.json";
         }
         f.note("inline", "editor.animgraph.inlineShare"_k);
-        f.buffer_row("extractPath", "ag:extract:path", "editor.animgraph.newFile"_k,
-                     "editor.animgraph.newFileTip"_k, extractPath_);
+        f.buffer_row("extractPath", "ag:extract:path", "editor.animgraph.newFile"_k, "editor.animgraph.newFileTip"_k,
+                     extractPath_);
         ui.row("extract-row", row_layout());
         if (f.button("extract", "ag:extract", "editor.animgraph.extract"_k, "editor.animgraph.extractTip"_k,
                      f.can() && !extractPath_.empty())) {
@@ -1252,8 +1265,7 @@ void AnimGraphPanel::declare_level_form(Form& f) {
         ui.close();
     } else if (!entity.empty()) {
         ui.row("inline-row", row_layout());
-        if (f.button("inline", "ag:level:inline", "editor.animgraph.editInline"_k,
-                     "editor.animgraph.editInlineTip"_k))
+        if (f.button("inline", "ag:level:inline", "editor.animgraph.editInline"_k, "editor.animgraph.editInlineTip"_k))
             open("", entity);
         ui.close();
     }
@@ -1286,9 +1298,9 @@ void AnimGraphPanel::declare_params(Form& f) {
                                                      v.is_boolean() && v.get<bool>()))
                     run_live("animator.set", Json::object({{"entity", entity}, {"name", name}, {"value", *next}}));
             } else {
-                if (const auto next = live.number_row(
-                        key, at, literal_text(name), "editor.animgraph.liveValueTip"_k,
-                        {.value = v.is_number() ? rounded(v.get<double>()) : 0.0, .step = 0.01}))
+                if (const auto next =
+                        live.number_row(key, at, literal_text(name), "editor.animgraph.liveValueTip"_k,
+                                        {.value = v.is_number() ? rounded(v.get<double>()) : 0.0, .step = 0.01}))
                     run_live("animator.set",
                              Json::object({{"entity", entity}, {"name", name}, {"value", rounded(*next)}}));
             }
@@ -1299,8 +1311,8 @@ void AnimGraphPanel::declare_params(Form& f) {
             if (commit(model_->set_param(name, value))) sync_diagram();
         };
         if (def.is_boolean()) {
-            if (const auto v = f.check_row(key, at, literal_text(name), "editor.animgraph.startValueTip"_k,
-                                           def.get<bool>()))
+            if (const auto v =
+                    f.check_row(key, at, literal_text(name), "editor.animgraph.startValueTip"_k, def.get<bool>()))
                 write(*v);
         } else {
             if (const auto v = f.number_row(key, at, literal_text(name), "editor.animgraph.startValueTip"_k,
@@ -1329,8 +1341,7 @@ void AnimGraphPanel::declare_params(Form& f) {
                 b.tooltip = "editor.animgraph.triggerTip"_k;
                 const auto r = toolui::button(ui, "t:" + menus::escaped_key(t), b);
                 mark("ag:trigger:" + t, ui, r.node);
-                if (r.clicked)
-                    run_live("animator.trigger", Json::object({{"entity", entity}, {"name", t}}));
+                if (r.clicked) run_live("animator.trigger", Json::object({{"entity", entity}, {"name", t}}));
             }
             ui.close();
         }
@@ -1383,8 +1394,7 @@ void AnimGraphPanel::declare_layers(Form& f) {
         mark(at, ui, r.node);
         return r.clicked;
     };
-    if (pick("base", "ag:layer:base", "editor.animgraph.base"_k, "editor.animgraph.baseTip"_k,
-             model_->layer().empty()))
+    if (pick("base", "ag:layer:base", "editor.animgraph.base"_k, "editor.animgraph.baseTip"_k, model_->layer().empty()))
         show("");
     std::vector<std::string> names;
     for (std::size_t i = 0; i < layers.size() && i < 64; ++i) {
@@ -1459,8 +1469,8 @@ void AnimGraphPanel::declare_layer(Form& f, const Json& layer) {
         return l;
     }());
     f.heading("head", literal_text(name));
-    if (const auto v = f.text_row("name", "ag:layer:rename", "editor.animgraph.name"_k,
-                                  "editor.animgraph.layerNameTip"_k, name))
+    if (const auto v =
+            f.text_row("name", "ag:layer:rename", "editor.animgraph.name"_k, "editor.animgraph.layerNameTip"_k, name))
         if (!v->empty()) {
             const std::string next = *v;
             if (commit(model_->set_layer(name, Json::object({{"name", next}})))) {
@@ -1468,16 +1478,16 @@ void AnimGraphPanel::declare_layer(Form& f, const Json& layer) {
                 sync_diagram();
             }
         }
-    if (const auto v = f.choice_row("mode", "ag:layer:mode", "editor.animgraph.mode"_k, "editor.animgraph.modeTip"_k,
-                                    {{"override", "editor.animgraph.override"_k},
-                                     {"additive", "editor.animgraph.additive"_k}},
-                                    text(layer, "mode").empty() ? "override" : text(layer, "mode"),
-                                    {"ag:layer:mode:override", "ag:layer:mode:additive"}))
+    if (const auto v =
+            f.choice_row("mode", "ag:layer:mode", "editor.animgraph.mode"_k, "editor.animgraph.modeTip"_k,
+                         {{"override", "editor.animgraph.override"_k}, {"additive", "editor.animgraph.additive"_k}},
+                         text(layer, "mode").empty() ? "override" : text(layer, "mode"),
+                         {"ag:layer:mode:override", "ag:layer:mode:additive"}))
         set(Json::object({{"mode", *v == "override" ? Json() : Json(*v)}}));
-    if (const auto v = f.choice_row("space", "ag:layer:space", "editor.animgraph.layerSpace"_k,
-                                    "editor.animgraph.layerSpaceTip"_k,
-                                    {{"local", "editor.animgraph.local"_k}, {"model", "editor.animgraph.modelSpace"_k}},
-                                    text(layer, "space").empty() ? "local" : text(layer, "space")))
+    if (const auto v =
+            f.choice_row("space", "ag:layer:space", "editor.animgraph.layerSpace"_k, "editor.animgraph.layerSpaceTip"_k,
+                         {{"local", "editor.animgraph.local"_k}, {"model", "editor.animgraph.modelSpace"_k}},
+                         text(layer, "space").empty() ? "local" : text(layer, "space")))
         set(Json::object({{"space", *v == "local" ? Json() : Json(*v)}}));
     const Json& weight = get(layer, "weight");
     std::vector<toolui::DropOption> by{{"", "editor.animgraph.aNumber"_k}};
@@ -1487,14 +1497,17 @@ void AnimGraphPanel::declare_layer(Form& f, const Json& layer) {
                                   weight.is_string() ? weight.get<std::string>() : std::string()))
         set(Json::object({{"weight", v->empty() ? Json(1.0) : Json(*v)}}));
     if (!weight.is_string())
-        if (const auto v = f.number_row("weight", "ag:layer:weight", "editor.animgraph.weight"_k,
-                                        "editor.animgraph.weightTip"_k,
-                                        {.value = double(number(layer, "weight", 1.0f)), .min = 0.0, .max = 1.0,
-                                         .step = 0.01, .fallback = 1.0}))
+        if (const auto v =
+                f.number_row("weight", "ag:layer:weight", "editor.animgraph.weight"_k, "editor.animgraph.weightTip"_k,
+                             {.value = double(number(layer, "weight", 1.0f)),
+                              .min = 0.0,
+                              .max = 1.0,
+                              .step = 0.01,
+                              .fallback = 1.0}))
             set(Json::object({{"weight", rounded(*v)}}));
-    if (const auto v = f.number_row("speed", "ag:layer:speed", "editor.animgraph.speed"_k,
-                                    "editor.animgraph.layerSpeedTip"_k,
-                                    {.value = double(number(layer, "speed", 1.0f)), .step = 0.01, .fallback = 1.0}))
+    if (const auto v =
+            f.number_row("speed", "ag:layer:speed", "editor.animgraph.speed"_k, "editor.animgraph.layerSpeedTip"_k,
+                         {.value = double(number(layer, "speed", 1.0f)), .step = 0.01, .fallback = 1.0}))
         set(Json::object({{"speed", std::abs(*v - 1.0) < 1e-6 ? Json() : Json(rounded(*v))}}));
     std::vector<toolui::DropOption> others{{"", "editor.animgraph.ownTime"_k}, {"base", "editor.animgraph.base"_k}};
     for (const Json& l : get(model_->doc(), "layers"))
@@ -1519,8 +1532,8 @@ void AnimGraphPanel::declare_layer(Form& f, const Json& layer) {
                      "editor.animgraph.makeMachineTip"_k, f.can())) {
             const std::vector<std::string> clips = clip_names();
             const std::string plays = !clip.empty() ? clip : clips.empty() ? name : clips.front();
-            set(Json::object({{"states", Json::object({{"idle", Json::object({{"clip", plays}})}})},
-                              {"clip", nullptr}}));
+            set(Json::object(
+                {{"states", Json::object({{"idle", Json::object({{"clip", plays}})}})}, {"clip", nullptr}}));
         }
         ui.close();
     } else {
@@ -1665,10 +1678,14 @@ void AnimGraphPanel::declare_mask(Form& f, const Json& layer) {
     if (!named.empty()) f.note("shared", "editor.animgraph.sharedMask"_k);
     declare_bones(f, mask, named);
 
-    if (const auto v = f.number_row("feather", "ag:mask:feather", "editor.animgraph.feather"_k,
-                                    "editor.animgraph.featherTip"_k,
-                                    {.value = double(std::clamp(number(mask, "feather", 0.0f), 0.0f, 64.0f)),
-                                     .min = 0.0, .max = 16.0, .step = 1.0, .decimals = 0, .fallback = 0.0})) {
+    if (const auto v =
+            f.number_row("feather", "ag:mask:feather", "editor.animgraph.feather"_k, "editor.animgraph.featherTip"_k,
+                         {.value = double(std::clamp(number(mask, "feather", 0.0f), 0.0f, 64.0f)),
+                          .min = 0.0,
+                          .max = 16.0,
+                          .step = 1.0,
+                          .decimals = 0,
+                          .fallback = 0.0})) {
         Json next = mask;
         next["feather"] = int(std::lround(std::clamp(*v, 0.0, 16.0)));
         write(next);
@@ -1731,8 +1748,8 @@ void AnimGraphPanel::declare_bones(Form& f, const Json& mask, const std::string&
             rigListed_ = true;
             rigFiles_ = project_files({".glb", ".gltf"});
         }
-        if (const auto v = f.pick_row("rig", "ag:rig", "ag:rig:", "editor.animgraph.rig"_k,
-                                      "editor.animgraph.rigTip"_k, options_of(rigFiles_), skeletonPath_)) {
+        if (const auto v = f.pick_row("rig", "ag:rig", "ag:rig:", "editor.animgraph.rig"_k, "editor.animgraph.rigTip"_k,
+                                      options_of(rigFiles_), skeletonPath_)) {
             skeletonPath_ = *v;
             skeleton_.reset();
             skeletonError_.clear();
@@ -1876,10 +1893,9 @@ void AnimGraphPanel::declare_bones(Form& f, const Json& mask, const std::string&
     if (toggled) toggle(toggled->first, toggled->second);
     if (!maskBone_.empty()) {
         const Json& own = get(mask, "weights");
-        if (const auto v = f.number_row("boneweight", "ag:mask:weight", literal_text(maskBone_),
-                                        "editor.animgraph.boneWeightTip"_k,
-                                        {.value = double(number(own, maskBone_, 1.0f)), .min = 0.0, .max = 1.0,
-                                         .step = 0.01})) {
+        if (const auto v = f.number_row(
+                "boneweight", "ag:mask:weight", literal_text(maskBone_), "editor.animgraph.boneWeightTip"_k,
+                {.value = double(number(own, maskBone_, 1.0f)), .min = 0.0, .max = 1.0, .step = 0.01})) {
             Json next = mask;
             next["weights"][maskBone_] = rounded(float(*v));
             write(next);
@@ -1942,9 +1958,9 @@ void AnimGraphPanel::declare_check(Form& f) {
         const Json args = get(fix, "args");
         const std::string shownArgs = args.dump(-1, ' ', false, Json::error_handler_t::replace);
         if (!command.empty() && shownArgs.find("<the clip") == std::string::npos) {
-            const toolui::Text tip = tr(command.starts_with("animator.") ? "editor.animgraph.fixTip"_k
-                                                                         : "editor.animgraph.fixFileTip"_k,
-                                        Json::object({{"command", command}, {"args", shownArgs}}));
+            const toolui::Text tip =
+                tr(command.starts_with("animator.") ? "editor.animgraph.fixTip"_k : "editor.animgraph.fixFileTip"_k,
+                   Json::object({{"command", command}, {"args", shownArgs}}));
             if (f.button("fix", "ag:finding:fix" + n, "editor.animgraph.fix"_k, tip, f.can())) {
                 if (commit(model_->run(command, args))) {
                     sync_diagram();
@@ -1983,24 +1999,25 @@ void AnimGraphPanel::declare_live(Form& f) {
             f.note("problem", literal_text(problem), false);
         f.note("state", tr("editor.animgraph.liveState"_k, Json::object({{"state", text(live_, "state")}})), false);
         if (const std::string clip = text(live_, "clip"); !clip.empty())
-            f.note("clip", tr("editor.animgraph.liveClip"_k,
-                              Json::object({{"clip", clip},
-                                            {"time", std::format("{:.2f}", double(number(live_, "time", 0.0f)))}})),
+            f.note("clip",
+                   tr("editor.animgraph.liveClip"_k,
+                      Json::object(
+                          {{"clip", clip}, {"time", std::format("{:.2f}", double(number(live_, "time", 0.0f)))}})),
                    false);
         sources(get(live_, "sources"), "source");
         if (const Json& fade = get(live_, "fading"); fade.is_number() || fade.is_object()) {
             const float t = fade.is_number() ? number(live_, "fading", 0.0f) : number(fade, "progress", 0.0f);
-            f.note("fading", tr("editor.animgraph.fading"_k,
-                                Json::object({{"percent", int(std::lround(std::clamp(t, 0.0f, 1.0f) * 100.0f))}})),
+            f.note("fading",
+                   tr("editor.animgraph.fading"_k,
+                      Json::object({{"percent", int(std::lround(std::clamp(t, 0.0f, 1.0f) * 100.0f))}})),
                    false);
         }
         int n = 0;
         for (const Json& l : get(live_, "layers")) {
             if (++n > 32) break;
-            f.note("layer" + std::to_string(n),
-                   literal_text(std::format("{}: {:.0f}% {} {}", text(l, "name"),
-                                            double(number(l, "weight", 0.0f)) * 100.0, text(l, "state"),
-                                            text(l, "clip"))));
+            f.note("layer" + std::to_string(n), literal_text(std::format("{}: {:.0f}% {} {}", text(l, "name"),
+                                                                         double(number(l, "weight", 0.0f)) * 100.0,
+                                                                         text(l, "state"), text(l, "clip"))));
         }
         const Json& log = get(live_, "transitions");
         if (log.is_array() && !log.empty()) {
@@ -2009,10 +2026,10 @@ void AnimGraphPanel::declare_live(Form& f) {
                 const Json& t = log[log.size() - 1 - i];
                 const std::string layer = text(t, "layer");
                 f.note("log" + std::to_string(i),
-                       literal_text(std::format("step {}{}: {} -> {} ({})",
-                                                static_cast<long long>(std::clamp(number(t, "step", 0.0f), 0.0f, 1.0e9f)),
-                                                layer.empty() ? "" : " " + layer, text(t, "from"), text(t, "to"),
-                                                text(t, "reason"))));
+                       literal_text(std::format(
+                           "step {}{}: {} -> {} ({})",
+                           static_cast<long long>(std::clamp(number(t, "step", 0.0f), 0.0f, 1.0e9f)),
+                           layer.empty() ? "" : " " + layer, text(t, "from"), text(t, "to"), text(t, "reason"))));
             }
         }
     }
@@ -2041,18 +2058,17 @@ void AnimGraphPanel::declare_scrub(Form& f) {
         scrubState_ = *v;
         changedValue = true;
     }
-    if (const auto v = look.number_row("scrubtime", "ag:scrub:time", "editor.animgraph.seconds"_k,
-                                       "editor.animgraph.secondsTip"_k,
-                                       {.value = scrubTime_, .min = 0.0, .max = 600.0, .step = 0.01})) {
+    if (const auto v =
+            look.number_row("scrubtime", "ag:scrub:time", "editor.animgraph.seconds"_k, "editor.animgraph.secondsTip"_k,
+                            {.value = scrubTime_, .min = 0.0, .max = 600.0, .step = 0.01})) {
         scrubTime_ = *v;
         changedValue = true;
     }
     for (const std::string& param : param_names(true)) {
         const auto it = scrubValues_.find(param);
-        if (const auto v = look.number_row(
-                "v:" + menus::escaped_key(param), "ag:scrub:value:" + param, literal_text(param),
-                "editor.animgraph.tryValueTip"_k,
-                {.value = it != scrubValues_.end() ? it->second : 0.0, .step = 0.01})) {
+        if (const auto v = look.number_row("v:" + menus::escaped_key(param), "ag:scrub:value:" + param,
+                                           literal_text(param), "editor.animgraph.tryValueTip"_k,
+                                           {.value = it != scrubValues_.end() ? it->second : 0.0, .step = 0.01})) {
             scrubValues_[param] = *v;
             changedValue = true;
         }
@@ -2079,10 +2095,10 @@ void AnimGraphPanel::declare_scrub(Form& f) {
         if (const std::string problem = text(scrubResult_, "problem"); !problem.empty())
             f.note("scrubproblem", literal_text(problem), false);
         if (const std::string clip = text(scrubResult_, "clip"); !clip.empty())
-            f.note("scrubclip", tr("editor.animgraph.playsAt"_k,
-                                   Json::object({{"clip", clip},
-                                                 {"time", std::format("{:.2f}", double(number(scrubResult_, "time",
-                                                                                               0.0f)))}})),
+            f.note("scrubclip",
+                   tr("editor.animgraph.playsAt"_k,
+                      Json::object({{"clip", clip},
+                                    {"time", std::format("{:.2f}", double(number(scrubResult_, "time", 0.0f)))}})),
                    false);
         int n = 0;
         for (const Json& s : get(scrubResult_, "sources")) {

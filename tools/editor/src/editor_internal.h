@@ -805,7 +805,7 @@ public:
     void anim_show_autorig();  // the panel, on its clips, at Auto-rig
     std::shared_ptr<AnimClipsPanel> animClips_;
     std::shared_ptr<Anim3DView> anim3dView_;
-    std::string animModesId_;  // the node of the 2D | 3D | Graph switch
+    std::string animModesId_;         // the node of the 2D | 3D | Graph switch
     bool animGraphDeclared_ = false;  // the view declared last was the graph
     void anim_refresh_owner();
     Entity anim_owner();

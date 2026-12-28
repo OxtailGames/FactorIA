@@ -80,9 +80,7 @@ toolui::Layout sized(float width) {
 
 }  // namespace
 
-AnimGraphPanel::AnimGraphPanel(Editor& ed) : ed_(ed), findings_(Json::array()) {
-    view_.zoomX = view_.zoomY = 1.0;
-}
+AnimGraphPanel::AnimGraphPanel(Editor& ed) : ed_(ed), findings_(Json::array()) { view_.zoomX = view_.zoomY = 1.0; }
 AnimGraphPanel::~AnimGraphPanel() = default;
 
 void AnimGraphPanel::mark(const std::string& name, const toolui::Ui& ui, toolui::NodeIndex index) {
@@ -356,8 +354,7 @@ void AnimGraphPanel::apply_live() {
                 for (const Json& s : get(live_, "sources"))
                     if (const Json& f = get(s, "fade"); f.is_object()) {
                         const float duration = number(f, "duration", 0);
-                        live.fade =
-                            duration > 0 ? std::clamp(number(f, "elapsed", 0) / duration, 0.0f, 1.0f) : 1.0f;
+                        live.fade = duration > 0 ? std::clamp(number(f, "elapsed", 0) / duration, 0.0f, 1.0f) : 1.0f;
                     }
         }
         if (follow_) live.scrubbed = text(scrubResult_, "state");
@@ -797,10 +794,12 @@ void AnimGraphPanel::track() {
             point("ag:mark:" + n.name, x - 2 * scale_, y + 2 * scale_);
     }
     for (const AnimViewEdge& e : diagram_.edges())
-        if (edge_screen(e.index, x, y)) point(e.index >= 0 ? "ag:edge:" + std::to_string(e.index) : "ag:edge:entry", x, y);
+        if (edge_screen(e.index, x, y))
+            point(e.index >= 0 ? "ag:edge:" + std::to_string(e.index) : "ag:edge:entry", x, y);
     if (diagram_.live().fade >= 0.0f)
         for (const AnimViewNode& n : diagram_.nodes())
-            if (n.is_state() && diagram_.live().active == model_->state_path(n.name) && node_screen(n.name, 0.5f, 1.0f, x, y))
+            if (n.is_state() && diagram_.live().active == model_->state_path(n.name) &&
+                node_screen(n.name, 0.5f, 1.0f, x, y))
                 point("ag:fade", x, y + 6 * scale_);
 }
 
@@ -941,8 +940,7 @@ void AnimGraphPanel::align(int kind) {
     std::map<std::string, Vec2> places;
     for (std::size_t i = 0; i < picked.size(); ++i) {
         const AnimViewNode& n = *picked[i];
-        const float along =
-            kind < 2 ? low : std::round(low + (high - low) * float(i) / float(picked.size() - 1));
+        const float along = kind < 2 ? low : std::round(low + (high - low) * float(i) / float(picked.size() - 1));
         places[n.key] = across ? Vec2{along, n.y} : Vec2{n.x, along};
     }
     commit(model_->move_nodes(places));
@@ -1046,8 +1044,8 @@ void AnimGraphPanel::declare_empty(toolui::Ui& ui) {
         if (const Animator* a = ed_.world().get<Animator>(sel)) {
             const std::string id = ed_.world().id_of(sel);
             toolui::ButtonProps p;
-            p.name = toolui::Text("editor.animgraph.openSelected"_k,
-                                  Json::object({{"name", ed_.world().info(sel).name}}));
+            p.name =
+                toolui::Text("editor.animgraph.openSelected"_k, Json::object({{"name", ed_.world().info(sel).name}}));
             p.tooltip = "editor.animgraph.openSelectedTip"_k;
             const auto r = toolui::button(ui, "selected", p);
             mark("ag:open:selected", ui, r.node);
@@ -1139,10 +1137,9 @@ void AnimGraphPanel::declare_toolbar(toolui::Ui& ui) {
             parts.push_back(model_->machine().substr(from, to - from));
             from = to + 1;
         }
-        const toolui::Text base = model_->layer().empty()
-                                      ? toolui::Text("editor.animgraph.base"_k)
-                                      : toolui::Text("editor.animgraph.layerNamed"_k,
-                                                     Json::object({{"name", model_->layer()}}));
+        const toolui::Text base = model_->layer().empty() ? toolui::Text("editor.animgraph.base"_k)
+                                                          : toolui::Text("editor.animgraph.layerNamed"_k,
+                                                                         Json::object({{"name", model_->layer()}}));
         std::string path;
         for (std::size_t i = 0; i <= parts.size(); ++i) {
             if (i > 0) {
@@ -1155,14 +1152,15 @@ void AnimGraphPanel::declare_toolbar(toolui::Ui& ui) {
             const std::string target = path;
             if (button("crumb" + std::to_string(i), "ag:crumb:" + std::to_string(i),
                        i == 0 ? base : literal_text(parts[i - 1]),
-                       i == 0 ? "editor.animgraph.crumbBaseTip"_k : "editor.animgraph.crumbTip"_k,
-                       i < parts.size(), "editor.animgraph.crumbHere"_k)) {
+                       i == 0 ? "editor.animgraph.crumbBaseTip"_k : "editor.animgraph.crumbTip"_k, i < parts.size(),
+                       "editor.animgraph.crumbHere"_k)) {
                 show_machine(target);
                 ui.invalidate();
             }
         }
         const std::string addId = ui.child_id("add");
-        if (button("add", "ag:add", "editor.animgraph.addState"_k, "editor.animgraph.addStateTip"_k, why.empty(), why)) {
+        if (button("add", "ag:add", "editor.animgraph.addState"_k, "editor.animgraph.addStateTip"_k, why.empty(),
+                   why)) {
             addOpen_ = !addOpen_;
             addAnchor_ = addId;
             addAtSet_ = false;
@@ -1534,7 +1532,7 @@ void AnimGraphPanel::declare_add(toolui::Ui& ui) {
     if (chosen.starts_with("clip:"))
         add_state(AnimNodeKind::Clip, chosen.substr(5), at);
     else
-        add_state(chosen == "blend" ? AnimNodeKind::Blend
+        add_state(chosen == "blend"     ? AnimNodeKind::Blend
                   : chosen == "machine" ? AnimNodeKind::Machine
                                         : AnimNodeKind::Clip,
                   {}, at);
@@ -1631,16 +1629,17 @@ void AnimGraphPanel::declare_link(toolui::Ui& ui) {
     p.title = literal_text((linkFrom_ == "*" ? ui.strings().resolve("editor.animgraph.anyState"_k) : linkFrom_) +
                            " -> " + linkTo_);
     const bool condition = !linkWhen_.empty();
-    p.buttons = {{"cancel", "editor.animgraph.cancel"_k, false, true},
-                 {"exit", "editor.animgraph.atExit"_k, false, false, false, true, {}, "editor.animgraph.atExitTip"_k},
-                 {"finish", "editor.animgraph.onFinish"_k, false, false, false, true, {},
-                  "editor.animgraph.onFinishTip"_k},
-                 {"ok", "editor.animgraph.addWithCondition"_k, true, false, false, condition,
-                  "editor.animgraph.needsCondition"_k, "editor.animgraph.addWithConditionTip"_k}};
+    p.buttons = {
+        {"cancel", "editor.animgraph.cancel"_k, false, true},
+        {"exit", "editor.animgraph.atExit"_k, false, false, false, true, {}, "editor.animgraph.atExitTip"_k},
+        {"finish", "editor.animgraph.onFinish"_k, false, false, false, true, {}, "editor.animgraph.onFinishTip"_k},
+        {"ok", "editor.animgraph.addWithCondition"_k, true, false, false, condition,
+         "editor.animgraph.needsCondition"_k, "editor.animgraph.addWithConditionTip"_k}};
     if (machine)
-        p.buttons.insert(p.buttons.begin() + 3,
-                         toolui::DialogButton{"onexit", "editor.animgraph.onExit"_k, false, false, false, true, {},
-                                              "editor.animgraph.onExitTip"_k});
+        p.buttons.insert(
+            p.buttons.begin() + 3,
+            toolui::DialogButton{
+                "onexit", "editor.animgraph.onExit"_k, false, false, false, true, {}, "editor.animgraph.onExitTip"_k});
     const std::string dialogId = ui.child_id("link");
     const auto r = toolui::dialog(ui, "link", p, [&](toolui::DialogResult& d) {
         bool submitted = false;
@@ -1685,7 +1684,8 @@ bool AnimGraphPanel::declare_condition(toolui::Ui& ui, const std::string& trackN
                anim_apply_completion(buffer, "") != buffer;
     };
     for (const toolui::FieldInput& in : ui.response(fieldId).input)
-        if (in.kind == toolui::FieldInput::Kind::Key && in.key == toolui::UiKey::Tab && in.modifiers == 0 && partial()) {
+        if (in.kind == toolui::FieldInput::Kind::Key && in.key == toolui::UiKey::Tab && in.modifiers == 0 &&
+            partial()) {
             buffer = anim_apply_completion(buffer, anim_condition_completions(buffer, paramList).front());
             f.value = buffer;
             ++whenReset_;
@@ -1698,8 +1698,7 @@ bool AnimGraphPanel::declare_condition(toolui::Ui& ui, const std::string& trackN
     std::string error = whenError_;
     if (!buffer.empty()) {
         const auto compiled = compile_anim_condition(buffer);
-        if (!compiled->valid)
-            error = std::format("Column {}: expected {}", compiled->column, compiled->expected);
+        if (!compiled->valid) error = std::format("Column {}: expected {}", compiled->column, compiled->expected);
     }
     if (!error.empty()) f.error = literal_text(error);
     const auto t = toolui::text_field(ui, "when", f);

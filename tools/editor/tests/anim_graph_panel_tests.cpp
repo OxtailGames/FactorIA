@@ -414,8 +414,10 @@ TEST_CASE("the animation graph forms: the bones of a mask are read off the main 
     stdfs::create_directories(r.dir / "assets");
     stdfs::copy_file(robot, r.dir / "assets" / "robot.glb");
     REQUIRE(r.ed->engine_->commands()
-                .call("scene.set_component", Json{{"id", "hero"}, {"component", "Animator"},
-                                                  {"fields", Json{{"model", "assets/robot.glb"}}}, {"merge", true}})
+                .call("scene.set_component", Json{{"id", "hero"},
+                                                  {"component", "Animator"},
+                                                  {"fields", Json{{"model", "assets/robot.glb"}}},
+                                                  {"merge", true}})
                 .ok);
     r.click("ag:tab:layers");
     r.type("ag:layer:name", "upper");

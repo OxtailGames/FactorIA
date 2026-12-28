@@ -109,7 +109,7 @@ Json anim_graph_strings() {
         "addWithConditionTip": "The transition is taken when the condition holds.",
         "needsCondition": "Write a condition first.",
         "when": "When",
-        "whenTip": "Parameters and triggers with > >= < <= == != && || ! and parentheses.",
+        "whenTip": "Parameters and triggers with > >= < <= == != && || ! and parentheses. Tab completes a name.",
         "unknownNames": "No parameter is called {names}: it reads as 0.",
         "completeTip": "Put this parameter in the condition."
     }}})json");
@@ -318,7 +318,7 @@ Json anim_graph_strings() {
             "syncToTip": "Copy the place in the cycle of the base or of another layer.",
             "noClip": "(none)",
             "layerClipTip": "The clip the layer plays; none waits for playLayer.",
-            "additiveClip": "An additive clip.",
+            "additiveClip": "An additive clip holds differences: play it on a layer with mode additive.",
             "makeMachine": "Make it a state machine",
             "makeMachineTip": "States and transitions of its own, on the diagram.",
             "onDiagram": "Its states are on the diagram.",

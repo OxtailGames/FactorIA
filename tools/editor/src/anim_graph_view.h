@@ -24,10 +24,10 @@ struct AnimMark {
 
 // What the running machine (or a scrubbed moment) adds to the diagram.
 struct AnimDiagramLive {
-    std::string active;            // the state path it is in; "": not playing
-    std::string scrubbed;          // the state path of the scrubbed moment; "": none
-    std::string ranFrom, ranTo;    // the ends of the transition taken last, by state path
-    float fade = -1.0f;            // how far the cross fade has come, 0..1; < 0: none
+    std::string active;          // the state path it is in; "": not playing
+    std::string scrubbed;        // the state path of the scrubbed moment; "": none
+    std::string ranFrom, ranTo;  // the ends of the transition taken last, by state path
+    float fade = -1.0f;          // how far the cross fade has come, 0..1; < 0: none
     friend bool operator==(const AnimDiagramLive&, const AnimDiagramLive&) = default;
 };
 
@@ -73,7 +73,7 @@ public:
     bool shadowed(int node) const;
     toolui::CanvasRect node_rect(int node) const;
     toolui::CanvasPoint label_at(int edge) const;  // where the condition of an arrow is written
-    int drawn() const { return drawn_; }          // nodes drawn since the last reset_drawn()
+    int drawn() const { return drawn_; }           // nodes drawn since the last reset_drawn()
     void reset_drawn() { drawn_ = 0; }
 
     std::size_t count() const override { return view_.edges.size() + view_.nodes.size(); }
@@ -103,10 +103,10 @@ private:
 
     AnimView view_;
     std::string machine_;
-    std::vector<std::string> keys_;       // of the items
-    std::vector<std::string> paths_;      // the state path of each node
+    std::vector<std::string> keys_;           // of the items
+    std::vector<std::string> paths_;          // the state path of each node
     std::vector<std::vector<int>> incident_;  // the arrows of each node
-    std::map<std::string, int> items_;    // key -> item
+    std::map<std::string, int> items_;        // key -> item
     std::map<std::string, AnimMark> marks_;
     std::map<int, AnimMark> edgeMarks_;
     AnimDiagramLive live_;
@@ -139,7 +139,7 @@ public:
     // Said by the panel before each build.
     bool editable = true;
     std::uint8_t primary = toolui::mods::kCtrl;  // "Mod": Cmd on macOS
-    std::string selectedNode;  // the one selected node's key, "" when not exactly one
+    std::string selectedNode;                    // the one selected node's key, "" when not exactly one
     bool nodesSelected = false, anySelected = false;
     bool inMachine = false;
     double zoom = 1.0;
