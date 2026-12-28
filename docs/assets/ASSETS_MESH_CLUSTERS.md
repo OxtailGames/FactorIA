@@ -125,9 +125,9 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 **Shading once a pixel.** With `render.clusterVisibility` (`"auto"` by default) a Mac first draws which triangle each
 pixel of the camera shows and then runs the material once a pixel, so overlapping clustered meshes stop paying for the
 layers behind. The picture is the same within rounding. Alpha-masked materials, MSAA, split screen and the other cases of
-the [design page](../design/ARCHITECTURE_MESH_CLUSTERS.md#the-visibility-buffer) are shaded as the fragments come, as
-are all platforms but macOS; `"off"` shades that way everywhere. The `overdraw` debug view shows the layers a scene has
-(it draws the meshes whole).
+the [design page](../design/ARCHITECTURE_MESH_CLUSTERS.md#the-visibility-buffer) (repository only, not in the binary)
+are shaded as the fragments come, as are all platforms but macOS; `"off"` shades that way everywhere. The `overdraw`
+debug view shows the layers a scene has (it draws the meshes whole).
 
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 
