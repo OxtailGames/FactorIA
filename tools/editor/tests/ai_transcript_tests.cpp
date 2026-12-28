@@ -270,8 +270,15 @@ TEST_CASE("the conversation view: copying a code block, unfolding a tool call an
     const toolui::Node* link = window.find(toolui::Role::Link, "scripts/a.js");
     REQUIRE(link);
     CHECK_FALSE(window.find(toolui::Role::Link, "b.txt"));
+    // Where a link goes is told before it is pressed, also when its words say something else.
+    CHECK(window.shell.ui().tooltip_of(toolui::NodeIndex(link - &window.shell.ui().node(0))) == "Open scripts/a.js");
     window.click(*link);
     CHECK(window.opened == std::vector<std::string>{"scripts/a.js"});
+    window.items.push_back(said(ChatItem::Kind::Assistant, "[the docs](scripts/b.js)\n"));
+    window.settle();
+    const toolui::Node* worded = window.find(toolui::Role::Link, "scripts/b.js");
+    REQUIRE(worded);
+    CHECK(window.shell.ui().tooltip_of(toolui::NodeIndex(worded - &window.shell.ui().node(0))) == "Open scripts/b.js");
     const toolui::Node* fold = window.find(toolui::Role::Button, "tool: scene.create_entity (ok)");
     REQUIRE(fold);
     CHECK_FALSE(window.said_node("arguments"));
