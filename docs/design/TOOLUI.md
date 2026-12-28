@@ -228,6 +228,8 @@ the id before the node is declared. After an action the window is built once mor
   `hollow` one (the margin around the toasts), whose content still does.
 - A press holds the node until the release: it is clicked when released over it. The keyboard follows the press to the
   nearest focusable node; a press on nothing focusable drops it, one on a node that is off leaves it.
+- A press that takes the keyboard from a text field lets the field tell what was typed first: when its release comes
+  before the next build, the click is told one build later. What it does may then take the field away.
 - `used` belongs to the press: its moves and its release answer what the press answered, wherever the pointer goes and
   whatever is closed meanwhile. A gesture that began on nothing is all the host's; one the interface took never is.
 - A second press within 0.5 s and 4 units of a click on the same node is a double click.
@@ -243,7 +245,8 @@ the id before the node is declared. After an action the window is built once mor
   context menu then. A paint surface uses it for the second colour.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
-  `wheelAtStart` or `wheelAtEnd`. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
+  `wheelAtStart` or `wheelAtEnd` (one that says `wheelZooms` still keeps a wheel held with Ctrl or Cmd). Shift turns it
+  sideways. `precise` distances (a trackpad) keep their fractions.
 - A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
   hover once it lifts.
 
@@ -480,20 +483,16 @@ panel that is ported, comes or goes changes both.
 | Vector | toolkit panel | opens with its file or the selection |
 | Sound | toolkit panel | opens with its file or the selection |
 | Music | toolkit panel | opens with its file or the selection |
-| Model | ImGui panel | opens with its file or the selection |
+| Model | toolkit panel | opens with its file or the selection |
 | Particles | toolkit panel | opens with its file or the selection |
 | Level generator | ImGui panel | right panel, with the selection |
 | Post-processing | ImGui panel | right panel, with the selection |
 | Graph | toolkit panel | opens with its file or the selection |
 | Scene settings | ImGui panel | right panel, on the level's name |
 | Lightmap | ImGui panel | right panel, on the level's name |
-| Terrain tool | ImGui panel | right panel, with the selection |
 | Cells | ImGui panel | right panel, with the selection |
-| Foliage tool | ImGui panel | right panel, with the selection |
 | Settings | toolkit panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
-| Model compare | ImGui panel | Model |
-| Tilemap tool | ImGui panel | right panel, with the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
@@ -523,5 +522,8 @@ panel that is ported, comes or goes changes both.
 | Art check | toolkit view | Image |
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
+| Terrain tool | toolkit view | Inspector |
+| Foliage tool | toolkit view | Inspector |
+| Tilemap tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 28 of the 56.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 32 of the 55.

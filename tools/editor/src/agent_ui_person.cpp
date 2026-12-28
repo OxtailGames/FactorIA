@@ -282,7 +282,8 @@ constexpr Rule kRules[] = {
     {"feedback:row:**", nullptr},
     {"feedback:send", kSharing},
     {"feedback:share:**", kSharing},
-    {"foliage:*", nullptr},
+    {"fol:*", nullptr},
+    {"fol:mode:remove", nullptr},  // the brush that erases instances: a mode, nothing is deleted by pressing it
     {"gfx:*", nullptr},
     {"gfx:revert", kDiscard},
     {"gizmo:*", nullptr},
@@ -375,10 +376,10 @@ constexpr Rule kRules[] = {
     {"tbl:csv:export", "it writes over the file named: use the table's export command"},
     {"tbl:remove", nullptr},
     {"tbl:removecol:confirm", kDelete},
-    {"terrain:*", nullptr},
+    {"ter:*", nullptr},
     {"textmenu:*", nullptr},
     {"textmenu:Paste", "the clipboard is the person's"},
-    {"tilemap:*", nullptr},
+    {"tm:*", nullptr},
     {"timebar:*", nullptr},
     {"timebar:keep-past", nullptr, kAnywhere},  // the preference menu:play-keep-past writes
     {"timebar:forget**", kDelete},

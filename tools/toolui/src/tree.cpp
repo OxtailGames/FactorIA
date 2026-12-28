@@ -197,6 +197,7 @@ void Ui::end() {
         else
             ++it;
     }
+    feed_held();
 }
 
 // The `count` kept ids that were longest ago declared or asked for, never one of this build; by id when as old.

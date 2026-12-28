@@ -180,6 +180,7 @@ TEST_CASE("toolui: hex typed in the picker, the registry and the palette set the
     CHECK(color_to_hex(t.value, true) == "#00ff0080");
     t.stage.click_on(t.inside("palette/row0/c0"));
     t.stage.frame();
+    t.stage.frame();  // the click left a text field: it is told one build later, wherever its button is by then
     CHECK(color_to_hex(t.value, true) == "#0000ffff");
     t.outside();
     CHECK(t.commits == 1);

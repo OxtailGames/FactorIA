@@ -5,6 +5,7 @@
 // highlight (the part picked in the panel).
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <string>
 #include <utility>
@@ -92,7 +93,9 @@ struct ModelViewCamera {
 ModelViewCamera model_view_camera(const ModelViewOptions& options, Vec3 center, double radius);
 
 // The items seen from the camera of `options`. Always returns an image of options.width x options.height.
-Image render_model_view(const std::vector<ModelViewItem>& items, const ModelViewOptions& options);
+// Once `cancel` is set nobody wants the picture any more: what is left of it is not drawn.
+Image render_model_view(const std::vector<ModelViewItem>& items, const ModelViewOptions& options,
+                        const std::atomic<bool>* cancel = nullptr);
 
 // A 1.8 m figure of simple parts, standing on y = 0, centred on x = z = 0, facing +Z: the scale reference beside a model.
 const MeshData& model_reference_figure();

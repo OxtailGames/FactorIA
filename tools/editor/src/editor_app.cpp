@@ -776,20 +776,8 @@ bool Editor::boot(const std::string& dirIn) {
         anim3d_release_textures();
         anim3d_.model.reset();
         anim3dView_.reset();
-        modeler_cancel_variants();       // the child factoria of a Variants run is killed
-        modeler_cancel_tree();           // ...and the one of a New tree run
-        modeler_cancel_compare();        // ...and the one of a comparison with a reference
-        modeler_.compareChoice.clear();  // the picks are the old project's pictures
-        modeler_release_textures();
-        modeler_.pair.reset();        // (its load is waited for here)
-        modeler_.pickBefore.clear();  // the two paths named files of the old project
-        modeler_.pickAfter.clear();
-        modeler_.compareButtonsFor.clear();
-        modeler_.paint.reset();  // (the paint tool's worker is joined here)
-        modeler_.painting = false;
+        modeler_release();  // the Model panel's children are killed, its workers joined, its document forgotten
         scenePaint_ = ScenePaintUi{};
-        modeler_.outline = {};
-        modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // (the preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
@@ -1612,6 +1600,7 @@ const char* Editor::running_job() {
         {modelerCompareJob_.running(), "model compare"},
         {modelerVariantsJob_.running(), "model variants"},
         {modelerTreeJob_.running(), "model tree"},
+        {modeler_command_busy(), "model command"},
         {browserJob_.running(), "project browser"},
         {files_busy(), "project files"},
         {voxelBakeJob_.running(), "voxel bake"},
@@ -1863,6 +1852,7 @@ void Editor::on_frame(double dt) {
         update_level_panel();
         update_vector_panel();
         update_graph_panel();
+        update_modeler_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2726,9 +2716,18 @@ bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
 void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
+    // A paint write still on its thread is finished first: its entry is the newest one.
+    if (modeler_.paint && modeler_.paint->writing()) {
+        modeler_.paint->finish_write();
+        if (const auto out = modeler_.paint->take_outcome()) model_paint_outcome(*out);
+    }
     if (play_ != PlayState::Edit || from.empty() || !engine_) return;
     if (filesMove_) {
         notify("A move is still running: try again when it has finished.", 1);
+        return;
+    }
+    if (modeler_baking() && (from.back().is_special("$modeler") || from.back().is_special("$modelpaint"))) {
+        notify("The model is being saved: try again when that is done.", 1);
         return;
     }
     levelGenSampleStale_ = true;    // the Level generator window reads its sample again
@@ -2751,7 +2750,7 @@ void Editor::step_history(bool forward) {
         {"$particle", &Editor::particle_apply_undo},       // particle_editor.cpp
         {"$graph", &Editor::graph_apply_undo},             // material_graph_editor.cpp
         {"$music", &Editor::music_apply_undo},             // music_editor.cpp
-        {"$modeler", &Editor::modeler_apply_undo},         // modeler_panel.cpp
+        {"$modeler", &Editor::modeler_apply_undo},         // modeler_editor.cpp
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
         {"$table", &Editor::table_apply_undo},             // table_editor.cpp
@@ -2858,6 +2857,7 @@ void Editor::build_ui() {
     modeler_poll_tree();      // the Model panel's New tree row (tree.create)
     modeler_poll_variants();  // section M6: the Model panel's Variants run (model.variants, then review.sheet)
     modeler_poll_compare();   // section M6: the Model panel's comparison with a reference picture
+    modeler_poll_command();   // ...and its Save and Check
     poll_platform_settings();
     poll_setup();
     trust_check_poll();
@@ -2964,6 +2964,7 @@ void Editor::build_ui() {
         track_level();
         track_vector();
         track_graph();
+        track_modeler();
         at_track_node("ask:field", "editor/status/ask");
         update_settings_panel();
         for (const char* what : {"panels", "export", "more"})
@@ -2980,6 +2981,7 @@ void Editor::build_ui() {
         selection();
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
+        cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
         if (showFeedback_) {
             draw_feedback_panel();
@@ -2995,13 +2997,9 @@ void Editor::build_ui() {
         if (showLightmap_) draw_lightmap_panel();
         if (showCells_) draw_cells_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
-        if (showModeler_) draw_modeler_panel();
         if (showScenePaint_) draw_scene_paint_panel();
-        if (showModelCompare_) draw_model_compare_panel();
         if (showBoneTools_) draw_bone_tools_panel();
-        if (showTerrainTool_) draw_terrain_tool_panel();
-        if (showFoliageTool_) draw_foliage_tool_panel();
-        if (showTilemapTool_) draw_tilemap_tool_panel();
+        update_tool_sections();
         if (showSplineTool_) draw_spline_tool_panel();
         if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken

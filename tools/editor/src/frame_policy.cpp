@@ -72,6 +72,11 @@ void WakeList::cancel(const char* owner) {
     std::erase_if(wakes_, [owner](const Wake& w) { return std::strcmp(w.owner, owner) == 0; });
 }
 
+bool WakeList::asked(const char* owner) const {
+    return std::any_of(wakes_.begin(), wakes_.end(),
+                       [owner](const Wake& w) { return std::strcmp(w.owner, owner) == 0; });
+}
+
 std::pair<double, const char*> WakeList::next() const {
     std::pair<double, const char*> out{-1.0, nullptr};
     for (const Wake& w : wakes_)

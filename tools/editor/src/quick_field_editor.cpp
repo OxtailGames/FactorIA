@@ -7,6 +7,7 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/project.h"
 #include "frame_strings.h"
+#include "tool_sections.h"
 
 namespace fa::editor {
 
@@ -65,6 +66,14 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.key = def.id;
         item.name = words.resolve(def.name);
         item.detail = words.resolve(def.detail);
+        out.push_back(std::move(item));
+    }
+    for (const ToolSectionEntry& tool : tool_section_entries()) {
+        QuickFixed item;
+        item.kind = QuickKind::Panel;
+        item.key = tool.id;
+        item.name = words.resolve(tool.name);
+        item.detail = words.resolve(tool.about);
         out.push_back(std::move(item));
     }
     std::set<std::string> seen;  // an entry that is in two places is listed once

@@ -364,9 +364,14 @@ TEST_CASE("list: F2 renames in place, Escape gives it up, a row that goes takes 
     // The keyboard leaves the field for another row: what was typed counts.
     l.press(UiKey::F2);
     l.stage.type("Gate");
-    l.click("k5");
+    const fa::Vec2 other = toolui_test::middle(l.stage, l.row("k5"));
+    l.stage.ui.feed(InputEvent::down(other.x, other.y, 50.0));
+    l.stage.frame();
     REQUIRE(l.last.renamed);
     CHECK(l.last.renamed->value == "Gate");
+    l.stage.ui.feed(InputEvent::up(other.x, other.y, 50.0));
+    l.stage.frame();
+    l.stage.frame();
 
     // The row goes away under the field.
     l.last = {};

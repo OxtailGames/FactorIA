@@ -167,10 +167,20 @@ class AnimGraphPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
+struct ModelerDock;        // modeler_editor.cpp
+struct ModelPanelHost;     // modeler_panel.h
 struct GraphDock;          // material_graph_editor.cpp
 struct MaterialGraphHost;  // material_graph_panel.h
 class MaterialGraphPanel;
 class GraphPreview;
+struct ToolSections;  // tool_sections.h: the Terrain, Foliage and Tilemap sections of the Inspector
+enum class ToolKind;
+class InspectorDrawers;
+class InspectorHost;
+struct InspectorSelection;
+
+// The line over the viewport that says which tool takes the mouse (tool_sections.cpp).
+void draw_tool_status(ImDrawList* dl, ImVec2 imgMin, ImVec2 size, const std::string& text);
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -1254,50 +1264,49 @@ public:
     Vec2 music_drum_cell_pos(const std::string& lane, int step) const;  // ...and the drum grid
     MusicUi music_;
     bool showMusic_ = false;
-    // Model panel (modeler_panel.cpp; Panels > Model, or a double click on a *.model.json in the Project panel): a model document as its operation
-    // tree, the picked node's parameters as sliders and a live view of the mesh it evaluates to, with the picked part highlighted. The rules are
-    // in modeler_model.h: every edit it keeps is a model.edit call, so the Console and an AI make the same edit; Save bakes (model.bake).
-    ModelerModel& modeler_ensure_model();  // makes the panel's model on first use
-    void draw_modeler_panel();
-    void draw_modeler_toolbar(ModelerModel& m);
-    void draw_modeler_tree(ModelerModel& m);
-    // The "New tree" row (modeler_panel.cpp): preset, seed with its dice, height, impostor and Create, which runs tree.create in a child
-    // factoria (its bake takes seconds, and the editor never waits) and opens the document it made.
-    void draw_modeler_new_tree(ModelerModel& m);
-    void modeler_start_tree();
-    void modeler_poll_tree();    // every frame: tree.create finished -> the new document opens in the panel
-    void modeler_cancel_tree();  // project switch, autotest section: kills the child and forgets the run
-    void draw_modeler_viewport(ModelerModel& m);
-    void draw_modeler_params(ModelerModel& m);
-    // Knobs (modeler_knobs_panel.cpp): one widget per knob (the drag shows in the view, letting go writes the knob's default), "+ Knob",
-    // and Variants (model.variants and a review sheet of them, in child factorias so the window never waits). `folded`: the section
-    // sits in a collapsing header above the tree (a node is picked); else it is the whole panel on the right (nothing is picked).
-    void draw_modeler_knobs(ModelerModel& m, bool folded);
-    // The "bind to a knob" button and popup of the parameter `key` (field description `f`), and what a bound parameter shows.
-    void draw_modeler_bind_button(ModelerModel& m, const std::string& ptr, const Json& f, const Json& shown);
-    void draw_modeler_bound_field(ModelerModel& m, const std::string& ptr, const std::string& key,
-                                  const std::vector<ModelerBinding>& bound);
-    void modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary);
-    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the review sheets view
-    void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
-    // "Compare with reference..." (modeler_compare_panel.cpp): model.compare_reference in a child factoria (the editor never waits),
-    // its numbers and difference picture beside the model.
-    void draw_modeler_compare(ModelerModel& m);
-    void modeler_start_compare(ModelerModel& m);
-    void modeler_poll_compare();    // every frame: the child finished -> the numbers and the picture
-    void modeler_cancel_compare();  // project switch, autotest section: kills the child and forgets the run
-    bool open_model_document(const std::string& rel);    // *.model.json; false and a toast on failure
+    // Model panel (modeler_panel.h, on the editor's own toolkit; Panels > Model, or a double click on a *.model.json in the
+    // Project panel): a model document as its operation tree, the picked node's parameters, knobs, paint, outlines, the
+    // comparison with a reference and a view of the mesh. The rules are in modeler_model.h: every edit it keeps is a
+    // model.edit call, so the Console and an AI make the same edit; Save bakes (model.bake). The glue is modeler_editor.cpp.
+    ModelerModel& modeler_ensure_model();   // makes the panel's model on first use
+    ModelerCompare& modeler_ensure_pair();  // ...and the two models of its "Before and after" view
+    ModelerDock& modeler_dock();            // ...and the panel itself
+    ModelPanelHost modeler_host();          // what the panel asks of the editor
+    void modeler_tick();                    // once a frame while the panel is shown
+    void declare_modeler_panel();
+    void update_modeler_panel();
+    void track_modeler();  // the autotest's controls
+    bool modeler_drawing() const;
+    Vec2 modeler_screen_pos(float fx,
+                            float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
+    bool open_model_document(const std::string& rel);  // *.model.json; false and a toast on failure
+    void modeler_close_document();
+    void modeler_release();  // project switch: kills the children and forgets the document
+    // model.check and model.bake, on a thread so that the window never waits
+    bool modeler_command_busy() const;
+    bool modeler_baking() const;  // ...and a stroke of paint waits for this
+    void modeler_run_command(const std::string& name, const Json& args);
+    void modeler_poll_command();  // every frame
+    void modeler_check();
+    void modeler_save();
     void modeler_edited(const ModelerEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void modeler_apply_undo(const Json& entry, bool forward);
     void modeler_collect_steps();  // drops the undo steps no stack entry points to
-    // Paint mode (model_paint_panel.cpp; the rules are in model_paint_tool.h): the brush's controls take the right column, and
-    // on the picture the left button paints. A stroke is one model.paint.stroke and one undo step.
+    // tree.create, model.variants (and review.sheet) and model.compare_reference, each in a child factoria
+    void modeler_start_tree();
+    void modeler_poll_tree();    // every frame: tree.create finished -> the new document opens in the panel
+    void modeler_cancel_tree();  // project switch, autotest section: kills the child and forgets the run
+    void modeler_start_variants(const std::vector<std::string>& vary);
+    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the review sheets view
+    void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
+    void modeler_start_compare();
+    void modeler_poll_compare();    // every frame: the child finished -> the numbers and the picture
+    void modeler_cancel_compare();  // project switch, autotest section: kills the child and forgets the run
+    // Paint mode (model_paint_panel.cpp; the rules are in model_paint_tool.h). A stroke is one model.paint.stroke and one
+    // undo step.
     ModelPaintTool& model_paint_tool();      // makes it on first use
     void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
-    void draw_model_paint_params(ModelerModel& m);
-    void draw_model_paint_controls(const std::string& doc);  // ...of the Model panel and of the Model paint window
-    void model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered);  // after the canvas button
-    void model_paint_overlay(const ModelViewCamera& camera, float x0, float y0);              // after the picture
+    void draw_model_paint_controls(const std::string& doc);  // the Model paint window's
     // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
     // `watching` = the cursor is over it (or a drag that began there goes on).
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
@@ -1312,37 +1321,13 @@ public:
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
     void model_paint_apply_undo(const Json& entry, bool forward);
     void model_paint_collect_steps();
-    // Drawing outlines (modeler_outline_panel.cpp; the rules are in outline_draw.h).
-    void modeler_outline_sync(ModelerModel& m);  // before any input: the picked outline node, and what a change drops
-    void draw_modeler_outline_controls(ModelerModel& m);
-    void modeler_outline_view(const ModelerModel& m, ModelViewOptions& o);  // the camera of the drawing view
-    void modeler_outline_input(ModelerModel& m, const ModelViewCamera& camera, float x0, float y0, bool hovered);
-    void modeler_outline_overlay(const ModelViewCamera& camera, float x0, float y0, float w, float h);
-    void modeler_outline_write(ModelerModel& m, const OutlineWrite& write);  // one model.edit, one undo step
-    void modeler_close_document();
-    void modeler_release_textures();
-    void modeler_save();
-    Vec2 modeler_screen_pos(float fx,
-                            float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
+    std::shared_ptr<ModelerDock> modelerDock_;
     ScenePaintUi scenePaint_;
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
-    // View modes and "Model compare" (modeler_before_after_panel.cpp; Panels > Model compare, or the Model panel's "Compare with exported
-    // .glb" and "Compare with LOD 1"): two models from ONE camera, in one view mode, with assets.compare_models' numbers. The logic is
-    // ModelerCompare (modeler_before_after.h); viewing is local, nothing in the project is written.
-    bool draw_model_view_modes(ModelViewMode& mode,
-                               const char* trackPrefix);  // the mode radios; true when one was picked
-    void draw_model_view_legend(ModelViewMode mode);      // the colour scale and what the colours mean
-    void draw_modeler_compare_buttons(ModelerModel& m);   // the Model panel's two ways into the window
-    void draw_model_compare_panel();
-    void modeler_open_pair(const std::string& before,
-                           const std::string& after);  // shows the window and starts the load
-    ModelerCompare& modeler_ensure_pair();
-    void modeler_sweep_graveyard();  // destroys the textures replaced a few frames ago
-    bool showModelCompare_ = false;
     // Bone tools (bone_tools.cpp; Panels > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
     // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
     // skin.set_weights and scene.set_component through edit_command.
@@ -1360,11 +1345,9 @@ public:
     Entity bone_skin_entity();
     SkinBox sprite_local_box(Entity e);  // the rectangle a Sprite covers in its own space, as the renderer lays it out
     BoneUi bone_;
-    // Terrain tool (terrain_tool.cpp; Panels > Terrain tool): sculpt, paint and cut holes in the selected Terrain with a brush in the
+    // Terrain tool (terrain_tool.cpp; a section of the Inspector, terrain_section.cpp): sculpt, paint and cut holes in the selected Terrain with a brush in the
     // viewport. A stroke is applied live and is ONE undo step ([terrain.redo] / [terrain.undo] command entry) pushed at the release.
-    void draw_terrain_tool_panel();
-    bool
-    terrain_tool_active();  // the panel is open, a mode is picked and the selected entity has a Terrain3D (edit mode)
+    bool terrain_tool_active();  // a mode is picked and the selected entity has a Terrain3D (edit mode)
     bool terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool terrain_stroke_active() const;
@@ -1504,12 +1487,10 @@ public:
         float yaw = 0.0f;
     } playHere_;
     LevelUi level_;
-    // Foliage tool (foliage_tool.cpp; Panels > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
+    // Foliage tool (foliage_tool.cpp; a section of the Inspector, foliage_section.cpp): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
-    void draw_foliage_tool_panel();
-    bool
-    foliage_tool_active();  // the panel is open, a mode is picked and the selected Foliage has a terrain (edit mode)
+    bool foliage_tool_active();  // a mode is picked and the selected Foliage has a terrain (edit mode)
     bool foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool foliage_stroke_active() const;
@@ -1518,24 +1499,40 @@ public:
     void foliage_stroke_end();
     void foliage_stroke_cancel();
     FoliageUi foliage_;
-    // Tilemap tool (tilemap_tool.cpp; Panels > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
+    // Tilemap tool (tilemap_tool.cpp; a section of the Inspector, tilemap_section.cpp): paint the tiles or the logic values of the selected Tilemap (one layer of
     // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
     // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
-    void draw_tilemap_tool_panel();
-    bool
-    tilemap_tool_active();  // the panel is open, a mode is picked, the camera is 2D and the selected entity has a Tilemap
+    bool tilemap_tool_active();  // a mode is picked, the camera is 2D and the selected entity has a Tilemap
     bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool tilemap_stroke_active() const;
-    // The tileset palette in the panel (tilemap_palette.cpp): the picture cut into tiles to click and drag on, the flips of the current
-    // pick and the terrain brushes; and for the logic layer the list of the named values.
-    void draw_tilemap_palette(const Tilemap& tm);
-    void draw_tilemap_logic_palette(const Tilemap& tm);
     void tilemap_palette_use_brush();
     void tilemap_stroke_begin(Entity e, CellPos at);
     void tilemap_stroke_end();
     void tilemap_stroke_cancel();
     TilemapUi tilemap_;
+    // The three tools' sections of the Inspector (tool_sections.cpp): the entries that open one, and when an armed tool is
+    // given up (another selection or tool, Escape, Play).
+    void add_tool_sections(InspectorDrawers& drawers);
+    void update_tool_sections();                  // every frame
+    void cancel_strokes_on_focus_loss();          // every frame, before the viewport's tools
+    bool open_tool_section(std::string_view id);  // "terrainTool", "foliageTool", "tilemapTool": false for another id
+    void reveal_tool_section(const std::string& bodyId);
+    void declare_terrain_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void declare_foliage_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void declare_tilemap_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    bool tool_section_has_keys(std::string_view section) const;  // the keyboard is on a control of it
+    void foliage_whole(const std::string& command, const std::string& id);
+    void note_foliage_instances();
+    bool tool_applies(ToolKind kind, Entity e);
+    bool tool_armed(ToolKind kind) const;
+    void disarm_tool(ToolKind kind);
+    void arm_tool(ToolKind kind);
+    std::uint32_t other_viewport_tools();
+    void set_terrain_mode(TerrainMode mode);
+    void set_foliage_mode(FoliageMode mode);
+    void set_tilemap_mode(TilemapMode mode);
+    std::shared_ptr<ToolSections> toolSections_;
     // Spline tool (spline_tool.cpp; Panels > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
     // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
     void draw_spline_tool_panel();
@@ -2288,9 +2285,8 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
-         showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
-         showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false, showSplineTool_ = false,
+         showWorldMap_ = false, showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showVehicle_ = false;
     VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;
@@ -3089,7 +3085,7 @@ public:
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View button > Viewport view
     void at_section_CM(AtScript& at);  // autotest_editor_camera.cpp: the viewport's own camera
-    void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare
+    void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Before and after
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);

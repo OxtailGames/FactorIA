@@ -1,0 +1,579 @@
+// The Terrain, Foliage and Tilemap tools in the Inspector: a section for each, shown when one entity with that component is
+// selected, the menu entries and shortcuts that go to it, and when an armed tool is given up. What a tool does in the
+// viewport is its own file (terrain_tool.cpp, foliage_tool.cpp, tilemap_tool.cpp).
+
+#include "tool_sections.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+#include "editor_internal.h"
+#include "fa/scene/components.h"
+#include "inspector_drawers.h"
+#include "inspector_view.h"
+#include "shell.h"
+
+namespace fa::editor {
+
+using toolui::operator""_k;
+
+namespace {
+
+constexpr int kRevealTries = 16;  // builds in which a section asked for is looked for
+
+std::size_t index_of(ToolKind kind) { return static_cast<std::size_t>(kind); }
+
+bool mix(std::size_t& seed, std::size_t value) {
+    seed ^= value + 0x9e3779b9u + (seed << 6) + (seed >> 2);
+    return true;
+}
+
+bool mix(std::size_t& seed, float value) { return mix(seed, std::hash<float>{}(value)); }
+
+bool mix(std::size_t& seed, const std::string& value) { return mix(seed, std::hash<std::string>{}(value)); }
+
+}  // namespace
+
+const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
+    static const std::array<ToolSectionEntry, kToolKinds> entries{{
+        {"terrainTool", "terrain", "editor.terrain.title"_k, "editor.terrain.about"_k, toolui::Icon::Link},
+        {"foliageTool", "foliage", "editor.foliage.title"_k, "editor.foliage.about"_k, toolui::Icon::Duplicate},
+        {"tilemapTool", "tilemap", "editor.tilemap.title"_k, "editor.tilemap.about"_k, toolui::Icon::Grid},
+    }};
+    return entries;
+}
+
+// ---- which component a tool works on, and arming -----------------------------------------------------------------------
+
+bool Editor::tool_applies(ToolKind kind, Entity e) {
+    if (!engine_ || e.is_null() || !world().alive(e)) return false;
+    switch (kind) {
+        case ToolKind::Terrain: return world().has<Terrain3D>(e);
+        case ToolKind::Foliage: return world().has<Foliage>(e);
+        case ToolKind::Tilemap: return world().has<Tilemap>(e);
+    }
+    return false;
+}
+
+bool Editor::tool_armed(ToolKind kind) const {
+    switch (kind) {
+        case ToolKind::Terrain: return terrain_.mode != TerrainMode::Off;
+        case ToolKind::Foliage: return foliage_.mode != FoliageMode::Off;
+        case ToolKind::Tilemap: return tilemap_.mode != TilemapMode::Off;
+    }
+    return false;
+}
+
+void Editor::disarm_tool(ToolKind kind) {
+    switch (kind) {
+        case ToolKind::Terrain:
+            terrain_stroke_end();
+            terrain_.mode = TerrainMode::Off;
+            terrain_.pickingHeight = false;
+            break;
+        case ToolKind::Foliage:
+            foliage_stroke_end();
+            foliage_.mode = FoliageMode::Off;
+            foliage_.clearArmed = false;
+            break;
+        case ToolKind::Tilemap:
+            tilemap_stroke_end();
+            tilemap_.mode = TilemapMode::Off;
+            tilemap_.paletteDragFrom = tilemap_.paletteDragTo = -1;
+            break;
+    }
+    if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
+}
+
+// One tool of the viewport at a time: the other sections' tools and the tools of the other panels are left.
+void Editor::arm_tool(ToolKind kind) {
+    for (const ToolKind other : {ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap})
+        if (other != kind && tool_armed(other)) disarm_tool(other);
+    if (voxel_.toolMode != VoxelToolMode::Off) {
+        voxel_tool_cancel();
+        voxel_.toolMode = VoxelToolMode::Off;
+    }
+    level_.toolMode = LevelToolMode::Off;
+    // Only of a tool that has the viewport: a closed panel keeps its switch for when it is opened again.
+    if (spline_tool_active()) spline_.editing = false;
+    if (soft_tool_active()) softTool_.editing = false;
+    if (worldmap_tool_active()) worldMap_.paint3d = false;
+    if (toolSections_) {
+        toolSections_->armedFor[index_of(kind)] = selection_peek().primary();
+        toolSections_->otherTools = other_viewport_tools();
+    }
+}
+
+std::uint32_t Editor::other_viewport_tools() {
+    std::uint32_t bits = 0;
+    if (voxel_.toolMode != VoxelToolMode::Off) bits |= 1u;
+    if (level_.toolMode != LevelToolMode::Off) bits |= 2u;
+    if (worldmap_tool_active()) bits |= 4u;
+    if (scene_paint_active()) bits |= 8u;
+    if (spline_tool_active()) bits |= 16u;
+    if (soft_tool_active()) bits |= 32u;
+    if (bone_tools_active()) bits |= 64u;
+    return bits;
+}
+
+void Editor::set_terrain_mode(TerrainMode mode) {
+    terrain_stroke_end();
+    if (mode == TerrainMode::Off) {
+        disarm_tool(ToolKind::Terrain);
+        return;
+    }
+    arm_tool(ToolKind::Terrain);
+    terrain_.mode = terrain_.lastMode = mode;
+    terrain_.pickingHeight = false;
+}
+
+void Editor::set_foliage_mode(FoliageMode mode) {
+    foliage_stroke_end();
+    if (mode == FoliageMode::Off) {
+        disarm_tool(ToolKind::Foliage);
+        return;
+    }
+    arm_tool(ToolKind::Foliage);
+    foliage_.mode = foliage_.lastMode = mode;
+    foliage_.clearArmed = false;
+}
+
+void Editor::set_tilemap_mode(TilemapMode mode) {
+    tilemap_stroke_end();
+    if (mode == TilemapMode::Off) {
+        disarm_tool(ToolKind::Tilemap);
+        return;
+    }
+    arm_tool(ToolKind::Tilemap);
+    tilemap_.mode = tilemap_.lastMode = mode;
+}
+
+// A tile picked in the palette: a tool that paints with it stays, any other gives way to the brush.
+void Editor::tilemap_palette_use_brush() {
+    const TilemapMode m = tilemap_.mode;
+    if (m == TilemapMode::Brush || m == TilemapMode::Line || m == TilemapMode::Rect || m == TilemapMode::Fill) return;
+    set_tilemap_mode(TilemapMode::Brush);
+}
+
+// The line over the viewport that says which tool takes the mouse.
+void draw_tool_status(ImDrawList* dl, ImVec2 imgMin, ImVec2 size, const std::string& text) {
+    const float wrap = std::max(120.0f, size.x - 16.0f);
+    const ImVec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
+    const ImVec2 hs = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
+    dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140),
+                      3.0f);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, IM_COL32(255, 235, 170, 255), text.c_str(), nullptr, wrap);
+}
+
+bool Editor::tool_section_has_keys(std::string_view section) const {
+    return shell_ && shell_->ui().focus().find("/section-" + std::string(section)) != std::string::npos;
+}
+
+// ---- every frame --------------------------------------------------------------------------------------------------------
+
+// Before the viewport's tools run: ImGui lets the button go with the focus, and they would end the stroke as a release.
+void Editor::cancel_strokes_on_focus_loss() {
+    if (!toolSections_ || toolSections_->focusLosses == focusLosses_) return;
+    toolSections_->focusLosses = focusLosses_;
+    if (terrain_stroke_active()) terrain_stroke_cancel();
+    if (foliage_stroke_active()) foliage_stroke_cancel();
+    if (tilemap_stroke_active()) tilemap_stroke_cancel();
+}
+
+void Editor::update_tool_sections() {
+    if (!toolSections_ || !engine_) return;
+    ToolSections& s = *toolSections_;
+    World& w = world();
+
+    const std::uint32_t others = other_viewport_tools();
+    const bool anotherTaken = (others & ~s.otherTools) != 0;
+    s.otherTools = others;
+
+    const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active();
+    const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
+                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+
+    const Selection& selection = selection_peek();
+    for (const ToolKind kind : {ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap}) {
+        std::string& armed = s.armedFor[index_of(kind)];
+        if (!tool_armed(kind)) {
+            armed.clear();
+            continue;
+        }
+        const std::string id = selection.size() == 1 ? selection.primary() : std::string();
+        const bool fits = !id.empty() && tool_applies(kind, selected());
+        // Closing the Inspector gives the tool up, as closing its window did (another tab on top does not).
+        if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits || (!armed.empty() && armed != id)) {
+            disarm_tool(kind);
+            continue;
+        }
+        armed = id;
+        if (escape && !strokeNow && !s.strokeSeen) {  // an Escape during a stroke only takes the stroke back
+            if (kind == ToolKind::Terrain && terrain_.pickingHeight)
+                terrain_.pickingHeight = false;
+            else
+                disarm_tool(kind);
+        }
+    }
+    s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active();
+    note_foliage_instances();
+
+    // What the sections show and nothing else would build them again for.
+    std::size_t shown = 0;
+    const TerrainUi& t = terrain_;
+    mix(shown, static_cast<std::size_t>(t.mode));
+    mix(shown, static_cast<std::size_t>(t.sculpt));
+    mix(shown, t.brush.radius);
+    mix(shown, t.brush.strength);
+    mix(shown, t.brush.falloff);
+    mix(shown, t.flattenHeight);
+    mix(shown, static_cast<std::size_t>((t.flattenAuto ? 1 : 0) | (t.pickingHeight ? 2 : 0) | (t.cut ? 4 : 0)));
+    mix(shown, static_cast<std::size_t>(t.layer));
+    mix(shown, static_cast<std::size_t>(t.strokes));
+    mix(shown, t.error);
+    const FoliageUi& f = foliage_;
+    mix(shown, static_cast<std::size_t>(f.mode));
+    mix(shown, f.brush.radius);
+    mix(shown, f.density);
+    mix(shown, static_cast<std::size_t>((f.ruleDensity ? 1 : 0) | (f.clearArmed ? 2 : 0)));
+    mix(shown, static_cast<std::size_t>(f.mesh + 1));
+    mix(shown, static_cast<std::size_t>(f.instances));
+    mix(shown, f.error);
+    const TilemapUi& m = tilemap_;
+    mix(shown, static_cast<std::size_t>(m.mode));
+    mix(shown, static_cast<std::size_t>(m.tile));
+    mix(shown, static_cast<std::size_t>(m.logicValue));
+    mix(shown, static_cast<std::size_t>(m.brushSize));
+    mix(shown, static_cast<std::size_t>(m.terrain));
+    mix(shown, static_cast<std::size_t>((m.editLogic ? 1 : 0) | (m.roundBrush ? 2 : 0) | (m.rectFilled ? 4 : 0) |
+                                        (m.fillDiagonal ? 8 : 0) | (m.stampFlipX ? 16 : 0) | (m.stampFlipY ? 32 : 0) |
+                                        (m.stampIsLogic ? 64 : 0) | (m.hasCell ? 128 : 0) | (m.cellInside ? 256 : 0)));
+    if (m.hasCell) mix(shown, static_cast<std::size_t>(m.cell.col) * 1000003u + static_cast<std::size_t>(m.cell.row));
+    mix(shown, static_cast<std::size_t>(m.stampTurns));
+    mix(shown, static_cast<std::size_t>(m.stamp.w) * 1000003u + static_cast<std::size_t>(m.stamp.h));
+    mix(shown, static_cast<std::size_t>(m.strokes));
+    mix(shown, m.error);
+    mix(shown, m.notice);
+    const Entity e = selected();
+    if (selection.size() == 1 && !e.is_null() && w.has<Terrain3D>(e))
+        if (const std::shared_ptr<TerrainHeights> h = w.terrain().find(e)) {
+            mix(shown, h->undo_depth());
+            mix(shown, static_cast<std::size_t>(h->any_unsaved() ? 1 : 0));
+        }
+    const bool changed = shown != s.shown;
+    s.shown = shown;
+
+    const bool pictures = s.pictures.update();
+    if (shell_ && shell_->shown("inspector")) {
+        if (changed || pictures) {
+            shell_->ui().invalidate();
+            wake_in(0.0, "inspector");
+        }
+        if (s.pictures.busy()) wake_in(0.02, "inspector");
+        // The palette's animations play only while it can be seen, in a window that has the focus.
+        if (s.tilemap.palette().animating(shell_->ui())) preview_in(1.0 / 30.0);
+    }
+}
+
+// The count the last foliage result reported stays with its entity; another one has none to show yet.
+void Editor::note_foliage_instances() {
+    if (foliage_.instances >= 0 && !foliage_.instancesOf.empty() &&
+        world().find_by_id(foliage_.instancesOf).is_null()) {
+        foliage_.instances = -1;
+        foliage_.instancesOf.clear();
+    }
+}
+
+// ---- opening a tool by its name ----------------------------------------------------------------------------------------
+
+// What the menu entry, the command palette and the shortcut that opened the tool's window do: the Inspector, its section
+// in sight and its last mode armed.
+bool Editor::open_tool_section(std::string_view id) {
+    const auto& entries = tool_section_entries();
+    const auto found =
+        std::find_if(entries.begin(), entries.end(), [&](const ToolSectionEntry& entry) { return id == entry.id; });
+    if (found == entries.end()) return false;
+    const auto kind = static_cast<ToolKind>(found - entries.begin());
+    if (!engine_ || !toolSections_) return true;
+    if (play_ != PlayState::Edit) {
+        notify(kind == ToolKind::Terrain   ? "Stop the game to edit the terrain: the brush changes the scene."
+               : kind == ToolKind::Foliage ? "Stop the game to paint foliage: the brush changes the scene."
+                                           : "Stop the game to paint tiles: the tool changes the scene.",
+               1);
+        return true;
+    }
+    World& w = world();
+    if (selection_peek().size() != 1 || !tool_applies(kind, selected())) {
+        std::vector<Entity> with;
+        switch (kind) {
+            case ToolKind::Terrain: w.each<Terrain3D>([&](Entity e, Terrain3D&) { with.push_back(e); }); break;
+            case ToolKind::Foliage: w.each<Foliage>([&](Entity e, Foliage&) { with.push_back(e); }); break;
+            case ToolKind::Tilemap: w.each<Tilemap>([&](Entity e, Tilemap&) { with.push_back(e); }); break;
+        }
+        if (with.size() != 1) {
+            const char* what = kind == ToolKind::Terrain
+                                   ? "a Terrain3D component (terrain.create makes one). The brush works in the "
+                                     "viewport on the selected terrain."
+                               : kind == ToolKind::Foliage
+                                   ? "a Foliage component (a terrain with a Foliage on it works too). The brush works "
+                                     "in the viewport on the ground of the selected Foliage."
+                                   : "a Tilemap component (a layer of a map). The tool paints the selected layer in "
+                                     "the viewport.";
+            notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
+            return true;
+        }
+        select(with.front());
+    }
+    open_panel("inspector");
+    ToolSections& s = *toolSections_;
+    s.reveal = found->section;
+    s.revealTries = kRevealTries;
+    switch (kind) {
+        case ToolKind::Terrain:
+            s.terrain.open();
+            set_terrain_mode(terrain_.lastMode);
+            break;
+        case ToolKind::Foliage:
+            s.foliage.open();
+            set_foliage_mode(foliage_.lastMode);
+            break;
+        case ToolKind::Tilemap:
+            s.tilemap.open();
+            set_tilemap_mode(tilemap_.lastMode);
+            break;
+    }
+    shell_->ui().invalidate();
+    wake_in(0.0, "inspector");
+    return true;
+}
+
+// After a build: the section asked for is scrolled to as soon as it is in the tree.
+void Editor::reveal_tool_section(const std::string& bodyId) {
+    if (!toolSections_ || toolSections_->reveal.empty() || !shell_) return;
+    ToolSections& s = *toolSections_;
+    toolui::Ui& ui = shell_->ui();
+    const std::string node = bodyId + "/section-" + s.reveal;
+    bool done = false;
+    if (const toolui::Node* at = ui.find(node); at && at->rect.h > 0.0f) {
+        const bool seen =
+            at->shown && at->clip.h > 0.0f && at->rect.y >= at->clip.y - 0.5f && at->rect.y < at->clip.y + at->clip.h;
+        toolui::NodeIndex clipped = toolui::kNoNode;
+        done = seen || (ui.scroll_into_view(node, &clipped) && clipped != toolui::kNoNode);
+    }
+    if (done || --s.revealTries <= 0) {
+        s.reveal.clear();
+        return;
+    }
+    ui.invalidate();
+    wake_in(0.0, "inspector");
+}
+
+// ---- the sections -------------------------------------------------------------------------------------------------------
+
+void Editor::add_tool_sections(InspectorDrawers& drawers) {
+    toolSections_ = std::make_shared<ToolSections>();
+    toolSections_->focusLosses = focusLosses_;
+    toolSections_->pictures.store.retire = [this](std::uint32_t texture, std::uint32_t view) {
+        retiredTextures_.push_back({uiFrame_, texture, view});
+    };
+    const auto add = [&](const char* id, ToolKind kind,
+                         std::function<void(toolui::Ui&, InspectorHost&, const InspectorSelection&)> draw) {
+        InspectorSection section;
+        section.id = id;
+        section.order = -1;
+        section.applies = [this, kind](const InspectorSelection& selection) {
+            return selection.ids.size() == 1 && engine_ &&
+                   tool_applies(kind, world().find_by_id(selection.ids.front()));
+        };
+        section.draw = [draw = std::move(draw)](toolui::Ui& ui, InspectorHost& host,
+                                                const InspectorSelection& selection) {
+            // A press on any of its controls leaves the keyboard here: the brush keys work from it.
+            toolui::NodeDesc keys;
+            keys.kind = "toolSection";
+            keys.input.focus = true;
+            keys.input.keepsKeyboard = true;
+            ui.open("tool-keys", keys);
+            draw(ui, host, selection);
+            ui.close();
+        };
+        drawers.add_section(std::move(section));
+    };
+    add("terrain", ToolKind::Terrain, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_terrain_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("foliage", ToolKind::Foliage, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_foliage_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("tilemap", ToolKind::Tilemap, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_tilemap_section(ui, host, sel.ids.front(), sel.playing);
+    });
+}
+
+namespace {
+
+ToolNamed names_of(InspectorHost& host) {
+    return [&host](std::string_view name, std::string_view node) { host.named(std::string(name), node, true); };
+}
+
+}  // namespace
+
+void Editor::declare_terrain_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    const Terrain3D* tc = w.get<Terrain3D>(e);
+    if (!tc) return;
+    ToolSections& s = *toolSections_;
+    TerrainHost h;
+    h.state = &terrain_;
+    h.playing = playing;
+    h.name = w.info(e).name;
+    h.layers = &tc->layers;
+    std::string problem;
+    std::shared_ptr<TerrainHeights> heights;
+    if (!playing) heights = w.terrain().heights(w, e, &problem);
+    if (!playing && !heights) {
+        if (problem.empty()) problem = "no heightmap";
+        h.problem = &problem;
+    }
+    if (heights) {
+        h.maxRadius = terrain_max_radius(tc->size, terrain_edited_plane_side(terrain_.mode, *heights));
+        h.samples = heights->samples;
+        h.undoSteps = heights->undo_depth();
+        h.unsaved = heights->any_unsaved();
+    }
+    h.setMode = [this](TerrainMode mode) { set_terrain_mode(mode); };
+    h.thumbnail = [this, &s](const std::string& path) {
+        return s.pictures.albedo(projectDir_, path, files_revision());
+    };
+    h.named = names_of(host);
+    s.terrain.declare(ui, h);
+}
+
+void Editor::declare_foliage_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    const Foliage* fc = w.get<Foliage>(e);
+    if (!fc) return;
+    const Entity ground = foliage_ground(w, e);
+    const ScatterRule* rule = w.get<ScatterRule>(e);
+    FoliageHost h;
+    h.state = &foliage_;
+    h.playing = playing;
+    h.id = id;
+    h.name = w.info(e).name;
+    h.foliage = fc;
+    h.revision = w.entity_revision(e);
+    h.hasGround = !ground.is_null();
+    if (h.hasGround) h.maxRadius = foliage_max_brush(*w.get<Terrain3D>(ground));
+    h.hasRule = rule != nullptr;
+    if (rule) h.ruleDensity = static_cast<double>(rule->density);
+    h.setMode = [this](FoliageMode mode) { set_foliage_mode(mode); };
+    h.scatter = [this, id] { foliage_whole("foliage.scatter", id); };
+    h.clear = [this, id] { foliage_whole("foliage.clear", id); };
+    h.named = names_of(host);
+    toolSections_->foliage.declare(ui, h);
+}
+
+// Scatter all and Clear: the whole Foliage, one command and one undo step.
+void Editor::foliage_whole(const std::string& command, const std::string& id) {
+    FoliageUi& t = foliage_;
+    foliage_stroke_end();
+    t.clearArmed = false;
+    if (play_ != PlayState::Edit) return;
+    std::string error;
+    const CommandResult res =
+        edit_command(command + ":" + std::to_string(uiFrame_), command, Json::object({{"entity", id}}), &error);
+    if (!res.ok) {
+        t.error = command + ": " + error;
+        notify(t.error, 2);
+        return;
+    }
+    t.error.clear();
+    if (res.result.is_object() && res.result.contains("instances") && res.result["instances"].is_number_integer()) {
+        t.instances = res.result["instances"].get<long long>();
+        t.instancesOf = id;
+    }
+}
+
+void Editor::declare_tilemap_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    const Tilemap* tm = w.get<Tilemap>(e);
+    if (!tm) return;
+    ToolSections& s = *toolSections_;
+    TilemapUi& t = tilemap_;
+
+    // What is wrong in this map's rules: tilemap.check_rules, run again only when the entity changed (never mid-stroke).
+    const bool hasRules = tm->rules.is_object() && !tm->rules.empty();
+    const std::uint64_t revision = w.entity_revision(e);
+    if (!hasRules) {
+        t.rulesWarning.clear();
+        t.rulesChecked = false;
+    } else if (!playing && !t.stroke.active &&
+               (!t.rulesChecked || t.rulesCheckId != id || t.rulesCheckRevision != revision)) {
+        const CommandResult res = engine_->commands().call("tilemap.check_rules", Json::object({{"id", id}}));
+        t.rulesWarning = tilemap_rules_warning(res.ok ? res.result : Json());
+        t.rulesCheckId = id;
+        t.rulesCheckRevision = revision;
+        t.rulesChecked = true;
+    }
+
+    s.layers.clear();
+    for (const Entity layer : tilemap_layer_entities(w, e)) {
+        const Tilemap* other = w.get<Tilemap>(layer);
+        s.layers.push_back(
+            {w.id_of(layer), std::format("{} (layer {})", w.info(layer).name, other ? other->layer : 0)});
+    }
+    TilemapHost h;
+    h.state = &t;
+    h.playing = playing;
+    h.flat = view_is_flat();
+    h.id = id;
+    h.name = w.info(e).name;
+    h.map = tm;
+    h.revision = revision;
+    h.layers = &s.layers;
+    h.tileset = s.pictures.tileset(projectDir_, tm->tileset, files_revision());
+    h.nowMs = time_ * 1000.0;
+    if (shell_) {
+        const Json& settings = shell_->store().settings();
+        if (settings.is_object() && settings.contains("tilePaletteHeight") && settings["tilePaletteHeight"].is_number())
+            h.paletteHeight = static_cast<float>(std::clamp(settings["tilePaletteHeight"].get<double>(), 80.0, 900.0));
+    }
+    h.setMode = [this](TilemapMode mode) { set_tilemap_mode(mode); };
+    h.setLogic = [this](bool logic) {
+        tilemap_stroke_end();
+        tilemap_.editLogic = logic;
+    };
+    h.selectLayer = [this](const std::string& layer) {
+        tilemap_stroke_end();
+        const bool armed = tool_armed(ToolKind::Tilemap);
+        select_id(layer);
+        if (armed && toolSections_)
+            toolSections_->armedFor[index_of(ToolKind::Tilemap)] = layer;  // the tool goes along
+        shell_->ui().invalidate();
+    };
+    h.setLocked = [this](const std::string& layer, bool locked) {
+        tilemap_stroke_end();
+        if (locked)
+            tilemap_.locked.insert(layer);
+        else
+            tilemap_.locked.erase(layer);
+    };
+    h.useBrush = [this] { tilemap_palette_use_brush(); };
+    h.pickTerrain = [this](int terrain) {
+        set_tilemap_mode(TilemapMode::Terrain);
+        tilemap_.terrain = terrain;
+    };
+    h.setPaletteHeight = [this](float height) {
+        if (shell_) shell_->store().set_setting("tilePaletteHeight", Json(std::round(height)));
+    };
+    // The current pick changes with every click: it has a cell of its own and does not fill the atlas.
+    h.tileImage = [this, &s, tm](int value) { return s.pictures.tile(*tm, value, value == tilemap_.tile); };
+    h.named = names_of(host);
+    s.tilemap.declare(ui, h);
+    if (s.pictures.busy()) wake_in(0.02, "inspector");
+}
+
+}  // namespace fa::editor

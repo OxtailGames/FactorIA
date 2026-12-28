@@ -42,10 +42,13 @@ drawing and you can keep working.
 
 ## Terrain tool
 
-Panels > Terrain tool opens a panel (a tab next to Inspector) and, while one of its three modes is on and an entity with a
-`Terrain` component is selected, the viewport paints on the terrain instead of selecting and moving: the gizmo is off
-and a click and drag is a brush stroke. Click the mode again to leave it. It works in edit mode only (the brush changes
-the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
+The tool is a section of the Inspector, **Terrain tool**, above the components whenever ONE entity with a `Terrain`
+component is selected. Panels > Terrain tool (and the quick open) shows the Inspector, brings the section into view and
+arms the mode used last; with something else selected it selects the only terrain, or says what to select. While one of
+its three modes is on the viewport paints on the terrain instead of selecting and moving: the gizmo is off, a click and
+drag is a brush stroke, and a line over the viewport says which tool has the mouse. A mode is given up by clicking it
+again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play, by closing the
+Inspector and by another viewport tool (a stroke in progress is taken back when the editor window loses the focus). It works in edit mode only (the brush changes the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
 (docs/BIG_WORLDS_TERRAIN.md, "Terrain"): every stroke is those commands, so a script or the AI can do the same.
 
 - **Sculpt.** Raise, Lower, Smooth, Flatten. Raise and Lower take an `amount` in metres (the change at the middle of the
@@ -61,8 +64,9 @@ the scene; Stop the game first). The tool is the editor's face of `terrain.sculp
   again.
 - **Brush.** Radius in metres (never more than half the terrain or about 900 texels of the plane the mode edits: the
   heights and holes for Sculpt and Holes, the splat map for Paint, which can be finer), strength 0 to 1 and falloff 0 to
-  1 (1 fades from the middle to the edge, 0 is a hard edge). With the mouse over the viewport: `[` and `]` make the
-  radius smaller and bigger, Shift+`[` and Shift+`]` change the strength, Esc takes the stroke you are drawing back.
+  1 (1 fades from the middle to the edge, 0 is a hard edge). With the mouse over the viewport, or after a
+  press in the section (never while a number is typed): `[` and `]` make the radius smaller and bigger, Shift+`[` and
+  Shift+`]` change the strength, Esc takes the stroke you are drawing back.
 - **The cursor.** A ring of the brush's radius lies on the terrain under the mouse, following its relief (yellow for
   sculpt, blue for paint, red for holes); a second, fainter ring inside it shows where the effect is at full strength
   (radius times one minus falloff).

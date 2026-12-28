@@ -86,8 +86,9 @@ struct TilemapPaletteMarks {
 };
 
 struct TilemapUi {
-    // ---- what the user picked (the panel)
+    // ---- what the user picked (the section)
     TilemapMode mode = TilemapMode::Off;
+    TilemapMode lastMode = TilemapMode::Brush;  // what the menu entry and the shortcut arm
     int tile = 0;            // the current tile's value: tileset index plus flip bits (kTileFlipX...)
     int logicValue = 1;      // the current logic value 0..65535
     bool editLogic = false;  // paint the logic layer instead of the tiles

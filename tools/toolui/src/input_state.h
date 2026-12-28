@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -100,6 +101,11 @@ struct InputState {
     Vec2 pressPoint;
     std::string foreignHover;
     bool panDrag = false;  // the capture moves the view of a node that is panned (Interaction::pan)
+    // A press that took the keyboard from a text field and its release may come before one build. The field tells what
+    // was typed at that build, so the click waits for it: what it does may take the field away.
+    bool leftText = false;               // the keyboard left a text field since the last build
+    std::optional<bool> heldOver;        // that release came over the node of the press, where it was then
+    std::vector<InputEvent> heldEvents;  // that release and the movements after it: end() feeds them
 
     // ---- The keyboard -----------------------------------------------------------------------------------------------
     bool spaceHeld = false;
