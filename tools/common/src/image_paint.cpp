@@ -93,17 +93,25 @@ void ImageStrokeRaster::stamp_one(double cx, double cy, int clipX0, int clipY0, 
     const ImagePixelRect box{x0, y0, x1 - x0 + 1, y1 - y0 + 1};
     dirty_.unite(box);
     if (end) endRect_.unite(box);
+    // Well inside or well outside needs no square root: only the pixels near an edge are measured.
+    const double full = std::max(0.0, inner - 1e-6) * std::max(0.0, inner - 1e-6);
+    const double none = (r + 0.5 + 1e-6) * (r + 0.5 + 1e-6);
     for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x) {
-            const double dist = std::hypot(originX_ + x + 0.5 - cx, originY_ + y + 0.5 - cy);
-            double c;
-            if (dist <= inner)
-                c = 1;
-            else if (r + 0.5 - inner <= 1e-9)
-                c = 0;
-            else
-                c = std::clamp((r + 0.5 - dist) / (r + 0.5 - inner), 0.0, 1.0);
-            if (hardness >= 1 && dist > r + 0.5) c = 0;
+            const double dx = originX_ + x + 0.5 - cx, dy = originY_ + y + 0.5 - cy;
+            const double square = dx * dx + dy * dy;
+            if (square > none) continue;
+            double c = 1;
+            if (square >= full) {
+                const double dist = std::hypot(dx, dy);
+                if (dist <= inner)
+                    c = 1;
+                else if (r + 0.5 - inner <= 1e-9)
+                    c = 0;
+                else
+                    c = std::clamp((r + 0.5 - dist) / (r + 0.5 - inner), 0.0, 1.0);
+                if (hardness >= 1 && dist > r + 0.5) c = 0;
+            }
             const std::size_t i = std::size_t(y) * base_.width + x;
             if (c > cov_[i]) {
                 if (end) endUndo_.push_back({i, cov_[i]});

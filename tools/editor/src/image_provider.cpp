@@ -223,7 +223,8 @@ bool ImageProvider::poll(ImageModel& m, bool editable) {
         return true;
     }
     if (!m.is_open() || m.path() != own->doc) {
-        hooks_.notify(what + " for " + own->doc + " arrived, but " + (m.is_open() ? m.path() : std::string("no image")) +
+        hooks_.notify(what + " for " + own->doc + " arrived, but " +
+                          (m.is_open() ? m.path() : std::string("no image")) +
                           " is open now: nothing was added. Open " + own->doc + " and ask again.",
                       1);
         return true;

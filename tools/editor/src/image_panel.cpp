@@ -255,8 +255,7 @@ void ImagePanel::schedule(Ui& ui, const ImageHost& host) {
     ImageModel& m = *host.model;
     if (m.is_open() && m.valid()) {
         if (view_.playing) {
-            const double left =
-                m.frame_duration(m.frame()) - playClock_ - std::max(0.0, ui.now() - playAt_) * 1000.0;
+            const double left = m.frame_duration(m.frame()) - playClock_ - std::max(0.0, ui.now() - playAt_) * 1000.0;
             ui.wake_in(std::max(0.001, left / 1000.0));
         }
         const bool ants = m.has_selection() && !m.selection_edges_truncated() && m.selection_edges().size() <= 3000;
@@ -396,8 +395,7 @@ void ImagePanel::toolbar(Ui& ui, const ImageHost& host) {
             host.save();
             ui.invalidate();
         }
-        if (push(ui, nodes_, "reload", "img:reload",
-                 button_of("editor.image.reload"_k, "editor.image.reloadTip"_k))) {
+        if (push(ui, nodes_, "reload", "img:reload", button_of("editor.image.reload"_k, "editor.image.reloadTip"_k))) {
             m.reload();
             view_.selectedOp = -1;
             jsonDraft_.clear();
@@ -483,8 +481,7 @@ void ImagePanel::new_document(Ui& ui, const ImageHost& host, const std::string& 
         const toolui::NumberFieldResult size =
             number(ui, "size", "editor.image.new.size"_k, view_.newDocSize, 1, 4096, 120.0f, 0, "px");
         if (size.changed) view_.newDocSize = static_cast<int>(std::clamp(size.value, 1.0, 4096.0));
-        note(ui, "what",
-             Text("editor.image.new.what"_k, Json{{"name", view_.newDocName}, {"size", view_.newDocSize}}));
+        note(ui, "what", Text("editor.image.new.what"_k, Json{{"name", view_.newDocName}, {"size", view_.newDocSize}}));
         if (push(ui, nodes_, "create", "img:new:create",
                  button_of("editor.image.new.create"_k, {}, host.editable && !view_.newDocName.empty(),
                            host.editable ? Text("editor.image.new.needName"_k) : playing_reason())) ||
@@ -557,8 +554,8 @@ void ImagePanel::resize_popup(Ui& ui, const ImageHost& host, const std::string& 
     }
     if (apply && host.edited) {
         resizeOpen_.clear();
-        host.edited(m.resize_canvas(view_.resizeWidth, view_.resizeHeight,
-                                    kAnchors[std::clamp(view_.resizeAnchor, 0, 8)], ""));
+        host.edited(
+            m.resize_canvas(view_.resizeWidth, view_.resizeHeight, kAnchors[std::clamp(view_.resizeAnchor, 0, 8)], ""));
         ui.invalidate();
     }
 }
@@ -618,8 +615,8 @@ void ImagePanel::options(Ui& ui, const ImageHost& host) {
             if (r.changed || r.cancelled) view_.brush.color = r.value;
         }
         // The palette's own button has the shortcut when there is a palette.
-        toolui::ButtonProps swap = button_of("editor.image.swap"_k, "editor.image.swapTip"_k, editable,
-                                             playing_reason());
+        toolui::ButtonProps swap =
+            button_of("editor.image.swap"_k, "editor.image.swapTip"_k, editable, playing_reason());
         if (m.palette().empty()) swap.shortcut = {UiKey::X};
         if (push(ui, nodes_, "swap", "img:swap", swap)) {
             std::swap(view_.brush.paletteIndex, view_.secondaryIndex);
@@ -629,10 +626,10 @@ void ImagePanel::options(Ui& ui, const ImageHost& host) {
     };
     const auto tolerance = [&] {
         track("img:tolerance", area + "tolerance");
-        view_.wand.tolerance = static_cast<int>(std::lround(std::clamp(
-            slid(ui, "tolerance", "editor.image.tolerance"_k, view_.wand.tolerance, 0, 255, 1, 160.0f, editable,
-                 playing_reason()),
-            0.0, 255.0)));
+        view_.wand.tolerance = static_cast<int>(
+            std::lround(std::clamp(slid(ui, "tolerance", "editor.image.tolerance"_k, view_.wand.tolerance, 0, 255, 1,
+                                        160.0f, editable, playing_reason()),
+                                   0.0, 255.0)));
     };
     switch (view_.tool) {
         case ImageTool::Brush:
@@ -649,15 +646,15 @@ void ImagePanel::options(Ui& ui, const ImageHost& host) {
             track("img:brush:opacity", area + "opacity");
             view_.brush.opacity =
                 slid(ui, "opacity", "editor.image.opacity"_k, view_.brush.opacity, 0, 1, 0.01, 130.0f, soft, why);
-            toolui::ButtonProps smaller = button_of("editor.image.smaller"_k, "editor.image.smallerTip"_k, editable,
-                                                    playing_reason());
+            toolui::ButtonProps smaller =
+                button_of("editor.image.smaller"_k, "editor.image.smallerTip"_k, editable, playing_reason());
             smaller.shortcut = {UiKey::LeftBracket};
             if (push(ui, nodes_, "smaller", "img:brush:smaller", smaller)) {
                 view_.brush.size = std::max(1.0, std::floor(view_.brush.size * 0.8 - 0.5));
                 ui.invalidate();
             }
-            toolui::ButtonProps larger = button_of("editor.image.larger"_k, "editor.image.largerTip"_k, editable,
-                                                   playing_reason());
+            toolui::ButtonProps larger =
+                button_of("editor.image.larger"_k, "editor.image.largerTip"_k, editable, playing_reason());
             larger.shortcut = {UiKey::RightBracket};
             if (push(ui, nodes_, "larger", "img:brush:larger", larger)) {
                 view_.brush.size = std::min(256.0, std::ceil(view_.brush.size * 1.25 + 0.5));
@@ -672,8 +669,8 @@ void ImagePanel::options(Ui& ui, const ImageHost& host) {
         case ImageTool::Wand:
             tolerance();
             track("img:contiguous", area + "contiguous");
-            view_.wand.contiguous = tick(ui, "contiguous", "editor.image.contiguous"_k,
-                                         "editor.image.contiguousTip"_k, view_.wand.contiguous);
+            view_.wand.contiguous = tick(ui, "contiguous", "editor.image.contiguous"_k, "editor.image.contiguousTip"_k,
+                                         view_.wand.contiguous);
             break;
         case ImageTool::Transform: {
             if (!m.transforming()) {
@@ -772,8 +769,8 @@ void ImagePanel::options(Ui& ui, const ImageHost& host) {
     };
     edit("all", "img:sel:all", "editor.image.selection.all"_k, "editor.image.selection.allTip"_k, {UiKey::A, true},
          [&] { return m.select_all(); });
-    edit("none", "img:sel:none", "editor.image.selection.none"_k, "editor.image.selection.noneTip"_k,
-         {UiKey::D, true}, [&] { return m.deselect(); });
+    edit("none", "img:sel:none", "editor.image.selection.none"_k, "editor.image.selection.noneTip"_k, {UiKey::D, true},
+         [&] { return m.deselect(); });
     edit("invert", "img:sel:invert", "editor.image.selection.invert"_k, {}, {}, [&] { return m.selection_invert(); });
     track("img:sel:px", row + "px");
     const toolui::NumberFieldResult px =
@@ -825,8 +822,8 @@ void ImagePanel::light_row(Ui& ui, const ImageHost& host) {
         for (const ImageLayerRow& r : m.layer_rows()) {
             if (r.isGroup) continue;
             const std::string name = std::string(static_cast<std::size_t>(r.depth) * 2, ' ') + r.name;
-            layers.push_back({r.path, r.visible ? literal_text(name)
-                                                : Text("editor.image.light.hidden"_k, Json{{"name", name}})});
+            layers.push_back(
+                {r.path, r.visible ? literal_text(name) : Text("editor.image.light.hidden"_k, Json{{"name", name}})});
         }
         toolui::DropDownProps layer;
         layer.name = "editor.image.light.layer"_k;
@@ -849,8 +846,8 @@ void ImagePanel::light_row(Ui& ui, const ImageHost& host) {
             ui.invalidate();
         }
         track("img:light:height", area + "height");
-        view_.litHeight = static_cast<float>(
-            slid(ui, "height", "editor.image.light.height"_k, view_.litHeight, 4, 400, 1, 120.0f));
+        view_.litHeight =
+            static_cast<float>(slid(ui, "height", "editor.image.light.height"_k, view_.litHeight, 4, 400, 1, 120.0f));
         track("img:light:strength", area + "strength");
         view_.litIntensity = static_cast<float>(
             slid(ui, "strength", "editor.image.light.strength"_k, view_.litIntensity, 0, 4, 0.1, 110.0f));
@@ -901,12 +898,17 @@ void ImagePanel::palette(Ui& ui, const ImageHost& host) {
         picture->width = picture->height = side;
         picture->ops.push_back({toolui::CanvasOp::Kind::Box, c, 0.0f, 1.0f, {Vec2{0, 0}, Vec2{side, side}}});
         if (view_.secondaryIndex == i)
-            picture->ops.push_back({toolui::CanvasOp::Kind::Border, theme.color(toolui::ColorRole::Text), 0.0f,
-                                    std::round(scale), {Vec2{3 * scale, 3 * scale},
-                                                        Vec2{side - 6 * scale, side - 6 * scale}}});
+            picture->ops.push_back({toolui::CanvasOp::Kind::Border,
+                                    theme.color(toolui::ColorRole::Text),
+                                    0.0f,
+                                    std::round(scale),
+                                    {Vec2{3 * scale, 3 * scale}, Vec2{side - 6 * scale, side - 6 * scale}}});
         if (view_.brush.paletteIndex == i)
-            picture->ops.push_back({toolui::CanvasOp::Kind::Border, theme.color(toolui::ColorRole::SelectedLine), 0.0f,
-                                    std::round(2 * scale), {Vec2{0, 0}, Vec2{side, side}}});
+            picture->ops.push_back({toolui::CanvasOp::Kind::Border,
+                                    theme.color(toolui::ColorRole::SelectedLine),
+                                    0.0f,
+                                    std::round(2 * scale),
+                                    {Vec2{0, 0}, Vec2{side, side}}});
         swatch.canvas = std::move(picture);
         track("img:palette:" + std::to_string(i), area + key);
         const std::string id = ui.child_id(key);
@@ -1092,9 +1094,9 @@ void ImagePanel::frames(Ui& ui, const ImageHost& host) {
         };
         if (first > 0) room("before", first);
         for (int f = first; f < last; ++f) {
-            toolui::ButtonProps p = button_of(literal_text(std::to_string(f)),
-                                              Text("editor.image.frames.frameTip"_k,
-                                                   Json{{"n", f}, {"ms", m.frame_duration(f)}}));
+            toolui::ButtonProps p =
+                button_of(literal_text(std::to_string(f)),
+                          Text("editor.image.frames.frameTip"_k, Json{{"n", f}, {"ms", m.frame_duration(f)}}));
             p.style = toolui::ButtonStyle::Toggle;
             p.on = f == frame;
             p.layout = sized(pitch);
@@ -1120,12 +1122,13 @@ void ImagePanel::frames(Ui& ui, const ImageHost& host) {
     };
     change("add", "img:frame:add", "editor.image.frames.add"_k, "editor.image.frames.addTip"_k, true, {},
            [&] { return m.add_frame(false); });
-    change("duplicate", "img:frame:duplicate", "editor.image.frames.duplicate"_k,
-           "editor.image.frames.duplicateTip"_k, true, {}, [&] { return m.add_frame(true); });
+    change("duplicate", "img:frame:duplicate", "editor.image.frames.duplicate"_k, "editor.image.frames.duplicateTip"_k,
+           true, {}, [&] { return m.add_frame(true); });
     change("delete", "img:frame:delete", "editor.image.frames.delete"_k, "editor.image.frames.deleteTip"_k,
            count >= 2 && animated, "editor.image.frames.one"_k, [&] { return m.remove_frame(m.frame()); });
     change("earlier", "img:frame:left", "editor.image.frames.earlier"_k, "editor.image.frames.earlierTip"_k,
-           animated && m.frame() > 0, "editor.image.frames.isFirst"_k, [&] { return m.move_frame(m.frame(), m.frame() - 1); });
+           animated && m.frame() > 0, "editor.image.frames.isFirst"_k,
+           [&] { return m.move_frame(m.frame(), m.frame() - 1); });
     change("later", "img:frame:right", "editor.image.frames.later"_k, "editor.image.frames.laterTip"_k,
            animated && m.frame() + 1 < count, "editor.image.frames.isLast"_k,
            [&] { return m.move_frame(m.frame(), m.frame() + 1); });

@@ -277,8 +277,7 @@ void Editor::at_section_I2(AtScript& at) {
             const ImageLayer* L = m.layer(image_view().litLayer);
             at_check(image_view().lit && L && L->name == "normal" && !L->visible,
                      "the Light toggle picked the hidden normal layer as the normal map");
-            at_check(image_view().litDrawn && image_view().litWhy.empty(),
-                     "...and the canvas draws the lit picture");
+            at_check(image_view().litDrawn && image_view().litWhy.empty(), "...and the canvas draws the lit picture");
             NormalLight light;
             light.x = double(image_view().litX);
             light.y = double(image_view().litY);
@@ -332,8 +331,7 @@ void Editor::at_section_I2(AtScript& at) {
         });
         click_widget("img:light");
         step(4, [this, is] {
-            at_check(!image_view().lit && !image_view().litDrawn,
-                     "turning Light off shows the plain picture again");
+            at_check(!image_view().lit && !image_view().litDrawn, "turning Light off shows the plain picture again");
             at_check(undo_depth() == is->undo, "...and the whole preview left the undo stack alone");
         });
 
@@ -360,14 +358,13 @@ void Editor::at_section_I2(AtScript& at) {
             at_check(image_provider().no_inpaint().empty() && image_provider().no_generate().empty(),
                      "with a provider that can inpaint, both provider actions are on");
             pv->undo = undo_depth();
-            image_provider().prompt = "a round window";  // before the dialog: its box keeps a copy while it has the focus
+            image_provider().prompt =
+                "a round window";  // before the dialog: its box keeps a copy while it has the focus
         });
         click_widget("img:provider:inpaint");
         wait_until([this] { return at_visible("img:provider:prompt") && at_visible("img:provider:go"); });
         click_widget("img:provider:go");
-        wait_until([this, pv] {
-            return !image_provider().busy() && image_->layer_rows().size() == pv->layers + 1;
-        });
+        wait_until([this, pv] { return !image_provider().busy() && image_->layer_rows().size() == pv->layers + 1; });
         step(3, [this, pv] {
             ImageModel& m = *image_;
             const ImageLayer* L = m.layer(m.selected_layer());
@@ -455,9 +452,7 @@ void Editor::at_section_L3(AtScript& at) {
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
         };
         // The document is still the one this section opened (a result is never applied to another scene's panel).
-        auto current = [this, docPath] {
-            return image_ && image_->is_open() && image_->path() == docPath;
-        };
+        auto current = [this, docPath] { return image_ && image_->is_open() && image_->path() == docPath; };
         auto pixel = [this](int x, int y) -> Color { return image_->picture().pixel(x, y); };
         auto is_rgb = [](const Color& c, float r, float g, float b) {
             return std::fabs(c.r - r) < 0.02f && std::fabs(c.g - g) < 0.02f && std::fabs(c.b - b) < 0.02f &&
@@ -506,7 +501,9 @@ void Editor::at_section_L3(AtScript& at) {
         click_widget("img:grid");
         step(3, [this] { at_check(image_view().gridDrawn, "...and on again"); });
         click_widget("img:tiled");
-        step(3, [this] { at_check(image_view().tiled && image_view().tiledDrawn, "the Tiled toggle draws the neighbour copies"); });
+        step(3, [this] {
+            at_check(image_view().tiled && image_view().tiledDrawn, "the Tiled toggle draws the neighbour copies");
+        });
         click_widget("img:tiled");
         step(3, [this] { at_check(!image_view().tiled && !image_view().tiledDrawn, "...and off again"); });
 
@@ -528,12 +525,9 @@ void Editor::at_section_L3(AtScript& at) {
             at_check(undo_depth() == ls->undo + 1, "...as ONE undo step");
         });
         step(2, [this] { undo(); });
-        step(3, [this, current] {
-            at_check(current() && image_->palette().size() == 3, "Undo took the colour away");
-        });
+        step(3, [this, current] { at_check(current() && image_->palette().size() == 3, "Undo took the colour away"); });
         step(2, [this] { redo(); });
-        step(3,
-             [this, current] { at_check(current() && image_->palette().size() == 4, "Redo brought it back"); });
+        step(3, [this, current] { at_check(current() && image_->palette().size() == 4, "Redo brought it back"); });
 
         // ---- primary and secondary colours
         click_widget("img:palette:1");
@@ -643,8 +637,7 @@ void Editor::at_section_L3(AtScript& at) {
         wait_until([this] { return at_visible("img:resize:apply"); });
         click_widget("img:resize:apply");
         step(4, [this, current, rs] {
-            at_check(current() && image_->width() == rs->w && image_->height() == rs->h &&
-                         undo_depth() == rs->depth,
+            at_check(current() && image_->width() == rs->w && image_->height() == rs->h && undo_depth() == rs->depth,
                      "Resize with the unchanged size does nothing");
             at_check(at_visible("img:resize:apply") && !at_enabled("img:resize:apply"),
                      "...and the popup stays open with its Resize button disabled");

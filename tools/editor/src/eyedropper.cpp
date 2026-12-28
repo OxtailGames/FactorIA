@@ -47,8 +47,7 @@ void Editor::answer_eyedropper() {
         if (ImagePanel* panel = image_panel(); panel && image_ && shell_->shown("image"))
             if (std::optional<Color> c = panel->sample(shell_->ui(), *image_, pixel)) return c;
         // The viewport as the last frames drew it; one that is not in sight has no picture to read.
-        if (!engine_ || !engine_->renderer() || vpImageFrame_ == 0 || vpImageFrame_ + 1 < uiFrame_)
-            return std::nullopt;
+        if (!engine_ || !engine_->renderer() || vpImageFrame_ == 0 || vpImageFrame_ + 1 < uiFrame_) return std::nullopt;
         if (!read) {
             read = true;
             std::string error;

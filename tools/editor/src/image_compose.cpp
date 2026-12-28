@@ -11,7 +11,12 @@ namespace fa::editor {
 
 namespace {
 
-std::uint8_t byte_of(float v) { return std::uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
+// std::lround of a value that is not negative, without the library call: this runs for every pixel of a stroke.
+std::uint8_t byte_of(float v) {
+    const float scaled = std::clamp(v, 0.0f, 1.0f) * 255.0f;
+    const int whole = static_cast<int>(scaled);
+    return static_cast<std::uint8_t>(scaled - static_cast<float>(whole) >= 0.5f ? whole + 1 : whole);
+}
 
 void read_pixel(const Image& img, int x, int y, float* p) {
     if (x < 0 || y < 0 || x >= img.width || y >= img.height) {
@@ -72,10 +77,15 @@ void compose_live_rect(const ImageStack& stack, const Image& source, int x, int 
                 float under[4];
                 read_pixel(level.below, cx, cy, under);
                 acc[3] *= level.opacity;
-                if (acc[3] > 0.0f) composite_image_pixel(level.blend, under, acc, under);
-                float over[4];
-                read_pixel(level.above, cx, cy, over);
-                if (over[3] > 0.0f) composite_image_pixel(ImageBlend::Normal, under, over, under);
+                if (level.blend == ImageBlend::Normal && acc[3] >= 1.0f)
+                    std::copy_n(acc, 4, under);  // opaque: nothing under it shows
+                else if (acc[3] > 0.0f)
+                    composite_image_pixel(level.blend, under, acc, under);
+                if (!level.above.empty()) {
+                    float over[4];
+                    read_pixel(level.above, cx, cy, over);
+                    if (over[3] > 0.0f) composite_image_pixel(ImageBlend::Normal, under, over, under);
+                }
                 std::copy_n(under, 4, acc);
             }
             std::uint8_t* p = &out.rgba[(std::size_t(cy) * out.width + cx) * 4];

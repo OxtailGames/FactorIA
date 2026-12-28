@@ -222,13 +222,8 @@ Text art_why(bool editable, bool haveLayer, bool animated) {
 
 // ------------------------------------------------------------------------------------------------------- made and unmade --
 ImagePanel::ImagePanel(PictureStore& pictures, bool threaded)
-    : store_(pictures),
-      feed_(pictures, threaded),
-      tintPicture_(pictures),
-      terrainPicture_(pictures),
-      litPicture_(pictures),
-      tree_(std::make_unique<Tree>()),
-      thumbSource_(std::make_shared<ThumbSource>()),
+    : store_(pictures), feed_(pictures, threaded), tintPicture_(pictures), terrainPicture_(pictures),
+      litPicture_(pictures), tree_(std::make_unique<Tree>()), thumbSource_(std::make_shared<ThumbSource>()),
       threaded_(threaded) {
     FileThumbnails::Textures textures;
     textures.make = [this](const Image& image, std::uint32_t& texture, std::uint32_t& view) {
@@ -325,20 +320,18 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
         words(ui, "title", "editor.image.layers.title"_k, false);
         ui.spacer("gap", 1.0f);
         const std::string addId = ui.child_id("add");
-        toolui::ButtonProps add = button_of("editor.image.layers.add"_k, "editor.image.layers.addTip"_k, editable,
-                                            playing_reason());
+        toolui::ButtonProps add =
+            button_of("editor.image.layers.add"_k, "editor.image.layers.addTip"_k, editable, playing_reason());
         add.icon = toolui::Icon::Add;
         add.compactable = true;
         if (push(ui, nodes_, "add", "img:layer:add", add)) addMenu_ = addMenu_ == "layer" ? "" : "layer";
         if (push(ui, nodes_, "duplicate", "img:layer:duplicate",
-                 bare(toolui::Icon::Duplicate, "editor.image.layers.duplicate"_k,
-                      "editor.image.layers.duplicateTip"_k, editable && have,
-                      editable ? Text("editor.image.layers.selectFirst"_k) : playing_reason())))
+                 bare(toolui::Icon::Duplicate, "editor.image.layers.duplicate"_k, "editor.image.layers.duplicateTip"_k,
+                      editable && have, editable ? Text("editor.image.layers.selectFirst"_k) : playing_reason())))
             host.edited(m.duplicate_layer(selected));
         if (push(ui, nodes_, "remove", "img:layer:remove",
                  bare(toolui::Icon::Delete, "editor.image.layers.remove"_k, "editor.image.layers.removeTip"_k,
-                      editable && have,
-                      editable ? Text("editor.image.layers.selectFirst"_k) : playing_reason())))
+                      editable && have, editable ? Text("editor.image.layers.selectFirst"_k) : playing_reason())))
             host.edited(m.remove_layer(selected));
         if (addMenu_ == "layer" && editable) {
             toolui::PopoverProps p;
@@ -405,8 +398,8 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
                       visible ? Text("editor.image.layers.hide"_k) : Text("editor.image.layers.show"_k),
                       "editor.image.layers.eyeTip"_k, editable, playing_reason())))
             act = [&host, &m, key, visible] {
-                host.edited(m.set_layer(key, Json::object({{"visible", !visible}}),
-                                        visible ? "Hide layer" : "Show layer"));
+                host.edited(
+                    m.set_layer(key, Json::object({{"visible", !visible}}), visible ? "Hide layer" : "Show layer"));
             };
         dim(u, "kind", literal_text(badge_of(l->kind)), kBadge);
 
@@ -417,7 +410,8 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
         picture->width = px;
         picture->height = before.h > 0.0f ? before.h : px;
         const float cell = std::max(1.0f, std::round(5.0f * u.scale()));
-        picture->checkers.push_back({{0, 0, picture->width, picture->height}, cell,
+        picture->checkers.push_back({{0, 0, picture->width, picture->height},
+                                     cell,
                                      u.theme().color(toolui::ColorRole::CheckerA),
                                      u.theme().color(toolui::ColorRole::CheckerB)});
         if (t && t->width > 0 && t->height > 0) {
@@ -589,11 +583,11 @@ void ImagePanel::art_tools(Ui& ui, const ImageHost& host) {
                         ui.close();
                         return n.changed ? static_cast<int>(std::clamp(n.value, double(least), 4096.0)) : value;
                     };
-                    view_.gridMinCell = cells("min", "img:art:mincell", "editor.image.art.smallest"_k,
-                                              view_.gridMinCell, 2);
-                    view_.gridMaxCell = std::max(
-                        view_.gridMinCell, cells("max", "img:art:maxcell", "editor.image.art.largest"_k,
-                                                 view_.gridMaxCell, view_.gridMinCell));
+                    view_.gridMinCell =
+                        cells("min", "img:art:mincell", "editor.image.art.smallest"_k, view_.gridMinCell, 2);
+                    view_.gridMaxCell =
+                        std::max(view_.gridMinCell, cells("max", "img:art:maxcell", "editor.image.art.largest"_k,
+                                                          view_.gridMaxCell, view_.gridMinCell));
                     NodeDesc row;
                     row.kind = "box";
                     row.layout = line_of();
@@ -641,21 +635,19 @@ void ImagePanel::art_tools(Ui& ui, const ImageHost& host) {
             if (g.found) {
                 track("img:art:grid", ui.child_id("found"));
                 words(ui, "found",
-                      Text("editor.image.art.grid"_k,
-                           Json::object({{"w", std::format("{:.4g}", g.cellWidth)},
-                                         {"h", std::format("{:.4g}", g.cellHeight)},
-                                         {"x", std::format("{:.4g}", g.offsetX)},
-                                         {"y", std::format("{:.4g}", g.offsetY)},
-                                         {"columns", g.columns},
-                                         {"rows", g.rows},
-                                         {"confidence", std::format("{:.2f}", g.confidence)},
-                                         {"method", g.method}})),
+                      Text("editor.image.art.grid"_k, Json::object({{"w", std::format("{:.4g}", g.cellWidth)},
+                                                                    {"h", std::format("{:.4g}", g.cellHeight)},
+                                                                    {"x", std::format("{:.4g}", g.offsetX)},
+                                                                    {"y", std::format("{:.4g}", g.offsetY)},
+                                                                    {"columns", g.columns},
+                                                                    {"rows", g.rows},
+                                                                    {"confidence", std::format("{:.2f}", g.confidence)},
+                                                                    {"method", g.method}})),
                       true);
                 const bool palette = !m.palette().entries.empty();
                 if (button("snap", "img:art:snap", "editor.image.art.snap"_k,
                            palette ? Text("editor.image.art.snapTip"_k) : Text("editor.image.art.noPalette"_k),
-                           editable && palette,
-                           editable ? Text("editor.image.art.noPalette"_k) : playing_reason()))
+                           editable && palette, editable ? Text("editor.image.art.noPalette"_k) : playing_reason()))
                     done(m.to_pixel_art_auto(options));
             } else {
                 track("img:art:nogrid", ui.child_id("nogrid"));
@@ -867,23 +859,21 @@ void ImagePanel::inspector(Ui& ui, const ImageHost& host) {
               [](double v) { return Json::object({{"size", static_cast<float>(v)}}); });
     }
     if (layer.kind == ImageLayerKind::Gradient) {
-        slide("angle", "editor.image.insp.angle"_k, layer.gradient.angle, 0.0, 360.0, 0, "deg", [](double v) {
-            return Json::object({{"gradient", Json::object({{"angle", static_cast<float>(v)}})}});
-        });
+        slide("angle", "editor.image.insp.angle"_k, layer.gradient.angle, 0.0, 360.0, 0, "deg",
+              [](double v) { return Json::object({{"gradient", Json::object({{"angle", static_cast<float>(v)}})}}); });
         words(ui, "stops",
               Text("editor.image.insp.stops"_k, Json::object({{"n", static_cast<int>(layer.gradient.stops.size())}})),
               true, true);
     }
     if (layer.kind == ImageLayerKind::Pixels || layer.kind == ImageLayerKind::Indexed) {
         if (layer.hasCels)
-            words(ui, "source", Text("editor.image.insp.cels"_k, Json::object({{"source", layer.source}})), true,
-                  true);
+            words(ui, "source", Text("editor.image.insp.cels"_k, Json::object({{"source", layer.source}})), true, true);
         else if (!layer.source.empty())
             words(ui, "source", literal_text(layer.source), true, true);
     }
     if (layer.kind == ImageLayerKind::Svg) {
-        words(ui, "source",
-              layer.source.empty() ? Text("editor.image.insp.inlineSvg"_k) : literal_text(layer.source), true, true);
+        words(ui, "source", layer.source.empty() ? Text("editor.image.insp.inlineSvg"_k) : literal_text(layer.source),
+              true, true);
         if (push(ui, nodes_, "vector", "img:insp:edit_vector",
                  button_of("editor.image.insp.editVector"_k, "editor.image.insp.editVectorTip"_k, host.editable,
                            playing_reason())) &&
@@ -977,13 +967,12 @@ void ImagePanel::operations(Ui& ui, const ImageHost& host, bool effect) {
             const bool up = push(ui, nodes_, "up", test + ":up",
                                  bare(toolui::Icon::ChevronUp, "editor.image.ops.up"_k, "editor.image.ops.upTip"_k,
                                       i > 0, "editor.image.ops.first"_k));
-            const bool down =
-                push(ui, nodes_, "down", test + ":down",
-                     bare(toolui::Icon::ChevronDown, "editor.image.ops.down"_k, "editor.image.ops.downTip"_k,
-                          i + 1 < count, "editor.image.ops.last"_k));
-            const bool remove = push(ui, nodes_, "remove", test + ":remove",
-                                     bare(toolui::Icon::Close, "editor.image.ops.remove"_k,
-                                          "editor.image.ops.removeTip"_k));
+            const bool down = push(ui, nodes_, "down", test + ":down",
+                                   bare(toolui::Icon::ChevronDown, "editor.image.ops.down"_k,
+                                        "editor.image.ops.downTip"_k, i + 1 < count, "editor.image.ops.last"_k));
+            const bool remove =
+                push(ui, nodes_, "remove", test + ":remove",
+                     bare(toolui::Icon::Close, "editor.image.ops.remove"_k, "editor.image.ops.removeTip"_k));
             ui.close();
             if (up || down || remove) {
                 if (up) host.edited(m.move_operation(path, effect, i, i - 1));
@@ -1138,8 +1127,8 @@ void ImagePanel::operations(Ui& ui, const ImageHost& host, bool effect) {
                             cancelled |= r.cancelled;
                         }
                         if (changed && !cancelled)
-                            preview(Json::array({static_cast<float>(v[0]), static_cast<float>(v[1]),
-                                                 static_cast<float>(v[2])}));
+                            preview(Json::array(
+                                {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])}));
                         ended(committed, cancelled);
                         break;
                     }

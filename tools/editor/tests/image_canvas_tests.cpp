@@ -5,12 +5,14 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 
 #include "doctest.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/image_paint.h"
 #include "image_feed.h"
@@ -207,7 +209,7 @@ TEST_CASE("a stroke painted point by point is the stroke painted at once") {
     ImageSelection selection(90, 60, 255);
     for (int y = 0; y < 60; ++y)
         for (int x = 40; x < 50; ++x) selection.ref(x, y) = 100;
-    const std::vector<std::pair<double, double>> points = {{5, 5},   {30.5, 12}, {31, 13}, {60, 50},
+    const std::vector<std::pair<double, double>> points = {{5, 5},   {30.5, 12},  {31, 13}, {60, 50},
                                                            {20, 40}, {20, 40.25}, {85, 3}};
     TileGrid tiles;
     tiles.on = true;
@@ -308,6 +310,54 @@ TEST_CASE("a cancelled stroke gives the canvas its pixels back; an indexed layer
     REQUIRE(q.model->end_stroke().ok);
     q.settle();
     CHECK(worst_difference(live, q.exact()) == 0);
+}
+
+TEST_CASE("an opaque stroke shows as the command writes it; a file changing around the layer makes a new stack") {
+    Project p;
+    make_layers(p, 120, 2, 2);
+    const stdfs::path other = p.dir / "assets" / "art" / "other.png";
+    const auto write = [&](const Image& img) {
+        const std::vector<std::uint8_t> png = encode_png(img);
+        std::ofstream out(other, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    };
+    write(noise(120, 120, 7));
+    CommandResult r = p.registry.call(
+        "image.layer.add",
+        Json::object(
+            {{"path", kDoc},
+             {"layer", Json::object({{"kind", "pixels"}, {"name", "other"}, {"source", "assets/art/other.png"}})}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(p.model->reload());
+    p.model->select_layer("2");
+    REQUIRE(p.model->layer("2")->name == "pixels");
+    p.settle();
+
+    ImageBrushSettings solid = brush(20);
+    solid.hardness = 1;
+    solid.opacity = 1;
+    REQUIRE(p.model->begin_stroke(false, solid, 30, 30));
+    p.feed->update(*p.model);
+    p.model->stroke_to(90, 80);
+    p.feed->update(*p.model);
+    CHECK(p.feed->live());
+    const Image live = p.store.drawn(p.feed->picture());
+    REQUIRE(p.model->end_stroke().ok);
+    p.settle();
+    CHECK(worst_difference(live, p.exact()) <= 3);
+
+    const std::string key = p.model->stack_key();
+    REQUIRE_FALSE(key.empty());
+    p.model->select_layer("0");
+    p.model->select_layer("2");
+    CHECK(p.model->stack_key() == key);  // nothing changed: the same stack
+    Image flat;
+    flat.width = flat.height = 120;
+    flat.rgba.assign(std::size_t(120) * 120 * 4, 255);  // another size on disk, whatever the file clock says
+    write(flat);
+    REQUIRE(p.model->poll_external());
+    p.model->select_layer("2");
+    CHECK(p.model->stack_key() != key);
 }
 
 TEST_CASE("a layer the stack cannot hold is composed whole and still reaches the canvas; so does a moved layer") {

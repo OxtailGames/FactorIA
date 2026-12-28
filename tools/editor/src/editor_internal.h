@@ -142,7 +142,7 @@ struct sapp_event;
 
 namespace fa::editor {
 
-struct AtScript;  // the autotest's script under construction (autotest_common.h)
+struct AtScript;   // the autotest's script under construction (autotest_common.h)
 struct ImageDock;  // image_editor.cpp
 struct ImageHost;  // image_panel.h
 struct ImageViewState;
@@ -1001,7 +1001,7 @@ public:
     void declare_image_panel();
     void update_image_panel();
     void track_image();
-    bool image_focused() const;  // the keyboard is in the panel: Ctrl+S saves the image
+    bool image_focused() const;                        // the keyboard is in the panel: Ctrl+S saves the image
     bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
@@ -1013,8 +1013,8 @@ public:
     Eyedropper eyedropper_;
     std::uint64_t vpImageFrame_ = 0;  // the uiFrame_ that last drew the viewport's picture
     void image_save();
-    Vec2 image_screen_pos(float x, float y) const;        // of a pixel of the picture; the autotest drives the canvas
-    void open_art_check(const std::string& picture);      // shows the panel and checks `picture` (project-relative)
+    Vec2 image_screen_pos(float x, float y) const;    // of a pixel of the picture; the autotest drives the canvas
+    void open_art_check(const std::string& picture);  // shows the panel and checks `picture` (project-relative)
     std::unique_ptr<ImageModel> image_;
     std::shared_ptr<ImageDock> imageDock_;
     bool showImage_ = false;

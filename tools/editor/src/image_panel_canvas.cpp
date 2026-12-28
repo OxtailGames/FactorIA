@@ -102,10 +102,10 @@ void ImagePanel::fit(const ImageModel& model, float width, float height) {
     float z = std::min((width - 24.0f) / iw, (height - 24.0f) / ih);
     if (z >= 1.0f) z = std::floor(z);  // whole pixels when enlarging: pixel art stays crisp
     view_.zoom = std::clamp(z, kMinZoom, kMaxZoom);
-    view_.panX = (width - iw * view_.zoom) * 0.5f +
-                 (repeat - 1.0f) * 0.5f * static_cast<float>(model.width()) * view_.zoom;
-    view_.panY = (height - ih * view_.zoom) * 0.5f +
-                 (repeat - 1.0f) * 0.5f * static_cast<float>(model.height()) * view_.zoom;
+    view_.panX =
+        (width - iw * view_.zoom) * 0.5f + (repeat - 1.0f) * 0.5f * static_cast<float>(model.width()) * view_.zoom;
+    view_.panY =
+        (height - ih * view_.zoom) * 0.5f + (repeat - 1.0f) * 0.5f * static_cast<float>(model.height()) * view_.zoom;
 }
 
 void ImagePanel::zoom_at(float factor, float x, float y) {
@@ -279,7 +279,7 @@ void ImagePanel::press(const ImageHost& host, const toolui::FieldInput& in) {
                 const auto local = Rot(t.rotate).inverse(fx - cx, fy - cy);
                 const double sx = std::max(0.01, t.scaleX), sy = std::max(0.01, t.scaleY);
                 drag_ = std::abs(local.first) <= hw * sx && std::abs(local.second) <= hh * sy ? Drag::TransformMove
-                                                                                             : Drag::TransformRotate;
+                                                                                              : Drag::TransformRotate;
             }
             break;
         }
@@ -328,8 +328,7 @@ void ImagePanel::move(const ImageHost& host, float fx, float fy, std::uint8_t mo
         }
         case Drag::TransformRotate: {
             const ImageModel::TransformState t = m.transform();
-            const double angle =
-                std::atan2(fy - (t.pivotY + t.dy), fx - (t.pivotX + t.dx)) * 180.0 / std::numbers::pi;
+            const double angle = std::atan2(fy - (t.pivotY + t.dy), fx - (t.pivotX + t.dx)) * 180.0 / std::numbers::pi;
             double rotate = tfStartRotate_ + (angle - tfStartAngle_);
             if (shift) rotate = std::round(rotate / 15.0) * 15.0;
             m.set_transform(t.scaleX, t.scaleY, rotate, t.flipH, t.flipV, t.dx, t.dy);
@@ -506,7 +505,8 @@ bool ImagePanel::upload_overlays(const ImageHost& host) {
         terrainPicture_.resize(sheet.width, sheet.height);
         if (!sheet.empty()) {
             terrainPicture_.mark_all();
-            terrainPicture_.upload(sheet, static_cast<std::size_t>(sheet.width) * static_cast<std::size_t>(sheet.height));
+            terrainPicture_.upload(sheet,
+                                   static_cast<std::size_t>(sheet.width) * static_cast<std::size_t>(sheet.height));
         }
     }
     // The picture lit by a layer used as its normal map.
@@ -653,8 +653,8 @@ void ImagePanel::draw(Ui& ui, const ImageHost& host, Canvas& out, float scale, b
             if (len < 0.5f) continue;
             const Vec2 dir{(b.x - a.x) / len, (b.y - a.y) / len};
             // Only the dashes on the canvas: an edge of a large picture at a large zoom is very long.
-            const float from = std::max({0.0f, -(a.x + 4) / (dir.x > 0.5f ? 1.0f : 1e9f),
-                                         -(a.y + 4) / (dir.y > 0.5f ? 1.0f : 1e9f)});
+            const float from =
+                std::max({0.0f, -(a.x + 4) / (dir.x > 0.5f ? 1.0f : 1e9f), -(a.y + 4) / (dir.y > 0.5f ? 1.0f : 1e9f)});
             const float to = std::min(len, from + cw + ch);
             for (float s = std::floor(from / step) * step - phase; s < to; s += step) {
                 const float s0 = std::max(s, 0.0f), s1 = std::min(s + dash, len);
@@ -702,8 +702,8 @@ void ImagePanel::draw(Ui& ui, const ImageHost& host, Canvas& out, float scale, b
             std::vector<Vec2> ring;
             for (int i = 0; i <= 48; ++i) {
                 const float angle = static_cast<float>(i % 48) / 48.0f * 2.0f * std::numbers::pi_v<float>;
-                ring.push_back({r.x + r.w * 0.5f * (1.0f + std::cos(angle)),
-                                r.y + r.h * 0.5f * (1.0f + std::sin(angle))});
+                ring.push_back(
+                    {r.x + r.w * 0.5f * (1.0f + std::cos(angle)), r.y + r.h * 0.5f * (1.0f + std::sin(angle))});
             }
             pen.path(ring, kDark, 3.0f * one);
             pen.path(ring, kLight, one);

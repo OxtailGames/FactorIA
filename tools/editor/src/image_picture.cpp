@@ -77,8 +77,8 @@ void ImagePicture::resize(int width, int height) {
     const int chunkRows = (h_ + maxTexture_ - 1) / maxTexture_;
     for (int cy = 0; cy < chunkRows; ++cy)
         for (int cx = 0; cx < chunkCols_; ++cx)
-            textures_.push_back(
-                store_.make(std::min(maxTexture_, w_ - cx * maxTexture_), std::min(maxTexture_, h_ - cy * maxTexture_)));
+            textures_.push_back(store_.make(std::min(maxTexture_, w_ - cx * maxTexture_),
+                                            std::min(maxTexture_, h_ - cy * maxTexture_)));
     marked_.resize(w_, h_);
     sent_.assign(std::size_t((w_ + kImageTile - 1) / kImageTile) * ((h_ + kImageTile - 1) / kImageTile), 0);
 }

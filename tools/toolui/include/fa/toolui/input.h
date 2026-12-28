@@ -258,8 +258,8 @@ struct FieldInput {
     std::uint8_t modifiers = 0;
     bool repeat = false;
     std::string text;
-    int presses = 0;  // of a Press: 1, 2 (a double one), 3, in the same place and close together
-    Vec2 at;          // of a Press: logical units from the node's top left, where it was on screen
+    int presses = 0;         // of a Press: 1, 2 (a double one), 3, in the same place and close together
+    Vec2 at;                 // of a Press: logical units from the node's top left, where it was on screen
     bool secondary = false;  // of a Press: with the secondary button (Interaction::secondary)
 };
 

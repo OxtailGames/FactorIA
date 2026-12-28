@@ -53,7 +53,8 @@ struct Window {
 
     explicit Window(const char* name, bool withDocument = true)
         : dir(stdfs::temp_directory_path() / name),
-          shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini", {}) {
+          shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini",
+                {}) {
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         register_asset_commands(registry, dir.string());
         model = std::make_unique<ImageModel>(
@@ -69,12 +70,9 @@ struct Window {
             return ok;
         };
         if (withDocument) {
-            const CommandResult r = registry.call(
-                "image.create",
-                Json::object({{"path", kDoc},
-                              {"width", 64},
-                              {"height", 48},
-                              {"layers", Json::array()}}));
+            const CommandResult r =
+                registry.call("image.create",
+                              Json::object({{"path", kDoc}, {"width", 64}, {"height", 48}, {"layers", Json::array()}}));
             REQUIRE_MESSAGE(r.ok, r.error.dump());
             REQUIRE(host.open(kDoc));
             REQUIRE(model->add_layer("pixels").ok);

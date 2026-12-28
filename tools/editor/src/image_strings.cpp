@@ -184,9 +184,8 @@ Json art_strings() {
         {"checkTip",
          "Shows the art check of this picture (assets.check_art on its baked PNG): every rule with its verdict, and a "
          "button for the ones that have a fix."},
-        {"grid",
-         "Grid: cells of {w} x {h} px, offset {x}, {y}, {columns} x {rows} art pixels, confidence {confidence} "
-         "({method})."},
+        {"grid", "Grid: cells of {w} x {h} px, offset {x}, {y}, {columns} x {rows} art pixels, confidence {confidence} "
+                 "({method})."},
         {"snap", "Snap to grid"},
         {"snapTip", "Snaps the layer to this grid and makes the pixel art from it (the same as To pixel art (auto))."},
         {"noPalette",
@@ -217,24 +216,24 @@ Json inspector_strings() {
 }
 
 Json operation_strings() {
-    return Json{{"effects", "Effects"},
-                {"adjustments", "Adjustments"},
-                {"addTip", "Add one to the selected layer."},
-                {"close", "Hide the fields"},
-                {"open", "Show the fields"},
-                {"up", "Move up"},
-                {"upTip", "Apply it earlier."},
-                {"first", "It is the first one."},
-                {"down", "Move down"},
-                {"downTip", "Apply it later."},
-                {"last", "It is the last one."},
-                {"remove", "Remove"},
-                {"removeTip", "Remove it (Ctrl+Z brings it back)."},
-                {"default", "(default)"},
-                {"curveTip", "JSON list. Example: [[0,0],[0.5,0.6],[1,1]]"},
-                {"stopsTip",
-                 "JSON list. Example: [{{\"at\":0,\"color\":\"#000000\"}},{{\"at\":1,\"color\":\"#ffffff\"}}]"},
-                {"none", "None"}};
+    return Json{
+        {"effects", "Effects"},
+        {"adjustments", "Adjustments"},
+        {"addTip", "Add one to the selected layer."},
+        {"close", "Hide the fields"},
+        {"open", "Show the fields"},
+        {"up", "Move up"},
+        {"upTip", "Apply it earlier."},
+        {"first", "It is the first one."},
+        {"down", "Move down"},
+        {"downTip", "Apply it later."},
+        {"last", "It is the last one."},
+        {"remove", "Remove"},
+        {"removeTip", "Remove it (Ctrl+Z brings it back)."},
+        {"default", "(default)"},
+        {"curveTip", "JSON list. Example: [[0,0],[0.5,0.6],[1,1]]"},
+        {"stopsTip", "JSON list. Example: [{{\"at\":0,\"color\":\"#000000\"}},{{\"at\":1,\"color\":\"#ffffff\"}}]"},
+        {"none", "None"}};
 }
 
 Json check_strings() {

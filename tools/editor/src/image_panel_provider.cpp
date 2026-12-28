@@ -63,8 +63,7 @@ void ImagePanel::provider_buttons(Ui& ui, const ImageHost& host) {
                           : layer.empty() ? Text("editor.image.provider.generating"_k, args)
                                           : Text("editor.image.provider.generatingFor"_k, args);
         note(ui, "working", what);
-        if (push(ui, nodes_, "cancel", "img:provider:cancel", button_of("editor.image.provider.cancel"_k)))
-            p.cancel();
+        if (push(ui, nodes_, "cancel", "img:provider:cancel", button_of("editor.image.provider.cancel"_k))) p.cancel();
     } else if (!p.error().empty() && !providerOpen_) {
         track("img:provider:error", ui.child_id("error"));
         note(ui, "error", literal_text(p.error()), false);
@@ -84,10 +83,10 @@ void ImagePanel::provider_dialog(Ui& ui, const ImageHost& host) {
     ImageProvider& p = *host.provider;
     const bool ready = !p.prompt.empty() && !p.busy() && host.editable;
     toolui::DialogProps props;
-    props.title = p.inpaint() ? Text("editor.image.provider.inpaintTitle"_k)
-                              : Text("editor.image.provider.generateTitle"_k);
-    props.message = p.inpaint() ? Text("editor.image.provider.inpaintText"_k)
-                                : Text("editor.image.provider.generateText"_k);
+    props.title =
+        p.inpaint() ? Text("editor.image.provider.inpaintTitle"_k) : Text("editor.image.provider.generateTitle"_k);
+    props.message =
+        p.inpaint() ? Text("editor.image.provider.inpaintText"_k) : Text("editor.image.provider.generateText"_k);
     toolui::DialogButton go;
     go.key = "go";
     go.name = "editor.image.provider.go"_k;

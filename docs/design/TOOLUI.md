@@ -465,7 +465,7 @@ panel that is ported, comes or goes changes both.
 | Profiler | ImGui panel | try and publish |
 | Animation | ImGui panel | opens with its file or the selection |
 | Bone tools | ImGui panel | right panel, with the selection |
-| Image | ImGui panel | opens with its file or the selection |
+| Image | toolkit panel | opens with its file or the selection |
 | Vector | ImGui panel | opens with its file or the selection |
 | Sound | ImGui panel | opens with its file or the selection |
 | Music | ImGui panel | opens with its file or the selection |
@@ -508,8 +508,8 @@ panel that is ported, comes or goes changes both.
 | Validation report | toolkit view | Log |
 | AI reviews | toolkit view | AI Assistant |
 | Play on phone | ImGui window | Devices |
-| Art check | ImGui window | Image |
+| Art check | toolkit view | Image |
 | Animation sheets | ImGui window | Animation |
 | Review | ImGui window | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 9 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 11 of the 56.

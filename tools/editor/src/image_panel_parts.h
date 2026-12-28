@@ -66,14 +66,14 @@ inline toolui::Layout sized(float width) {
 }
 
 // A button of the panel that an autotest knows as `test`.
-inline bool push(toolui::Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key, std::string test,
-          const toolui::ButtonProps& props) {
+inline bool push(toolui::Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key,
+                 std::string test, const toolui::ButtonProps& props) {
     if (!test.empty()) nodes.emplace_back(std::move(test), ui.child_id(key));
     return toolui::button(ui, key, props).clicked;
 }
 
-inline bool toggle(toolui::Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key, std::string test,
-            toolui::Text name, toolui::Text tip, bool on) {
+inline bool toggle(toolui::Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key,
+                   std::string test, toolui::Text name, toolui::Text tip, bool on) {
     toolui::ButtonProps p = button_of(std::move(name), std::move(tip));
     p.style = toolui::ButtonStyle::Toggle;
     p.on = on;
@@ -81,8 +81,8 @@ inline bool toggle(toolui::Ui& ui, std::vector<std::pair<std::string, std::strin
     return toolui::button(ui, key, p).clicked;
 }
 
-inline toolui::NumberFieldResult number(toolui::Ui& ui, std::string_view key, toolui::Text name, double value, double min, double max,
-                                 float width, int decimals, std::string unit = {}) {
+inline toolui::NumberFieldResult number(toolui::Ui& ui, std::string_view key, toolui::Text name, double value,
+                                        double min, double max, float width, int decimals, std::string unit = {}) {
     toolui::NumberFieldProps p;
     p.name = std::move(name);
     p.value = value;
@@ -96,8 +96,8 @@ inline toolui::NumberFieldResult number(toolui::Ui& ui, std::string_view key, to
 }
 
 // A labelled slider of a row.
-inline double slid(toolui::Ui& ui, std::string_view key, toolui::Text name, double value, double min, double max, double step, float width,
-            bool enabled = true, toolui::Text reason = {}) {
+inline double slid(toolui::Ui& ui, std::string_view key, toolui::Text name, double value, double min, double max,
+                   double step, float width, bool enabled = true, toolui::Text reason = {}) {
     toolui::LabelProps l;
     l.text = name;
     l.dim = true;

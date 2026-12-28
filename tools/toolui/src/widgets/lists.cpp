@@ -664,8 +664,7 @@ DropPlace View::place_at(double x, double y) const {
     const std::size_t line = *i / cols_;
     const double part = (y - line_top(line)) / std::max(1.0, line_size(line));
     const bool middle = part >= 0.25 && part <= 0.75;
-    const bool into = spec_.dropInto &&
-                      (!spec_.dropsInto || !*spec_.dropsInto || (*spec_.dropsInto)(model_->key(*i)));
+    const bool into = spec_.dropInto && (!spec_.dropsInto || !*spec_.dropsInto || (*spec_.dropsInto)(model_->key(*i)));
     if (into && (!spec_.dropBetween || middle))
         out = {model_->key(*i), DropSide::Into};
     else if (spec_.dropBetween)

@@ -102,9 +102,7 @@ void Editor::at_section_I4(AtScript& at) {
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
         };
         // The document is still the one this section opened (a result is never applied to another document's panel).
-        auto current = [this](const std::string& doc) {
-            return image_ && image_->is_open() && image_->path() == doc;
-        };
+        auto current = [this](const std::string& doc) { return image_ && image_->is_open() && image_->path() == doc; };
         // Makes a document with one pixels layer "art" that shows `picture`, opens it, selects the layer and unfolds the art tools.
         auto make_doc = [this, is](const std::string& doc, const std::string& source, const Image& picture,
                                    bool palette) {
@@ -145,7 +143,8 @@ void Editor::at_section_I4(AtScript& at) {
         click_widget("img:art:check");
         wait_until([this] { return image_art().open && image_art().ran && at_visible("art:fix:fringe.partial"); });
         step(3, [this, roughDoc] {
-            at_check(image_art().error.empty(), "Check art ran assets.check_art without an error: " + image_art().error);
+            at_check(image_art().error.empty(),
+                     "Check art ran assets.check_art without an error: " + image_art().error);
             at_check(image_art().fail + image_art().warn > 0, "...and found the halo as a problem");
             at_check(image_art().path.find("at-rough") != std::string::npos &&
                          image_art().path.find(".png") != std::string::npos,
@@ -213,9 +212,7 @@ void Editor::at_section_I4(AtScript& at) {
             at_check(undo_depth() == is->undo + 1, "...as ONE undo step of the editor's stack");
         });
         step(2, [this] { undo(); });
-        step(3, [this] {
-            at_check(image_ && image_->layer_rows().size() == 1, "Undo took the pixel art layer away");
-        });
+        step(3, [this] { at_check(image_ && image_->layer_rows().size() == 1, "Undo took the pixel art layer away"); });
     }
 }
 

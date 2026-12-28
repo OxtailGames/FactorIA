@@ -1,4 +1,4 @@
-// The Image panel (docs/editor/EDITOR_PANELS.md, "Image"): the canvas and its tools, the layers, the inspector of a
+// The Image panel (docs/editor/EDITOR_PANELS.md, "Image panel"): the canvas and its tools, the layers, the inspector of a
 // layer, palette, frames, the art tools and the art check. It asks its host for everything else and knows no editor:
 // tools/editor/tests/image_panel_tests.cpp covers it. Every change of a document is a command of the ImageModel.
 #pragma once
@@ -30,8 +30,8 @@ namespace fa::editor {
 inline constexpr int kLitMaxSide = 640;
 
 struct ImageHost {
-    ImageModel* model = nullptr;  // the editor's; the panel does nothing without one
-    bool editable = true;         // false while the game runs
+    ImageModel* model = nullptr;                          // the editor's; the panel does nothing without one
+    bool editable = true;                                 // false while the game runs
     std::function<std::vector<std::string>()> documents;  // the *.image.json of the project, relative
     std::function<bool(const std::string& rel)> open;     // opens one (and calls ImagePanel::opened)
     std::function<CommandResult(const std::string& name, const Json& args)> command;  // the model is told of it
@@ -43,7 +43,7 @@ struct ImageHost {
     std::function<std::string(const std::string& command, const std::string& field)> help;  // of a command's field
     // Another number when files of the project changed: the open document is looked at again. None: at every update.
     std::function<std::uint64_t()> filesRevision;
-    toolui::ColorAt dropper;  // the editor's eyedropper; none: the colour has no button for it
+    toolui::ColorAt dropper;            // the editor's eyedropper; none: the colour has no button for it
     ImageProvider* provider = nullptr;  // none: no buttons of the image provider
 };
 
@@ -57,8 +57,8 @@ struct ImageViewState {
     SelectOp selectOp = SelectOp::Replace;
     float selectionPx = 2;
     bool tint = false;
-    bool nearest = true;  // of the next transform
-    float zoom = 1;       // logical units per pixel of the picture
+    bool nearest = true;       // of the next transform
+    float zoom = 1;            // logical units per pixel of the picture
     float panX = 0, panY = 0;  // of the picture's corner, logical units from the canvas's
     bool fitNext = true;
     bool showGrid = true;
@@ -190,9 +190,9 @@ private:
     bool secondaryDrag_ = false;
     float pressX_ = 0, pressY_ = 0;  // pixels of the picture
     float lastX_ = 0, lastY_ = 0;
-    float mouseX_ = -1, mouseY_ = -1;  // pixel under the pointer, -1: none
-    float pointerX_ = 0, pointerY_ = 0;  // pointer in the canvas, logical
-    int movedX_ = 0, movedY_ = 0;      // of a Move gesture, applied
+    float mouseX_ = -1, mouseY_ = -1;              // pixel under the pointer, -1: none
+    float pointerX_ = 0, pointerY_ = 0;            // pointer in the canvas, logical
+    int movedX_ = 0, movedY_ = 0;                  // of a Move gesture, applied
     std::vector<std::pair<float, float>> points_;  // lasso, polygon
     bool polygonOpen_ = false;
     SelectOp dragOp_ = SelectOp::Replace;
@@ -210,7 +210,7 @@ private:
     double antsPhase_ = 0, antsAt_ = 0, playAt_ = 0, playClock_ = 0;
     std::uint64_t filesSeen_ = 0;
     bool filesLooked_ = false, feeding_ = false, overlaysPending_ = false;
-    bool fed_ = false;  // the last build composed: update() leaves it to the next one
+    bool fed_ = false;     // the last build composed: update() leaves it to the next one
     int shownFrame_ = -1;  // the frame the strip has in sight
     int providerSeconds_ = -1;
 
@@ -229,7 +229,7 @@ private:
     // inspector and popups
     std::string previewing_;  // the field whose drag is being previewed
     std::string newOpen_, resizeOpen_, paletteOpen_;
-    std::string addMenu_;  // which "+ Add" or "..." of the side column is open
+    std::string addMenu_;        // which "+ Add" or "..." of the side column is open
     bool providerOpen_ = false;  // the dialog that asks for the prompt
     std::vector<std::string> recentDocs_;
     std::uint64_t docsRevision_ = 1;

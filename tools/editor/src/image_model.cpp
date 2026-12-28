@@ -835,8 +835,7 @@ ImageRenderOptions ImageModel::render_options(const ImageDocument& doc) const {
     // A worker may compose only while the project root is this project: it cannot set the root for itself (the
     // compose thread and the thumbnails' take such jobs; ImageComposer runs any other where it is asked for).
     std::error_code ec;
-    options.keepProjectRoot =
-        !projectDir_.empty() && std::filesystem::equivalent(projectDir_, fs::project_root(), ec);
+    options.keepProjectRoot = !projectDir_.empty() && std::filesystem::equivalent(projectDir_, fs::project_root(), ec);
     options.frame = std::min(frame_, std::max(0, image_frame_count(doc) - 1));
     if (onion_ && image_frame_count(doc) > 1) {
         ImageOnionSkin skin;
@@ -914,8 +913,16 @@ std::string ImageModel::stack_key() {
             jl = g.contains("layers") ? &g["layers"] : nullptr;
         }
     }
-    stackKey_ = rel_ + ":" + selected_ + ":" + std::to_string(frame_) + ":" + std::to_string(files_stamp(tracked_paths(rest))) +
-                ":" + std::to_string(std::hash<std::string>{}(rest.dump()));
+    if (fileMarksRev_ != docRev_) fileMarks_.clear();
+    fileMarksRev_ = docRev_;
+    std::string files;
+    for (const std::string& p : tracked_paths(rest)) {
+        const auto [mark, fresh] = fileMarks_.try_emplace(p, 0);
+        if (fresh) mark->second = files_stamp({p});
+        files += std::to_string(mark->second) + ',';
+    }
+    stackKey_ = rel_ + ":" + selected_ + ":" + std::to_string(frame_) + ":" +
+                std::to_string(std::hash<std::string>{}(files + rest.dump()));
     return stackKey_;
 }
 

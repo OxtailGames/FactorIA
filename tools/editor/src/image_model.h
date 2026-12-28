@@ -459,6 +459,9 @@ private:
     bool pictureDirty_ = true;
     std::uint64_t serial_ = 1;
     std::string stackKey_, stackKeyFor_;  // stack_key() and what it was worked out for
+    // The files around the edited layer as the document read them (stack_key): a layer click looks at no file twice.
+    std::map<std::string, std::uint64_t> fileMarks_;
+    std::uint64_t fileMarksRev_ = 0;  // the docRev_ they belong to
     std::uint64_t pictureRev_ = 0;
     double compositeMs_ = 0;
     std::uint64_t composites_ = 0;
