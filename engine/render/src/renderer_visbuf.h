@@ -18,9 +18,9 @@ inline constexpr std::uint32_t kVisSlots = 32;  // the material slots of a pictu
 inline constexpr std::uint32_t kVisDraws = 1u << 19;  // the clusters of one slot: the 19 bits of an id
 // The tiles listed for all the slots of a picture together (1 MB). A slot with more than its share draws every tile.
 inline constexpr std::uint32_t kVisListEntries = 1u << 18;
-inline constexpr int kVisTile = 8;                  // pixels a side
-inline constexpr std::size_t kVisArgsBytes = 24;    // of a slot: the indexed indirect draw and the "did not fit" word
-inline constexpr int kVisImages = 4;                // sizes kept: cameras of different sizes in one frame
+inline constexpr int kVisTile = 8;                // pixels a side
+inline constexpr std::size_t kVisArgsBytes = 24;  // of a slot: the indexed indirect draw and the "did not fit" word
+inline constexpr int kVisImages = 4;              // sizes kept: cameras of different sizes in one frame
 
 struct VisCounts {
     std::uint64_t tiles = 0;      // drawn by the resolve

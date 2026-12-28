@@ -22,8 +22,8 @@ bool VisibilityBuffer::prepare(Gpu& gpu, int width, int height) {
     gpu::Device& device = gpu.device();
     if (!tried_) {
         tried_ = true;
-        kernel_ = make_shader(device, gpu::generated_shader_desc(device, mesh_visbuf_tiles_shader_desc),
-                              "mesh_visbuf_tiles");
+        kernel_ =
+            make_shader(device, gpu::generated_shader_desc(device, mesh_visbuf_tiles_shader_desc), "mesh_visbuf_tiles");
         gpu::BufferDesc d{};
         d.size = kVisSlots * kVisArgsBytes;
         d.usage.storageBuffer = true;

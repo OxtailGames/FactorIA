@@ -8438,8 +8438,8 @@ SsgiFrame Renderer::Impl::ssgi_frame(const DrawContext& ctx, const JobPlan& plan
 // ---------------------------------------------------------------- the visibility buffer of the mesh clusters
 
 void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs) {
-    if (!ctx.gpuJob || mp.format.samples > 1 || (debugView != DebugView::None && debugView != DebugView::ClusterTiles) ||
-        ctx.fr.noProbes || ctx.fr.giCapture)
+    if (!ctx.gpuJob || mp.format.samples > 1 ||
+        (debugView != DebugView::None && debugView != DebugView::ClusterTiles) || ctx.fr.noProbes || ctx.fr.giCapture)
         return;
     for (const MeshBatch& batch : ctx.opaqueBatches) {
         if (batch.mainCount == 0 || !batch.gpu) continue;
@@ -8506,8 +8506,7 @@ void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const PartDraw pd = part_draw(ctx, mi, *d.part);
-        cl.set_pipeline(
-            gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false));
+        cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false));
         gpu::Bindings b;
         // The material's textures first: bind_textures drops every slot the fragment program has no texture at.
         bind_textures(ctx, b, pd, prog, MaterialInputs{}, false, true);
@@ -8856,12 +8855,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                                                 std::size_t(&part - drawParts.data()));
                     // Mesh clusters: a program that pulls its vertices, with the engine's fragment stage, the clip one or
                     // the colours of the debug views. Such a part has one pass.
-                    const bool colouredView =
-                        debugView == DebugView::Clusters || debugView == DebugView::ClusterLevels;
-                    const render::ClusterProgram clusterKind = colouredView
-                                                                   ? render::ClusterProgram::Debug
-                                                               : pd.clip ? render::ClusterProgram::MainClip
-                                                                         : render::ClusterProgram::Main;
+                    const bool colouredView = debugView == DebugView::Clusters || debugView == DebugView::ClusterLevels;
+                    const render::ClusterProgram clusterKind = colouredView ? render::ClusterProgram::Debug
+                                                               : pd.clip    ? render::ClusterProgram::MainClip
+                                                                            : render::ClusterProgram::Main;
                     const MaterialProgram* clusterProg = nullptr;
                     if (culled.clustered && !isBlend && resolved(batch, part)) continue;  // drawn by its tiles
                     if (culled.clustered) {
