@@ -893,7 +893,7 @@ void Editor::at_section_J2(AtScript& at) {
             return vector_.model && vector_.model->is_layer() && at_visible("vec:canvas") &&
                    at_visible("vec:tool:Ellipse");
         });
-        // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal (a <circle>).
+        // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal.
         step(2, [this] {
             shell_->layout().maximize("vector");
             shell_->test_size("vector", fit_work_area(ImVec2(1120, 740)));
@@ -909,12 +909,24 @@ void Editor::at_section_J2(AtScript& at) {
         });
         click_widget("vec:tool:Ellipse");
         drag_vec(40, 36, 60, 56);
-        step(4, [this, js, docPath, read_text] {
+        // A circle, or an ellipse with its two radii written the same: the canvas's zoom decides whether they are equal
+        // to the last bit (<circle>) or only as written (<ellipse>), and the drawing is the same.
+        const auto has_circle = [](const std::string& text) {
+            if (text.find("<circle") != std::string::npos) return true;
+            const std::size_t tag = text.find("<ellipse");
+            if (tag == std::string::npos) return false;
+            const auto radius = [&](const char* name) {
+                const std::size_t at = text.find_first_of("0123456789", text.find(name, tag));
+                if (at == std::string::npos) return std::string(name);
+                return text.substr(at, text.find_first_not_of("0123456789.", at) - at);
+            };
+            return radius(" rx=") == radius(" ry=");
+        };
+        step(4, [this, js, docPath, read_text, has_circle] {
             VectorModel& m = *vector_.model;
             js->docBefore = read_text(docPath);
             at_check(m.scene().items.size() == 2, "dragging with the Ellipse tool added a shape to the layer");
-            at_check(js->docBefore.find("<circle") != std::string::npos &&
-                         js->docBefore.find("id=\\\"box\\\"") != std::string::npos,
+            at_check(has_circle(js->docBefore) && js->docBefore.find("id=\\\"box\\\"") != std::string::npos,
                      "...and it is in the image document's JSON, next to the rectangle with its id");
             at_check(undo_depth() == js->undo + 1, "...as one undo step");
         });
@@ -923,7 +935,7 @@ void Editor::at_section_J2(AtScript& at) {
             shell_->layout().restore();
             shell_->layout().activate("image");
         });
-        wait_until([this] { return image_.model && image_.model->json().dump().find("<circle") != std::string::npos; });
+        wait_until([this, has_circle] { return image_.model && has_circle(image_.model->json().dump()); });
         step(2, [this] {
             at_check(true, "the Image panel read the document again and has the new shape");
             shell_->layout().activate("vector");
@@ -932,7 +944,9 @@ void Editor::at_section_J2(AtScript& at) {
         step(2, [this] { undo(); });
         step(4, [this, js, docPath, read_text] {
             at_check(vector_.model->scene().items.size() == 1, "Undo took the ellipse out of the layer");
-            at_check(read_text(docPath).find("<circle") == std::string::npos, "...and out of the document");
+            const std::string doc = read_text(docPath);
+            at_check(doc.find("<circle") == std::string::npos && doc.find("<ellipse") == std::string::npos,
+                     "...and out of the document");
         });
         step(2, [this] { redo(); });
         click_widget("vec:save");
