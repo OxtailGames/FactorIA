@@ -1868,12 +1868,14 @@ public:
     void search_toolchain();  // aside: the JDK and SDK the machine settings find
     void settings_setup_buttons(SettingsForm& form, std::string_view platform);
     void settings_panel_closed();
-    void declare_settings_dialogs();         // the keystore and the unsaved question, at the window's level
-    void run_platform_acts();                // after the build: what they and the pages asked for
-    void poll_platform_settings();           // every frame: factoria.json changed on disk, what was read aside, keytool
-    void reread_platform_project();          // factoria.json changed on disk: read again, rows and icons with it
-    void reset_platform_settings_state();    // project switch: forgets the working copy
-    void request_close_platform_settings();  // closes now, or asks first when there are unsaved changes
+    void declare_settings_dialogs();  // the keystore and the unsaved question, at the window's level
+    void run_platform_acts();         // after the build: what they and the pages asked for
+    void poll_platform_settings();    // every frame: factoria.json changed on disk, what was read aside, keytool
+    void reread_platform_project();   // factoria.json changed on disk: read again, rows and icons with it
+    void read_platform_settings();    // both files, on a thread: nothing on screen waits for the disk
+    void take_platform_settings(PlatformSettings&& read);  // what that brought, unless it came late
+    void reset_platform_settings_state();                  // project switch: forgets the working copy
+    void request_close_platform_settings();                // closes now, or asks first when there are unsaved changes
     void set_windows_format(
         const std::string& format);  // the Export window's Windows format combo: saves export.windows.format
     void
@@ -2466,6 +2468,7 @@ public:
     bool platformCloseAsk_ = false;  // the panel was closed, or Close pressed, with unsaved changes
     PlatformSettings platformSettings_;
     double platformPolled_ = -10;
+    bool platformReadInline_ = false;  // the autotest: its checks do not wait for a thread
     std::uint64_t platformSeen_ = 0;
     bool keystoreOpen_ = false;  // the Create keystore... dialog
     KeystoreForm keystoreForm_;

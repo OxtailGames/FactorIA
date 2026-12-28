@@ -2,12 +2,14 @@
 // pages show that is read aside.
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "background_job.h"
+#include "platform_settings.h"
 #include "export_job.h"
 #include "fa/toolui/text_editor.h"
 #include "settings_icons.h"
@@ -43,6 +45,12 @@ struct SettingsDock {
     BackgroundJob<AndroidToolchain> toolchainJob;
     std::optional<AndroidToolchain> toolchain;
     std::string toolchainKey, toolchainWanted;
+    // factoria.json and this computer's settings, being read for `platformReadFor`; dropped when the working copy was
+    // read or cleared meanwhile (`platformReadSeen`: its reads() at the start) or holds edits.
+    BackgroundJob<PlatformSettings> platformRead;
+    std::string platformReadFor;
+    std::uint64_t platformReadSeen = 0;
+    std::chrono::steady_clock::time_point platformReadSince;
 
     // What each export target lacks (the "Set up" buttons of a platform page), checked aside.
     BackgroundJob<std::vector<ExportStatus>> rowsJob;
@@ -55,7 +63,7 @@ struct SettingsDock {
     std::uint64_t setupLogSeen = 0;  // SetupJob::line_count() when the log last followed the newest
     toolui::TextEditor license;      // the license dialog's read-only view of the text
     std::string licenseShown;        // the text `license` holds
-    int setupAnswer = 0;           // the license dialog: 1 accepted, -1 declined
+    int setupAnswer = 0;             // the license dialog: 1 accepted, -1 declined
 
     // ---- Project trust ----
     TrustAct trustAct = TrustAct::None;  // what the page or the question asked for, done after the build

@@ -421,8 +421,8 @@ TEST_CASE("settings window: what an agent may press") {
     }
     // The JDK and SDK folders are written to this computer's settings and an export runs their programs: typing one is
     // the person's as much as pressing is (a text field is not "pressable").
-    for (const char* name : {"platform:field:android.jdk", "platform:field:android.sdk", "platform:clear:jdk",
-                             "platform:clear:sdk"}) {
+    for (const char* name :
+         {"platform:field:android.jdk", "platform:field:android.sdk", "platform:clear:jdk", "platform:clear:sdk"}) {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/x", name, false, false).person);
     }

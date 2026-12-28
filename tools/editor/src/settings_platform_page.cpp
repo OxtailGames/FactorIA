@@ -505,7 +505,7 @@ void Rows::android() {
         u.close();
         warning("/export/android/signing/keystore");
         if (!clean_project_path(sg.keystore).empty()) {
-            if (ps.keystore_exists())
+            if (ps.keystore_seen())
                 form.note("found", literal_text("Keystore found: " + ps.keystore_path()));
             else
                 form.warning("missing", literal_text("No file at " + ps.keystore_path() +
@@ -640,8 +640,8 @@ std::string_view settings_row_of(std::string_view pointer) {
         pointer.remove_prefix(end == std::string_view::npos ? pointer.size() : end + 1);
     }
     // "<platform>/.../<key>[/<item>]"
-    if (parts.size() > 1 && std::all_of(parts.back().begin(), parts.back().end(),
-                                        [](char c) { return c >= '0' && c <= '9'; }))
+    if (parts.size() > 1 &&
+        std::all_of(parts.back().begin(), parts.back().end(), [](char c) { return c >= '0' && c <= '9'; }))
         parts.pop_back();
     if (parts.size() < 2) return {};
     const std::string id = std::string(parts.front()) + "." + std::string(parts.back());
@@ -693,8 +693,8 @@ void declare_platform_footer(SettingsForm& form, PlatformPage& page) {
     if (bad) {
         const ExportSettingsIssue& first = problems.errors.front();
         row = settings_row_of(first.pointer);
-        const std::string where = row.empty() ? first.pointer
-                                              : std::string(ui.strings().resolve(settings_row(row)->name));
+        const std::string where =
+            row.empty() ? first.pointer : std::string(ui.strings().resolve(settings_row(row)->name));
         form.note("toFix",
                   literal_text(std::to_string(bad) + " " +
                                std::string(ui.strings().resolve("editor.settings.platform.toFix"_k)) + " " + where +

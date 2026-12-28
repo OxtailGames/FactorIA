@@ -96,6 +96,7 @@ struct SettingsRig {
         ed->declare_settings_dialogs();
         ed->shell_->end(flags);
         ed->update_settings_panel();
+        ed->poll_platform_settings();
         if (ed->pendingFocus_) {
             ed->shell_->show_window(ed->pendingFocus_);
             ed->pendingFocus_ = nullptr;
@@ -118,9 +119,83 @@ struct SettingsRig {
         ui().feed(toolui::InputEvent::up(r.x + r.w / 2, r.y + r.h / 2));
         settle();
     }
+
+    // Holds every reading of the settings made aside at its first look at the environment, until it is opened.
+    std::shared_ptr<std::atomic<bool>> hold_reading() const {
+        auto open = std::make_shared<std::atomic<bool>>(false);
+        ed->platformSettings_.env = [open, ui = std::this_thread::get_id()](const std::string&) {
+            while (std::this_thread::get_id() != ui && !open->load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return std::string();
+        };
+        return open;
+    }
+    bool says(const std::string& words) const {
+        for (const toolui::Node& n : ui().nodes())
+            if (std::string(n.text) == words) return true;
+        return false;
+    }
+    // Frames until `done`, at most some seconds.
+    template <class Done>
+    bool wait(Done&& done) {
+        for (int i = 0; i < 3000 && !done(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            frame();
+        }
+        return done();
+    }
 };
 
 }  // namespace
+
+TEST_CASE("settings window: a platform page reads its files aside, says so only when slow, and keeps the row asked") {
+    SettingsRig r;
+    const auto open = r.hold_reading();
+    r.ed->open_settings("android");
+    r.settle();
+    r.dock().window.go_to("android.minSdk");
+    r.settle();
+    CHECK_FALSE(r.ed->platformSettings_.loaded());  // nothing was read on this thread
+    CHECK(r.node("platform:field:android.minSdk").empty());
+    CHECK(r.node("platform:save").empty());
+    const std::string words = "Reading the settings...";
+    r.dock().platformReadSince = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    r.frame();
+    CHECK_FALSE(r.says(words));  // a quick reading shows no word
+    r.dock().platformReadSince = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    r.settle();
+    r.settle();
+    CHECK(r.says(words));
+    open->store(true);
+    REQUIRE(r.wait([&] { return r.ed->platformSettings_.loaded(); }));
+    r.settle();
+    CHECK_FALSE(r.says(words));
+    const std::string row = r.dock().window.row_node("android.minSdk");
+    REQUIRE_FALSE(row.empty());
+    CHECK(r.ui().focus().rfind(row + "/", 0) == 0);  // the search still got there
+}
+
+TEST_CASE("settings window: a late reading is dropped, and the settings are checked once per change") {
+    SettingsRig r;
+    const auto open = r.hold_reading();
+    r.ed->open_settings("android");
+    r.settle();
+    REQUIRE(r.dock().platformRead.valid());
+    r.ed->platformSettings_.load(r.ed->projectDir_);  // read meanwhile, and edited
+    r.ed->platformSettings_.project.android.versionCode = 12;
+    open->store(true);
+    REQUIRE(r.wait([&] { return !r.dock().platformRead.valid(); }));
+    CHECK(r.ed->platformSettings_.project.android.versionCode == 12);
+    r.settle();
+    REQUIRE_FALSE(r.node("platform:save").empty());
+    const std::size_t checked = r.ed->platformSettings_.checks();
+    r.settle();
+    r.settle();
+    CHECK(r.ed->platformSettings_.checks() == checked);
+    r.ed->platformSettings_.project.android.versionCode = 13;
+    r.settle();
+    CHECK(r.ed->platformSettings_.checks() == checked + 1);
+}
 
 TEST_CASE("settings window: the setup log follows the newest line after its list is full") {
     SettingsRig r;

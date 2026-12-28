@@ -611,6 +611,9 @@ void PlatformSettings::clear() {
     savedProject_ = {};
     savedMachine_ = {};
     fileMtime_ = -1;
+    ++reads_;
+    checked_.reset();
+    keystoreSeen_.reset();
     toolchain_.reset();
     toolchainKey_.clear();
 }
@@ -620,6 +623,9 @@ std::int64_t PlatformSettings::project_file_mtime() const {
 }
 
 void PlatformSettings::read_project() {
+    ++reads_;
+    checked_.reset();
+    keystoreSeen_.reset();
     fileError.clear();
     parseErrors.clear();
     parseWarnings.clear();
@@ -666,7 +672,15 @@ void PlatformSettings::load(const std::string& projectDir, const std::string& ma
     read_machine();
 }
 
+void PlatformSettings::adopt(PlatformSettings&& read) {
+    const std::uint64_t n = reads_ + 1;
+    *this = std::move(read);
+    reads_ = n;
+}
+
 void PlatformSettings::read_machine() {
+    ++reads_;
+    keystoreSeen_.reset();
     machineError.clear();
     auto m = load_machine_export_config(machinePath_);
     if (m.ok()) {
@@ -752,10 +766,15 @@ bool PlatformSettings::machine_dirty() const {
 }
 
 SettingsProblems PlatformSettings::validate() const {
+    ProjectExportSettings now = effective_project();
+    if (checked_ && same_settings(checked_->first, now) && checked_->first.projectVersion == now.projectVersion)
+        return checked_->second;
     SettingsProblems p;
-    ExportSettingsParse r = parse_export_settings(settings_json(effective_project()));
+    ExportSettingsParse r = parse_export_settings(settings_json(now));
     p.errors = std::move(r.errors);
     p.warnings = std::move(r.warnings);
+    ++checks_;
+    checked_.emplace(std::move(now), p);
     return p;
 }
 
@@ -856,6 +875,22 @@ bool PlatformSettings::keystore_exists() const {
     const std::string p = keystore_path();
     std::error_code ec;
     return !p.empty() && stdfs::is_regular_file(p, ec);
+}
+
+bool PlatformSettings::keystore_seen() const {
+    std::string path = keystore_path();
+    if (!keystoreSeen_ || keystoreSeen_->first != path) {
+        const bool there = keystore_exists();
+        keystoreSeen_.emplace(std::move(path), there);
+    }
+    return keystoreSeen_->second;
+}
+
+bool PlatformSettings::refresh_keystore() {
+    if (!keystoreSeen_) return false;
+    const bool before = keystoreSeen_->second;
+    keystoreSeen_.reset();
+    return keystore_seen() != before;
 }
 
 void PlatformSettings::note_saved_android_format(const std::string& format) {

@@ -521,6 +521,7 @@ void Editor::on_init() {
         // editor's setup context cannot download or run anything, so no click of the autotest can install a thing (the one
         // exception is FA_EDITOR_AUTOTEST_REAL_CMAKE=1, a manual end-to-end check of the CMake button; ctest never sets it).
         {
+            platformReadInline_ = true;
             const stdfs::path home = base / "factoria_home";
             fs::remove_tree(home, ec);
             // That home would hide the shader compiler installed in the real one (`factoria setup shaders`, as CI does):

@@ -70,6 +70,8 @@ public:
     void declare(toolui::Ui& ui);
     // What the password fields remember is dropped: the panel was closed.
     void drop_secrets(toolui::Ui& ui);
+    // The page being declared does not have its rows yet (it reads them aside): a row asked for is waited for.
+    void still_reading() { reading_ = true; }
     // After the frame is laid out: scrolls to a row asked for, and asks for a build when the width changed what is shown.
     void after_layout(toolui::Ui& ui);
 
@@ -95,7 +97,7 @@ private:
     std::string page_ = "general";
     std::string query_, lit_, reveal_, rootId_;
     double litUntil_ = 0.0;
-    bool litNew_ = false, narrow_ = false;
+    bool litNew_ = false, narrow_ = false, reading_ = false;
     int revealTries_ = 0;
     std::uint64_t searchReset_ = 0;
     toolui::VectorModel results_;

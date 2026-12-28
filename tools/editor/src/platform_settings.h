@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/process.h"
@@ -185,6 +186,10 @@ public:
     // what could not be read is in fileError / parseErrors / machineError and the fields keep their defaults.
     void load(const std::string& projectDir, const std::string& machineConfigPath = {});
     void clear();  // no project: nothing to edit
+    // Grows whenever the files are read or the copy is cleared: a reading made aside is dropped when it did.
+    std::uint64_t reads() const { return reads_; }
+    // Takes what another PlatformSettings read on a worker thread; counts as one reading of this one.
+    void adopt(PlatformSettings&& read);
     bool loaded() const { return !projectDir_.empty(); }
     const std::string& project_dir() const { return projectDir_; }
     const std::string& machine_path() const { return machinePath_; }
@@ -209,7 +214,9 @@ public:
     bool machine_dirty() const;
     bool dirty() const { return project_dirty() || machine_dirty(); }
     // The working copy checked with fa::parse_export_settings (pointers like "/export/android/minSdk").
+    // The check runs once per change of the working copy: a window asks at every build.
     SettingsProblems validate() const;
+    std::size_t checks() const { return checks_; }  // how often it ran (tests)
 
     // Writes factoria.json (only when the project part changed) and export.json (only when the machine part changed), then
     // reads both back. Refused, with the reason, while validate() has errors or factoria.json cannot be read.
@@ -237,6 +244,10 @@ public:
     // The keystore of the signing setting: the absolute path it names (project-relative paths resolved), and whether it exists.
     std::string keystore_path() const;
     bool keystore_exists() const;
+    // keystore_exists() as last looked, for a window that asks at every build: looked at again when the path changes,
+    // the files are read, or refresh_keystore() is called (true: the answer is another one now).
+    bool keystore_seen() const;
+    bool refresh_keystore();
 
     // The version code a build gets now (versionCode, or the one derived from the game's version).
     int derived_version_code() const { return effective_project().android_version_code(); }
@@ -257,6 +268,10 @@ private:
     std::string projectDir_, machinePath_;
     ProjectExportSettings savedProject_;
     MachineExportConfig savedMachine_;
+    std::uint64_t reads_ = 0;
+    mutable std::optional<std::pair<ProjectExportSettings, SettingsProblems>> checked_;  // validate()'s last
+    mutable std::size_t checks_ = 0;
+    mutable std::optional<std::pair<std::string, bool>> keystoreSeen_;  // keystore_seen(): the path and what was there
     std::int64_t fileMtime_ = -1;
     std::optional<AndroidToolchain> toolchain_;
     std::string toolchainKey_;

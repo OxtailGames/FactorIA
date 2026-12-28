@@ -107,6 +107,7 @@ void SettingsWindow::drop_secrets(Ui& ui) {
 }
 
 void SettingsWindow::declare(Ui& ui) {
+    reading_ = false;
     // Before the fields are declared again: what a build declared is not forgotten in it.
     std::erase_if(secrets_, [&](const std::string& id) {
         if (ui.response(id).focused) return false;
@@ -299,7 +300,7 @@ void SettingsWindow::after_layout(Ui& ui) {
         ui.invalidate();
         return;
     }
-    if (reveal_.empty()) return;
+    if (reveal_.empty() || reading_) return;
     const std::string node = row_node(reveal_);
     const Node* found = node.empty() ? nullptr : ui.find(node);
     if (!found || found->rect.h <= 0.0f) {

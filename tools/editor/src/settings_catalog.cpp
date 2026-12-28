@@ -532,6 +532,7 @@ void add_words(Json& words) {
         {"saved", "Saved (type to replace it)"},
         {"saved_all", "Everything is saved."},
         {"showError", "Show it"},
+        {"readingSettings", "Reading the settings..."},
         {"signing", "Signing (release builds)"},
         {"store", "Microsoft Store (MSIX)"},
         {"storeNote",

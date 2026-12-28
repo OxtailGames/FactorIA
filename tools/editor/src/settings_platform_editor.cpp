@@ -32,10 +32,8 @@ void Editor::open_platform_settings(SettingsTab tab) {
     if (!engine_) return;
     SettingsDock& d = settings_dock();
     if (!platformSettings_.loaded() || platformSettings_.project_dir() != projectDir_ || !platformSettings_.dirty()) {
-        platformSettings_.load(projectDir_);
-        d.icons.clear();
         d.platform = {};
-        d.rowsStale = true;
+        read_platform_settings();
     }
     d.platformPage = d.lastPlatformPage = page_of(tab);  // loaded: the page does not load it again
     open_settings(d.lastPlatformPage);
@@ -53,6 +51,7 @@ void Editor::reset_platform_settings_state() {
     settings_->icons.clear();
     settings_->platform = {};
     settings_->platformPage.clear();
+    settings_->platformRead.cancel();
     settings_->act = PlatformAct::None;
     settings_->setupAsked.reset();
     settings_->rows.clear();
@@ -124,15 +123,26 @@ void Editor::settings_platform_page(SettingsForm& form, std::string_view id, boo
         if (!footer) form.note("noProject", "editor.settings.platform.noProject"_k);
         return;
     }
-    // Read when a platform page comes into sight, unless there are edits.
-    if (!platformSettings_.loaded() || platformSettings_.project_dir() != projectDir_ ||
-        (!footer && !d.platformWasSeen && d.platformPage.empty() && !platformSettings_.dirty())) {
-        platformSettings_.load(projectDir_);
-        d.icons.clear();
+    // Read when a platform page comes into sight, unless there are edits. What was read before stays in sight while it
+    // is read again.
+    const auto unread = [this] {
+        return !platformSettings_.loaded() || platformSettings_.project_dir() != projectDir_;
+    };
+    if (unread() || (!footer && !d.platformWasSeen && d.platformPage.empty() && !platformSettings_.dirty())) {
         d.platform = {};
-        d.rowsStale = true;
+        read_platform_settings();
     }
     if (!footer) d.platformPage = d.lastPlatformPage = std::string(id);
+    if (unread()) {  // nothing to edit yet
+        if (footer) return;
+        d.window.still_reading();
+        // A quick read shows nothing: a word that comes and goes at once is a flash.
+        if (std::chrono::steady_clock::now() - d.platformReadSince < std::chrono::milliseconds(100))
+            form.ui.wake_in(0.1);
+        else
+            form.note("reading", "editor.settings.platform.readingSettings"_k);
+        return;
+    }
     PlatformPage page{platformSettings_, d.platform, {}, nullptr, {}, PlatformAct::None, {}};
     page.icon = [this, &d](const std::string& rel, int recommended) -> const IconViews::View& {
         return d.icons.get(projectDir_, rel, recommended, files_revision() + projBrowser_.revision);
@@ -151,6 +161,40 @@ void Editor::settings_platform_page(SettingsForm& form, std::string_view id, boo
         d.act = page.act;
         d.actArg = std::move(page.arg);
     }
+}
+
+void Editor::read_platform_settings() {
+    SettingsDock& d = settings_dock();
+    if (d.platformRead.valid() && d.platformReadFor == projectDir_ && d.platformReadSeen == platformSettings_.reads())
+        return;  // this is being read
+    d.platformReadFor = projectDir_;
+    d.platformReadSeen = platformSettings_.reads();
+    d.platformReadSince = std::chrono::steady_clock::now();
+    PlatformSettings blank;
+    blank.env = platformSettings_.env;
+    blank.toolchainSearch = platformSettings_.toolchainSearch;
+    auto work = [blank = std::move(blank), dir = projectDir_](const std::atomic<bool>&) mutable {
+        blank.load(dir);
+        (void)blank.validate();  // and what the first build would ask of it
+        (void)blank.keystore_seen();
+        return std::move(blank);
+    };
+    if (platformReadInline_) {
+        take_platform_settings(work(std::atomic<bool>{false}));
+        return;
+    }
+    d.platformRead.start("settings", std::move(work));
+}
+
+void Editor::take_platform_settings(PlatformSettings&& read) {
+    SettingsDock& d = settings_dock();
+    // Late: another project is open, the copy was read or cleared since, or it holds edits now.
+    if (d.platformReadFor != projectDir_ || d.platformReadSeen != platformSettings_.reads() ||
+        (platformSettings_.project_dir() == projectDir_ && platformSettings_.dirty()))
+        return;
+    platformSettings_.adopt(std::move(read));
+    d.icons.clear();
+    d.rowsStale = true;
 }
 
 void Editor::search_toolchain() {
@@ -363,9 +407,7 @@ void Editor::run_platform_acts() {
             d.icons.clear();
             d.platform = {};
             break;
-        case PlatformAct::Reload:
-            reread_platform_project();
-            break;
+        case PlatformAct::Reload: reread_platform_project(); break;
         case PlatformAct::Close: request_close_platform_settings(); break;
         case PlatformAct::ShowError:
             d.window.go_to(d.actArg);
@@ -436,6 +478,10 @@ void Editor::poll_platform_settings() {
         d.rows = d.rowsJob.take();
         news = true;
     }
+    if (d.platformRead.ready()) {
+        take_platform_settings(d.platformRead.take());
+        news = true;
+    }
     if (news && shell_) {
         shell_->ui().invalidate();
         wake_in(0.0, "panels");
@@ -444,6 +490,10 @@ void Editor::poll_platform_settings() {
 
     if (!platform_settings_shown() || !platformSettings_.loaded()) return;
     if (!files_due(platformPolled_, platformSeen_, 0.5)) return;
+    if (platformSettings_.refresh_keystore() && shell_) {  // made or removed meanwhile
+        shell_->ui().invalidate();
+        wake_in(0.0, "panels");
+    }
     if (platformSettings_.project_file_changed()) {  // an AI or another tool wrote factoria.json
         if (!platformSettings_.project_dirty()) {
             reread_platform_project();

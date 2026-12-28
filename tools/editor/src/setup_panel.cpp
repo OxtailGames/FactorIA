@@ -167,7 +167,10 @@ void Editor::poll_setup() {
         }
         if (changed && platformSettings_.loaded() && !platformSettings_.machine_dirty()) {
             platformSettings_.reload_machine();  // setup wrote the JDK and SDK it installed into export.json
-            if (settings_) settings_->toolchain.reset();
+            if (settings_) {
+                settings_->toolchain.reset();
+                settings_->platformRead.cancel();  // it may have read the file as it was
+            }
         }
     }
     if (news) {
@@ -348,7 +351,7 @@ void Editor::settings_setup_page(SettingsForm& form) {
                 ui.close();
                 scroll_area_end(ui);
                 const std::uint64_t added = setupJob_.line_count();  // the list itself stops growing
-                if (atBottom && d.setupLogSeen != added) {  // follow the newest line unless it was scrolled up
+                if (atBottom && d.setupLogSeen != added) {           // follow the newest line unless it was scrolled up
                     d.setupLogSeen = added;
                     ui.set_scroll(areaId, {0.0f, 1e6f});
                 }

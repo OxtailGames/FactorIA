@@ -501,6 +501,13 @@ TEST_CASE("platform settings: the keystore the signing setting names") {
     ps.project.android.signing.keystore = outside.generic_string();
     CHECK(ps.keystore_path() == outside.lexically_normal().generic_string());
     CHECK(ps.keystore_exists());
+
+    CHECK(ps.keystore_seen());  // what a window asks at every build: no new look until it is asked for one
+    stdfs::remove(outside);
+    CHECK(ps.keystore_seen());
+    CHECK(ps.refresh_keystore());
+    CHECK_FALSE(ps.keystore_seen());
+    CHECK_FALSE(ps.refresh_keystore());
 }
 
 TEST_CASE("platform settings: derived defaults are shown with the value the export will use") {
