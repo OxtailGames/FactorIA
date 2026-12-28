@@ -483,7 +483,7 @@ TEST_CASE("indirect draw: on the test GPU, 1000 draws from a buffer are the same
 
 #if defined(_WIN32)
 TEST_CASE("indirect draw: on Direct3D 12 (WARP)") {
-    d3d12::D3d12Options o;
+    D3d12Options o;
     o.warp = true;
     o.debugLayer = true;
     auto d = d3d12::D3d12Device::create(o);
