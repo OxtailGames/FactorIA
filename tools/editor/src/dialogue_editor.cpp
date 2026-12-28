@@ -35,7 +35,9 @@ bool read_raw_file(const std::string& path, std::string* out) {
 
 }  // namespace
 
-DialogueUi::DialogueUi() : panel(std::make_unique<DialoguePanel>()) {}
+DialogueUi::DialogueUi() : panel(std::make_unique<DialoguePanel>()) {
+    model.parse_at_once_up_to(DialoguePanel::kParseInFrame);  // a long file is parsed aside, as its edits are
+}
 DialogueUi::~DialogueUi() = default;
 DialogueUi& DialogueUi::operator=(DialogueUi&&) noexcept = default;
 
@@ -347,9 +349,7 @@ DialoguePanelHost Editor::dialogue_host() {
                     : u.askReload ? DialoguePanelHost::Question::Reload
                                   : DialoguePanelHost::Question::None;
     host.open = [this](const std::string& rel) { dialogue_request_open(rel); };
-    host.create = [this](const std::string& name, const std::string& speakers) {
-        return dialogue_new(name, speakers);
-    };
+    host.create = [this](const std::string& name, const std::string& speakers) { return dialogue_new(name, speakers); };
     host.save = [this] { dialogue_save(dialogue_.writeIds); };
     host.reload = [this] {
         if (dialogue_.model.dirty())

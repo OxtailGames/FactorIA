@@ -383,3 +383,25 @@ TEST_CASE("dialogue model: a parse made elsewhere is taken only for the text it 
     m.open("assets/a.dialogue", "== a\n-> END\n");
     CHECK(m.replaced() > replaced);
 }
+
+TEST_CASE("dialogue model: a long load is left to be parsed aside, with nothing of the file before") {
+    fa::editor::DialogueModel m;
+    m.parse_at_once_up_to(40);
+    m.open("assets/a.dialogue", "== a\n-> nowhere\n");
+    CHECK_FALSE(m.stale());
+    CHECK(m.errors() == 1);
+    const int parsed = m.parse_count();
+    m.open("assets/b.dialogue", "== first\nx: A line that makes the file longer.\n-> end\n");
+    CHECK(m.stale());
+    CHECK(m.parse_count() == parsed);
+    CHECK(m.errors() == 0);
+    CHECK(m.issues().empty());
+    CHECK(m.issues_on_line(2).empty());
+    CHECK(m.doc().nodes.empty());
+    m.flush();
+    CHECK(m.doc().nodes.size() == 1);
+    // Closing keeps the limit.
+    m.close();
+    m.open("assets/c.dialogue", "== first\nx: A line that makes the file longer.\n-> end\n");
+    CHECK(m.stale());
+}

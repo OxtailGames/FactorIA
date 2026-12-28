@@ -46,7 +46,7 @@ Json* raw_track_list(Json& doc, int track, const char* list) {
 
 }  // namespace
 
-CutsceneFile read_cutscene(const std::string& path) {
+CutsceneFile read_cutscene(const std::string& path, const std::shared_ptr<const TimelineDoc>& known) {
     CutsceneFile out;
     auto loaded = load_timeline(path);
     if (!loaded.ok()) {
@@ -54,6 +54,10 @@ CutsceneFile read_cutscene(const std::string& path) {
         return out;
     }
     out.doc = *loaded;
+    if (known && out.doc == known) {
+        out.unchanged = true;
+        return out;
+    }
     if (auto text = fs::read_text(path); text.ok())
         if (auto parsed = parse_json(*text, path); parsed.ok()) out.raw = std::move(*parsed);
     return out;
@@ -135,6 +139,10 @@ void CutsceneModel::reset() {
 }
 
 bool CutsceneModel::take(CutsceneFile file) {
+    if (file.unchanged) {  // nothing to take; a document that loads again has no problem to say
+        if (file.doc == doc_) error.clear();
+        return false;
+    }
     const bool same = file.doc == doc_ && (file.doc ? raw_.is_null() == file.raw.is_null() : error == file.error);
     error = std::move(file.error);
     if (same) return false;

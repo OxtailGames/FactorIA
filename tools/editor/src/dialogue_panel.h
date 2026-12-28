@@ -45,8 +45,8 @@ enum class DialogueView { Text, Graph, Split };
 struct DialoguePanelHost {
     DialogueModel* model = nullptr;  // closed: no file is open
     bool hasProject = false;
-    const std::vector<std::string>* files = nullptr;  // the *.dialogue of the project, sorted
-    std::uint64_t filesRevision = 0;                  // changes when `files` does
+    const std::vector<std::string>* files = nullptr;     // the *.dialogue of the project, sorted
+    std::uint64_t filesRevision = 0;                     // changes when `files` does
     const LocalizationSettings* localization = nullptr;  // of the project; null or not enabled: one language
     std::string error, note;                             // the last problem and the last thing that happened
     bool writeIds = true;
@@ -128,7 +128,7 @@ public:
     const std::vector<toolui::menus::Item>& menu() const { return menu_; }  // of the last context press
 
 private:
-    void forget_file();  // another file: everything that was about the old one
+    void forget_file();                          // another file: everything that was about the old one
     void follow(const DialoguePanelHost& host);  // the editor and the parse keep up with the model
     void parse(toolui::Ui& ui, const DialoguePanelHost& host);
     void refresh_marks();
@@ -206,7 +206,7 @@ private:
     bool previewOpen_ = false;
     std::optional<std::string> playWanted_;  // a Play that waits for the parse of a long text
     int previewErrors_ = 0;                  // of the text it started with
-    std::uint64_t previewText_ = 0;  // DialogueModel::revision() of the text it started with
+    std::uint64_t previewText_ = 0;          // DialogueModel::revision() of the text it started with
     std::uint64_t logOf_ = ~std::uint64_t{0};
     std::unique_ptr<toolui::TextEditor> log_;
     std::shared_ptr<const toolui::TextTokenizer> logTokenizer_;

@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "dialogue_panel.h"
@@ -213,6 +215,27 @@ TEST_CASE("the Dialogue panel: a burst of typing is parsed once, after a rest") 
     w.settle();
     CHECK(w.model.parse_count() == parsed + 1);
     CHECK_FALSE(w.model.stale());
+    CHECK(w.still());
+}
+
+TEST_CASE("the Dialogue panel: a long file opens before it is parsed, and the parse arrives by itself") {
+    Window w;
+    w.model.parse_at_once_up_to(DialoguePanel::kParseInFrame);
+    std::string text = "@start n0\n";
+    for (int i = 0; text.size() <= 2 * DialoguePanel::kParseInFrame; ++i)
+        text +=
+            "== n" + std::to_string(i) + "\nx: A line of this node. #id:" + std::to_string(100000 + i) + "\n-> end\n";
+    w.model.open(kPath, text);
+    CHECK(w.model.stale());
+    for (int i = 0; i < 2000 && w.model.stale(); ++i) {
+        w.time += 0.02;
+        w.frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK_FALSE(w.model.stale());
+    CHECK(w.model.parse_count() == 1);
+    CHECK(w.model.doc().nodes.size() > 100);
+    w.settle();
     CHECK(w.still());
 }
 

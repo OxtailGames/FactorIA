@@ -94,9 +94,12 @@ void Editor::timeline_reload() {
     u.checkedAt = time_;
     u.loading.cancel();  // a newer read takes its place
     if (u.model.path.empty()) return;
+    // The document on screen, when there is nothing left to read about it: an unchanged file is then only looked at.
+    const std::shared_ptr<const TimelineDoc> known = u.model.raw().is_null() ? nullptr : u.model.shared();
     if (fs::file_size(u.model.path) > kReadAsideBytes) {
         u.loadingPath = u.model.path;
-        u.loading.start("timeline", [path = u.model.path](const std::atomic<bool>&) { return read_cutscene(path); });
+        u.loading.start("timeline",
+                        [path = u.model.path, known](const std::atomic<bool>&) { return read_cutscene(path, known); });
         return;
     }
     // load_timeline keeps what it read while the file does not change: the same document is not read twice.

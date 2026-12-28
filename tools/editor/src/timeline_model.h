@@ -30,9 +30,11 @@ struct CutsceneFile {
     std::shared_ptr<const TimelineDoc> doc;  // null when it does not load
     Json raw;                                // the file as written
     std::string error;                       // why it does not load, with the hint
+    bool unchanged = false;                  // `doc` is the one the caller had: `raw` was not read again
 };
-// Reads and parses `path` (project relative). Safe on a worker thread.
-CutsceneFile read_cutscene(const std::string& path);
+// Reads and parses `path` (project relative). Safe on a worker thread. With `known`, a file whose document is still that
+// one is not read a second time (the `unchanged` of the result).
+CutsceneFile read_cutscene(const std::string& path, const std::shared_ptr<const TimelineDoc>& known = nullptr);
 
 // One problem timeline.check found, and what it names.
 struct CutsceneIssue {

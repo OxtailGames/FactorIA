@@ -292,7 +292,9 @@ void DialogueModel::open(std::string path, std::string_view raw) {
 void DialogueModel::close() {
     // The stamps go on from where they were: a parse or a view of the closed file never passes for the next one's.
     const std::uint64_t revision = revision_, replaced = replaced_;
+    const std::size_t parseAtOnce = parseAtOnce_;
     *this = DialogueModel{};
+    parseAtOnce_ = parseAtOnce;
     revision_ = revision + 1;
     replaced_ = replaced + 1;
 }
@@ -333,7 +335,18 @@ void DialogueModel::load(std::string_view raw) {
     ++replaced_;
     idle_ = 0;
     relayout();
-    reparse();
+    if (text_.size() <= parseAtOnce_)
+        reparse();
+    else
+        forget_parse();
+}
+
+void DialogueModel::forget_parse() {
+    parse_ = {};
+    issues_.clear();
+    nodeCounts_.clear();
+    issuesByLine_.clear();
+    errors_ = warnings_ = missingIds_ = 0;
 }
 
 void DialogueModel::relayout() {

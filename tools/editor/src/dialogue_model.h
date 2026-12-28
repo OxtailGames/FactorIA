@@ -79,8 +79,11 @@ public:
 
     // ---- the file
     // Starts on the file `path` (a project path) whose bytes are `raw`: a UTF-8 mark and CRLF line ends are noted and taken out of the
-    // buffer. Parses at once. Edits and notes of the previous file are gone.
+    // buffer. Parses at once (but see parse_at_once_up_to). Edits and notes of the previous file are gone.
     void open(std::string path, std::string_view raw);
+    // A load of a longer text than this leaves the model stale, with no problems and no nodes: whoever shows it parses
+    // it aside and hands the parse to adopt(). flush() still parses at once.
+    void parse_at_once_up_to(std::size_t bytes) { parseAtOnce_ = bytes; }
     void close();
     bool is_open() const { return open_; }
     const std::string& path() const { return path_; }
@@ -164,7 +167,9 @@ private:
     load(std::string_view raw);  // splits the mark and the line ends off raw, makes it the buffer and the saved copy
     void relayout();
     void reparse();
+    void forget_parse();
 
+    std::size_t parseAtOnce_ = static_cast<std::size_t>(-1);
     bool open_ = false;
     std::string path_;
     std::string text_;

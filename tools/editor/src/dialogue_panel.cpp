@@ -957,8 +957,8 @@ void DialoguePanel::declare_graph(toolui::Ui& ui, const DialoguePanelHost& host)
     // The box of the cursor is the selected one, whenever the cursor goes to another node; a selection of several lines
     // of the text selects the box of every node it covers.
     const std::string here = node_at_cursor();
-    const std::pair<int, int> range = selectedFirst_ == selectedLast_ ? std::pair<int, int>{}
-                                                                      : std::pair{selectedFirst_, selectedLast_};
+    const std::pair<int, int> range =
+        selectedFirst_ == selectedLast_ ? std::pair<int, int>{} : std::pair{selectedFirst_, selectedLast_};
     if (!dragging_ && (here != selectedNode_ || range != litRange_)) {
         selectedNode_ = here;
         litRange_ = range;

@@ -357,3 +357,24 @@ TEST_CASE("cutscene model: 2,000 tracks and 20,000 clips are all there") {
     CHECK(model.track_count() == 2496);
     CHECK(model.clip_count(0) == 40);
 }
+
+TEST_CASE("cutscene model: a file that did not change is not read a second time") {
+    const std::filesystem::path dir = fa::fs::make_temp_dir("fa_cutscene_again").value();
+    const std::string path = fa::fs::path_to_utf8(dir / "a.timeline.json");
+    REQUIRE(fa::fs::write_text(path, R"({"format":"factoria.timeline/1","duration":4,"tracks":[]})").ok());
+    CutsceneModel model;
+    model.path = path;
+    REQUIRE(model.take(fa::editor::read_cutscene(path)));
+    fa::editor::CutsceneFile again = fa::editor::read_cutscene(path, model.shared());
+    CHECK(again.unchanged);
+    CHECK(again.raw.is_null());
+    CHECK_FALSE(model.take(std::move(again)));
+    CHECK(model.raw().is_object());
+    REQUIRE(fa::fs::write_text(path, R"({"format":"factoria.timeline/1","duration":5.5,"tracks":[]})").ok());
+    fa::editor::CutsceneFile other = fa::editor::read_cutscene(path, model.shared());
+    CHECK_FALSE(other.unchanged);
+    CHECK(model.take(std::move(other)));
+    CHECK(model.duration() == 5.5);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
