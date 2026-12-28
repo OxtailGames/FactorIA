@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <cstdint>
 #include <vector>
 
 #include "fa/core/image.h"
@@ -307,6 +308,14 @@ struct ImageRender {
 // Draws the document (one frame: `options.frame`). Fails (with the layer's pointer and a fix) when a file cannot be read or an SVG
 // cannot be drawn, or when the frame does not exist.
 Result<ImageRender> composite_image_document(const ImageDocument& doc, const ImageRenderOptions& options);
+// The same picture kept at 16 bits a channel (straight alpha), for one that is blended again (the Image panel's layers
+// under and over a stroke): blending it loses nothing an 8-bit copy of it would.
+struct ImageDeep {
+    int width = 0, height = 0;
+    std::vector<std::uint16_t> rgba;
+    bool empty() const { return rgba.empty(); }
+};
+Result<ImageDeep> composite_image_document_deep(const ImageDocument& doc, const ImageRenderOptions& options);
 // The compositor's one step: the straight-alpha pixel `s` (its alpha already times the layer's opacity) blended over `b`,
 // written to `out` (which may be `b`). Four floats in 0..1 each.
 void composite_image_pixel(ImageBlend mode, const float* b, const float* s, float* out);

@@ -152,7 +152,11 @@ public:
     std::uint64_t picture_serial() const { return serial_; }
     bool picture_dirty() const { return pictureDirty_; }
     ImagePictureJob picture_job();
-    void adopt_picture(std::uint64_t serial, Image picture);
+    // `base` is the job's: see picture_current(). False, and nothing changes, when what is shown is newer.
+    bool adopt_picture(std::uint64_t serial, std::string base, Image picture);
+    std::uint64_t shown_serial() const { return shownSerial_; }  // picture_serial() of what is shown
+    // The shown picture was composed with the document, the frame and the onion skin as they are now (a gesture's own layer aside).
+    bool picture_current() const { return pictureBase_ == surroundings(); }
     // The buffer shown: what picture() or adopt_picture() last put there; the panel writes the live rectangles into it.
     Image& shown_picture() { return picture_; }
     // While a gesture paints into a layer only its changed rectangle is composed: stack_key() names the layer's surroundings
@@ -434,6 +438,7 @@ private:
         pictureDirty_ = true;
         ++serial_;
     }
+    std::string surroundings() const;  // what a composite is made of besides the gesture
     void refresh_selection();
     std::string unique_layer_name(const std::string& base) const;
     std::string find_path_by_name(const std::string& name) const;
@@ -458,6 +463,8 @@ private:
     Image picture_;
     bool pictureDirty_ = true;
     std::uint64_t serial_ = 1;
+    std::uint64_t shownSerial_ = 0;
+    std::string pictureBase_;  // surroundings() of the shown picture
     std::string stackKey_, stackKeyFor_;  // stack_key() and what it was worked out for
     // The files around the edited layer as the document read them (stack_key): a layer click looks at no file twice.
     std::map<std::string, std::uint64_t> fileMarks_;

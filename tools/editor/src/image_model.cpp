@@ -3,8 +3,10 @@
 #include "image_model.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -734,6 +736,8 @@ void ImageModel::update_live() {
 
 void ImageModel::recomposite() {
     pictureDirty_ = false;
+    shownSerial_ = serial_;
+    pictureBase_ = surroundings();
     if (!valid_) {
         picture_ = Image{};
         ++pictureRev_;
@@ -851,6 +855,7 @@ ImageRenderOptions ImageModel::render_options(const ImageDocument& doc) const {
 ImagePictureJob ImageModel::picture_job() {
     ImagePictureJob job;
     job.serial = serial_;
+    job.base = surroundings();
     if (!valid_) return job;
     if (live_.kind != Live::Kind::None && live_.stale) update_live();
     if (!(previewing() && apply_preview_json(job.doc))) job.doc = doc_;
@@ -860,11 +865,25 @@ ImagePictureJob ImageModel::picture_job() {
     return job;
 }
 
-void ImageModel::adopt_picture(std::uint64_t serial, Image picture) {
+std::string ImageModel::surroundings() const {
+    std::string out = std::to_string(docRev_) + ":" + std::to_string(frame_) + (previewing() ? ":p" : "");
+    if (onion_) {
+        const OnionSettings& o = onionSettings_;
+        out += ":o" + std::to_string(o.before) + "," + std::to_string(o.after) + "," + std::to_string(o.opacity) +
+               (o.loop ? ",l" : "");
+    }
+    return out;
+}
+
+bool ImageModel::adopt_picture(std::uint64_t serial, std::string base, Image picture) {
+    if (serial < shownSerial_) return false;
+    shownSerial_ = serial;
+    pictureBase_ = std::move(base);
     picture_ = std::move(picture);
     if (serial == serial_) pictureDirty_ = false;
     ++pictureRev_;
     ++composites_;
+    return true;
 }
 
 namespace {
@@ -961,10 +980,27 @@ std::vector<ImagePixelRect> ImageModel::advance_live() {
     Live& L = live_;
     if (L.kind == Live::Kind::Stroke && L.indexed) {
         if (L.painted >= L.points.size()) return out;
+        // The palette as texels: an index outside it (or none) is transparent.
+        const std::size_t colors = doc_.palette.entries.size();
+        std::vector<std::array<std::uint8_t, 4>> texels(colors + 1);
+        for (std::size_t i = 0; i < colors; ++i) {
+            std::copy_n(doc_.palette.entries[i].rgb.data(), 3, texels[i + 1].data());
+            texels[i + 1][3] = 255;
+        }
+        auto fill = [&](const ImagePixelRect& r) {
+            for (int y = r.y; y < r.y + r.h; ++y)
+                for (int x = r.x; x < r.x + r.w; ++x) {
+                    const int index = L.grid.at(x, y);
+                    const std::size_t at = index < 0 || std::size_t(index) >= colors ? 0 : std::size_t(index) + 1;
+                    std::memcpy(&L.work.rgba[(std::size_t(y) * L.grid.w + x) * 4], texels[at].data(), 4);
+                }
+        };
+        // The whole layer at first: the canvas blends one box per tile, which reaches past the segments painted since.
         if (L.work.width != L.grid.w || L.work.height != L.grid.h) {
             L.work.width = L.grid.w;
             L.work.height = L.grid.h;
-            L.work.rgba.assign(std::size_t(L.grid.w) * L.grid.h * 4, 0);
+            L.work.rgba.resize(std::size_t(L.grid.w) * L.grid.h * 4);
+            fill({0, 0, L.grid.w, L.grid.h});
         }
         const int reach = std::max(1, int(std::lround(L.brush.size))) / 2 + 2;
         for (std::size_t i = L.painted; i < L.points.size(); ++i) {
@@ -976,17 +1012,7 @@ std::vector<ImagePixelRect> ImageModel::advance_live() {
             const int y1 = int(std::floor(std::max(a.second, b.second))) + reach - L.gridY;
             const ImagePixelRect r = ImagePixelRect{x0, y0, x1 - x0 + 1, y1 - y0 + 1}.clipped(L.grid.w, L.grid.h);
             if (r.empty()) continue;
-            for (int y = r.y; y < r.y + r.h; ++y)
-                for (int x = r.x; x < r.x + r.w; ++x) {
-                    const int index = L.grid.at(x, y);
-                    std::uint8_t* p = &L.work.rgba[(std::size_t(y) * L.grid.w + x) * 4];
-                    if (index < 0 || std::size_t(index) >= doc_.palette.entries.size()) {
-                        p[0] = p[1] = p[2] = p[3] = 0;
-                    } else {
-                        std::copy_n(doc_.palette.entries[std::size_t(index)].rgb.data(), 3, p);
-                        p[3] = 255;
-                    }
-                }
+            fill(r);
             out.push_back({r.x + L.gridX, r.y + L.gridY, r.w, r.h});
         }
         L.painted = L.points.size();

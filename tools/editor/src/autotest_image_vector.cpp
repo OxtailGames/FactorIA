@@ -35,6 +35,19 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
+// The whole rectangle of an Image panel control can be seen: nothing of it is clipped away by the panel or the window.
+bool whole_in_panel(const ImagePanel* panel, toolui::Ui& ui, std::string_view name) {
+    if (!panel) return false;
+    for (const auto& [tracked, id] : panel->nodes()) {
+        if (tracked != name) continue;
+        const toolui::Node* n = ui.find(id);
+        if (!n || !n->shown) continue;
+        const Rect &r = n->rect, &c = n->clip;
+        return r.w > 0 && r.h > 0 && r.x >= c.x && r.y >= c.y && r.x + r.w <= c.x + c.w && r.y + r.h <= c.y + c.h;
+    }
+    return false;
+}
+
 }  // namespace
 
 void Editor::at_section_I2(AtScript& at) {
@@ -311,9 +324,12 @@ void Editor::at_section_I2(AtScript& at) {
         step(4, [this] {
             bool all = true;
             for (const char* id : {"img:light", "img:light:layer", "img:light:orbit", "img:light:height",
-                                   "img:light:strength", "img:light:flip"})
-                all = all && at_visible(id);
-            at_check(all, "the Light row fits a narrow Image panel (it wraps): every control of it can be seen");
+                                   "img:light:strength", "img:light:flip"}) {
+                const bool in = whole_in_panel(image_panel(), shell_->ui(), id);
+                if (!in) FA_INFO("autotest", "not whole in the panel: {}", id);
+                all = all && in;
+            }
+            at_check(all, "the Light row fits a narrow Image panel (it wraps): no control of it is clipped");
             shell_->test_size("image", ImVec2());
         });
         step(4, [] {});
@@ -648,8 +664,11 @@ void Editor::at_section_L3(AtScript& at) {
         step(2, [this, current] {
             bool all = true;
             for (const char* id : {"img:open", "img:new", "img:save", "img:reload", "img:resize", "img:fit",
-                                   "img:zoom100", "img:grid", "img:tiled", "img:checker"})
-                all = all && at_visible(id);
+                                   "img:zoom100", "img:grid", "img:tiled", "img:checker"}) {
+                const bool in = whole_in_panel(image_panel(), shell_->ui(), id);
+                if (!in) FA_INFO("autotest", "not whole in the panel: {}", id);
+                all = all && in;
+            }
             at_check(current() && all, "every control of the toolbar is inside the panel");
         });
 

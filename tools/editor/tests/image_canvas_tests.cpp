@@ -123,6 +123,15 @@ struct Project {
         REQUIRE(other.open(model->path()));
         return other.picture();
     }
+    // The composite of the model as it is now, gesture and onion skin included, drawn apart from the shown picture.
+    Image of_state() {
+        ImagePictureJob job = model->picture_job();
+        job.options.pictures = &job.pictures;
+        job.options.keepProjectRoot = false;
+        auto r = composite_image_document(job.doc, job.options);
+        REQUIRE(r.ok());
+        return std::move(r->image);
+    }
 };
 
 constexpr const char* kDoc = "assets/art/c.image.json";
@@ -264,13 +273,13 @@ TEST_CASE("a stroke between a hundred layers blends and sends its rectangle, and
         CHECK(p.feed->blended_last_frame() < 60 * 60);
     }
     CHECK(p.store.sent < 40'000);
-    // what is shown while painting is what the command writes, within the rounding of the flattened layers
+    // what is shown while painting is what the command writes, within the rounding of the last step
     const Image live = p.store.drawn(p.feed->picture());
     REQUIRE(p.model->end_stroke().ok);
     p.settle();
     const Image done = p.exact();
     CHECK(worst_difference(p.store.drawn(p.feed->picture()), done) == 0);
-    CHECK(worst_difference(live, done) <= 3);
+    CHECK(worst_difference(live, done) <= 1);
 }
 
 TEST_CASE("a cancelled stroke gives the canvas its pixels back; an indexed layer paints by rectangles too") {
@@ -312,6 +321,42 @@ TEST_CASE("a cancelled stroke gives the canvas its pixels back; an indexed layer
     CHECK(worst_difference(live, q.exact()) == 0);
 }
 
+TEST_CASE("a stroke on an indexed layer that has pixels keeps them on screen while it goes") {
+    Project p;
+    CommandResult r = p.registry.call(
+        "image.create",
+        Json::object({{"path", kDoc},
+                      {"width", 64},
+                      {"height", 64},
+                      {"palette", Json::array({"#000000", "#ffcc00"})},
+                      {"layers", Json::array({Json::object({{"kind", "indexed"}, {"name", "ink"}})})}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(p.model->open(kDoc));
+    p.model->select_layer("0");
+    p.settle();
+    ImageBrushSettings ink = brush(3);
+    ink.paletteIndex = 1;
+    // what the layer has: a line across the middle
+    REQUIRE(p.model->begin_stroke(false, ink, 4, 32));
+    p.model->stroke_to(60, 32);
+    REQUIRE(p.model->end_stroke().ok);
+    p.settle();
+    REQUIRE(p.store.drawn(p.feed->picture()).rgba[(32 * 64 + 32) * 4 + 3] == 255);
+
+    // Two segments in one frame, an angle around that line: the tile's box holds both and the middle, which neither crosses.
+    REQUIRE(p.model->begin_stroke(false, ink, 4, 4));
+    p.feed->update(*p.model);
+    REQUIRE(p.feed->live());
+    p.model->stroke_to(60, 4);
+    p.model->stroke_to(60, 60);
+    p.settle();
+    const Image live = p.store.drawn(p.feed->picture());
+    CHECK(live.rgba[(32 * 64 + 32) * 4 + 3] == 255);
+    REQUIRE(p.model->end_stroke().ok);
+    p.settle();
+    CHECK(worst_difference(live, p.exact()) == 0);
+}
+
 TEST_CASE("an opaque stroke shows as the command writes it; a file changing around the layer makes a new stack") {
     Project p;
     make_layers(p, 120, 2, 2);
@@ -344,7 +389,7 @@ TEST_CASE("an opaque stroke shows as the command writes it; a file changing arou
     const Image live = p.store.drawn(p.feed->picture());
     REQUIRE(p.model->end_stroke().ok);
     p.settle();
-    CHECK(worst_difference(live, p.exact()) <= 3);
+    CHECK(worst_difference(live, p.exact()) <= 1);
 
     const std::string key = p.model->stack_key();
     REQUIRE_FALSE(key.empty());
@@ -383,4 +428,56 @@ TEST_CASE("a layer the stack cannot hold is composed whole and still reaches the
     REQUIRE(p.model->end_move().ok);
     p.settle();
     CHECK(worst_difference(moved, p.exact()) <= 1);
+}
+
+TEST_CASE("onion skin turned on or off in the middle of a Transform is drawn at once") {
+    Project p;
+    make_layers(p, 64, 1, 0);
+    REQUIRE(p.model->begin_stroke(false, brush(10), 10, 10));
+    REQUIRE(p.model->end_stroke().ok);
+    REQUIRE(p.model->add_frame(false).ok);  // an empty second frame, painted elsewhere
+    p.model->select_layer("1");
+    REQUIRE(p.model->begin_stroke(false, brush(10), 40, 40));
+    REQUIRE(p.model->end_stroke().ok);
+    p.settle();
+
+    REQUIRE(p.model->begin_transform());
+    p.settle();
+    p.model->set_transform(1, 1, 0, false, false, 4, 0);
+    p.settle();
+    REQUIRE(p.feed->live());
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
+
+    p.model->set_onion(true);
+    p.settle();
+    CHECK_FALSE(p.feed->live());
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) == 0);
+    p.model->set_transform(1, 1, 0, false, false, 9, 3);
+    p.settle();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) == 0);
+
+    // and off again: the ghosts leave the whole canvas, not only the rectangles the Transform touches
+    p.model->set_onion(false);
+    p.settle();
+    CHECK(p.feed->live());
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
+    p.model->cancel_transform();
+    p.settle();
+    CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) == 0);
+}
+
+TEST_CASE("a composite older than the one the model shows is dropped") {
+    Project p;
+    make_layers(p, 64, 2, 1);
+    p.settle();
+    ImagePictureJob old = p.model->picture_job();
+    const Image oldPicture = p.of_state();
+    REQUIRE(p.model->begin_stroke(false, brush(10), 30, 30));
+    REQUIRE(p.model->end_stroke().ok);
+    const Image shown = p.model->picture();  // drawn on the spot, ahead of the old job
+    REQUIRE(worst_difference(shown, oldPicture) > 0);
+    CHECK_FALSE(p.model->adopt_picture(old.serial, old.base, oldPicture));
+    CHECK(worst_difference(p.model->shown_picture(), shown) == 0);
+    ImagePictureJob now = p.model->picture_job();
+    CHECK(p.model->adopt_picture(now.serial, now.base, shown));
 }

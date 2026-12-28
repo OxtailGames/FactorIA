@@ -27,6 +27,18 @@ void read_pixel(const Image& img, int x, int y, float* p) {
     for (int k = 0; k < 4; ++k) p[k] = float(s[k]) / 255.0f;
 }
 
+void read_pixel(const ImageStackSide& side, int x, int y, float* p) {
+    if (x < 0 || y < 0 || x >= side.width || y >= side.height) {
+        p[0] = p[1] = p[2] = p[3] = 0;
+        return;
+    }
+    const std::size_t at = (std::size_t(y) * side.width + x) * 4;
+    if (!side.deep.empty())
+        for (int k = 0; k < 4; ++k) p[k] = float(side.deep[at + k]) / 65535.0f;
+    else
+        for (int k = 0; k < 4; ++k) p[k] = float(side.narrow[at + k]) / 255.0f;
+}
+
 void mark_changes(const Image& before, const Image& now, ImageTiles& out) {
     out.resize(now.width, now.height);
     if (before.width != now.width || before.height != now.height || before.rgba.size() != now.rgba.size()) {
@@ -50,16 +62,26 @@ void mark_changes(const Image& before, const Image& now, ImageTiles& out) {
 std::optional<ImageStack> build_image_stack(ImageStackPlan& plan) {
     ImageStack out;
     out.key = plan.key;
+    std::size_t deepBytes = 0;
     for (ImageStackPlan::Level& level : plan.levels) {
         ImageStack::Level l;
         l.opacity = level.opacity;
         l.blend = level.blend;
-        const std::pair<const ImageDocument*, Image*> sides[2] = {{&level.below, &l.below}, {&level.above, &l.above}};
+        const std::pair<const ImageDocument*, ImageStackSide*> sides[2] = {{&level.below, &l.below},
+                                                                          {&level.above, &l.above}};
         for (const auto& [doc, into] : sides) {
             if (doc->layers.empty() && !doc->background) continue;
-            auto r = composite_image_document(*doc, plan.options);
-            if (!r.ok()) return std::nullopt;
-            *into = std::move(r->image);
+            const std::size_t bytes = std::size_t(std::max(0, doc->width)) * std::size_t(std::max(0, doc->height)) * 8;
+            if (bytes <= kImageStackDeepBytes - deepBytes) {
+                auto r = composite_image_document_deep(*doc, plan.options);
+                if (!r.ok()) return std::nullopt;
+                *into = {r->width, r->height, std::move(r->rgba), {}};
+                deepBytes += bytes;
+            } else {
+                auto r = composite_image_document(*doc, plan.options);
+                if (!r.ok()) return std::nullopt;
+                *into = {r->image.width, r->image.height, {}, std::move(r->image.rgba)};
+            }
         }
         out.levels.push_back(std::move(l));
     }
@@ -108,6 +130,7 @@ ImageComposed ImageComposer::run(ImagePictureJob& job) {
     const auto t0 = std::chrono::steady_clock::now();
     ImageComposed out;
     out.serial = job.serial;
+    out.base = std::move(job.base);
     job.options.pictures = &job.pictures;
     job.options.cancel = &cancel_;
     auto r = composite_image_document(job.doc, job.options);

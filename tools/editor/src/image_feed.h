@@ -37,6 +37,9 @@ private:
     void reset();
     void take_results(ImageModel& model, bool gesture);
     void gesture_frame(ImageModel& model, const std::string& key);
+    void ask(ImageModel& model);
+    void take_picture(ImageModel& model, ImageComposed& r, bool gesture);
+    void keep_tile(const Image& from, const ImagePixelRect& rect);
     void end_gesture(ImageModel& model);
 
     ImagePicture picture_;
@@ -45,10 +48,11 @@ private:
     std::string path_, stackAsked_, error_;
     std::uint64_t asked_ = 0, shownRevision_ = 0, docRevision_ = 0;
     bool gesture_ = false, fast_ = false;
+    bool foreign_ = false;  // the shown picture was drawn by the model, not by the composer
     ImageTiles touched_;                                     // every tile the gesture changed
     ImageTiles toBlend_;                                     // of those, what is still to blend
     ImageTiles lost_;                                        // changes of composites that were not shown
-    std::map<std::size_t, std::vector<std::uint8_t>> kept_;  // tiles as they were before the gesture blended into them
+    std::map<std::size_t, std::vector<std::uint8_t>> kept_;  // tiles of the picture without the gesture's blend
     double compositeMs_ = 0;
     std::size_t blended_ = 0;
 };

@@ -563,9 +563,9 @@ ImageRender finish(Ctx& ctx, const Raster& canvas) {
     return out;
 }
 
-}  // namespace
-
-Result<ImageRender> composite_image_document(const ImageDocument& doc, const ImageRenderOptions& options) {
+// The frame `options` asks for, handed to `done` as the compositor's floats.
+template <typename Out, typename Done>
+Result<Out> draw_document(const ImageDocument& doc, const ImageRenderOptions& options, Done done) {
     if (auto ok = check_canvas(doc); !ok.ok()) return ok.error();
     const int frames = image_frame_count(doc);
     if (options.frame < 0 || options.frame >= frames)
@@ -578,11 +578,29 @@ Result<ImageRender> composite_image_document(const ImageDocument& doc, const Ima
     std::optional<assets_detail::ProjectRootGuard> root;  // fonts are read through the VFS
     if (!options.keepProjectRoot) root.emplace(options.projectDir);
     try {
-        if (options.onion && frames > 1) return finish(ctx, draw_with_onion(ctx, options.frame, *options.onion));
-        return finish(ctx, draw_frame(ctx, options.frame, true));
+        if (options.onion && frames > 1) return done(ctx, draw_with_onion(ctx, options.frame, *options.onion));
+        return done(ctx, draw_frame(ctx, options.frame, true));
     } catch (const RenderFailure& f) {
         return make_error(f.message, f.hint);
     }
+}
+
+}  // namespace
+
+Result<ImageRender> composite_image_document(const ImageDocument& doc, const ImageRenderOptions& options) {
+    return draw_document<ImageRender>(doc, options, finish);
+}
+
+Result<ImageDeep> composite_image_document_deep(const ImageDocument& doc, const ImageRenderOptions& options) {
+    return draw_document<ImageDeep>(doc, options, [](Ctx&, const Raster& canvas) {
+        ImageDeep out;
+        out.width = canvas.w;
+        out.height = canvas.h;
+        out.rgba.resize(canvas.px.size());
+        for (std::size_t i = 0; i < canvas.px.size(); ++i)
+            out.rgba[i] = static_cast<std::uint16_t>(std::clamp(canvas.px[i], 0.0f, 1.0f) * 65535.0f + 0.5f);
+        return out;
+    });
 }
 
 void composite_image_pixel(ImageBlend mode, const float* b, const float* s, float* out) {
