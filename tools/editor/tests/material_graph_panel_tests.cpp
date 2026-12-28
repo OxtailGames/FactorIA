@@ -316,6 +316,31 @@ TEST_CASE("the Graph panel: the keys follow a press on a node, a button or a fie
     CHECK(window.model->node_index("burn") < 0);
 }
 
+TEST_CASE("the Graph panel: the node list a right click opens has the keyboard, in the editor's window too") {
+    Window window("fa_graph_ui_palette_keys", false);
+    window.on[fa::editor::shell_panel_index("graph")] = true;
+    window.docked = true;
+    // As the editor's: the first press in the panel also makes it the one with the keyboard.
+    window.shell.set_panel_body("graph", [&window] {
+        if (window.shell.take_keys("graph")) window.panel->focus_canvas();
+        window.panel->declare(window.shell.ui(), window.host);
+    });
+    REQUIRE(window.panel->open(window.host, kMat, false, false));
+    window.settle();
+    toolui::InputSettings input = window.shell.ui().input_settings();
+    input.pressTakesKeyboard = false;
+    window.shell.ui().set_input_settings(input);
+    const Vec2 empty = window.panel->canvas_to_window(window.shell.ui(), 20.0, 420.0);
+    window.click(empty.x, empty.y, toolui::PointerButton::Secondary);
+    REQUIRE(window.node("gr:filter"));
+    CAPTURE(window.shell.ui().focus());
+    for (const char c : std::string("noise")) window.type(std::string(1, c));
+    REQUIRE(window.node("gr:add:noise.fbm"));
+    CHECK_FALSE(window.node("gr:add:math.add"));
+    window.click_on("gr:add:noise.fbm");
+    CHECK(window.model->node_count() == 5);
+}
+
 TEST_CASE("the Graph panel: every control has a role and a name, and the ids last") {
     Window window("fa_graph_ui_names");
     window.pictures();
@@ -855,7 +880,8 @@ TEST_CASE("the Graph panel: 500 nodes and 900 wires are declared for what is in 
     // Looking around reads nothing again.
     const Vec2 middle = window.panel->canvas_to_window(window.shell.ui(), 200.0, 190.0);
     window.drag_with(toolui::PointerButton::Middle, middle, {middle.x - 120.0f, middle.y - 80.0f});
-    window.send(InputEvent::wheel(middle.x, middle.y, 0.0f, -1.0f, window.time += 1.0));
+    window.time += 1.0;
+    window.send(InputEvent::wheel(middle.x, middle.y, 0.0f, -1.0f, false, window.time));
     window.pictures();
     CHECK(window.panel->canvas_builds() == builds);
     CHECK(window.edits.empty());

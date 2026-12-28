@@ -346,7 +346,9 @@ void Shell::set_panel_room(std::string_view id, std::string nodeId) {
 bool Shell::take_keys(std::string_view id) {
     if (keysFor_ >= kShellPanels || keysFor_ != shell_panel_index(id)) return false;
     keysFor_ = kShellPanels;
-    return true;
+    // The press that brought the keyboard to the panel may have put it where it belongs already: in a field, or in the
+    // search of the list a right click opened.
+    return !ui_.focus().starts_with(ui_.child_id(""));
 }
 
 void Shell::declare_stage() {

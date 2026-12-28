@@ -83,7 +83,8 @@ public:
     // (toolui::Interaction); for a body that has no root node of its own to say it.
     void set_panel_body(std::string_view id, std::function<void()> body, bool keepsKeyboard = false);
     // True once after the dock gave the keyboard to a panel with a body (its tab was picked): the panel says which of its
-    // widgets takes it.
+    // widgets takes it. False when one of them has it already (the press was on a field, or opened a list with a search).
+    // Called while the panel is being declared.
     bool take_keys(std::string_view id);
     // The ImGui window of the panel takes the room of this node of its body instead of the whole body ("" = all of it).
     void set_panel_room(std::string_view id, std::string nodeId);
