@@ -282,11 +282,18 @@ int Anim3DModel::track_index(const std::string& bone, int channel, const std::st
 }
 
 const ClipKey* Anim3DModel::key_at(const Key3D& key) const {
-    const int i = track_index(key.bone, key.channel, key.target);
+    // A selection of thousands asks key after key of the same track, and its keys are in ascending order of time.
+    int i = static_cast<int>(lastTrack_);
+    if (!clip_ || lastTrack_ >= clip_->tracks.size() || clip_->tracks[lastTrack_].bone != key.bone ||
+        channel_of(clip_->tracks[lastTrack_].channel) != key.channel ||
+        (key.channel == kChannelWeights && clip_->tracks[lastTrack_].target != key.target))
+        i = track_index(key.bone, key.channel, key.target);
     if (i < 0) return nullptr;
-    for (const ClipKey& k : clip_->tracks[std::size_t(i)].keys)
-        if (key3d_ms(k.t) == key.ms) return &k;
-    return nullptr;
+    lastTrack_ = static_cast<std::size_t>(i);
+    const std::vector<ClipKey>& keys = clip_->tracks[lastTrack_].keys;
+    const auto it = std::lower_bound(keys.begin(), keys.end(), key.ms,
+                                     [](const ClipKey& k, long long ms) { return key3d_ms(k.t) < ms; });
+    return it != keys.end() && key3d_ms(it->t) == key.ms ? &*it : nullptr;
 }
 
 int Anim3DModel::key_count(const std::string& bone) const {

@@ -217,6 +217,7 @@ private:
     void bind();
     void stat_file();
     void refresh_markers() const;
+    mutable std::size_t lastTrack_ = 0;        // where key_at() found the last one
     mutable std::vector<AnimMarker> markers_;  // of the revision markersRevision_
     mutable std::uint64_t markersRevision_ = ~0ULL;
     mutable bool markersDerived_ = false;
