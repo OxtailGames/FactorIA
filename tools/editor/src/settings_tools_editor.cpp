@@ -32,14 +32,27 @@ void Editor::ai_tool_test(const ai::ToolServer& server) {
     });
 }
 
-// Writes the list to ai.json and follows it; false with the reason on the page.
-bool Editor::save_tool_server_list() {
+namespace {
+constexpr const char* kPersonSaves =
+    "Only you can save the tool servers: they are programs that are run. An agent cannot.";
+}  // namespace
+
+// Writes the list to ai.json and follows it; false with the reason on the page. A file whose servers are not the ones
+// the list was read from is left alone, but for `over` (the page's "Save anyway").
+bool Editor::save_tool_server_list(bool over) {
     ToolsState& tools = settings_->tools;
     const std::string source = ai_user_config().sourcePath;
     tools.saveError.clear();
-    if (auto saved = ai::save_tool_servers(tools.servers, source.empty() ? ai::default_config_path() : source);
+    if (pressed_by_agent()) {
+        tools.saveError = kPersonSaves;
+        return false;
+    }
+    bool changed = false;
+    if (auto saved = ai::save_tool_servers(tools.servers, source.empty() ? ai::default_config_path() : source,
+                                           over ? nullptr : &tools.saved, &changed);
         !saved) {
         tools.saveError = saved.error().to_string();
+        tools.changedOutside = tools.changedOutside || changed;
         return false;
     }
     tools.saved = tools.servers;
@@ -50,7 +63,11 @@ bool Editor::save_tool_server_list() {
 
 bool Editor::save_unsaved_tool_servers() {
     if (!settings_) return true;
-    if (apply_tool_typing(settings_->tools) && save_tool_server_list()) return true;
+    if (pressed_by_agent()) {  // before what is typed is taken into the list
+        notify(std::string("Tool servers not saved. ") + kPersonSaves, 2);
+        return false;
+    }
+    if (apply_tool_typing(settings_->tools) && save_tool_server_list(false)) return true;
     const std::string& why = settings_->tools.pasteFailed         ? settings_->tools.pasteMessage
                              : settings_->tools.saveError.empty() ? settings_->tools.editError
                                                                   : settings_->tools.saveError;
@@ -98,7 +115,7 @@ void Editor::settings_tools_page(SettingsForm& form, bool footer) {
         d.tools.servers = d.tools.saved;
         d.tools.readRevision = ~std::uint64_t(0);
     }
-    if (asked.save) (void)save_tool_server_list();
+    if (asked.save) (void)save_tool_server_list(asked.saveOver);
 }
 
 }  // namespace fa::editor

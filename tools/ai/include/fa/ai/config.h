@@ -364,8 +364,11 @@ Json tool_server_to_json(const ToolServer& server, bool redactKeys);
 Result<std::vector<std::string>> parse_env_names(const Json& array, std::string_view at);
 // Writes ONLY "mcpServers" into the config file at `path` (created when missing) and keeps everything else in it, the way
 // save_asset_settings does. An empty list removes the section. The file is written with owner-only permissions (0600; on
-// Windows a protected DACL for the current user). A file that is not a JSON object is left alone (error).
-Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::string_view path);
+// Windows a protected DACL for the current user). A file that does not load (not JSON, or not a valid config) is left
+// alone (error). `expected` (when given) is the list the caller read: a file whose servers are others now is left alone
+// too, and `*changed` is set. The reading, the comparison and the writing are under one lock.
+Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::string_view path,
+                               const std::vector<ToolServer>* expected = nullptr, bool* changed = nullptr);
 // Writes text where only the owner can read it, from the first byte (fs::write_private, core/private_file.h: a temporary file
 // made private before the text goes in, then renamed over `path`; a symlinked `path` is written through). Linux and macOS: mode
 // 0600. Windows: a protected DACL with one entry, full control for the current user.

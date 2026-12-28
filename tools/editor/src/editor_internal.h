@@ -307,7 +307,12 @@ struct UnsavedThing {
     std::string what;              // a sentence for the dialogs
     std::function<bool()> save;    // false: not written (a toast says why)
     std::function<void()> forget;  // drops it
+    bool person = false;           // what it writes is the person's to save: never on an agent's press
 };
+
+// The agent name of "Save and open" in the question of a project switch: its own, and the person's alone, while one of
+// `things` is the person's to save.
+const char* switch_save_mark(const std::vector<UnsavedThing>& things);
 
 enum class AiAnswer : std::uint8_t;
 
@@ -2845,7 +2850,7 @@ public:
     std::atomic<bool> aiToolTestRunning_{false};
     std::shared_ptr<CancelFlag> aiToolTestCancel_;  // of the running Test: closing the panel stops its wait
     void settings_tools_page(SettingsForm& form, bool footer);
-    bool save_tool_server_list();
+    bool save_tool_server_list(bool over);
     void ai_tool_test(
         const ai::ToolServer& server);  // Test button: connects off the main thread, writes the draft's ToolTests
     void ai_settings_discard();         // closes the draft (stops a running Test)
@@ -3071,6 +3076,9 @@ public:
     // What at_track() just recorded writes over a file when `replaces`: the person's alone then.
     void agent_replaces(bool replaces);
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
+    // What is being done was asked by an agent's press: what only the person may save is refused.
+    bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
+    bool agentPressInTest_ = false;
     void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);

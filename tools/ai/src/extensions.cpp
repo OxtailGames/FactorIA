@@ -444,7 +444,7 @@ Result<void> save_extensions(const ExtensionsConfig& cfg, std::string_view path)
     if (fsys::exists(fsys::path(path), ec)) {
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
+        auto parsed = util::parse_private(*text, path);
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return err("AI config '" + std::string(path) + "' is not a JSON object",
@@ -489,7 +489,7 @@ ProjectExtensions load_project_extensions(std::string_view projectDir) {
         return out;
     }
     out.hash = sha256_hex(*text);
-    auto parsed = fa::parse_json(*text, out.path);
+    auto parsed = util::parse_private(*text, out.path);
     if (!parsed) {
         out.error = parsed.error().to_string();
         return out;
@@ -865,7 +865,7 @@ ClaudeProjectSettings load_claude_project_settings(std::string_view projectDir) 
             if (auto text = fs::read_text(f.path)) {
                 bytes = std::move(*text);
                 f.hash = sha256_hex(bytes);
-                auto parsed = fa::parse_json(bytes, f.path);
+                auto parsed = util::parse_private(bytes, f.path);
                 if (parsed) {
                     f.grants = settings_grants(*parsed);
                 } else {

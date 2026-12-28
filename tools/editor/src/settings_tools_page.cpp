@@ -613,9 +613,21 @@ void read_tool_servers(ToolsState& state, const ai::AiConfig& config, std::uint6
     state.changedOutside = false;
 }
 
+namespace {
+
+// The paste box goes with its text: what is no longer seen is not imported by a later Save.
+void close_tool_paste(ToolsState& state) {
+    state.showPaste = false;
+    state.pasteFailed = false;
+    state.pasteMessage.clear();
+    state.paste.clear();
+}
+
+}  // namespace
+
 void open_tool_form(ToolsState& state, int index) {
     state.editError.clear();
-    state.showPaste = false;
+    close_tool_paste(state);
     state.newKey.clear();
     ++state.forms;
     state.adding = index < 0 || index >= int(state.servers.size());
@@ -772,10 +784,10 @@ ToolsRequest declare_tools_page(SettingsForm& form, ToolsState& state, const Too
     form.row("tools.paste", [&] {
         if (press(form, "open", "aiset:tools:paste", "editor.settings.tools.paste"_k, ButtonStyle::Plain,
                   "editor.settings.tools.pasteTip"_k)) {
-            state.showPaste = !state.showPaste;
+            const bool shown = state.showPaste;
+            close_tool_paste(state);
+            state.showPaste = !shown;
             state.editing = -1;
-            state.pasteMessage.clear();
-            state.paste.clear();
         }
     });
     if (state.showPaste) {
@@ -815,10 +827,15 @@ ToolsRequest declare_tools_footer(SettingsForm& form, ToolsState& state, const T
         form.note("saved", "editor.settings.tools.saved"_k);
     ui.open("buttons", line());
     const bool readable = view.configError.empty();
-    if (press(form, "save", "aiset:tools:save", "editor.settings.tools.save"_k, ButtonStyle::Primary, {},
-              readable && dirty,
-              readable ? Text("editor.settings.tools.saved"_k) : Text("editor.settings.ai.fixFile"_k)))
+    // Over a file that changed outside is another button (its key too): a press on Save never turns into it.
+    const bool over = state.changedOutside;
+    if (press(form, over ? "saveOver" : "save", over ? "aiset:tools:save-over" : "aiset:tools:save",
+              over ? Text("editor.settings.tools.saveOver"_k) : Text("editor.settings.tools.save"_k),
+              ButtonStyle::Primary, {}, readable && dirty,
+              readable ? Text("editor.settings.tools.saved"_k) : Text("editor.settings.ai.fixFile"_k))) {
         asked.save = true;
+        asked.saveOver = over;
+    }
     if (press(form, "revert", "aiset:tools:revert", "editor.settings.tools.revert"_k, ButtonStyle::Plain,
               "editor.settings.tools.revertTip"_k, dirty, "editor.settings.tools.saved"_k)) {
         state.servers = state.saved;

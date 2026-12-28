@@ -296,7 +296,7 @@ ProjectSettingsFile read_project_settings_file(std::string_view projectDir) {
         return out;
     }
     out.hash = sha256_hex(normalized_text(*text));
-    auto parsed = fa::parse_json(*text, out.path);
+    auto parsed = util::parse_private(*text, out.path);
     if (!parsed) {
         out.error = parsed.error().to_string();
         return out;

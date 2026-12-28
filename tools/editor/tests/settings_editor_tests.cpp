@@ -4,6 +4,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <mutex>
 #include <memory>
 #include <random>
 #include <string>
@@ -11,6 +13,7 @@
 
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa/editor/agent_ui.h"
 #include "fa/runtime/engine.h"
 #include "imgui.h"
 #include "settings_dock.h"
@@ -146,7 +149,135 @@ struct SettingsRig {
     }
 };
 
+// An ai.json of the rig's folder as the editor's own, and no provider is looked for (a program, a local server).
+struct ToolsFile {
+    SettingsRig& r;
+    std::string path;
+    static constexpr const char* kOne = R"({"mcpServers":{"mine":{"url":"https://a.example.test/mcp"}}})";
+    static constexpr const char* kTheirs =
+        R"({"mcpServers":{"mine":{"url":"https://a.example.test/mcp"},"theirs":{"url":"https://t.example.test/mcp"}}})";
+
+    explicit ToolsFile(SettingsRig& rig) : r(rig), path((rig.dir / "ai.json").generic_string()) {
+        write(kOne);
+        auto cfg = ai::load_config(path);
+        REQUIRE(cfg.ok());
+        REQUIRE_FALSE(cfg->providers.empty());
+        {
+            std::lock_guard<std::mutex> lock(r.ed->aiMu_);
+            r.ed->aiConfig_ = *cfg;
+        }
+        r.ed->aiDetected_ = true;
+        r.ed->aiDetecting_ = true;
+        REQUIRE(r.ed->ai_user_config().sourcePath == path);  // never the computer's own
+    }
+    ~ToolsFile() { r.ed->aiDetecting_ = false; }
+    void write(const std::string& text) const { r.write("ai.json", text); }
+    std::string bytes() const {
+        std::ifstream in(r.dir / "ai.json", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    }
+    // The tools page opened, and an edit of the server's note that is not saved.
+    void edit() const {
+        r.ed->open_settings("tools");
+        r.settle();
+        REQUIRE(r.dock().tools.servers.size() == 1);
+        r.dock().tools.servers[0].note = "typed here";
+        r.settle();
+    }
+    void close() const {
+        r.ed->showSettings_ = false;
+        r.ed->settings_panel_closed();
+        r.settle();
+    }
+    void answer(const char* mark) const {
+        for (const auto& [name, node] : r.dock().dialogNodes)
+            if (name == mark) {
+                r.click(node);
+                return;
+            }
+        FAIL("no button " << mark);
+    }
+};
+
 }  // namespace
+
+TEST_CASE("settings window: tool servers are never written over an ai.json that changed or does not load") {
+    SettingsRig r;
+    ToolsFile f(r);
+    f.edit();
+    f.write(ToolsFile::kTheirs);  // another program, and the editor has not read it again
+    CHECK_FALSE(r.ed->save_unsaved_tool_servers());
+    CHECK(f.bytes() == ToolsFile::kTheirs);
+    CHECK(r.dock().tools.changedOutside);
+    CHECK_FALSE(r.ed->save_unsaved_tool_servers());  // asking again does not turn into "save anyway"
+    std::string failed;
+    CHECK_FALSE(r.ed->save_all_unsaved(&failed));
+    CHECK(f.bytes() == ToolsFile::kTheirs);
+
+    const std::string broken = "{\"mcpServers\":{\"a\":{\"apiKey\":\"sk-live-9\ttail\"}}}";
+    f.write(broken);
+    CHECK_FALSE(r.ed->save_unsaved_tool_servers());
+    CHECK_FALSE(r.ed->save_tool_server_list(true));  // "Save anyway" writes over no file that does not load
+    CHECK(f.bytes() == broken);
+    CHECK(r.dock().tools.saveError.find("sk-live") == std::string::npos);
+
+    f.write(ToolsFile::kTheirs);
+    CHECK(r.ed->save_tool_server_list(true));
+    CHECK(f.bytes().find("typed here") != std::string::npos);
+    CHECK(f.bytes().find("theirs") == std::string::npos);
+}
+
+TEST_CASE("settings window: an agent cannot save the tool servers, by the question's button or by the save itself") {
+    SettingsRig r;
+    ToolsFile f(r);
+    f.edit();
+    CHECK(std::string_view(switch_save_mark(r.ed->unsaved_things())) == "switch:save-setup");
+    CHECK(agent_node_access("switch:save-setup", {}, true, false).person);
+    r.ed->agentPressInTest_ = true;
+    std::string failed;
+    CHECK_FALSE(r.ed->save_all_unsaved(&failed));
+    CHECK(failed == "Tool servers have unsaved changes.");
+    CHECK_FALSE(r.ed->save_unsaved_tool_servers());
+    CHECK_FALSE(r.ed->save_tool_server_list(false));
+    CHECK_FALSE(r.ed->save_tool_server_list(true));
+    CHECK(f.bytes() == ToolsFile::kOne);
+    r.ed->agentPressInTest_ = false;
+    CHECK(r.ed->save_all_unsaved(nullptr));
+    CHECK(f.bytes().find("typed here") != std::string::npos);
+    CHECK(std::string_view(switch_save_mark(r.ed->unsaved_things())) == "switch:save");
+}
+
+TEST_CASE("settings window: closing with tool servers not saved asks; keeping, saving, and a change of project") {
+    SettingsRig r;
+    ToolsFile f(r);
+    f.edit();
+    f.close();
+    REQUIRE(r.ed->toolsCloseAsk_);
+    f.answer("tools:close-keep");
+    CHECK_FALSE(r.ed->toolsCloseAsk_);
+    CHECK(r.ed->showSettings_);
+    CHECK(r.dock().tools.servers[0].note == "typed here");
+    CHECK(f.bytes() == ToolsFile::kOne);
+    f.close();
+    REQUIRE(r.ed->toolsCloseAsk_);
+    f.answer("tools:close-save");
+    CHECK_FALSE(r.ed->toolsCloseAsk_);
+    CHECK(r.dock().tools.servers.empty());  // and with it what was typed
+    CHECK(f.bytes().find("typed here") != std::string::npos);
+
+    // They are this computer's: another project keeps them, and its switch waits for an answer about them.
+    f.write(ToolsFile::kOne);
+    REQUIRE(r.ed->ai_user_config_reload().ok());
+    f.edit();
+    f.close();
+    f.answer("tools:close-keep");
+    r.ed->reset_platform_settings_state();
+    CHECK(r.dock().tools.servers[0].note == "typed here");
+    CHECK(std::string_view(switch_save_mark(r.ed->unsaved_things())) == "switch:save-setup");
+    r.ed->forget_all_unsaved();
+    CHECK(r.ed->unsaved_things().empty());
+    CHECK(f.bytes() == ToolsFile::kOne);
+}
 
 TEST_CASE("settings window: a platform page reads its files aside, says so only when slow, and keeps the row asked") {
     SettingsRig r;

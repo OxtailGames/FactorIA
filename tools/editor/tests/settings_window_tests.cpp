@@ -110,6 +110,7 @@ struct Window {
         });
         const auto asked = [this](const fa::editor::ToolsRequest& r) {
             toolsAsked.save = toolsAsked.save || r.save;
+            toolsAsked.saveOver = toolsAsked.saveOver || r.saveOver;
             toolsAsked.cancelTest = toolsAsked.cancelTest || r.cancelTest;
             if (r.test) toolsAsked.server = r.server;
             toolsAsked.test = toolsAsked.test || r.test;
@@ -934,6 +935,24 @@ TEST_CASE("settings window: a tool server is added, saved, pasted and tested, an
     CHECK(w.tools.paste.empty());
     clean();
 
+    // Closing the box, or opening a form over it, drops its text and what was wrong with it: a Save imports only
+    // what is in sight.
+    for (const char* hides : {"aiset:tools:add", "aiset:tools:edit:fs", "aiset:tools:paste"}) {
+        CAPTURE(std::string(hides));
+        if (!w.tools.showPaste) press("aiset:tools:paste");
+        w.tools.paste = "not json";
+        w.settle();
+        press("aiset:tools:import");
+        REQUIRE(w.tools.pasteFailed);
+        press(hides);
+        CHECK_FALSE(w.tools.showPaste);
+        CHECK(w.tools.paste.empty());
+        CHECK_FALSE(w.tools.pasteFailed);
+        CHECK(w.tools.pasteMessage.empty());
+        if (w.tools.editing >= 0) press("aiset:tools:cancel");
+    }
+    CHECK(w.tools.servers.size() == 2);
+
     // Revert takes what the file has; a change outside does not take what is here.
     press("aiset:tools:remove:fs");
     CHECK_FALSE(tool_servers_changed(w.tools));
@@ -946,15 +965,22 @@ TEST_CASE("settings window: a tool server is added, saved, pasted and tested, an
     CHECK(w.tools.changedOutside);
     w.settle();
     CHECK(w.node("aiset:tools:reread"));
+    // Writing over that file is another button: the person presses what says it.
+    CHECK(w.node("aiset:tools:save-over"));
+    CHECK_FALSE(w.node("aiset:tools:save"));
+    press("aiset:tools:save-over");
+    CHECK(w.toolsAsked.save);
+    CHECK(w.toolsAsked.saveOver);
     press("aiset:tools:revert");
     CHECK(w.tools.servers.size() == 1);
 
     // An agent reads; adding a server (a program that is run, a key) is the person's.
-    for (const char* name : {"aiset:tools:add", "aiset:tools:paste", "aiset:tools:paste-text", "aiset:tools:import",
-                             "aiset:tools:name", "aiset:tools:url", "aiset:tools:command", "aiset:tools:args",
-                             "aiset:tools:env:0:value", "aiset:tools:header:0:value", "aiset:tools:key",
-                             "aiset:tools:apply", "aiset:tools:save", "aiset:tools:test:scenario",
-                             "aiset:tools:form-test", "aiset:tools:enabled:scenario", "aiset:tools:remove:scenario"}) {
+    for (const char* name :
+         {"aiset:tools:add", "aiset:tools:paste", "aiset:tools:paste-text", "aiset:tools:import", "aiset:tools:name",
+          "aiset:tools:url", "aiset:tools:command", "aiset:tools:args", "aiset:tools:env:0:value",
+          "aiset:tools:header:0:value", "aiset:tools:key", "aiset:tools:apply", "aiset:tools:save",
+          "aiset:tools:save-over", "aiset:tools:test:scenario", "aiset:tools:form-test", "aiset:tools:enabled:scenario",
+          "aiset:tools:remove:scenario"}) {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/settings", name, false, false).person);
     }

@@ -52,7 +52,7 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
                        [this] { platformSettings_.clear(); }});
     if (settings_ && tool_servers_pending(settings_->tools))
         out.push_back({"Tool servers have unsaved changes.", [this] { return save_unsaved_tool_servers(); },
-                       [this] { settings_->tools = {}; }});
+                       [this] { settings_->tools = {}; }, true});
     if (!projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_))
         out.push_back({"Graphics settings have unsaved changes.", [this] { return save_unsaved_graphics_settings(); },
                        [this] { graphics_settings_reload(); }});
@@ -87,8 +87,22 @@ bool Editor::save_unsaved_graphics_settings() {
     return false;
 }
 
+const char* switch_save_mark(const std::vector<UnsavedThing>& things) {
+    for (const UnsavedThing& t : things)
+        if (t.person) return "switch:save-setup";
+    return "switch:save";
+}
+
 bool Editor::save_all_unsaved(std::string* failed) {
-    for (const UnsavedThing& t : unsaved_things())
+    const std::vector<UnsavedThing> things = unsaved_things();
+    if (pressed_by_agent())  // asked before anything is written: never half of it
+        for (const UnsavedThing& t : things)
+            if (t.person) {
+                if (failed) *failed = t.what;
+                notify("Nothing was saved: only you can save this, an agent cannot. " + t.what, 2);
+                return false;
+            }
+    for (const UnsavedThing& t : things)
         if (!t.save()) {
             if (failed) *failed = t.what;
             return false;
@@ -175,7 +189,7 @@ void Editor::draw_project_switch_ask() {
         switchSaveFailed_.clear();
         if (save_all_unsaved(&switchSaveFailed_)) ImGui::CloseCurrentPopup();  // the next frame switches
     }
-    at_track("switch:save");
+    at_track(switch_save_mark(things));
     fit_same_line("Discard and open");
     if (ImGui::Button("Discard and open")) {
         forget_all_unsaved();

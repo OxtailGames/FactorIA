@@ -55,6 +55,16 @@ private:
 };
 
 // Safe JSON accessors: never throw on type mismatch.
+// fa::parse_json for a file that may hold keys (ai.json): the parser's message quotes the text it stopped at, which is
+// cut off, so that no error, log or toast shows a key.
+inline Result<Json> parse_private(std::string_view text, std::string_view path) {
+    auto parsed = fa::parse_json(text, path);
+    if (parsed) return parsed;
+    Error e = parsed.error();
+    if (const std::size_t at = e.message.find("; last read:"); at != std::string::npos) e.message.erase(at);
+    return e;
+}
+
 inline std::string str(const Json& j, const char* key, std::string def = {}) {
     if (!j.is_object()) return def;
     auto it = j.find(key);

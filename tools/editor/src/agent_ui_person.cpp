@@ -381,6 +381,7 @@ constexpr Rule kRules[] = {
     {"sset:*", nullptr},
     {"switch:*", nullptr},
     {"switch:discard", kDiscard},
+    {"switch:save-setup", kAiSetup},
     {"tbl:*", nullptr},
     {"tbl:force**", kReplace},  // writes over what changed on disk, as gr:force does
     {"tbl:csv:export", "it writes over the file named: use the table's export command"},

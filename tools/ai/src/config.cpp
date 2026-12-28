@@ -1170,7 +1170,7 @@ Result<AiConfig> load_config(std::string_view pathIn, const EnvLookup& env) {
     if (!f) return make_error("Cannot read AI config '" + path + "'", "Check file permissions.");
     std::stringstream ss;
     ss << f.rdbuf();
-    auto parsed = fa::parse_json(ss.str(), path);
+    auto parsed = util::parse_private(ss.str(), path);
     if (!parsed) return parsed.error();
     auto cfg = parse_config(*parsed, path);
     if (!cfg) return cfg;
@@ -1208,7 +1208,7 @@ Result<void> save_savers(const Savers& savers, std::string_view path) {
     if (fsys::exists(fsys::path(path), ec)) {
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
+        auto parsed = util::parse_private(*text, path);
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return make_error("AI config '" + std::string(path) + "' is not a JSON object",
@@ -1245,7 +1245,7 @@ Result<void> save_asset_limits(const Limits& limits, std::string_view path) {
     if (fsys::exists(fsys::path(path), ec)) {
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
+        auto parsed = util::parse_private(*text, path);
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return make_error("AI config '" + std::string(path) + "' is not a JSON object",
@@ -1384,7 +1384,7 @@ Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::str
     if (fsys::exists(fsys::path(path), ec)) {
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
+        auto parsed = util::parse_private(*text, path);
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return make_error("AI config '" + std::string(path) + "' is not a JSON object",
@@ -1482,7 +1482,7 @@ Result<void> save_asset_settings(const AssetSettings& settings, std::string_view
     if (fsys::exists(fsys::path(path), ec)) {
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
+        auto parsed = util::parse_private(*text, path);
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return make_error("AI config '" + std::string(path) + "' is not a JSON object",
@@ -1556,7 +1556,7 @@ Result<void> save_provider_permission_mode(std::string_view provider, std::strin
     if (fsys::exists(fsys::path(path), ec)) {
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
+        auto parsed = util::parse_private(*text, path);
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return make_error("AI config '" + std::string(path) + "' is not a JSON object",
@@ -1598,21 +1598,44 @@ Result<void> save_provider_permission_mode(std::string_view provider, std::strin
     return write_private(path, dump_json(j));
 }
 
-Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::string_view path) {
+namespace {
+
+// The tool servers as the file would hold them: what two readings of it are compared by.
+std::string tool_servers_text(const std::vector<ToolServer>& servers) {
+    Json out = Json::array();
+    for (const ToolServer& s : servers)
+        out.push_back(Json{{"name", s.name}, {"server", tool_server_to_json(s, false)}});
+    return util::dump(out);
+}
+
+}  // namespace
+
+Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::string_view path,
+                               const std::vector<ToolServer>* expected, bool* changed) {
+    if (changed) *changed = false;
     util::AiFileLock lock(path);  // the read-modify-write below must not interleave with another process's save
     if (!lock.held()) return lock.error();
     Json j = Json::object();
+    std::vector<ToolServer> inFile;
     std::error_code ec;
     if (fsys::exists(fsys::path(path), ec)) {
+        constexpr const char* kFix = "Nothing was written. Fix or delete the file, then save the tool servers again.";
         auto text = fs::read_text(path);
         if (!text) return text.error();
-        auto parsed = fa::parse_json(*text, path);
-        if (!parsed) return parsed.error();
-        if (!parsed->is_object()) {
-            return make_error("AI config '" + std::string(path) + "' is not a JSON object",
-                              "Fix or delete the file, then save the tool servers again.");
-        }
+        auto parsed = util::parse_private(*text, path);
+        if (!parsed) return make_error(parsed.error().message, kFix);
+        if (!parsed->is_object()) return make_error("AI config '" + std::string(path) + "' is not a JSON object", kFix);
+        // A file that does not load shows no server to whoever saves: writing over it would drop the ones it has.
+        auto loaded = parse_config(*parsed, path);
+        if (!loaded) return make_error(loaded.error().message, kFix);
+        inFile = std::move(loaded->toolServers);
         j = std::move(*parsed);
+    }
+    if (expected && tool_servers_text(inFile) != tool_servers_text(*expected)) {
+        if (changed) *changed = true;
+        return make_error("ai.json changed outside: its tool servers are not the ones this list was read from",
+                          "Nothing was written. In Settings > External tools, read the file again to drop your "
+                          "changes, or save anyway to write your list over it.");
     }
     if (servers.empty()) {
         j.erase("mcpServers");

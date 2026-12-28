@@ -602,8 +602,9 @@ void add_words(Json& words) {
          "switch a server on or off by name). Only the tool servers are rewritten; the rest of that file is not "
          "touched."},
         {"outside",
-         "ai.json changed outside while you had changes here. Save writes your list over the file's; read the file "
-         "again to drop your changes."},
+         "ai.json changed outside while you had changes here. Save anyway writes your list over the file's; read the "
+         "file again to drop your changes."},
+        {"saveOver", "Save anyway"},
         {"reread", "Read the file again"},
         {"none", "No tool server yet."},
         {"add", "Add server"},

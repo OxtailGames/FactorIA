@@ -84,6 +84,7 @@ struct ToolsView {
 
 struct ToolsRequest {
     bool save = false, cancelTest = false, reread = false;
+    bool saveOver = false;  // with save: the person pressed "Save anyway"
     bool test = false;
     ai::ToolServer server;  // to test
 };
