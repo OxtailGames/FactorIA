@@ -701,7 +701,7 @@ void Editor::forget_project() {
     table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
     dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
-    voxel_ = VoxelUi{};        // its document and stroke belong to the old project
+    voxel_forget_panel();      // its document and stroke belong to the old project
     level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
     animClips_.reset();
@@ -776,6 +776,7 @@ bool Editor::boot(const std::string& dirIn) {
         iconPreviews_.clear();
         image_release_textures();
         vector_release_textures();
+        voxel_release_textures();
         sound_release();
         anim3d_release_textures();
         anim3d_.model.reset();
@@ -1254,6 +1255,7 @@ void Editor::on_event(const sapp_event* e) {
         diskPollNow_ = true;  // back to the window: was the program replaced meanwhile?
     } else if (e->type == SAPP_EVENTTYPE_UNFOCUSED) {
         focused_ = false;
+        ++focusLosses_;  // a brush stroke in progress is given up
     } else if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR) {
         typedAt_ = std::chrono::steady_clock::now();
     }
@@ -1860,6 +1862,7 @@ void Editor::on_frame(double dt) {
         update_animation_panel();
         update_ai_panel();
         update_image_panel();
+        update_voxel_panel();
         update_vector_panel();
         update_graph_panel();
         ai_asset_notify_other_chats();
@@ -2956,6 +2959,7 @@ void Editor::build_ui() {
         answer_ai_revert();
         answer_review();
         track_image();
+        track_voxel();
         track_vector();
         track_graph();
         at_track_node("ask:field", "editor/status/ask");
@@ -3005,7 +3009,6 @@ void Editor::build_ui() {
         if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
-        if (showVoxel_) draw_voxel_panel();
         if (showLevel_) draw_level_panel();
         if (pendingFocus_) {
             if (shell_) shell_->show_window(pendingFocus_);

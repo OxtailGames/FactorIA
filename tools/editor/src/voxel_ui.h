@@ -1,9 +1,8 @@
-// The state of the Voxel panel (voxel_panel.cpp; Panels > Voxel): the open document, what is picked in it and the stroke being drawn.
+// The state of the Voxel panel (voxel_panel.cpp, voxel_editor.cpp; Panels > Voxel): the open document, what is picked in it and the stroke being drawn.
 // Lives inside the Editor; closing the project replaces it with a new one. The viewport tools (package 107.4b) read `doc`, `sel` and
 // `path` from here and send their edits through Editor::voxel_run, which gives them the undo entry and the reload.
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -26,24 +25,8 @@ struct VoxelUi {
     Json lastResult;         // the result of the last command voxel_run ran
     VoxelSelection sel;
     VoxelStroke stroke;
-    bool focused = false;
-    std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
     double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (the panel looks about every 0.3 s)
-    // the slice view
-    std::uint64_t seen = 0;
-    float cellPx = 12.0f;
-    int strokeButton = -1;  // the mouse button of the stroke in progress (0 left, 1 right), -1 none
-    bool hasHover = false;
-    VoxelSliceHit hover{};
-    // the palette widgets keep their values while a drag is on (committed when the widget is released)
-    bool paletteEditing = false;
-    std::array<float, 4> editColor{0, 0, 0, 1};
-    VoxelMaterial editMaterial{};
-    // the layer and frame widgets
-    std::string renameBuf;
-    int renameLayer = -1;
-    float editDuration = 0.1f;
-    bool durationEditing = false;
+    std::uint64_t seen = 0;      // files_due's mark of the last look
     // the slice cache: the neighbouring layers at the sliceY of the frame, rebuilt when one of these changes
     std::vector<std::uint8_t> ghost;
     std::uint64_t docVersion = 0;  // counts the documents loaded; the cache below belongs to one of them

@@ -147,6 +147,9 @@ namespace fa::editor {
 struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
+struct VoxelDock;        // voxel_editor.cpp
+struct VoxelHost;        // voxel_panel.h
+class VoxelPanel;
 struct ImageHost;        // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
@@ -1410,10 +1413,19 @@ public:
     void worldmap_request_overlays();
     Entity worldmap_target();
     WorldMapUi worldMap_;
-    // Voxel panel (voxel_panel.cpp; Panels > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
+    // Voxel panel (voxel_panel.cpp, voxel_editor.cpp; Panels > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
     // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, run as its own command); the
     // commands write the file, so the panel has no unsaved state. The viewport tools (107.4b) edit through voxel_run too.
-    void draw_voxel_panel();
+    VoxelDock& voxel_dock();
+    VoxelPanel* voxel_panel();
+    const VoxelHost& voxel_host();
+    void declare_voxel_panel();
+    void update_voxel_panel();
+    void track_voxel();
+    void voxel_idle();              // gives up the strokes in progress
+    void voxel_forget_panel();      // another project: nothing of the panel is carried over
+    void voxel_release_textures();  // the painter is closing: the panel's textures go with it
+    void voxel_bake();
     bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
     bool voxel_run(const char* command,
                    const Json& args);  // runs a voxel.* command; its result is in voxel_.lastResult
@@ -1438,6 +1450,8 @@ public:
     void voxel_tool_cancel();   // drops the stroke, sends nothing
     bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
+    std::shared_ptr<VoxelDock> voxelDock_;
+    std::uint64_t focusLosses_ = 0;  // times the window lost the keyboard: a brush stroke begun before is given up
     // Level panel (level_panel.cpp; Panels > Level): a *.level.json as brushes, groups and material slots with the edits that act on the
     // selection. Every edit is a level.* command run by level_run, which pushes ONE undo entry ({"$level": the command's `restore`},
     // run as level.restore); the commands write the file, so the panel has no unsaved state. The viewport tool (113.2b) edits through
@@ -2304,7 +2318,7 @@ public:
     ProjectBrowser projBrowser_;
     BrowserActionUi browserAct_;
     ChildCommandJob browserJob_;
-    ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_panel.cpp)
+    ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_editor.cpp)
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
     bool showProjectDialog_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;

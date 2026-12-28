@@ -6,6 +6,7 @@
 #include "music_panel.h"
 #include "sound_panel.h"
 #include "timeline_panel.h"
+#include "voxel_panel.h"
 
 #include <imgui_internal.h>
 
@@ -225,6 +226,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", anim_graph_strings(), "tools/editor/src/anim_graph_strings.cpp"); !r)
         FA_ERROR("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", music_panel_strings(), "tools/editor/src/music_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", voxel_panel_strings(), "tools/editor/src/voxel_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

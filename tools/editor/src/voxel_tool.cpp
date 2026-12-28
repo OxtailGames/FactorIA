@@ -36,7 +36,7 @@ ImU32 with_alpha(ImU32 c, int a) { return (c & 0x00FFFFFFu) | (ImU32(std::clamp(
 bool Editor::voxel_tool_available(std::string* why) {
     const VoxelUi& u = voxel_;
     if (!engine_ || !showVoxel_ || !u.doc || play_ != PlayState::Edit) return false;
-    if (u.drawnFrame == ~std::uint64_t{0} || uiFrame_ - u.drawnFrame > 1) return false;
+    if (!shell_ || !shell_->shown("voxel")) return false;  // its panel is closed or behind another
     if (voxelBakeJob_.running()) {
         if (why) *why = "A bake is running and reads this document: the tool waits until it ends (or Cancel bake).";
         return false;

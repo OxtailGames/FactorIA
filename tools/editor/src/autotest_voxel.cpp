@@ -16,6 +16,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "sokol_app.h"
+#include "voxel_panel.h"
 
 namespace fa::editor {
 
@@ -82,7 +83,7 @@ void Editor::at_section_V1(AtScript& at) {
     // ---- the document
     step(2, [this, m] {
         stop();
-        voxel_ = VoxelUi{};
+        voxel_forget_panel();
         const CommandResult c = engine_->commands().call(
             "voxel.create",
             Json::parse(std::string(R"({"path":")") + kVoxelPath +
@@ -130,13 +131,17 @@ void Editor::at_section_V1(AtScript& at) {
                      Vec2{2, 2});  // away from the viewport: the rest drives the tool by rays
     });
     step(3, [this] {
-        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
         at_check(voxel_tool_active(), "Add is on");
-        voxel_.drawnFrame = uiFrame_ - 5;
-        at_check(!voxel_tool_active(),
-                 "a Voxel window not drawn for a few frames (a background tab) turns the tool off");
-        voxel_.drawnFrame = uiFrame_;
+        showLevel_ = true;  // another panel comes to the front, in the Voxel panel's place
+        pendingFocus_ = "Level";
     });
+    step(3, [this] {
+        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
+        at_check(!voxel_tool_active(), "a Voxel panel behind another tab turns the tool off");
+        showLevel_ = false;
+        pendingFocus_ = "Voxel";
+    });
+    step(3, [this] { at_check(voxel_tool_active(), "...and on again when the panel is back in front"); });
 
     // ---- Add: two ground cells in one drag, (1, 0, 1) and (2, 0, 1), the second reached twice
     step(2, [this, stroke, project_file] {
@@ -299,13 +304,12 @@ void Editor::at_section_V1(AtScript& at) {
         });
     }
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
-        at_check(w != nullptr && w->Active && !w->Hidden && !w->SkipItems,
-                 "the Voxel panel drew every mode without an ImGui error");
+        const VoxelPanel* panel = voxel_panel();
+        at_check(panel != nullptr && !panel->nodes().empty(), "the Voxel panel drew every mode");
         at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 ||
                      voxel_.toolMode == VoxelToolMode::Off,
                  "the preview belongs to the document");
-        voxel_ = VoxelUi{};
+        voxel_forget_panel();
         showVoxel_ = false;
     });
 }
