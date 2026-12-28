@@ -486,3 +486,144 @@ TEST_CASE("software rays: a still frame allocates no more for hundreds of meshes
     // The frame graph's own passes allocate, at any number of meshes. 280 meshes more must not add one each.
     if constexpr (audio_test::AllocCounter::available) CHECK(many <= few + 8);
 }
+
+// M126.4: SceneSettings.globalIllumination "gather", the probes on the screen (shaders/softrays.glsl, soft_probe).
+namespace {
+
+bool gathers(Gfx& g) {
+    const bool yes = g.renderer.supports("giGather");
+    if (!yes) MESSAGE("skipped: this backend does not run globalIllumination gather (render.supports)");
+    return yes;
+}
+
+struct GatherRoom : Room {
+    explicit GatherRoom(float ambient = 0.4f, float albedo = 0.8f, float emissive = 0.0f, bool closed = true)
+        : Room(ambient, albedo, emissive, closed) {
+        w.settings().softwareRays = SoftwareRays::Off;
+        w.settings().globalIllumination = GlobalIllumination::Gather;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("global illumination gather: an open sky is the ambient light and a closed room is dark, at every quality") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    for (const render::GatherQuality quality :
+         {render::GatherQuality::Low, render::GatherQuality::Medium, render::GatherQuality::High}) {
+        INFO("quality " << int(quality));
+        render::QualityLimits limits;
+        limits.gather = quality;
+        {
+            Own own(g);
+            REQUIRE_MESSAGE(own.ok, own.error);
+            own.r.set_quality(limits);
+            GatherRoom open(0.4f, 0.8f, 0.0f, false);
+            const double sky = level(own.draw(open.w, 40), 80, 60);
+            MESSAGE("open floor " << sky << ", ambient " << 0.8 * 0.4 * 255.0);
+            CHECK(sky == doctest::Approx(0.8 * 0.4 * 255.0).epsilon(0.08));
+            CHECK(own.passes("soft-probes") == 1);
+            CHECK(own.passes("soft-gather") == 0);
+        }
+        Own own(g);  // a renderer of its own: the lit points of the open room would fade out only slowly
+        REQUIRE_MESSAGE(own.ok, own.error);
+        own.r.set_quality(limits);
+        GatherRoom closed;
+        const int frames = own.settle(closed.w);
+        const double dark = level(own.draw(closed.w), kFloorX, kFloorY);
+        MESSAGE("closed floor " << dark << ", settled in " << frames << " frames");
+        CHECK(frames <= 600);
+        CHECK(dark < 8.0);  // 82 with the ambient light alone
+        CHECK(own.r.software_rays_stats().unsettled == 0);
+    }
+}
+
+TEST_CASE("global illumination gather: a furnace, a lamp behind a thin wall, and two views") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom furnace(0.1f, 0.5f, 0.2f);
+        own.settle(furnace.w);
+        const double measured = level(own.draw(furnace.w, 16), kFloorX, kFloorY);
+        MESSAGE("furnace floor " << measured << ", expected " << 0.4 * 255.0);
+        CHECK(measured == doctest::Approx(0.4 * 255.0).epsilon(0.14));
+    }
+    Own own(g);  // another world with the same scene key: a renderer of its own, so nothing of the furnace stays
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room;
+    const Entity wall = add_box(room.w, "divider", {0, 1.5f, 0}, {0.05f, 3, 6}, 0.8f);
+    const Entity lamp = add_box(room.w, "lamp", {-1.5f, 2.9f, 0}, {2, 0.1f, 4}, 0.0f, 1.0f);
+    room.w.get<MeshRenderer>(lamp)->emissiveStrength = 4.0f;
+    const double shut = level(own.draw(room.w, 60), kFloorX, kFloorY);
+    room.w.get<Transform>(lamp)->position.x = 1.5f;  // into the camera's half
+    const double near_lamp = level(own.draw(room.w, 60), kFloorX, kFloorY);
+    room.w.get<Transform>(lamp)->position.x = -1.5f;
+    const double gone = level(own.draw(room.w, 180), kFloorX, kFloorY);
+    room.w.destroy(wall);
+    const double open = level(own.draw(room.w, 90), kFloorX, kFloorY);
+    MESSAGE("divider " << shut << ", lamp on this side " << near_lamp << ", gone again " << gone << ", wall removed "
+                       << open);
+    CHECK(shut < 14.0);
+    CHECK(near_lamp > shut + 40.0);
+    CHECK(gone < 14.0);
+    CHECK(open > shut + 30.0);
+
+    // Two views side by side, each with its own probes.
+    room.w.get<Camera>(room.cam)->viewport = Rect{0, 0, 0.5f, 1};
+    const Entity second = make(room.w, "second", {-1.5f, 2.0f, 2.8f});
+    room.w.get<Transform>(second)->rotation = {-40, 0, 0};
+    auto& camera = room.w.add<Camera>(second);
+    camera = *room.w.get<Camera>(room.cam);
+    camera.viewport = Rect{0.5f, 0, 0.5f, 1};
+    camera.depth = 1;
+    const Image two = own.draw(room.w, 30);
+    CHECK(own.passes("soft-probes") == 2);
+    CHECK(level(two, 40, kFloorY) > 20.0);
+    CHECK(level(two, 120, kFloorY) > 20.0);
+
+    // The setting gone: after the frames that release the rays nothing is held.
+    room.w.settings().globalIllumination = GlobalIllumination::None;
+    own.draw(room.w, 70);
+    CHECK_FALSE(own.r.software_rays_stats().on);
+    CHECK(own.r.software_rays_stats().gpuBytes == 0);
+}
+
+TEST_CASE("global illumination: none keeps the other fields, probes and screen switch the per-pixel technique") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room;  // softwareRays On
+    PostProcess& post = room.w.add<PostProcess>(room.cam);
+    post.ssgiEnabled = true;
+    own.draw(room.w, 4);
+    CHECK(own.passes("soft-gather") == 1);
+    CHECK(own.passes("soft-probes") == 0);
+
+    room.w.settings().globalIllumination = GlobalIllumination::Probes;
+    own.draw(room.w, 4);
+    CHECK(own.passes("soft-") == 0);
+    CHECK(own.passes("ssgi") == 0);
+
+    room.w.settings().globalIllumination = GlobalIllumination::Screen;
+    own.draw(room.w, 4);
+    CHECK(own.passes("soft-") == 0);
+    if (g.renderer.supports("ssgi")) CHECK(own.passes("ssgi-trace") == 1);
+
+    room.w.settings().globalIllumination = GlobalIllumination::Gather;
+    render::QualityLimits limits;
+    limits.gather = render::GatherQuality::Off;  // what the preset "low" says
+    own.r.set_quality(limits);
+    own.draw(room.w, 4);
+    CHECK(own.passes("soft-") == 0);
+    if (g.renderer.supports("ssgi")) CHECK(own.passes("ssgi-trace") == 1);  // gather falls back to the screen
+    limits.ssgi = false;
+    own.r.set_quality(limits);
+    own.draw(room.w, 4);
+    CHECK(own.passes("ssgi") == 0);  // and then to the probes
+}

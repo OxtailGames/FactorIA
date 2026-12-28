@@ -65,6 +65,13 @@ vec3 soft_view_pos(vec2 uv, float d) {
 vec3 soft_to_world(vec3 v) {
     return vec3(dot(to_world0.xyz, v), dot(to_world1.xyz, v), dot(to_world2.xyz, v));
 }
+
+// 0 .. 1 from a seed, the same on every backend.
+float soft_random(uint seed) {
+    uint s = seed * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return float((w >> 22u) ^ w) * (1.0 / 4294967296.0);
+}
 @end
 
 @block soft_sky
@@ -424,12 +431,6 @@ bool soft_cached(vec3 p, vec3 n, out vec3 light) {
     return false;
 }
 
-float soft_random(uint seed) {
-    uint s = seed * 747796405u + 2891336453u;
-    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-    return float((w >> 22u) ^ w) * (1.0 / 4294967296.0);
-}
-
 // A direction round n, more often near it (the cosine's distribution).
 vec3 soft_cosine(vec3 n, float u1, float u2) {
     vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -658,6 +659,537 @@ void main() {
 }
 @end
 
+// ---- The screen probes of SceneSettings.globalIllumination "gather" (M126.4; docs/design/ARCHITECTURE_GLOBAL_ILLUMINATION.md) ----
+// A probe on the surface of one pixel of every tile of 16 x 16 (a second one in a tile an edge cuts), with the light that
+// arrives from 8 x 8 directions of an octahedral map of the whole sphere, in world space. A frame: place, adapt, trace (some
+// of the directions, more often the bright ones of the frame before), update, project to spherical harmonics, resolve per pixel.
+@block soft_probe
+layout(binding=2) uniform soft_probe_params {
+    vec4 grid;       // xy = tiles across and down, z = pixels of a tile, w = rays a probe traces in a frame
+    vec4 probe;      // x = frame, y = 1: a second probe where an edge cuts a tile, z = 1: the frame before has probes, w = the cap of a direction's history
+    vec4 prev0;      // rows of the frame before's world -> view matrix (translation in w)
+    vec4 prev1;
+    vec4 prev2;
+    vec4 prev_cam;   // x, y = its half sizes, z, w = its lean
+    vec4 output_;    // x = 1: a value for every pixel (nothing filters it but the upscaler), else one for each 2x2
+};
+struct soft_meta { vec4 at; vec4 facing; };  // at: world position, w = view depth (<= 0: no probe); facing: normal, w = the probe of the frame before, -1 none
+
+int soft_probes() {
+    return int(grid.x + 0.5) * int(grid.y + 0.5);
+}
+
+// The view position of a world point with this frame's camera.
+vec3 soft_from_world(vec3 p) {
+    vec3 r = p - eye.xyz;
+    return vec3(to_world0.x * r.x + to_world1.x * r.y + to_world2.x * r.z,
+                to_world0.y * r.x + to_world1.y * r.y + to_world2.y * r.z,
+                to_world0.z * r.x + to_world1.z * r.y + to_world2.z * r.z);
+}
+
+vec2 soft_project(vec3 v, vec4 c, float ortho) {
+    float s = ortho > 0.5 ? 1.0 : max(-v.z, 0.0001);
+    vec2 ndc = (v.xy / s - c.zw) / c.xy;
+    return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+// How much a probe at `at` with normal `facing` speaks for a surface at p with normal n, `depth` away: 0 .. 1.
+float soft_likeness(vec3 p, vec3 n, float depth, vec3 at, vec3 facing) {
+    float off = abs(dot(p - at, facing)) + abs(dot(at - p, n));
+    float w = exp(-off / max(0.02 * depth, 0.02));
+    float c = max(dot(n, facing), 0.0);
+    return w * c * c * c * c;
+}
+
+vec3 soft_texel_dir(int t, vec2 in_texel) {
+    return soft_oct_decode((vec2(float(t & 7), float(t >> 3)) + in_texel) / 4.0 - 1.0);
+}
+
+// The solid angle of a texel of the octahedral map (the 64 of them sum to 4 pi).
+float soft_texel_angle(int t) {
+    vec2 e = (vec2(float(t & 7), float(t >> 3)) + 0.5) / 4.0 - 1.0;
+    vec3 q = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (q.z < 0.0) {
+        q.xy = (1.0 - abs(q.yx)) * vec2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
+    }
+    float l = length(q);
+    return 0.0625 / (l * l * l);
+}
+@end
+
+@cs place_cs
+layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+@include_block soft_params
+@include_block soft_view
+@include_block soft_probe
+layout(binding=9) uniform texture2D soft_pre_tex;
+layout(binding=0) uniform sampler soft_smp;
+layout(binding=5) buffer soft_meta_out_buf { soft_meta data[]; } soft_metas;
+layout(binding=6) readonly buffer soft_prev_meta_buf { soft_meta data[]; } soft_prev_metas;
+
+// The probe of the frame before that lies on the same surface, -1 none.
+float soft_before(vec3 p, vec3 n, float depth) {
+    if (probe.z < 0.5) {
+        return -1.0;
+    }
+    vec3 v = vec3(dot(prev0.xyz, p) + prev0.w, dot(prev1.xyz, p) + prev1.w, dot(prev2.xyz, p) + prev2.w);
+    vec2 uv = soft_project(v, prev_cam, cam.z);
+    ivec2 tile = ivec2(floor(uv * size.xy / grid.z));
+    ivec2 across = ivec2(grid.xy + 0.5);
+    float best = 0.05;
+    int found = -1;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            ivec2 t = tile + ivec2(x, y);
+            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, across))) {
+                continue;
+            }
+            int i = t.y * across.x + t.x;
+            for (int k = 0; k < 2; ++k) {
+                int at = i + k * soft_probes();
+                soft_meta m = soft_prev_metas.data[at];
+                if (m.at.w <= 0.0) {
+                    continue;
+                }
+                float w = soft_likeness(p, n, depth, m.at.xyz, m.facing.xyz) / (1.0 + length(m.at.xyz - p) * 16.0 / max(depth, 0.1));
+                if (w > best) {
+                    best = w;
+                    found = at;
+                }
+            }
+        }
+    }
+    return float(found);
+}
+
+soft_meta soft_probe_at(ivec2 px) {
+    vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+    if (pre.a < 0.5) {
+        return soft_meta(vec4(0.0), vec4(0.0, 0.0, 0.0, -1.0));
+    }
+    vec3 p = eye.xyz + soft_to_world(soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r));
+    vec3 n = normalize(soft_to_world(soft_oct_decode(pre.gb)));
+    return soft_meta(vec4(p, pre.r), vec4(n, soft_before(p, n, pre.r)));
+}
+
+void main() {
+    ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 across = ivec2(grid.xy + 0.5);
+    if (any(greaterThanEqual(tile, across))) {
+        return;
+    }
+    // Another spot of the tile every frame (eight of them); the first of five that does not show the sky.
+    int f = int(probe.x) & 7;
+    vec2 jitter = fract(vec2(0.5, 0.5) + float(f) * vec2(0.7548776662, 0.5698402909));
+    soft_meta m = soft_meta(vec4(0.0), vec4(0.0, 0.0, 0.0, -1.0));
+    for (int k = 0; k < 5 && m.at.w <= 0.0; ++k) {
+        vec2 spot = k == 0 ? jitter : vec2(k == 1 || k == 3 ? 0.2 : 0.8, k < 3 ? 0.2 : 0.8);
+        ivec2 px = min(tile * int(grid.z) + ivec2(spot * grid.z), ivec2(size.xy) - 1);
+        m = soft_probe_at(px);
+    }
+    int i = tile.y * across.x + tile.x;
+    soft_metas.data[i] = m;
+    // The second probe: the pixel of the tile that its own probe and the three around it speak for least.
+    soft_meta more = soft_meta(vec4(0.0), vec4(0.0, 0.0, 0.0, -1.0));
+    if (probe.y > 0.5) {
+        float worst = 0.35;
+        ivec2 pick = ivec2(-1);
+        for (int k = 0; k < 16; ++k) {
+            ivec2 px = min(tile * int(grid.z) + ivec2((vec2(float(k & 3), float(k >> 2)) + 0.5) * grid.z / 4.0),
+                           ivec2(size.xy) - 1);
+            vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+            if (pre.a < 0.5) {
+                continue;
+            }
+            vec3 p = eye.xyz + soft_to_world(soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r));
+            vec3 n = normalize(soft_to_world(soft_oct_decode(pre.gb)));
+            float w = m.at.w > 0.0 ? soft_likeness(p, n, pre.r, m.at.xyz, m.facing.xyz) : 0.0;
+            if (w < worst) {
+                worst = w;
+                pick = px;
+            }
+        }
+        if (pick.x >= 0) {
+            more = soft_probe_at(pick);
+        }
+    }
+    soft_metas.data[i + soft_probes()] = more;
+}
+@end
+
+@cs trace_cs
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
+@include_block soft_params
+@include_block soft_view
+@include_block fa_sh
+@include_block soft_sky
+@include_block soft_trace
+@include_block soft_probe
+layout(binding=9) uniform texture2D soft_pre_tex;
+layout(binding=5) readonly buffer soft_meta_buf { soft_meta data[]; } soft_metas;
+struct soft_texel { uint rg; uint bn; };  // half floats: red, green, blue, the frames averaged (0: never traced)
+layout(binding=6) readonly buffer soft_prev_atlas_buf { soft_texel data[]; } soft_prev_atlas;
+struct soft_ray { uint rg; uint bt; };  // half floats: what the ray saw (red, green, blue) and its direction's texel
+layout(binding=7) writeonly buffer soft_ray_out_buf { soft_ray data[]; } soft_rays_out;
+
+const float SOFT_PROBE_REACH = 64.0;
+
+// Walks the depth image along the ray. A hit: true, the surface and its normal. Else false, with `clear` = how far the ray
+// ran in front of everything the camera sees (the fields take it from there).
+bool soft_screen(vec3 from, vec3 dir, float reach, float jitter, out float clear, out vec3 at, out vec3 normal) {
+    clear = 0.0;
+    at = vec3(0.0);
+    normal = -dir;
+    float before = 0.0;
+    for (int i = 0; i < 12; ++i) {
+        float s = (float(i) + jitter) / 12.0;
+        float t = reach * (0.02 + 0.98 * s * s);
+        vec3 v = soft_from_world(from + dir * t);
+        if (-v.z <= 0.05) {
+            return false;
+        }
+        vec2 uv = soft_project(v, vec4(cam.xy, lean.xy), cam.z);
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+            return false;
+        }
+        ivec2 px = ivec2(soft_tex(uv) * size.xy);
+        vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+        float behind = pre.a < 0.5 ? -1.0 : -v.z - pre.r;
+        if (behind <= 0.0) {
+            clear = t;
+        } else {
+            if (behind < max(0.03 * pre.r, 0.05) + 0.5 * (t - before)) {
+                at = eye.xyz + soft_to_world(soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r));
+                normal = normalize(soft_to_world(soft_oct_decode(pre.gb)));
+                return true;
+            }
+            return false;
+        }
+        before = t;
+    }
+    return false;
+}
+
+// The weight of a direction for the choice of rays: what it can add to the surface, more where the frame before saw light.
+float soft_weight(int t, vec3 n, int before, float floor_light) {
+    float c = dot(soft_texel_dir(t, vec2(0.5)), n);
+    if (c <= 0.0) {
+        return 0.0;
+    }
+    float light = 0.0;
+    if (before >= 0) {
+        soft_texel was = soft_prev_atlas.data[before * 64 + t];
+        light = dot(unpackHalf2x16(was.rg), vec2(0.3, 0.5)) + 0.2 * unpackHalf2x16(was.bn).x;
+    }
+    return (c + 0.05) * soft_texel_angle(t) * (floor_light + light);
+}
+
+void main() {
+    int rays = int(grid.w + 0.5);
+    int r = int(gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65536u);  // groups of 64, 1024 of them a row
+    if (r >= soft_probes() * 2 * rays) {
+        return;
+    }
+    int i = r / rays;
+    int k = r - i * rays;
+    uint seed = (uint(i) * 2654435761u + uint(probe.x) * 1566083941u) * 4u;
+    soft_meta m = soft_metas.data[i];
+    if (m.at.w <= 0.0) {
+        soft_rays_out.data[r] = soft_ray(0u, packHalf2x16(vec2(0.0, -1.0)));
+        return;
+    }
+    vec3 n = m.facing.xyz;
+    int before = int(m.facing.w);
+    float floor_light = 0.02;
+    if (before >= 0) {
+        float sum = 0.0;
+        for (int t = 0; t < 64; ++t) {
+            soft_texel was = soft_prev_atlas.data[before * 64 + t];
+            sum += dot(unpackHalf2x16(was.rg), vec2(0.3, 0.5)) + 0.2 * unpackHalf2x16(was.bn).x;
+        }
+        floor_light += sum / 160.0;  // a fifth of the mean, over the half that is traced
+    }
+    float total = 0.0;
+    for (int t = 0; t < 64; ++t) {
+        total += soft_weight(t, n, before, floor_light);
+    }
+    // Stratified over the directions: ray k takes the k-th of `rays` equal shares of the weight.
+    float want = (float(k) + soft_random(seed)) / float(rays) * total;
+    int texel = 0;
+    float run = 0.0;
+    for (int t = 0; t < 64; ++t) {
+        float w = soft_weight(t, n, before, floor_light);
+        if (w > 0.0) {
+            texel = t;
+            run += w;
+            if (run >= want) {
+                break;
+            }
+        }
+    }
+    uint s = seed + uint(k) * 4u;
+    vec3 d = soft_texel_dir(texel, vec2(soft_random(s + 1u), soft_random(s + 2u)));
+    float below = dot(d, n);
+    if (below < 0.02) {
+        d = normalize(d + n * (0.04 - 2.0 * min(below, 0.0)));
+    }
+    int level;
+    vec3 rel;
+    soft_level(m.at.xyz, level, rel);
+    float h = level_min[level].w;
+    vec3 start = m.at.xyz + n * (0.02 + 0.002 * m.at.w);
+    vec3 light = vec3(0.0);
+    float clear;
+    vec3 at;
+    vec3 hn;
+    float reach = clamp(cam.y * 0.3 * (cam.z > 0.5 ? 1.0 : m.at.w), 0.3, 12.0);  // about a sixth of the screen's height
+    bool done = false;
+    if (soft_screen(start, d, reach, soft_random(s + 3u), clear, at, hn)) {
+        done = soft_cached(at, hn, light);
+    }
+    if (!done) {
+        // The fields: from where the screen ran out, with the meshes' own fields only close to the probe.
+        vec3 from = m.at.xyz + n * (0.35 * h) + d * clear;
+        float t;
+        uint id;
+        // The meshes' own fields decide near the probe: a thin wall must hold the light back.
+        if (soft_march(from, d, SOFT_PROBE_REACH - clear, true, 64, 2.0, t, id, hn)) {
+            if (!soft_cached(from + d * t, hn, light)) {
+                light = vec3(0.0);
+            }
+        } else {
+            light = soft_ambient(d);
+        }
+    }
+    light = min(light, vec3(16.0));  // one bright cell must not sparkle through the filter
+    soft_rays_out.data[r] = soft_ray(packHalf2x16(light.rg), packHalf2x16(vec2(light.b, float(texel))));
+}
+@end
+
+@cs update_cs
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
+@include_block soft_params
+@include_block soft_view
+@include_block soft_probe
+layout(binding=5) readonly buffer soft_meta_buf { soft_meta data[]; } soft_metas;
+struct soft_texel { uint rg; uint bn; };
+layout(binding=6) readonly buffer soft_prev_atlas_buf { soft_texel data[]; } soft_prev_atlas;
+struct soft_ray { uint rg; uint bt; };
+layout(binding=7) readonly buffer soft_ray_buf { soft_ray data[]; } soft_rays_in;
+layout(binding=4) writeonly buffer soft_atlas_out_buf { soft_texel data[]; } soft_atlas;
+
+void main() {
+    int t = int(gl_LocalInvocationID.x);
+    int i = int(gl_WorkGroupID.x + gl_WorkGroupID.y * 1024u);  // a group for each probe, 1024 of them a row
+    if (i >= soft_probes() * 2) {
+        return;
+    }
+    soft_meta m = soft_metas.data[i];
+    int rays = int(grid.w + 0.5);
+    vec4 value = vec4(0.0);
+    if (m.at.w > 0.0) {
+        int before = int(m.facing.w);
+        if (before >= 0) {
+            soft_texel was = soft_prev_atlas.data[before * 64 + t];
+            value = vec4(unpackHalf2x16(was.rg), unpackHalf2x16(was.bn));
+        }
+        vec3 sum = vec3(0.0);
+        float hits = 0.0;
+        for (int k = 0; k < rays; ++k) {
+            soft_ray r = soft_rays_in.data[i * rays + k];
+            vec2 bt = unpackHalf2x16(r.bt);
+            if (int(bt.y) == t) {
+                sum += vec3(unpackHalf2x16(r.rg), bt.x);
+                hits += 1.0;
+            }
+        }
+        if (hits > 0.0) {
+            float frames = min(value.a + 1.0, probe.w);
+            value = vec4(mix(value.rgb, sum / hits, 1.0 / frames), frames);
+        }
+    }
+    soft_atlas.data[i * 64 + t] = soft_texel(packHalf2x16(value.rg), packHalf2x16(value.ba));
+}
+@end
+
+@cs project_cs
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
+@include_block soft_params
+@include_block soft_view
+@include_block soft_probe
+layout(binding=5) readonly buffer soft_meta_buf { soft_meta data[]; } soft_metas;
+struct soft_texel { uint rg; uint bn; };
+layout(binding=4) readonly buffer soft_atlas_buf { soft_texel data[]; } soft_atlas;
+struct soft_coef { vec4 v; };
+layout(binding=6) writeonly buffer soft_sh_out_buf { soft_coef data[]; } soft_sh;
+
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= soft_probes() * 2) {
+        return;
+    }
+    soft_meta m = soft_metas.data[i];
+    if (m.at.w <= 0.0) {
+        return;  // nobody reads it
+    }
+    // The mean of the traced directions stands for those not traced yet and for the half under the surface.
+    vec3 mean = vec3(0.0);
+    float weight = 0.0;
+    for (int t = 0; t < 64; ++t) {
+        soft_texel x = soft_atlas.data[i * 64 + t];
+        float c = dot(soft_texel_dir(t, vec2(0.5)), m.facing.xyz);
+        if (c > 0.0 && unpackHalf2x16(x.bn).y > 0.0) {
+            float w = c * soft_texel_angle(t);
+            mean += w * vec3(unpackHalf2x16(x.rg), unpackHalf2x16(x.bn).x);
+            weight += w;
+        }
+    }
+    mean = weight > 0.0 ? mean / weight : vec3(0.0);
+    vec3 c[9];
+    for (int k = 0; k < 9; ++k) {
+        c[k] = vec3(0.0);
+    }
+    float all_angle = 0.0;
+    for (int t = 0; t < 64; ++t) {
+        soft_texel x = soft_atlas.data[i * 64 + t];
+        vec3 d = soft_texel_dir(t, vec2(0.5));
+        vec3 light = mean;
+        if (dot(d, m.facing.xyz) > 0.0 && unpackHalf2x16(x.bn).y > 0.0) {
+            light = vec3(unpackHalf2x16(x.rg), unpackHalf2x16(x.bn).x);
+        }
+        float angle = soft_texel_angle(t);
+        all_angle += angle;
+        light *= angle;
+        c[0] += light * 0.282094792;
+        c[1] += light * (0.488602512 * d.y);
+        c[2] += light * (0.488602512 * d.z);
+        c[3] += light * (0.488602512 * d.x);
+        c[4] += light * (1.092548431 * d.x * d.y);
+        c[5] += light * (1.092548431 * d.y * d.z);
+        c[6] += light * (0.315391565 * (3.0 * d.z * d.z - 1.0));
+        c[7] += light * (1.092548431 * d.x * d.z);
+        c[8] += light * (0.546274215 * (d.x * d.x - d.y * d.y));
+    }
+    float fit = 4.0 * SOFT_PI / all_angle;  // the texels' angles taken at their centres do not sum to the sphere exactly
+    for (int k = 0; k < 9; ++k) {
+        soft_sh.data[i * 9 + k] = soft_coef(vec4(c[k] * fit, 0.0));
+    }
+}
+@end
+
+@cs resolve_cs
+layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+@include_block soft_params
+@include_block soft_view
+@include_block fa_sh
+@include_block soft_sky
+@include_block soft_probe
+layout(binding=9) uniform texture2D soft_pre_tex;
+layout(binding=5) readonly buffer soft_meta_buf { soft_meta data[]; } soft_metas;
+struct soft_coef { vec4 v; };
+layout(binding=6) readonly buffer soft_sh_buf { soft_coef data[]; } soft_sh;
+layout(binding=8, rgba16f) uniform writeonly image2D soft_out_img;
+
+// One value for each block of 2x2 pixels (the denoiser works at half size), of one of its pixels after another.
+void main() {
+    ivec2 full = ivec2(size.xy);
+    int block = output_.x > 0.5 ? 1 : 2;
+    ivec2 corner = ivec2(gl_GlobalInvocationID.xy) * block;
+    if (corner.x >= full.x || corner.y >= full.y) {
+        return;
+    }
+    int f = int(probe.x) & 3;
+    ivec2 px = block == 1 ? corner : min(corner + ivec2(((f + 1) >> 1) & 1, f & 1), full - 1);
+    vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+    for (int k = 0; pre.a < 0.5 && block == 2 && k < 4; ++k) {
+        px = min(corner + ivec2(k & 1, k >> 1), full - 1);
+        pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+    }
+    vec3 result = vec3(0.0);
+    if (pre.a >= 0.5) {
+        vec3 view = soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r);
+        vec3 p = eye.xyz + soft_to_world(view);
+        vec3 n = normalize(soft_to_world(soft_oct_decode(pre.gb)));
+        ivec2 across = ivec2(grid.xy + 0.5);
+        vec2 at = (vec2(px) + 0.5) / grid.z - 0.5;
+        ivec2 base = ivec2(floor(at));
+        vec2 fr = at - vec2(base);
+        vec3 c[9];
+        for (int k = 0; k < 9; ++k) {
+            c[k] = vec3(0.0);
+        }
+        float total = 0.0;
+        int nearest = -1;
+        float near_weight = -1.0;
+        for (int q = 0; q < 8; ++q) {
+            ivec2 o = ivec2(q & 1, (q >> 1) & 1);
+            ivec2 t = clamp(base + o, ivec2(0), across - 1);
+            int i = t.y * across.x + t.x + (q >> 2) * soft_probes();
+            soft_meta m = soft_metas.data[i];
+            if (m.at.w <= 0.0) {
+                continue;
+            }
+            vec2 b = mix(vec2(1.0) - fr, fr, vec2(o));
+            float share = b.x * b.y + 0.02;
+            float w = share * soft_likeness(p, n, pre.r, m.at.xyz, m.facing.xyz);
+            float loose = share * (max(dot(n, m.facing.xyz), 0.0) + 0.05) / (1.0 + length(m.at.xyz - p));
+            if (loose > near_weight) {
+                near_weight = loose;
+                nearest = i;
+            }
+            if (w > 1e-5) {
+                for (int k = 0; k < 9; ++k) {
+                    c[k] += w * soft_sh.data[i * 9 + k].v.rgb;
+                }
+                total += w;
+            }
+        }
+        if (total > 1e-4) {
+            for (int k = 0; k < 9; ++k) {
+                c[k] /= total;
+            }
+            result = fa_sh_eval(c, n);
+        } else if (nearest >= 0) {
+            for (int k = 0; k < 9; ++k) {
+                c[k] = soft_sh.data[nearest * 9 + k].v.rgb;
+            }
+            result = fa_sh_eval(c, n);
+        } else {
+            result = soft_ambient(n);
+        }
+        // The contact detail the probes are too far apart for: what the depth image shows close over the surface.
+        float radius = 0.35;
+        float footprint = cam.z > 0.5 ? radius / cam.y : radius / max(cam.y * pre.r, 0.001);
+        float pixels = clamp(footprint * 0.5 * size.y, 3.0, 48.0);
+        uint seed = (uint(px.x) * 2654435761u + uint(px.y) * 40503u + uint(probe.x) * 1566083941u) * 2u;
+        float turn = soft_random(seed) * 2.0 * SOFT_PI;
+        float covered = 0.0;
+        for (int k = 0; k < 6; ++k) {
+            float a = turn + float(k) * 2.39996323;
+            float r = pixels * (float(k) + soft_random(seed + 1u)) / 6.0;
+            ivec2 q = clamp(px + ivec2(vec2(cos(a), sin(a)) * max(r, 1.5)), ivec2(0), full - 1);
+            vec4 other = texelFetch(sampler2D(soft_pre_tex, soft_smp), q, 0);
+            if (other.a < 0.5) {
+                continue;
+            }
+            vec3 d = soft_view_pos(soft_tex((vec2(q) + 0.5) / size.xy), other.r) - view;
+            float l = length(d);
+            if (l > 0.001) {
+                vec3 vn = soft_oct_decode(pre.gb);
+                covered += max(dot(vn, d / l) - 0.15, 0.0) * clamp(1.0 - l / radius, 0.0, 1.0);
+            }
+        }
+        result *= 1.0 - clamp(covered / 3.0, 0.0, 0.6);
+    }
+    for (int k = 0; k < block * block; ++k) {
+        ivec2 q = corner + ivec2(k & 1, k >> 1);
+        if (q.x < full.x && q.y < full.y) {
+            imageStore(soft_out_img, q, vec4(result, 1.0));
+        }
+    }
+}
+@end
+
 @vs apply_vs
 layout(binding=0) uniform soft_vs_params {
     vec4 flip;  // x = 1 when render targets have their origin at the bottom (OpenGL), 0 otherwise
@@ -724,4 +1256,9 @@ void main() {
 
 @program light light_cs
 @program gather gather_cs
+@program place place_cs
+@program trace trace_cs
+@program update update_cs
+@program project project_cs
+@program resolve resolve_cs
 @program apply apply_vs apply_fs

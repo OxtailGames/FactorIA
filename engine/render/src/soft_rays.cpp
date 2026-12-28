@@ -47,6 +47,7 @@ constexpr std::size_t kTableBytes = std::size_t(soft::kTableEntries) * 4;
 constexpr std::uint32_t kSignalId = 40;    // DenoiseSignal::id of the gathered light
 constexpr std::uint64_t kQuietFrames = 8;  // a runtime mesh that changed waits this long without another change
 constexpr std::uint64_t kForgetFrames = 600;
+constexpr int kProbeSettle = 32;  // frames of a still view until its probes have filled in
 
 std::uint64_t mix_hash(std::uint64_t a, std::uint64_t b) { return (a ^ b) * 1099511628211ull; }
 
@@ -493,7 +494,74 @@ void SoftRays::upload(gpu::CommandList& list) {
     }
 }
 
+void SoftRays::destroy(ProbeSet& set) {
+    if (!device_) return;
+    for (gpu::View* v : {&set.metaView[0], &set.metaView[1], &set.atlasView[0], &set.atlasView[1], &set.rayView,
+                         &set.shView})
+        if (v->id) device_->destroy_view(*v);
+    for (gpu::Buffer* b : {&set.meta[0], &set.meta[1], &set.atlas[0], &set.atlas[1], &set.ray, &set.sh})
+        if (b->id) device_->destroy_buffer(*b);
+    set = {};
+}
+
+bool SoftRays::make_probes(ProbeSet& set, int across, int down, int rays) {
+    if (set.across == across && set.down == down && set.rays == rays) return true;
+    destroy(set);
+    // Two slots a tile (the second one where an edge cuts it): meta 32 B, 64 directions of 8 B, a ray 8 B, nine
+    // coefficients of 16 B.
+    const std::size_t slots = std::size_t(across) * std::size_t(down) * 2;
+    bool ok = true;
+    const auto make = [&](std::size_t size, gpu::Buffer& buffer, gpu::View& view, const char* label) {
+        if (!ok) return;
+        gpu::BufferDesc bd;
+        bd.size = size;
+        bd.usage.storageBuffer = true;
+        bd.label = label;
+        buffer = device_->make_buffer(bd);
+        ok = device_->state(buffer) == gpu::ResourceState::Valid;
+        if (!ok) return;
+        gpu::ViewDesc vd;
+        vd.storageBuffer.buffer = buffer;
+        view = device_->make_view(vd);
+        set.bytes += size;
+    };
+    for (int i = 0; i < 2; ++i) {
+        make(slots * 32, set.meta[i], set.metaView[i], "softrays probes");
+        make(slots * 64 * 8, set.atlas[i], set.atlasView[i], "softrays probe light");
+    }
+    make(slots * std::size_t(rays) * 8, set.ray, set.rayView, "softrays probe rays");
+    make(slots * 9 * 16, set.sh, set.shView, "softrays probe harmonics");
+    if (!ok) {
+        destroy(set);
+        return false;
+    }
+    set.across = across;
+    set.down = down;
+    set.rays = rays;
+    return true;
+}
+
+bool SoftRays::make_probe_shaders(Gpu& gpu) {
+    if (probeState_ != 0) return probeState_ > 0;
+    gpu::Device& dev = gpu.device();
+    placeShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_place_shader_desc), "softrays-place");
+    traceShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_trace_shader_desc), "softrays-trace");
+    updateShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_update_shader_desc), "softrays-update");
+    projectShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_project_shader_desc), "softrays-project");
+    resolveShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_resolve_shader_desc), "softrays-resolve");
+    bool ok = true;
+    for (const gpu::Shader s : {placeShader_, traceShader_, updateShader_, projectShader_, resolveShader_})
+        ok = ok && dev.state(s) == gpu::ResourceState::Valid;
+    probeState_ = ok ? 1 : -1;
+    if (!ok)
+        FA_ERROR("render",
+                 "globalIllumination gather: a shader of shaders/softrays.glsl did not compile on this device; nothing "
+                 "is gathered. Hint: set SceneSettings.globalIllumination to \"screen\"");
+    return ok;
+}
+
 void SoftRays::destroy(CamImage& img) {
+    destroy(img.probes);
     if (!device_ || !img.image.id) return;
     device_->destroy_view(img.storage);
     device_->destroy_view(img.texture);
@@ -562,7 +630,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     gpu_ = &gpu;
     if (f.width <= 0 || f.height <= 0 || !f.prepass.valid() || (f.debug == 0 && !f.albedo.valid())) return false;
     if (!make_shaders(gpu) || !make_buffers(*device_)) return false;
-    const CamImage* img = image_of(f);
+    CamImage* img = image_of(f);
     if (!img) {
         if (!warned_)
             FA_WARN("render", "softwareRays: no {}x{} image could be made; nothing is traced", f.width, f.height);
@@ -676,13 +744,156 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         graph.add_pass(std::move(pass));
     }
 
+    const bool probes = f.gather > 0 && f.debug == 0;
+    int across = 0, down = 0, rays = 0;
+    softrays_soft_probe_params_t p{};
+    if (probes) {
+        constexpr int kTile = 16;
+        across = (f.width + kTile - 1) / kTile;
+        down = (f.height + kTile - 1) / kTile;
+        rays = f.gather == 1 ? 8 : f.gather == 2 ? 16 : 32;
+        if (!make_probe_shaders(gpu) || !make_probes(img->probes, across, down, rays)) {
+            if (!warned_)
+                FA_WARN("render", "globalIllumination gather: no probes of {}x{} could be made; nothing is gathered",
+                        across, down);
+            warned_ = true;
+            return false;
+        }
+        ProbeSet& set = img->probes;
+        const bool before = set.filled && set.frame + 2 >= f.frame && set.sceneKey == f.denoise.sceneKey &&
+                            set.originShifts == f.denoise.originShifts;
+        const bool moved = std::memcmp(&set.view, &f.view, sizeof(Mat4)) != 0 || set.cam[0] != u.cam[0] ||
+                           set.cam[1] != u.cam[1];
+        const bool changed = !before || moved || clip_->instances_changed() || clip_->lights_changed() ||
+                             clip_->counts().unsettled > 0;
+        set.settling = changed ? kProbeSettle : std::max(set.settling - 1, 0);
+        p.grid[0] = float(across);
+        p.grid[1] = float(down);
+        p.grid[2] = float(kTile);
+        p.grid[3] = float(rays);
+        p.probe[0] = float(f.frame % 65536);
+        p.probe[1] = f.gather >= 2 ? 1.0f : 0.0f;
+        p.probe[2] = before ? 1.0f : 0.0f;
+        p.probe[3] = f.gather == 1 ? 12.0f : f.gather == 2 ? 10.0f : 8.0f;  // fewer rays, a longer history
+        float* prevRows[3] = {p.prev0, p.prev1, p.prev2};
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) prevRows[r][c] = set.view.at(c, r);
+        std::memcpy(p.prev_cam, set.cam, sizeof(p.prev_cam));
+        p.output_[0] = f.raw ? 1.0f : 0.0f;
+        set.view = f.view;
+        set.cam[0] = u.cam[0];
+        set.cam[1] = u.cam[1];
+        set.cam[2] = u.lean[0];
+        set.cam[3] = u.lean[1];
+        set.frame = f.frame;
+        set.sceneKey = f.denoise.sceneKey;
+        set.originShifts = f.denoise.originShifts;
+        set.filled = true;
+    } else {
+        destroy(img->probes);
+    }
+
     TransientDesc imp;
     imp.width = f.width;
     imp.height = f.height;
     imp.format = TargetFormat{kImageFormat, gpu::PixelFormat::None, 1};
     imp.label = prefix + "soft-light";
     const ResourceId noisy = graph.import_target(imp.label, std::uint64_t(img->image.id), imp);
-    {
+    if (probes) {
+        ProbeSet& set = img->probes;
+        const int now = 1 - set.last;
+        set.last = now;
+        GraphPass pass;
+        pass.name = prefix + "soft-probes";
+        pass.reads = f.reads;
+        pass.reads.push_back(f.prepass.res);
+        pass.writes = {noisy};
+        if (lights) pass.after = {prefix + "soft-update"};
+        const gpu::View storage = img->storage, meta = set.metaView[now], prevMeta = set.metaView[1 - now],
+                        atlas = set.atlasView[now], prevAtlas = set.atlasView[1 - now], ray = set.rayView,
+                        sh = set.shView;
+        const PrepassRef prepass = f.prepass;
+        const int w = f.width, h = f.height, block = f.raw ? 1 : 2;
+        const int slots = across * down * 2;
+        pass.execute = [this, u, p, ambient, prepare, storage, meta, prevMeta, atlas, prevAtlas, ray, sh, prepass, w, h,
+                        block, across, down, rays, slots, drawCalls](const PassContext& pc) {
+            const Target* pre = prepass.target(pc);
+            if (!pre) return;
+            if (prepare) prepare();
+            softrays_soft_params_t params = u;
+            set_ambient(params, ambient);
+            gpu::CommandList& list = gpu_->commands();
+            const bool sky = ambient && ambient->sky && ambient->atlas.id != 0;
+            const gpu::View skyView = sky ? ambient->atlas : pre->texView;
+            const auto run = [&](const char* name, gpu::Shader shader, const gpu::Bindings& b, bool world, int x,
+                                 int y) {
+                list.begin_compute_pass(name);
+                list.set_pipeline(gpu_->compute_pipeline(shader));
+                list.set_bindings(b);
+                if (world) list.set_uniforms(UB_softrays_soft_params, gpu::Range{&params, sizeof(params)});
+                list.set_uniforms(UB_softrays_soft_probe_params, gpu::Range{&p, sizeof(p)});
+                list.dispatch(x, y, 1);
+                list.end_pass();
+                ++*drawCalls;
+            };
+            // A dispatch has at most 65535 groups a side: long lists go in rows of 1024.
+            const auto rows = [&](const char* name, gpu::Shader shader, const gpu::Bindings& b, bool world, int groups) {
+                run(name, shader, b, world, std::min(groups, 1024), (groups + 1023) / 1024);
+            };
+            const gpu::Sampler nearest = gpu_->sampler(SamplerKind::Nearest);
+            {
+                gpu::Bindings b;
+                b.views[VIEW_softrays_soft_meta_out_buf] = meta;
+                b.views[VIEW_softrays_soft_prev_meta_buf] = prevMeta;
+                b.views[VIEW_softrays_soft_pre_tex] = pre->texView;
+                b.samplers[SMP_softrays_soft_smp] = nearest;
+                run("softrays-place", placeShader_, b, true, (across + 7) / 8, (down + 7) / 8);
+            }
+            {
+                gpu::Bindings b;
+                b.views[VIEW_softrays_soft_table_buf] = tableView_;
+                b.views[VIEW_softrays_soft_pool_buf] = poolView_;
+                b.views[VIEW_softrays_soft_inst_buf] = instView_;
+                b.views[VIEW_softrays_soft_field_buf] = fieldView_;
+                b.views[VIEW_softrays_soft_cache_buf] = cacheView_;
+                b.views[VIEW_softrays_soft_meta_buf] = meta;
+                b.views[VIEW_softrays_soft_prev_atlas_buf] = prevAtlas;
+                b.views[VIEW_softrays_soft_ray_out_buf] = ray;
+                b.views[VIEW_softrays_soft_pre_tex] = pre->texView;
+                b.views[VIEW_softrays_soft_sky_tex] = skyView;
+                b.samplers[SMP_softrays_soft_smp] = nearest;
+                rows("softrays-trace", traceShader_, b, true, (slots * rays + 63) / 64);
+            }
+            {
+                gpu::Bindings b;
+                b.views[VIEW_softrays_soft_meta_buf] = meta;
+                b.views[VIEW_softrays_soft_prev_atlas_buf] = prevAtlas;
+                b.views[VIEW_softrays_soft_ray_buf] = ray;
+                b.views[VIEW_softrays_soft_atlas_out_buf] = atlas;
+                rows("softrays-update", updateShader_, b, false, slots);
+            }
+            {
+                gpu::Bindings b;
+                b.views[VIEW_softrays_soft_meta_buf] = meta;
+                b.views[VIEW_softrays_soft_atlas_buf] = atlas;
+                b.views[VIEW_softrays_soft_sh_out_buf] = sh;
+                run("softrays-project", projectShader_, b, false, (slots + 63) / 64, 1);
+            }
+            {
+                gpu::Bindings b;
+                b.views[VIEW_softrays_soft_meta_buf] = meta;
+                b.views[VIEW_softrays_soft_sh_buf] = sh;
+                b.views[VIEW_softrays_soft_out_img] = storage;
+                b.views[VIEW_softrays_soft_pre_tex] = pre->texView;
+                b.views[VIEW_softrays_soft_sky_tex] = skyView;
+                b.samplers[SMP_softrays_soft_smp] = nearest;
+                run("softrays-resolve", resolveShader_, b, true, ((w + block - 1) / block + 7) / 8,
+                    ((h + block - 1) / block + 7) / 8);
+            }
+            gpu_->note_work();
+        };
+        graph.add_pass(std::move(pass));
+    } else {
         GraphPass pass;
         pass.name = prefix + "soft-gather";
         pass.reads = f.reads;
@@ -737,7 +948,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     out->width = f.width;
     out->height = f.height;
     out->debug = f.debug;
-    if (f.debug != 0) {
+    if (f.debug != 0 || (probes && f.raw)) {
         out->signal = noisy;
         out->view = img->texture;
         out->valid = true;
@@ -889,6 +1100,13 @@ void SoftRays::release() {
     if (!device_) return;
     for (CamImage& c : images_) destroy(c);
     images_.clear();
+    if (probeState_ != 0) {
+        for (gpu::Shader* s : {&placeShader_, &traceShader_, &updateShader_, &projectShader_, &resolveShader_}) {
+            device_->destroy_shader(*s);
+            *s = {};
+        }
+        probeState_ = 0;
+    }
     for (const ApplyPipeline& p : pipelines_) device_->destroy_pipeline(p.pipeline);
     pipelines_.clear();
     for (gpu::View* v :
@@ -930,7 +1148,10 @@ SoftStats SoftRays::stats() const {
     s.fieldBytes = std::uint64_t(fieldUsed_) * 4;
     s.gpuBytes = kTableBytes + kPoolBytes + kInstanceBytes + kLightBytes + std::uint64_t(kFieldWords) * 4 +
                  2 * kCacheBytes + kListBytes + kStagingBytes;
-    for (const CamImage& img : images_) s.gpuBytes += std::uint64_t(img.width) * std::uint64_t(img.height) * 8;
+    for (const CamImage& img : images_) {
+        s.gpuBytes += std::uint64_t(img.width) * std::uint64_t(img.height) * 8 + img.probes.bytes;
+        s.unsettled += img.probes.settling > 0 ? 1 : 0;  // a view whose probes have not filled in yet
+    }
     s.cpuBytes = clip_->bytes();
     for (const auto& [mesh, f] : fields_) s.cpuBytes += f.field ? f.field->bytes() : 0;
     return s;

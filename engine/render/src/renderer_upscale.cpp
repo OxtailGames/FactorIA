@@ -447,13 +447,13 @@ std::string Renderer::Impl::rr_refusal(bool linear, bool dynamicResolution, bool
 // unless the setting is on AND a signal is wanted. The guides' images and the provider's own evaluation are not known yet: a frame that fails there
 // shows the noisy signals once (rrFailed turns the decision off for the next frame).
 Renderer::Impl::RrSignals Renderer::Impl::rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi,
-                                                     bool wantMany) {
+                                                     bool wantMany, bool wantGather) {
     RrSignals s;
     if (!upscaler.rayReconstruction) {
         rrSignalsLost = false;
         rrAgreeFrames = 0;
     }
-    if (!upscaler.rayReconstruction || !(wantReflect || wantGi || wantMany) || !gpu.has_device()) return s;
+    if (!upscaler.rayReconstruction || !(wantReflect || wantGi || wantMany || wantGather) || !gpu.has_device()) return s;
     s.asked = true;
     if (vendorFailed[0]) {  // Ray Reconstruction is DLSS's: after its failure no camera is the one it resolves
         s.why = vendor_failed_text(0) + ": the engine denoises the signals for the rest of the run";
@@ -477,6 +477,7 @@ Renderer::Impl::RrSignals Renderer::Impl::rr_signals(bool upscaleCamera, bool po
     s.reflections = wantReflect;
     s.gi = wantGi;
     s.many = wantMany;
+    s.gather = wantGather;
     // The per-pixel GI's noisy image is the kernel's own RGBA32F image, read through the lit shader's filtering sampler: a device that cannot filter
     // it needs the denoiser's RGBA16F one, so the engine keeps that signal.
     if (wantGi && !gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).filter) {
@@ -489,7 +490,7 @@ Renderer::Impl::RrSignals Renderer::Impl::rr_signals(bool upscaleCamera, bool po
         // A frame whose signals were left to Ray Reconstruction was drawn without it. The decision is still made (it is what rt_gi_pixel_finish
         // compares with what DLSS did): the engine's denoiser keeps the signals until Ray Reconstruction has drawn kRrRecoverFrames frames in a
         // row that the decision would have given the signals to (rr_recovery_step).
-        rrWouldTake = s.reflections || s.gi || s.many;
+        rrWouldTake = s.reflections || s.gi || s.many || s.gather;
         RrSignals held;
         held.asked = true;
         held.why =

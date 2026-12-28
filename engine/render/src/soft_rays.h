@@ -3,6 +3,8 @@
 // (soft_world.h, fed here from the scene), its buffers on the GPU, the fields of the meshes, and the passes of one camera:
 //   soft-update  the upload of what changed and the lit points of the pages listed this frame (once a frame)
 //   soft-gather  one ray per 2x2 pixels, then the engine's denoiser
+//   soft-probes  instead of soft-gather for SceneSettings.globalIllumination "gather" (M126.4; soft_probes in the shader):
+//                a probe for each tile of the screen, its rays, then the value of every pixel from the probes around it
 // and the draw that adds the result inside the main pass (shaders/softrays.glsl). Nothing is made while the setting is off.
 
 #include <atomic>
@@ -51,6 +53,8 @@ struct SoftFrame {
     std::vector<ResourceId> reads;         // what those passes come after (the sky's bake)
     int debug = 0;                         // 0 none, 1 the fields, 2 the clipmap, 3 the lit points
     bool fine = false;                     // SceneSettings.softwareRays "high": one ray for each 2x2 pixels, not 4x4
+    int gather = 0;                        // a GatherQuality above Off: probes on the screen (M126.4) instead of those rays
+    bool raw = false;                      // with `gather`: a value for every pixel, unfiltered (DLSS Ray Reconstruction)
 };
 
 // What the main pass draws once the passes are declared.
@@ -126,11 +130,25 @@ private:
         std::shared_ptr<struct Build> build;  // while a job makes it
         std::uint32_t offset = soft::kNoField, words = 0;
     };
+    // The probes of one camera: what this frame writes and the frame before wrote, in turns.
+    struct ProbeSet {
+        int across = 0, down = 0, rays = 0;
+        gpu::Buffer meta[2]{}, atlas[2]{}, ray{}, sh{};
+        gpu::View metaView[2]{}, atlasView[2]{}, rayView{}, shView{};
+        std::uint64_t bytes = 0;
+        int last = 0;  // which of the pairs the frame before wrote
+        std::uint64_t frame = 0, sceneKey = 0, originShifts = 0;
+        bool filled = false;  // there is a frame before
+        Mat4 view;
+        float cam[4] = {};
+        int settling = 0;  // frames until the light of a still view has filled in
+    };
     struct CamImage {
         std::uint64_t key = 0, used = 0;
         gpu::Image image{};
         gpu::View storage{}, texture{};
         int width = 0, height = 0;
+        ProbeSet probes;
     };
 
     // The entry of a mesh, brought up to date: a build launched, a finished one taken.
@@ -144,6 +162,9 @@ private:
     void upload(gpu::CommandList& list);
     CamImage* image_of(const SoftFrame& f);
     void destroy(CamImage& img);
+    void destroy(ProbeSet& set);
+    bool make_probe_shaders(Gpu& gpu);
+    bool make_probes(ProbeSet& set, int across, int down, int rays);
 
     struct Copy {  // of the staging buffer
         gpu::Buffer to;
@@ -180,6 +201,8 @@ private:
     Gpu* gpu_ = nullptr;
     int state_ = 0;  // shaders: 0 not made yet, 1 made, -1 failed
     gpu::Shader lightShader_{}, gatherShader_{}, applyShader_{};
+    gpu::Shader placeShader_{}, traceShader_{}, updateShader_{}, projectShader_{}, resolveShader_{};
+    int probeState_ = 0;  // those five, as state_
     struct ApplyPipeline {
         TargetFormat format;
         int kind = 0;  // 0 add, 1 subtract, 2 replace (the debug view)

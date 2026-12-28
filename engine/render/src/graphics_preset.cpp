@@ -24,6 +24,7 @@ namespace {
 //   temporalAA            off     on      on      on
 //   ssao                  off     medium  high    ultra
 //   ssgi                  off     low     high    ultra
+//   gather                off     low     medium  high
 //   ssr (steps)           off     off     48      128
 //   sunShafts             off     off     on      on
 //   depthOfField (bokeh)  off     smooth  bokeh   bokeh
@@ -74,6 +75,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.ssaoQuality = SsaoQuality::Low;
             q.ssgi = false;
             q.ssgiQuality = SsgiQuality::Low;
+            q.gather = GatherQuality::Off;
             q.ssr = false;
             q.ssrSteps = 8;
             q.sunShafts = false;
@@ -126,6 +128,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.ssaoQuality = SsaoQuality::Medium;
             q.ssgi = true;
             q.ssgiQuality = SsgiQuality::Low;
+            q.gather = GatherQuality::Low;
             q.ssr = false;
             q.ssrSteps = 16;
             q.sunShafts = false;
@@ -177,6 +180,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.ssaoQuality = SsaoQuality::High;
             q.ssgi = true;
             q.ssgiQuality = SsgiQuality::High;
+            q.gather = GatherQuality::Medium;
             q.ssr = true;
             q.ssrSteps = 48;
             q.sunShafts = true;
@@ -249,6 +253,15 @@ const char* ssgi_name(SsgiQuality q) {
     }
     return "medium";
 }
+const char* gather_name(GatherQuality q) {
+    switch (q) {
+        case GatherQuality::Off: return "off";
+        case GatherQuality::Low: return "low";
+        case GatherQuality::Medium: return "medium";
+        case GatherQuality::High: return "high";
+    }
+    return "high";
+}
 const char* volumetric_name(VolumetricQuality q) {
     switch (q) {
         case VolumetricQuality::Low: return "low";
@@ -302,6 +315,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_ENUM(ssaoQuality, ssao_name),
         FA_KNOB_BOOL(ssgi),
         FA_KNOB_ENUM(ssgiQuality, ssgi_name),
+        FA_KNOB_ENUM(gather, gather_name),
         FA_KNOB_BOOL(ssr),
         FA_KNOB_INT(ssrSteps),
         FA_KNOB_BOOL(sunShafts),
