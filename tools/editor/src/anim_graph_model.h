@@ -188,8 +188,10 @@ private:
     std::string unique_state_name(const std::string& base, const std::vector<std::string>& taken) const;
     const Json* level() const;  // the object that holds `states` of the level on screen
     void touched();
+    std::size_t file_seen_now() const;  // a hash of the graph file's text as it is on disk; 0 for inline fields
 
     std::string projectDir_;
+    std::size_t fileSeen_ = 0;  // file_seen_now() when the file was last read or written by this
     AnimGraphCall call_;
     std::string graph_, entity_, layer_, machine_, error_;
     Json doc_;

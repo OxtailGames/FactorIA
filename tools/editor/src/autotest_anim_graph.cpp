@@ -5,7 +5,9 @@
 #include <format>
 #include <memory>
 #include <system_error>
+#include <utility>
 
+#include "anim_graph_panel.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/core/fs.h"
@@ -30,8 +32,8 @@ void Editor::at_section_AG(AtScript& at) {
         std::string before;  // the graph file before an edit
         Vec2 from{}, to{};
         int transitions = 0;
+        double doubleClickSeconds = 0;
         double worstMs = 0, bestMs = 1e9;
-        float doubleClickTime = 0, singleClickDelay = 0;
     };
     auto g = std::make_shared<Ag>();
     const std::string rel = "anim/ag_guard.animgraph.json";
@@ -191,12 +193,12 @@ void Editor::at_section_AG(AtScript& at) {
     snap("ag_transition.png");
     // ---- click an arrow, type a broken condition: the error shows under the text and nothing is written
     click_widget("ag:edge:0");
-    wait_until([this] { return at_visible("ag:when##agwhen"); });
+    wait_until([this] { return at_visible("ag:when"); });
     step(2, [this, panel, file, g] {
         at_check(panel().selected_transition() == 0, "a click on an arrow selects its transition");
         g->before = file();
     });
-    click_widget("ag:when##agwhen");
+    click_widget("ag:when");
     step(2, [this] { inject_char(' '); });
     step(2, [this] { inject_char('&'); });
     step(2, [this] { inject_char('&'); });
@@ -220,10 +222,10 @@ void Editor::at_section_AG(AtScript& at) {
     });
     // ---- a machine opens with a double click and Escape leaves it
     step(2, [this, g] {
-        g->doubleClickTime = ImGui::GetIO().MouseDoubleClickTime;
-        g->singleClickDelay = ImGui::GetIO().MouseSingleClickDelay;
-        ImGui::GetIO().MouseSingleClickDelay = 6.0f;  // (must stay above the double-click time)
-        ImGui::GetIO().MouseDoubleClickTime = 5.0f;   // two clicks some frames apart, however long a frame takes
+        // two clicks a few frames apart are a double click, however slow the frames
+        toolui::InputSettings settings = shell_->ui().input_settings();
+        g->doubleClickSeconds = std::exchange(settings.doubleClickSeconds, 5.0);
+        shell_->ui().set_input_settings(settings);
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("ag:node:combat"));
     });
     step(1, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("ag:node:combat")); });
@@ -232,8 +234,9 @@ void Editor::at_section_AG(AtScript& at) {
     step(4, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("ag:node:combat")); });
     wait_until([this] { return at_visible("ag:node:swing"); });
     step(4, [this, panel, g] {
-        ImGui::GetIO().MouseDoubleClickTime = g->doubleClickTime;
-        ImGui::GetIO().MouseSingleClickDelay = g->singleClickDelay;
+        toolui::InputSettings settings = shell_->ui().input_settings();
+        settings.doubleClickSeconds = g->doubleClickSeconds;
+        shell_->ui().set_input_settings(settings);
         const AnimGraphModel* m = panel().model();
         at_check(m && m->machine() == "combat" && at_visible("ag:crumb:1"),
                  "a double click opens the machine, and the breadcrumb says where");

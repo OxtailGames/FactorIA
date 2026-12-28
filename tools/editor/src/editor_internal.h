@@ -86,7 +86,6 @@
 #include "ai_runs.h"
 #include "ai_usage.h"
 #include "anim3d_ui.h"
-#include "anim_graph_ui.h"
 #include "anim_ui.h"
 #include "foliage_ui.h"
 #include "tilemap_ui.h"
@@ -155,6 +154,7 @@ struct DialoguePanelHost;  // dialogue_panel.h
 class ImagePanel;
 class Anim3DView;
 class AnimClipsPanel;
+class AnimGraphPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
@@ -803,7 +803,6 @@ public:
     AnimClipsPanel& anim_clips();
     void declare_animation_panel();  // the panel's body in the dock
     void update_animation_panel();   // once a frame: playback and the pose
-    void draw_animation_bridge();    // the node graph, still drawn with ImGui
     Anim3DView& anim_view3d();       // the 3D mode (anim3d_view.h)
     void track_anim_nodes(const std::vector<std::pair<std::string, std::string>>& nodes,
                           const std::vector<std::pair<std::string, std::string>>& lists, bool plainKeys);
@@ -811,8 +810,8 @@ public:
     void anim_show_autorig();  // the panel, on its clips, at Auto-rig
     std::shared_ptr<AnimClipsPanel> animClips_;
     std::shared_ptr<Anim3DView> anim3dView_;
-    std::string animModesId_;  // the node of the 2D | 3D | Graph switch
-    bool animImGui_ = false;   // what was declared leaves the room to ImGui
+    std::string animModesId_;         // the node of the 2D | 3D | Graph switch
+    bool animGraphDeclared_ = false;  // the view declared last was the graph
     void anim_refresh_owner();
     Entity anim_owner();
     std::string anim_clip_path();  // the file of the clip being edited ("" = none)
@@ -982,7 +981,7 @@ public:
     AnimGraphPanel& anim_graph_panel();
     bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
     void anim_graph_apply_undo(const Json& entry, bool forward);
-    std::unique_ptr<AnimGraphPanel> animGraph_;
+    std::shared_ptr<AnimGraphPanel> animGraph_;
     // Image panel (Panels > Image, or a double click on a *.image.json in the Project panel): an ImagePanel
     // (image_panel*.cpp) over the document of image_model.h. Every edit is an image.* command, and its undo steps are
     // entries of the same stack as the scene's (`{"$image": {"step": id}}`). The art check is a part of the panel.

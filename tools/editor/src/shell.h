@@ -86,8 +86,6 @@ public:
     // widgets takes it. False when one of them has it already (the press was on a field, or opened a list with a search).
     // Called while the panel is being declared.
     bool take_keys(std::string_view id);
-    // The ImGui window of the panel takes the room of this node of its body instead of the whole body ("" = all of it).
-    void set_panel_room(std::string_view id, std::string nodeId);
     // Scrolls what is around a node until it can be seen, once this build ends (a form that was just opened).
     void reveal(std::string nodeId) { reveal_ = std::move(nodeId); }
     // Instead of the rows and the dock: the scene alone takes the whole window (Play). The layout is not touched, so
@@ -152,9 +150,8 @@ private:
     std::function<void()> viewHeader_;
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
     std::array<bool, kShellPanels> bodyKeepsKeys_{};
-    std::array<std::string, kShellPanels> roomIds_;  // set_panel_room()
-    std::string reveal_;                             // reveal()
-    std::size_t keysFor_ = kShellPanels;             // take_keys()
+    std::string reveal_;                  // reveal()
+    std::size_t keysFor_ = kShellPanels;  // take_keys()
 };
 
 }  // namespace fa::editor
