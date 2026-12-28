@@ -100,8 +100,14 @@ public:
         clustersOn_ = on;
         pixelError_ = pixelError;
     }
-    // Whether models are still on their way to the GPU.
+    // Whether models are still on their way to the GPU, and a wait for the jobs that read them (they still have to be
+    // uploaded, a piece a frame).
     bool clusters_loading() const;
+    void wait_clusters_loaded() const;
+    // The models on the GPU. Tests: a smaller budget for them (what happens when it is short).
+    std::size_t cluster_model_bytes() const;
+    std::uint32_t cluster_models() const;
+    void set_cluster_budget(std::size_t bytes);
     // Tests: a smaller cap of the lists of clusters (what happens when one does not fit).
     void set_cluster_list_cap(std::uint32_t cap) { listCap_ = cap; }
     // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
@@ -210,6 +216,7 @@ private:
     void run_kernel(Gpu& gpu, Job& job);
     void forget(Gpu& gpu);  // reset() but for the clusters' models
     void refresh_clusters(Gpu& gpu);
+    bool clusters_able(Gpu& gpu);
     bool plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& views, const GpuCullCamera& camera,
                    std::uint64_t frameSerial);
     void run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end);

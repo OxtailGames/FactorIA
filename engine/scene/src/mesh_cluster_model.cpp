@@ -363,7 +363,7 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
     }
     if (make == Make::Cached) {
         out.why = "its cluster file is missing, damaged or older than the model";
-        out.fix = "Import it again with assets.import while render.meshClusters is true.";
+        out.fix = kImportAgain;
         return out;
     }
     if (auto packed = gltf_decode_compressed(data.get(), model, limits); !packed) return packed.error();

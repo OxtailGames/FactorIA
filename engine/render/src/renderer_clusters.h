@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,9 @@ struct GpuClusterDraw;
 
 // All the cluster buffers of a scene together. A model that does not fit is drawn as a plain mesh, and a message says so.
 inline constexpr std::size_t kClusterBudgetBytes = std::size_t(512) << 20;
+// The builds a model nobody draws stays on the GPU: an instance drawn apart for a moment (a flash, a hover) does not read
+// it again. When the budget is short it leaves after the builds whose frames may still be in flight.
+inline constexpr std::uint64_t kClusterKeepBuilds = 120, kClusterInFlightBuilds = 3;
 // What is copied to the GPU in one frame: the main thread's cost of it stays under 2 ms.
 inline constexpr std::size_t kClusterUploadBytes = std::size_t(4) << 20;
 // The parts (materials) of a model, and the levels of its hierarchy, that the culling kernels walk.
@@ -71,6 +75,26 @@ struct ClusterWords {
 // the project's cache when it holds the model as it is now. Not for the main thread.
 ClusterWords load_cluster_words(const std::string& model, const ImportLimits& limits);
 
+// What one list of a frame would hold if nothing capped it (already within the cap of a list), and how many of them it
+// makes (one a part).
+struct ListWant {
+    std::uint64_t each = 0;
+    std::uint32_t parts = 1;
+    bool camera = false;  // the camera's picture, not a shadow map
+};
+// The capacity of each list, sharing `entries` between them all: the camera's first (all it wants, unless the shadow maps
+// want more than a quarter and there is not enough for both), the shadow maps' in what is left. One each at least.
+std::vector<std::uint32_t> share_lists(std::span<const ListWant> wants, std::uint64_t entries);
+
+// How full a list of an earlier frame was. `bounded`: it has less room than it could ever be asked for.
+struct ListFill {
+    std::uint64_t used = 0, capacity = 0;
+    bool bounded = false;
+};
+// The factor on the pixel error of the next frames: coarser while a list does not fit, finer again only while every list
+// that could overflow is less than a quarter full (a small full list would swing between its roots and its fine clusters).
+float next_error_scale(float scale, std::span<const ListFill> lists);
+
 // The models of a scene. Main thread.
 class ClusterStore {
 public:
@@ -84,8 +108,15 @@ public:
     std::shared_ptr<const ClusterModel> find(Gpu& gpu, const MeshAsset& mesh, const ImportLimits& limits);
     // Takes what the loads made and uploads the next piece. Once a frame, outside passes.
     void update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy& copy);
-    // Frees every buffer (a scene change, the setting turned off).
+    // Once a build: `used` are the mesh keys an instance of the GPU scene draws. A model nobody has drawn for
+    // kClusterKeepBuilds leaves; one left out for the budget comes back when there is room, and one whose file could not
+    // be used when the file changes.
+    void sweep(Gpu& gpu, const std::vector<std::string_view>& used);
+    // Frees every buffer (the setting turned off, the asset cache cleared).
     void reset(Gpu* gpu);
+    // Waits for the jobs that read the files; update() still has to upload what they read.
+    void wait_loaded() const;
+    void set_budget(std::size_t bytes) { budget_ = bytes; }  // tests
 
     std::uint64_t epoch() const { return epoch_; }  // changes when a model becomes ready or leaves
     std::size_t bytes() const { return bytes_; }
@@ -95,9 +126,11 @@ public:
 private:
     struct Entry;
     void drop(Gpu* gpu, Entry& e);
+    // Drops models nobody draws until `need` more bytes fit; false when the frames in flight may still read the rest.
+    bool make_room(Gpu& gpu, std::size_t need);
     std::map<std::string, std::unique_ptr<Entry>> entries_;
-    std::uint64_t epoch_ = 0, frame_ = 0;
-    std::size_t bytes_ = 0;
+    std::uint64_t epoch_ = 0, frame_ = 0, build_ = 0;
+    std::size_t bytes_ = 0, budget_ = kClusterBudgetBytes;
 };
 
 // One view of one clustered mesh of a camera's frame.
@@ -118,6 +151,7 @@ struct ClusterCut {
     // Set by ClusterPasses::lay_out.
     std::uint32_t ctrlBase = 0, runsBase = 0, runsCapacity = 0, listBase = 0, listCapacity = 0, drawsBase = 0,
                   dispatchAt = 0;
+    std::uint64_t listMost = 0, runsMost = 0;  // what the list and the runs could ever be asked to hold
 };
 
 struct ClusterCutCamera {
@@ -180,6 +214,7 @@ private:
     // What the read in flight was laid out as.
     struct Read {
         std::uint32_t ctrlBase, listCapacity, runsCapacity, parts, instances, view;
+        std::uint64_t listMost, runsMost;
         std::array<std::uint32_t, kClusterMaxParts> roots;
     };
     std::vector<Read> read_;

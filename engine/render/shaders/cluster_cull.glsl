@@ -48,6 +48,19 @@ bool mc_small_at(float error, float reach, float cam_reach) {
     if (flags.z != 0u) small_here = small_here && error * lod.w <= lod.y * cam_reach;
     return small_here;
 }
+// The most the matrix of an instance can stretch a length: the longest column when the columns are at right angles (a
+// rotation and a scale), and the largest row sum of their Gram matrix in general (never less than the true stretch; a
+// shear: a scaled parent with a turned child). `skewed`: they are not at right angles, so angles are not kept.
+float mc_scale(mc_row row, out bool skewed) {
+    vec3 a = row.c0.xyz;
+    vec3 b = row.c1.xyz;
+    vec3 c = row.c2.xyz;
+    vec3 own = vec3(dot(a, a), dot(b, b), dot(c, c));
+    vec3 off = abs(vec3(dot(a, b), dot(a, c), dot(b, c)));
+    skewed = off.x * off.x > 1.0e-6 * own.x * own.y || off.y * off.y > 1.0e-6 * own.x * own.z ||
+             off.z * off.z > 1.0e-6 * own.y * own.z;
+    return sqrt(max(max(own.x + off.x + off.y, own.y + off.x + off.z), own.z + off.y + off.z));
+}
 @end
 
 @cs expand_cs
@@ -64,7 +77,8 @@ void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= mc_counts.w[slot.x].v) return;
     mc_row row = mc_rows.item[slot.y + i];
-    float scale = max(max(length(row.c0.xyz), length(row.c1.xyz)), length(row.c2.xyz));
+    bool skewed;
+    float scale = mc_scale(row, skewed);
     vec3 local_centre = vec3(uintBitsToFloat(mc_data.w[12].v), uintBitsToFloat(mc_data.w[13].v), uintBitsToFloat(mc_data.w[14].v));
     vec3 centre = row.c0.xyz * local_centre.x + row.c1.xyz * local_centre.y + row.c2.xyz * local_centre.z + row.c3.xyz;
     float radius = uintBitsToFloat(mc_data.w[15].v) * scale;
@@ -104,7 +118,7 @@ layout(binding=1) readonly buffer mc_rows_buf { mc_row item[]; } mc_rows;
 layout(binding=3) buffer mc_runs_buf { mc_entry item[]; } mc_runs;
 layout(binding=4) buffer mc_ctrl_buf { mc_word w[]; } mc_ctrl;
 layout(binding=5) buffer mc_list_buf { mc_entry item[]; } mc_list;
-layout(binding=8) readonly buffer mc_pyramid_buf { mc_texel depth[]; } mc_pyramid;
+layout(binding=2) readonly buffer mc_pyramid_buf { mc_texel depth[]; } mc_pyramid;
 
 vec3 mc_to_world(mc_row row, vec3 p) { return row.c0.xyz * p.x + row.c1.xyz * p.y + row.c2.xyz * p.z + row.c3.xyz; }
 
@@ -169,7 +183,8 @@ void main() {
     uint at = mc_data.w[6].v + cluster * 12u;
     mc_row row = mc_rows.item[slot.y + entry.x];
     vec3 s = vec3(length(row.c0.xyz), length(row.c1.xyz), length(row.c2.xyz));
-    float scale = max(max(s.x, s.y), s.z);
+    bool skewed;
+    float scale = mc_scale(row, skewed);
     if (!mc_small(int(mc_data.w[at].v), row, scale)) return;
     int parent = int(mc_data.w[at + 1u].v);
     if (parent >= 0 && mc_small(parent, row, scale)) return;
@@ -180,9 +195,9 @@ void main() {
     uint part = mc_data.w[at + 10u].v;
     uint cone = mc_data.w[at + 6u].v;
     float cutoff = float(int(cone) >> 24) / 127.0;
-    // The normal cone, for the camera: never for two-sided materials, nor where the scale bends the angles. A mirrored
+    // The normal cone, for the camera: never for two-sided materials, nor where the scale or a shear bends the angles. A mirrored
     // instance needs no rule of its own: the matrix mirrors the axis with the normals, and the draw turns the front face.
-    if (flags.z == 0u && cutoff < 1.0 && (flags.x & (1u << part)) == 0u &&
+    if (flags.z == 0u && cutoff < 1.0 && (flags.x & (1u << part)) == 0u && !skewed &&
         min(min(s.x, s.y), s.z) >= scale * 0.999) {
         vec3 axis = vec3(float(int(cone << 24) >> 24), float(int(cone << 16) >> 24), float(int(cone << 8) >> 24)) / 127.0;
         vec3 to_world = row.c0.xyz * axis.x + row.c1.xyz * axis.y + row.c2.xyz * axis.z;

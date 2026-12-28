@@ -1129,6 +1129,10 @@ public:
     // needs them in the picture waits here, then renders once more.
     bool terrain_loading() const;
     void wait_terrain_loaded();
+    // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
+    // drawn whole until then. A capture waits for the jobs and draws again until nothing is left.
+    bool clusters_loading() const;
+    void wait_clusters_loaded();
     // The Foliage instances files (M75.6): they are read off the main thread, and a frame draws what is ready. A test or a capture that needs
     // them in the picture waits here, then renders once more (that frame adopts them).
     bool foliage_loading() const;

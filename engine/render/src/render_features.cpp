@@ -1065,6 +1065,13 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
             *why = noGpu ? "there is no GPU (the headless backend draws nothing)"
                          : "this graphics backend or GPU cannot draw from arguments in a buffer (it needs compute "
                            "shaders: never GLES3 or WebGL2)";
+        const int needed = cluster_storage_bindings(env.backend);
+        if (yes && std::strcmp(f.name, "meshClusters") == 0 && env.storageBuffers > 0 && env.storageBuffers < needed) {
+            if (why)
+                *why = "this GPU driver binds " + std::to_string(env.storageBuffers) +
+                       " storage buffers in a shader stage and the clusters need " + std::to_string(needed);
+            return false;
+        }
         return yes;
     }
     if (std::strcmp(f.name, "singlePassStereo") == 0) {
@@ -1153,6 +1160,7 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
     env.maxTextureSize = limits.maxImageSize2d;
     env.maxArrayLayers = limits.maxImageArrayLayers;
     env.maxArrayTextureSize = limits.maxImageSizeArray;
+    env.storageBuffers = limits.maxStorageBufferBindingsPerStage;
     const gpu::PixelFormatCaps half = caps(PixelFormat::Rgba16F);
     env.halfTargets = half.render && half.blend && half.filter;
     const gpu::PixelFormatCaps packed = caps(PixelFormat::Rg11B10F);

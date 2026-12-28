@@ -20,10 +20,10 @@ void surface(in SurfaceInput i, inout Surface s) {}
 struct fa_mc_entry { uvec2 v; };
 struct fa_mc_word { uint v; };
 struct fa_mc_row { vec4 c0; vec4 c1; vec4 c2; vec4 c3; };
-layout(binding=16) readonly buffer fa_mc_data_buf { fa_mc_word w[]; } fa_mc_data;
-layout(binding=17) readonly buffer fa_mc_list_buf { fa_mc_entry item[]; } fa_mc_list;
-layout(binding=18) readonly buffer fa_mc_rows_buf { fa_mc_row item[]; } fa_mc_rows;
-layout(binding=19) readonly buffer fa_mc_ctrl_buf { fa_mc_word w[]; } fa_mc_ctrl;
+layout(binding=6) readonly buffer fa_mc_data_buf { fa_mc_word w[]; } fa_mc_data;
+layout(binding=7) readonly buffer fa_mc_list_buf { fa_mc_entry item[]; } fa_mc_list;
+layout(binding=8) readonly buffer fa_mc_rows_buf { fa_mc_row item[]; } fa_mc_rows;
+layout(binding=9) readonly buffer fa_mc_ctrl_buf { fa_mc_word w[]; } fa_mc_ctrl;
 layout(binding=5) uniform fa_mc_draw {
     ivec4 fa_mc_ai;  // x = first list entry, y = the list's counter in fa_mc_ctrl, z = the list's capacity, w = first instance row
     ivec4 fa_mc_bi;  // x = first previous row, y = first word of the part's root clusters, z = root clusters, w = debug colours
@@ -173,7 +173,7 @@ void main() {
 @include_block fa_prepass_vs
 // The previous model of each instance: three rows of an affine matrix, at the same place in its list as the row.
 struct fa_mc_prev { vec4 r0; vec4 r1; vec4 r2; };
-layout(binding=20) readonly buffer fa_mc_prev_buf { fa_mc_prev item[]; } fa_mc_prevs;
+layout(binding=10) readonly buffer fa_mc_prev_buf { fa_mc_prev item[]; } fa_mc_prevs;
 mat4 fa_prev_model() {
     fa_mc_prev p = fa_mc_prevs.item[fa_mc_b.x + fa_mc_instance];
     return fa_rows_to_mat4(p.r0, p.r1, p.r2);

@@ -2914,6 +2914,11 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderer->wait_foliage_loaded();
         I.draw(0.0);
     }
+    // Mesh clusters: read by jobs, then on the GPU a piece a frame. The rounds cover their whole budget at that pace.
+    for (int round = 0; canDraw && round < 200 && I.renderer->clusters_loading(); ++round) {
+        I.renderer->wait_clusters_loaded();
+        I.draw(0.0);
+    }
     // Probe volumes: the picture asked for has every chunk of the loaded cells and every block its view reads.
     if (canDraw && I.renderer->complete_probe_volumes() > 0) I.draw(0.0);
     // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.

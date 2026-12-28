@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
@@ -14,6 +17,7 @@
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_cluster_model.h"
 #include "gpu/sokol_shaders.h"
+#include "render_features.h"
 #include "render_internal.h"
 #include "shader_cache.h"
 #include "renderer_gpu_scene.h"
@@ -27,7 +31,7 @@ namespace {
 constexpr std::uint32_t kHeaderWords = 16, kClusterRecord = 12, kGroupRecord = 5;
 constexpr std::uint32_t kCtrlWords = 4 + kClusterMaxParts;  // runs, clusters tested, triangles, unused, one a part
 // All the lists of chosen clusters of one camera together; past it every list gets less room.
-constexpr std::uint64_t kListEntries = 4u << 20;
+constexpr std::uint64_t kListEntries = 4u << 20, kRunEntries = 4u << 20;
 
 std::uint32_t snorm16(float v) {
     return std::uint32_t(std::uint16_t(std::int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f))));
@@ -64,6 +68,14 @@ float span(const Vec3& a, const Vec3& b) {
     return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
 }
 
+constexpr const char* kImportAgain = clusters::kImportAgain;
+// Whether this build of the engine can import a model (and so write its cluster file).
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+constexpr bool kCanImport = false;
+#else
+constexpr bool kCanImport = true;
+#endif
+
 ClusterWords no_clusters(std::string why, std::string fix) {
     ClusterWords out;
     out.why = std::move(why);
@@ -82,7 +94,7 @@ ClusterWords load_cluster_words(const std::string& model, const ImportLimits& li
         if (made->file.empty()) return no_clusters(made->why, made->fix);
         file = made->file;
     }
-    const std::string again = "Import the model again with assets.import while render.meshClusters is true.";
+    const std::string again = kImportAgain;
     const std::int64_t size = fs::file_size(file);
     if (size < 0) return no_clusters("its cluster file cannot be read", again);
     const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
@@ -277,7 +289,7 @@ ClusterWords load_cluster_words(const std::string& model, const ImportLimits& li
 // ---------------------------------------------------------------- the models
 
 struct ClusterStore::Entry {
-    enum class State { Loading, Uploading, Ready, None };
+    enum class State { Loading, Uploading, Ready, None, NoRoom };
     State state = State::None;
     // What the mesh was when it was asked for: only compared, never followed, since the mesh may be gone.
     const MeshAsset* identity = nullptr;
@@ -288,6 +300,12 @@ struct ClusterStore::Entry {
     jobs::Handle handle;
     std::shared_ptr<ClusterModel> model;
     std::size_t uploaded = 0;
+    std::uint64_t used = 0;  // the last build that drew it
+    std::size_t need = 0;    // NoRoom: the bytes it takes
+    // The cluster file in the project's cache, and its time when it was asked for (-1: it was not there).
+    std::string file;
+    std::int64_t fileTime = -1;
+    bool watched = false;  // no model came of the file: asked again when it changes
 };
 
 ClusterStore::ClusterStore() = default;
@@ -312,6 +330,50 @@ void ClusterStore::reset(Gpu* gpu) {
     bytes_ = 0;
 }
 
+void ClusterStore::sweep(Gpu& gpu, const std::vector<std::string_view>& used) {
+    ++build_;
+    for (const std::string_view key : used)
+        if (const auto it = entries_.find(std::string(key)); it != entries_.end()) it->second->used = build_;
+    std::size_t idle = 0;  // held by models not drawn for long enough to be dropped when another needs the room
+    for (const auto& [key, slot] : entries_)
+        if (slot->model && build_ - slot->used >= kClusterInFlightBuilds) idle += slot->model->bytes;
+    const std::size_t held = bytes_ - std::min(bytes_, idle);
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        Entry& e = *it->second;
+        bool leaves = build_ - e.used > kClusterKeepBuilds;
+        // Nothing is read for these two: they are asked again as soon as the answer can be another one.
+        leaves = leaves || (e.state == Entry::State::NoRoom && held + e.need <= budget_);
+        leaves = leaves || (e.watched && build_ % 30 == 0 && fs::modified_time(e.file) != e.fileTime);
+        if (!leaves) {
+            ++it;
+            continue;
+        }
+        drop(&gpu, e);
+        it = entries_.erase(it);
+    }
+}
+
+bool ClusterStore::make_room(Gpu& gpu, std::size_t need) {
+    std::size_t idle = 0;  // held by models that are not drawn now, whatever their age
+    for (auto& [key, slot] : entries_) {
+        Entry& e = *slot;
+        if (!e.model || e.used >= build_) continue;
+        if (bytes_ + need > budget_ && build_ - e.used >= kClusterInFlightBuilds) {
+            drop(&gpu, e);
+            e.identity = nullptr;  // find() reads it again
+            e.state = Entry::State::None;
+        } else {
+            idle += e.model->bytes;
+        }
+    }
+    return bytes_ - std::min(bytes_, idle) + need <= budget_;
+}
+
+void ClusterStore::wait_loaded() const {
+    for (const auto& [name, e] : entries_)
+        if (e->state == Entry::State::Loading) (void)jobs::wait(e->handle);
+}
+
 std::uint32_t ClusterStore::models() const {
     std::uint32_t n = 0;
     for (const auto& [name, e] : entries_) n += e->state == Entry::State::Ready ? 1u : 0u;
@@ -319,22 +381,27 @@ std::uint32_t ClusterStore::models() const {
 }
 
 bool ClusterStore::loading() const {
-    return std::any_of(entries_.begin(), entries_.end(), [](const auto& e) {
-        return e.second->state == Entry::State::Loading || e.second->state == Entry::State::Uploading;
+    // Of the models the last build drew: one nobody draws is not part of a picture.
+    return std::any_of(entries_.begin(), entries_.end(), [this](const auto& e) {
+        return e.second->used >= build_ &&
+               (e.second->state == Entry::State::Loading || e.second->state == Entry::State::Uploading);
     });
 }
 
 std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset& mesh, const ImportLimits& limits) {
     if (mesh.placeholder) return nullptr;
     std::unique_ptr<Entry>& slot = entries_[mesh.key];
-    if (slot && slot->identity == &mesh && slot->version == mesh.geometryVersion)
+    if (slot && slot->identity == &mesh && slot->version == mesh.geometryVersion) {
+        slot->used = build_;
         return slot->state == Entry::State::Ready ? slot->model : nullptr;
+    }
     // New, loaded again or edited: what was there leaves at once, with its buffer.
     if (slot) drop(&gpu, *slot);
     slot = std::make_unique<Entry>();
     Entry& e = *slot;
     e.identity = &mesh;
     e.version = mesh.geometryVersion;
+    e.used = build_;
     e.boundsMin = mesh.bmin;
     e.boundsMax = mesh.bmax;
     for (const SubMesh& p : mesh.parts) e.materials.push_back(p.gltfMaterial);
@@ -354,6 +421,11 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
     if (mode == clusters::Mode::Auto && triangles < clusters::kAutoTriangles &&
         !fs::exists(key + clusters::kClusterExtension) && !fs::exists(clusters::cache_path(key)))
         return nullptr;
+    // A package holds the file beside its model or none at all, and a phone or a browser cannot rebuild one: the model is
+    // drawn whole, without reading and analysing it for a message nobody can act on there.
+    if ((fs::pack_mounted() || !kCanImport) && !fs::exists(key + clusters::kClusterExtension)) return nullptr;
+    e.file = clusters::cache_path(key);
+    e.fileTime = fs::modified_time(e.file);
     e.state = Entry::State::Loading;
     e.words = std::make_shared<ClusterWords>();
     e.handle =
@@ -382,16 +454,28 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
                     same = same && std::find(e.materials.begin(), e.materials.end(), c.material) != e.materials.end();
                 if (!same) {
                     w.why = "its cluster file does not match the loaded mesh (bounds or materials differ)";
-                    w.fix = "Import the model again with assets.import.";
-                } else if (bytes_ + w.words.size() * 4 > kClusterBudgetBytes) {
-                    w.why = std::format("the clusters of the scene's models fill their GPU budget of {} MB",
-                                        kClusterBudgetBytes >> 20);
-                    w.fix = "Use fewer or smaller clustered models in one scene.";
+                    w.fix = kImportAgain;
                 }
             }
             if (!w.why.empty() || w.words.empty()) {
                 FA_WARN("render", "render.meshClusters: {} is drawn as a plain mesh: {}. {}", key, w.why, w.fix);
                 e.words.reset();
+                e.watched = true;
+                continue;
+            }
+            const std::size_t need = w.words.size() * 4;
+            if (bytes_ + need > budget_ && !make_room(gpu, need)) {
+                FA_WARN("render",
+                        "render.meshClusters: {} is drawn as a plain mesh: the clusters of the models in use fill their "
+                        "GPU budget of {} MB. Use fewer or smaller clustered models at once.",
+                        key, budget_ >> 20);
+                e.words.reset();
+                e.need = need;
+                e.state = Entry::State::NoRoom;
+                continue;
+            }
+            if (bytes_ + need > budget_) {
+                e.state = Entry::State::Loading;  // the room is coming: the frames in flight have to end first
                 continue;
             }
             auto model = std::make_shared<ClusterModel>();
@@ -520,23 +604,53 @@ bool ClusterPasses::prepare(Gpu& gpu, ClusterShaders& shaders) {
     return true;
 }
 
+std::vector<std::uint32_t> share_lists(std::span<const ListWant> wants, std::uint64_t entries) {
+    std::uint64_t camera = 0, others = 0;
+    for (const ListWant& w : wants) (w.camera ? camera : others) += w.each * w.parts;
+    std::uint64_t cameraShare = camera, othersShare = others;
+    if (camera + others > entries) {
+        cameraShare = std::min(camera, std::max(entries - std::min(others, entries), entries - entries / 4));
+        othersShare = entries - cameraShare;
+    }
+    std::vector<std::uint32_t> out;
+    out.reserve(wants.size());
+    for (const ListWant& w : wants) {
+        const std::uint64_t whole = w.camera ? camera : others, share = w.camera ? cameraShare : othersShare;
+        const std::uint64_t each = whole > share ? std::max<std::uint64_t>(w.each * share / whole, 1) : w.each;
+        out.push_back(std::uint32_t(each));
+    }
+    return out;
+}
+
+float next_error_scale(float scale, std::span<const ListFill> lists) {
+    bool overflowed = false, roomy = true;
+    for (const ListFill& l : lists) {
+        overflowed = overflowed || l.used > l.capacity;
+        roomy = roomy && (!l.bounded || l.used * 4 < l.capacity);
+    }
+    if (overflowed) return std::min(scale * 1.5f, 16.0f);
+    return roomy ? std::max(scale / 1.02f, 1.0f) : scale;
+}
+
 bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const ClusterCopy& copy) {
     // What each list would take if every cluster of the source triangles of every instance were chosen, within the caps.
-    std::uint64_t wanted = 0;
+    std::vector<ListWant> listWants, runWants;
     for (ClusterCut& cut : cuts) {
         std::uint64_t leaves = 0;
         for (const ClusterPart& p : cut.model->parts) leaves = std::max<std::uint64_t>(leaves, p.leafClusters);
-        cut.listCapacity = std::uint32_t(std::clamp<std::uint64_t>(leaves * cut.instances, 1, std::uint64_t(listCap_)));
-        wanted += std::uint64_t(cut.listCapacity) * cut.model->parts.size();
+        cut.listMost = std::max<std::uint64_t>(leaves * cut.instances, 1);
+        const std::uint64_t perInstance = (cut.model->clusters + 63u) / 64u + cut.model->levels;
+        cut.runsMost = std::max<std::uint64_t>(perInstance * cut.instances, 1);
+        listWants.push_back({std::min<std::uint64_t>(cut.listMost, listCap_),
+                             std::uint32_t(cut.model->parts.size()), !cut.shadow});
+        runWants.push_back({std::min<std::uint64_t>(cut.runsMost, listCap_), 1, !cut.shadow});
     }
+    const std::vector<std::uint32_t> listShare = share_lists(listWants, kListEntries);
+    const std::vector<std::uint32_t> runShare = share_lists(runWants, kRunEntries);
     std::uint32_t lists = 0, runs = 0, draws = 0, index = 0;
     for (ClusterCut& cut : cuts) {
-        if (wanted > kListEntries)
-            cut.listCapacity =
-                std::uint32_t(std::max<std::uint64_t>(std::uint64_t(cut.listCapacity) * kListEntries / wanted, 1));
-        const std::uint64_t perInstance = (cut.model->clusters + 63u) / 64u + cut.model->levels;
-        cut.runsCapacity =
-            std::uint32_t(std::clamp<std::uint64_t>(perInstance * cut.instances, 1, std::uint64_t(listCap_)));
+        cut.listCapacity = listShare[index];
+        cut.runsCapacity = runShare[index];
         cut.ctrlBase = index * kCtrlWords;
         cut.listBase = lists;
         cut.runsBase = runs;
@@ -674,13 +788,14 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
         device.release_buffer_read(ticket_);
         reading_ = false;
         ClusterCounts c;
-        std::uint64_t fullest = 0, room = 0;
+        std::vector<ListFill> fills;
         for (std::size_t i = 0; i < read_.size(); ++i) {
             const Read& r = read_[i];
             std::array<std::uint32_t, kCtrlWords> w{};
             if ((i + 1) * sizeof(w) > bytes.size()) break;
             std::memcpy(w.data(), bytes.data() + i * sizeof(w), sizeof(w));
             const bool main = r.view == readMainView_;
+            fills.push_back({w[0], r.runsCapacity, r.runsCapacity < r.runsMost});
             if (main) {
                 c.tested += w[1];
                 c.triangles += w[2];
@@ -696,16 +811,11 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
                 } else if (main) {
                     c.drawn += chosen;
                 }
-                fullest = std::max<std::uint64_t>(fullest, std::uint64_t(chosen) * 4);
-                room = std::max<std::uint64_t>(room, r.listCapacity);
+                fills.push_back({chosen, r.listCapacity, r.listCapacity < r.listMost});
             }
         }
         counts_ = c;
-        // A list did not fit: a coarser error until it does. It comes back when there is room to spare.
-        if (c.fallbacks)
-            errorScale_ = std::min(errorScale_ * 1.5f, 16.0f);
-        else if (fullest < room)
-            errorScale_ = std::max(errorScale_ / 1.02f, 1.0f);
+        errorScale_ = next_error_scale(errorScale_, fills);
     }
     if (reading_ || cuts.empty() || !device.async_read_supported()) return;
     auto ticket = device.request_buffer_read(ctrl_.buffer, 0, cuts.size() * kCtrlWords * 4);
@@ -719,6 +829,9 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
         r.view = cut.view;
         r.instances = cut.instances;
         r.listCapacity = cut.listCapacity;
+        r.listMost = cut.listMost;
+        r.runsCapacity = cut.runsCapacity;
+        r.runsMost = cut.runsMost;
         r.parts = std::uint32_t(cut.model->parts.size());
         for (std::uint32_t p = 0; p < r.parts; ++p) r.roots[p] = cut.model->parts[p].rootsCount;
         read_.push_back(r);
@@ -741,6 +854,10 @@ std::size_t ClusterPasses::bytes() const {
 }
 
 // ---------------------------------------------------------------- the draws
+
+// The highest binding of the cluster programs is what kClusterGlBindings says (render_features.h).
+static_assert(VIEW_mesh_cluster_fa_mc_prev_buf < kClusterGlBindings);
+static_assert(VIEW_cluster_cull_mc_draws_buf < kClusterStorageBuffers);
 
 void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs) {
     for (gpu::Buffer& buffer : b.vertexBuffers) buffer = {};

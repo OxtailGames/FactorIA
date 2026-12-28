@@ -15,6 +15,7 @@
 #include "color_space.h"
 #include "gpu/sokol_shaders.h"
 #include "render_internal.h"
+#include "render_features.h"
 #include "renderer_clusters.h"
 #include "render_jobs.h"
 #include "render_scene.h"
@@ -250,6 +251,10 @@ GpuScene::GpuScene() : buffers_(std::make_unique<Gpu_>()) {}
 GpuScene::~GpuScene() = default;
 
 bool GpuScene::clusters_loading() const { return buffers_->clusters.loading(); }
+void GpuScene::wait_clusters_loaded() const { buffers_->clusters.wait_loaded(); }
+void GpuScene::set_cluster_budget(std::size_t bytes) { buffers_->clusters.set_budget(bytes); }
+std::size_t GpuScene::cluster_model_bytes() const { return buffers_->clusters.bytes(); }
+std::uint32_t GpuScene::cluster_models() const { return buffers_->clusters.models(); }
 
 void GpuScene::reset(Gpu& gpu) {
     buffers_->clusters.reset(&gpu);
@@ -334,13 +339,11 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear) {
     assets_ = &assets;
     const std::uint64_t generation = assets.reload_generation() + (assets.mesh_epoch() << 40);
     const bool stale = generation != assetGeneration_ || linear != linear_;
-    // A reload may have put another file behind a mesh of the same name: its clusters are read again.
-    if (assets.reload_generation() != (assetGeneration_ & ((std::uint64_t(1) << 40) - 1)))
-        buffers_->clusters.reset(&gpu);
     assetGeneration_ = generation;
     linear_ = linear;
     if (stale && live_) forget(gpu);
     buffers_->device = &gpu.device();
+    buffers_->owner = &gpu;
     for (Variant& v : variants_) {
         if (!v.live) continue;
         for (std::uint32_t k = 0; k < v.levels && v.live; ++k) {
@@ -605,6 +608,13 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         layoutDirty_ = boxesDirty_ = true;
     }
     if (layoutDirty_) layout();
+    if (clustersOn_) {
+        // The models some instance of this build draws: what nobody draws for a while leaves the store.
+        std::vector<std::string_view> used;
+        for (const Variant& v : variants_)
+            if (v.live && v.clusterCapable && v.users[0] + v.users[1] > 0) used.push_back(v.mesh[0]->key);
+        buffers_->clusters.sweep(*buffers_->owner, used);
+    }
 }
 
 void GpuScene::layout() {
@@ -663,25 +673,43 @@ void GpuScene::step_history(std::uint64_t postSerial) {
     moved_ = std::move(moving);
 }
 
+// Whether this backend can cull and draw clusters; a warning says why not.
+bool GpuScene::clusters_able(Gpu& gpu) {
+    const gpu::Device& device = gpu.device();
+    const int bindings = device.limits().maxStorageBufferBindingsPerStage;
+    const int needed = cluster_storage_bindings(feature_backend_of(device.backend()));
+    if (bindings < needed) {
+        FA_WARN("render",
+                "render.meshClusters: this GPU driver binds {} storage buffers in a shader stage and the clusters need "
+                "{}, so every mesh is drawn whole",
+                bindings, needed);
+        return false;
+    }
+    if (ClusterPasses::prepare(gpu, buffers_->clusterShaders) && gpu.cluster_program(ClusterProgram::Main) &&
+        gpu.cluster_program(ClusterProgram::Shadow) && gpu.cluster_program(ClusterProgram::Prepass))
+        return true;
+    FA_WARN("render",
+            "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), so "
+            "every mesh is drawn whole");
+    return false;
+}
+
 // Gives every variant the clusters of its mesh that are on the GPU now.
 void GpuScene::refresh_clusters(Gpu& gpu) {
     Gpu_& g = *buffers_;
-    const bool on = clustersOn_ && !clustersFailed_;
+    bool on = clustersOn_ && !clustersFailed_, asked = false;
     clustered_ = false;
     for (Variant& v : variants_) {
         if (!v.live || !v.clusterCapable) continue;
-        std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
-        // A vertex stage that pulls its vertices needs storage buffers there, which some OpenGL drivers do not have.
-        if (model && (gpu.device().limits().maxStorageBufferBindingsPerStage < 8 ||
-                      !ClusterPasses::prepare(gpu, g.clusterShaders) || !gpu.cluster_program(ClusterProgram::Main) ||
-                      !gpu.cluster_program(ClusterProgram::Shadow) || !gpu.cluster_program(ClusterProgram::Prepass))) {
-            FA_WARN(
-                "render",
-                "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), "
-                "so every mesh is drawn whole");
-            clustersFailed_ = true;
-            model = nullptr;
+        // Asked before any model is read: a backend that cannot draw them spends nothing on them.
+        if (on && !asked) {
+            asked = true;
+            if (!clusters_able(gpu)) {
+                clustersFailed_ = true;
+                on = false;
+            }
         }
+        std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
         if (model != v.clusters) {
             v.clusters = model;
             v.clusterParts.clear();

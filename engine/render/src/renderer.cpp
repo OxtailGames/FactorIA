@@ -1221,6 +1221,7 @@ void Renderer::clear_asset_cache() {
     impl_->instanceParams.clear();       // it points at materials the cache below frees
     impl_->lightAtlas.invalidate_all();  // the project changed: cookies and profiles are read again
     impl_->assets->clear();
+    impl_->gpuScene.reset(impl_->gpu);  // its records and its clusters are of the meshes that are gone
     impl_->renderScene
         .forget_voxels();  // the chunk meshes went with the assets: the cached versions must not say they are still there
 }
@@ -1238,6 +1239,10 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
     return out;
 }
 
+bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
+void Renderer::wait_clusters_loaded() {
+    if (impl_) impl_->gpuScene.wait_clusters_loaded();
+}
 bool Renderer::terrain_loading() const { return impl_ && impl_->terrains.loading(); }
 void Renderer::wait_terrain_loaded() {
     if (impl_) impl_->terrains.wait_loaded();
