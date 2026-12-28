@@ -8096,10 +8096,23 @@ void Renderer::Impl::apply_gi_setting(const World& world, CameraInfo& ci) {
     const bool has = ci.postStack && ci.postStack->has(PostEffect::Ssgi) && ci.postStack->fx.ssgiEnabled;
     if (on == has) return;
     auto stack = ci.postStack ? std::make_shared<PostStack>(*ci.postStack) : std::make_shared<PostStack>();
+    if (!ci.postStack) {  // a camera without a stack sees the view under a Water as the engine draws it by itself
+        stack->fx.underwaterEnabled = true;
+        stack->fx.underwaterDistortion = PostProcess{}.underwaterDistortion;
+        stack->mask |= 1u << int(PostEffect::Underwater);
+    }
     stack->fx.ssgiEnabled = on;
     if (on) {
+        // A stack carries only the numbers of what its components switch on: these come from the camera's own PostProcess,
+        // or are the defaults.
+        const PostProcess* own = ci.entity ? world.get<PostProcess>(ci.entity) : nullptr;
+        const PostProcess fallback;
+        const PostProcess& from = own && own->enabled ? *own : fallback;
+        stack->fx.ssgiIntensity = from.ssgiIntensity;
+        stack->fx.ssgiRadius = from.ssgiRadius;
+        stack->fx.ssgiThickness = from.ssgiThickness;
+        stack->fx.ssgiQuality = SsgiQuality(std::min(int(from.ssgiQuality), int(quality.ssgiQuality)));
         stack->mask |= 1u << int(PostEffect::Ssgi);
-        stack->fx.ssgiQuality = SsgiQuality(std::min(int(stack->fx.ssgiQuality), int(quality.ssgiQuality)));
     } else {
         stack->mask &= ~(1u << int(PostEffect::Ssgi));
     }

@@ -614,6 +614,14 @@ TEST_CASE("global illumination: none keeps the other fields, probes and screen s
     own.draw(room.w, 4);
     CHECK(own.passes("soft-") == 0);
     if (g.renderer.supports("ssgi")) CHECK(own.passes("ssgi-trace") == 1);
+    {  // the setting alone is enough: a camera needs no PostProcess
+        room.w.remove<PostProcess>(room.cam);
+        own.draw(room.w, 4);
+        if (g.renderer.supports("ssgi")) CHECK(own.passes("ssgi-trace") == 1);
+        room.w.add<PostProcess>(room.cam);  // with its switch off: the setting still says "screen"
+        own.draw(room.w, 4);
+        if (g.renderer.supports("ssgi")) CHECK(own.passes("ssgi-trace") == 1);
+    }
 
     room.w.settings().globalIllumination = GlobalIllumination::Gather;
     render::QualityLimits limits;
