@@ -309,6 +309,36 @@ TEST_CASE("the AI panel: Revert is on the run's block, and off while the chat ma
     CHECK(window.did.empty());
 }
 
+TEST_CASE("the AI panel: Compare on a run that changed the scene, off with its reason when there is no picture") {
+    Window window("fa_ai_panel_compare");
+    ChatItem run = said(ChatItem::Kind::Run, "");
+    run.checkpointId = "c1";
+    run.sceneChanged = true;
+    fa::editor::AiCompareButton compare;
+    window.host.compare = [&](std::size_t) { return compare; };
+    window.host.change = [&](std::size_t item, std::size_t, std::size_t, const std::string& act) {
+        window.did.push_back(act + " " + std::to_string(item));
+    };
+    window.items = {said(ChatItem::Kind::User, "change it"), run};
+    window.settle();
+    CHECK(window.click_at("ai:change:compare"));
+    CHECK(window.asked("compare 1"));
+    compare.open = true;
+    window.state.busy = true;  // looking is not writing: it can be while the chat works
+    window.settle();
+    CHECK(window.button("Close comparison"));
+    window.did.clear();
+    using toolui::operator""_k;
+    compare = {false, "editor.ai.changes.compareNone"_k};
+    window.settle();
+    const toolui::Node* off = window.at("ai:change:compare");
+    REQUIRE(off);
+    CHECK_FALSE(off->enabled);
+    CHECK_FALSE(off->reason.empty());
+    window.click(*off);
+    CHECK(window.did.empty());
+}
+
 TEST_CASE("the AI panel: after Stop the play session can be attached") {
     Window window("fa_ai_panel_notice");
     window.settle();

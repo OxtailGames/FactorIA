@@ -150,6 +150,10 @@ void Editor::ai_changes_host(AiPanelHost& host) {
         const bool undone = block.marks && block.marks->of(entry) == ChangeMark::Undone;
         return !plan_change(*block.changes, std::span(&entry, 1), undone, world()).changed.empty();
     };
+    host.compare = [this](std::size_t item) {
+        const AiChat& chat = chat_.current();
+        return item < chat.items.size() ? ai_compare_button(chat.items[item]) : AiCompareButton{};
+    };
     host.change = [this](std::size_t item, std::size_t first, std::size_t count, const std::string& act) {
         ai_change_act(item, first, count, act);
     };
@@ -179,6 +183,7 @@ void Editor::ai_change_act(std::size_t item, std::size_t first, std::size_t coun
     if (!engine_ || item >= chat.items.size() || chat.items[item].kind != ChatItem::Kind::Run) return;
     const std::string checkpoint = chat.items[item].checkpointId;
     AiChangesState& s = ai_changes_state();
+    if (act == "compare") return ai_compare_toggle(item);
     if (act == "cancel") {
         s.ask = {};
         return;

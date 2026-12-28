@@ -95,6 +95,12 @@ struct AiPanelState {
     std::string_view review;  // the one chosen; "": the first
 };
 
+// The "Compare" button of a run's changes.
+struct AiCompareButton {
+    bool open = false;    // the comparison of this run is over the viewport
+    toolui::Text reason;  // why there is nothing to compare ("" = it can be)
+};
+
 struct AiPanelHost {
     std::function<void()> newChat;
     std::function<void(const std::string& id)> selectChat, closeChat;
@@ -112,6 +118,7 @@ struct AiPanelHost {
     std::function<void(std::uint64_t card, AiAnswer answer)> answer;
     std::function<void(std::size_t item)> revert, undoRevert;  // the item of a run, or of a revert
     AiChangesSource changes;                                   // what each run changed, by entry
+    std::function<AiCompareButton(std::size_t item)> compare;  // of a run's item; null: no button
     // "keep", "undo", "redo", "open" (an entity's), "overwrite", "skip" or "cancel" on `count` entries from `first`.
     std::function<void(std::size_t item, std::size_t first, std::size_t count, const std::string& act)> change;
     std::function<bool(const AiBlock& entry)> staleChange;  // its value changed since the run

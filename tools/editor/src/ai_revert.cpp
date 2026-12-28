@@ -61,6 +61,7 @@ void Editor::ai_run_checkpoint_begin(AiRun& run, const std::string& task) {
     }
     run.checkpointId = cp.value().info.id;
     ai_remember_scene(run.checkpointId, dirty_);
+    ai_compare_take(run.checkpointId);
 }
 
 void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {

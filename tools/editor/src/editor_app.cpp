@@ -706,6 +706,8 @@ void Editor::forget_project() {
     inspector_.reset();  // its entity and file choices, and what was being edited
     if (log_) log_->forget_project();
     views_.reset();  // the validation report is the old project's: the check that runs is told to stop
+    ai_compare_close();
+    aiCompare_.clear();
     undo_.clear();
     redo_.clear();
     selection_.clear();

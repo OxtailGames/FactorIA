@@ -393,6 +393,14 @@ void Editor::draw_viewport() {
                                ImGuiButtonFlags_MouseButtonMiddle);
     vpImageMin_ = imgMin;
     vpImageSize_ = sz;
+    if (!stage) vpDrawnFrame_ = uiFrame_;
+    if (!stage && !aiCompare_.shown().empty()) {
+        vpHovered_ = false;  // the pointer and the tool keys are the comparison's
+        vpFocused_ = false;
+        draw_ai_compare(imgMin, sz);
+        ImGui::End();
+        return;
+    }
     const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
     if (stage) {

@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ai_compare.h"
 #include "fa/ai/activity.h"
 #include "fa/ai/commands.h"
 #include "fa/ai/config.h"
@@ -142,6 +143,7 @@ struct sapp_event;
 namespace fa::editor {
 
 struct AtScript;  // the autotest's script under construction (autotest_common.h)
+struct AiCompareButton;  // ai_panel_view.h
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -2028,6 +2030,21 @@ public:
     std::map<std::size_t, std::string> ai_change_shared(const std::string& chatId, i64 startedAt,
                                                         const std::map<std::size_t, std::string>& files);
     void ai_change_refused(const std::vector<std::string>& refused);
+    // "Compare" (ai_compare.cpp): the viewport as it was when a run started, beside it as it is now.
+    void ai_compare_take(const std::string& checkpoint);
+    AiCompareButton ai_compare_button(const ChatItem& run);
+    void ai_compare_toggle(std::size_t item);
+    void ai_compare_close();
+    void ai_compare_poll();
+    void draw_ai_compare(ImVec2 min, ImVec2 size);
+    AiComparison aiCompare_;
+    struct {
+        EditorCamera camera;
+        bool free = false, placed = false, hud = true;
+    } aiCompareWas_;  // the person's view while a comparison is open
+    std::uint32_t aiCompareImage_ = 0, aiCompareView_ = 0;  // the texture of the picture of before
+    std::string aiCompareProject_;
+    std::uint64_t vpDrawnFrame_ = 0;  // the uiFrame_ the viewport last showed the scene
     void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed

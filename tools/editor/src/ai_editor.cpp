@@ -394,6 +394,7 @@ void Editor::declare_ai_panel() {
 // Once a frame: the panel is built again when what it shows changed, and its pictures arrive.
 void Editor::update_ai_panel() {
     ai_changes_poll();
+    ai_compare_poll();
     if (!aiDock_ || !shell_) return;
     AiDock& d = *aiDock_;
     if (std::exchange(d.pickPicture, false)) {

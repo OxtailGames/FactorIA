@@ -496,6 +496,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
     view.stale = host.staleChange;
     // Keep, undo, put back and open on a block of changes: the entries it stands for.
     const auto change = [this, &items, &host](const AiBlock& b, const std::string& act) {
+        if (act == "compare") return host.change ? host.change(b.item, 0, 0, act) : void();
         if (!b.changes) return;
         conversation_.keep_model(b.item);
         std::size_t first = 0, count = b.changes->changes.size();
@@ -524,7 +525,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
             });
     };
     view.change = [change](const AiBlock& b, std::string_view act) { change(b, std::string(act)); };
-    view.buttons = [&state](const AiBlock& b, std::vector<AiBlockButton>& out) {
+    view.buttons = [&state, &host](const AiBlock& b, std::vector<AiBlockButton>& out) {
         const auto add = [&out](const char* key, const char* track, const toolui::Text& name, const toolui::Text& tip) {
             AiBlockButton button{key, track, name, tip};
             out.push_back(std::move(button));
@@ -546,12 +547,22 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
             if (b.changes && b.row > 0)
                 add("keep", "ai:change:keepAll", "editor.ai.changes.keepAll"_k, "editor.ai.changes.keepAllTip"_k);
             add("revert", "ai:revert", "editor.ai.panel.revert"_k, "editor.ai.panel.revertTip"_k);
+            if (host.compare && (b.changes || b.sceneChanged)) {
+                const AiCompareButton compare = host.compare(b.item);
+                add("compare", "ai:change:compare",
+                    compare.open ? "editor.ai.changes.compareClose"_k : "editor.ai.changes.compare"_k,
+                    "editor.ai.changes.compareTip"_k);
+                out.back().enabled = compare.reason.empty();
+                out.back().reason = compare.reason;
+            }
         } else if (b.kind == AiBlockKind::Revert && !b.isUndo && !b.undone)
             add("undoRevert", "ai:undo-revert", "editor.ai.panel.undoRevert"_k, "editor.ai.panel.undoRevertTip"_k);
         else
             return;
         for (AiBlockButton& button : out) {
-            if (button.key == std::string_view("keep") || button.key == std::string_view("cancel")) continue;
+            if (button.key == std::string_view("keep") || button.key == std::string_view("cancel") ||
+                button.key == std::string_view("compare"))
+                continue;
             button.enabled = !state.busy && !state.gameRuns;
             button.reason =
                 state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.ai.compose.busy"_k);
@@ -559,7 +570,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
     };
     view.press = [this, &state, &host, change](const AiBlock& b, const std::string& key) {
         const std::size_t item = b.item;
-        if (b.kind == AiBlockKind::ChangeAsk || key == "keep") return change(b, key);
+        if (b.kind == AiBlockKind::ChangeAsk || key == "keep" || key == "compare") return change(b, key);
         if (key == "revert" || key == "undoRevert") {
             later([act = key == "revert" ? host.revert : host.undoRevert, item] {
                 if (act) act(item);

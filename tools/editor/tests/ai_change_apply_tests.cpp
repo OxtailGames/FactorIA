@@ -2,6 +2,7 @@
 // checkpoint and the scene's commands. No window: the editor's frames are driven by hand.
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -462,4 +463,69 @@ TEST_CASE("ai change apply: restoring the scene file keeps the undo history") {
     r.ed->undo();  // and the person's own step
     r.settle();
     CHECK(r.x("bin") == doctest::Approx(0.0));
+}
+
+TEST_CASE("ai compare: the camera of the run while it is open, the person's after it") {
+    Rig r;
+    r.run();
+    AiPanelHost host;
+    r.ed->ai_changes_host(host);
+    const auto button = [&] { return host.compare(r.item); };
+    const auto press = [&] { host.change(r.item, 0, 0, "compare"); };
+    const auto seen = [&] { return r.ed->viewCam_.camera.to_json().dump(); };
+
+    CHECK(button().reason.value() == "editor.ai.changes.compareNone");
+    press();
+    CHECK(r.ed->aiCompare_.shown().empty());  // nothing to compare with
+
+    AiBeforePicture before;
+    before.width = before.height = 1;
+    before.rgba = {0, 0, 0, 255};
+    before.camera.pivot.x = 40.0;
+    before.scene = r.ed->scenePath_;
+    r.ed->aiCompare_.keep(r.checkpoint, before);
+    r.ed->viewCam_.camera.pivot.x = 7.0;
+    r.ed->viewCam_.free = false;
+    const std::string mine = seen();
+    CHECK(button().reason.empty());
+
+    press();
+    CHECK(button().open);
+    CHECK(r.ed->viewCam_.free);
+    CHECK(r.ed->viewCam_.camera.pivot.x == doctest::Approx(40.0));
+    press();
+    CHECK_FALSE(button().open);
+    CHECK_FALSE(r.ed->viewCam_.free);
+    CHECK(seen() == mine);
+
+    press();
+    r.ed->play_ = PlayState::Playing;
+    r.ed->ai_compare_poll();
+    CHECK(r.ed->aiCompare_.shown().empty());  // a game runs: closed, the camera back
+    CHECK(seen() == mine);
+    CHECK(button().reason.value() == "editor.ai.panel.gameRuns");
+    r.ed->play_ = PlayState::Edit;
+
+    before.scene = "scenes/other.scene.json";
+    r.ed->aiCompare_.keep(r.checkpoint, before);
+    CHECK(button().reason.value() == "editor.ai.changes.compareScene");
+    press();
+    CHECK(r.ed->aiCompare_.shown().empty());
+    CHECK(seen() == mine);
+}
+
+TEST_CASE("ai compare: a bounded number of pictures, and a line that stays on the picture") {
+    AiComparison c;
+    for (std::size_t i = 0; i < AiComparison::kKept + 2; ++i) c.keep("cp" + std::to_string(i), AiBeforePicture{});
+    CHECK(c.find("cp0") == nullptr);
+    CHECK(c.find("cp1") == nullptr);
+    CHECK(c.find("cp2") != nullptr);
+    c.set_split(-1.0f);
+    CHECK(c.split() == 0.0f);
+    c.set_split(2.0f);
+    CHECK(c.split() == 1.0f);
+    c.set_split(std::nanf(""));
+    CHECK(c.split() == 0.0f);
+    c.show("cp3");
+    CHECK(c.split() == 0.5f);
 }
