@@ -785,12 +785,12 @@ TEST_CASE(
     Shape large = little();
     large.rings = 64;
     large.sectors = 128;
-    const std::string small = write_model("mc_scene_small", little()), huge = write_model("mc_scene_huge", large);
+    const std::string smallKey = write_model("mc_scene_small", little()), huge = write_model("mc_scene_huge", large);
     World w;
     const Entity camera = add_camera(w, {0, 0, 4});
     add_sun(w);
     add_mesh(w, "cube", {3, 0, 0});
-    const Entity first = add_mesh(w, small, {0, 0, 0});
+    const Entity first = add_mesh(w, smallKey, {0, 0, 0});
     clustered(g, w);
     render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
     const std::size_t one = scene.cluster_model_bytes();
@@ -813,7 +813,7 @@ TEST_CASE(
     w.destroy(second);
     g.renderer.clear_asset_cache();
     frames(g, w, 2);
-    add_mesh(w, small, {0, 0, 0});
+    add_mesh(w, smallKey, {0, 0, 0});
     for (int i = 0; i < 10 && !g.renderer.clusters_loading(); ++i) g.render(w);
     CHECK(g.renderer.clusters_loading());
     w.destroy(camera);
@@ -1226,7 +1226,7 @@ TEST_CASE("cluster visibility: the picture is the forward one, and a still scene
 
     // Another size and back, and off and on while running.
     g.renderer.set_render_scale(0.5f);
-    const Image small = frames(g, s.w, 3);
+    const Image tight = frames(g, s.w, 3);
     CHECK(g.renderer.stats().clusterMaterialsResolved >= 4);
     g.renderer.set_render_scale(1.0f);
     CHECK(diff_images(got, frames(g, s.w, 4), 0.0f).maxError == 0.0);
