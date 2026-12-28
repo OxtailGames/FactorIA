@@ -140,6 +140,8 @@ void VectorPanel::declare(Ui& ui, const VectorHost& host) {
             note(ui, "text", "editor.vector.playing"_k);
             ui.close();
         }
+        actions(ui, host);
+        if (view_.tool == VectorTool::Node) node_actions(ui, host);
         toolui::Layout body;
         body.direction = toolui::Direction::Row;
         body.grow = 1.0f;
@@ -151,8 +153,6 @@ void VectorPanel::declare(Ui& ui, const VectorHost& host) {
         middle.minWidth = 0.0f;
         middle.minHeight = 0.0f;
         ui.column("middle", middle);
-        actions(ui, host);
-        if (view_.tool == VectorTool::Node) node_actions(ui, host);
         canvas(ui, host);
         status(ui, host);
         ui.close();
@@ -246,6 +246,11 @@ void VectorPanel::toolbar(Ui& ui, const VectorHost& host) {
         items.reserve(docs.size() + 1);
         if (!m.is_open()) items.push_back(option_of("", "editor.vector.bar.openNone"_k));
         for (const std::string& d : docs) items.push_back(option_of(d, literal_text(d)));
+        // what is open and is no *.svg of the list: a layer of an image document, a file written a moment ago
+        if (m.is_open() && (m.is_layer() || std::find(docs.begin(), docs.end(), m.path()) == docs.end())) {
+            std::erase_if(items, [&](const toolui::DropOption& o) { return o.key == m.path(); });
+            items.push_back(option_of(m.path(), literal_text(m.title())));
+        }
         toolui::DropDownProps open;
         open.name = "editor.vector.bar.open"_k;
         open.options = items;
@@ -483,6 +488,7 @@ void VectorPanel::tools(Ui& ui, const VectorHost& host) {
     track("vec:newstroke:use", area + "usestroke");
     m.style.useStroke = tick(ui, "usestroke", "editor.vector.tool.useStroke"_k, "editor.vector.tool.useStrokeTip"_k,
                              m.style.useStroke);
+    dim_label(ui, "widthLabel", "editor.vector.tool.width"_k);
     track("vec:newstroke:width", area + "width");
     const toolui::NumberFieldResult w =
         field(ui, "width", "editor.vector.tool.width"_k, m.style.strokeWidth, 0.1, 200.0, 1, kToolsWidth - 16.0f);
@@ -670,9 +676,7 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
             run(m.edit_selection("Distribute vertically", "vector.distribute", Json{{"axis", "vertical"}}));
         return x || y;
     });
-    ui.close();
-
-    row("style", "editor.vector.act.style"_k);
+    dim_label(ui, "title2", "editor.vector.act.style"_k);
     if (act("style", "editor.vector.arrange.houseStyle"_k, "editor.vector.arrange.houseStyleTip"_k, 1))
         run(m.edit_selection("House style", "vector.style", Json::object()));
     if (act("palette", "editor.vector.arrange.toPalette"_k, "editor.vector.arrange.toPaletteTip"_k, 1))

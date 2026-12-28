@@ -476,9 +476,11 @@ bool VectorPanel::take_picture() {
 void VectorPanel::underlay(CanvasPainter& paint) {
     if (!model_ || !model_->valid()) return;
     const Ink ink{paint, paint.scale()};
+    const Vec2 size = paint.size_px();
+    const Color sunken = paint.color(ColorRole::Sunken);
+    paint.px_checker({0.0f, 0.0f, size.x, size.y}, std::max(size.x, size.y) + 1.0f, sunken, sunken);
     const VecRect cv = model_->scene().canvas;
     const Vec2 a = ink.at({cv.x0, cv.y0}), b = ink.at({cv.x1, cv.y1});
-    const Vec2 size = paint.size_px();
     const Rect box{std::max(a.x, -1.0f), std::max(a.y, -1.0f), std::min(b.x, size.x + 1.0f) - std::max(a.x, -1.0f),
                    std::min(b.y, size.y + 1.0f) - std::max(a.y, -1.0f)};
     if (view_.checker)
