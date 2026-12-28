@@ -134,7 +134,7 @@ toolui::NumberFieldProps number_props(const Text& name, double value, double min
     n.reason = "editor.level.gameRuns"_k;
     n.layout.width = width;
     n.layout.shrink = 1.0f;
-    n.layout.minWidth = 0.0f;
+    n.layout.minWidth = 56.0f;  // the number stays readable in a narrow panel
     return n;
 }
 
@@ -427,7 +427,7 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
 
         const auto row = [&](const char* which, const char* node, const Text& name, const Text& tip, float value,
                              LevelBodySource from, bool optional, const char* unit, double lo, double hi) {
-            ui.row(which, panel_line());
+            ui.row(which, panel_wrapping_row());
             panel_label(ui, name, "label", kLabel);
             mark(node, ui.child_id("value"));
             toolui::NumberFieldProps n = number_props(name, value, lo, hi, host.editable);
@@ -668,7 +668,7 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
         table.model = &brushes_;
         table.selection = &brushSelection_;
         table.state = &brushState_;
-        table.columns = {{"name", "editor.level.columnName"_k, 140.0f, 60.0f, false},
+        table.columns = {{"name", "editor.level.columnName"_k, 108.0f, 60.0f, false},
                          {"lock", "editor.level.columnLock"_k, 52.0f, 40.0f, false},
                          {"kind", "editor.level.columnKind"_k, 64.0f, 40.0f, false},
                          {"op", "editor.level.columnOp"_k, 60.0f, 40.0f, false},
@@ -986,14 +986,16 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
         const Text needAny = editable ? Text("editor.level.nothingSelected"_k) : gameRuns;
         const auto number = [&](const char* key, const char* node, const Text& name, float& value, double min,
                                 double max) {
-            panel_label(ui, name, std::string(key) + "-label", 56.0f);
+            ui.row(std::string(key) + "-pair", panel_line());  // the name wraps with its field
+            panel_label(ui, name, "label", 56.0f);
             mark(node, ui.child_id(key));
             const toolui::NumberFieldResult r =
                 toolui::number_field(ui, key, number_props(name, value, min, max, editable, 64.0f));
             if (r.changed || r.committed) value = static_cast<float>(std::clamp(r.value, min, max));
+            ui.close();
         };
         const auto vector = [&](const char* key, const char* node, const Text& name, float (&value)[3]) {
-            ui.row(std::string(key) + "-row", panel_line());
+            ui.row(std::string(key) + "-row", panel_wrapping_row());
             panel_label(ui, name, "label", kLabel);
             mark(node, ui.child_id(key));
             toolui::VectorFieldProps v;
@@ -1003,7 +1005,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
             v.enabled = editable;
             v.reason = gameRuns;
             v.layout.grow = 1.0f;
-            v.layout.minWidth = 0.0f;
+            v.layout.minWidth = 180.0f;  // under its name when the three boxes would not fit beside it
             const toolui::VectorFieldResult r = toolui::vector_field(ui, key, v);
             if (r.changed || r.committed)
                 for (std::size_t i = 0; i < 3; ++i) value[i] = static_cast<float>(r.values[i]);
