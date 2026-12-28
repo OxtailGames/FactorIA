@@ -73,10 +73,10 @@ struct Window {
                 Json::object({{"path", kDoc},
                               {"width", 64},
                               {"height", 48},
-                              {"layers", Json::array({Json::object({{"kind", "pixels"}, {"name", "ink"}})})}}));
+                              {"layers", Json::array()}}));
             REQUIRE_MESSAGE(r.ok, r.error.dump());
             REQUIRE(host.open(kDoc));
-            model->select_layer("0");
+            REQUIRE(model->add_layer("pixels").ok);
         }
         settle();
     }
@@ -208,12 +208,22 @@ TEST_CASE("the Image panel: a gesture is given up when the panel is put away") {
 
 TEST_CASE("the Image panel: playback wakes itself by the frame's time, and only while it plays") {
     Window window("fa_image_panel_play");
+    CHECK_FALSE(window.node("img:frame:play"));  // a picture of one frame has no frame bar
+    REQUIRE(window.model->add_frame(false).ok);
+    window.settle();
     window.click_on("img:frame:add");
-    REQUIRE(window.model->frame_count() == 2);
+    REQUIRE(window.model->frame_count() == 3);
     window.click_on("img:frame:play");
     CHECK(window.panel->view().playing);
-    const toolui::FrameNeed playing = window.need();
-    CHECK((playing.build || playing.draw || playing.wakeIn >= 0.0));
+    window.send(InputEvent::move(1.0f, 1.0f, window.time));  // a build for something else keeps the wake
+    toolui::Ui& ui = window.shell.ui();
+    const toolui::FrameNeed playing = ui.next_frame(ui.now(), {int(Window::kWidth), int(Window::kHeight), 1.0f});
+    CHECK((playing.build || playing.wakeIn >= 0.0));
+    const int before = window.model->frame();
+    ui.next_frame(ui.now() + window.model->frame_duration(before) / 1000.0 + 0.001,
+                  {int(Window::kWidth), int(Window::kHeight), 1.0f});
+    window.frame();
+    CHECK(window.model->frame() != before);
     window.click_on("img:frame:play");
     CHECK_FALSE(window.panel->view().playing);
     window.settle();

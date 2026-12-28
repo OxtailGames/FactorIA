@@ -140,6 +140,7 @@ private:
         ImageRenderOptions options;
     };
 
+    void schedule(toolui::Ui& ui, const ImageHost& host);
     void track(const std::string& name, std::string nodeId) { nodes_.emplace_back(name, std::move(nodeId)); }
     void toolbar(toolui::Ui& ui, const ImageHost& host);
     void new_document(toolui::Ui& ui, const ImageHost& host, const std::string& anchor);

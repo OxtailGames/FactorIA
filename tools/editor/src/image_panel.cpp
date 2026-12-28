@@ -183,6 +183,7 @@ void ImagePanel::declare(Ui& ui, const ImageHost& host) {
         ui.invalidate();
     }
     thumbs_.end_build();
+    schedule(ui, host);
 }
 
 bool ImagePanel::update(Ui& ui, const ImageHost& host) {
@@ -218,7 +219,6 @@ bool ImagePanel::update(Ui& ui, const ImageHost& host) {
                     changed = true;
                 }
                 if (playClock_ >= m.frame_duration(m.frame())) playClock_ = 0;
-                ui.wake_in(std::max(0.001, (m.frame_duration(m.frame()) - playClock_) / 1000.0));
             }
         }
         const bool ants = m.has_selection() && !m.selection_edges_truncated() && m.selection_edges().size() <= 3000;
@@ -228,19 +228,14 @@ bool ImagePanel::update(Ui& ui, const ImageHost& host) {
                 antsAt_ = now;
                 changed = true;
             }
-            ui.wake_in(kTick);
         }
         // A build that already composed this frame leaves the budget of the next one to it.
         const bool more = std::exchange(fed_, false) ? feeding_ : feed_.update(m);
         if (more && !feed_.composing()) changed = true;
         if (!more && feeding_) changed = true;
         feeding_ = more;
-        if (more) ui.wake_in(0.008);
         overlaysPending_ = upload_overlays(host);
-        if (overlaysPending_) {
-            changed = true;
-            ui.wake_in(0.008);
-        }
+        if (overlaysPending_) changed = true;
     }
     if (host.provider) {
         if (host.provider->poll(m, host.editable)) changed = true;
@@ -249,12 +244,30 @@ bool ImagePanel::update(Ui& ui, const ImageHost& host) {
             providerSeconds_ = seconds;
             changed = true;
         }
+    }
+    if (thumbs_.pump()) changed = true;
+    schedule(ui, host);
+    return changed;
+}
+
+// What the next frame is for. A build starts from no wake, so both the build and update() ask.
+void ImagePanel::schedule(Ui& ui, const ImageHost& host) {
+    ImageModel& m = *host.model;
+    if (m.is_open() && m.valid()) {
+        if (view_.playing) {
+            const double left =
+                m.frame_duration(m.frame()) - playClock_ - std::max(0.0, ui.now() - playAt_) * 1000.0;
+            ui.wake_in(std::max(0.001, left / 1000.0));
+        }
+        const bool ants = m.has_selection() && !m.selection_edges_truncated() && m.selection_edges().size() <= 3000;
+        if (ants || (view_.lit && view_.litOrbit)) ui.wake_in(kTick);
+        if (feeding_ || overlaysPending_) ui.wake_in(0.008);
+    }
+    if (host.provider) {
         if (host.provider->busy()) ui.wake_in(0.25);
         if (host.provider->estimating()) ui.wake_in(0.1);
     }
-    if (thumbs_.pump()) changed = true;
     if (thumbs_.busy()) ui.wake_in(0.03);
-    return changed;
 }
 
 void ImagePanel::idle(const ImageHost& host) {

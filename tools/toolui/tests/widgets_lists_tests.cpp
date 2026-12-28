@@ -666,6 +666,39 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     CHECK(s.has("t/view/rows/a99.999"));
 }
 
+TEST_CASE("tree: a row that takes nothing into it is dropped beside, by the half under the pointer") {
+    Treed t([](TreeProps& p) {
+        p.drag = [](const std::vector<std::string>& keys) {
+            DragData data;
+            data.kind = "item";
+            data.data = keys;
+            return std::optional<DragData>(std::move(data));
+        };
+        p.accept = [](const DragData&, const DropPlace&) { return drop_accept(); };
+        p.dropsInto = [](const std::string& key) { return key == "art"; };
+    });
+    const auto take = [&](const std::string& from, const std::string& onto, float part) {
+        const fa::Rect a = t.stage.at(Treed::row(from)).rect, b = t.stage.at(Treed::row(onto)).rect;
+        const float x = a.x + a.w * 0.5f, y = a.y + a.h * 0.5f, to = b.y + b.h * part;
+        t.stage.ui.feed(InputEvent::move(x, y));
+        t.stage.ui.feed(InputEvent::down(x, y, 1.0));
+        t.build();
+        t.stage.ui.feed(InputEvent::move(x, to, 1.0));
+        t.build();
+        t.stage.ui.feed(InputEvent::up(x, to, 1.0));
+        t.build();
+    };
+    take("readme", "code", 0.4f);  // the middle of a row that takes nothing
+    REQUIRE(t.last.dropped);
+    CHECK(t.last.dropped->place.key == "code");
+    CHECK(t.last.dropped->place.side == DropSide::Before);
+    t.last = {};
+    take("readme", "art", 0.5f);
+    REQUIRE(t.last.dropped);
+    CHECK(t.last.dropped->place.key == "art");
+    CHECK(t.last.dropped->place.side == DropSide::Into);
+}
+
 TEST_CASE("tree: the tail of a row has its own buttons") {
     int pressed = 0;
     Treed t([&](TreeProps& p) {
@@ -1246,29 +1279,6 @@ TEST_CASE("drag: rows go from one list between and into the rows of another") {
     CHECK_FALSE(t.stage.ui.drag_data());
     CHECK_FALSE(t.of_kind("dragPicture"));
     CHECK_FALSE(t.of_kind("dropMark"));
-}
-
-TEST_CASE("drag: a row that takes nothing into it is dropped beside, by the half under the pointer") {
-    Two t;
-    t.target.dropsInto = [](const std::string& key) { return key == "b0"; };
-    t.stage.frame();
-    t.press(t.at(Two::a("a0")));
-    t.move(t.at(Two::b("b2"), 0.4f));  // the middle of a row that takes nothing
-    REQUIRE(t.of_kind("dropMark"));
-    CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropMark);
-    t.release(t.at(Two::b("b2"), 0.6f));
-    REQUIRE(t.dropped);
-    CHECK(t.dropped->place.key == "b2");
-    CHECK(t.dropped->place.side == DropSide::After);
-
-    t.dropped.reset();
-    t.press(t.at(Two::a("a0")));
-    t.move(t.at(Two::b("b0"), 0.5f));
-    REQUIRE(t.of_kind("dropMark"));
-    CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropFrame);
-    t.release(t.at(Two::b("b0"), 0.5f));
-    REQUIRE(t.dropped);
-    CHECK(t.dropped->place.side == DropSide::Into);
 }
 
 TEST_CASE("drag: the selected rows go together, a refusal says why, and Escape gives up") {
