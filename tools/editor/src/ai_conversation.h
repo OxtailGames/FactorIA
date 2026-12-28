@@ -37,6 +37,7 @@ enum class AiBlockKind : std::uint8_t {
     ChangeEntry,  // and one of its entries
     ChangeAsk,    // what changed since the run, asked before it is written over
     ChangeNote,   // what the model leaves out
+    ChangeFoot,   // the buttons of the run's changes again, under a long list of rows
     Revert,       // a revert of a run
     Permission,
     Candidates,
@@ -134,6 +135,7 @@ public:
     static constexpr std::size_t kShownArgs = 2000;        // bytes of a tool's arguments shown
     static constexpr std::size_t kShownResult = 3000;      // and of its result, and of the reasoning
     static constexpr std::size_t kCopyBytes = 8u << 20;    // of one copy
+    static constexpr std::size_t kFootAfter = 6;  // rows of changes over which the buttons are repeated under them
     static constexpr std::size_t kShownFiles = 8;          // of a change that is folded, then how many more
     static constexpr std::size_t kOpenEntries = 12;        // a run of more changes starts with its groups folded
     static constexpr std::size_t kSyncBytes = 128u << 10;  // a view reads this much of new messages at each build

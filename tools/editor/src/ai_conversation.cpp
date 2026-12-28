@@ -737,8 +737,7 @@ void AiConversation::build_run(const ChatItem& c, std::uint32_t index, AiBlock h
         b.kind = kind;
         b.sub = sub++;
         b.row = row;
-        b.text = std::move(text);
-        b.markdown = b.text;
+        b.text = std::move(text);  // copied as it is, as Markdown too (no second string for thousands of rows)
         out.push_back(std::move(b));
     };
     if (!of.question.empty()) {
@@ -746,6 +745,8 @@ void AiConversation::build_run(const ChatItem& c, std::uint32_t index, AiBlock h
         out.back().continued = false;
     }
     if (!open) return;
+    const std::size_t rows = out.size();
+    out.reserve(out.size() + m.groups.size() + 2);  // no block is moved twice while thousands are made
     for (std::uint32_t g = 0; g < m.groups.size(); ++g) {
         const ChangeGroup& group = m.groups[g];
         if (group.first >= m.changes.size()) continue;
@@ -801,6 +802,8 @@ void AiConversation::build_run(const ChatItem& c, std::uint32_t index, AiBlock h
         out.back().info = m.noCheckpoint ? "noCheckpoint" : m.noScene ? "noScene" : "omitted";
         out.back().files = static_cast<int>(std::min<std::size_t>(m.omitted, 1000000000));
     }
+    // The heading and its buttons are out of view under a long list: the buttons are at its end too.
+    if (out.size() - rows > kFootAfter && !shape.reverted) add(AiBlockKind::ChangeFoot, unmarked, std::string());
 }
 
 void AiConversation::rebuild(std::uint32_t index, const std::vector<ChatItem>& items) {

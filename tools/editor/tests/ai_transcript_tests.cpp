@@ -616,6 +616,27 @@ TEST_CASE("the conversation view: a run the person folded or acted on keeps its 
     }
 }
 
+TEST_CASE("the conversation view: under a long list of changes the buttons are there again, in view") {
+    using fa::editor::AiBlockKind;
+    for (const std::size_t fields : {std::size_t(3), std::size_t(10)}) {
+        ChangeWindow window(fields < 6 ? "fa_ai_view_short" : "fa_ai_view_long", fields);
+        std::vector<AiBlockKind> asked;
+        window.host.buttons = [&](const fa::editor::AiBlock& b, std::vector<fa::editor::AiBlockButton>& out) {
+            if (b.kind != AiBlockKind::Change && b.kind != AiBlockKind::ChangeFoot) return;
+            fa::editor::AiBlockButton button{"revert", "ai:revert", "editor.ai.panel.revert"_k, {}};
+            out.push_back(std::move(button));
+        };
+        window.settle();
+        CHECK(window.still());
+        const std::size_t last = window.conversation.size() - 1;
+        CHECK((window.conversation.block(last).kind == AiBlockKind::ChangeFoot) == (fields > 6));
+        if (fields <= 6) continue;
+        window.conversation.set_open(0, false, window.items);  // folded: the heading alone
+        window.settle();
+        CHECK(window.conversation.size() == 1);
+    }
+}
+
 TEST_CASE("the conversation view: a run without entries lists its files, and a question waits under its heading") {
     using fa::editor::AiBlockKind;
     ChangeWindow window("fa_ai_view_ask", 2);

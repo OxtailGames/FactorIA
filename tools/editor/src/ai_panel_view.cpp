@@ -518,7 +518,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
             if (act_) act_(item, first, count, act);
         });
         // "Keep all" also folds the block.
-        if (act == "keep" && b.kind == AiBlockKind::Change)
+        if (act == "keep" && (b.kind == AiBlockKind::Change || b.kind == AiBlockKind::ChangeFoot))
             later([this, item, all = &items] {
                 conversation_.set_item_open(static_cast<std::uint32_t>(item), false, *all);
             });
@@ -542,7 +542,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
                 "editor.ai.changes.overwriteTip"_k);
             add("skip", "ai:change:skip", "editor.ai.changes.skip"_k, "editor.ai.changes.skipTip"_k);
             add("cancel", "ai:change:cancel", "editor.ai.changes.cancel"_k, "editor.ai.changes.cancelTip"_k);
-        } else if (b.kind == AiBlockKind::Change && !b.reverted) {
+        } else if ((b.kind == AiBlockKind::Change || b.kind == AiBlockKind::ChangeFoot) && !b.reverted) {
             if (b.changes && b.row > 0)
                 add("keep", "ai:change:keepAll", "editor.ai.changes.keepAll"_k, "editor.ai.changes.keepAllTip"_k);
             add("revert", "ai:revert", "editor.ai.panel.revert"_k, "editor.ai.panel.revertTip"_k);
