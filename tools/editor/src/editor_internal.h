@@ -816,41 +816,37 @@ public:
     float anim_time_to_x(double t) const { return anim_.timeX0 + float((t - anim_.viewStart) * double(anim_.pps)); }
     bool anim_recording() const { return anim_.recording && showAnimation_; }
     AnimUi anim_;
-    // Timeline panel (timeline_panel.cpp; Panels > Timeline): the *.timeline.json of the selected entity's Timeline component, or one
-    // opened by hand, as a ruler, one row per track and an inspector. Every edit is a timeline.* command run by timeline_edit(), so the
-    // Console and the AI see the same calls; a timeline file is not part of the scene, so its undo steps are entries of the editor's own
-    // stack ({"$timeline": timeline.restore arguments}). Scrubbing writes the sampled values into the world WITHOUT marking it
-    // changed and timeline_unpose() puts the rest values back (before a save, a scene edit, Play, closing the panel).
-    void draw_timeline_panel();
-    void draw_timeline_toolbar();
-    void draw_timeline_tracks();
-    void draw_timeline_bottom();
-    void draw_timeline_inspector();
-    void draw_timeline_check();
+    // Timeline panel (timeline_editor.cpp; Panels > Timeline): the *.timeline.json of the selected entity's Timeline
+    // component, or one opened by hand (timeline_panel.cpp draws it). Every edit is a timeline.* command run by
+    // timeline_edit(), so the Console and the AI see the same calls; a timeline file is not part of the scene, so its undo
+    // steps are entries of the editor's own stack ({"$timeline": timeline.restore arguments}). Scrubbing writes the sampled
+    // values into the world WITHOUT marking it changed and timeline_unpose() puts the rest values back (before a save, a
+    // scene edit, Play, closing the panel).
+    void declare_timeline_panel();
+    void update_timeline_panel();  // once a frame: the file, the preview's clock, the pose
+    void track_timeline();         // the autotest's names of the panel's controls
+    CutsceneHost timeline_host();
     bool open_timeline_document(const std::string& rel);  // *.timeline.json; false and a toast on failure
     void timeline_switch(const std::string& rel, bool pinned);
     void timeline_refresh_file();
     void timeline_reload();
+    void timeline_take(CutsceneFile file);
+    void timeline_create(const std::string& rel, double seconds);
     Entity timeline_root();  // the entity whose Timeline plays the open file ("" entities of its tracks are this one)
+    bool timeline_loops();
     bool timeline_edit(const std::string& key, const std::vector<ModelCall>& calls, std::string* error = nullptr);
     void timeline_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a timeline file
     void timeline_set_playhead(double t);
+    void timeline_toggle_play();
+    void timeline_stop();    // back to 0, the scene at rest, silence
     void timeline_pose();    // writes the sampled values into the world (edit mode, no dirty mark)
     void timeline_unpose();  // puts the rest values back
-    void timeline_audio_step(double from, double dt,
-                             bool loop);                     // the sounds and music of one Play step of the preview
-    void timeline_stop_audio(bool letSoundsFinish = false);  // silences the preview (Stop, a scrub, closing the panel)
+    void timeline_stop_audio(bool letSoundsFinish = false);  // silences the preview
     void timeline_close();                                   // the panel was closed: no preview, no pose, no sound
     void timeline_run_check();
-    void timeline_select_issue(const TimelineUi::Issue& issue);
+    void timeline_select_issue(const CutsceneIssue& issue);
     void timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin,
-                               ImVec2 size);  // cards and fades at the playhead, over the viewport
-    double timeline_x_to_time(float x) const {
-        return timeline_.viewStart + double(x - timeline_.timeX0) / double(timeline_.pps);
-    }
-    float timeline_time_to_x(double t) const {
-        return timeline_.timeX0 + float((t - timeline_.viewStart) * double(timeline_.pps));
-    }
+                               ImVec2 size);  // cards and fades of the preview over the viewport
     TimelineUi timeline_;
 
     // Inspector previews (fx_preview.cpp, fx_preview.h; docs/editor/EDITOR_ANIMATION.md, "Previews in the Inspector (UiMotion, Text reveal, SpriteFx)"): a UiMotion transition

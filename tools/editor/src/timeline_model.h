@@ -117,6 +117,8 @@ public:
     std::vector<ModelCall> remove(const std::vector<std::string>& clips, std::string* error = nullptr) const;
     std::vector<ModelCall> set_key(int track, const Json& key) const;
     std::vector<ModelCall> move_key(int track, double from, double to) const;
+    // All the keys of a property track at once, as the curve view leaves them (never none).
+    std::vector<ModelCall> replace_keys(int track, Json keys) const;
     std::vector<ModelCall> add_item(int track, const Json& item) const;
     std::vector<ModelCall> set_item(int track, int source, const Json& set) const;
     std::vector<ModelCall> set_track(int track, const char* field, const Json& value) const;

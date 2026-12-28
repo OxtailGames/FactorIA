@@ -171,8 +171,8 @@ void Editor::follow_moved_documents(const AssetMove& move) {
             const std::string entity = graph->entity();
             graph->open(now, entity);
         }
-    if (const std::string now = to(timeline_.path); !now.empty()) {
-        timeline_.path = now;
+    if (const std::string now = to(timeline_.model.path); !now.empty()) {
+        timeline_.model.path = now;
         timeline_.reload = true;
     }
     if (const std::string now = to(table_.path); !now.empty()) {

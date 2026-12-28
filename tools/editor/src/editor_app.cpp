@@ -1851,6 +1851,7 @@ void Editor::on_frame(double dt) {
         console_poll_device();
         update_log_panel();
         update_sound_panel();
+        update_timeline_panel();
         update_music_panel();
         update_ai_panel();
         update_image_panel();
@@ -1964,7 +1965,7 @@ Json Editor::snapshot_state() {
     fx_preview_stop();  // a Text reveal preview wrote revealElapsed into the world: the snapshot holds the scene's own value
     timeline_unpose();  // a scrub preview is not part of the scene: the snapshot holds rest values
     tod_unpose();       // the same for the Time of day preview
-    timeline_.dirtyPose = true;
+    timeline_.preview.dirty = true;
     Json s = snapshot_scene(world());
     if (cells_.loaded_count() > 0 && !cells_.suspended()) s["$cells"] = cells_.capture(world());
     return s;
@@ -2326,7 +2327,7 @@ bool Editor::save_scene_now() {
     fx_preview_stop();
     timeline_unpose();  // the file holds rest values, never a scrub preview
     tod_unpose();       // nor a Time of day preview
-    timeline_.dirtyPose = true;
+    timeline_.preview.dirty = true;
     // An edit the editor could not attribute (or one whose check still waits) has not reached the dirty marks yet: look at every loaded
     // cell now, so the choices below see what the save will find (as play() does).
     if (cells_.loaded_count() > 0) {
@@ -2771,7 +2772,7 @@ void Editor::step_history(bool forward) {
         anim_.dirtyPose = true;
         fx_preview_stop();
         timeline_unpose();
-        timeline_.dirtyPose = true;
+        timeline_.preview.dirty = true;
         tod_unpose();
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         // A step that only wrote a file (a prefab saved from the Project panel) leaves the scene as saved as it was.
@@ -2941,6 +2942,7 @@ void Editor::build_ui() {
         track_inspector();
         track_log();
         track_sound();
+        track_timeline();
         track_music();
         track_ai();
         answer_ai_revert();
@@ -2977,7 +2979,6 @@ void Editor::build_ui() {
         if (showLevelGen_) draw_level_gen_panel();
         if (showAnimation_) draw_animation_panel();
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
-        if (showTimeline_) draw_timeline_panel();
         if (showTable_) draw_table_panel();
         if (showDialogue_) draw_dialogue_panel();
         if (showVector_) draw_vector_panel();

@@ -519,6 +519,14 @@ std::vector<ModelCall> CutsceneModel::set_key(int track, const Json& key) const 
     return {call("timeline.set_keys", Json::object({{"track", track}, {"keys", Json::array({key})}}))};
 }
 
+std::vector<ModelCall> CutsceneModel::replace_keys(int track, Json keys) const {
+    Json edited = raw_;
+    Json* list = raw_track_list(edited, track, "keys");
+    if (!list || !keys.is_array() || keys.empty() || *list == keys) return {};
+    *list = std::move(keys);
+    return {call("timeline.restore", Json::object({{"timeline", std::move(edited)}}))};
+}
+
 std::vector<ModelCall> CutsceneModel::move_key(int track, double from, double to) const {
     const double offset = clip_round_time(std::clamp(to, 0.0, duration()) - from);
     if (offset == 0.0) return {};
