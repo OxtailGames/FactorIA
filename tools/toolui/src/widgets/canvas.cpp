@@ -604,7 +604,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         const Vec2 at =
             response.dragging || response.dragStarted || response.dragEnded ? dragged : state.pressAt * scale;
         props.tool->holding(response.dragging || response.dragStarted || response.dragEnded ? response.held
-                                                                                             : response.modifiers);
+                                                                                            : response.modifiers);
         props.tool->drag(t.to_canvas(at), ended, cancelled);
         if (ended || cancelled) state.gesture = Gesture::None;
         refresh();

@@ -68,8 +68,8 @@ toolui::NumberFieldResult field(Ui& ui, std::string_view key, Text name, double 
 }
 
 // A label and its number field in a row of a popup.
-double row_field(Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key, std::string test,
-                 Text name, double value, double min, double max, int decimals, Text tip = {}) {
+double row_field(Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key,
+                 std::string test, Text name, double value, double min, double max, int decimals, Text tip = {}) {
     ui.row(std::string(key) + "-row", row_of());
     dim_label(ui, "label", name);
     if (!test.empty()) nodes.emplace_back(std::move(test), ui.child_id(key));
@@ -276,8 +276,7 @@ void VectorPanel::toolbar(Ui& ui, const VectorHost& host) {
         const bool can = host.editable && m.valid();
         const Text why = host.editable ? Text("editor.vector.invalidShort"_k) : Text("editor.vector.playingShort"_k);
         const Text save = m.is_layer() ? Text("editor.vector.bar.saveBake"_k) : Text("editor.vector.bar.save"_k);
-        if (push(ui, nodes_, "save", "vec:save", button_of(save, "editor.vector.bar.saveTip"_k, can, why)) &&
-            host.save)
+        if (push(ui, nodes_, "save", "vec:save", button_of(save, "editor.vector.bar.saveTip"_k, can, why)) && host.save)
             host.save();
         if (push(ui, nodes_, "reload", "vec:reload",
                  button_of("editor.vector.bar.reload"_k, "editor.vector.bar.reloadTip"_k))) {
@@ -286,8 +285,9 @@ void VectorPanel::toolbar(Ui& ui, const VectorHost& host) {
             changed();
             ui.invalidate();
         }
-        if (m.is_layer() && push(ui, nodes_, "to-image", "vec:to_image",
-                                 button_of("editor.vector.bar.toImage"_k, "editor.vector.bar.toImageTip"_k)) &&
+        if (m.is_layer() &&
+            push(ui, nodes_, "to-image", "vec:to_image",
+                 button_of("editor.vector.bar.toImage"_k, "editor.vector.bar.toImageTip"_k)) &&
             host.openImage)
             host.openImage(m.path(), m.layer());
     }
@@ -362,10 +362,9 @@ void VectorPanel::new_drawing(Ui& ui, const VectorHost& host, const std::string&
         note(ui, "path",
              Text(taken ? "editor.vector.bar.taken"_k : "editor.vector.bar.newPath"_k,
                   Json{{"name", view_.newDocName}, {"size", view_.newDocSize}}));
-        const bool create =
-            push(ui, nodes_, taken ? "replace" : "create", taken ? "vec:new:replace" : "vec:new:create",
-                 button_of(taken ? "editor.vector.bar.replace"_k : "editor.vector.bar.create"_k, {},
-                           host.editable && !view_.newDocName.empty(), "editor.vector.playingShort"_k));
+        const bool create = push(ui, nodes_, taken ? "replace" : "create", taken ? "vec:new:replace" : "vec:new:create",
+                                 button_of(taken ? "editor.vector.bar.replace"_k : "editor.vector.bar.create"_k, {},
+                                           host.editable && !view_.newDocName.empty(), "editor.vector.playingShort"_k));
         if ((create || (typed.submitted && !taken)) && host.editable && !view_.newDocName.empty() && host.create) {
             host.create(view_.newDocName, view_.newDocSize);
             newOpen_.clear();
@@ -414,9 +413,9 @@ void VectorPanel::snap_popup(Ui& ui, const VectorHost& host, const std::string& 
                 dim_label(ui, "at",
                           axis[0] == 'x' ? Text("editor.vector.snap.guideX"_k, Json{{"value", value}})
                                          : Text("editor.vector.snap.guideY"_k, Json{{"value", value}}));
-                const bool remove = push(ui, nodes_, "remove", std::string("vec:guide:remove:") + axis + std::to_string(i),
-                                         button_of("editor.vector.snap.removeGuide"_k,
-                                                   "editor.vector.snap.removeGuideTip"_k));
+                const bool remove =
+                    push(ui, nodes_, "remove", std::string("vec:guide:remove:") + axis + std::to_string(i),
+                         button_of("editor.vector.snap.removeGuide"_k, "editor.vector.snap.removeGuideTip"_k));
                 ui.close();
                 if (remove) {
                     values.erase(values.begin() + static_cast<std::ptrdiff_t>(i));
@@ -455,8 +454,7 @@ void VectorPanel::tools(Ui& ui, const VectorHost& host) {
         {VectorTool::Shape, "editor.vector.tool.shape"_k, "editor.vector.tool.shapeTip"_k, toolui::UiKey::S},
     };
     for (const Entry& e : entries) {
-        toolui::ButtonProps p =
-            button_of(e.name, e.tip, host.editable, "editor.vector.playingShort"_k);
+        toolui::ButtonProps p = button_of(e.name, e.tip, host.editable, "editor.vector.playingShort"_k);
         p.style = toolui::ButtonStyle::Toggle;
         p.on = view_.tool == e.tool;
         p.shortcut = {e.key};
@@ -490,8 +488,8 @@ void VectorPanel::tools(Ui& ui, const VectorHost& host) {
     paint("newfill", "vec:newfill", "editor.vector.tool.fill"_k, m.style.fill);
     if (paint("newstroke", "vec:newstroke", "editor.vector.tool.stroke"_k, m.style.stroke)) m.style.useStroke = true;
     track("vec:newstroke:use", area + "usestroke");
-    m.style.useStroke = tick(ui, "usestroke", "editor.vector.tool.useStroke"_k, "editor.vector.tool.useStrokeTip"_k,
-                             m.style.useStroke);
+    m.style.useStroke =
+        tick(ui, "usestroke", "editor.vector.tool.useStroke"_k, "editor.vector.tool.useStrokeTip"_k, m.style.useStroke);
     dim_label(ui, "widthLabel", "editor.vector.tool.width"_k);
     track("vec:newstroke:width", area + "width");
     const toolui::NumberFieldResult w =
@@ -523,7 +521,7 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
     std::string area;
     // A button of a row: off with less than `min` shapes selected. True: pressed.
     const auto act = [&](const char* key, Text name, Text tip, std::size_t min) {
-        const Text why = !can ? Text("editor.vector.playingShort"_k)
+        const Text why = !can       ? Text("editor.vector.playingShort"_k)
                          : min <= 1 ? Text("editor.vector.arrange.needSelection"_k)
                                     : Text("editor.vector.arrange.needShapes"_k, Json{{"n", min}});
         const bool done = push(ui, nodes_, key, std::string("vec:act:") + key,
@@ -584,10 +582,9 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         view_.offsetDistance = row_field(ui, nodes_, "distance", "vec:offset:distance", "editor.vector.act.distance"_k,
                                          view_.offsetDistance, -1e6, 1e6, 2, "editor.vector.act.distanceTip"_k);
         static const char* const kJoins[] = {"round", "miter", "bevel", "square"};
-        std::vector<toolui::DropOption> joins = {option_of("round", "editor.vector.act.round"_k),
-                                                 option_of("miter", "editor.vector.act.miter"_k),
-                                                 option_of("bevel", "editor.vector.act.bevel"_k),
-                                                 option_of("square", "editor.vector.act.square"_k)};
+        std::vector<toolui::DropOption> joins = {
+            option_of("round", "editor.vector.act.round"_k), option_of("miter", "editor.vector.act.miter"_k),
+            option_of("bevel", "editor.vector.act.bevel"_k), option_of("square", "editor.vector.act.square"_k)};
         toolui::DropDownProps join;
         join.name = "editor.vector.act.join"_k;
         join.options = joins;
@@ -637,9 +634,9 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         view_.mirrorWeld =
             tick(ui, "weld", "editor.vector.act.weld"_k, "editor.vector.act.weldTip"_k, view_.mirrorWeld);
         if (!apply("vec:mirror:apply")) return false;
-        run(m.edit_selection("Mirror", "vector.mirror",
-                             Json{{"axis", view_.mirrorAxis == 1 ? "horizontal" : "vertical"},
-                                  {"weld", view_.mirrorWeld}}));
+        run(m.edit_selection(
+            "Mirror", "vector.mirror",
+            Json{{"axis", view_.mirrorAxis == 1 ? "horizontal" : "vertical"}, {"weld", view_.mirrorWeld}}));
         return true;
     });
     if (act("outline", "editor.vector.act.outline"_k, "editor.vector.act.outlineTip"_k, 1))
@@ -672,8 +669,8 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
     popup("distribute", "editor.vector.arrange.distribute"_k, [&] {
         const bool x = push(ui, nodes_, "horizontal", "vec:distribute:horizontal",
                             button_of("editor.vector.arrange.horizontally"_k));
-        const bool y = push(ui, nodes_, "vertical", "vec:distribute:vertical",
-                            button_of("editor.vector.arrange.vertically"_k));
+        const bool y =
+            push(ui, nodes_, "vertical", "vec:distribute:vertical", button_of("editor.vector.arrange.vertically"_k));
         if (x)
             run(m.edit_selection("Distribute horizontally", "vector.distribute", Json{{"axis", "horizontal"}}));
         else if (y)
@@ -687,8 +684,8 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         run(m.edit_selection("Snap to palette", "vector.style", Json{{"palette", true}, {"outline", false}}));
     popup_button("shade", "editor.vector.arrange.shade"_k, "editor.vector.arrange.shadeTip"_k, 1);
     popup("shade", "editor.vector.arrange.shade"_k, [&] {
-        static const char* const kLights[] = {"",      "upper-left", "top",        "upper-right", "left",
-                                              "right", "lower-left", "bottom",     "lower-right"};
+        static const char* const kLights[] = {"",      "upper-left", "top",    "upper-right", "left",
+                                              "right", "lower-left", "bottom", "lower-right"};
         std::vector<toolui::DropOption> lights;
         lights.push_back(option_of("project", "editor.vector.arrange.lightProject"_k));
         for (int i = 1; i < 9; ++i) lights.push_back(option_of(kLights[i], literal_text(kLights[i])));
@@ -722,7 +719,7 @@ void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
     ui.row("nodes", row_of(true));
     dim_label(ui, "title", "editor.vector.arrange.nodes"_k);
     const auto act = [&](const char* key, Text name, Text tip, std::size_t min) {
-        const Text why = !can ? Text("editor.vector.playingShort"_k)
+        const Text why = !can       ? Text("editor.vector.playingShort"_k)
                          : min == 2 ? Text("editor.vector.arrange.needTwoNodes"_k)
                                     : Text("editor.vector.arrange.needNodes"_k);
         const bool enough = min == 2 ? sel.size() == 2 : sel.size() >= min;
@@ -767,8 +764,7 @@ void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
     };
     convert("corner", "editor.vector.arrange.corner"_k, "editor.vector.arrange.cornerTip"_k, "Make corner");
     convert("smooth", "editor.vector.arrange.smoothNode"_k, "editor.vector.arrange.smoothNodeTip"_k, "Make smooth");
-    convert("symmetric", "editor.vector.arrange.symmetric"_k, "editor.vector.arrange.symmetricTip"_k,
-            "Make symmetric");
+    convert("symmetric", "editor.vector.arrange.symmetric"_k, "editor.vector.arrange.symmetricTip"_k, "Make symmetric");
     if (act("break", "editor.vector.arrange.break"_k, "editor.vector.arrange.breakTip"_k, 1)) {
         apply(Json::array({at(sel[0], "break")}), "Break path");
         m.select_nodes({});
@@ -811,10 +807,9 @@ void VectorPanel::status(Ui& ui, const VectorHost& host) {
     if (!m.selection().empty() && m.selection_bounds(box, false))
         dim_label(ui, "selected",
                   Text("editor.vector.status.selected"_k, Json{{"n", m.selection().size()},
-                                                              {"w", number(box.width(), "%.1f")},
-                                                              {"h", number(box.height(), "%.1f")}}));
-    dim_label(ui, "zoom",
-              Text("editor.vector.status.zoom"_k, Json{{"n", number(view_.canvas.zoomX * 100.0, "%.0f")}}));
+                                                               {"w", number(box.width(), "%.1f")},
+                                                               {"h", number(box.height(), "%.1f")}}));
+    dim_label(ui, "zoom", Text("editor.vector.status.zoom"_k, Json{{"n", number(view_.canvas.zoomX * 100.0, "%.0f")}}));
     dim_label(ui, "times",
               Text("editor.vector.status.times"_k,
                    Json{{"read", number(m.last_scene_ms(), "%.1f")}, {"draw", number(rasterMs_, "%.1f")}}));

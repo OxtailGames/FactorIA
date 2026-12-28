@@ -35,7 +35,7 @@ struct VectorPanel::Layers final : toolui::TreeModel {
         std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
     };
     std::unordered_map<std::string, Entry, Hash, std::equal_to<>> entries;  // by key; "" is the drawing
-    std::vector<std::string> keys;  // of each item of the scene
+    std::vector<std::string> keys;                                          // of each item of the scene
     const VectorModel* model = nullptr;
     std::uint64_t made = 1, seen = 0;
 
@@ -142,13 +142,12 @@ struct ShapeParam {
 
 std::vector<ShapeParam> shape_params_of(const std::string& kind) {
     if (kind == "star")
-        return {{"radius", "editor.vector.shape.radius"_k, "editor.vector.shape.radiusTipStar"_k, 0.1, 5000, 30},
-                {"points", "editor.vector.shape.points"_k, "editor.vector.shape.pointsTip"_k, 3, 128, 5, true},
-                {"innerRatio", "editor.vector.shape.innerRatio"_k, "editor.vector.shape.innerRatioTip"_k, 0.02, 0.98,
-                 0.5},
-                {"roundness", "editor.vector.shape.roundness"_k, "editor.vector.shape.roundnessTip"_k, 0, 1, 0},
-                {"rotation", "editor.vector.shape.rotation"_k, "editor.vector.shape.rotationTipStar"_k, -360, 360,
-                 -90}};
+        return {
+            {"radius", "editor.vector.shape.radius"_k, "editor.vector.shape.radiusTipStar"_k, 0.1, 5000, 30},
+            {"points", "editor.vector.shape.points"_k, "editor.vector.shape.pointsTip"_k, 3, 128, 5, true},
+            {"innerRatio", "editor.vector.shape.innerRatio"_k, "editor.vector.shape.innerRatioTip"_k, 0.02, 0.98, 0.5},
+            {"roundness", "editor.vector.shape.roundness"_k, "editor.vector.shape.roundnessTip"_k, 0, 1, 0},
+            {"rotation", "editor.vector.shape.rotation"_k, "editor.vector.shape.rotationTipStar"_k, -360, 360, -90}};
     if (kind == "gear")
         return {{"radius", "editor.vector.shape.radius"_k, "editor.vector.shape.radiusTipGear"_k, 0.1, 5000, 30},
                 {"teeth", "editor.vector.shape.teeth"_k, "editor.vector.shape.teethTip"_k, 3, 128, 8, true},
@@ -157,17 +156,17 @@ std::vector<ShapeParam> shape_params_of(const std::string& kind) {
                 {"hole", "editor.vector.shape.hole"_k, "editor.vector.shape.holeTip"_k, 0, 5000, 9},
                 {"rotation", "editor.vector.shape.rotation"_k, "editor.vector.shape.rotationTip"_k, -360, 360, 0}};
     if (kind == "polygon")
-        return {{"radius", "editor.vector.shape.radius"_k, "editor.vector.shape.radiusTipPolygon"_k, 0.1, 5000, 30},
-                {"sides", "editor.vector.shape.sides"_k, "editor.vector.shape.sidesTip"_k, 3, 128, 6, true},
-                {"cornerRadius", "editor.vector.shape.cornerRadius"_k, "editor.vector.shape.cornerRadiusTip"_k, 0, 2000,
-                 0},
-                {"rotation", "editor.vector.shape.rotation"_k, "editor.vector.shape.rotationTip"_k, -360, 360, 0}};
+        return {
+            {"radius", "editor.vector.shape.radius"_k, "editor.vector.shape.radiusTipPolygon"_k, 0.1, 5000, 30},
+            {"sides", "editor.vector.shape.sides"_k, "editor.vector.shape.sidesTip"_k, 3, 128, 6, true},
+            {"cornerRadius", "editor.vector.shape.cornerRadius"_k, "editor.vector.shape.cornerRadiusTip"_k, 0, 2000, 0},
+            {"rotation", "editor.vector.shape.rotation"_k, "editor.vector.shape.rotationTip"_k, -360, 360, 0}};
     if (kind == "arrow")
-        return {{"shaftWidth", "editor.vector.shape.shaftWidth"_k, "editor.vector.shape.shaftWidthTip"_k, 0.1, 2000, 6},
-                {"headLength", "editor.vector.shape.headLength"_k, "editor.vector.shape.headLengthTip"_k, 0.1, 2000,
-                 14},
-                {"headWidth", "editor.vector.shape.headWidth"_k, "editor.vector.shape.headWidthTip"_k, 0.1, 2000, 16},
-                {"curve", "editor.vector.shape.curve"_k, "editor.vector.shape.curveTip"_k, -0.5, 0.5, 0}};
+        return {
+            {"shaftWidth", "editor.vector.shape.shaftWidth"_k, "editor.vector.shape.shaftWidthTip"_k, 0.1, 2000, 6},
+            {"headLength", "editor.vector.shape.headLength"_k, "editor.vector.shape.headLengthTip"_k, 0.1, 2000, 14},
+            {"headWidth", "editor.vector.shape.headWidth"_k, "editor.vector.shape.headWidthTip"_k, 0.1, 2000, 16},
+            {"curve", "editor.vector.shape.curve"_k, "editor.vector.shape.curveTip"_k, -0.5, 0.5, 0}};
     if (kind == "bubble")
         return {{"width", "editor.vector.shape.width"_k, "editor.vector.shape.widthTip"_k, 1, 5000, 50},
                 {"height", "editor.vector.shape.height"_k, "editor.vector.shape.heightTip"_k, 1, 5000, 30},
@@ -265,7 +264,8 @@ void VectorPanel::layers(Ui& ui, const VectorHost& host) {
         if (const std::optional<toolui::HexColor> c = paint_of(it->fill))
             swatch->checkers.push_back({{0, 0, px, px}, px + 1.0f, c->color, c->color});
         else
-            swatch->checkers.push_back({{0, 0, px, px}, std::max(1.0f, std::round(4.0f * u.scale())),
+            swatch->checkers.push_back({{0, 0, px, px},
+                                        std::max(1.0f, std::round(4.0f * u.scale())),
                                         u.theme().color(toolui::ColorRole::CheckerA),
                                         u.theme().color(toolui::ColorRole::CheckerB)});
         toolui::NodeDesc thumb;
@@ -583,10 +583,10 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
                         host.edited(m.move_selection(i == 0 ? x - v[0] : 0, i == 1 ? x - v[1] : 0));
                     } else if (i >= 2 && x > 1e-6 && v[i] > 1e-9 && std::abs(x - v[i]) > 1e-9) {
                         const double f = x / v[i];
-                        host.edited(m.edit_selection(
-                            "Resize", "vector.transform",
-                            Json{{"scale", i == 2 ? Json::array({f, 1.0}) : Json::array({1.0, f})},
-                                 {"about", Json::array({v[0], v[1]})}}));
+                        host.edited(
+                            m.edit_selection("Resize", "vector.transform",
+                                             Json{{"scale", i == 2 ? Json::array({f, 1.0}) : Json::array({1.0, f})},
+                                                  {"about", Json::array({v[0], v[1]})}}));
                     }
                     changed();
                     ui.invalidate();
@@ -711,7 +711,8 @@ void VectorPanel::shape_params(Ui& ui, const VectorHost& host) {
         p.name = param.name;
         p.value = editing_ == id ? editedNumber_ : value;
         p.min = param.lo;
-        p.max = param.integer ? param.hi : std::max(param.lo + 0.001, std::min(param.hi, std::max(param.def * 4, p.value * 2)));
+        p.max = param.integer ? param.hi
+                              : std::max(param.lo + 0.001, std::min(param.hi, std::max(param.def * 4, p.value * 2)));
         p.step = param.integer ? 1.0 : 0.0;
         p.decimals = param.integer ? 0 : 2;
         p.tooltip = param.tip;

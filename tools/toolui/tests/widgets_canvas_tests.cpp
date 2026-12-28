@@ -745,7 +745,6 @@ TEST_CASE("canvas: a picture and the squares behind it go under every shape") {
     CHECK(under->images[0].rect.x == doctest::Approx(5.0f));
 }
 
-
 TEST_CASE("canvas: a tool is told the modifiers held before each movement of its press") {
     struct Recorder final : CanvasTool {
         std::vector<int> held;  // of each drag(): the bits holding() gave, -1 when it gave none

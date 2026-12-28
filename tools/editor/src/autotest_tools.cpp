@@ -391,7 +391,7 @@ void Editor::at_build_tools_script() {
             modeler_.model.reset();
             modeler_ = ModelerUi{};
             vector_release_textures();  // section J2: the Vector panel, its drawing and its tools are not carried over
-            image_release_textures();  // section I2: the Image panel, its document and its tools are not carried over
+            image_release_textures();   // section I2: the Image panel, its document and its tools are not carried over
             image_.reset();
             anim3d_release_textures();  // section O3: the Animation panel's 3D mode, its clip and its sheets are not carried over
             anim3d_ = Anim3DUi{};

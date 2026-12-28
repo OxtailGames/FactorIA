@@ -40,10 +40,9 @@ struct Textures : PictureStore {
 
 constexpr const char* kSvg = "assets/art/p.svg";
 // Two squares and a triangle of three corners.
-constexpr const char* kShapes =
-    "<rect id=\"a\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#d04030\"/>"
-    "<rect id=\"b\" x=\"50\" y=\"10\" width=\"20\" height=\"20\" fill=\"#3050d0\"/>"
-    "<path id=\"t\" d=\"M20 80 L40 50 L60 80 Z\" fill=\"#40a040\"/>";
+constexpr const char* kShapes = "<rect id=\"a\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#d04030\"/>"
+                                "<rect id=\"b\" x=\"50\" y=\"10\" width=\"20\" height=\"20\" fill=\"#3050d0\"/>"
+                                "<path id=\"t\" d=\"M20 80 L40 50 L60 80 Z\" fill=\"#40a040\"/>";
 
 struct Window {
     stdfs::path dir;
@@ -216,7 +215,8 @@ TEST_CASE("the Vector panel: New over a file that is there is another button, an
     CHECK(made == std::vector<std::string>{"art/new"});
 }
 
-TEST_CASE("the Vector panel: a still drawing asks for no frame and no memory, and every control has a role and a name") {
+TEST_CASE(
+    "the Vector panel: a still drawing asks for no frame and no memory, and every control has a role and a name") {
     Window window("fa_vector_panel_still");
     const toolui::FrameNeed need = window.need();
     CHECK_FALSE(need.build);

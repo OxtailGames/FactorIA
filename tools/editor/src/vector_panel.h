@@ -36,10 +36,10 @@ inline constexpr int kVectorMaxPicture = 4096;
 inline constexpr double kVectorMinZoom = 0.02, kVectorMaxZoom = 256.0;
 
 struct VectorHost {
-    VectorModel* model = nullptr;                         // the editor's; the panel does nothing without one
-    bool editable = true;                                 // false while the game runs
-    std::function<std::vector<std::string>()> documents;  // the *.svg of the project, relative, sorted
-    std::function<void(const std::string& rel)> open;     // opens one (and calls VectorPanel::opened)
+    VectorModel* model = nullptr;                                   // the editor's; the panel does nothing without one
+    bool editable = true;                                           // false while the game runs
+    std::function<std::vector<std::string>()> documents;            // the *.svg of the project, relative, sorted
+    std::function<void(const std::string& rel)> open;               // opens one (and calls VectorPanel::opened)
     std::function<void(const std::string& name, int size)> create;  // an empty drawing assets/<name>.svg
     std::function<bool(const std::string& name)> exists;            // whether assets/<name>.svg is there already
     std::function<void(const std::string& message, int level)> notify;
@@ -177,9 +177,9 @@ private:
     Vec2 canvasSize_;
     toolui::CanvasPoint pointer_;  // under the pointer, while hovered_
     bool hovered_ = false;
-    std::string hot_;  // the shape under it
+    std::string hot_;                        // the shape under it
     std::uint8_t held_ = 0, movedWith_ = 0;  // mods:: bits of the press that goes on, and at its last move
-    toolui::Selection canvasSelection_;  // the model's, as the canvas walks it with the keyboard
+    toolui::Selection canvasSelection_;      // the model's, as the canvas walks it with the keyboard
     std::uint64_t filesSeen_ = 0;
     bool filesLooked_ = false;
 

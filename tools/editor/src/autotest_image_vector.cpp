@@ -910,8 +910,7 @@ void Editor::at_section_J2(AtScript& at) {
         wait_until([this] { return at_visible("img:insp:edit_vector"); });
         click_widget("img:insp:edit_vector");
         wait_until([this] {
-            return vector_ && vector_->is_layer() && at_visible("vec:canvas") &&
-                   at_visible("vec:tool:Ellipse");
+            return vector_ && vector_->is_layer() && at_visible("vec:canvas") && at_visible("vec:tool:Ellipse");
         });
         // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal.
         step(2, [this] {
@@ -983,8 +982,8 @@ void Editor::at_section_J2(AtScript& at) {
             }
         });
         step(2, [this] {
-            FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms",
-                    vector_->last_scene_ms(), vector_panel() ? vector_panel()->raster_ms() : 0.0);
+            FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms", vector_->last_scene_ms(),
+                    vector_panel() ? vector_panel()->raster_ms() : 0.0);
             shell_->test_size("vector", ImVec2());
             shell_->layout().restore();
             showVector_ = false;
