@@ -30,13 +30,14 @@ namespace menus = toolui::menus;
 constexpr std::size_t kListedMarks = 200;  // events and markers with a button each; the lanes of the sheet show all
 
 template <class Body>
-void part(toolui::Ui& ui, AnimNodes& nodes, const char* key, toolui::Text name, bool open, Body&& body) {
+void part(toolui::Ui& ui, Shell& shell, AnimNodes& nodes, const char* key, toolui::Text name, bool open, Body&& body) {
     toolui::SectionProps props;
     props.name = std::move(name);
     props.defaultOpen = open;
     const std::string id = ui.child_id(key);  // before the section opens its own scope
     const toolui::SectionResult section = toolui::section_begin(ui, key, props);
     nodes.emplace_back(std::string("a3:section:") + key, id + "/header");
+    if (section.changed && section.open) shell.reveal(id);  // a form that just opened is brought into view
     if (section.open) body();
     toolui::section_end(ui, section);
 }
@@ -116,7 +117,7 @@ void Anim3DView::declare_inspector(toolui::Ui& ui, float width, float height) {
 }
 
 void Anim3DView::section_bone(toolui::Ui& ui) {
-    part(ui, nodes_, "bone", "editor.anim3d.bone"_k, true, [&] {
+    part(ui, *ed_.shell_, nodes_, "bone", "editor.anim3d.bone"_k, true, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::shared_ptr<const Anim3DClip> clip = m.clip();
@@ -142,7 +143,7 @@ void Anim3DView::section_bone(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_springs(toolui::Ui& ui) {
-    part(ui, nodes_, "springs", "editor.anim3d.springsSection"_k, true, [&] {
+    part(ui, *ed_.shell_, nodes_, "springs", "editor.anim3d.springsSection"_k, true, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::vector<std::string> chains = m.chain_names();
@@ -264,7 +265,7 @@ void Anim3DView::section_add_chain(toolui::Ui& ui) {
 
 void Anim3DView::section_shape(toolui::Ui& ui) {
     if (model().shape_names().empty()) return;
-    part(ui, nodes_, "shape", "editor.anim3d.shape"_k, true, [&] {
+    part(ui, *ed_.shell_, nodes_, "shape", "editor.anim3d.shape"_k, true, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::vector<Anim3DShapeRow> shapes = m.shapes(u.playhead);
@@ -300,7 +301,7 @@ void Anim3DView::section_shape(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_key(toolui::Ui& ui) {
-    part(ui, nodes_, "key", "editor.anim3d.key"_k, true, [&] {
+    part(ui, *ed_.shell_, nodes_, "key", "editor.anim3d.key"_k, true, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::shared_ptr<const Anim3DClip> clip = m.clip();
@@ -411,7 +412,7 @@ void Anim3DView::section_key(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_clip(toolui::Ui& ui) {
-    part(ui, nodes_, "clip", "editor.anim3d.clipSection"_k, false, [&] {
+    part(ui, *ed_.shell_, nodes_, "clip", "editor.anim3d.clipSection"_k, false, [&] {
         Anim3DModel& m = model();
         const std::shared_ptr<const Anim3DClip> clip = m.clip();
         if (!clip) return;
@@ -457,7 +458,7 @@ void Anim3DView::section_clip(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_events(toolui::Ui& ui) {
-    part(ui, nodes_, "events", "editor.anim3d.events"_k, true, [&] {
+    part(ui, *ed_.shell_, nodes_, "events", "editor.anim3d.events"_k, true, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::shared_ptr<const Anim3DClip> clip = m.clip();  // kept: an edit below reads the clip again
@@ -591,7 +592,7 @@ void Anim3DView::section_events(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_markers(toolui::Ui& ui) {
-    part(ui, nodes_, "markers", "editor.anim3d.markers"_k, true, [&] {
+    part(ui, *ed_.shell_, nodes_, "markers", "editor.anim3d.markers"_k, true, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::shared_ptr<const Anim3DClip> clip = m.clip();
@@ -688,7 +689,7 @@ void Anim3DView::section_markers(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_generate(toolui::Ui& ui) {
-    part(ui, nodes_, "generate", "editor.anim3d.generate"_k, false, [&] {
+    part(ui, *ed_.shell_, nodes_, "generate", "editor.anim3d.generate"_k, false, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::shared_ptr<const Anim3DClip> clip = m.clip();
@@ -748,7 +749,7 @@ void Anim3DView::section_generate(toolui::Ui& ui) {
         }
         toolui::ButtonProps make = action("editor.anim3d.generateButton"_k, "editor.anim3d.generateTip"_k);
         make.enabled = good && !u.generateOut.empty();
-        make.reason = "editor.anim3d.paramsError"_k;
+        make.reason = good ? "editor.anim3d.needOutput"_k : "editor.anim3d.paramsError"_k;
         // Writing over a file is the person's alone: that button has its own id (agent_ui_person.cpp).
         if (press(ui, nodes_, u.replaceOutput ? "generate-replace" : "generate", "a3:generate", make)) {
             const std::string file = u.generateOut;
@@ -761,7 +762,7 @@ void Anim3DView::section_generate(toolui::Ui& ui) {
 }
 
 void Anim3DView::section_retarget(toolui::Ui& ui) {
-    part(ui, nodes_, "retarget", "editor.anim3d.retarget"_k, false, [&] {
+    part(ui, *ed_.shell_, nodes_, "retarget", "editor.anim3d.retarget"_k, false, [&] {
         Anim3DModel& m = model();
         Anim3DUi& u = ed_.anim3d_;
         const std::shared_ptr<const Anim3DClip> clip = m.clip();
@@ -804,7 +805,7 @@ void Anim3DView::section_retarget(toolui::Ui& ui) {
         if (matched.changed) u.retargetMatchRest = matched.checked;
         toolui::ButtonProps make = action("editor.anim3d.retargetButton"_k, "editor.anim3d.retargetTip"_k);
         make.enabled = !u.retargetTo.empty() && !u.retargetOut.empty();
-        make.reason = "editor.anim3d.targetRig"_k;
+        make.reason = u.retargetTo.empty() ? "editor.anim3d.needTarget"_k : "editor.anim3d.needOutput"_k;
         if (press(ui, nodes_, u.replaceOutput ? "retarget-replace" : "retarget", "a3:retarget", make)) {
             const std::string file = u.retargetOut, target = u.retargetTo;
             const Anim3DEdit edit = m.retarget(target, file, u.replaceOutput, u.retargetMatchRest);

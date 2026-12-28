@@ -615,6 +615,7 @@ private:
     NodeIndex top_modal() const;
     bool allowed(NodeIndex node, NodeIndex modal) const;
     bool can_focus(NodeIndex node, NodeIndex modal) const;
+    NodeIndex panel_keys(NodeIndex hit, NodeIndex modal) const;
     bool scroll_by(NodeIndex area, Vec2& logical);  // what it takes is set to 0
     bool press_bar(NodeIndex hit, Vec2 pointer);    // a press on a scroll bar; false: there is none there
     void drag_bar(Vec2 pointer);

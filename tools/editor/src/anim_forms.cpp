@@ -231,10 +231,9 @@ void AnimClipsPanel::declare_autorig(toolui::Ui& ui) {
     const std::string id = ui.child_id("autorig");
     const auto section = toolui::section_begin(ui, "autorig", props);
     nodes_.emplace_back("bone:rig:section", id + "/header");
-    if (revealRig_ && ui.find(id + "/header")) {
+    if (revealRig_) {
         revealRig_ = false;
-        ui.scroll_into_view(id + "/header");
-        ui.invalidate();
+        ed_.shell_->reveal(id);
     }
     if (section.changed) {
         rigOpen_ = section.open;

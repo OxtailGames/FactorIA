@@ -136,6 +136,26 @@ bool Ui::can_focus(NodeIndex i, NodeIndex modal) const {
     return false;
 }
 
+// Where a press on `hit` puts the keyboard in a window whose presses take none: see Interaction::keepsKeyboard.
+NodeIndex Ui::panel_keys(NodeIndex hit, NodeIndex modal) const {
+    NodeIndex canvas = kNoNode, panel = hit;
+    for (; panel != kNoNode && !nodes_[panel].input.keepsKeyboard; panel = nodes_[panel].parent)
+        if (canvas == kNoNode && nodes_[panel].input.pan && can_focus(panel, modal)) canvas = panel;
+    if (panel == kNoNode || canvas != kNoNode) return panel == kNoNode ? kNoNode : canvas;
+    if (can_focus(panel, modal)) return panel;
+    for (NodeIndex i = nodes_[panel].firstChild; i != kNoNode;) {
+        if (nodes_[i].input.pan && can_focus(i, modal)) return i;
+        if (nodes_[i].firstChild != kNoNode) {
+            i = nodes_[i].firstChild;
+            continue;
+        }
+        while (i != panel && nodes_[i].nextSibling == kNoNode) i = nodes_[i].parent;
+        if (i == panel) break;
+        i = nodes_[i].nextSibling;
+    }
+    return kNoNode;
+}
+
 // The node the keyboard is on, when it can take keys now.
 NodeIndex Ui::focused_node() const {
     if (focus_.empty()) return kNoNode;
@@ -714,7 +734,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             if (!io.settings.pressTakesKeyboard && hit != kNoNode && nodes_[hit].layer == 0 &&
                 (f == kNoNode || !nodes_[f].input.text)) {
                 const Node* held = focus_.empty() ? nullptr : find(focus_);
-                if (held && (held->input.focus || held->input.text) && !held->input.foreign) move_focus({}, false);
+                if (const NodeIndex keys = panel_keys(hit, modal); keys != kNoNode) {
+                    if (nodes_[keys].id == focus_) confirm_composition();
+                    move_focus(std::string(nodes_[keys].id), false);
+                } else if (held && (held->input.focus || held->input.text) && !held->input.foreign)
+                    move_focus({}, false);
             } else if (f != kNoNode) {
                 if (nodes_[f].id == focus_) confirm_composition();  // a click inside the field ends it too
                 move_focus(std::string(nodes_[f].id), false);

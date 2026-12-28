@@ -425,7 +425,9 @@ that node's room (`Shell::set_panel_room`). The table of panels below still coun
 - **The keyboard stays put under the mouse** (`InputSettings::pressTakesKeyboard` off). A press on a toolbar button or a
   dock tab leaves the keys where they were, so Space or Delete after a click reach the panel or the game, not the button.
   A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
-  the scene.
+  the scene. In a panel that keeps the keyboard (`Interaction::keepsKeyboard` on its root node: the ones whose work is a
+  canvas, such as Image, Vector, Sound, Music and Animation) a press anywhere gives the keys to its canvas, so Delete
+  after a click on a key, a note or a button of the panel is the canvas's.
 - **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
   (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer

@@ -113,6 +113,7 @@ void VectorPanel::declare(Ui& ui, const VectorHost& host) {
     root.layout.minHeight = 0.0f;
     root.layout.minWidth = 0.0f;
     root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;
     ui.open("vector", root);
     toolbar(ui, host);
     if (!m.is_open() || !m.valid()) {

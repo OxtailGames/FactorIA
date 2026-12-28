@@ -79,13 +79,16 @@ public:
     // Declared in the body of the scene's panel, over it (its View button). Empty: the scene takes the whole body.
     void set_view_header(std::function<void()> header) { viewHeader_ = std::move(header); }
     // A panel declared with the toolkit: `body` declares it, in its room in the dock, at the builds where it is in
-    // front, and it has no ImGui window.
-    void set_panel_body(std::string_view id, std::function<void()> body);
+    // front, and it has no ImGui window. `keepsKeyboard`: a press anywhere in it gives the keys to its canvas
+    // (toolui::Interaction); for a body that has no root node of its own to say it.
+    void set_panel_body(std::string_view id, std::function<void()> body, bool keepsKeyboard = false);
     // True once after the dock gave the keyboard to a panel with a body (its tab was picked): the panel says which of its
     // widgets takes it.
     bool take_keys(std::string_view id);
     // The ImGui window of the panel takes the room of this node of its body instead of the whole body ("" = all of it).
     void set_panel_room(std::string_view id, std::string nodeId);
+    // Scrolls what is around a node until it can be seen, once this build ends (a form that was just opened).
+    void reveal(std::string nodeId) { reveal_ = std::move(nodeId); }
     // Instead of the rows and the dock: the scene alone takes the whole window (Play). The layout is not touched, so
     // what was open comes back with the next declare_dock().
     void declare_stage();
@@ -147,8 +150,10 @@ private:
     std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
     std::function<void()> viewHeader_;
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
-    std::array<std::string, kShellPanels> roomIds_;                  // set_panel_room()
-    std::size_t keysFor_ = kShellPanels;                             // take_keys()
+    std::array<bool, kShellPanels> bodyKeepsKeys_{};
+    std::array<std::string, kShellPanels> roomIds_;  // set_panel_room()
+    std::string reveal_;                             // reveal()
+    std::size_t keysFor_ = kShellPanels;             // take_keys()
 };
 
 }  // namespace fa::editor

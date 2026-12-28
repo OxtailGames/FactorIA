@@ -239,6 +239,7 @@ void Anim3DView::update(double now) {
     }
     sync();
     follow_scene();
+    if (m.clip()) u.playhead = std::clamp(u.playhead, 0.0, static_cast<double>(m.clip()->duration));
     if (u.playing && m.clip()) {
         ed_.keep_previewing();
         const double duration = static_cast<double>(m.clip()->duration);
@@ -1030,7 +1031,8 @@ void Anim3DView::build_rows() {
 void Anim3DView::build_lanes() {
     Anim3DUi& u = ed_.anim3d_;
     Anim3DModel& m = model();
-    const std::string key = std::format("{}|{}|{}|{}", m.revision(), m.path(), u.selectedEvent, u.selectedMarker);
+    const std::string key = std::format("{}|{}|{}|{}|{}|{}", m.revision(), m.path(), u.selectedEvent, u.selectedMarker,
+                                        u.eventName, u.markerName);
     if (lanesKey_ == key) return;
     lanesKey_ = key;
     std::vector<SheetLane>& lanes = sheet_.data.lanes;
@@ -1376,7 +1378,7 @@ void Anim3DView::move_lane(std::size_t lane, std::size_t item, double t) {
     if (!clip) return;
     const double at = ed_.anim3d_snap(t);
     if (lane == 0) {
-        if (item >= clip->events.size()) return;
+        if (item >= clip->events.size() || std::fabs(static_cast<double>(clip->events[item].t) - at) < 1e-6) return;
         const std::string name = clip->events[item].name;
         const Anim3DEdit edit = m.set_event(static_cast<int>(item), Json::object({{"t", at}}));
         ed_.anim3d_commit(edit);
@@ -1390,7 +1392,7 @@ void Anim3DView::move_lane(std::size_t lane, std::size_t item, double t) {
                 }
     } else {
         std::vector<AnimMarker> markers = m.markers();
-        if (item >= markers.size()) return;
+        if (item >= markers.size() || std::fabs(static_cast<double>(markers[item].time) - at) < 1e-6) return;
         const std::string name = markers[item].name;
         markers[item].time = static_cast<float>(at);
         const Anim3DEdit edit = m.set_markers(markers);

@@ -647,8 +647,7 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
     desc.name = "editor.anim3d.view"_k;
     desc.value = Json{{"yaw", std::lround(u.yaw)}, {"pitch", std::lround(u.pitch)}, {"bone", u.bone}};
     desc.layout.grow = 1.0f;
-    desc.layout.minWidth = 0.0f;
-    desc.layout.minHeight = 0.0f;
+    desc.layout.minWidth = desc.layout.minHeight = 64.0f;  // never without a size: it would be asked for again for ever
     desc.input.drag = true;
     desc.input.presses = true;
     desc.input.secondary = true;

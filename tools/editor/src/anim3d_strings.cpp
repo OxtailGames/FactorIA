@@ -184,6 +184,8 @@ Json anim3d_panel_strings() {
         "needRigGenerate": "Needs the baked rig: choose one in the toolbar.",
         "kind": "kind",
         "output": "output",
+        "needOutput": "Write the name of the clip file to make.",
+        "needTarget": "Choose the rig the clip is for.",
         "params": "parameters as JSON",
         "paramsTip": "e.g. {\"duration\":1}",
         "paramsError": "The parameters must be a JSON object.",

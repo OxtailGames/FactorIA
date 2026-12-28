@@ -155,6 +155,7 @@ struct Rig {
         toolui::NodeDesc area;
         area.layout.height = 760.0f;
         area.layout.shrink = 0.0f;
+        area.input.keepsKeyboard = true;  // as its room in the dock
         ui.open("anim-area", area);
         ed->declare_animation_panel();
         ui.close();
@@ -214,6 +215,11 @@ struct Rig {
         const Vec2 centre{found->rect.x + found->rect.w * 0.5f, found->rect.y + found->rect.h * 0.5f};
         press_at(centre);
         release_at(centre);
+    }
+    void key(UiKey k) {
+        time += 1.0;
+        send(InputEvent::key_down(k, 0, time));
+        send(InputEvent::key_up(k, 0));
     }
     bool still() {
         toolui::Ui& ui = ed->shell_->ui();
@@ -319,6 +325,28 @@ TEST_CASE("the Animation panel, 3D: a drag moves a key in one undo step, Escape 
     r.ed->undo();
     r.settle();
     CHECK(Json::parse(r.clip_text()).at("tracks") == Json::parse(before).at("tracks"));
+}
+
+TEST_CASE("the Animation panel, 3D: the keys answer after a press, and what moves nothing is not an edit") {
+    Rig r(1, 3, false);
+    REQUIRE(r.view().sheet_shown());
+    const std::size_t keys = r.keys_of(0);
+    const Vec2 key = r.at(r.key_name(0, 250));
+    r.press_at(key);
+    r.release_at(key);
+    r.key(UiKey::Delete);
+    CHECK(r.keys_of(0) == keys - 1);
+    // From the buttons too: Space plays.
+    r.click("a3:fit");
+    r.key(UiKey::Space);
+    CHECK(r.ed->anim3d_.playing);
+    r.key(UiKey::Space);
+    CHECK_FALSE(r.ed->anim3d_.playing);
+    // A clip that got shorter does not leave the playhead past its end.
+    r.ed->anim3d_.playhead = 1000.0;
+    r.ed->shell_->ui().invalidate();
+    r.frame();
+    CHECK(r.ed->anim3d_.playhead < 100.0);
 }
 
 TEST_CASE("the Animation panel, 3D: what replaces a file is the person's, under the id of its own node") {
