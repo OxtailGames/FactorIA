@@ -72,6 +72,22 @@ struct Pass {
 
     // The name, whether it is active and the tags, above the components. Several entities: how many, and which one the
     // fields show.
+    // The level itself is selected (its row of the Hierarchy): its name over its sections.
+    void level_header() {
+        ui.row("level", row_of(toolui::Space::X8));
+        toolui::NodeDesc icon;
+        icon.kind = "icon";
+        icon.decor.icon = toolui::Icon::Scene;
+        icon.layout.width = icon.layout.height = 16.0f;
+        icon.layout.shrink = 0.0f;
+        ui.leaf("icon", icon);
+        host.named("insp:title", ui.child_id("name"), true);
+        ui.text("name", literal_text(context.level),
+                toolui::TextLook{.font = toolui::FontStep::Strong, .bold = true});
+        ui.close();
+        ui.text("note", "editor.sceneRow.headerNote"_k, kNote);
+    }
+
     void header() {
         const InspectorHeader& h = model.header(world);
         ui.column("head", [] {
@@ -567,7 +583,11 @@ struct Pass {
         }
         ui.edit_target(view.target);  // up to the close() of the body: the header, the components and the sections
         if (!any) {
-            ui.text("none", "editor.inspector.nothing"_k, toolui::TextLook{.wrap = true});
+            if (context.level.empty()) {
+                ui.text("none", "editor.inspector.nothing"_k, toolui::TextLook{.wrap = true});
+            } else {
+                level_header();
+            }
             sections(true, selection);
             sections(false, selection);
         } else {

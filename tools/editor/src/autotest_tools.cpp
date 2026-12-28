@@ -346,11 +346,10 @@ void Editor::at_build_tools_script() {
             graph_close_document();  // section G3: the Graph panel, its material and its preview are not carried over
             graph_release_textures();
             showGraph_ = false;
-            showSceneSettings_ = false;  // section Q3: the Scene settings panel is not carried over
+            levelAt_.reset();            // section Q3: the level is not left selected
             showSettings_ = false;       // section Q4: the Settings window is not carried over
             lightmap_cancel();
             lightmap_ = LightmapUi{};  // section L4: the Lightmap panel and its job are not carried over
-            showLightmap_ = false;
             cells_.reset();  // section W2: the Cells panel and its loaded cells are not carried over
             cellsUi_ = CellsUi{};
             showCells_ = false;

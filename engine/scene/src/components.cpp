@@ -133,7 +133,7 @@ std::string sky_material_params_doc() {
     return "Values for the params and textures of skyMaterial, an object keyed by the name declared in the material "
            "file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for "
            "textures. Example: {\"horizonGlow\": [1, 0.4, 0.1, 1], \"stars\": \"textures/stars.png\"}. Unnamed params "
-           "keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows "
+           "keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show "
            "one control per param of the material.";
 }
 

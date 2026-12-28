@@ -17,6 +17,7 @@
 #include "fa/toolui/widgets/lists.h"
 #include "fa/toolui/widgets/menus.h"
 #include "hierarchy_model.h"
+#include "level_sections.h"
 #include "undo_inverse.h"
 
 namespace fa::editor {
@@ -38,7 +39,7 @@ struct HierarchyPanel {
     toolui::Overlay menuAt;
     bool menuKeyboard = false;
     std::string treeId;  // the node that holds the keyboard: the tree, or the list of what was found
-    std::string renameFieldId, filterId, addId;
+    std::string renameFieldId, filterId, addId, levelId;
     // (entity id, its label's node) declared by the last build: every row while an autotest or an agent records, else
     // the cursor's (the keyboard's menu opens under it).
     std::vector<std::pair<std::string, std::string>> rows;
@@ -488,6 +489,8 @@ void Editor::declare_hierarchy_panel() {
     if (toolui::button(ui, "add", add).clicked) hierarchy_spawn("", "New Entity");
     ui.close();
 
+    declare_hierarchy_level();
+
     // The editor's selection moved elsewhere (the viewport, a command): the tree shows it.
     if (h.seenSelection != selection_.revision()) {
         h.seenSelection = selection_.revision();
@@ -533,6 +536,7 @@ void Editor::declare_hierarchy_panel() {
     };
 
     toolui::ListResult r;
+    bool toLevel = false;  // Up from the first row, or Home: the keyboard and the selection go to the level's
     if (h.filter.empty()) {
         toolui::TreeProps tree;
         tree.name = "editor.hierarchy.entities"_k;
@@ -547,6 +551,7 @@ void Editor::declare_hierarchy_panel() {
         tree.drag = drag;
         tree.accept = accept;
         tree.dropBetween = false;
+        tree.above = [&] { toLevel = true; };
         tree.layout.grow = 1.0f;
         if (!hierRevealId_.empty()) ui.reveal(h.treeId, std::exchange(hierRevealId_, {}));
         r = toolui::tree(ui, "tree", tree);
@@ -564,6 +569,7 @@ void Editor::declare_hierarchy_panel() {
         list.accept = accept;
         list.dropBetween = false;
         list.dropInto = true;
+        list.above = [&] { toLevel = true; };
         list.layout.grow = 1.0f;
         // What the words leave out is not waited for: while something is, a running game is read at every build.
         if (!hierRevealId_.empty()) {
@@ -595,7 +601,10 @@ void Editor::declare_hierarchy_panel() {
     bool pressed = false;
     if (under.clicked()) {
         pressed = true;
-        if ((under.modifiers & adding) == 0) select_id("");
+        if ((under.modifiers & adding) == 0) {
+            select_id("");
+            levelAt_.reset();
+        }
     }
     std::optional<std::pair<std::string, std::string>> move;  // (dragged, new parent)
     if (const toolui::DropHover over = ui.drop_target(stripId); over.data && over.data->kind == kEntityDrag) {
@@ -629,6 +638,10 @@ void Editor::declare_hierarchy_panel() {
     if (r.context || emptyMenu) pressed = true;
     const bool picked = shell_->take_keys("hierarchy") && !ui.focus().starts_with(area);
     if (pressed || r.clicked || r.changed || r.activated || picked) ui.set_focus(h.treeId);
+    if (toLevel) {
+        select_level();
+        ui.set_focus(h.levelId);
+    }
 
     // The menu of a row, or of the empty space.
     if (r.context || emptyMenu) {
@@ -686,6 +699,23 @@ void Editor::declare_hierarchy_panel() {
         if (hierFocusFrame_ == 0 || hierFocusFrame_ + 1 < uiFrame_) ImGui::SetWindowFocus(nullptr);
         hierFocusFrame_ = uiFrame_;
     }
+}
+
+// The level's own row, over the entities: the scene itself, which is none of them (no drag, no rename, no menu, not in
+// a selection of several, counted by no list). Selected, the Inspector shows its sections (level_sections.cpp).
+void Editor::declare_hierarchy_level() {
+    toolui::Ui& ui = shell_->ui();
+    HierarchyPanel& h = *hierarchy_;
+    const LevelRowResult row = level_row(ui, level_name(), has_unsaved_scene(), level_selected());
+    h.levelId = row.node;
+    if (row.pressed) select_level();
+    if (!row.down) return;
+    const std::string first = !h.filter.empty() ? (h.search.count() ? h.search.key(0) : std::string())
+                              : h.tree.child_count("") ? h.tree.child("", 0)
+                                                       : std::string();
+    if (first.empty()) return;
+    select_id(first);
+    ui.set_focus(h.treeId);
 }
 
 // The menu of a row (the selection has it): what it does is done to the whole selection, or to the row.
@@ -876,6 +906,7 @@ void Editor::track_hierarchy() {
     of("tree:filter", h.filterId);
     of("tree:add", h.addId);
     of("tree:empty", area + "empty");
+    of("tree:level", h.levelId);
     of("tree:rename:text", h.renameFieldId);
     at_track_menu(h.menu);
 }

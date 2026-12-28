@@ -23,6 +23,7 @@
 #include "fa/scene/vehicle.h"
 #include "fa/scene/world.h"
 #include "foliage_section.h"
+#include "level_sections.h"
 #include "shell.h"
 #include "soft_body_section.h"
 #include "spline_section.h"
@@ -464,6 +465,42 @@ struct Vehicles {
 };
 
 }  // namespace
+
+TEST_CASE("the level's row: a press and Down reach the host, it shows the unsaved mark and still asks for no frame") {
+    Window w;
+    std::string node;
+    bool unsaved = false, selected = false;
+    int presses = 0, downs = 0;
+    w.body = [&](toolui::Ui& ui) {
+        const fa::editor::LevelRowResult r = fa::editor::level_row(ui, "arena", unsaved, selected);
+        node = r.node;
+        presses += r.pressed ? 1 : 0;
+        downs += r.down ? 1 : 0;
+        w.names["level"] = r.node;
+    };
+    w.settle();
+    REQUIRE(w.node("level"));
+    CHECK(w.node("level")->role == toolui::Role::TreeItem);
+    CHECK(w.node("level")->name == "arena");
+    CHECK_FALSE(w.node("level")->selected);
+    CHECK(w.still());
+
+    w.click(w.middle("level"));
+    CHECK(presses == 1);
+    CHECK(w.shell->ui().focus() == node);
+    w.send(InputEvent::key_down(toolui::UiKey::Down));
+    w.send(InputEvent::key_up(toolui::UiKey::Down));
+    CHECK(downs == 1);
+    w.send(InputEvent::key_down(toolui::UiKey::Enter));
+    w.send(InputEvent::key_up(toolui::UiKey::Enter));
+    CHECK(presses == 2);
+    unsaved = selected = true;
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("level")->name == "arena *");
+    CHECK(w.node("level")->selected);
+    CHECK(w.still());
+}
 
 TEST_CASE("the Terrain section: still, it asks for no frame; a mode reaches the host and nothing is cut at 240 px") {
     Terrain t;

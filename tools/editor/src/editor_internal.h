@@ -1122,21 +1122,32 @@ public:
     std::shared_ptr<GraphDock> graphDock_;
     bool showGraph_ = false;
 
-    // Scene settings panel (scene_settings_panel.cpp; Panels > Scene settings): the SceneSettings of the open scene (sky,
-    // fog, ambient light, gravity, music, colour space) drawn from the reflection, a sky material's params typed by
-    // material.info (draw_material_params). Every edit is scene.set_component {component: "SceneSettings"} with no id
+    // Scene settings (scene_settings_panel.cpp), a section of the Inspector while the level is selected: the
+    // SceneSettings of the open scene (sky, fog, ambient light, gravity, music, colour space) drawn from the reflection
+    // with the Inspector's field drawers. Every edit is scene.set_component {component: "SceneSettings"} with no id
     // through edit_command (one undo step); the rules are in scene_settings_model.h. The autotest drives
-    // scene_settings_edit / scene_settings_reset, the panel's own paths.
-    void draw_scene_settings_panel();
+    // scene_settings_edit / scene_settings_reset, the section's own paths.
+    void declare_scene_settings_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers);
     bool scene_settings_edit(const std::string& field, const Json& value, bool merge = false,
                              std::string* error = nullptr);
     bool scene_settings_reset(const std::string& field, std::string* error = nullptr);
-    bool showSceneSettings_ = false;
-    // The "Time of day" section of that panel (time_of_day_preview.h, scene_settings_panel.cpp): an hour slider, a "play the day"
+    // The level's own row of the Hierarchy (level_sections.cpp): the scene itself is selected, which is no entity. It
+    // lasts until the selection changes by anything else.
+    std::optional<std::uint64_t> levelAt_;  // selection_.revision() when the row was pressed
+    bool level_selected() const { return levelAt_ && selection_.revision() == *levelAt_; }
+    void select_level();
+    std::string level_name() const;  // the scene's file name without ".scene.json"
+    bool open_level_section(std::string_view id);  // "sceneSettings", "lightmap": false for another id
+    void add_level_sections(InspectorDrawers& drawers);
+    void update_level_sections();  // every frame
+    void reveal_level_section(const std::string& bodyId);
+    struct LevelSections& level_state();
+    std::shared_ptr<struct LevelSections> levelSections_;
+    // The "Time of day" fold of the Scene settings (time_of_day_preview.h, scene_settings_panel.cpp): an hour slider, a "play the day"
     // toggle and "Set as start time", for a scene with a TimeOfDay. Previewing poses the sun, moon, sky, ambient light, fog and 2D tint
     // of the world WITHOUT marking the scene changed; tod_unpose() puts the authored values back (before a save, a scene edit, an
-    // undo, the snapshot of a step, cells being saved) and the section poses again, tod_close() ends the preview (Play, closing the
-    // section or the panel, another project). The commands editor.timeofday.preview {time} and editor.timeofday.stop do the same.
+    // undo, the snapshot of a step, cells being saved) and the section poses again, tod_close() ends the preview (Play, leaving the
+    // section, another scene or project). The commands editor.timeofday.preview {time} and editor.timeofday.stop do the same.
     struct TimeOfDayUi {
         bool active = false;  // a preview is on (the world holds the pose, or tod_unpose() took it away for a moment)
         bool play = false;    // "play the day": the hour advances every frame
@@ -1145,7 +1156,7 @@ public:
         float speed = 1.0f;            // game hours per real second while playing
         std::uint64_t generation = 0;  // World::scene_generation() the preview started in: another scene ends it
     };
-    void draw_time_of_day_section();
+    void declare_time_of_day(toolui::Ui& ui, InspectorHost& host);
     bool
     tod_preview(double hour,
                 std::string* error = nullptr);  // starts or moves the preview (Edit mode, a TimeOfDay in the scene)
@@ -1176,13 +1187,15 @@ public:
     bool graphicsSupportPinned_ = false;
     GraphicsPageLines graphicsLines_;  // what the Graphics page says of each choice (the autotest reads it)
 
-    // Lightmap panel (lightmap_panel.cpp; Panels > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
-    // Cancel (lightmap.bake_cancel), the result of the last bake (pages, texels, time) and its errors with the hint. The bake runs on a
-    // job thread; the panel polls lightmap.bake_status a few times a second (a cheap call, never a wait). The bake is started with
-    // apply false and the panel sets SceneSettings.lightmaps itself through edit_command (one undo step, a dirty scene), only when the
-    // scene it was started on is still the open one and the game is not running. The Device choice (CPU, GPU, Auto) is the command's `device`
-    // (its tooltip is the command's own doc string); the editor has a graphics context, so on a Mac a GPU bake runs in a helper process of
-    // the engine and the finished panel says which device baked, where and why (result.device). The autotest drives lightmap_start / lightmap_cancel.
+    // Lightmap (lightmap_panel.cpp), a section of the Inspector while the level is selected: the options of
+    // lightmap.bake_start, a progress bar with the phase of the job, Cancel (lightmap.bake_cancel), the result of the
+    // last bake (pages, texels, time) and its errors with the hint. The bake runs on a job thread; the editor polls
+    // lightmap.bake_status a few times a second (a cheap call, never a wait). The bake is started with apply false and
+    // the editor sets SceneSettings.lightmaps itself through edit_command (one undo step, a dirty scene), only when the
+    // scene it was started on is still the open one and the game is not running. The Device choice (CPU, GPU, Auto) is
+    // the command's `device` (its tooltip is the command's own doc string); the editor has a graphics context, so on a
+    // Mac a GPU bake runs in a helper process of the engine and the result says which device baked, where and why
+    // (result.device). The autotest drives lightmap_start / lightmap_cancel.
     struct LightmapUi {
         float texelsPerMeter = 16;
         int samples = 64;
@@ -1202,12 +1215,11 @@ public:
         Json result;                    // the finished job's result (lightmap.bake)
         double lastPoll = -1;           // time_ of the last lightmap.bake_status
     };
-    void draw_lightmap_panel();
+    void declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers);
     bool lightmap_start(std::string* error = nullptr);
     void lightmap_cancel();
     void lightmap_poll();
     LightmapUi lightmap_;
-    bool showLightmap_ = false;
 
     // Cells panel (cells_panel.cpp; Panels > Cells): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the
     // model (cell_edit.h): which cells are loaded as editable entities, which are dirty, Save. The panel lists the cells nearest the view,
@@ -1645,6 +1657,7 @@ public:
     CommandResult edit_command(const std::string& key, const std::string& name, const Json& args,
                                std::string* error = nullptr, bool snapshot = false, bool record = true);
     void declare_hierarchy_panel();   // the toolkit's Hierarchy, in its room in the dock
+    void declare_hierarchy_level();   // its first row: the scene itself
     void declare_hierarchy_dialog();  // "Attach to bone...": declared over the whole window, after the dock
     void track_hierarchy();           // the autotest's and the agents' handles on it, once the frame is built
     bool hierarchy_shows(const std::string& id) const;  // it has a row for this entity, on screen or not
@@ -2181,7 +2194,7 @@ public:
     void note_motion();                    // after the engine's frame: what in the picture moves by itself
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
-    // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id
+    // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap section's "Show probes"): the probes of each group as they are now, by entity id
     struct ProbeGizmoCache {
         std::uint64_t key = 0;
         bool built = false;
@@ -2193,7 +2206,7 @@ public:
         // Per group of `set`: the group of the baked set it matches (null: grey, not baked as it is now); valid for the frame in `probeCacheFrame_`.
         std::vector<const ProbeGroup*> baked;
     };
-    bool showProbes_ = true;  // View button > Show light probes (and the Lightmap panel's checkbox)
+    bool showProbes_ = true;  // View button > Show light probes (and the Lightmap section's checkbox)
     std::map<std::string, ProbeGizmoCache> probeGizmo_;
     std::uint64_t probeCacheFrame_ = ~std::uint64_t{0};  // no frame yet
     int probeStaleGroups_ = 0;  // LightProbeGroups whose baked probes are not what the scene asks for now

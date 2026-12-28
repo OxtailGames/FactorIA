@@ -4,6 +4,7 @@
 #include "anim_graph_panel.h"
 #include "dialogue_panel.h"
 #include "level_panel.h"
+#include "level_sections.h"
 #include "music_panel.h"
 #include "particle_panel.h"
 #include "settings_window.h"
@@ -51,7 +52,7 @@ struct PanelAbout {
 };
 constexpr toolui::PanelGroup kAlways = toolui::PanelGroup::Always, kFile = toolui::PanelGroup::File,
                              kPublish = toolui::PanelGroup::Publish, kHelp = toolui::PanelGroup::Help,
-                             kSelection = toolui::PanelGroup::Selection, kLevel = toolui::PanelGroup::Level;
+                             kSelection = toolui::PanelGroup::Selection;
 #define FA_ABOUT(id, group, tip) {group, "editor.panelTip." id##_k, tip}
 constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("viewport", kAlways, "The scene and the running game"),
@@ -86,9 +87,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "The post-processing stack of a camera: each effect, where every value comes from, looks to start from"),
     FA_ABOUT("graph", kFile,
              "Edit a material as a node graph (a *.material.json with a \"graph\"), with a live preview"),
-    FA_ABOUT("sceneSettings", kLevel,
-             "The settings of the whole scene: the sky, fog, ambient light, gravity, music and colour space"),
-    FA_ABOUT("lightmap", kLevel, "Bake the scene's baked lights, its sky and its static meshes into lightmaps"),
     FA_ABOUT("cells", kSelection,
              "Edit a streamed world cell by cell and save each one to its own file. Edit mode only"),
     FA_ABOUT("settings", kHelp, "Every setting of the project, this computer and the editor, with a search"),
@@ -143,9 +141,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"levelGen", "Level generator", "Level generator", "editor.panel.levelGen"_k, Icon::Grid, kLower, 360, 520},
         {"postFx", "Post-processing", "Post-processing", "editor.panel.postFx"_k, Icon::Light, kLower, 460, 540},
         {"graph", "Graph", "Graph", "editor.panel.graph"_k, Icon::Script, kCentre, 720, 600},
-        {"sceneSettings", "Scene settings", "Scene settings", "editor.panel.sceneSettings"_k, Icon::Scene, kLower, 360,
-         520},
-        {"lightmap", "Lightmap", "Lightmap", "editor.panel.lightmap"_k, Icon::Light, kLower, 360, 520},
         {"cells", "Cells", "Cells", "editor.panel.cells"_k, Icon::Grid, kLower, 340, 460},
         {"settings", "Settings", "Settings", "editor.panel.settings"_k, Icon::Settings, kCentre, 900, 640},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
@@ -209,6 +204,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", voxel_panel_strings(), "tools/editor/src/voxel_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", tool_section_strings(), "tools/editor/src/tool_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", level_panel_strings(), "tools/editor/src/level_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

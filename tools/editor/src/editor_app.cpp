@@ -1141,7 +1141,7 @@ void Editor::install_command_overrides() {
         });
     }
 
-    // The Time of day preview of the Scene settings panel (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
+    // The Time of day preview of the Scene settings section (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
     // file or the undo stack, so both commands are read-only.
     {
         CommandInfo info;
@@ -1155,8 +1155,8 @@ void Editor::install_command_overrides() {
             "(hours 0..24, 6.5 = half past six in the morning), by running the scene's TimeOfDay. The scene file, its "
             "dirty mark and "
             "the undo stack are not touched, and no hour event is sent to scripts: the authored values come back with "
-            "editor.timeofday.stop, before a save, a scene edit or Play. Opens the Scene settings panel. Needs the "
-            "editor in edit "
+            "editor.timeofday.stop, before a save, a scene edit or Play. Selects the level in the Hierarchy and shows "
+            "its Scene settings in the Inspector (the preview ends when they are left). Needs the editor in edit "
             "mode and a TimeOfDay in the scene. Example: editor.timeofday.preview {\"time\": 21.5}.";
         info.inputSchema = Json::parse(R"({"type":"object","required":["time"],"properties":{
             "time":{"type":"number","minimum":0,"maximum":24,"description":"The hour of the day to show, 0..24."}}})");
@@ -1174,7 +1174,7 @@ void Editor::install_command_overrides() {
                                    play_ != PlayState::Edit
                                        ? "Stop the game first: the preview works in edit mode only."
                                        : "Add a TimeOfDay component to an entity of the scene first.");
-            showSceneSettings_ = true;
+            open_level_section("sceneSettings");
             const TimeOfDay* tod = world().get<TimeOfDay>(todPreview_.entity());
             Json out = Json::object({{"ok", true}, {"time", std::round(todPreview_.hour() * 1000.0) / 1000.0}});
             if (tod)
@@ -3002,12 +3002,11 @@ void Editor::build_ui() {
         draw_devices_panel();
         if (showPostFx_) draw_postfx_panel();
         if (showLevelGen_) draw_level_gen_panel();
-        if (showSceneSettings_) draw_scene_settings_panel();
-        if (showLightmap_) draw_lightmap_panel();
         if (showCells_) draw_cells_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         if (showScenePaint_) draw_scene_paint_panel();
         update_tool_sections();
+        update_level_sections();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {

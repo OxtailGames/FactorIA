@@ -285,14 +285,14 @@ turn `TimeOfDay.tint2D` off) when you want only the ambient light to move.
 
 ## Previewing the day in the editor
 
-When the scene has a `TimeOfDay`, the editor's **Scene settings** window (Panels > Scene settings) starts with a **Time of
+When the scene has a `TimeOfDay`, the editor's **Scene settings** (select the level's row of the Hierarchy, or Panels > Scene settings) start with a **Time of
 day** section: an **Hour** slider (0 to 24, with the hour as text), **Play the day** with a speed in game hours per real
 second, **Set as start time** and **Stop preview**. Moving the hour poses the sun, the moon, the sky, the ambient light,
 the fog and the 2D tint of the editor's viewport, by running the same `TimeOfDay` evaluation as the game.
 
 - The scene is not changed: no unsaved-changes mark, no undo step, no hour event for scripts. The authored values
-  (including the base the system keeps) are put back before a save, a scene edit, an undo, Play and when the section or
-  the window closes, so the saved file never holds the previewed values; the section poses again after an edit.
+  (including the base the system keeps) are put back before a save, a scene edit, an undo, Play and when its fold is
+  closed or the level is left, so the saved file never holds the previewed values; the section poses again after an edit.
 - **Set as start time** writes the previewed hour into `TimeOfDay.time` as one undo step, like editing the field.
 - The preview works in edit mode only; a game that runs keeps its own clock.
 - For an AI or a script: `editor.timeofday.preview {"time": 21.5}` shows that hour (and opens the section),

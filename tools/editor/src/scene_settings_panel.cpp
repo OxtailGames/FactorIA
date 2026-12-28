@@ -1,32 +1,30 @@
-// The Scene settings panel (Panels > Scene settings): the SceneSettings of the open scene (the scene file's "settings":
-// sky, fog, ambient light, gravity, music, colour space) drawn from the reflection, the way the Inspector draws a
-// component, but for the scene itself. A sky material (skyMaterial) shows its params typed by material.info, through
-// the Inspector's own draw_material_params. Nothing here writes the world directly: every edit is a scene.set_component
-// call with component "SceneSettings" and no id, through Editor::edit_command, so it is one undo step, marks the scene
-// dirty and reaches the scene file like any other edit. The rules (the groups, the arguments of an edit, what is said
-// about the sky material) are in scene_settings_model.h and tested without a window.
+// The Scene settings section of the Inspector (the level's row of the Hierarchy): the SceneSettings of the open scene
+// (the scene file's "settings": sky, fog, ambient light, gravity, music, colour space) drawn from the reflection with
+// the Inspector's own field drawers, but for the scene itself. A sky material (skyMaterial) shows its params typed by
+// material.info. Nothing here writes the world directly: every edit is a scene.set_component call with component
+// "SceneSettings" and no id, through Editor::edit_command, so it is one undo step, marks the scene dirty and reaches the
+// scene file like any other edit. The rules (the groups, the arguments of an edit, what is said about the sky material)
+// are in scene_settings_model.h and tested without a window.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <format>
+#include <functional>
 
 #include "editor_internal.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
-#include "imgui_internal.h"
+#include "inspector_drawers.h"
+#include "level_sections.h"
 #include "scene_settings_model.h"
+#include "tool_parts.h"
 
 namespace fa::editor {
 
-namespace {
+using toolui::literal_text;
+using toolui::operator""_k;
 
-// The tooltip of the widget just drawn.
-void settings_tip(const std::string& text) {
-    if (text.empty() || !ImGui::BeginItemTooltip()) return;
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-    ImGui::TextUnformatted(text.c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::EndTooltip();
-}
+namespace {
 
 std::string settings_field_tip(const FieldInfo& f) {
     std::string tip = f.doc;
@@ -37,6 +35,43 @@ std::string settings_field_tip(const FieldInfo& f) {
     }
     return tip;
 }
+
+// What the drawers ask, for the settings of the scene: all of it as the Inspector answers, but the edit.
+class SettingsHost final : public InspectorHost {
+public:
+    SettingsHost(InspectorHost& base, std::function<void(const std::string&, const InspectorChange&)> edit)
+        : base_(base), edit_(std::move(edit)) {}
+    toolui::ColorAt dropper() override { return base_.dropper(); }
+    std::span<const toolui::DropOption> asset_options(const std::string& type, bool looked,
+                                                      std::uint64_t& revision) override {
+        return base_.asset_options(type, looked, revision);
+    }
+    std::span<const toolui::DropOption> entities(std::uint64_t& revision) override { return base_.entities(revision); }
+    std::string entity_label(const std::string& id) override { return base_.entity_label(id); }
+    void show_entity(const std::string& id) override { base_.show_entity(id); }
+    void show_asset(const std::string& path) override { base_.show_asset(path); }
+    std::string asset_note(const std::string& type, const std::string& path) override {
+        return base_.asset_note(type, path);
+    }
+    Json full_value(const std::string& component, const std::string& field) override {
+        return base_.full_value(component, field);
+    }
+    FieldRange range(const std::string& component, const std::string& field, std::size_t from,
+                     std::size_t count) override {
+        return base_.range(component, field, from, count);
+    }
+    Result<Json> material_info(const std::string& path) override { return base_.material_info(path); }
+    void edit(const std::string&, const std::string& field, const InspectorChange& change) override {
+        edit_(field, change);
+    }
+    void named(const std::string& name, std::string_view node, bool enabled) override {
+        base_.named(name, node, enabled);
+    }
+
+private:
+    InspectorHost& base_;
+    std::function<void(const std::string&, const InspectorChange&)> edit_;
+};
 
 }  // namespace
 
@@ -127,176 +162,228 @@ bool Editor::tod_set_start_time(std::string* error) {
     return true;
 }
 
-void Editor::draw_time_of_day_section() {
-    // Open, Revert or another scene replaced the world while previewing: the preview belongs to the old one and ends, it is never
-    // posed again on the new scene at the old hour.
-    if (todUi_.active && todUi_.generation != world().scene_generation()) tod_close();
-    const bool has = !TimeOfDayPreview::driver(world()).is_null();
-    if (!has) {
-        if (todUi_.active || todPreview_.posed()) tod_close();
-        return;
+void Editor::declare_time_of_day(toolui::Ui& ui, InspectorHost& host) {
+    const Entity driver = TimeOfDayPreview::driver(world());
+    if (driver.is_null()) return;
+    LevelSections& s = level_state();
+    const ToolNamed named = [&host](std::string_view name, std::string_view node) {
+        host.named(std::string(name), node, true);
+    };
+    toolui::SectionProps head;
+    head.name = "editor.sceneRow.todTitle"_k;
+    head.tooltip = "editor.sceneRow.todTip"_k;
+    head.open = s.timeOfDayOpen;
+    tool_mark(ui, named, "tod:section", "tod");
+    const toolui::SectionResult section = toolui::section_begin(ui, "tod", head);
+    if (section.changed) {
+        s.timeOfDayOpen = section.open;
+        ui.invalidate();
     }
-    ImGui::PushID("timeofday");
-    const bool open = ImGui::CollapsingHeader("Time of day", ImGuiTreeNodeFlags_DefaultOpen);
-    settings_tip(
-        "Preview the day without changing the scene: the sun, the moon, the sky, the ambient light, the fog and the 2D "
-        "tint of the viewport follow the hour. Nothing is saved or put on the undo stack until you press Set as start "
-        "time. Hour events are not sent. The authored values are put back before a save; Play, Stop or closing the "
-        "section ends the "
-        "preview.");
-    if (!open) {
-        if (todUi_.active || todPreview_.posed()) tod_close();
-        ImGui::PopID();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        ImGui::TextDisabled("Stop the game to preview the day: the game runs its own clock.");
-        ImGui::PopID();
-        return;
-    }
-    // "Play the day": the hour moves by the real time of the frame times the speed.
-    if (todUi_.active && todUi_.play) {
-        keep_previewing();
-        double h = todUi_.hour + double(ImGui::GetIO().DeltaTime) * double(todUi_.speed);
-        h -= 24.0 * std::floor(h / 24.0);
-        todUi_.hour = h;
-        todUi_.dirtyPose = true;
-    }
-    const TimeOfDay* authored = world().get<TimeOfDay>(TimeOfDayPreview::driver(world()));
-    float hour = float(todUi_.active ? todUi_.hour : (authored ? double(authored->time) : 12.0));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Hour");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("00:00").x - 16.0f);
-    if (ImGui::SliderFloat("##hour", &hour, 0.0f, 24.0f, "%.2f h")) tod_preview(double(hour));
-    at_track("tod:hour");
-    settings_tip("The hour of the day, 0 to 24 (6.5 = half past six in the morning). Moving it starts the preview.");
-    ImGui::SameLine();
-    const int totalMinutes = int(std::floor(double(hour) * 60.0 + 0.5)) % (24 * 60);
-    ImGui::Text("%02d:%02d", totalMinutes / 60, totalMinutes % 60);
+    if (section.open && play_ != PlayState::Edit) {
+        panel_note(ui, "playing", "editor.sceneRow.todPlaying"_k);
+    } else if (section.open) {
+        const TimeOfDay* authored = world().get<TimeOfDay>(driver);
+        float hour = float(todUi_.active ? todUi_.hour : (authored ? double(authored->time) : 12.0));
+        tool_row(ui, "hour-row", "editor.sceneRow.hour"_k);
+        tool_mark(ui, named, "tod:hour", "hour");
+        if (tool_slider(ui, "hour", "editor.sceneRow.hour"_k, hour, 0.0f, 24.0f, 0.01, 2,
+                        "editor.sceneRow.hourTip"_k)) {
+            std::string err;
+            if (!tod_preview(double(hour), &err)) notify(err, 1);
+            ui.invalidate();
+        }
+        const int minutes = int(std::floor(double(hour) * 60.0 + 0.5)) % (24 * 60);
+        ui.text("clock", literal_text(std::format("{:02}:{:02}", minutes / 60, minutes % 60)),
+                toolui::TextLook{.tabular = true});
+        ui.close();
 
-    bool playDay = todUi_.play;
-    if (ImGui::Checkbox("Play the day", &playDay)) {
-        todUi_.play = playDay;
-        if (playDay && !todUi_.active) tod_preview(double(hour));
-    }
-    at_track("tod:play");
-    settings_tip(
-        "Advances the previewed hour every frame at the speed below. The scene and its clock are not changed.");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    ImGui::SliderFloat("##speed", &todUi_.speed, 0.05f, 24.0f, "%.2f game h/s", ImGuiSliderFlags_Logarithmic);
-    at_track("tod:speed");
-    settings_tip("Game hours that pass in one real second while the day plays (1 = a day in 24 seconds).");
+        bool playDay = todUi_.play;
+        tool_mark(ui, named, "tod:play", "play");
+        if (tool_check(ui, "play", "editor.sceneRow.playDay"_k, playDay, "editor.sceneRow.playDayTip"_k)) {
+            todUi_.play = playDay;
+            std::string err;
+            if (playDay && !todUi_.active && !tod_preview(double(hour), &err)) notify(err, 1);
+            ui.invalidate();
+        }
+        tool_row(ui, "speed-row", "editor.sceneRow.speed"_k);
+        tool_mark(ui, named, "tod:speed", "speed");
+        toolui::NumberFieldProps speed;
+        speed.name = "editor.sceneRow.speed"_k;
+        speed.value = double(todUi_.speed);
+        speed.min = 0.05;
+        speed.max = 24.0;
+        speed.decimals = 2;
+        speed.unit = "h/s";
+        speed.tooltip = "editor.sceneRow.speedTip"_k;
+        speed.layout = tool_field_layout();
+        if (const toolui::NumberFieldResult r = toolui::number_field(ui, "speed", speed); r.changed)
+            todUi_.speed = std::clamp(float(r.value), 0.05f, 24.0f);
+        ui.close();
 
-    const bool previewing = todUi_.active;
-    ImGui::BeginDisabled(!previewing);
-    if (ImGui::Button("Set as start time")) {
-        std::string err;
-        if (!tod_set_start_time(&err)) notify(err, 1);
+        const bool previewing = todUi_.active;
+        ui.row("buttons", panel_wrapping_row());
+        toolui::ButtonProps set;
+        set.name = "editor.sceneRow.setStart"_k;
+        set.tooltip = "editor.sceneRow.setStartTip"_k;
+        set.enabled = previewing;
+        set.reason = "editor.sceneRow.noPreview"_k;
+        tool_mark(ui, named, "tod:setstart", "setstart");
+        if (toolui::button(ui, "setstart", set).clicked) {
+            std::string err;
+            if (!tod_set_start_time(&err)) notify(err, 1);
+            ui.invalidate();
+        }
+        toolui::ButtonProps stop;
+        stop.name = "editor.sceneRow.stopPreview"_k;
+        stop.tooltip = "editor.sceneRow.stopPreviewTip"_k;
+        stop.enabled = previewing;
+        stop.reason = "editor.sceneRow.noPreview"_k;
+        tool_mark(ui, named, "tod:stop", "stop");
+        if (toolui::button(ui, "stop", stop).clicked) {
+            tod_close();
+            ui.invalidate();
+        }
+        ui.close();
+        if (previewing) {
+            tool_mark(ui, named, "tod:previewing", "previewing");
+            panel_note(ui, "previewing", "editor.sceneRow.previewing"_k);
+        }
     }
-    at_track("tod:setstart");
-    ImGui::EndDisabled();
-    settings_tip("Writes the previewed hour into TimeOfDay.time (the hour the game starts at): one undo step, the same "
-                 "as editing the field in the Inspector.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!previewing);
-    if (ImGui::Button("Stop preview")) tod_close();
-    at_track("tod:stop");
-    ImGui::EndDisabled();
-    settings_tip("Puts the scene's own values back (what is in the scene file).");
-    if (previewing) ImGui::TextDisabled("Previewing: the scene itself is not changed.");
-    // Pose (again) after a scrub, a step of the day or an edit that took the pose away.
-    if (todUi_.active && (todUi_.dirtyPose || !todPreview_.posed())) {
-        std::string err;
-        if (!tod_preview(todUi_.hour, &err)) notify(err, 1);
-    }
-    ImGui::PopID();
+    toolui::section_end(ui, section);
 }
 
-void Editor::draw_scene_settings_panel() {
-    first_floating_window(ImVec2(180, 60), ImVec2(430, 540));
-    if (!begin_panel("sceneSettings", "Scene settings")) {
-        ImGui::End();
-        return;
-    }
+void Editor::declare_scene_settings_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers) {
     const TypeInfo* type = TypeRegistry::global().find("SceneSettings");
-    if (!engine_ || !type) {
-        ImGui::TextDisabled("Open a project to edit the settings of its scene.");
-        ImGui::End();
+    if (!engine_ || !type) return;
+    LevelSections& s = level_state();
+    toolui::SectionProps head;
+    head.name = "editor.panel.sceneSettings"_k;
+    head.open = s.settingsOpen;
+    host.named("sset:section", ui.child_id("fold"), true);
+    const toolui::SectionResult section = toolui::section_begin(ui, "fold", head);
+    if (section.changed) {
+        s.settingsOpen = section.open;
+        ui.invalidate();
+    }
+    if (!section.open) {
+        toolui::section_end(ui, section);
         return;
     }
-    ImGui::TextDisabled("The settings of the whole scene. Every change is one undo step.");
-    draw_play_banner(*this);
-    draw_time_of_day_section();
-    static const Json defaults = settings_defaults(*type);
-    const Json cur = settings_values(*type, &world().settings());
+    panel_note(ui, "intro", "editor.sceneRow.settingsNote"_k);
+    if (play_ != PlayState::Edit) panel_note(ui, "playing", "editor.sceneRow.playNote"_k, false, true, false);
+    declare_time_of_day(ui, host);
 
-    for (const SettingsGroup& g : settings_groups(*type)) {
-        ImGui::PushID(g.title.c_str());
-        const bool open = ImGui::CollapsingHeader(g.title.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
-        settings_tip(g.hint);
-        if (open && ImGui::BeginTable("##fields", 2, ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.66f);
-            for (const FieldInfo* fp : g.fields) {
-                const FieldInfo& f = *fp;
-                const std::string key = "SceneSettings." + f.name;
-                const Json value = cur.contains(f.name) ? cur[f.name] : Json(nullptr);
-                const bool changed = cur.contains(f.name) && defaults.contains(f.name) && value != defaults[f.name];
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::AlignTextToFramePadding();
-                ImGui::PushID(f.name.c_str());
-                ImGui::TextUnformatted((f.name + (changed ? " *" : "")).c_str());
-                at_track("sset:label:" + f.name);
-                settings_tip(settings_field_tip(f) + (changed ? "\nChanged from the default." : "\nThe default."));
-                ImGui::PopID();
-                ImGui::TableSetColumnIndex(1);
-                if (!material_field_of_params(f.name).empty()) {
-                    draw_material_params(kNullEntity, cur, "SceneSettings", f.name);
-                } else {
-                    Json out;
-                    if (draw_field_widget(key, f, value, f.readOnly, out)) scene_settings_edit(f.name, out);
+    static const Json defaults = settings_defaults(*type);
+    static const Json kNone;
+    Json current = settings_values(*type, &world().settings());
+    if (current != s.values) {
+        s.values = std::move(current);
+        ++s.readAt;
+    }
+    const Json& values = s.values;
+    SettingsHost settings(host, [this](const std::string& field, const InspectorChange& change) {
+        if (change.value) {
+            Json next = *change.value;
+            const bool params = !material_field_of_params(field).empty() && next.is_object();
+            if (change.parts != 0 && next.is_array()) {  // the numbers of a vector that were not given stay
+                const Json now = settings_values(*TypeRegistry::global().find("SceneSettings"), &world().settings());
+                if (now.contains(field) && now.at(field).is_array() && now.at(field).size() == next.size())
+                    for (std::size_t i = 0; i < next.size(); ++i)
+                        if ((change.parts & (1u << i)) == 0) next[i] = now.at(field)[i];
+            }
+            scene_settings_edit(field, next, params);
+        }
+        if (change.done) lastEditKey_.clear();  // what comes next is another undo step
+    });
+    const auto value_of = [&values](std::string_view name) -> const Json* {
+        const auto found = values.find(std::string(name));
+        return found == values.end() ? nullptr : &*found;
+    };
+
+    for (const SettingsGroup& group : settings_groups(*type)) {
+        toolui::SectionProps fold;
+        fold.name = literal_text(group.title);
+        fold.tooltip = literal_text(group.hint);
+        fold.open = !s.closedGroups.contains(group.title);
+        const std::string key = "group-" + group.title;
+        const toolui::SectionResult open = toolui::section_begin(ui, key, fold);
+        if (open.changed) {
+            if (open.open)
+                s.closedGroups.erase(group.title);
+            else
+                s.closedGroups.insert(group.title);
+            ui.invalidate();
+        }
+        for (const FieldInfo* info : group.fields) {
+            if (!open.open) break;
+            const FieldInfo& f = *info;
+            const std::string path = "SceneSettings." + f.name;
+            const Json* found = value_of(f.name);
+            const Json& value = found ? *found : kNone;
+            const bool changed = found && defaults.contains(f.name) && value != defaults.at(f.name);
+            const std::string rowId = ui.child_id(f.name);
+            host.named("sset:label:" + f.name, rowId + "/name", true);
+            toolui::FormRowProps props;
+            props.name = literal_text(f.name);
+            props.changed = changed;
+            props.resettable = changed;
+            const std::string tip = settings_field_tip(f) + "\n" +
+                                    ui.strings().resolve(changed ? "editor.sceneRow.changed"_k
+                                                                 : "editor.sceneRow.default"_k);
+            props.tooltip = literal_text(tip);
+            const auto control = [&] {
+                const FieldMix mix{};
+                InspectorField field{ui, settings, path, *type, f, value, mix, !f.readOnly, "", tip, s.readAt};
+                field.sibling = value_of;
+                const InspectorChange change = draw_inspector_field(drawers, field);
+                if ((change.value || change.done) && !f.readOnly) settings.edit(type->name, f.name, change);
+            };
+            if (changed) host.named("sset:reset:" + f.name, rowId + "/reset", true);
+            bool reset = false;
+            if (material_field_of_params(f.name).empty()) {
+                reset = toolui::form_row(ui, f.name, props, control).reset;
+            } else {
+                // The params of a material are rows of their own: the whole width, under their field's name.
+                reset = toolui::form_row(ui, f.name, props, [] {}).reset;
+                toolui::Layout column;
+                column.gap = toolui::Space::X4;
+                ui.column("params-" + f.name, column);
+                control();
+                ui.close();
+            }
+            if (reset) {
+                scene_settings_reset(f.name);
+                ui.invalidate();
+            }
+            if (f.name == "skyMaterial" && value.is_string() && !value.get_ref<const std::string&>().empty()) {
+                const std::string& material = value.get_ref<const std::string&>();
+                // The renderer builds a material a frame or two after it is named: one more look, then none.
+                std::size_t key2 = std::hash<std::string>{}(material) ^ std::size_t(files_revision());
+                if (key2 != s.noteKey) {
+                    s.noteKey = key2;
+                    ui.wake_in(0.6);
                 }
-                if (f.name == "skyMaterial" && value.is_string() && !value.get<std::string>().empty()) {
-                    const std::string path = value.get<std::string>();
-                    if (assetReportAt_ + 0.5 < time_ || assetReport_.is_null()) {
-                        assetReportAt_ = time_;
-                        assetReport_ =
-                            engine_ && engine_->renderer() ? engine_->renderer()->asset_report() : Json::object();
-                    }
-                    const MaterialInfoEntry& info = material_info_for(path);
-                    const SkyMaterialNote note =
-                        sky_material_note(path, info.info, info.error, material_build_error(assetReport_, path));
-                    if (note.level != SkyMaterialNote::Level::None) {
-                        const ImVec4 colour = note.level == SkyMaterialNote::Level::Error     ? kStatusFailed
-                                              : note.level == SkyMaterialNote::Level::Warning ? kStatusWarn
-                                                                                              : kStatusReady;
-                        ImGui::PushStyleColor(ImGuiCol_Text, colour);
-                        ImGui::TextWrapped("%s", note.text.c_str());
-                        ImGui::PopStyleColor();
-                        at_track("sset:note");
-                    }
+                if (assetReportAt_ + 0.5 < time_ || assetReport_.is_null()) {
+                    assetReportAt_ = time_;
+                    assetReport_ = engine_->renderer() ? engine_->renderer()->asset_report() : Json::object();
                 }
-                if (auto it = inspErrors_.find(key); it != inspErrors_.end()) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, kStatusFailed);
-                    ImGui::TextWrapped("%s", it->second.c_str());
-                    ImGui::PopStyleColor();
-                }
-                if (changed) {
-                    ImGui::PushID(f.name.c_str());
-                    if (ImGui::SmallButton("Reset")) scene_settings_reset(f.name);
-                    at_track("sset:reset:" + f.name);
-                    settings_tip("Back to the default (an undo step: Undo brings the value back).");
-                    ImGui::PopID();
+                const MaterialInfoEntry& entry = material_info_for(material);
+                const SkyMaterialNote note =
+                    sky_material_note(material, entry.info, entry.error, material_build_error(assetReport_, material));
+                if (note.level != SkyMaterialNote::Level::None) {
+                    host.named("sset:note", ui.child_id("sky-note"), true);
+                    panel_note(ui, "sky-note", literal_text(note.text), note.level == SkyMaterialNote::Level::Error,
+                               true, false);
                 }
             }
-            ImGui::EndTable();
+            if (const auto error = inspErrors_.find(path); error != inspErrors_.end()) {
+                host.named("sset:error:" + f.name, ui.child_id("error-" + f.name), true);
+                panel_note(ui, "error-" + f.name, literal_text(error->second), true);
+            }
         }
-        ImGui::PopID();
+        toolui::section_end(ui, open);
     }
-    ImGui::End();
+    toolui::section_end(ui, section);
 }
 
 }  // namespace fa::editor

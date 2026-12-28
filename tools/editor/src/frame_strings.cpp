@@ -83,7 +83,7 @@ Json frame_strings() {
             {"probes", "Show light probes"},
             {"probesTip", "Draws the probes of every LightProbeGroup in the 3D viewport (a sphere coloured by "
                           "the light it baked, grey before a bake or after the group was edited, a red cross "
-                          "inside geometry); LightProbeGroup.showGizmo hides one group. The Lightmap panel's "
+                          "inside geometry); LightProbeGroup.showGizmo hides one group. The Lightmap section's "
                           "\"Show probes\" is the same switch"},
             {"navmesh", "Show navmesh"},
             {"navmeshTip", "Draws the walkable cells of every NavMesh3D (green; red where a moving obstacle "
@@ -779,6 +779,7 @@ Json frame_strings() {
             {"noMatch", "No entity matches."},
             {"emptySpace", "Below the entities"},
             {"emptySpaceTip", "Drop an entity here to move it to the top level. Right-click to create one."},
+            {"levelTip", "The level itself: its Scene settings and Lightmap are in the Inspector."},
             {"menu", "Entity"},
             {"attachTitle", "Attach to bone"},
             {"attachNone", "No entity has a glTF model with bones to hang it from."},

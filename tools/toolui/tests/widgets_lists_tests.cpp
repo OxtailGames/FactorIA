@@ -113,6 +113,21 @@ TEST_CASE("list: 100,000 rows declare only the ones seen") {
     CHECK(l.chosen() == "k0");
 }
 
+TEST_CASE("list: with a row of the host over it, Home and Up on the first row go to it instead") {
+    int left = 0;
+    Listed l(5, [&](ListProps& props) { props.above = [&left] { ++left; }; });
+    l.click("k2");
+    l.press(UiKey::Up);
+    CHECK(left == 0);
+    CHECK(l.selection.cursor == "k1");
+    l.press(UiKey::Up);
+    l.press(UiKey::Up);
+    CHECK(left == 1);
+    CHECK(l.selection.cursor == "k0");
+    l.press(UiKey::Home);
+    CHECK(left == 2);
+}
+
 TEST_CASE("list: the pointer selects one, ranges and toggles, and the empty space clears") {
     Listed l(5);
     l.click("k1");

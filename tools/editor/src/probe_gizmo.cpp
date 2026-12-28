@@ -1,8 +1,8 @@
-// The viewport gizmo of LightProbeGroup (View button > Show light probes, the Lightmap panel's "Show probes", and LightProbeGroup.showGizmo on each
+// The viewport gizmo of LightProbeGroup (View button > Show light probes, the Lightmap section's "Show probes", and LightProbeGroup.showGizmo on each
 // group): one small sphere per probe, coloured by the light it baked (the SH's irradiance for an upward normal), a grey one before the first
 // bake or when the group was edited after it, and a red cross for a probe that lies inside geometry (the renderer ignores it). At most 2048
 // probes are drawn in all (a stride over every group), none behind the camera. Nothing here reads a file on the UI thread except
-// Renderer::light_probes, which loads the probe file the renderer itself needs, once. refresh_probe_cache also tells the Lightmap panel
+// Renderer::light_probes, which loads the probe file the renderer itself needs, once. refresh_probe_cache also tells the Lightmap section
 // which groups changed since the bake.
 #include <algorithm>
 #include <cmath>
