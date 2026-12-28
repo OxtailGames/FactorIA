@@ -125,6 +125,9 @@ the six captures: `rtProbesPerFrame` (1 to 64, default 16; 64 over all grids tog
 and `resolution`, `probesPerFrame`, `showTags` and `hideTags` are not used by the rays (they see the traced scene of ray tracing). `render.gi_grid`
 says `updatedBy: "rays"`. Without a device that traces, the captures above keep working.
 
+Without ray-tracing hardware and without a grid to place, `SceneSettings.softwareRays` traces a bounce of diffuse light through
+distance fields of the scene (docs/SOFTWARE_RAYS.md). Use it or the probes in a scene, not both.
+
 ## Not done yet
 
 Baked probes are not updated at run time (a moving light or a destroyed wall does not change them: bake again, or use a `RealtimeGI` grid), a

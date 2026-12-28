@@ -37,6 +37,9 @@ class ShellsRenderer;
 class OceanFft;
 class Ssgi;
 class AssetVirtual;
+namespace soft {
+class ClipWorld;
+}
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
 struct TransientPoolStats {
@@ -399,6 +402,7 @@ struct RendererTestAccess {
     static bool gi2d_read(Renderer& r, int slot, int which, std::vector<float>& out, std::string* error);
     static render::Gi2dFieldInfo gi2d_info(Renderer& r, int slot);
     static int gi2d_slots_in_use(Renderer& r);
+    static const render::soft::ClipWorld* software_world(Renderer& r);
 };
 
 namespace render {
@@ -408,6 +412,8 @@ inline Gpu* renderer_gpu(Renderer& r) { return RendererTestAccess::gpu(r); }
 // The frame graph of the last frame the renderer drew (frame_graph.h; every job of the frame is in it, its passes named
 // "<job>/<pass>"); null before init.
 inline const FrameGraph* renderer_frame_graph(Renderer& r) { return RendererTestAccess::frame_graph(r); }
+// The CPU side of the software rays' world; null while nothing of it is made.
+inline const soft::ClipWorld* renderer_software_world(Renderer& r) { return RendererTestAccess::software_world(r); }
 inline TransientPoolStats renderer_transient_stats(Renderer& r) { return RendererTestAccess::transient_stats(r); }
 inline ShadowRowsStats renderer_shadow_rows_stats(Renderer& r) { return RendererTestAccess::shadow_rows_stats(r); }
 inline SkyBuilds renderer_sky_builds(Renderer& r) { return RendererTestAccess::sky_builds(r); }

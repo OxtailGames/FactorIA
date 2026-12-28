@@ -173,7 +173,9 @@ void Renderer::Impl::rt_begin_frame() {
         rtManyHistory.clear();
         if (gpu.has_device() && !rtEffects.empty()) rtEffects.release(gpu);
         if (gpu.has_device() && !rtGi.empty()) rtGi.release(gpu);
-        if (gpu.has_device() && (rtDenoiser.shaders_made() || rtDenoiser.history_image_count() > 0))
+        if (softRays.active())
+            rtDenoiser.sweep(postSerial + 1);  // the software rays use it too
+        else if (gpu.has_device() && (rtDenoiser.shaders_made() || rtDenoiser.history_image_count() > 0))
             rtDenoiser.release();
     } else {
         rtEffects.sweep(gpu, frameSerial + 1);

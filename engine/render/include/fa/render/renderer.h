@@ -53,6 +53,7 @@
 #include "fa/render/texture_streaming_settings.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
+#include "fa/render/software_rays.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
@@ -112,8 +113,11 @@ enum class DebugView : std::uint8_t {
     Overdraw,
     Cost,
     UvDensity,
-    ProbeVolumes,  // M126.2b: the level of the ProbeVolume brick each pixel reads, the probes in use (pv_read.glsl)
-    VirtualPages   // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
+    ProbeVolumes,     // M126.2b: the level of the ProbeVolume brick each pixel reads, the probes in use (pv_read.glsl)
+    VirtualPages,     // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
+    SoftwareFields,   // software rays: what a ray from the camera hits in the distance fields, its normal as a colour
+    SoftwareClipmap,  // the same march through the clipmaps alone, coloured by level
+    SoftwareCache     // the lit points where those rays land
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -855,6 +859,15 @@ public:
     render::TextureStreamingStats texture_streaming_stats() const;
     // Virtual textures (import "virtual", docs/assets/ASSETS_VIRTUAL_TEXTURES.md): their pages and atlases.
     render::VirtualTextureStats virtual_texture_stats() const;
+    // What the software rays (SceneSettings.softwareRays) did.
+    render::SoftwareRaysStats software_rays_stats() const;
+    // The distance fields the software rays trace are made on jobs. `exact` (the default: a replay, a headless run) waits
+    // for them in the frame that asks, so the same calls give the same pictures on every machine; false, what the runtime
+    // sets for a game in a window, never waits. A capture asks software_rays_loading(), then finish_software_rays() and
+    // draws again until nothing is left.
+    void set_software_rays_exact(bool exact);
+    bool software_rays_loading() const;
+    void finish_software_rays();
     // Reads ahead the pages of the part `uv` = {u0, v0, u1, v1} of the virtual texture at `path`, at mip `level` (below 0:
     // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual. False
     // when its page file is not made yet (the area waits for it).

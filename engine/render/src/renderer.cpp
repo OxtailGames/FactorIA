@@ -849,6 +849,8 @@ void Renderer::shutdown() {
         im.sceneFx.release();
         im.taa.release();
         im.ssgi.release();
+        im.softRays.release();
+        im.rtDenoiser.release();  // the software rays use it in players with no ray tracing
         im.spatial.release();
         im.latency.detach();  // the low-latency SDK's context goes before the device does
         if (feature_on(player_features(), Feature::Upscalers)) {
@@ -1795,6 +1797,9 @@ bool RendererTestAccess::geo_cache_bounds(Renderer& r, const World& world, Entit
 }
 render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
+const render::soft::ClipWorld* RendererTestAccess::software_world(Renderer& r) {
+    return r.impl_ ? r.impl_->softRays.world() : nullptr;
+}
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
     render::TransientPoolStats out;
     if (r.impl_ && r.impl_->transients) {
@@ -1851,6 +1856,9 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::UvDensity, "uvDensity", "Texel density"},
     {DebugView::ProbeVolumes, "probeVolumes", "Probe volumes"},
     {DebugView::VirtualPages, "virtualPages", "Virtual texture pages"},
+    {DebugView::SoftwareFields, "softwareFields", "Software rays: fields"},
+    {DebugView::SoftwareClipmap, "softwareClipmap", "Software rays: clipmap"},
+    {DebugView::SoftwareCache, "softwareCache", "Software rays: lit points"},
 };
 }  // namespace
 
@@ -2367,6 +2375,20 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
 
 bool Renderer::preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level) {
     return !impl_ || !impl_->assets || impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
+}
+
+render::SoftwareRaysStats Renderer::software_rays_stats() const {
+    return impl_ ? impl_->softRays.stats() : render::SoftwareRaysStats{};
+}
+
+void Renderer::set_software_rays_exact(bool exact) {
+    if (impl_) impl_->softRays.set_exact(exact);
+}
+
+bool Renderer::software_rays_loading() const { return impl_ && impl_->softRays.loading(); }
+
+void Renderer::finish_software_rays() {
+    if (impl_) impl_->softRays.finish();
 }
 
 render::VirtualTextureStats Renderer::virtual_texture_stats() const {

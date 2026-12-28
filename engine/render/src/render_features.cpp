@@ -315,6 +315,11 @@ std::vector<FeatureDef> build_table() {
          "Shadows of spot lights: one perspective tile in the shadow atlas, with the same budget and filters "
          "(M73.2b).",
          nullptr},
+        {"softwareRays", "compute+depth+half",
+         "Software rays (SceneSettings.softwareRays, M126.3): distance fields of the scene traced in compute shaders "
+         "for bounced diffuse light without ray tracing hardware. Needs compute shaders and RGBA16F images that "
+         "they write (computeShaders: D3D11, D3D12, Vulkan, Metal, OpenGL 4.3).",
+         nullptr},
         {"virtualShadows", "float32+compute",
          "Virtual shadow maps (SceneSettings.shadowMethod \"virtual\", M127): the maps of the sun and of the point, "
          "spot and area lights in pages of 128 texels; only the pages the screen's depth asks for exist, and they "
@@ -827,6 +832,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"iesProfiles", Feature::Lighting3D},
     {"lightProbes", Feature::Lighting3D},
     {"cascadedShadows", Feature::Lighting3D},
+    {"softwareRays", Feature::Lighting3D},
     {"virtualShadows", Feature::Lighting3D},
     {"virtualTextures", Feature::Mesh3D},
     {"translucentShadows", Feature::Lighting3D},

@@ -7438,7 +7438,18 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("skidMarkPoints", &SceneSettings::skidMarkPoints,
                "Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. "
                "4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, \"Feel\").")
-        .range(0, 20000);
+        .range(0, 20000)
+        .enum_field(
+            "softwareRays", &SceneSettings::softwareRays, {"off", "on", "high"},
+            "Bounced light traced in compute shaders through distance fields of the scene, on a GPU with no ray "
+            "tracing hardware: a diffuse gather that replaces the ambient light where the camera "
+            "sees it, from lit points that hold the sun, the point and spot lights, emissive surfaces and one more "
+            "bounce. off (default) = nothing is built and nothing changes. on = meshes that stand still in their "
+            "shape and the terrain are in the traced world (import setting distanceField), one ray for each 4x4 "
+            "pixels a frame; it costs GPU time every frame and about 80 MB of GPU memory at 1080p. high = one ray "
+            "for each 2x2 pixels: less noise, more GPU time. Needs compute shaders (render.supports softwareRays); not "
+            "used in XR "
+            "eyes. docs/SOFTWARE_RAYS.md.");
 
     // M103.4: fog-of-war memory of one viewer.
     r.add<TileMemory>(

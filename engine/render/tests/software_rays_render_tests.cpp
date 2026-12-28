@@ -1,0 +1,488 @@
+// M126.3: the software rays (src/soft_rays.cpp, shaders/softrays.glsl, SceneSettings.softwareRays).
+//
+// The scene is a closed box 6 x 3 x 6 m (walls 30 cm thick, outside it) seen from inside, with a camera that looks down at the floor.
+// Everything in gamma colour space, so a pixel is albedo * light + emissive as written.
+#include "test_util.h"
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "../../audio/tests/alloc_counter.h"
+#include "fa/scene/mesh_store.h"
+#include "frame_graph.h"
+#include "renderer_test_access.h"
+
+using namespace fa;
+using namespace fa::test;
+
+namespace {
+
+// A renderer of its own on the test GPU, at 160x90 design pixels: every case starts without any history.
+struct Own {
+    Gfx& g;
+    Renderer r;
+    bool ok = false;
+    std::string error;
+    explicit Own(Gfx& gx) : g(gx) {
+        RendererDesc d;
+        d.designWidth = 160;
+        d.designHeight = 90;
+        d.headless = true;
+        d.adoptContext = true;
+        ok = r.init(d, g.gpu.environment(), &error);
+    }
+    ~Own() { r.shutdown(); }
+    Own(const Own&) = delete;
+    Own& operator=(const Own&) = delete;
+    void frame(World& w) {
+        r.begin_frame();
+        r.render_world(w, 1.0f / 60.0f);
+        r.end_frame();
+        g.gpu.end_frame();
+    }
+    Image draw(World& w, int frames = 1) {
+        for (int i = 0; i < frames; ++i) frame(w);
+        Image img;
+        std::string err;
+        const bool captured = r.capture(img, &err);
+        INFO("capture error: " << err);
+        REQUIRE(captured);
+        return img;
+    }
+    // Draws until the world is composed and every page's lit points rest; the frames it took.
+    int settle(World& w, int most = 600) {
+        for (int i = 1; i <= most; ++i) {
+            frame(w);
+            const render::SoftwareRaysStats s = r.software_rays_stats();
+            if (i >= 8 && s.pending == 0 && s.unsettled == 0 && s.lightPages == 0 && !r.software_rays_loading())
+                return i;
+        }
+        return most + 1;
+    }
+    int passes(const std::string& part) {
+        const render::FrameGraph* graph = render::renderer_frame_graph(r);
+        REQUIRE(graph != nullptr);
+        int n = 0;
+        for (const std::string& s : graph->order_names())
+            if (s.find(part) != std::string::npos) ++n;
+        return n;
+    }
+};
+
+bool supported(Gfx& g) {
+    const bool yes = g.renderer.supports("softwareRays");
+    if (!yes) MESSAGE("skipped: this backend does not run softwareRays (render.supports)");
+    return yes;
+}
+
+// The mean brightness of a 20 x 10 window, in 8-bit levels.
+double level(const Image& img, int cx, int cy) {
+    double sum = 0.0;
+    for (int y = cy - 5; y < cy + 5; ++y)
+        for (int x = cx - 10; x < cx + 10; ++x) {
+            const Color c = img.pixel(x, y);
+            sum += (c.r + c.g + c.b) / 3.0 * 255.0;
+        }
+    return sum / 200.0;
+}
+
+Entity add_box(World& w, const char* name, Vec3 pos, Vec3 scale, float albedo, float emissive = 0.0f) {
+    Entity e = make(w, name, pos);
+    w.get<Transform>(e)->scale = scale;
+    auto& m = w.add<MeshRenderer>(e);
+    m.mesh = "cube";
+    m.color = Color{albedo, albedo, albedo, 1};
+    m.emissive = Color{emissive, emissive, emissive, 1};
+    m.roughness = 1.0f;
+    return e;
+}
+
+struct Room {
+    World w;
+    Entity cam = kNullEntity, lid = kNullEntity;
+    explicit Room(float ambient = 0.4f, float albedo = 0.8f, float emissive = 0.0f, bool closed = true) {
+        const Color c{ambient, ambient, ambient, 1.0f};
+        w.settings().colorSpace = ColorSpace::Gamma;
+        w.settings().ambientLight = w.settings().skyColor = w.settings().horizonColor = c;
+        w.settings().softwareRays = SoftwareRays::On;
+        cam = make(w, "cam", {1.5f, 2.0f, 2.8f});
+        w.get<Transform>(cam)->rotation = {-40, 0, 0};
+        auto& camera = w.add<Camera>(cam);
+        camera.projection = Projection::Perspective;
+        camera.fov = 60.0f;
+        camera.clearColor = Color{0, 0, 0, 1};
+        add_box(w, "floor", {0, -0.15f, 0}, {6.6f, 0.3f, 6.6f}, albedo, emissive);
+        if (!closed) return;
+        lid = add_box(w, "ceiling", {0, 3.15f, 0}, {6.6f, 0.3f, 6.6f}, albedo, emissive);
+        add_box(w, "left", {-3.15f, 1.5f, 0}, {0.3f, 3, 6.6f}, albedo, emissive);
+        add_box(w, "right", {3.15f, 1.5f, 0}, {0.3f, 3, 6.6f}, albedo, emissive);
+        add_box(w, "back", {0, 1.5f, -3.15f}, {6.6f, 3, 0.3f}, albedo, emissive);
+        add_box(w, "front", {0, 1.5f, 3.15f}, {6.6f, 3, 0.3f}, albedo, emissive);
+    }
+};
+
+// Where the floor shows in the picture (the camera is in the half x > 0 and sees the floor of that half there).
+constexpr int kFloorX = 95, kFloorY = 60;
+
+}  // namespace
+
+TEST_CASE("software rays: off costs nothing") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room;
+    room.w.settings().softwareRays = SoftwareRays::Off;
+    const Image off = own.draw(room.w, 4);
+    CHECK_FALSE(own.r.software_rays_stats().on);
+    CHECK(own.r.software_rays_stats().gpuBytes == 0);
+    CHECK(render::renderer_software_world(own.r) == nullptr);
+    CHECK(own.passes("soft") == 0);
+    CHECK(level(off, kFloorX, kFloorY) == doctest::Approx(0.8 * 0.4 * 255.0).epsilon(0.05));  // the ambient light
+}
+
+TEST_CASE("software rays: under an open uniform sky the traced light is the ambient light") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room(0.4f, 0.8f, 0.0f, false);
+    const Image on = own.draw(room.w, 30);
+    const double measured = level(on, 80, 60);
+    MESSAGE("open floor " << measured << ", ambient " << 0.8 * 0.4 * 255.0);
+    CHECK(measured == doctest::Approx(0.8 * 0.4 * 255.0).epsilon(0.08));
+    room.w.settings().softwareRays = SoftwareRays::High;  // a ray for each 2x2 pixels: more rays, the same light
+    const double fine = level(own.draw(room.w, 30), 80, 60);
+    CHECK(fine == doctest::Approx(0.8 * 0.4 * 255.0).epsilon(0.08));
+}
+
+TEST_CASE("software rays: a closed room is dark, and a still one settles to nothing done") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room;
+    const int frames = own.settle(room.w);
+    const Image on = own.draw(room.w);
+    MESSAGE("settled in " << frames << " frames");
+    CHECK(frames <= 600);
+    MESSAGE("closed floor " << level(on, kFloorX, kFloorY));
+    CHECK(level(on, kFloorX, kFloorY) < 12.0);  // 82 with the ambient light alone
+    const render::SoftwareRaysStats s = own.r.software_rays_stats();
+    CHECK(s.on);
+    CHECK(s.instances == 6);  // the six faces
+    CHECK(s.pages > 0);
+    CHECK(s.pending == 0);
+    CHECK(s.updated == 0);
+    CHECK(s.lightPages == 0);
+    CHECK(s.unsettled == 0);
+    CHECK(s.dropped == 0);
+    CHECK(own.passes("soft-gather") == 1);
+}
+
+TEST_CASE("software rays: a furnace, every face giving 0.2 and reflecting half, ends at 0.4") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room(0.1f, 0.5f, 0.2f);
+    own.settle(room.w);
+    const Image on = own.draw(room.w, 16);
+    const double measured = level(on, kFloorX, kFloorY);
+    MESSAGE("furnace floor " << measured << ", expected " << 0.4 * 255.0);
+    // 64 without the effect (0.5 * 0.1 + 0.2); the emissive light and every bounce of it end at 0.2 / (1 - 0.5).
+    CHECK(measured == doctest::Approx(0.4 * 255.0).epsilon(0.12));
+}
+
+TEST_CASE("software rays: a 5 cm wall holds the light back, without it the room lights, and the lamp can move") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room;
+    const Entity wall = add_box(room.w, "divider", {0, 1.5f, 0}, {0.05f, 3, 6}, 0.8f);
+    const Entity lamp = add_box(room.w, "lamp", {-1.5f, 2.9f, 0}, {2, 0.1f, 4}, 0.0f, 1.0f);
+    room.w.get<MeshRenderer>(lamp)->emissiveStrength = 4.0f;
+    const double shut = level(own.draw(room.w, 60), kFloorX, kFloorY);
+    CHECK(shut < 14.0);
+
+    room.w.get<Transform>(lamp)->position.x = 1.5f;  // into the camera's half
+    const double near_lamp = level(own.draw(room.w, 60), kFloorX, kFloorY);
+    CHECK(near_lamp > shut + 40.0);
+    room.w.get<Transform>(lamp)->position.x = -1.5f;
+    const double gone = level(own.draw(room.w, 180), kFloorX, kFloorY);
+    CHECK(gone < 14.0);  // and nothing of it stays behind
+
+    room.w.destroy(wall);
+    const double soon = level(own.draw(room.w, 30), kFloorX, kFloorY);
+    const double open = level(own.draw(room.w, 60), kFloorX, kFloorY);
+    MESSAGE("divider " << shut << ", lamp on this side " << near_lamp << ", and gone again " << gone
+                       << ", wall removed: after 30 frames " << soon << ", after 90 " << open);
+    CHECK(open > shut + 30.0);
+    CHECK(soon > shut + 0.6 * (open - shut));
+}
+
+// The picture's own direct light has no shadows here, so what the effect adds on the floor is the bounce alone: it shows which
+// surfaces the lit points found lit, with a shadow that the fields cast.
+TEST_CASE("software rays: a lamp and the sun light the bounce only where nothing is in the way") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    for (const LightType type : {LightType::Point, LightType::Directional}) {
+        INFO("light type " << int(type));
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        Room room(0.0f);
+        const Entity lamp = make(room.w, "lamp", {0.5f, 2.0f, -1.0f});
+        room.w.get<Transform>(lamp)->rotation = {-90, 0, 0};  // the sun from straight above
+        Light& light = room.w.add<Light>(lamp);
+        light.type = type;
+        light.range = 12.0f;
+        light.intensity = 0.8f;
+        const auto added = [&] {
+            room.w.settings().softwareRays = SoftwareRays::Off;
+            const double off = level(own.draw(room.w, 4), kFloorX, kFloorY);
+            room.w.settings().softwareRays = SoftwareRays::On;
+            const double on = level(own.draw(room.w, 80), kFloorX, kFloorY);
+            MESSAGE("off " << off << ", on " << on);
+            return on - off;
+        };
+        // Outside the closed room: over the ceiling.
+        room.w.get<Transform>(lamp)->position = {0.5f, 5.0f, -1.0f};
+        const double outside = added();
+        // Inside it (the sun: with the ceiling gone).
+        if (type == LightType::Directional)
+            room.w.destroy(room.lid);
+        else
+            room.w.get<Transform>(lamp)->position = {0.5f, 2.0f, -1.0f};
+        const double inside = added();
+        MESSAGE("bounce with the light outside " << outside << ", with it inside " << inside);
+        CHECK(std::abs(outside) < 4.0);
+        CHECK(inside > 12.0);
+    }
+}
+
+TEST_CASE("software rays: two views, and the three debug views") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room;
+    room.w.get<Camera>(room.cam)->viewport = Rect{0, 0, 0.5f, 1};
+    const Entity second = make(room.w, "second", {-1.5f, 2.0f, 2.8f});
+    room.w.get<Transform>(second)->rotation = {-40, 0, 0};
+    auto& camera = room.w.add<Camera>(second);
+    camera = *room.w.get<Camera>(room.cam);
+    camera.viewport = Rect{0.5f, 0, 0.5f, 1};
+    camera.depth = 1;
+    own.settle(room.w);
+    const Image two = own.draw(room.w);
+    CHECK(level(two, 40, kFloorY) < 14.0);
+    CHECK(level(two, 120, kFloorY) < 14.0);
+    // One world for the views of the main picture, composed round the first camera: the other view and a capture of a
+    // camera in another place neither empty it nor compose it again.
+    room.w.get<Transform>(second)->position = {60.0f, 2.0f, 2.8f};
+    own.settle(room.w);
+    const render::SoftwareRaysStats still = own.r.software_rays_stats();
+    Renderer::CameraCapture spec;
+    spec.camera = second;
+    spec.width = 64;
+    spec.height = 36;
+    Image other;
+    std::string error;
+    REQUIRE_MESSAGE(own.r.capture_camera(room.w, spec, other, &error), error);
+    own.frame(room.w);
+    CHECK(own.r.software_rays_stats().updated == 0);
+    CHECK(own.r.software_rays_stats().pending == 0);
+    CHECK(own.r.software_rays_stats().lightPages == 0);
+    CHECK(own.r.software_rays_stats().pages == still.pages);
+    room.w.get<Transform>(second)->position = {-1.5f, 2.0f, 2.8f};
+
+    // The debug views build the world even with the setting off.
+    room.w.settings().softwareRays = SoftwareRays::Off;
+    std::vector<Image> views;
+    for (DebugView view : {DebugView::SoftwareFields, DebugView::SoftwareClipmap, DebugView::SoftwareCache}) {
+        own.r.set_debug_view(view);
+        views.push_back(own.draw(room.w, view == DebugView::SoftwareCache ? 30 : 4));
+    }
+    CHECK(level(views[0], 40, kFloorY) > 40.0);  // normals as colours
+    CHECK(level(views[1], 40, kFloorY) > 40.0);  // the level's tint
+    CHECK(level(views[2], 40, kFloorY) < 14.0);  // no lamp: the lit points are dark
+    const Color fields = views[0].pixel(40, kFloorY), clipmap = views[1].pixel(40, kFloorY);
+    CHECK(std::abs(fields.r - clipmap.r) + std::abs(fields.g - clipmap.g) + std::abs(fields.b - clipmap.b) > 0.1f);
+}
+
+TEST_CASE("software rays: meshes that come and go leave the world as it was") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room;
+    own.draw(room.w, 30);
+    const render::SoftwareRaysStats before = own.r.software_rays_stats();
+    std::vector<Entity> extra;
+    for (int i = 0; i < 24; ++i)
+        extra.push_back(add_box(room.w, ("extra" + std::to_string(i)).c_str(),
+                                {-2.0f + 0.5f * float(i % 8), 1.0f, -2.0f + float(i / 8)}, {0.6f, 0.6f, 0.6f}, 0.5f));
+    own.draw(room.w, 30);
+    CHECK(own.r.software_rays_stats().instances == before.instances + 24);
+    CHECK(own.r.software_rays_stats().pages >= before.pages);
+    for (Entity e : extra) room.w.destroy(e);
+    own.draw(room.w, 30);
+    const render::SoftwareRaysStats after = own.r.software_rays_stats();
+    CHECK(after.instances == before.instances);
+    CHECK(after.pages == before.pages);
+    CHECK(after.pending == 0);
+    // 60 frames after the setting goes off and no one asks, the buffers and the world are released.
+    room.w.settings().softwareRays = SoftwareRays::Off;
+    own.draw(room.w, 70);
+    CHECK_FALSE(own.r.software_rays_stats().on);
+    CHECK(render::renderer_software_world(own.r) == nullptr);
+}
+
+TEST_CASE("software rays: meshes removed while pages still name them leave nothing behind") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room(0.4f, 0.8f, 0.0f, false);
+    own.settle(room.w);
+    const double bare = level(own.draw(room.w), kFloorX, kFloorY);
+    std::vector<Entity> balls;
+    for (int i = 0; i < 40; ++i) {
+        const Entity e = make(room.w, ("ball" + std::to_string(i)).c_str(),
+                              {-2.4f + 0.7f * float(i % 8), 0.45f, -2.4f + 1.1f * float(i / 8)});
+        room.w.get<Transform>(e)->scale = {0.6f, 0.6f, 0.6f};
+        room.w.add<MeshRenderer>(e).mesh = "sphere";
+        balls.push_back(e);
+    }
+    own.settle(room.w);
+    CHECK(own.r.software_rays_stats().fields == 1);
+    for (const Entity e : balls) room.w.destroy(e);
+    // The frames right after: more pages name the rows that are gone than one frame composes again.
+    for (int i = 0; i < 3; ++i) {
+        const double now = level(own.draw(room.w), kFloorX, kFloorY);
+        MESSAGE("frame " << i << " after: " << now << ", bare " << bare);
+        CHECK(now > 0.4 * bare);
+        CHECK(now < 1.2 * bare);
+    }
+    own.settle(room.w);
+    CHECK(level(own.draw(room.w, 16), kFloorX, kFloorY) == doctest::Approx(bare).epsilon(0.04));
+}
+
+TEST_CASE("software rays: a mesh a script keeps changing gets no field until it rests") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Room room(0.4f, 0.8f, 0.0f, false);
+    MeshInput in;
+    in.positions = {-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0};
+    in.indices = {0, 1, 2, 0, 2, 3};
+    in.hasIndices = true;
+    auto id = room.w.meshes().create(in);
+    REQUIRE(id.ok());
+    const Entity e = make(room.w, "sheet", {0, 0.5f, 0});
+    room.w.add<MeshRenderer>(e).mesh = *id;
+    own.draw(room.w, 4);
+    CHECK(own.r.software_rays_stats().fields == 1);
+    for (int i = 0; i < 20; ++i) {
+        in.positions[7] = 2.0f + 0.01f * float(i);
+        REQUIRE(room.w.meshes().update(*id, in));
+        own.draw(room.w);
+        if (i == 0) continue;  // the first change may arrive with the frame after
+        CHECK(own.r.software_rays_stats().fields == 0);
+        CHECK(own.r.software_rays_stats().fieldsBuilding == 0);
+    }
+    own.draw(room.w, 12);
+    CHECK(own.r.software_rays_stats().fields == 1);
+    CHECK_FALSE(own.r.software_rays_loading());
+}
+
+TEST_CASE("software rays: an interactive frame leaves the fields to jobs, a capture and a release wait for them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Room room(0.4f, 0.8f, 0.0f, false);
+    const auto ball = [&](const char* name, const char* mesh, float x) {
+        const Entity e = make(room.w, name, {x, 0.6f, 0});
+        room.w.add<MeshRenderer>(e).mesh = mesh;
+    };
+    ball("a", "sphere", -1.5f);
+    ball("b", "cylinder", 0.0f);
+    ball("c", "capsule", 1.5f);
+    {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        own.r.set_software_rays_exact(false);
+        own.draw(room.w);
+        CHECK(own.r.software_rays_loading());  // one mesh's geometry a frame
+        CHECK(own.r.software_rays_stats().fields < 3);
+        int rounds = 0;
+        for (; rounds < 16 && own.r.software_rays_loading(); ++rounds) {
+            own.r.finish_software_rays();
+            own.draw(room.w);
+        }
+        CHECK(rounds <= 2);
+        CHECK(own.r.software_rays_stats().fields == 3);
+        CHECK(own.r.software_rays_stats().instances == 4);
+    }
+    // A renderer that goes with builds in flight waits for them.
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    own.r.set_software_rays_exact(false);
+    own.draw(room.w);
+    CHECK(own.r.software_rays_loading());
+}
+
+TEST_CASE("software rays: a still frame allocates no more for hundreds of meshes than for a few") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    // What a still frame with the setting on allocates over one with it off.
+    const auto extra = [&](int balls) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        Room room;
+        for (int i = 0; i < balls; ++i) {
+            const Entity e =
+                make(room.w, ("ball" + std::to_string(i)).c_str(),
+                     {-2.5f + 0.25f * float(i % 20), 0.4f + 0.3f * float(i / 400), -2.5f + 0.25f * float(i / 20 % 20)});
+            room.w.get<Transform>(e)->scale = {0.5f, 0.5f, 0.5f};
+            room.w.add<MeshRenderer>(e).mesh = "sphere";
+        }
+        const auto still = [&] {
+            own.draw(room.w, 12);
+            std::size_t least = std::size_t(-1);
+            for (int i = 0; i < 8; ++i) {
+                const audio_test::AllocCounter::Scope scope;
+                own.r.begin_frame();
+                own.r.render_world(room.w, 0.0f);
+                own.r.end_frame();
+                least = std::min(least, std::size_t(scope.count()));
+                g.gpu.end_frame();
+            }
+            return least;
+        };
+        own.settle(room.w, 2000);
+        const std::size_t on = still();
+        CHECK(own.r.software_rays_stats().instances == 6 + balls);
+        room.w.settings().softwareRays = SoftwareRays::Off;
+        const std::size_t off = still();
+        MESSAGE(balls << " meshes: " << on << " allocations a still frame with the rays, " << off << " without");
+        return std::ptrdiff_t(on) - std::ptrdiff_t(off);
+    };
+    const std::ptrdiff_t few = extra(20), many = extra(300);
+    // The frame graph's own passes allocate, at any number of meshes. 280 meshes more must not add one each.
+    if constexpr (audio_test::AllocCounter::available) CHECK(many <= few + 8);
+}

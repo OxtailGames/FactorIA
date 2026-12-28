@@ -1006,6 +1006,8 @@ void Engine::Impl::render(double dt) {
     dt *= scripts.time_scale();
     update_visuals(*renderer, world);
     renderer->set_streamed_cells(world, probe_cells(), exact_loading());
+    // A game in a window never waits for the software rays' fields; a headless run or a replay does.
+    renderer->set_software_rays_exact(replaying || (!windowed && !cfg.timedLoads));
     // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
     if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
@@ -2910,6 +2912,12 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     if (canDraw && I.renderer->complete_probe_volumes() > 0) I.draw(0.0);
     // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.
     if (canDraw && I.renderer->complete_texture_streaming() > 0) I.draw(0.0);
+    // Software rays: the picture asked for has every mesh's distance field in the traced world (they go up to the GPU
+    // over several frames).
+    for (int round = 0; canDraw && round < 16 && I.renderer->software_rays_loading(); ++round) {
+        I.renderer->finish_software_rays();
+        I.draw(0.0);
+    }
     // Virtual shadow maps: the picture asked for has every page its pixels ask for.
     for (int round = 0; canDraw && round < 4 && I.renderer->complete_shadow_pages() > 0; ++round) I.draw(0.0);
     std::string cerr;
@@ -3802,6 +3810,25 @@ Json Engine::render_stats_now() {
                                              {"coarseMB", mb(vt.coarseBytes)},
                                              {"failed", vt.failed},
                                              {"feedbackReads", vt.feedbackReads}});
+    }
+    if (const render::SoftwareRaysStats sr = I.renderer->software_rays_stats(); sr.on) {
+        const auto mb = [](std::uint64_t bytes) {
+            return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        };
+        j["softwareRays"] = Json::object({{"instances", sr.instances},
+                                          {"pages", sr.pages},
+                                          {"updated", sr.updated},
+                                          {"pending", sr.pending},
+                                          {"dropped", sr.dropped},
+                                          {"instancesLost", sr.instancesLost},
+                                          {"lightPages", sr.lightPages},
+                                          {"unsettled", sr.unsettled},
+                                          {"fields", sr.fields},
+                                          {"fieldsBuilding", sr.fieldsBuilding},
+                                          {"fieldsLeft", sr.fieldsLeft},
+                                          {"gpuMB", mb(sr.gpuBytes)},
+                                          {"cpuMB", mb(sr.cpuBytes)},
+                                          {"fieldMB", mb(sr.fieldBytes)}});
     }
     const double drawnScale =
         I.renderer

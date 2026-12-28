@@ -513,6 +513,9 @@ struct Renderer::Impl::DrawContext {
     // ambient light its upsample reads, filled by the first half of the main pass.
     SsgiApply ssgiApply;
     SsgiAmbient ssgiAmbient;
+    // The software rays of this job (soft_plan): -1 none, 0 the diffuse gather, 1 .. 3 one of their debug views.
+    int softDebug = -1;
+    render::SoftApply softApply;
     // light_pass
     int litMode = 0;
     gpu::View shadowRowsTex{};
@@ -1494,6 +1497,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     const bool manyLights = draws && raytracing_on() && plan.eye < 0 && !plan.view && !fr.cam.studio &&
                             render::rt_many_lights_wanted(rtSettings);
     if (manyLights) ctx.postPlan.request_velocity();
+    soft_plan(ctx, plan, draws);
     // DLSS Ray Reconstruction (M78-P4c) is told the albedo, the roughness and the normal of every pixel: this frame has them from the G-buffer when
     // the setting is on and the machine and the frame can run it (run_rr_guides decides again, with the frame's size and format).
     if (upscalers_on() && draws && upscaleTaa.on && !plan.view && upscaler.rayReconstruction && !rrFailed &&
@@ -8071,6 +8075,87 @@ void Renderer::Impl::fill_ssgi_ambient(DrawContext& ctx) {
                  (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran));
 }
 
+void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws) {
+    const Frame& fr = ctx.fr;
+    ctx.softDebug = -1;
+    const int view = debugView == DebugView::SoftwareFields    ? 1
+                     : debugView == DebugView::SoftwareClipmap ? 2
+                     : debugView == DebugView::SoftwareCache   ? 3
+                                                               : 0;
+    if (ctx.world.settings().softwareRays == SoftwareRays::Off && view == 0) return;
+    if (!draws || !mesh3d_on() || !lighting3d_on() || plan.view || plan.gi || plan.eye >= 0 || fr.cam.studio ||
+        !fr.wantWorld || !gpu.has_device())
+        return;
+    // Rays the hardware traces for every pixel already bring the bounced light.
+    if (view == 0 && raytracing_on() && rtScene.active() && rtSettings.enabled &&
+        rtSettings.gi == render::RtGi::PerPixel)
+        return;
+    std::string why;
+    if (!render::SoftRays::supported(gpu.device(), &why)) {
+        if (!softWarned)
+            FA_WARN("render",
+                    "softwareRays: this GPU lacks {}; the ambient light stays. Hint: render.supports "
+                    "{{\"feature\": \"softwareRays\"}} says which can",
+                    why);
+        softWarned = true;
+        return;
+    }
+    ctx.softDebug = view;
+    PostPlan& pp = ctx.postPlan;
+    pp.needsDepth = pp.needsNormals = true;
+    pp.request_gbuffer();
+    pp.request_velocity();  // the denoiser finds a moved surface's history with it
+}
+
+void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& graph, std::vector<ResourceId>& reads,
+                                  ResourceId envRes) {
+    const Frame& fr = ctx.fr;
+    const JobPlan& plan = ctx.plan;
+    if (ctx.softDebug < 0 || !ctx.doPrepass || !ctx.postPlan.prepass.valid()) return;
+    if (ctx.softDebug == 0 && ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry)) return;
+    const std::uint64_t sceneKey =
+        std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
+    softLastUsed = frameSerial;
+    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial);
+    render::SoftFrame f;
+    f.camera = ssao_camera(fr.cam);
+    f.view = fr.cam.view;
+    f.prepass = ctx.postPlan.prepass;
+    f.velocity = ctx.postPlan.velocity;
+    f.albedo = ctx.postPlan.gbufferAlbedo;
+    f.material = ctx.postPlan.gbufferMaterial;
+    f.width = ctx.camPx.w;
+    f.height = ctx.camPx.h;
+    f.camKey = history_key(fr, plan.eye);
+    f.frame = frameSerial;
+    f.fine = ctx.world.settings().softwareRays == SoftwareRays::High;
+    f.denoise = render::make_denoise_camera(fr.cam, f.camKey, postSerial, sceneKey, originShifts,
+                                            ctx.postPlan.prevViewProj, ctx.postPlan.prevValid);
+    f.ambient = &ctx.ssgiAmbient;
+    f.prepare = [this, &ctx] { fill_ssgi_ambient(ctx); };
+    if (ctx.envActive) f.reads.push_back(envRes);
+    f.debug = ctx.softDebug;
+    if (!softRays.add_passes(graph, transient_targets(), gpu, rtDenoiser, f, &stats.drawCalls, plan.name,
+                             &ctx.softApply))
+        return;
+    if (ctx.softApply.transient || ctx.softApply.debug != 0) reads.push_back(ctx.softApply.signal);
+    reads.push_back(ctx.postPlan.prepass.res);
+    if (ctx.postPlan.gbufferAlbedo.valid()) reads.push_back(ctx.postPlan.gbufferAlbedo.res);
+    if (ctx.postPlan.gbufferMaterial.valid()) reads.push_back(ctx.postPlan.gbufferMaterial.res);
+}
+
+// The traced world goes a second after the last camera that used it: a scene that turned it off gives its memory back.
+void Renderer::Impl::soft_end_frame() {
+    if (!softRays.active()) return;
+    if (frameSerial > softLastUsed + 60) {
+        softRays.release();
+        if (!raytracing_on()) rtDenoiser.release();
+        return;
+    }
+    softRays.sweep(frameSerial);
+    if (framePost && !raytracing_on()) rtDenoiser.sweep(postSerial);
+}
+
 SsgiFrame Renderer::Impl::ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game) {
     const Frame& fr = ctx.fr;
     SsgiFrame f;
@@ -8575,6 +8660,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                     ssgi.draw_apply(cl, gpu, ctx.ssgiApply, delta->texView, gpu.is_gl() ? 1.0f : 0.0f, mp.format,
                                     &stats.drawCalls);
             }
+            if (ctx.softApply.valid && ctx.softDebug == 0 && !pathTraceDrawn)
+                softRays.draw_apply(cl, gpu, ctx.softApply, pc, transient_targets(), mp.format, &stats.drawCalls);
             if (postfx3d_on() && ctx.ssaoApply.valid && !pathTraceDrawn &&
                 (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran))) {
                 // The ray traced occlusion is applied only when its kernel ran this frame (it has a TLAS); the SSAO's image is a transient.
@@ -8592,6 +8679,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                 fogDrawn = true;
             }
         }
+        // A debug view of the software rays takes the place of the opaque picture.
+        if (ctx.softApply.valid && ctx.softDebug > 0)
+            softRays.draw_apply(cl, gpu, ctx.softApply, pc, transient_targets(), mp.format, &stats.drawCalls);
         if (rated) cl.set_full_rate(false);
         // Planned with its prepass, but the prepass image or the draw failed: the scene's own fog was already switched off for this
         // camera, so the opaque meshes show none. Said once (a frame later the plan is made again and may succeed).
@@ -9671,6 +9761,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     ctx.rtAo.on = false;
     ctx.ssaoApply = SsaoApply{};
     ctx.ssgiApply = SsgiApply{};
+    ctx.softApply = render::SoftApply{};
     // The apply is the screen-space occlusion's: a GPU that cannot draw it (no RGBA16F targets that blend, or its shaders failed) keeps neither.
     if (raytracing_on() && ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active() &&
         !Ssao::apply_available(gpu)) {
@@ -10015,8 +10106,9 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         // Screen-space global illumination (renderer_ssgi.h) reads this frame's opaque picture: the main pass is split around its
         // passes. A job that does not run it keeps the one pass it had.
         int mainPhase = 0;
+        soft_declare(ctx, graph, reads, envRes);  // they stand in for the screen-space bounce where they run
         if (postfx3d_on() && !plan.view && fr.wantWorld && ctx.doPrepass && ctx.postPlan.ssgi.enabled &&
-            !(ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry))) {
+            !ctx.softApply.valid && !(ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry))) {
             SsgiFrame sf = ssgi_frame(ctx, plan, game);
             ssgi.add_passes(graph, transient_targets(), gpu, ctx.postPlan.ssgi, sf, &stats.drawCalls, plan.name,
                             &ctx.ssgiApply, [&] {
@@ -10480,6 +10572,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // history lives in the TaaFx: a camera that is not planned a frame loses it.
     if (framePost) taa.sweep(postSerial);
     if (framePost) ssgi.sweep(postSerial);
+    soft_end_frame();
     for (DrawContext* c : postCams) {
         if (!postfx3d_on() || !c->postPlan.taa.on) continue;
         const BloomTarget taaDst =
