@@ -84,7 +84,8 @@ struct View {
         }
         toolui::ScrollAreaProps area;
         area.name = "editor.ai.sheets.list"_k;
-        area.layout.maxHeight = kListHeight;
+        const float lines = float(state.rows.size()) + 2.0f;  // the two headings
+        area.layout.height = std::min(kListHeight, lines * (ui.theme().size(toolui::Size::Control) + 4.0f));
         area.layout.shrink = 0.0f;
         toolui::scroll_area_begin(ui, "list", area);
         bool waiting = false, answered = false;
@@ -126,7 +127,7 @@ struct View {
         props.value = kKeys[std::clamp(state.tab, 0, 2)];
         props.layout.shrink = 0.0f;
         const std::string strip = ui.child_id("tabs");
-        for (int i = 0; i < 3; ++i) nodes.emplace_back(kTracks[i], strip + "/tab:" + kKeys[i]);
+        for (int i = 0; i < 3; ++i) nodes.emplace_back(kTracks[i], strip + "/strip/tab:" + kKeys[i]);
         const toolui::TabsResult result = toolui::tabs(ui, "tabs", props);
         if (result.changed)
             for (int i = 0; i < 3; ++i)
@@ -216,14 +217,18 @@ struct View {
         const float uiScale = std::max(0.25f, ui.scale());
         const Rect room = ui.last_rect(body);
         if (room.w <= 0) ui.invalidate();  // the next build knows its room
-        const float scale = state.zoom > 0 ? state.zoom
-                                           : review_fit_scale(w, h, room.w > 0 ? room.w : 300.0f,
-                                                              room.h > 0 ? room.h : 300.0f);
+        const float margin = 2.0f * ui.theme().space(Space::X8) * uiScale;  // the frames and a scrollbar
+        const float scale =
+            state.zoom > 0 ? state.zoom
+                           : review_fit_scale(w, h, room.w > 0 ? room.w - margin : 300.0f,
+                                              room.h > 0 ? room.h - margin : 300.0f);
         const float width = float(w) * scale, height = float(h) * scale;
 
+        // The canvas is as big as the node it frames ends up (the layout snaps to whole pixels).
         auto canvas = std::make_shared<toolui::Canvas>();
-        canvas->width = width;
-        canvas->height = height;
+        const Rect was = ui.last_rect(ui.child_id("picture"));
+        canvas->width = std::abs(was.w - width) < 2.0f ? was.w : width;
+        canvas->height = std::abs(was.h - height) < 2.0f ? was.h : height;
         const float thick = 3.0f * uiScale;
         const auto frame = [&](const ReviewItemView& it, ColorRole role, float out) {
             const float x = float(it.x) * scale - out, y = float(it.y) * scale - out;
@@ -674,6 +679,8 @@ ReviewPickChoice declare_review_pick(toolui::Ui& ui, const ReviewSheetView& shee
         const std::string id(ui.node(result.node).id);
         nodes.emplace_back("review:cancel", id + "/buttons/cancel");
         nodes.emplace_back("review:confirm", id + "/buttons/pick");
+        // The keyboard starts on Pick, not on the check box, so that Enter confirms as the question reads.
+        if (go.enabled) ui.set_initial_focus(id + "/buttons/pick");
     }
     if (result.chosen == "pick") return ReviewPickChoice::Pick;
     return result.chosen.empty() ? ReviewPickChoice::None : ReviewPickChoice::Cancel;
