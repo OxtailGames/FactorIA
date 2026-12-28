@@ -518,4 +518,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | ImGui window | Animation |
 | Review | ImGui window | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 11 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 13 of the 56.
