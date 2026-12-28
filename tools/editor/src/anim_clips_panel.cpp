@@ -236,7 +236,13 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
             toolui::label(ui, key, label);
         };
         declare_motion(ui);
+        // The popups and the drag in hand are about the clip shown.
+        const auto give_up = [&] {
+            newOpen_ = eventOpen_ = false;
+            sheet_.cancel();
+        };
         if (ed_.play_ != PlayState::Edit) {
+            give_up();
             clip_.reset();
             message("running", "editor.anim.running"_k);
             return;
@@ -244,6 +250,7 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
         ed_.anim_refresh_owner();
         const Entity owner = ed_.anim_owner();
         if (owner.is_null()) {
+            give_up();
             clip_.reset();
             const Entity sel = ed_.selected();
             if (sel.is_null()) {
@@ -270,7 +277,12 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
             declare_autorig(ui);
             return;
         }
-        path_ = ed_.anim_clip_path();
+        if (std::string next = ed_.anim_clip_path(); next != path_) {
+            give_up();
+            path_ = std::move(next);
+        }
+        // What is being dragged or typed is of this clip: given up when another one shows.
+        ui.edit_target(path_);
         clip_.reset();
         if (!path_.empty()) {
             auto loaded = load_anim_clip(path_);
@@ -768,6 +780,21 @@ bool AnimClipsPanel::sheet_key(const toolui::FieldInput& input) {
     }
 }
 
+// What the sheet, a menu, a command or the autotest changed in the selection.
+void AnimClipsPanel::notice_selection() {
+    const AnimUi& u = ed_.anim_;
+    const bool other = seenSelection_ != u.selection;
+    if (!other && seenEvent_ == u.selectedEvent) return;
+    if (other) {
+        seenSelection_ = u.selection;
+        curvePicks_.clear();
+        curvesStale_ = true;
+    }
+    seenEvent_ = u.selectedEvent;
+    sheet_.data.lanes[0].selected = u.selectedEvent;
+    sheet_.changed();
+}
+
 void AnimClipsPanel::declare_sheet(toolui::Ui& ui) {
     AnimUi& u = ed_.anim_;
     if (built_ != clip_ || builtCollapsed_ != u.collapsed || sheet_.data.fps != u.fps) {
@@ -781,13 +808,7 @@ void AnimClipsPanel::declare_sheet(toolui::Ui& ui) {
         }
         if (other) sheet_.changed();
     }
-    // What the autotest or a command changed without the sheet.
-    if (seenEvent_ != u.selectedEvent || seenSelection_ != u.selection) {
-        seenEvent_ = u.selectedEvent;
-        seenSelection_ = u.selection;
-        sheet_.data.lanes[0].selected = u.selectedEvent;
-        sheet_.changed();
-    }
+    notice_selection();
     SheetProps props;
     props.name = "editor.anim.sheet"_k;
     props.tooltip = "editor.anim.sheetTip"_k;
@@ -831,7 +852,9 @@ void AnimClipsPanel::declare_sheet(toolui::Ui& ui) {
 // ------------------------------------------------------------------------------------------------------------ curves --
 void AnimClipsPanel::declare_curves(toolui::Ui& ui) {
     AnimUi& u = ed_.anim_;
-    const ClipAsset& clip = *clip_;
+    notice_selection();
+    const std::shared_ptr<const ClipAsset> held = clip_;  // an edit below may put another one in its place
+    const ClipAsset& clip = *held;
     const auto usable = [&](int t) {
         return t >= 0 && static_cast<std::size_t>(t) < clip.tracks.size() &&
                !clip.tracks[static_cast<std::size_t>(t)].stepped;
@@ -852,30 +875,31 @@ void AnimClipsPanel::declare_curves(toolui::Ui& ui) {
         for (std::size_t t = 0; t < clip.tracks.size() && drawn.size() < toolui::kMaxCurves; ++t)
             if (usable(static_cast<int>(t))) drawn.push_back(static_cast<int>(t));
     Curves& model = *curves_;
-    if (model.clip != clip_ || model.tracks != drawn) {
-        model.build(clip_, std::move(drawn));
-        curveSeen_.clear();
-    }
-    // The toolkit's selection and the panel's are the same keys under other names.
-    const auto names_of_selection = [&] {
-        std::set<std::string> names;
-        for (const Curves::Line& line : model.lines) {
-            const ClipTrack& tr = clip.tracks[static_cast<std::size_t>(line.track)];
-            const std::string curve = Curves::line_key(line);
-            for (std::size_t i = 0; i < tr.keys.size(); ++i)
-                if (u.selection.count(make_key_id(line.track, tr.keys[i].t)))
-                    names.insert(toolui::curve_key_name(curve, static_cast<std::uint32_t>(i + 1)));
+    const bool rebuilt = model.clip != clip_ || model.tracks != drawn;
+    if (rebuilt) model.build(clip_, std::move(drawn));
+    // The toolkit's selection and the panel's are the same keys under other names, written again only after a change.
+    if (!model.live && (rebuilt || curvesStale_)) {
+        std::vector<std::string> names;
+        if (!u.selection.empty()) {
+            for (const Curves::Line& line : model.lines) {
+                const ClipTrack& tr = clip.tracks[static_cast<std::size_t>(line.track)];
+                const std::string curve = Curves::line_key(line);
+                for (std::size_t i = 0; i < tr.keys.size(); ++i) {
+                    const KeyId id = make_key_id(line.track, tr.keys[i].t);
+                    if (curvePicks_.empty() ? u.selection.count(id) > 0
+                                            : curvePicks_.count({line.track, line.channel, id}) > 0)
+                        names.push_back(toolui::curve_key_name(curve, static_cast<std::uint32_t>(i + 1)));
+                }
+            }
         }
-        return names;
-    };
-    if (!model.live) {
-        std::set<std::string> wanted = names_of_selection();
-        if (wanted != curveSeen_) {
-            curveSeen_ = wanted;
+        const auto& keys = curveSelection_.keys;
+        if (names.size() != keys.size() ||
+            !std::all_of(names.begin(), names.end(), [&](const std::string& name) { return keys.contains(name); })) {
             curveSelection_.clear();
-            for (const std::string& name : wanted) curveSelection_.keys.insert(name);
+            for (std::string& name : names) curveSelection_.keys.insert(std::move(name));
             ++curveSelectionRevision_;
         }
+        curvesStale_ = false;
     }
     toolui::CurveEditorProps props;
     props.name = "editor.anim.curveEditor"_k;
@@ -896,19 +920,26 @@ void AnimClipsPanel::declare_curves(toolui::Ui& ui) {
     mark(nodes_, ui, "anim:curvearea", r.node);
 
     // The keys the toolkit's selection names, back as the panel's.
-    std::set<std::string> now;
-    for (const std::string& name : curveSelection_.keys) now.insert(name);
-    if (now != curveSeen_) {
-        curveSeen_ = now;
+    if (r.changed) {
+        curvePicks_.clear();
         u.selection.clear();
         for (const Curves::Line& line : model.lines) {
+            if (curveSelection_.keys.empty()) break;
             const ClipTrack& tr = clip.tracks[static_cast<std::size_t>(line.track)];
             const std::string curve = Curves::line_key(line);
-            for (std::size_t i = 0; i < tr.keys.size(); ++i)
-                if (now.count(toolui::curve_key_name(curve, static_cast<std::uint32_t>(i + 1))))
-                    u.selection.insert(make_key_id(line.track, tr.keys[i].t));
+            for (std::size_t i = 0; i < tr.keys.size(); ++i) {
+                if (!curveSelection_.keys.contains(toolui::curve_key_name(curve, static_cast<std::uint32_t>(i + 1))))
+                    continue;
+                const KeyId id = make_key_id(line.track, tr.keys[i].t);
+                u.selection.insert(id);
+                curvePicks_.insert({line.track, line.channel, id});
+            }
         }
         u.selectedEvent = -1;
+        // Seen: the names the toolkit holds are the ones just read.
+        seenSelection_ = u.selection;
+        seenEvent_ = -1;
+        sheet_.data.lanes[0].selected = -1;
         sheet_.changed();
         ui.invalidate();
     }
@@ -916,67 +947,79 @@ void AnimClipsPanel::declare_curves(toolui::Ui& ui) {
         for (const toolui::CurveKeyState& state : r.edit->keys) {
             if (state.curve >= model.lines.size()) continue;
             Curves::Line& line = model.lines[state.curve];
-            for (toolui::CurveKeyPoint& p : line.keys)
-                if (p.id == state.key.id) p = state.key;
+            if (state.key.id == 0 || state.key.id > line.keys.size()) continue;
+            line.keys[state.key.id - 1] = state.key;  // ids count the keys from 1
             line.revision = ++model.stamp;
             model.live = true;
         }
         if (r.edit->cancelled) {
             model.build(clip_, std::vector<int>(model.tracks));
-            curveSeen_.clear();
         } else if (r.edit->ended && model.live) {
-            // ONE step for the gesture: the values and tangents first, the times after.
-            std::vector<ModelCall> calls;
-            double offset = 0.0;
-            bool moved = false;
-            for (int ti : model.tracks) {
-                const ClipTrack& tr = clip.tracks[static_cast<std::size_t>(ti)];
-                for (std::size_t i = 0; i < tr.keys.size(); ++i) {
-                    Json key = key_json(tr, tr.keys[i], static_cast<double>(tr.keys[i].t));
-                    bool changed = false;
-                    for (const Curves::Line& line : model.lines) {
-                        if (line.track != ti || i >= line.keys.size()) continue;
-                        const toolui::CurveKeyPoint &p = line.keys[i], &was = line.was[i];
-                        const auto c = static_cast<std::size_t>(line.channel);
-                        if (p.t != was.t && !moved) {
-                            offset = p.t - was.t;
-                            moved = true;
-                        }
-                        if (p.value != was.value) {
-                            changed = true;
-                            const double v = static_cast<float>(p.value);
-                            if (tr.channels == 1)
-                                key["value"] = v;
-                            else if (key["value"].is_array() && c < key["value"].size())
-                                key["value"][c] = v;
-                        }
-                        if (p.in != was.in)
-                            calls.push_back(set_tangent_call(path_, tr, tr.keys[i], ti, line.channel, false,
-                                                             static_cast<float>(p.in)));
-                        if (p.out != was.out)
-                            calls.push_back(set_tangent_call(path_, tr, tr.keys[i], ti, line.channel, true,
-                                                             static_cast<float>(p.out)));
-                    }
-                    if (changed)
-                        calls.push_back({"anim.set_keys", Json::object({{"path", path_},
-                                                                        {"track", track_ref_json(tr)},
-                                                                        {"keys", Json::array({key})}})});
+            // ONE step for the gesture, whatever it did to however many channels.
+            std::vector<CurveKeyEdit> edits;
+            for (const Curves::Line& line : model.lines)
+                for (std::size_t i = 0; i < line.keys.size() && i < line.was.size(); ++i) {
+                    const toolui::CurveKeyPoint &p = line.keys[i], &was = line.was[i];
+                    CurveKeyEdit e;
+                    e.moved = p.t != was.t;
+                    e.valued = p.value != was.value;
+                    e.sloped = p.in != was.in || p.out != was.out;
+                    if (!e.moved && !e.valued && !e.sloped) continue;
+                    e.track = line.track;
+                    e.key = i;
+                    e.channel = line.channel;
+                    e.t = p.t;
+                    e.value = static_cast<float>(p.value);
+                    e.in = static_cast<float>(p.in);
+                    e.out = static_cast<float>(p.out);
+                    edits.push_back(e);
                 }
+            const CurveEditCalls done = curve_edit_calls(path_, clip, edits, u.snap ? u.fps : 0);
+            if (!done.error.empty()) {
+                u.error = done.error;
+            } else if (!done.calls.empty() && edit("drag", done.calls)) {
+                const auto now = [&](const KeyId& id) {
+                    const auto at = done.renamed.find(id);
+                    return at == done.renamed.end() ? id : at->second;
+                };
+                KeySet selection;
+                for (const KeyId& id : u.selection) selection.insert(now(id));
+                std::set<std::tuple<int, int, KeyId>> picks;
+                for (const auto& [track, channel, id] : curvePicks_) picks.insert({track, channel, now(id)});
+                u.selection = std::move(selection);
+                curvePicks_ = std::move(picks);
+                seenSelection_ = u.selection;
             }
-            KeySet after = u.selection;
-            if (moved && !u.selection.empty()) {
-                const double dt = snapped_move_offset(u.selection, offset, u.snap ? u.fps : 0);
-                if (std::fabs(dt) > kBoth) {
-                    calls.push_back(move_keys_call(path_, u.selection, dt, 1.0));
-                    after = moved_keys(u.selection, dt, 1.0);
-                }
-            }
-            if (!calls.empty() && edit("drag", calls)) u.selection = after;
+            curvesStale_ = true;
             model.build(clip_, std::vector<int>(model.tracks));
-            curveSeen_.clear();
             sheet_.changed();
         }
         ui.invalidate();
+    }
+    if (r.add && r.add->curve < model.lines.size()) {
+        const int track = model.lines[r.add->curve].track, channel = model.lines[r.add->curve].channel;
+        const toolui::CurveKeyPoint& k = r.add->key;
+        const double t = clip_round_time(std::max(0.0, k.t));
+        if (edit("insert",
+                 {insert_key_call(path_, clip.tracks[static_cast<std::size_t>(track)], t, channel,
+                                  static_cast<float>(k.value), static_cast<float>(k.in), static_cast<float>(k.out))})) {
+            const KeyId id = make_key_id(track, t);
+            u.selection = {id};
+            u.selectedEvent = -1;
+            curvePicks_ = {{track, channel, id}};
+            seenSelection_ = u.selection;
+            curvesStale_ = true;
+        }
+        sheet_.changed();
+        ui.invalidate();
+    }
+    // The panel's keys the curves have no use for. Home is theirs: it fits the view.
+    for (const toolui::FieldInput& in : ui.response(std::string(ui.node(r.node).id) + "/view").input) {
+        if (in.kind != toolui::FieldInput::Kind::Key) continue;
+        const bool command = (in.modifiers & (toolui::mods::kCtrl | toolui::mods::kSuper)) != 0;
+        const bool mine =
+            in.key == toolui::UiKey::Space || (command && (in.key == toolui::UiKey::C || in.key == toolui::UiKey::V));
+        if (mine && sheet_key(in)) ui.invalidate();
     }
     if (!r.remove.empty()) delete_selection();
     if (r.context) {

@@ -1,7 +1,10 @@
 // The Animation panel's logic (anim_model.h): rows, key selections, the arguments of the anim.* commands a drag / paste / delete
 // builds, and the keys record mode writes. GPU-free; the panel itself is covered by the editor autotest (sections B2 and C2).
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <initializer_list>
+#include <vector>
 
 #include "anim_model.h"
 #include "doctest.h"
@@ -100,6 +103,124 @@ TEST_CASE("anim model: delete, interpolation and tangents build the commands an 
     CHECK(tan.second["interp"] == "bezier");
     CHECK(tan.second["out"].get<double>() == doctest::Approx(25.0));
     CHECK(!tan.second.contains("in"));
+}
+
+namespace {
+
+// One bezier track of three channels: keys at 1, 2 and 3 s.
+std::shared_ptr<const ClipAsset> make_curve_clip() {
+    ensure_builtin_components();
+    const char* text = R"({"format":"factoria.anim/1","duration":4,"loop":true,"tracks":[
+        {"path":"arm","field":"position","keys":[
+            {"t":1,"value":[1,2,3],"interp":"bezier","in":[1,1,1],"out":[2,2,2]},
+            {"t":2,"value":[4,5,6],"interp":"bezier","in":[3,3,3],"out":[4,4,4]},
+            {"t":3,"value":[7,8,9],"interp":"bezier","in":[5,5,5],"out":[6,6,6]}]}]})";
+    auto r = parse_anim_clip(Json::parse(text), "c.anim.json");
+    REQUIRE(r.ok());
+    return *r;
+}
+
+CurveKeyEdit edit_of(std::size_t key, int channel, double t, float value, float in, float out) {
+    CurveKeyEdit e;
+    e.key = key;
+    e.channel = channel;
+    e.t = t;
+    e.value = value;
+    e.in = in;
+    e.out = out;
+    return e;
+}
+
+}  // namespace
+
+TEST_CASE("anim model: a gesture in the curves writes every channel of a key at once") {
+    const auto clip = make_curve_clip();
+    std::vector<CurveKeyEdit> edits;
+    for (int c = 0; c < 3; ++c) {
+        CurveKeyEdit e = edit_of(1, c, 2.0, 4.0f + float(c), 3.0f, 20.0f + float(c));
+        e.sloped = true;
+        edits.push_back(e);
+    }
+    const CurveEditCalls slopes = curve_edit_calls("c.anim.json", *clip, edits, 0);
+    CHECK(slopes.error.empty());
+    CHECK(slopes.renamed.empty());
+    REQUIRE(slopes.calls.size() == 1);
+    CHECK(slopes.calls[0].first == "anim.set_keys");
+    REQUIRE(slopes.calls[0].second["keys"].size() == 1);
+    const Json key = slopes.calls[0].second["keys"][0];
+    CHECK(key["out"] == Json::parse("[20.0,21.0,22.0]"));
+    CHECK(key["in"] == Json::parse("[3.0,3.0,3.0]"));
+    CHECK(key["value"] == Json::parse("[4.0,5.0,6.0]"));
+
+    // The value of one channel and the slope of another of the same key: neither undoes the other.
+    CurveKeyEdit value = edit_of(1, 0, 2.0, 40.0f, 3.0f, 4.0f), slope = edit_of(1, 1, 2.0, 5.0f, 3.0f, 9.0f);
+    value.valued = slope.sloped = true;
+    const CurveKeyEdit both[] = {value, slope};
+    const CurveEditCalls mixed = curve_edit_calls("c.anim.json", *clip, both, 0);
+    REQUIRE(mixed.calls.size() == 1);
+    CHECK(mixed.calls[0].second["keys"][0]["value"] == Json::parse("[40.0,5.0,6.0]"));
+    CHECK(mixed.calls[0].second["keys"][0]["out"] == Json::parse("[4.0,9.0,4.0]"));
+}
+
+TEST_CASE("anim model: keys moved and stretched in the curves leave no key at the old times") {
+    const auto clip = make_curve_clip();
+    const auto moved = [&](std::initializer_list<double> times) {
+        std::vector<CurveKeyEdit> edits;
+        std::size_t key = 0;
+        for (const double t : times) {
+            for (int c = 0; c < 3; ++c) {
+                CurveKeyEdit e = edit_of(key, c, t, 0.0f, 0.0f, 0.0f);
+                e.moved = true;
+                edits.push_back(e);
+            }
+            ++key;
+        }
+        return edits;
+    };
+    // All by one second: the times 2 and 3 are taken again, so only 1 goes.
+    const CurveEditCalls together = curve_edit_calls("c.anim.json", *clip, moved({2.0, 3.0, 4.0}), 0);
+    REQUIRE(together.calls.size() == 2);
+    CHECK(together.calls[0].second["keys"].size() == 3);
+    CHECK(together.calls[0].second["keys"][0]["value"] == Json::parse("[1.0,2.0,3.0]"));
+    CHECK(together.calls[0].second["extendDuration"] == true);
+    CHECK(together.calls[1].first == "anim.remove_keys");
+    REQUIRE(together.calls[1].second["times"].size() == 1);
+    CHECK(together.calls[1].second["times"][0].get<double>() == doctest::Approx(1.0));
+    CHECK(together.renamed.at(make_key_id(0, 1.0)) == make_key_id(0, 2.0));
+
+    // About the middle: each key goes its own way, and the one in the middle stays.
+    const CurveEditCalls scaled = curve_edit_calls("c.anim.json", *clip, moved({0.5, 2.0, 3.5}), 30);
+    REQUIRE(scaled.calls.size() == 2);
+    REQUIRE(scaled.calls[0].second["keys"].size() == 2);
+    CHECK(scaled.calls[0].second["keys"][0]["t"].get<double>() == doctest::Approx(0.5));
+    CHECK(scaled.calls[0].second["keys"][1]["t"].get<double>() == doctest::Approx(3.5));
+    CHECK(scaled.calls[1].second["times"].size() == 2);
+    CHECK(scaled.renamed.size() == 2);
+
+    // Two keys at one time would lose one of them.
+    std::vector<CurveKeyEdit> onto = moved({2.0});
+    const CurveEditCalls clash = curve_edit_calls("c.anim.json", *clip, onto, 0);
+    CHECK(clash.calls.empty());
+    CHECK(clash.renamed.empty());
+    CHECK(clash.error.find("same time") != std::string::npos);
+}
+
+TEST_CASE("anim model: a key added on one curve leaves the other channels where they were") {
+    const auto clip = make_curve_clip();
+    const ClipTrack& track = clip->tracks[0];
+    const ModelCall call = insert_key_call("c.anim.json", track, 1.5, 1, 50.0f, 7.0f, 8.0f);
+    CHECK(call.first == "anim.set_keys");
+    REQUIRE(call.second["keys"].size() == 1);
+    const Json key = call.second["keys"][0];
+    std::array<float, 4> there{};
+    const Json* raw = nullptr;
+    sample_clip_track(track, 1.5f, there, &raw);
+    CHECK(key["t"].get<double>() == doctest::Approx(1.5));
+    CHECK(key["value"][0].get<double>() == doctest::Approx(double(there[0])));
+    CHECK(key["value"][1].get<double>() == doctest::Approx(50.0));
+    CHECK(key["value"][2].get<double>() == doctest::Approx(double(there[2])));
+    CHECK(key["in"][1].get<double>() == doctest::Approx(7.0));
+    CHECK(key["out"][1].get<double>() == doctest::Approx(8.0));
 }
 
 TEST_CASE("anim model: copy and paste keep the spacing, and the pasted keys are the new selection") {

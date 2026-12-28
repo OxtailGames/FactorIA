@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -48,7 +49,8 @@ public:
     const std::vector<menus::Item>& menu() const { return menu_; }
     AnimSheet& sheet() { return sheet_; }
     bool sheet_shown() const { return sheetShown_; }
-    std::uint64_t builds() const { return builds_; }  // times the rows were built from a clip
+    std::uint64_t builds() const { return builds_; }                            // times the rows were built from a clip
+    std::uint64_t curve_selections() const { return curveSelectionRevision_; }  // times the curves got a selection
 
     // ---- SheetHost
     const SheetKeys& keys(std::size_t row) override;
@@ -74,6 +76,7 @@ private:
     void declare_new_clip(toolui::Ui& ui);
     void declare_event(toolui::Ui& ui);
     void declare_sheet(toolui::Ui& ui);
+    void notice_selection();
     void declare_curves(toolui::Ui& ui);
     void declare_menu(toolui::Ui& ui);
     void declare_generate(toolui::Ui& ui);
@@ -111,7 +114,10 @@ private:
     toolui::CanvasView curveView_;
     toolui::Selection curveSelection_;
     std::uint64_t curveSelectionRevision_ = 1;
-    std::set<std::string> curveSeen_;
+    // {track, channel, key} picked in the curves, so that one channel of a key stays picked alone; empty: every channel of
+    // the panel's selection.
+    std::set<std::tuple<int, int, KeyId>> curvePicks_;
+    bool curvesStale_ = true;  // what is selected changed outside the curves
     bool curveFit_ = true;
     // ---- popups and forms
     bool newOpen_ = false, eventOpen_ = false;

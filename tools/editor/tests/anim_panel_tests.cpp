@@ -254,3 +254,96 @@ TEST_CASE("the Animation panel: a clip of 100,000 keys draws what is in sight") 
     r.rest();
     CHECK(r.still());
 }
+
+namespace {
+
+// The hero's second clip, a bezier track of three channels, open in the panel with its curves and all its keys selected.
+void open_curves(Rig& r) {
+    r.write("anim/arm.anim.json", R"({"format":"factoria.anim/1","duration":4,"loop":true,"tracks":[
+        {"path":"b0","field":"position","keys":[
+            {"t":1,"value":[1,2,3],"interp":"bezier","in":[1,1,1],"out":[2,2,2]},
+            {"t":2,"value":[4,5,6],"interp":"bezier","in":[3,3,3],"out":[4,4,4]},
+            {"t":3,"value":[7,8,9],"interp":"bezier","in":[5,5,5],"out":[6,6,6]}]}]})");
+    r.ed->world().get<Animator>(r.ed->world().find("hero"))->clips["arm"] = "anim/arm.anim.json";
+    AnimUi& u = r.ed->anim_;
+    u.clipName = "arm";
+    u.curves = true;
+    u.snap = false;
+    r.settle();
+    for (const double t : {1.0, 2.0, 3.0}) u.selection.insert(make_key_id(0, t));
+    r.settle();
+    REQUIRE(r.node("anim:curvearea"));
+    r.ed->shell_->ui().set_focus(r.node("anim:curvearea")->id + "/view");
+    r.settle();
+}
+
+Json arm_keys(const Rig& r) {
+    std::ifstream in(r.dir / "anim" / "arm.anim.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return Json::parse(text).at("tracks").at(0).at("keys");
+}
+
+}  // namespace
+
+TEST_CASE("the Animation panel: stretching keys in the curves is one undo step and keeps every channel") {
+    Rig r(1, 3);
+    open_curves(r);
+    const std::size_t depth = r.ed->undo_depth();
+    r.key(UiKey::RightBracket);
+    r.settle();
+    CHECK(r.ed->anim_.error == "");
+    CHECK(r.ed->undo_depth() == depth + 1);
+    Json keys = arm_keys(r);
+    REQUIRE(keys.size() == 3);
+    CHECK(keys[0]["t"].get<double>() == doctest::Approx(0.9));
+    CHECK(keys[1]["t"].get<double>() == doctest::Approx(2.0));
+    CHECK(keys[2]["t"].get<double>() == doctest::Approx(3.1));
+    CHECK(keys[0]["value"][2].get<double>() == doctest::Approx(3.0));
+    // The same keys are still the selection, under their new times: the next key press moves all three.
+    CHECK(r.ed->anim_.selection.size() == 3);
+    CHECK(r.ed->anim_.selection.count(make_key_id(0, 0.9)) == 1);
+    r.key(UiKey::Up);
+    r.settle();
+    CHECK(r.ed->undo_depth() == depth + 2);
+    keys = arm_keys(r);
+    REQUIRE(keys.size() == 3);
+    const double by = keys[0]["value"][0].get<double>() - 1.0;
+    CHECK(by > 0.0);
+    for (std::size_t k = 0; k < 3; ++k)
+        for (std::size_t c = 0; c < 3; ++c)
+            CHECK(keys[k]["value"][c].get<double>() == doctest::Approx(double(k * 3 + c + 1) + by));
+}
+
+TEST_CASE("the Animation panel: the curves plan nothing while still, add a key and play with Space") {
+    Rig r(1, 3);
+    open_curves(r);
+    r.rest();
+    const std::uint64_t named = r.panel().curve_selections();
+    for (int i = 0; i < 20; ++i) r.frame();
+    CHECK(r.panel().curve_selections() == named);
+    CHECK(r.still());
+
+    r.ed->shell_->ui().set_focus(r.node("anim:curvearea")->id + "/view");
+    r.ed->anim_set_playhead(2.5);
+    r.settle();
+    const std::size_t depth = r.ed->undo_depth();
+    r.key(UiKey::N);
+    r.settle();
+    CHECK(r.ed->undo_depth() == depth + 1);
+    CHECK(arm_keys(r).size() == 4);
+    CHECK(r.ed->anim_.selection.size() == 1);
+    CHECK(r.ed->anim_.selection.count(make_key_id(0, 2.5)) == 1);
+
+    REQUIRE_FALSE(r.ed->anim_.playing);
+    r.key(UiKey::Space);
+    CHECK(r.ed->anim_.playing);
+}
+
+TEST_CASE("the Animation panel: a popup about one clip closes when another one shows") {
+    Rig r(1, 3);
+    r.click("anim:addevent");
+    r.settle();
+    REQUIRE(r.node("anim:event:name"));
+    open_curves(r);
+    CHECK_FALSE(r.node("anim:event:name"));
+}

@@ -744,6 +744,12 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     // The way out of a question is anybody's; saying no to a paid call, or closing a chat, is the person's.
     CHECK_FALSE(agent_node_access("editor/ask/buttons/cancel", {}, true, false).person);
     CHECK_FALSE(agent_node_access("editor/ask/close", {}, true, false).person);
+    // What the Animation panel writes over is the person's to decide.
+    for (const char* id : {"generate/body/overwrite", "generate/body/generate-replace", "autorig/body/overwrite",
+                           "autorig/body/create-replace"}) {
+        CAPTURE(std::string(id));
+        CHECK(agent_node_access("editor/dock/panel/animation/area/clips/" + std::string(id), {}, false, false).person);
+    }
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one/close", {}, true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one", {}, true, false).person);

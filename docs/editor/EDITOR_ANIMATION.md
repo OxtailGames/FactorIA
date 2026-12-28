@@ -164,7 +164,9 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   keeping their spacing. Right-click a key: **Linear**, **Step**, **Bezier**, **Easing** (every `tween()` curve), Copy, Paste,
   Delete (`anim.set_interp` and friends).
 - **Curves.** **Curves** draws the selected tracks as curves under the dopesheet: drag a key point to change its
-  value and time, and the tangent handles of a `bezier` key to shape the curve.
+  value and time, and the tangent handles of a `bezier` key to shape the curve. A gesture is one undo step, however many
+  keys and channels it touches. With the keyboard there, N adds a key at the playhead, Space plays, and Home or F fits the
+  view.
 - **A long clip.** The panel draws the rows and keys in sight; zoomed out, keys closer than a pixel are one mark.
 - **Events.** Markers on the lane under the ruler. **Add event** (at the playhead) or a right click on empty lane (at that
   time) asks for a name, or for game feel actions: the popup has a `feel` JSON box (an action object or an array) with a preset
