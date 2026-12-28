@@ -218,9 +218,9 @@ TEST_CASE("geometry pool: the pictures with the shared buffers and without are i
         bool screenPasses;
         DebugView view;
     };
-    for (const Look& look : {Look{"lit", false, DebugView::None},
-                             Look{"with the passes that read a prepass", true, DebugView::None},
-                             Look{"overdraw view", false, DebugView::Overdraw}}) {
+    for (const Look& look :
+         {Look{"lit", false, DebugView::None}, Look{"with the passes that read a prepass", true, DebugView::None},
+          Look{"overdraw view", false, DebugView::Overdraw}}) {
         CAPTURE(look.name);
         if (look.screenPasses) {
             auto& p = w.add<PostProcess>(make(w, "post"));

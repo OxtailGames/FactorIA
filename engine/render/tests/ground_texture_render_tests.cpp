@@ -291,6 +291,7 @@ TEST_CASE("ground texture: a road and a ground decal are composed, follow their 
         m.color = Color{0.9f, 0.9f, 0.1f, 1};
         m.inGroundTexture = true;
         w.get<Transform>(disc)->scale = {6.0f, 0.05f, 6.0f};
+        g.renderer.clear_asset_cache();  // other cases leave meshes loaded: the count below is of this world
         const Image own = settled(g, w);
         CHECK(yellow(at(own, -30.0f, 2.0f)));
         g.renderer.set_geometry_pool(true);

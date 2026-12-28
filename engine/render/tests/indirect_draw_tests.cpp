@@ -25,6 +25,11 @@
 #include "shaders/indirect_probe.glsl.h"
 #include "test_util.h"
 
+#include "render_features.h"
+
+namespace gpu = fa::gpu;
+namespace render = fa::render;
+using fa::Json;
 using namespace fa::gpu;
 
 namespace {
@@ -509,3 +514,30 @@ TEST_CASE("indirect draw: on Vulkan") {
     CHECK_MESSAGE(dev.errors().empty(), joined(dev.errors()));
 }
 #endif
+
+TEST_CASE("indirect draw: render.supports indirectDraws is the device's answer") {
+    const int row = render::find_feature("indirectDraws");
+    REQUIRE(row >= 0);
+    render::FeatureEnv env;
+    env.backend = render::FeatureBackend::Metal;
+    env.gpuBackend = gpu::Backend::Metal;
+    std::string why;
+    CHECK_FALSE(render::feature_supported(env, row, &why));
+    CHECK(why.find("compute shaders") != std::string::npos);
+    env.drawIndirect = true;
+    CHECK(render::feature_supported(env, row));
+    // D3D12 and Vulkan are no column of the table and have it all the same.
+    env.backend = render::FeatureBackend::Headless;
+    env.gpuBackend = gpu::Backend::Vulkan;
+    CHECK(render::feature_supported(env, row));
+    env.gpuBackend = gpu::Backend::Recording;
+    CHECK_FALSE(render::feature_supported(env, row, &why));
+    CHECK(why.find("no GPU") != std::string::npos);
+    const Json report = render::feature_report(env, "vulkan");
+    for (const Json& f : report["features"])
+        if (f["name"] == "indirectDraws") {
+            CHECK(f["backends"]["D3D12"] == true);
+            CHECK(f["backends"]["Vulkan"] == true);
+            CHECK(f["backends"]["GLES3"] == false);
+        }
+}
