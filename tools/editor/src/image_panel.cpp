@@ -1125,11 +1125,11 @@ void ImagePanel::frames(Ui& ui, const ImageHost& host) {
     change("delete", "img:frame:delete", "editor.image.frames.delete"_k, "editor.image.frames.deleteTip"_k,
            count >= 2 && animated, "editor.image.frames.one"_k, [&] { return m.remove_frame(m.frame()); });
     change("earlier", "img:frame:left", "editor.image.frames.earlier"_k, "editor.image.frames.earlierTip"_k,
-           m.frame() > 0, "editor.image.frames.isFirst"_k, [&] { return m.move_frame(m.frame(), m.frame() - 1); });
+           animated && m.frame() > 0, "editor.image.frames.isFirst"_k, [&] { return m.move_frame(m.frame(), m.frame() - 1); });
     change("later", "img:frame:right", "editor.image.frames.later"_k, "editor.image.frames.laterTip"_k,
-           m.frame() + 1 < count, "editor.image.frames.isLast"_k,
+           animated && m.frame() + 1 < count, "editor.image.frames.isLast"_k,
            [&] { return m.move_frame(m.frame(), m.frame() + 1); });
-    if (animated) {
+    {
         toolui::NumberFieldProps ms;
         ms.name = "editor.image.frames.duration"_k;
         ms.value = m.frame_duration(m.frame());
@@ -1139,11 +1139,11 @@ void ImagePanel::frames(Ui& ui, const ImageHost& host) {
         ms.decimals = 0;
         ms.unit = "ms";
         ms.tooltip = "editor.image.frames.durationTip"_k;
-        ms.enabled = editable;
-        ms.reason = playing_reason();
+        ms.enabled = editable && animated && count >= 2;
+        ms.reason = editable ? Text("editor.image.frames.one"_k) : playing_reason();
         ms.reportsEdits = false;
         ms.layout = sized(80.0f);
-        track("img:frame:ms", area + "ms");
+        track("img:frame:duration", area + "ms");
         const toolui::NumberFieldResult r = toolui::number_field(ui, "ms", ms);
         if (r.committed && host.edited) {
             host.edited(m.set_frame_duration(m.frame(), static_cast<int>(std::clamp(r.value, 1.0, 60000.0))));
@@ -1163,14 +1163,16 @@ void ImagePanel::frames(Ui& ui, const ImageHost& host) {
                 l.text = name;
                 l.dim = true;
                 toolui::label(ui, std::string(key) + "-label", l);
-                track(std::string("img:frame:") + key, area + key);
+                track(std::string("img:onion:") + key, area + key);
                 const toolui::NumberFieldResult r2 = number(ui, key, name, v, 0, 8, 48.0f, 0);
                 if (r2.changed) v = static_cast<int>(std::clamp(r2.value, 0.0, 8.0));
             };
             frames_of("before", "editor.image.frames.before"_k, s.before);
             frames_of("after", "editor.image.frames.after"_k, s.after);
+            track("img:onion:opacity", area + "onion-opacity");
             s.opacity = static_cast<float>(
                 slid(ui, "onion-opacity", "editor.image.opacity"_k, s.opacity, 0.05, 1, 0.01, 110.0f));
+            track("img:onion:wrap", area + "wrap");
             s.loop = tick(ui, "wrap", "editor.image.frames.wrap"_k, "editor.image.frames.wrapTip"_k, s.loop);
             const ImageModel::OnionSettings& was = m.onion_settings();
             if (s.before != was.before || s.after != was.after || s.opacity != was.opacity || s.loop != was.loop) {
