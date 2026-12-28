@@ -229,13 +229,13 @@ TEST_CASE("settings window: a still window asks for no frame and a page not show
     w.icons = 0;
     w.settle();
     CHECK(w.icons == 0);  // the platform pages' pictures are not looked at
-    const std::size_t small = w.shell.ui().nodes().size();
+    const std::size_t fewest = w.shell.ui().nodes().size();
     w.window.show("android");
     w.settle();
     CHECK(w.icons > 0);
     w.window.show("interface");
     w.settle();
-    CHECK(w.shell.ui().nodes().size() == small);
+    CHECK(w.shell.ui().nodes().size() == fewest);
 }
 
 TEST_CASE("settings window: a narrow window lists the pages in a drop-down, and the keyboard goes about it") {

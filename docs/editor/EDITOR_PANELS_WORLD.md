@@ -280,7 +280,9 @@ on every frame.
   `/render/dynamicResolution/minScale`) and the engine's sentence with a "did you mean", and **Save** stays disabled. A
   `factoria.json` whose values are wrong when the page opens shows the error at the top.
 - **Save / Revert.** **Save** writes only the keys of these groups (the text of the file is patched: every other key,
-  the order and the formatting stay); a value at its default (`custom`, `stretch`/`native`/0.5, latency `off` with no
+  the order and the formatting stay). When something else writes `factoria.json` while the page is open, the page takes
+  the file's values; with edits not saved yet it keeps them and says so (Save would put them on top, Revert takes the
+  file's). A value at its default (`custom`, `stretch`/`native`/0.5, latency `off` with no
   boost, frame generation `off` at 60, ray tracing and path tracer at their defaults) removes its key and an empty
   `render` object goes with; a block that differs writes only the keys that differ from their defaults (`"rayTracing":
   {"enabled": true, "ao": true}`), so the file says what the project changed them. **Revert** reads the file again. If

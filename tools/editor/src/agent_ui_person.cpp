@@ -116,6 +116,7 @@ constexpr Rule kRules[] = {
     {"menu:export", nullptr},
     {"menu:feedback-settings", nullptr},
     {"menu:file", nullptr},
+    {"menu:graphics", nullptr},
     {"menu:interface-settings", nullptr},
     {"menu:joints", nullptr},
     {"menu:navmesh", nullptr},

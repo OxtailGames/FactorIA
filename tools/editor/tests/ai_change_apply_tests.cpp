@@ -498,6 +498,26 @@ TEST_CASE("ai change apply: unsaved graphics settings hold factoria.json") {
     CHECK_FALSE(r.ed->ai_has_unsaved_file("scripts/a.js"));
 }
 
+TEST_CASE("settings graphics: factoria.json written outside is taken, or said when there are edits") {
+    Rig r;
+    r.ed->graphicsDir_ = r.ed->projectDir_;
+    r.ed->graphics_settings_reload();
+
+    GraphicsSettings outside = r.ed->graphicsSaved_;
+    outside.sharpness = 0.25;
+    REQUIRE(write_graphics_settings(r.ed->projectDir_, outside).ok());
+    r.ed->graphics_settings_check_disk();
+    CHECK(r.ed->graphicsWork_.sharpness == doctest::Approx(0.25));
+    CHECK(r.ed->graphicsMessage_.empty());
+
+    r.ed->graphicsWork_.sharpness = 0.9;  // the person's, not saved yet
+    outside.sharpness = 0.75;
+    REQUIRE(write_graphics_settings(r.ed->projectDir_, outside).ok());
+    r.ed->graphics_settings_check_disk();
+    CHECK(r.ed->graphicsWork_.sharpness == doctest::Approx(0.9));
+    CHECK(contains(r.ed->graphicsMessage_, "changed on disk"));
+}
+
 TEST_CASE("ai change apply: restoring the scene file keeps the undo history") {
     Rig r;
     r.ed->undo_.push_back(UndoEntry::snapshot(r.ed->snapshot_state()));  // a step of the person's

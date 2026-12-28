@@ -1149,11 +1149,14 @@ public:
     TimeOfDayUi todUi_;
     TimeOfDayPreview todPreview_;
 
-    // Graphics settings window (graphics_settings_panel.cpp; Panels > Graphics): the project's render.graphicsPreset,
+    // Graphics page of the Settings window (settings_graphics_page.cpp): the project's render.graphicsPreset,
     // render.upscaler {mode, quality, sharpness}, render.dynamicResolution, render.latency {mode, boost} and render.frameGeneration {mode, minBaseFps} in factoria.json, a working copy with Save and Revert, checked by the
     // engine's own parsers (fa/tooling/graphics_settings.h). The autotest drives the same functions and widgets.
     void graphics_settings_reload();                            // reads factoria.json again (opening, Revert)
     bool graphics_settings_save(std::string* error = nullptr);  // Save: false and a message when refused
+    void graphics_settings_check_disk();  // factoria.json written by another: take it, or say so when there are edits
+    double graphicsPolled_ = -10;
+    std::uint64_t graphicsSeen_ = 0;
     GraphicsSettings graphicsWork_, graphicsSaved_;
     std::string graphicsDir_;  // the project the working copy was read for
     std::string graphicsLoadError_, graphicsMessage_;

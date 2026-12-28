@@ -73,6 +73,9 @@ void Editor::update_settings_panel() {
     run_platform_acts();
     if (!shell_ || !settings_ || !shell_->shown("settings")) return;
     settings_->window.after_layout(shell_->ui());
+    if (settings_->window.page() == "graphics" && !projectDir_.empty() && graphicsDir_ == projectDir_ &&
+        files_due(graphicsPolled_, graphicsSeen_, 0.5))
+        graphics_settings_check_disk();
     if (setupScrollToReport_ && settings_->window.page() == "setup") {
         for (const auto& [name, node] : settings_->window.nodes()) {
             if (name != "setup:report" || !shell_->ui().find(node)) continue;
@@ -124,6 +127,20 @@ void Editor::graphics_settings_reload() {
         graphicsSaved_ = graphicsWork_ = GraphicsSettings{};
         graphicsLoadError_ = s.error().message + " " + s.error().hint;
     }
+}
+
+void Editor::graphics_settings_check_disk() {
+    const auto s = read_graphics_settings(projectDir_);
+    // A file that cannot be read (half written) is looked at again next time.
+    if (!s.ok() || (*s == graphicsSaved_ && graphicsLoadError_.empty())) return;
+    if (graphicsWork_ == graphicsSaved_) {
+        graphics_settings_reload();
+    } else {
+        graphicsMessage_ =
+            "factoria.json changed on disk: Save would put these values on top of it, Revert takes the file's.";
+    }
+    if (shell_) shell_->ui().invalidate();
+    wake_in(0.0, "panels");
 }
 
 bool Editor::graphics_settings_save(std::string* error) {
