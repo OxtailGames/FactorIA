@@ -151,6 +151,7 @@ struct ImageDock;        // image_editor.cpp
 struct ImageHost;        // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
+struct DialoguePanelHost;  // dialogue_panel.h
 class ImagePanel;
 
 enum class PlayState { Edit, Playing, Paused };
@@ -862,15 +863,12 @@ public:
     void fx_preview_before_command(const std::string& name);
     void fx_preview_stop();  // puts the pose / the Text back (no-op when nothing plays)
 
-    // Dialogue panel (dialogue_panel.cpp; Panels > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
-    // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
-    // Save and Fix ids are dialogue.* commands run by dialogue_edit(), whose `undo` is a step of the editor's own stack
-    // ({"$dialogue": dialogue.restore arguments}). A dialogue file is not part of the scene.
-    void draw_dialogue_panel();
-    void draw_dialogue_toolbar();
-    void draw_dialogue_text(ImVec2 size);
-    void draw_dialogue_side(ImVec2 size);
-    void draw_dialogue_status();
+    // Dialogue panel (dialogue_panel.cpp; Panels > Dialogue): the text and graph of one *.dialogue file, its problems and
+    // its preview. dialogue_editor.cpp: Save, Fix ids and New are dialogue.* commands run by dialogue_edit(), whose
+    // `undo` is a step of the editor's own stack ({"$dialogue": dialogue.restore arguments}). Not part of the scene.
+    void declare_dialogue_panel();
+    DialoguePanelHost dialogue_host();
+    void track_dialogue();  // the autotest's names of the panel's controls
     bool open_dialogue_document(
         const std::string& rel);  // *.dialogue; shows the panel, asks first when the open file has edits
     void dialogue_request_open(const std::string& rel);
@@ -878,21 +876,15 @@ public:
     void dialogue_take_disk();
     void dialogue_poll();
     void dialogue_sync(const std::string& raw);
+    void dialogue_answer(const std::string& answer);  // to the question about unsaved edits
     bool dialogue_edit(const std::string& key, const std::vector<ModelCall>& calls, std::string* error = nullptr,
                        int* done = nullptr);
     bool dialogue_save(bool writeIds);
     void dialogue_fix_ids();
     bool dialogue_new(const std::string& name, const std::string& speakers);
     void dialogue_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a dialogue file
-    void dialogue_jump(int line, int column);  // the cursor goes to a 1-based line and character column
-    // The flow graph and "Play from this node" (dialogue_graph_panel.cpp): a second view of the same buffer and a preview pane under it.
-    void draw_dialogue_graph(ImVec2 size);
-    void draw_dialogue_preview(ImVec2 size);
-    void dialogue_graph_sync();  // links, boxes and places again when the buffer was parsed again (not every frame)
-    void dialogue_graph_save_pins();  // writes the places the user dragged to the sidecar (.factoria/dialogue-layout/)
-    void dialogue_select_node(int node);  // a click on a box: the cursor goes to the node's header, its box is lit
-    void
-    dialogue_play(const std::string& node);  // "" = the start node; plays the buffer as it is now in the preview pane
+    void dialogue_jump(int line, int column);           // the cursor goes to a 1-based line and character column
+    void dialogue_play_voice(const std::string& path);  // of the preview; "" stops it
     DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
     // Table panel (table_panel.cpp; Panels > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)

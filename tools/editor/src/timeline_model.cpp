@@ -81,8 +81,10 @@ std::vector<CutsceneIssue> cutscene_issues(const Json& result) {
             };
             is.track = step("/tracks/");
             if (is.track >= 0) {
-                if (rest.starts_with("/items/")) is.item = step("/items/");
-                else if (rest.starts_with("/keys/")) is.key = step("/keys/");
+                if (rest.starts_with("/items/"))
+                    is.item = step("/items/");
+                else if (rest.starts_with("/keys/"))
+                    is.key = step("/keys/");
             }
             out.push_back(std::move(is));
         }
@@ -209,8 +211,10 @@ void CutsceneModel::build_rows() {
 
 void CutsceneModel::set_folded(const std::string& group, bool fold) {
     if (folded(group) == fold) return;
-    if (fold) folded_.insert(group);
-    else folded_.erase(group);
+    if (fold)
+        folded_.insert(group);
+    else
+        folded_.erase(group);
     build_rows();
 }
 
@@ -288,8 +292,7 @@ std::optional<CutsceneModel::ClipRef> CutsceneModel::ref(std::string_view clip) 
     out.item = clip[0] == 'i';
     clip.remove_prefix(2);
     std::int64_t n = 0;
-    if (!number(clip, out.track) || out.track < 0 || std::size_t(out.track) >= doc_->tracks.size())
-        return std::nullopt;
+    if (!number(clip, out.track) || out.track < 0 || std::size_t(out.track) >= doc_->tracks.size()) return std::nullopt;
     if (clip.empty() || clip[0] != '/') return std::nullopt;
     clip.remove_prefix(1);
     if (!number(clip, n) || !clip.empty()) return std::nullopt;
@@ -386,9 +389,8 @@ std::vector<ModelCall> CutsceneModel::move(const std::vector<std::string>& clips
     auto new_key = [&](const ClipRef& r) {
         if (moved) moved->push_back(key_id(r.track, clip_round_time(r.t + offset)));
     };
-    const bool keysOfOneTrack = std::all_of(refs.begin(), refs.end(), [&](const ClipRef& r) {
-        return !r.item && r.track == refs.front().track;
-    });
+    const bool keysOfOneTrack = std::all_of(refs.begin(), refs.end(),
+                                            [&](const ClipRef& r) { return !r.item && r.track == refs.front().track; });
     if (keysOfOneTrack) {
         Json times = Json::array();
         for (const ClipRef& r : refs) {
@@ -440,10 +442,10 @@ std::vector<ModelCall> CutsceneModel::move(const std::vector<std::string>& clips
     }
     if (refs.size() == 1) {  // one item: its own command
         const ClipRef& r = refs.front();
-        return {call("timeline.set_item",
-                     Json::object({{"track", r.track},
-                                   {"item", r.source},
-                                   {"set", Json::object({{"at", clip_round_time(r.t + offset)}})}}))};
+        return {
+            call("timeline.set_item", Json::object({{"track", r.track},
+                                                    {"item", r.source},
+                                                    {"set", Json::object({{"at", clip_round_time(r.t + offset)}})}}))};
     }
     return {call("timeline.restore", Json::object({{"timeline", std::move(edited)}}))};
 }
@@ -479,22 +481,23 @@ std::vector<ModelCall> CutsceneModel::remove(const std::vector<std::string>& cli
         const std::optional<ClipRef> r = ref(c);
         if (!r) continue;
         ++count;
-        if (r->item) items[r->track].push_back(r->source);
-        else keys[r->track].push_back(r->t);
+        if (r->item)
+            items[r->track].push_back(r->source);
+        else
+            keys[r->track].push_back(r->t);
     }
     if (count == 0) return {};
     for (const auto& [track, times] : keys)
         if (times.size() >= doc_->tracks[std::size_t(track)].property.keys.size()) {
-            if (why)
-                *why = "A property track keeps at least one key: remove the track instead (right-click it).";
+            if (why) *why = "A property track keeps at least one key: remove the track instead (right-click it).";
             return {};
         }
     if (items.empty() && keys.size() == 1)
         return {call("timeline.remove_keys",
                      Json::object({{"track", keys.begin()->first}, {"times", keys.begin()->second}}))};
     if (count == 1)
-        return {call("timeline.remove_item", Json::object({{"track", items.begin()->first},
-                                                           {"item", items.begin()->second.front()}}))};
+        return {call("timeline.remove_item",
+                     Json::object({{"track", items.begin()->first}, {"item", items.begin()->second.front()}}))};
     Json edited = raw_;
     for (const auto& [track, times] : keys) {
         Json* list = raw_track_list(edited, track, "keys");

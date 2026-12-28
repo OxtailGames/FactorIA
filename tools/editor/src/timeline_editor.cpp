@@ -447,8 +447,8 @@ void Editor::track_timeline() {
     const auto put = [&](const std::string& name, Vec2 px) {
         const Vec2 at{px.x / dpi_, px.y / dpi_};
         const bool shown = px.x >= left && px.x < area.x + area.w && px.y >= area.y && px.y < area.y + area.h &&
-                           px.x >= tracks->clip.x && px.y >= tracks->clip.y &&
-                           px.x < tracks->clip.x + tracks->clip.w && px.y < tracks->clip.y + tracks->clip.h;
+                           px.x >= tracks->clip.x && px.y >= tracks->clip.y && px.x < tracks->clip.x + tracks->clip.w &&
+                           px.y < tracks->clip.y + tracks->clip.h;
         atWidgets_[name] = at;
         atWidgetFrame_[name] = uiFrame_;
         atWidgetEnabled_[name] = tracks->enabled;
@@ -456,8 +456,7 @@ void Editor::track_timeline() {
         agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, tracks->enabled, shown);
         ++recorded;
     };
-    if (const auto ruler = panel.time_px(ui, 0.0, -1))
-        put("tl:ruler", Vec2{(left + area.x + area.w) * 0.5f, ruler->y});
+    if (const auto ruler = panel.time_px(ui, 0.0, -1)) put("tl:ruler", Vec2{(left + area.x + area.w) * 0.5f, ruler->y});
     for (std::size_t r = 0; r < m.rows().size() && recorded < 400; ++r) {
         const int i = m.rows()[r].track;
         if (i < 0 || std::size_t(i) >= doc->tracks.size()) continue;

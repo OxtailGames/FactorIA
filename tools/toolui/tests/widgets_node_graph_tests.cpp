@@ -48,7 +48,7 @@ struct Board {
     std::vector<GraphLink> linked, unlinked;
     std::vector<GraphCreate> created;
     std::vector<GraphMove> moves;
-    std::vector<std::string> refused, removed, activated;
+    std::vector<std::string> refused, removed, activated, picked;
     std::unique_ptr<Stage> stage;
 
     explicit Board(VectorGraphModel m) : model(std::move(m)) {
@@ -70,6 +70,7 @@ struct Board {
             if (!last.refused.empty()) refused.push_back(last.refused);
             if (!last.removeNodes.empty()) removed = last.removeNodes;
             if (last.activated) activated.push_back(*last.activated);
+            if (last.picked) picked.push_back(*last.picked);
         });
         stage->frame();
         stage->frame();
@@ -381,6 +382,26 @@ TEST_CASE("node graph: the registry names nodes and sockets, and a still graph a
     CHECK(still(s));
 }
 
+TEST_CASE("node graph: a badge, an edge colour and words on a link change nothing of how it is used") {
+    VectorGraphModel model = three();
+    model.nodes[0].badge = "start";
+    model.nodes[0].outline = ColorRole::Danger;
+    model.looks.push_back({"Trade", ColorRole::Ok});
+    Board board(std::move(model));
+    Stage& s = board.start();
+    CHECK(still(s));
+    CHECK(s.first_error().empty());
+    // Another word on the link is read with the graph, and the link is still pressed where it was.
+    board.model.looks[0].label = "Leave";
+    board.model.changed();
+    s.frame();
+    CHECK(still(s));
+    board.pull(board.socket("c", true, 0), board.socket("b", false, 1));
+    REQUIRE(board.refused.size() == 1);
+    CHECK(board.model.link_look(0).label == "Leave");
+    CHECK(board.model.link_look(7).label.empty());
+}
+
 TEST_CASE("node graph: what is off screen costs nothing") {
     const auto chain = [](int count) {
         VectorGraphModel g;
@@ -608,4 +629,22 @@ TEST_CASE("node graph: far away a link is pressed where its straight line is dra
     const CanvasPoint from = graph_socket_at(board.of("a"), true, 0), to = graph_socket_at(board.of("b"), false, 0);
     board.click(board.px({from.x + (to.x - from.x) * 0.2, from.y + (to.y - from.y) * 0.2}));
     CHECK(board.last.selectedLink.has_value());
+}
+
+TEST_CASE("node graph: a click picks a node, selected before or not, and a drag picks none") {
+    Board board(three());
+    Stage& s = board.start();
+    const auto at = [&] { return board.px({board.model.nodes[0].at.x + 10, board.model.nodes[0].at.y + 10}); };
+    board.click(at());
+    s.frame();
+    CHECK(board.picked == std::vector<std::string>{"a"});
+    // Later, or it is the second press of a double click, which activates.
+    board.feed(InputEvent::down(at().x, at().y, 10.0));
+    s.frame();
+    board.release(at());
+    s.frame();
+    CHECK(board.picked == std::vector<std::string>{"a", "a"});
+    board.pull(at(), at() + Vec2{60.0f, 40.0f});
+    CHECK(board.picked.size() == 2);
+    CHECK_FALSE(board.moves.empty());
 }

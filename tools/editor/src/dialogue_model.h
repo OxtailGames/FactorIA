@@ -63,6 +63,15 @@ enum class DialogueDisk {
     Conflict,  // the file changed and the panel has edits: nothing was touched, conflict() is true until the user chooses
 };
 
+// What a parse of a text gives: the parser's answer and its issues together with the checker's, sorted by line and
+// column (the list dialogue.check gives).
+struct DialogueParsed {
+    DialogueParse parse;
+    std::vector<DialogueIssue> issues;
+};
+// Parses and checks `text`. It reads nothing else, so it can run on another thread than the model's.
+DialogueParsed parse_dialogue_text(const std::string& text, const std::string& path);
+
 class DialogueModel {
 public:
     // Frames of quiet after an edit before the text is parsed again (tick() counts them): a burst of typing parses once.
@@ -83,7 +92,14 @@ public:
     std::string& text_ref() { return text_; }
     void edited();  // the buffer changed: a new revision, the quiet counter restarts, dirty is looked at again
     void set_text(std::string text);  // replaces the buffer (not a file load): edited() included, parsed at once
-    std::uint64_t revision() const { return revision_; }
+    // The text as the panel's editor has it: like edited(), with the new text (no parse here).
+    void edit_text(std::string text) {
+        text_ = std::move(text);
+        edited();
+    }
+    std::uint64_t revision() const { return revision_; }  // never goes back, close() included
+    // Another value each time the buffer was replaced by something that is not typing: a load, set_text, take_disk.
+    std::uint64_t replaced() const { return replaced_; }
     bool dirty() const { return dirty_; }
 
     // ---- parsing
@@ -91,6 +107,9 @@ public:
     void tick();
     // Parses now if the last parse is not of the current text.
     void flush();
+    // Takes a parse made elsewhere of the text as it was at `revision`. False and nothing changes when the buffer is
+    // another one by now.
+    bool adopt(DialogueParsed parsed, std::uint64_t revision);
     bool stale() const { return parsedRevision_ != revision_; }
     std::uint64_t parsed_revision() const { return parsedRevision_; }
     int parse_count() const { return parseCount_; }  // how many times the text was parsed (a test of the debounce)
@@ -154,7 +173,7 @@ private:
     std::string keptRaw_;    // the disk bytes the user chose to keep their edits against
     bool bom_ = false, crlf_ = false, mixedEol_ = false;
     bool dirty_ = false, conflict_ = false, missing_ = false;
-    std::uint64_t revision_ = 1, parsedRevision_ = 0;
+    std::uint64_t revision_ = 1, parsedRevision_ = 0, replaced_ = 0;
     int idle_ = 0, parseCount_ = 0;
     DialogueParse parse_;
     std::vector<DialogueIssue> issues_;

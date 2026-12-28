@@ -103,8 +103,10 @@ std::optional<double> number_edit(toolui::Ui& ui, std::string_view key, const Te
     props.decimals = spec.decimals;
     props.unit = spec.unit;
     props.enabled = spec.enabled;
-    if (spec.width > 0.0f) props.layout.width = spec.width;
-    else props.layout.grow = 1.0f;
+    if (spec.width > 0.0f)
+        props.layout.width = spec.width;
+    else
+        props.layout.grow = 1.0f;
     props.layout.minWidth = 0.0f;
     const toolui::NumberFieldResult r = toolui::number_field(ui, key, props);
     if (r.committed) return clip_round_time(r.value);
@@ -407,8 +409,7 @@ void TimelinePanel::declare(toolui::Ui& ui, const CutsceneHost& host) {
         split.minOther = stacked ? 64.0f : 220.0f;
         split.layout = filling();
         toolui::splitter(
-            ui, stacked ? "stack" : "split", split, [&] { declare_tracks(ui, host); },
-            [&] { declare_side(ui, host); });
+            ui, stacked ? "stack" : "split", split, [&] { declare_tracks(ui, host); }, [&] { declare_side(ui, host); });
     } else if (!m->path.empty()) {
         toolui::ButtonProps create;
         create.name = "editor.timeline.createThis"_k;
@@ -566,8 +567,8 @@ void TimelinePanel::declare_form(toolui::Ui& ui, const CutsceneHost& host) {
         form_ = Form::None;
     if (form_ == Form::None || !host.canEdit) return;
     ui.row("form", wrapping_row());
-    const auto button = [&](const char* key, const std::string& at, const Text& name, bool enabled,
-                            const Text& reason, bool primary) {
+    const auto button = [&](const char* key, const std::string& at, const Text& name, bool enabled, const Text& reason,
+                            bool primary) {
         toolui::ButtonProps p;
         p.name = name;
         p.style = primary ? toolui::ButtonStyle::Primary : toolui::ButtonStyle::Plain;
@@ -614,14 +615,11 @@ void TimelinePanel::declare_form(toolui::Ui& ui, const CutsceneHost& host) {
             }
         }
     } else if (form_ == Form::Track) {
-        static const Text kNamesOfKinds[] = {kind_text(TimelineTrackKind::Property),
-                                             kind_text(TimelineTrackKind::Animation),
-                                             kind_text(TimelineTrackKind::Card),
-                                             kind_text(TimelineTrackKind::Fade),
-                                             kind_text(TimelineTrackKind::Sound),
-                                             kind_text(TimelineTrackKind::Music),
-                                             kind_text(TimelineTrackKind::Event),
-                                             kind_text(TimelineTrackKind::Command)};
+        static const Text kNamesOfKinds[] = {
+            kind_text(TimelineTrackKind::Property), kind_text(TimelineTrackKind::Animation),
+            kind_text(TimelineTrackKind::Card),     kind_text(TimelineTrackKind::Fade),
+            kind_text(TimelineTrackKind::Sound),    kind_text(TimelineTrackKind::Music),
+            kind_text(TimelineTrackKind::Event),    kind_text(TimelineTrackKind::Command)};
         std::vector<toolui::DropOption> kinds;
         for (std::size_t i = 0; i < std::size(kKinds); ++i) kinds.push_back(option(kKinds[i], kNamesOfKinds[i]));
         node("tl:addtrack:kind", ui.child_id("kind"));
@@ -665,11 +663,11 @@ void TimelinePanel::declare_form(toolui::Ui& ui, const CutsceneHost& host) {
             if (c.changed) itemCommand_ = c.value;
             ready = !itemCommand_.empty();
         } else if (kind != TimelineTrackKind::Fade) {
-            const Text what = kind == TimelineTrackKind::Card      ? Text("editor.timeline.text"_k)
-                              : kind == TimelineTrackKind::Sound   ? Text("editor.timeline.soundFile"_k)
-                              : kind == TimelineTrackKind::Music   ? Text("editor.timeline.musicFile"_k)
-                              : kind == TimelineTrackKind::Event   ? Text("editor.timeline.eventName"_k)
-                                                                   : Text("editor.timeline.clip"_k);
+            const Text what = kind == TimelineTrackKind::Card    ? Text("editor.timeline.text"_k)
+                              : kind == TimelineTrackKind::Sound ? Text("editor.timeline.soundFile"_k)
+                              : kind == TimelineTrackKind::Music ? Text("editor.timeline.musicFile"_k)
+                              : kind == TimelineTrackKind::Event ? Text("editor.timeline.eventName"_k)
+                                                                 : Text("editor.timeline.clip"_k);
             go = field("text", "tl:additem:text", what, itemText_, {}, 220.0f);
             ready = !itemText_.empty();
         }
@@ -688,9 +686,7 @@ void TimelinePanel::add_key_or_item(const CutsceneHost& host) {
     if (!doc || m.selectedTrack < 0 || std::size_t(m.selectedTrack) >= doc->tracks.size()) return;
     const TimelineTrack& tr = doc->tracks[std::size_t(m.selectedTrack)];
     if (tr.kind != TimelineTrackKind::Property) {
-        itemText_ = tr.kind == TimelineTrackKind::Card
-                        ? "Text"
-                        : std::string();
+        itemText_ = tr.kind == TimelineTrackKind::Card ? "Text" : std::string();
         form_ = Form::Item;
         return;
     }
@@ -791,8 +787,7 @@ void TimelinePanel::declare_header(toolui::Ui& ui, const CutsceneHost& host, std
         p.tooltip = "editor.timeline.foldTip"_k;
         p.layout.shrink = 1.0f;
         node("tl:group:" + group, ui.child_id("fold"));
-        if (toolui::button(ui, "fold", p).clicked)
-            later_ = [&m, group] { m.set_folded(group, !m.folded(group)); };
+        if (toolui::button(ui, "fold", p).clicked) later_ = [&m, group] { m.set_folded(group, !m.folded(group)); };
         ui.close();
         return;
     }
@@ -903,8 +898,9 @@ void TimelinePanel::declare_tracks(toolui::Ui& ui, const CutsceneHost& host) {
         if (!menuClip_.empty()) item("delete", "editor.timeline.delete"_k);
         const int track = track_of_row(menuRow_);
         if (track >= 0 && m.doc() && std::size_t(track) < m.doc()->tracks.size()) {
-            item("mute", m.doc()->tracks[std::size_t(track)].muted ? Text("editor.timeline.unmute"_k)
-                                                                     : Text("editor.timeline.mute"_k),
+            item("mute",
+                 m.doc()->tracks[std::size_t(track)].muted ? Text("editor.timeline.unmute"_k)
+                                                           : Text("editor.timeline.mute"_k),
                  "tl:ctx:mute");
             item("removeTrack", "editor.timeline.removeTrack"_k, "tl:ctx:remove");
         }
@@ -921,8 +917,9 @@ void TimelinePanel::declare_tracks(toolui::Ui& ui, const CutsceneHost& host) {
         if (!m.selection.contains(menuClip_)) m.select_clip(menuClip_);
         remove_selected(host);
     } else if (chosen.chosen == "marker") {
-        run(host, once("tl:marker"), m.add_marker(snap_ ? snap_to_frames(menuTime_, kFps) : menuTime_,
-                                                   "marker" + std::to_string(m.marker_count() + 1)));
+        run(host, once("tl:marker"),
+            m.add_marker(snap_ ? snap_to_frames(menuTime_, kFps) : menuTime_,
+                         "marker" + std::to_string(m.marker_count() + 1)));
     } else if (track >= 0 && m.doc() && std::size_t(track) < m.doc()->tracks.size()) {
         if (chosen.chosen == "mute")
             run(host, once("tl:mute"), m.set_track(track, "muted", !m.doc()->tracks[std::size_t(track)].muted));
@@ -938,12 +935,12 @@ void TimelinePanel::declare_side(toolui::Ui& ui, const CutsceneHost& host) {
     column.gap = toolui::Space::X4;
     ui.column("side", column);
     const std::size_t count = host.issues ? host.issues->size() : 0;
-    const std::vector<toolui::TabItem> tabs{
-        {"inspector", "editor.timeline.inspector"_k},
-        {"markers", "editor.timeline.markers"_k},
-        {"curve", "editor.timeline.curve"_k},
-        {"check", count ? Text("editor.timeline.checkCount"_k, Json{{"count", count}})
-                        : Text("editor.timeline.check"_k)}};
+    const std::vector<toolui::TabItem> tabs{{"inspector", "editor.timeline.inspector"_k},
+                                            {"markers", "editor.timeline.markers"_k},
+                                            {"curve", "editor.timeline.curve"_k},
+                                            {"check", count
+                                                          ? Text("editor.timeline.checkCount"_k, Json{{"count", count}})
+                                                          : Text("editor.timeline.check"_k)}};
     toolui::TabsProps tp;
     tp.name = "editor.timeline.sideTabs"_k;
     tp.tabs = tabs;
@@ -1007,7 +1004,8 @@ void TimelinePanel::inspect_key(toolui::Ui& ui, const CutsceneHost& host, const 
     const int track = ref.track;
     field_row(ui, "time", "editor.timeline.time"_k, [&] {
         node("tl:keytime", ui.child_id("value"));
-        if (const auto v = number_edit(ui, "value", "editor.timeline.time"_k, ref.t, {0.0, doc->duration, 4, "s", edit}))
+        if (const auto v =
+                number_edit(ui, "value", "editor.timeline.time"_k, ref.t, {0.0, doc->duration, 4, "s", edit}))
             later_ = [this, &host, &m, track, from = ref.t, to = *v] {
                 if (run(host, once("tl:keytime"), m.move_key(track, from, to)))
                     m.select_clip(CutsceneModel::key_id(track, to));
@@ -1015,7 +1013,9 @@ void TimelinePanel::inspect_key(toolui::Ui& ui, const CutsceneHost& host, const 
     });
     // The key as it is, with what was given instead of its value or its way on.
     const auto put = [this, &host, &m, track](Json next) {
-        later_ = [this, &host, &m, track, next = std::move(next)] { run(host, once("tl:value"), m.set_key(track, next)); };
+        later_ = [this, &host, &m, track, next = std::move(next)] {
+            run(host, once("tl:value"), m.set_key(track, next));
+        };
     };
     const Json now = key_json(ct, *key, ref.t);
     field_row(ui, "value", "editor.timeline.value"_k, [&] {
@@ -1048,8 +1048,7 @@ void TimelinePanel::inspect_key(toolui::Ui& ui, const CutsceneHost& host, const 
             const toolui::VectorFieldResult r = toolui::vector_field(ui, "value", p);
             if (r.committed) {
                 Json values = Json::array();
-                for (int c = 0; c < p.count; ++c)
-                    values.push_back(std::round(r.values[std::size_t(c)] * 1e5) / 1e5);
+                for (int c = 0; c < p.count; ++c) values.push_back(std::round(r.values[std::size_t(c)] * 1e5) / 1e5);
                 Json next = now;
                 next["value"] = std::move(values);
                 put(std::move(next));
@@ -1125,8 +1124,10 @@ void TimelinePanel::inspect_item(toolui::Ui& ui, const CutsceneHost& host, int t
             node(std::string("tl:item-field:") + field, ui.child_id("value"));
             if (const auto s = text_edit(ui, "value", label, value.is_null() ? "{}" : value.dump(), edit)) {
                 auto parsed = parse_json(*s, field);
-                if (parsed.ok()) set(field, *parsed);
-                else m.error = std::string(field) + " is not valid JSON: " + parsed.error().to_string();
+                if (parsed.ok())
+                    set(field, *parsed);
+                else
+                    m.error = std::string(field) + " is not valid JSON: " + parsed.error().to_string();
             }
         });
     };
@@ -1264,8 +1265,8 @@ void TimelinePanel::inspect_track(toolui::Ui& ui, const CutsceneHost& host, int 
     if (property || tr.kind == TimelineTrackKind::Animation)
         field_row(ui, "entity", "editor.timeline.entity"_k, [&] {
             node("tl:aim", ui.child_id("value"));
-            if (const auto s = text_edit(ui, "value", "editor.timeline.entity"_k, tr.entity, edit,
-                                         "editor.timeline.ownEntity"_k))
+            if (const auto s =
+                    text_edit(ui, "value", "editor.timeline.entity"_k, tr.entity, edit, "editor.timeline.ownEntity"_k))
                 set("entity", *s);
         });
     if (property)
@@ -1389,24 +1390,27 @@ void TimelinePanel::declare_curve(toolui::Ui& ui, const CutsceneHost& host) {
     if (r.add) run(host, once("tl:curve"), m.replace_keys(track, curves_.with_key(*r.add)));
     if (!r.remove.empty()) {
         Json keys = curves_.without(r.remove);
-        if (keys.empty()) m.error = ui.strings().resolve("editor.timeline.keepOneKey"_k);
-        else run(host, once("tl:curve"), m.replace_keys(track, std::move(keys)));
+        if (keys.empty())
+            m.error = ui.strings().resolve("editor.timeline.keepOneKey"_k);
+        else
+            run(host, once("tl:curve"), m.replace_keys(track, std::move(keys)));
     }
 }
 
 void TimelinePanel::declare_check(toolui::Ui& ui, const CutsceneHost& host) {
-    if (!host.checkNote.empty()) note(ui, "note", literal_text(host.checkNote));
-    else note(ui, "help", "editor.timeline.checkHelp"_k);
+    if (!host.checkNote.empty())
+        note(ui, "note", literal_text(host.checkNote));
+    else
+        note(ui, "help", "editor.timeline.checkHelp"_k);
     if (issuesSeen_ != host.issuesRevision) {
         issuesSeen_ = host.issuesRevision;
         issueRows_.items.clear();
         if (host.issues)
             for (std::size_t i = 0; i < host.issues->size(); ++i) {
                 const CutsceneIssue& is = (*host.issues)[i];
-                issueRows_.items.push_back({std::to_string(i),
-                                            std::string(is.error ? "error " : "warning ") + is.pointer + ": " +
-                                                is.message,
-                                            is.error ? toolui::Icon::Error : toolui::Icon::Warning});
+                issueRows_.items.push_back(
+                    {std::to_string(i), std::string(is.error ? "error " : "warning ") + is.pointer + ": " + is.message,
+                     is.error ? toolui::Icon::Error : toolui::Icon::Warning});
             }
         issueRows_.changed();
         issueSelection_.clear();

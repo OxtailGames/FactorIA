@@ -389,6 +389,7 @@ struct CanvasViewResult : WidgetResult {       // `changed`: what is selected is
     CanvasPoint pointer;                       // where the pointer is, while `hovered`
     std::string hot;                           // the item under it
     std::optional<std::string> activated;      // a double click or Enter on this item
+    std::optional<std::string> picked;         // an item pressed and let go where it was, selected before or not
     std::optional<CanvasPoint> doubleClicked;  // on the empty canvas
     std::optional<CanvasContext> context;
     std::vector<std::string> remove;  // Delete was pressed: the selected items, in their order

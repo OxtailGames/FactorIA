@@ -230,6 +230,7 @@ struct State {
     std::shared_ptr<const Index> pickedIndex;  // the index and the selection `picked` was made for
     std::uint64_t pickedVersion = 0;
     std::string narrow;               // a press on one of several selected: released without a drag, only it stays
+    std::string pick;                 // a plain press on an item: released without a drag, it is `picked`
     std::vector<std::string> moving;  // the keys of the drag
     std::vector<std::uint32_t> movingItems;  // where they are in the index, rising
     std::vector<std::uint8_t> movingBit;     // and by index, for what is drawn
@@ -416,6 +417,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (!model) continue;
             state.pressAt = in->at;
             state.narrow.clear();
+            state.pick.clear();
             const Vec2 at = in->at * scale;
             if (props.tool && props.enabled && props.tool->press(t.to_canvas(at), in->modifiers, in->presses)) {
                 state.gesture = Gesture::Tool;
@@ -445,7 +447,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 state.narrow = k;
             }
             selection.cursor = k;
-            if (in->presses == 2) result.activated = k;
+            if (in->presses == 2)
+                result.activated = k;
+            else if (!mod && !shift)
+                state.pick = k;
             continue;
         }
         if (in->kind != FieldInput::Kind::Key) continue;
@@ -698,6 +703,14 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     if (!state.narrow.empty() && !response.pressed && !response.dragStarted) {
         select_only(state.narrow);
         state.narrow.clear();
+    }
+    if (!state.pick.empty()) {
+        if (response.dragStarted || response.dragging || response.dragEnded || response.dragCancelled) {
+            state.pick.clear();
+        } else if (!response.pressed) {
+            result.picked = std::move(state.pick);
+            state.pick.clear();
+        }
     }
 
     if (result.move) result.move->target = state.target;

@@ -24,6 +24,7 @@ using canvasui::Stamp;
 constexpr float kDot = 4.0f;          // radius of a socket, canvas units
 constexpr float kSocketReach = 9.0f;  // logical units around a socket that take a press
 constexpr float kLinkReach = 5.0f;    // and around a link
+constexpr float kLinkLabel = 160.0f;  // canvas units a link's words may take
 constexpr double kBodyZoom = 0.6;     // below it the widgets of a node are not declared
 constexpr float kMapWidth = 160.0f, kMapHeight = 110.0f, kMapMargin = 8.0f;
 constexpr std::size_t kMaxTargets = 4096;  // that the keyboard cycles through
@@ -108,6 +109,7 @@ struct Graph {
     std::vector<GraphGroup> groups;
     std::vector<CanvasRect> rects;                              // of the nodes
     std::vector<Wire> wires;                                    // the links whose ends exist
+    std::vector<GraphLinkLook> looks;                           // of each wire
     std::vector<std::vector<std::uint32_t>> wiresOf;            // by node
     std::unordered_map<std::string_view, std::uint32_t> byKey;  // views into nodes
     BoxIndex nodeBoxes, wireBoxes;
@@ -241,6 +243,7 @@ std::shared_ptr<Graph> read(const GraphModel& model) {
         }
         const auto w = std::uint32_t(graph->wires.size());
         graph->wires.push_back({*from, *out, *to, *in});
+        graph->looks.push_back(model.link_look(i));
         graph->wiresOf[*from].push_back(w);
         if (*to != *from) graph->wiresOf[*to].push_back(w);
         boxes.push_back(hull(graph->curve(graph->wires.back())));
@@ -554,6 +557,7 @@ public:
         // Far out, where no text is read and a socket is less than a pixel: a node is one box, whatever it holds.
         if (zoom < kFarZoom) {
             painter.box(r, painter.color(state.selected ? ColorRole::SelectedLine
+                                         : n.outline    ? *n.outline
                                          : state.hot    ? ColorRole::LineStrong
                                                         : ColorRole::Line));
             if (state.cursor) painter.border(r, painter.color(ColorRole::Focus), 0.0f, theme.focusWidth);
@@ -564,6 +568,8 @@ public:
         painter.line({r.x, r.y + kGraphHeader}, {r.right(), r.y + kGraphHeader}, painter.color(ColorRole::Line));
         if (state.cursor)
             painter.border(r, painter.color(ColorRole::Focus), radius, theme.focusWidth);
+        else if (n.outline && !state.selected)
+            painter.border(r, painter.color(*n.outline), radius, theme.focusWidth);
         else
             painter.border(r,
                            painter.color(state.selected ? ColorRole::SelectedLine
@@ -575,8 +581,16 @@ public:
         look.scales = true;
         look.font = FontStep::Body;
         look.color = state.off ? ColorRole::TextOff : state.selected ? ColorRole::OnSelected : ColorRole::Text;
-        look.maxWidth = float(r.w - 2.0 * kGraphPadding);
+        look.maxWidth = float((n.badge.empty() ? r.w : r.w * 0.55) - 2.0 * kGraphPadding);
         line_of_text(painter, {r.x + kGraphPadding, r.y}, kGraphHeader, name(i), look);
+        if (!n.badge.empty()) {
+            CanvasTextLook badge = look;
+            badge.font = FontStep::Small;
+            if (!state.selected) badge.color = n.outline ? *n.outline : ColorRole::TextDim;
+            badge.align = render::UiTextAlign::End;
+            badge.maxWidth = float(std::max(0.0, r.w * 0.45 - kGraphPadding));
+            line_of_text(painter, {r.right() - kGraphPadding - badge.maxWidth, r.y}, kGraphHeader, n.badge, badge);
+        }
 
         look.font = FontStep::Small;
         look.color = state.off ? ColorRole::TextOff : ColorRole::TextDim;
@@ -626,7 +640,10 @@ public:
         for (const std::uint32_t w : seen) {
             if (hidden == w || chosen == w) continue;
             const Curve c = graph->curve(graph->wires[w]);
-            const Color color = hot == w ? painter.color(ColorRole::Text) : painter.color(ColorRole::TextDim, 0.7f);
+            const std::optional<ColorRole>& role = graph->looks[w].color;
+            const Color color = hot == w ? painter.color(ColorRole::Text)
+                                : role   ? painter.color(*role)
+                                         : painter.color(ColorRole::TextDim, 0.7f);
             if (zoom < kFarZoom && hot != w)
                 painter.line(c.a, c.d, color);
             else
@@ -635,6 +652,21 @@ public:
         if (chosen && chosen != hidden) {
             const Curve c = graph->curve(graph->wires[*chosen]);
             painter.curve(c.a, c.b, c.c, c.d, painter.color(ColorRole::SelectedLine), 2.0f);
+        }
+        if (zoom < kBodyZoom) return;
+        CanvasTextLook said;
+        said.scales = true;
+        said.font = FontStep::Small;
+        said.color = ColorRole::TextDim;
+        said.align = render::UiTextAlign::Center;
+        said.maxWidth = kLinkLabel;
+        for (const std::uint32_t w : seen) {
+            if (hidden == w || graph->looks[w].label.empty()) continue;
+            const Curve c = graph->curve(graph->wires[w]);
+            const CanvasPoint mid{(c.a.x + 3.0 * (c.b.x + c.c.x) + c.d.x) / 8.0,
+                                  (c.a.y + 3.0 * (c.b.y + c.c.y) + c.d.y) / 8.0};
+            line_of_text(painter, {mid.x - kLinkLabel * 0.5, mid.y - kGraphRow}, kGraphRow, graph->looks[w].label,
+                         said);
         }
     }
 
@@ -1359,6 +1391,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     result.doubleClicked = on.doubleClicked;
     result.dropped = on.dropped;
     if (on.activated && !on.activated->starts_with(kGroupKey)) result.activated = on.activated;
+    if (on.picked && !on.picked->starts_with(kGroupKey)) result.picked = on.picked;
     for (const std::string& k : on.remove) {
         if (graph.graph->node(k))
             result.removeNodes.push_back(k);

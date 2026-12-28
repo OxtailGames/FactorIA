@@ -69,7 +69,7 @@ private:
 struct CutsceneHost {
     CutsceneModel* model = nullptr;
     bool hasProject = false;
-    bool canEdit = true;  // false while the game runs
+    bool canEdit = true;                              // false while the game runs
     const std::vector<std::string>* files = nullptr;  // the *.timeline.json of the project, sorted
     std::uint64_t filesRevision = 0;                  // changes when `files` does
     // The preview.
@@ -82,7 +82,7 @@ struct CutsceneHost {
     std::uint64_t issuesRevision = 0;
     std::string checkNote;
 
-    std::function<void(const std::string&)> open;                 // shows a file in the panel
+    std::function<void(const std::string&)> open;                    // shows a file in the panel
     std::function<void(const std::string&, double seconds)> create;  // timeline.create of a path, and shows it
     // Runs the commands of one edit: one step of Undo (`key` says which edits may join it). False: model->error says why.
     std::function<bool(const std::string& key, const std::vector<ModelCall>&)> edit;
@@ -91,7 +91,8 @@ struct CutsceneHost {
     std::function<void(bool)> setLoop;
     std::function<void(const CutsceneIssue&)> showIssue;
     // The value an entity's field has now, for the first key of a new property track.
-    std::function<std::optional<Json>(const std::string& entity, const std::string& component, const std::string& field)>
+    std::function<std::optional<Json>(const std::string& entity, const std::string& component,
+                                      const std::string& field)>
         liveValue;
     std::function<void(const std::string&, int)> notify;  // a toast: text, level (0 info, 1 warning, 2 error)
 };

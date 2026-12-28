@@ -45,10 +45,10 @@ public:
 
     double playhead = 0.0;
     bool playing = false;
-    bool active = false;  // scrubbed or played: the scene is posed and the overlay drawn (Stop clears it)
+    bool active = false;       // scrubbed or played: the scene is posed and the overlay drawn (Stop clears it)
     bool loopWhenFree = true;  // the preview loops when no Timeline component plays the file (else Timeline.loop says)
     bool posed = false;
-    bool dirty = true;  // the playhead or the document changed: pose again
+    bool dirty = true;                  // the playhead or the document changed: pose again
     std::uint64_t posedGeneration = 0;  // World::scene_generation() when it posed: a reload makes the pose moot
     std::vector<Saved> saved;
     Sound sound;

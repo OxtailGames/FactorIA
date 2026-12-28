@@ -135,7 +135,8 @@ void Editor::at_section_U2(AtScript& at) {
     click_ruler(2.0);
     step(3, [this] {
         at_check(std::fabs(timeline_.preview.playhead - 2.0) < 1e-6,
-                 "a click on the ruler puts the playhead there (it is " + std::to_string(timeline_.preview.playhead) + ")");
+                 "a click on the ruler puts the playhead there (it is " + std::to_string(timeline_.preview.playhead) +
+                     ")");
     });
     click_widget("tl:add");
     step(4, [this, key_near] {
@@ -204,8 +205,10 @@ void Editor::at_section_U2(AtScript& at) {
 
     // ---- scrub: 3.5 s is 7/8 of the way from 100 to 300
     click_ruler(3.5);
-    wait_until(
-        [this] { return timeline_.preview.posed && !timeline_.preview.dirty && std::fabs(timeline_.preview.playhead - 3.5) < 1e-6; });
+    wait_until([this] {
+        return timeline_.preview.posed && !timeline_.preview.dirty &&
+               std::fabs(timeline_.preview.playhead - 3.5) < 1e-6;
+    });
     step(3, [this, u, ortho] {
         at_check(std::fabs(ortho() - 275.0f) < 0.5f,
                  "scrubbing to 3.5 s poses the camera (orthoSize " + std::to_string(ortho()) + ")");
@@ -214,8 +217,10 @@ void Editor::at_section_U2(AtScript& at) {
         at_check(timeline_.preview.overlayCards == 0, "...no card is on screen at 3.5 s");
     });
     click_ruler(1.5);
-    wait_until(
-        [this] { return timeline_.preview.posed && !timeline_.preview.dirty && std::fabs(timeline_.preview.playhead - 1.5) < 1e-6; });
+    wait_until([this] {
+        return timeline_.preview.posed && !timeline_.preview.dirty &&
+               std::fabs(timeline_.preview.playhead - 1.5) < 1e-6;
+    });
     step(3, [this, ortho] {
         at_check(std::fabs(ortho() - 175.0f) < 0.5f,
                  "scrubbing to 1.5 s gives orthoSize 175 (it is " + std::to_string(ortho()) + ")");
@@ -224,7 +229,8 @@ void Editor::at_section_U2(AtScript& at) {
     });
     click_widget("tl:stop");
     step(4, [this, ortho] {
-        at_check(!timeline_.preview.posed && std::fabs(ortho() - 100.0f) < 1e-3f, "Stop gives the camera its own value back");
+        at_check(!timeline_.preview.posed && std::fabs(ortho() - 100.0f) < 1e-3f,
+                 "Stop gives the camera its own value back");
         at_check(std::fabs(timeline_.preview.playhead) < 1e-6, "...and the playhead returns to 0");
     });
     click_ruler(3.5);
@@ -247,8 +253,10 @@ void Editor::at_section_U2(AtScript& at) {
                  "the file-only timeline commands do not edit the scene; timeline.play and seek act on the world");
         timeline_set_playhead(3.5);
     });
-    wait_until(
-        [this] { return timeline_.preview.posed && !timeline_.preview.dirty && std::fabs(timeline_.preview.playhead - 3.5) < 1e-6; });
+    wait_until([this] {
+        return timeline_.preview.posed && !timeline_.preview.dirty &&
+               std::fabs(timeline_.preview.playhead - 3.5) < 1e-6;
+    });
     step(3, [this, ortho, project_file] {
         at_check(std::fabs(ortho() - 275.0f) < 0.5f,
                  "posed at 3.5 s again (orthoSize " + std::to_string(ortho()) + ")");
@@ -360,8 +368,8 @@ void Editor::at_section_U2(AtScript& at) {
     });
     click_widget("tl:issue:0");
     step(4, [this] {
-        at_check(timeline_.model.selectedTrack == 2,
-                 "a click on the issue selects its track (it is " + std::to_string(timeline_.model.selectedTrack) + ")");
+        at_check(timeline_.model.selectedTrack == 2, "a click on the issue selects its track (it is " +
+                                                         std::to_string(timeline_.model.selectedTrack) + ")");
         at_check(!dirty_, "...the scene never changed in this section");
         showTimeline_ = false;
     });
@@ -428,8 +436,10 @@ void Editor::at_section_U2(AtScript& at) {
         at_check(!timeline_.preview.sound.running && timeline_.preview.sound.musicFile.empty(),
                  "a jump of the playhead silences the music");
     });
-    wait_until(
-        [this] { return timeline_.preview.sound.running && !timeline_.preview.sound.musicFile.empty() && timeline_.preview.musicStarts >= 2; });
+    wait_until([this] {
+        return timeline_.preview.sound.running && !timeline_.preview.sound.musicFile.empty() &&
+               timeline_.preview.musicStarts >= 2;
+    });
     step(3, [this] {
         at_check(timeline_.preview.playing, "...and Play goes on, starting the music again");
         shell_->layout().activate("console");  // another tab of the row comes to the front
@@ -448,7 +458,8 @@ void Editor::at_section_U2(AtScript& at) {
         timeline_set_playhead(3.5);
         showTimeline_ = true;
     });
-    wait_until([this] { return timeline_.preview.posed && !timeline_.preview.dirty && !timeline_.preview.saved.empty(); });
+    wait_until(
+        [this] { return timeline_.preview.posed && !timeline_.preview.dirty && !timeline_.preview.saved.empty(); });
     step(3, [this, ortho] {
         at_check(std::fabs(ortho() - 275.0f) < 0.5f, "the preview is posed before the project is opened again");
         open_project(projectDir_);
@@ -456,9 +467,11 @@ void Editor::at_section_U2(AtScript& at) {
     wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
     step(4, [this, ortho, rowWas] {
         if (rowWas->first) shell_->layout().set_sizes({{rowWas->first, rowWas->second}});
-        at_check(!timeline_.preview.posed && timeline_.preview.saved.empty() && timeline_.model.path.empty() && timeline_.model.doc() == nullptr,
+        at_check(!timeline_.preview.posed && timeline_.preview.saved.empty() && timeline_.model.path.empty() &&
+                     timeline_.model.doc() == nullptr,
                  "opening a project starts the Timeline panel over (nothing of the old world is kept)");
-        at_check(!timeline_.preview.active && !timeline_.preview.playing && !timeline_.preview.sound.running, "...with no preview running");
+        at_check(!timeline_.preview.active && !timeline_.preview.playing && !timeline_.preview.sound.running,
+                 "...with no preview running");
         at_check(std::fabs(ortho() - 275.0f) > 1.0f,
                  "...and the new world has no pose in it (orthoSize " + std::to_string(ortho()) + ")");
         showTimeline_ = false;

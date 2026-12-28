@@ -1,4 +1,4 @@
-// "Play from this node" of the Dialogue panel with no window (dialogue_graph_panel.cpp draws it): a DialogueRunner (dialogue_runner.h)
+// "Play from this node" of the Dialogue panel with no window (dialogue_panel.cpp shows it): a DialogueRunner (dialogue_runner.h)
 // that plays a document held in memory on a World of its own. It is the runner's pure API, stepped by calls: it touches neither the
 // editor's scene nor a play session, reads no file (the document it plays is the parse of the panel's BUFFER, edits included) and sends
 // its events to this object instead of to a game. It keeps what a player would have seen (the lines said, the choices taken, the `call`
@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -33,7 +34,8 @@ public:
         std::string tags;     // Line: "#mood:calm #x"
         std::string node;
         std::string id;
-        int line = 0;  // Error: the line of the document the runner names (0 = none)
+        std::string voice;  // Line: the voice clip of the line, a project path; empty: none
+        int line = 0;       // Error: the line of the document the runner names (0 = none)
     };
 
     struct Choice {
@@ -55,6 +57,16 @@ public:
     DialoguePreview();
     DialoguePreview(const DialoguePreview&) = delete;  // the host's callbacks point at this object
     DialoguePreview& operator=(const DialoguePreview&) = delete;
+
+    // How a text is told in the language asked for and where its voice clip is (DialogueHost::localize and ::voice).
+    // Without them a line is its text as written and has no clip.
+    void set_services(
+        std::function<std::string(const std::string& key, const std::string& text, const Json& args)> localize,
+        std::function<std::string(const std::string& stem, const std::string& id, const std::string& tag)> voice) {
+        host_.localize = std::move(localize);
+        host_.voice = std::move(voice);
+        if (running()) refresh();  // what is shown now is told again
+    }
 
     // The document to play next (a copy: the buffer may change while a conversation runs, which keeps the version it started with).
     // The first values of the variables are those of its `@var`s; a value the user set stays when the name and kind are the same.

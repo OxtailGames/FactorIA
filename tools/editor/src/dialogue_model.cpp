@@ -272,13 +272,30 @@ int dialogue_column_to_byte(std::string_view line, int column) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------ the file --
+DialogueParsed parse_dialogue_text(const std::string& text, const std::string& path) {
+    DialogueParsed out;
+    out.parse = parse_dialogue(text, path);
+    out.issues = out.parse.issues;
+    for (DialogueIssue& i : check_dialogue(out.parse.doc)) out.issues.push_back(std::move(i));
+    std::stable_sort(out.issues.begin(), out.issues.end(), [](const DialogueIssue& a, const DialogueIssue& b) {
+        return a.line != b.line ? a.line < b.line : a.column < b.column;
+    });
+    return out;
+}
+
 void DialogueModel::open(std::string path, std::string_view raw) {
     path_ = std::move(path);
     open_ = true;
     load(raw);
 }
 
-void DialogueModel::close() { *this = DialogueModel{}; }
+void DialogueModel::close() {
+    // The stamps go on from where they were: a parse or a view of the closed file never passes for the next one's.
+    const std::uint64_t revision = revision_, replaced = replaced_;
+    *this = DialogueModel{};
+    revision_ = revision + 1;
+    replaced_ = replaced + 1;
+}
 
 std::string DialogueModel::stem() const {
     std::string s = path_;
@@ -313,6 +330,7 @@ void DialogueModel::load(std::string_view raw) {
     keptRaw_.clear();
     dirty_ = conflict_ = missing_ = false;
     ++revision_;
+    ++replaced_;
     idle_ = 0;
     relayout();
     reparse();
@@ -337,6 +355,7 @@ void DialogueModel::edited() {
 
 void DialogueModel::set_text(std::string text) {
     text_ = std::move(text);
+    ++replaced_;
     edited();
     reparse();
 }
@@ -350,13 +369,12 @@ void DialogueModel::flush() {
     if (stale()) reparse();
 }
 
-void DialogueModel::reparse() {
-    parse_ = parse_dialogue(text_, path_);
-    issues_ = parse_.issues;
-    for (DialogueIssue& i : check_dialogue(parse_.doc)) issues_.push_back(std::move(i));
-    std::stable_sort(issues_.begin(), issues_.end(), [](const DialogueIssue& a, const DialogueIssue& b) {
-        return a.line != b.line ? a.line < b.line : a.column < b.column;
-    });
+void DialogueModel::reparse() { adopt(parse_dialogue_text(text_, path_), revision_); }
+
+bool DialogueModel::adopt(DialogueParsed parsed, std::uint64_t revision) {
+    if (revision != revision_) return false;
+    parse_ = std::move(parsed.parse);
+    issues_ = std::move(parsed.issues);
     errors_ = warnings_ = missingIds_ = 0;
     issuesByLine_.assign(std::size_t(line_count()) + 1, {});
     for (std::size_t k = 0; k < issues_.size(); ++k) {
@@ -378,6 +396,7 @@ void DialogueModel::reparse() {
     }
     parsedRevision_ = revision_;
     ++parseCount_;
+    return true;
 }
 
 void DialogueModel::node_counts(std::size_t index, int* errors, int* warnings) const {

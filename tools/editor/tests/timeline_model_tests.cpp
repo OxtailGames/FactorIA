@@ -321,7 +321,8 @@ TEST_CASE("cutscene model: 2,000 tracks and 20,000 clips are all there") {
     Json tracks = Json::array();
     for (int t = 0; t < 2000; ++t) {
         Json keys = Json::array();
-        for (int k = 0; k < 10; ++k) keys.push_back(Json{{"t", k * 0.5}, {"value", t % 4 == 3 ? Json(k) : Json(Json::array({k, 0, 0}))}});
+        for (int k = 0; k < 10; ++k)
+            keys.push_back(Json{{"t", k * 0.5}, {"value", t % 4 == 3 ? Json(k) : Json(Json::array({k, 0, 0}))}});
         tracks.push_back(Json{{"kind", "property"},
                               {"name", "t" + std::to_string(t)},
                               {"entity", "n" + std::to_string(t / 4)},

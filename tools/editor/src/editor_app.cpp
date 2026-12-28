@@ -19,6 +19,7 @@
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
+#include "dialogue_panel.h"
 #include "music_panel.h"
 #include "sound_panel.h"
 #include "log_panel.h"
@@ -1562,7 +1563,7 @@ void Editor::save_focused_document() {
         music_save();
     else if (showModeler_ && modeler_.focused)
         modeler_save();
-    else if (showDialogue_ && dialogue_.focused)
+    else if (showDialogue_ && dialogue_.panel->focused() && shell_ && shell_->shown("dialogue"))
         dialogue_save(dialogue_.writeIds);
     else
         save_scene_now();
@@ -2748,7 +2749,7 @@ void Editor::step_history(bool forward) {
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
         {"$table", &Editor::table_apply_undo},             // table_panel.cpp
-        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_panel.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_editor.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
@@ -2943,6 +2944,7 @@ void Editor::build_ui() {
         track_log();
         track_sound();
         track_timeline();
+        track_dialogue();
         track_music();
         track_ai();
         answer_ai_revert();
@@ -2980,7 +2982,6 @@ void Editor::build_ui() {
         if (showAnimation_) draw_animation_panel();
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
         if (showTable_) draw_table_panel();
-        if (showDialogue_) draw_dialogue_panel();
         if (showVector_) draw_vector_panel();
         if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();
