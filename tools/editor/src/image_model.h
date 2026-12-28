@@ -459,7 +459,7 @@ private:
     bool pictureDirty_ = true;
     std::uint64_t serial_ = 1;
     std::uint64_t shownSerial_ = 0;
-    std::string pictureBase_;  // surroundings() of the shown picture
+    std::string pictureBase_;             // surroundings() of the shown picture
     std::string stackKey_, stackKeyFor_;  // stack_key() and what it was worked out for
     // The files around the edited layer as the document read them (stack_key): a layer click looks at no file twice.
     std::map<std::string, std::uint64_t> fileMarks_;

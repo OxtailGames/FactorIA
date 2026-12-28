@@ -68,7 +68,7 @@ std::optional<ImageStack> build_image_stack(ImageStackPlan& plan) {
         l.opacity = level.opacity;
         l.blend = level.blend;
         const std::pair<const ImageDocument*, ImageStackSide*> sides[2] = {{&level.below, &l.below},
-                                                                          {&level.above, &l.above}};
+                                                                           {&level.above, &l.above}};
         for (const auto& [doc, into] : sides) {
             if (doc->layers.empty() && !doc->background) continue;
             const std::size_t bytes = std::size_t(std::max(0, doc->width)) * std::size_t(std::max(0, doc->height)) * 8;

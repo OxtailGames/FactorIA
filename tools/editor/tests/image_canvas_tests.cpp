@@ -641,9 +641,8 @@ TEST_CASE("the compose thread: a stroke that starts before its stack is ready go
     p.settle();
     CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
     REQUIRE(p.model->end_stroke().ok);
-    REQUIRE(p.frames_until([&] {
-        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
-    }));
+    REQUIRE(p.frames_until(
+        [&] { return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty(); }));
     CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.exact()) == 0);
 }
 
@@ -677,17 +676,15 @@ void make_blends(Project& p, int size, const char* base = "#c0a060ff") {
                              {"opacity", opacity},
                              {"height", height}});
     };
-    const Json group = Json::object(
-        {{"kind", "group"},
-         {"name", "g"},
-         {"opacity", 0.7},
-         {"blend", "multiply"},
-         {"layers", Json::array({fill("in-under", "#40c080a0", "normal", 1.0, size - 10),
-                                 fill("in-over", "#8040c060", "normal", 0.6, size / 2)})}});
-    const Json layers = Json::array({fill("base", base, "normal", 1.0, size),
-                                     fill("tint", "#2060a080", "overlay", 0.8, size - 30),
-                                     fill("glow", "#ffffff30", "add", 0.5, size / 3), group,
-                                     fill("veil", "#20a06040", "normal", 0.8, size - 20)});
+    const Json group = Json::object({{"kind", "group"},
+                                     {"name", "g"},
+                                     {"opacity", 0.7},
+                                     {"blend", "multiply"},
+                                     {"layers", Json::array({fill("in-under", "#40c080a0", "normal", 1.0, size - 10),
+                                                             fill("in-over", "#8040c060", "normal", 0.6, size / 2)})}});
+    const Json layers = Json::array(
+        {fill("base", base, "normal", 1.0, size), fill("tint", "#2060a080", "overlay", 0.8, size - 30),
+         fill("glow", "#ffffff30", "add", 0.5, size / 3), group, fill("veil", "#20a06040", "normal", 0.8, size - 20)});
     CommandResult r = p.registry.call(
         "image.create", Json::object({{"path", kDoc}, {"width", size}, {"height", size}, {"layers", layers}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
@@ -709,9 +706,8 @@ TEST_CASE("the compose thread: a stroke inside a group with opacity, over blende
     p.settle();
     CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.of_state()) <= 1);
     REQUIRE(p.model->end_stroke().ok);
-    REQUIRE(p.frames_until([&] {
-        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
-    }));
+    REQUIRE(p.frames_until(
+        [&] { return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty(); }));
     CHECK(worst_difference(p.store.drawn(p.feed->picture()), p.exact()) == 0);
 }
 
@@ -724,9 +720,7 @@ TEST_CASE("the compose thread: frames and onion skin") {
     p.model->select_layer("3/1");
     REQUIRE(p.model->begin_stroke(false, brush(20), 90, 90));
     REQUIRE(p.model->end_stroke().ok);
-    const auto rest = [&] {
-        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
-    };
+    const auto rest = [&] { return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty(); };
     REQUIRE(p.frames_until(rest));
     const Image second = p.of_state();
     CHECK(worst_difference(p.store.drawn(p.feed->picture()), second) == 0);
@@ -760,9 +754,7 @@ TEST_CASE("the Light preview is the picture lit through the normal layer, made o
         if (p.model->layer(row.path)->name == "n") normal = row.path;
     REQUIRE_FALSE(normal.empty());
     p.model->select_layer("3/1");
-    const auto rest = [&] {
-        return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty();
-    };
+    const auto rest = [&] { return !p.feed->composing() && !p.feed->picture().pending() && !p.model->picture_dirty(); };
     REQUIRE(p.frames_until(rest));
 
     NormalLight light;
@@ -826,21 +818,19 @@ TEST_CASE("a layer thumbnail composed small shows what the layer composed whole 
     big.rgba.resize(std::size_t(512) * 512 * 4);
     for (int y = 0; y < 512; ++y)
         for (int x = 0; x < 512; ++x)
-            std::memcpy(&big.rgba[(std::size_t(y) * 512 + x) * 4],
-                        &blocks.rgba[(std::size_t(y / 4) * 128 + x / 4) * 4], 4);
+            std::memcpy(&big.rgba[(std::size_t(y) * 512 + x) * 4], &blocks.rgba[(std::size_t(y / 4) * 128 + x / 4) * 4],
+                        4);
     write(big);
     const Json pixels = Json::object({{"kind", "pixels"}, {"name", "blocks"}, {"source", "assets/art/blocks.png"}});
-    const Json group = Json::object(
-        {{"kind", "group"},
-         {"name", "g"},
-         {"layers",
-          Json::array({pixels, Json::object({{"kind", "fill"},
-                                             {"name", "tint"},
-                                             {"color", "#ff000080"},
-                                             {"blend", "multiply"},
-                                             {"opacity", 0.5},
-                                             {"width", 256},
-                                             {"height", 256}})})}});
+    const Json group = Json::object({{"kind", "group"},
+                                     {"name", "g"},
+                                     {"layers", Json::array({pixels, Json::object({{"kind", "fill"},
+                                                                                   {"name", "tint"},
+                                                                                   {"color", "#ff000080"},
+                                                                                   {"blend", "multiply"},
+                                                                                   {"opacity", 0.5},
+                                                                                   {"width", 256},
+                                                                                   {"height", 256}})})}});
     CommandResult r = p.registry.call(
         "image.create",
         Json::object({{"path", kDoc}, {"width", 512}, {"height", 512}, {"layers", Json::array({group, pixels})}}));

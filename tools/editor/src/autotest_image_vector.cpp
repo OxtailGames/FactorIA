@@ -312,7 +312,8 @@ void Editor::at_section_I2(AtScript& at) {
         step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, image_screen_pos(28.0f, 26.0f)); });
         wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
         step(1, [this, is] {
-            at_check(int(image_panel()->light().revision()) != is->mark && image_view().litX > 26.0f && image_view().litY > 24.0f,
+            at_check(int(image_panel()->light().revision()) != is->mark && image_view().litX > 26.0f &&
+                         image_view().litY > 24.0f,
                      "...and again at the other corner");
         });
         snap("editor_image_light.png");

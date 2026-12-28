@@ -82,8 +82,8 @@ void ImageLight::update(ImageModel& model, const std::string& normalLayer, const
 
     const std::string normalKey = model.path() + ":" + std::to_string(model.doc_revision()) + ":" + normalLayer + ":" +
                                   std::to_string(model.frame());
-    const std::string baseKey = model.path() + ":" + std::to_string(model.revision()) + ":" +
-                                std::to_string(painted) + ":" + std::to_string(maxSide);
+    const std::string baseKey = model.path() + ":" + std::to_string(model.revision()) + ":" + std::to_string(painted) +
+                                ":" + std::to_string(maxSide);
     std::string key = normalKey + "|" + baseKey;
     for (const double v : {light.x, light.y, light.height, light.azimuth, light.elevation, light.intensity,
                            double(light.point), double(light.flipGreen)})

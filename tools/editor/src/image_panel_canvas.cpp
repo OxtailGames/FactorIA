@@ -501,7 +501,8 @@ bool ImagePanel::upload_overlays(const ImageHost& host) {
         terrainW_ = terrainH_ = 0;
     } else {
         if (terrain_.ready()) show_terrain(terrain_.take());
-        if (!terrain_.valid() && terrainRevision_ != m.revision() && drag_ == Drag::None && !m.shown_picture().empty()) {
+        if (!terrain_.valid() && terrainRevision_ != m.revision() && drag_ == Drag::None &&
+            !m.shown_picture().empty()) {
             terrainRevision_ = m.revision();
             auto task = m.terrain_task(terrain_pattern(), m.shown_picture());
             auto work = [task = std::move(task)](const std::atomic<bool>&) {

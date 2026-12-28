@@ -30,7 +30,7 @@ public:
     // Changes when this class writes into the model's shown picture (a gesture's rectangles, or their return when it is
     // given up): with ImageModel::revision(), "the picture on screen is another one".
     std::uint64_t painted() const { return painted_; }
-    ImageComposer& composer() { return composer_; }  // tests
+    ImageComposer& composer() { return composer_; }      // tests
     bool composing() const { return composer_.busy(); }  // a whole composite or a stack is on its way
     bool live() const { return fast_; }                  // the gesture is composed by rectangles
     const std::string& error() const { return error_; }
@@ -54,9 +54,9 @@ private:
     bool gesture_ = false, fast_ = false;
     std::uint64_t painted_ = 0;
     bool foreign_ = false;  // the shown picture was drawn by the model, not by the composer
-    ImageTiles touched_;                                     // every tile the gesture changed
-    ImageTiles toBlend_;                                     // of those, what is still to blend
-    ImageTiles lost_;                                        // changes of composites that were not shown
+    ImageTiles touched_;    // every tile the gesture changed
+    ImageTiles toBlend_;    // of those, what is still to blend
+    ImageTiles lost_;       // changes of composites that were not shown
     std::map<std::size_t, std::vector<std::uint8_t>> kept_;  // tiles of the picture without the gesture's blend
     double compositeMs_ = 0;
     std::size_t blended_ = 0;

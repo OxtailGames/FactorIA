@@ -132,7 +132,7 @@ public:
     std::optional<Color> sample(const toolui::Ui& ui, const ImageModel& model, Vec2 windowPixel) const;
     const ImageFeed& feed() const { return feed_; }
     const ImageLight& light() const { return light_; }  // the Light preview's picture
-    bool previews_pending() const;  // a thumbnail or the picture is still on its way
+    bool previews_pending() const;                      // a thumbnail or the picture is still on its way
 
 private:
     enum class Drag { None, Stroke, Rect, Ellipse, Lasso, Move, Pan, TransformMove, TransformScale, TransformRotate };
@@ -212,7 +212,7 @@ private:
     std::uint64_t terrainRevision_ = 0, litRevision_ = 0;  // of the picture the terrain was made of; of light_'s sent
     ImageLight light_;
     struct TerrainSheet {
-        Image picture;             // at most kTerrainMaxSide on the long side: what is sent to be drawn
+        Image picture;              // at most kTerrainMaxSide on the long side: what is sent to be drawn
         int width = 0, height = 0;  // of the whole map
     };
     BackgroundJob<TerrainSheet> terrain_;
@@ -222,8 +222,8 @@ private:
     std::uint64_t filesSeen_ = 0;
     bool filesLooked_ = false, feeding_ = false, overlaysPending_ = false;
     bool overlaysFresh_ = false;  // a lit picture or a terrain map arrived: update() asks for a frame
-    bool fed_ = false;     // the last build composed: update() leaves it to the next one
-    int shownFrame_ = -1;  // the frame the strip has in sight
+    bool fed_ = false;            // the last build composed: update() leaves it to the next one
+    int shownFrame_ = -1;         // the frame the strip has in sight
     int providerSeconds_ = -1;
 
     // layers

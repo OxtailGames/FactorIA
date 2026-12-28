@@ -27,9 +27,9 @@ public:
     void update(ImageModel& model, const std::string& normalLayer, const NormalLight& light, int maxSide,
                 std::uint64_t painted);
     void clear();
-    const Image& picture() const { return lit_; }  // empty until the first one comes, or see why()
+    const Image& picture() const { return lit_; }         // empty until the first one comes, or see why()
     std::uint64_t revision() const { return revision_; }  // changes when picture() gives a different picture
-    const std::string& why() const { return why_; }      // why there is no picture: the layer does not exist or draw
+    const std::string& why() const { return why_; }       // why there is no picture: the layer does not exist or draw
     bool busy() const { return job_.valid(); }
 
 private:
