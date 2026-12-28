@@ -114,7 +114,6 @@ void Editor::at_section_AU(AtScript& at) {
         two->before = before.ok() ? before.value() : std::string();
         const auto project = fs::read_text(projectDir_ + "/factoria.json");
         two->project = project.ok() ? project.value() : std::string();
-        open_settings("graphics");
         for (std::string* id : {&two->a, &two->b}) {
             *id = chat_.add(static_cast<i64>(std::time(nullptr))).id;
             auto run = std::make_unique<AiRun>(*id);
@@ -133,6 +132,9 @@ void Editor::at_section_AU(AtScript& at) {
     });
     call("editor.ui.press", fixed({{"id", "tree:add"}}));
     answered("editor.ui.press adds an entity, as chat A");
+    // Only now: Settings, a tab over the scene, opens maximized here and would cover the Hierarchy.
+    step(2, [this] { open_settings("graphics"); });
+    wait_until([this] { return at_visible("gfx:dynEnabled"); });
     call("editor.ui.press", fixed({{"id", "gfx:dynEnabled"}}));
     answered("editor.ui.press changes a graphics setting, as chat A");
     call("editor.ui.press", fixed({{"id", "gfx:save"}}));
