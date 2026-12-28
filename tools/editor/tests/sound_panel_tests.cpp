@@ -199,6 +199,12 @@ TEST_CASE("the Sound panel: a click places the cursor without drawing the wavefo
     w.click(a.x, a.y);
     CHECK(w.panel.cursor() == doctest::Approx(length * 0.25).epsilon(0.03));
     CHECK_FALSE(w.panel.has_selection());
+    // The keyboard is the waveform's after a press on it, and after one on a button of the panel.
+    const std::string keys(w.shell->ui().focus());
+    CHECK_FALSE(keys.empty());
+    w.shell->ui().set_focus("");
+    w.click_on("snd:fit");
+    CHECK(w.shell->ui().focus() == keys);
     CHECK(w.panel.waveforms_drawn() == drawn);
 
     const fa::Vec2 b = w.wave_at(length * 0.7);

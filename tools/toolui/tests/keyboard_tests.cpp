@@ -632,3 +632,41 @@ TEST_CASE("toolui keyboard: Escape and Enter reach a node that confirms from its
     CHECK(pressed("test/panel/tool") == 1);
     CHECK(got() == 0);
 }
+
+TEST_CASE("toolui keyboard: a press anywhere in a panel that keeps the keyboard gives the keys to its canvas") {
+    Window w;
+    InputSettings settings = w.ui.input_settings();
+    settings.pressTakesKeyboard = false;  // as the editor's shell sets it
+    w.ui.set_input_settings(settings);
+    bool keeps = true;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("outside", button());
+        NodeDesc panel;
+        panel.input.keepsKeyboard = keeps;
+        ui.open("panel", panel);
+        ui.leaf("tool", button());
+        ui.leaf("name", field());
+        NodeDesc canvas = box(200, 100);
+        canvas.role = Role::Canvas;
+        canvas.input.focus = canvas.input.pan = canvas.input.presses = true;
+        ui.leaf("canvas", canvas);
+        ui.close();
+    };
+    w.build(declare);
+    double time = 0;
+    const auto press = [&](const char* id) {
+        click(w, id, time += 1.0);
+        w.build(declare);
+        return std::string(w.ui.focus());
+    };
+    CHECK(press("panel/tool") == "test/panel/canvas");
+    CHECK(press("panel/name") == "test/panel/name");  // a text field still takes them
+    CHECK(press("panel/tool") == "test/panel/canvas");
+    CHECK(press("outside") == "test/panel/canvas");  // and a press outside leaves them where they were
+    w.ui.set_focus("");
+    CHECK(press("panel/canvas") == "test/panel/canvas");
+    keeps = false;
+    w.build(declare);
+    w.ui.set_focus("");
+    CHECK(press("panel/tool") == "");
+}

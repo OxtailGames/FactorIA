@@ -10,6 +10,7 @@
 #include "ai_project_edit.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
+#include "anim_clips_panel.h"
 #include "editor_internal.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
@@ -550,7 +551,8 @@ void Editor::at_section_B2(AtScript& at) {
         });
         step(2, [this, b] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, b->grab); });
         step(3, [this, b] {
-            b->cur = Vec2{b->grab.x + float(anim_time_to_x(0.8) - anim_time_to_x(0.6)), b->grab.y};
+            const AnimSheet& sheet = anim_clips().sheet();
+            b->cur = Vec2{b->grab.x + (sheet.pixel_x(0.8) - sheet.pixel_x(0.6)) / dpi_, b->grab.y};
             inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, b->cur);
         });
         step(3, [this, b] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{b->cur.x + 0.5f, b->cur.y}); });
@@ -1000,7 +1002,10 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.rigError.clear();
             c->undo = undo_depth();
         });
-        scroll_to("bone:rig:create", "Bone tools");
+        // The form is in the Animation panel: the bone tools have a button to it.
+        scroll_to("bone:rig:open", "Bone tools");
+        click_widget("bone:rig:open");
+        wait_until([this] { return at_visible("bone:rig:create"); });
         step(2, [this] {
             at_check(bone_.rigTemplates.is_array() && bone_.rigTemplates.size() >= 5,
                      "the templates come from rig2d.templates (" + std::to_string(bone_.rigTemplates.size()) + ")");

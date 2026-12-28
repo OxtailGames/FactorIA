@@ -417,6 +417,38 @@ TEST_CASE("the editor's panels: the keys the frame leaves alone, and Play's go t
     stdfs::remove_all(dir);
 }
 
+TEST_CASE("the editor's panels: a body that asks for it keeps the keyboard; the others do not") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_keeps_keys";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+    const auto body = [&shell] {
+        toolui::NodeDesc leaf;
+        leaf.layout.height = 20.0f;
+        shell.ui().leaf("body", leaf);
+    };
+    shell.set_panel_body("inspector", body);
+    shell.set_panel_body("animation", body, true);
+    on[0] = true;
+    on[fa::editor::shell_panel_index("inspector")] = on[fa::editor::shell_panel_index("animation")] = true;
+    shell.sync(flags);
+    for (int i = 0; i < 2; ++i) {
+        shell.begin(1200, 800, 1.0f, 0.0f);
+        shell.declare_dock();
+        shell.end(flags);
+    }
+    const toolui::Node* plain = shell.ui().find("editor/dock/panel/inspector/area");
+    const toolui::Node* keeps = shell.ui().find("editor/dock/panel/animation/area");
+    REQUIRE(plain);
+    REQUIRE(keeps);
+    CHECK_FALSE(plain->input.keepsKeyboard);
+    CHECK(keeps->input.keepsKeyboard);
+    stdfs::remove_all(dir);
+}
+
 TEST_CASE("the editor's panels: the first start shows the scene and the right column") {
     const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_first";
     stdfs::remove_all(dir);

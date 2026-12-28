@@ -251,8 +251,7 @@ void Editor::at_section_P5(AtScript& at) {
         at_check(!browserAct_.open, "Trace closes the popup when it is done (" + browserAct_.message + ")");
         at_check(stdfs::exists(stdfs::path(projectDir_) / "assets/at_p5_flat.svg"),
                  "the SVG was written next to the picture");
-        at_check(vector_.model && vector_.model->is_open() && vector_.model->path() == "assets/at_p5_flat.svg" &&
-                     showVector_,
+        at_check(vector_ && vector_->is_open() && vector_->path() == "assets/at_p5_flat.svg" && showVector_,
                  "...and it is open in the Vector panel");
     });
     // A second trace of the same picture does not replace the SVG unless asked.

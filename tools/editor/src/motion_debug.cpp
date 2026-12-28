@@ -29,42 +29,6 @@ bool Editor::refresh_motion_debug(Entity sel) {
     return true;
 }
 
-void Editor::draw_motion_debug_section(bool collapsedInEdit) {
-    const Entity sel = selected();
-    if (!refresh_motion_debug(sel)) return;
-    // DefaultOpen only counts the first time ImGui sees the header, so a section born closed in Edit would stay closed when the game
-    // plays: Play opens it and Stop closes it again, once per change (a click in between is the user's).
-    const bool playing = play_ != PlayState::Edit;
-    const ImGuiTreeNodeFlags flags = collapsedInEdit && !playing ? 0 : ImGuiTreeNodeFlags_DefaultOpen;
-    if (collapsedInEdit && playing != motionDebugWasPlaying_) ImGui::SetNextItemOpen(playing, ImGuiCond_Always);
-    motionDebugWasPlaying_ = playing;
-    const bool open = ImGui::CollapsingHeader("Motion matching##md", flags);
-    motionDebugOpen_ = open;
-    at_track("md:header");
-    if (!open) return;
-    const std::vector<std::string> lines = motion_debug_lines(motionDebug_);
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        if (i == 0)
-            ImGui::TextUnformatted(lines[i].c_str());
-        else
-            ImGui::TextWrapped("%s", lines[i].c_str());
-        if (i == 0) at_track("md:title");
-    }
-    if (play_ == PlayState::Edit)
-        ImGui::TextDisabled("The matcher runs while the game plays: press Play to see its choices.");
-    ImGui::Checkbox("Show the paths in the viewport##md", &showMotionDebug_);
-    at_track("md:show");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Green: the path the matcher asked for (0.2, 0.4 and 0.6 s ahead). Orange: the path of the row it plays.");
-    const std::vector<std::string> jumps = motion_debug_jump_lines(motionDebug_);
-    if (!jumps.empty() && ImGui::TreeNode("Last jumps##md")) {
-        for (const std::string& j : jumps) ImGui::TextUnformatted(j.c_str());
-        ImGui::TreePop();
-    }
-    ImGui::Separator();
-}
-
 void Editor::draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
                                        const std::function<ImVec2(Vec3)>& project_world) {
     if (!showMotionDebug_ || play_ == PlayState::Edit) return;

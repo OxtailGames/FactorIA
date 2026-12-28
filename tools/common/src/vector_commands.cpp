@@ -6,6 +6,9 @@
 #include <format>
 #include <functional>
 #include <set>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "assets_internal.h"
 #include "assets_shots.h"
@@ -104,11 +107,22 @@ std::vector<XNode*> pick(Ctx& c, const char* key, bool required) {
     }
     if (refs.empty() && required)
         arg_error(c.cmd, std::string("/") + key, "the list is empty.", "Give at least one id or selector.");
-    std::set<XNode*> seen;
-    for (std::size_t i = 0; i < refs.size(); ++i)
+    // With many of them the ids are looked up in a table: each search walks the whole drawing.
+    std::unordered_map<std::string_view, XNode*> ids;
+    if (refs.size() > 8)
+        for (XNode* n : c.doc.all_elements())
+            if (const std::string* id = n->attr("id")) ids.try_emplace(*id, n);  // the first one with it, as by_id
+    std::unordered_set<XNode*> seen;
+    for (std::size_t i = 0; i < refs.size(); ++i) {
+        if (!ids.empty())
+            if (const auto known = ids.find(refs[i]); known != ids.end() && !known->first.empty()) {
+                if (seen.insert(known->second).second) out.push_back(known->second);
+                continue;
+            }
         for (XNode* n : select_elements(c.doc, refs[i], c.cmd,
                                         it->is_array() ? std::format("/{}/{}", key, i) : std::string("/") + key))
             if (seen.insert(n).second) out.push_back(n);
+    }
     return out;
 }
 
@@ -383,11 +397,15 @@ Json run(const std::string& projectDir, const Json& a, const char* cmd, const Js
     Ctx ctx{cmd, projectDir, a, doc, warnings};
     Json result = body(ctx);
     if (!result.is_object()) result = Json::object();
-    for (const auto& [id, was] : parametric)
-        if (XNode* n = doc.by_id(id);
-            n && n->attr("data-fa-shape") && n->attr_or("d") != was.first && n->attr_or("data-fa-args") == was.second) {
-            n->remove_attr("data-fa-shape");
-            n->remove_attr("data-fa-args");
+    if (!parametric.empty())
+        for (XNode* n : doc.all_elements()) {
+            if (!n->attr("data-fa-shape") || !n->attr("id")) continue;
+            const auto was = parametric.find(*n->attr("id"));
+            if (was == parametric.end()) continue;
+            if (n->attr_or("d") != was->second.first && n->attr_or("data-fa-args") == was->second.second) {
+                n->remove_attr("data-fa-shape");
+                n->remove_attr("data-fa-args");
+            }
         }
 
     const std::string newText = doc.write();

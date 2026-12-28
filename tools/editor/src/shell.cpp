@@ -1,4 +1,6 @@
 #include "shell.h"
+#include "anim3d_view.h"
+#include "anim_clips_panel.h"
 #include "dialogue_panel.h"
 #include "music_panel.h"
 #include "sound_panel.h"
@@ -15,6 +17,7 @@
 #include "fa/toolui/widgets/dock.h"
 #include "frame_strings.h"
 #include "image_strings.h"
+#include "vector_strings.h"
 
 namespace fa::editor {
 
@@ -207,8 +210,14 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", image_strings(), "tools/editor/src/image_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", vector_strings(), "tools/editor/src/vector_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", sound_panel_strings(), "tools/editor/src/sound_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", anim_panel_strings(), "tools/editor/src/anim_strings.cpp"); !r)
+        FA_ERROR("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", anim3d_panel_strings(), "tools/editor/src/anim3d_strings.cpp"); !r)
+        FA_ERROR("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", music_panel_strings(), "tools/editor/src/music_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
@@ -290,6 +299,7 @@ void Shell::declare_dock() {
         if (toolkitBodies_[i]) {
             area.kind = "panelBody";
             area.layout.minWidth = area.layout.minHeight = 0.0f;
+            area.input.keepsKeyboard = bodyKeepsKeys_[i];
             ui_.open("area", area);
             toolkitBodies_[i]();
         } else {
@@ -318,9 +328,16 @@ void Shell::declare_dock() {
     }
 }
 
-void Shell::set_panel_body(std::string_view id, std::function<void()> body) {
+void Shell::set_panel_body(std::string_view id, std::function<void()> body, bool keepsKeyboard) {
     const std::size_t i = shell_panel_index(id);
-    if (i < kShellPanels) toolkitBodies_[i] = std::move(body);
+    if (i >= kShellPanels) return;
+    toolkitBodies_[i] = std::move(body);
+    bodyKeepsKeys_[i] = keepsKeyboard;
+}
+
+void Shell::set_panel_room(std::string_view id, std::string nodeId) {
+    const std::size_t i = shell_panel_index(id);
+    if (i < kShellPanels) roomIds_[i] = std::move(nodeId);
 }
 
 bool Shell::take_keys(std::string_view id) {
@@ -343,6 +360,10 @@ void Shell::declare_stage() {
 
 void Shell::end(std::span<bool* const> flags) {
     ui_.end();
+    if (!reveal_.empty()) {
+        ui_.scroll_into_view(reveal_);
+        reveal_.clear();
+    }
     if (keysToView_) {
         const std::string id = stage_ ? std::string(kStage) : bodyIds_[0];
         if (const toolui::Node* view = ui_.find(id); view && view->shown) {
@@ -359,7 +380,7 @@ void Shell::end(std::span<bool* const> flags) {
         if (stage_) {
             if (i == 0) body = ui_.find(kStage);
         } else if (layout().contains(shell_panels()[i].id)) {
-            body = ui_.find(areaIds_[i]);
+            body = ui_.find(roomIds_[i].empty() ? areaIds_[i] : roomIds_[i]);
         }
         at.front = body != nullptr && body->shown;
         if (!at.front) continue;

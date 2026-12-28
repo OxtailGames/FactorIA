@@ -15,6 +15,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "image_panel.h"
+#include "vector_panel.h"
 #include "editor_internal.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
@@ -754,8 +755,8 @@ void Editor::at_section_J2(AtScript& at) {
             step(4, [this, x1, y1] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, vector_screen_pos(x1, y1)); });
         };
         auto item = [this](const std::string& ref) -> const VecItem* {
-            const int i = vector_.model ? vector_.model->scene().find(ref) : -1;
-            return i < 0 ? nullptr : &vector_.model->scene().items[std::size_t(i)];
+            const int i = vector_ ? vector_->scene().find(ref) : -1;
+            return i < 0 ? nullptr : &vector_->scene().items[std::size_t(i)];
         };
         auto read_text = [this](const std::string& rel) {
             std::ifstream in(projectDir_ + "/" + rel, std::ios::binary);
@@ -772,15 +773,16 @@ void Editor::at_section_J2(AtScript& at) {
             out.close();
             js->undo = undo_depth();
             open_vector_document(svgPath);
-            vector_.model->style.useStroke = false;
+            vector_->style.useStroke = false;
         });
         wait_until([this] { return at_visible("vec:canvas") && at_visible("vec:tool:Pen"); });
         step(3, [this, js, svgPath, read_text] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             js->original = read_text(svgPath);
             at_check(m.is_open() && m.valid() && m.scene().items.size() == 2,
                      "the panel opened the svg with its two rectangles");
-            at_check(vector_.canvasW > 40 && vector_.canvasH > 40 && vector_.zoom > 0.5f,
+            at_check(vector_panel() && vector_panel()->canvas_size().x > 40 && vector_panel()->canvas_size().y > 40 &&
+                         vector_panel()->zoom() > 0.5,
                      "...and the canvas shows the drawing");
             at_check(at_visible("vec:save") && at_visible("vec:act:union") && at_visible("vec:tool:Node"),
                      "...with its toolbar, actions and tools");
@@ -793,12 +795,12 @@ void Editor::at_section_J2(AtScript& at) {
         drag_vec(90, 10, 96, 18);
         click_vec(90, 40);
         step(3, [this] {
-            at_check(vector_.model->pen().active && vector_.model->pen().path[0].nodes.size() == 3,
+            at_check(vector_->pen().active && vector_->pen().path[0].nodes.size() == 3,
                      "three Pen clicks made three nodes of a path being drawn");
         });
         click_vec(70, 10);
         step(4, [this, js, item] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             at_check(!m.pen().active && m.scene().items.size() == 3,
                      "a click on the first node closed the path and wrote it");
             at_check(m.selection().size() == 1, "...the new path is selected");
@@ -834,12 +836,12 @@ void Editor::at_section_J2(AtScript& at) {
         click_widget("vec:tool:Select");
         drag_vec(5, 5, 65, 65);
         step(4, [this] {
-            at_check(vector_.model->selection().size() == 2,
+            at_check(vector_->selection().size() == 2,
                      "a marquee from left to right picked the two rectangles (not the triangle)");
         });
         click_widget("vec:act:union");
         step(4, [this, js] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             at_check(m.scene().items.size() == 2 && m.selection().size() == 1,
                      "Union made one shape of the two rectangles, and selected it");
             at_check(undo_depth() == js->undo + 4, "...as one undo step");
@@ -849,12 +851,12 @@ void Editor::at_section_J2(AtScript& at) {
         // ---- undo and redo go through the editor's stack
         step(2, [this] { undo(); });
         step(4, [this] {
-            at_check(vector_.model->scene().items.size() == 3 && vector_.model->scene().find("a") >= 0,
+            at_check(vector_->scene().items.size() == 3 && vector_->scene().find("a") >= 0,
                      "Undo brought the two rectangles back (a, b and the triangle)");
         });
         step(2, [this] { redo(); });
         step(4, [this] {
-            at_check(vector_.model->scene().items.size() == 2 && vector_.model->scene().find("b") < 0,
+            at_check(vector_->scene().items.size() == 2 && vector_->scene().find("b") < 0,
                      "Redo merged them again (the union keeps the first shape's id)");
         });
         for (int i = 0; i < 4; ++i) step(2, [this] { undo(); });
@@ -863,7 +865,7 @@ void Editor::at_section_J2(AtScript& at) {
                      "four Undos took back every vector edit and left the stack where it was");
             at_check(read_text(svgPath) == js->original,
                      "...and the file on disk is the SVG we started with, byte for byte");
-            at_check(vector_.model->scene().items.size() == 2, "...the canvas shows the two rectangles");
+            at_check(vector_->scene().items.size() == 2, "...the canvas shows the two rectangles");
         });
         for (int i = 0; i < 4; ++i) step(2, [this] { redo(); });
         step(4, [this, js, svgPath, read_text, item] {
@@ -877,7 +879,7 @@ void Editor::at_section_J2(AtScript& at) {
         });
         click_widget("vec:save");
         step(3, [this] {
-            at_check(vector_.model->status().find("already written") != std::string::npos,
+            at_check(vector_->status().find("already written") != std::string::npos,
                      "Save on an svg file says every edit is already written");
         });
 
@@ -908,8 +910,7 @@ void Editor::at_section_J2(AtScript& at) {
         wait_until([this] { return at_visible("img:insp:edit_vector"); });
         click_widget("img:insp:edit_vector");
         wait_until([this] {
-            return vector_.model && vector_.model->is_layer() && at_visible("vec:canvas") &&
-                   at_visible("vec:tool:Ellipse");
+            return vector_ && vector_->is_layer() && at_visible("vec:canvas") && at_visible("vec:tool:Ellipse");
         });
         // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal.
         step(2, [this] {
@@ -920,7 +921,7 @@ void Editor::at_section_J2(AtScript& at) {
         wait_until([this] { return shell_->layout().maximized() && at_visible("vec:fit"); });
         click_widget("vec:fit");
         step(3, [this, docPath] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             at_check(m.valid() && m.path() == docPath && m.layer_path() == "1",
                      "Edit in Vector panel opened the svg layer of the document");
             at_check(m.scene().items.size() == 1 && m.scene().find("box") >= 0, "...with its rectangle");
@@ -941,7 +942,7 @@ void Editor::at_section_J2(AtScript& at) {
             return radius(" rx=") == radius(" ry=");
         };
         step(4, [this, js, docPath, read_text, has_circle] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             js->docBefore = read_text(docPath);
             at_check(m.scene().items.size() == 2, "dragging with the Ellipse tool added a shape to the layer");
             at_check(has_circle(js->docBefore) && js->docBefore.find("id=\\\"box\\\"") != std::string::npos,
@@ -961,7 +962,7 @@ void Editor::at_section_J2(AtScript& at) {
         wait_until([this] { return at_visible("vec:save"); });
         step(2, [this] { undo(); });
         step(4, [this, js, docPath, read_text] {
-            at_check(vector_.model->scene().items.size() == 1, "Undo took the ellipse out of the layer");
+            at_check(vector_->scene().items.size() == 1, "Undo took the ellipse out of the layer");
             const std::string doc = read_text(docPath);
             at_check(doc.find("<circle") == std::string::npos && doc.find("<ellipse") == std::string::npos,
                      "...and out of the document");
@@ -981,8 +982,8 @@ void Editor::at_section_J2(AtScript& at) {
             }
         });
         step(2, [this] {
-            FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms",
-                    vector_.model->last_scene_ms(), vector_.model->last_raster_ms());
+            FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms", vector_->last_scene_ms(),
+                    vector_panel() ? vector_panel()->raster_ms() : 0.0);
             shell_->test_size("vector", ImVec2());
             shell_->layout().restore();
             showVector_ = false;

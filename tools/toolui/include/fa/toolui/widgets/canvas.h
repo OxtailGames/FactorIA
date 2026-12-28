@@ -151,6 +151,11 @@ public:
     // With its top left at `at`. Returns its size in pixels.
     Vec2 text(CanvasPoint at, std::string_view utf8, const CanvasTextLook& look = {});
 
+    // Under every shape of the picture, whenever they are added: the squares behind what has transparency, and over
+    // them the pictures (a texture's view), in the order added.
+    void px_checker(const Rect& r, float cell, Color a, Color b);
+    void px_image(const CanvasImage& image);
+
     void px_box(const Rect& r, Color color, float radius = 0.0f);
     void px_border(const Rect& r, Color color, float radius = 0.0f, float width = 1.0f);
     void px_line(Vec2 a, Vec2 b, Color color, float width = 1.0f);
@@ -303,6 +308,9 @@ public:
     virtual ~CanvasTool() = default;
     // A press of the main button at `at`. True: it is the tool's, and selects, moves and boxes nothing.
     virtual bool press(CanvasPoint at, std::uint8_t modifiers, int presses) = 0;
+    // Told before each drag(): the mods:: bits held at the last movement of the press (Shift keeps an axis, Alt draws
+    // from the centre...).
+    virtual void holding(std::uint8_t) {}
     // While a press it took goes on, and once when it is over (`ended`, or `cancelled` with nothing done).
     virtual void drag(CanvasPoint at, bool ended, bool cancelled) = 0;
     // A key; true: it is the tool's.
@@ -311,6 +319,10 @@ public:
     virtual bool first_key(const FieldInput&) { return false; }
     // Whether Escape is the tool's now, though nothing is selected.
     virtual bool wants_escape() const { return false; }
+    // Whether Enter and Escape are the tool's now from anywhere in its panel (a path half drawn, a polygon to close):
+    // they come to key() with the keyboard on the canvas, on another control of the panel not walked to with the
+    // keyboard, or with the pointer over the canvas. Without it, Enter on the canvas is a press of it.
+    virtual bool wants_confirm() const { return false; }
     // Told before each picture: another number whenever the selection has other keys than at the last one.
     virtual void selection_is(std::uint64_t) {}
     // Another value whenever what the underlay, the overlay or the items draw of the tool's state is another.

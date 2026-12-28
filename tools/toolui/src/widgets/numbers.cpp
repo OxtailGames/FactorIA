@@ -547,6 +547,7 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
     box.scale = scale;
     box.unit = &props.unit;
     box.enabled = props.enabled;
+    box.limitsTyped = props.limitsTyped;
     box.focusable = false;  // one stop for the keyboard: Enter on the slider types
     box.startTyping = startTyping;
     box.returnTo = id;
