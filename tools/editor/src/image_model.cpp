@@ -1277,6 +1277,8 @@ ImageEditOutcome ImageModel::run(const std::string& label, Calls calls, const Pr
         if (name != "image.select" && name != "image.clean_edges" && name != "image.remove_background")
             a["bake"] = false;
         if (frameAware && animated()) a["frame"] = frame_;
+        // the panel draws the document itself, in the background: nobody reads what the command would compare
+        const ImageComparisonOff off;
         CommandResult r = call_(name, a);
         if (!r.ok) return fail(label + ": " + command_error_text(r.error));
         out.result = r.result;

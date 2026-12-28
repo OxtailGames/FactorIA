@@ -369,7 +369,7 @@ Json run(const std::string& projectDir, const Json& a, const char* cmd, const Js
             text = *t;
         }
         what = layerInline ? std::format("{} layer {}", rel, layerRef.indexPath) : layerSourceRel;
-        if (wantPreview) before = imgedit::render_document_json(projectDir, docFile.json);
+        if (wantPreview) before = imgedit::picture_before(projectDir, docFile.json, arg_bool(a, "bake", true));
     }
 
     SvgDoc doc = SvgDoc::parse(text, what, limits);
