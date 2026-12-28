@@ -347,7 +347,7 @@ void Editor::at_build_tools_script() {
             showLevel_ = false;
             showVehicle_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
-                showModelCompare_ = false;
+                false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
             particle_ = ParticleUi{};
             showParticle_ = false;
@@ -381,13 +381,7 @@ void Editor::at_build_tools_script() {
             music_close_document();  // section M3: the Music panel, its song and its playback are not carried over
             music_release();
             music_ = MusicUi{};
-            modeler_cancel_variants();
-            modeler_cancel_tree();
-            modeler_cancel_compare();
-            modeler_close_document();  // section N3: the Model panel and its document are not carried over
-            modeler_release_textures();
-            modeler_.pair.reset();
-            modeler_.model.reset();
+            modeler_release();  // section N3: the Model panel, its document and its runs are not carried over
             modeler_ = ModelerUi{};
             vector_release_textures();  // section J2: the Vector panel, its drawing and its tools are not carried over
             image_release_textures();   // section I2: the Image panel, its document and its tools are not carried over

@@ -35,7 +35,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
             &showImage_,      &showVector_,       &showSound_,       &showMusic_,       &showModeler_,
             &showParticle_,   &showLevelGen_,     &showPostFx_,      &showGraph_,       &showSceneSettings_,
             &showLightmap_,   &showTerrainTool_,  &showCells_,       &showFoliageTool_, &showGraphics_,
-            &showTimeline_,   &showModelCompare_, &showTilemapTool_, &showDialogue_,    &showTable_,
+            &showTimeline_,   &showTilemapTool_, &showDialogue_,    &showTable_,
             &showDressup_,    &showSplineTool_,   &showWorldMap_,    &showVoxel_,       &showLevel_,
             &showScenePaint_, &showSoftTool_,     &showDevices_,     &showVehicle_};
 }
@@ -124,6 +124,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("animation", [this] { declare_animation_panel(); }, true);
     shell_->set_panel_body("vector", [this] { declare_vector_panel(); });
     shell_->set_panel_body("graph", [this] { declare_graph_panel(); });
+    shell_->set_panel_body("modeler", [this] { declare_modeler_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

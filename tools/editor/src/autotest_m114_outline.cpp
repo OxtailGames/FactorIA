@@ -43,7 +43,9 @@ void Editor::at_section_M9(AtScript& at) {
     auto on_view = [this](double x, double y) {
         double sx = 0, sy = 0;
         modeler_.outline.tool.screen({x, y}, sx, sy);
-        return Vec2{modeler_.viewX0 + static_cast<float>(sx), modeler_.viewY0 + static_cast<float>(sy)};
+        const Rect& r = modeler_.viewRect;
+        return Vec2{(r.x + static_cast<float>(sx) * modeler_.viewK) / dpi_,
+                    (r.y + static_cast<float>(sy) * modeler_.viewK) / dpi_};
     };
     auto mouse = [this, &step, on_view](int type, double x, double y) {
         step(2, [this, on_view, type, x, y] { inject_mouse(type, on_view(x, y)); });
@@ -55,7 +57,7 @@ void Editor::at_section_M9(AtScript& at) {
     };
     auto settled = [this] {
         const ModelerModel* m = modeler_.model.get();
-        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0;
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture && !modeler_drawing();
     };
 
     step(2, [this, doc] {
@@ -76,10 +78,10 @@ void Editor::at_section_M9(AtScript& at) {
         os->before = read_file(projectDir_ + "/" + doc);
         // The canvas holds the points the next steps click, also in a small window.
         bool inside = true;
+        const Rect& r = modeler_.viewRect;
         for (const Vec2 p : {on_view(-0.5, 0.5), on_view(0.5, 1.2)})
-            inside = inside && p.x > modeler_.viewX0 && p.x < modeler_.viewX0 + modeler_.viewW &&
-                     p.y > modeler_.viewY0 && p.y < modeler_.viewY0 + modeler_.viewH &&
-                     p.y < at_widget("mod:view").y * 2;
+            inside = inside && p.x * dpi_ > r.x && p.x * dpi_ < r.x + r.w && p.y * dpi_ > r.y &&
+                     p.y * dpi_ < r.y + r.h && p.y < at_widget("mod:view").y * 2;
         at_check(modeler_.outline.on && inside, "Draw shows the front view with room to draw");
     });
     click_point(-0.5, 0.5);

@@ -66,7 +66,7 @@ void Editor::at_section_N3(AtScript& at) {
         // The document is open, evaluated, and the viewport drew that mesh.
         auto settled = [this] {
             const ModelerModel* m = modeler_.model.get();
-            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0 &&
+            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture && !modeler_drawing() &&
                    !m->has_live();
         };
         auto height_of = [this]() -> double {
@@ -96,7 +96,7 @@ void Editor::at_section_N3(AtScript& at) {
             at_check(m.valid() && m.rows().size() == 4,
                      "the panel opened the document with its four nodes in the tree");
             at_check(m.build() && m.build()->stats.triangles > 0, "...evaluated it to a mesh");
-            at_check(modeler_.renderCount > 0 && modeler_.picture.w > 0, "...and the viewport drew it");
+            at_check(modeler_.renderCount > 0 && modeler_.pictureWidth > 0, "...and the viewport drew it");
             at_check(at_visible("mod:check") && at_visible("mod:figure") && at_visible("mod:part:base") &&
                          at_visible("mod:part:top"),
                      "...with Check, the figure toggle and its two parts listed");

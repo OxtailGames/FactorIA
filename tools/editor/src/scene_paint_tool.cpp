@@ -123,7 +123,7 @@ void Editor::scene_paint_tick() {
                 if (play_ != PlayState::Edit) return;
                 u.paint->tick({}, 0);
                 if (const auto out = u.paint->take_outcome()) model_paint_outcome(*out);
-                if (u.paint->pending() || u.paint->loading() || u.paint->session()) return;
+                if (u.paint->pending() || u.paint->writing() || u.paint->loading() || u.paint->session()) return;
             }
         }
         s = ScenePaintUi{};

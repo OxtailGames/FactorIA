@@ -89,6 +89,7 @@ public:
     void invalidate() { ++generation_; }  // the model's files changed: the session is opened again
     bool loading() const { return job_.valid(); }
     const ModelPaintSession* session() const { return session_.get(); }  // may be of the previous channel while loading
+    std::shared_ptr<const ModelPaintSession> shared_session() const { return session_; }  // for a picture drawn aside
     bool ready() const;                                                  // a stroke may start
     const std::string& error() const { return error_; }                  // why the model cannot be painted
     const std::string& message() const { return message_; }              // why the last action was refused
