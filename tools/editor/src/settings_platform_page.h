@@ -27,6 +27,7 @@ enum class PlatformAct : std::uint8_t {
     Revert,
     Reload,  // factoria.json changed on disk: take it
     Close,
+    ShowError,  // `arg`: the row of the first error that keeps Save off
 };
 
 // What the pages keep besides the settings.
@@ -51,5 +52,7 @@ void declare_platform_page(SettingsForm& form, std::string_view id, PlatformPage
 void declare_platform_footer(SettingsForm& form, PlatformPage& page);
 // The path an icon of the pages sets ("icon", "windows-icon", ... "android-background"), null for another name.
 std::string* platform_icon_path(ProjectExportSettings& project, std::string_view id);
+// The row of the Settings window that edits what a JSON pointer of factoria.json names, "" none.
+std::string_view settings_row_of(std::string_view pointer);
 
 }  // namespace fa::editor

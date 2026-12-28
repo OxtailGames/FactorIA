@@ -89,6 +89,11 @@ void Editor::update_settings_panel() {
         if (shell_->ui().find(node)) at_track_node(name, node);
 }
 
+void Editor::release_held_textures() {
+    if (settings_) settings_->icons.clear();
+    free_retired_textures(true);
+}
+
 void Editor::open_settings(std::string_view page) {
     settings_dock().window.show(page);
     showExport_ = false;  // a floating window: it would lie on top of the panel it sent the user to

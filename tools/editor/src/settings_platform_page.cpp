@@ -81,8 +81,9 @@ struct Rows {
     void icon_control(const char* id, std::string& path, const std::string& fallback, int recommended,
                       const char* pointer, TextKey emptyNote);
     void colour_control(std::string_view row, const char* mark, std::string& value);
+    // `pointer`: the list's own, "<pointer>/<n>" the error of an item.
     void list(std::string_view row, const char* id, std::vector<std::string>& items,
-              const std::vector<SettingsChoice>& presets, TextKey add);
+              const std::vector<SettingsChoice>& presets, TextKey add, const char* pointer);
     void choice(std::string_view row, const char* mark, const std::vector<SettingsChoice>& choices, std::string& value,
                 const char* pointer);
     void whole(std::string_view row, const char* mark, int& value, const char* pointer);
@@ -169,13 +170,19 @@ void Rows::icon(std::string_view row, const char* id, std::string& path, const s
     form.row(row, [&] { icon_control(id, path, fallback, recommended, pointer, emptyNote); });
 }
 
+// Nothing but spaces: Save drops such an item of a list.
+bool blank_text(const std::string& text) {
+    return std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isspace(c) != 0; });
+}
+
 void Rows::list(std::string_view row, const char* id, std::vector<std::string>& items,
-                const std::vector<SettingsChoice>& presets, TextKey add) {
+                const std::vector<SettingsChoice>& presets, TextKey add, const char* pointer) {
     form.row(row, [&] {
         Ui& u = ui();
         open_box(u, "list", Direction::Column, true);
         std::optional<std::size_t> gone;
         const SettingsRow* known = settings_row(row);
+        std::size_t kept = 0;  // the items before this one that Save keeps: their numbers are the ones of the errors
         for (std::size_t i = 0; i < items.size(); ++i) {
             const std::string key = "item:" + std::to_string(i);
             open_box(u, key, Direction::Row, false);
@@ -183,6 +190,7 @@ void Rows::list(std::string_view row, const char* id, std::vector<std::string>& 
             field.name = known ? Text(known->name) : Text(add);
             field.value = items[i];
             field.layout.grow = 1.0f;
+            if (!blank_text(items[i])) field.error = error((pointer + ("/" + std::to_string(kept++))).c_str());
             const TextFieldResult typed = text_field(u, "text", field);
             form.mark("platform:item:" + std::string(id) + ":" + std::to_string(i), "text");
             if ((typed.changed || typed.committed) && typed.value != items[i]) items[i] = typed.value;
@@ -400,7 +408,7 @@ void Rows::linux_page() {
     icon("linux.icon", "linux-icon", l.icon, ps.project.icon, kRecommendedIconSize, "/export/linux/icon",
          "editor.settings.platform.noIconBuild"_k);
     list("linux.categories", "linux-categories", l.categories, linux_game_categories(),
-         "editor.settings.platform.addCategory"_k);
+         "editor.settings.platform.addCategory"_k, "/export/linux/categories");
     said_of("/export/linux/categories");
     setup("linux");
 }
@@ -439,7 +447,7 @@ void Rows::android() {
     whole("android.minSdk", "platform:min-sdk", a.minSdk, "/export/android/minSdk");
     whole("android.targetSdk", "platform:target-sdk", a.targetSdk, "/export/android/targetSdk");
     list("android.permissions", "permissions", a.permissions, android_permissions(),
-         "editor.settings.platform.addPermission"_k);
+         "editor.settings.platform.addPermission"_k, "/export/android/permissions");
     said_of("/export/android/permissions");
 
     form.heading("h:icons", "editor.settings.platform.icons"_k);
@@ -621,6 +629,26 @@ void Rows::ios() {
 
 }  // namespace
 
+std::string_view settings_row_of(std::string_view pointer) {
+    if (pointer == "/icon") return "general.icon";  // the project's, beside the "export" key
+    if (!pointer.starts_with("/export/")) return {};
+    pointer.remove_prefix(8);
+    std::vector<std::string_view> parts;
+    while (!pointer.empty()) {
+        const std::size_t end = pointer.find('/');
+        parts.push_back(pointer.substr(0, end));
+        pointer.remove_prefix(end == std::string_view::npos ? pointer.size() : end + 1);
+    }
+    // "<platform>/.../<key>[/<item>]"
+    if (parts.size() > 1 && std::all_of(parts.back().begin(), parts.back().end(),
+                                        [](char c) { return c >= '0' && c <= '9'; }))
+        parts.pop_back();
+    if (parts.size() < 2) return {};
+    const std::string id = std::string(parts.front()) + "." + std::string(parts.back());
+    const SettingsRow* row = settings_row(id);
+    return row ? row->id : std::string_view();
+}
+
 std::string* platform_icon_path(ProjectExportSettings& project, std::string_view id) {
     if (id == "icon") return &project.icon;
     if (id == "windows-icon") return &project.windows.icon;
@@ -654,17 +682,34 @@ void declare_platform_footer(SettingsForm& form, PlatformPage& page) {
     if (!ps.loaded()) return;
     Ui& ui = form.ui;
     const bool dirty = ps.dirty();
-    const std::size_t bad = ps.validate().errors.size();
+    const SettingsProblems problems = ps.validate();
+    const std::size_t bad = problems.errors.size();
     if (!page.view.message.empty())
         form.note("status", literal_text(page.view.message), true);
-    else if (bad)
-        form.note("status",
-                  literal_text(std::to_string(bad) + " " +
-                               std::string(ui.strings().resolve("editor.settings.platform.toFix"_k))),
-                  true);
-    else
+    else if (!bad)
         form.note("status", dirty ? "editor.settings.platform.unsaved"_k : "editor.settings.platform.saved_all"_k);
+    // What keeps Save off is always said here, wherever its line is: the first of them, and the way to it.
+    std::string_view row;
+    if (bad) {
+        const ExportSettingsIssue& first = problems.errors.front();
+        row = settings_row_of(first.pointer);
+        const std::string where = row.empty() ? first.pointer
+                                              : std::string(ui.strings().resolve(settings_row(row)->name));
+        form.note("toFix",
+                  literal_text(std::to_string(bad) + " " +
+                               std::string(ui.strings().resolve("editor.settings.platform.toFix"_k)) + " " + where +
+                               ": " + first.message),
+                  true);
+    }
     open_box(ui, "buttons", Direction::Row, false);
+    if (bad && !row.empty()) {
+        ButtonProps fix;
+        fix.name = "editor.settings.platform.showError"_k;
+        if (form.button("show", "platform:show-error", fix)) {
+            page.act = PlatformAct::ShowError;
+            page.arg = row;
+        }
+    }
     ButtonProps save;
     save.name = "editor.settings.platform.save"_k;
     save.style = ButtonStyle::Primary;

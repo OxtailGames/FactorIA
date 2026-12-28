@@ -531,6 +531,7 @@ void add_words(Json& words) {
          "Writes the icon and export keys of factoria.json (nothing else in it changes) and this computer's settings."},
         {"saved", "Saved (type to replace it)"},
         {"saved_all", "Everything is saved."},
+        {"showError", "Show it"},
         {"signing", "Signing (release builds)"},
         {"store", "Microsoft Store (MSIX)"},
         {"storeNote",

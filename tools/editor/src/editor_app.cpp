@@ -633,6 +633,7 @@ void Editor::on_cleanup() {
     queue_.close();
     deviceConsole_.cancel();
     wall_release_textures();
+    release_held_textures();
     drop_shell();
     if (uiUp_) {
         ui::shutdown();

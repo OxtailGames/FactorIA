@@ -387,7 +387,55 @@ TEST_CASE("settings window: what an agent may press") {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/x", name, true, false).person);
     }
+    // The JDK and SDK folders are written to this computer's settings and an export runs their programs: typing one is
+    // the person's as much as pressing is (a text field is not "pressable").
+    for (const char* name : {"platform:field:android.jdk", "platform:field:android.sdk", "platform:clear:jdk",
+                             "platform:clear:sdk"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/x", name, false, false).person);
+    }
     CHECK_FALSE(agent_node_access("editor/dock/panel/settings/area/settings/split/main/results/rows/trust.state", {},
                                   true, false)
                     .person);
+}
+
+TEST_CASE("settings window: the error of a list's item is under that item, and whatever keeps Save off is said") {
+    Window w;
+    w.settings.project.android.permissions = {"  ", "NOT A NAME"};  // Save drops the blank one: the error is item 0's
+    w.settings.project.linux.categories = {"Game", "bad;name"};
+    w.window.show("android");
+    w.settle();
+    const toolui::Node* wrong = w.node("platform:item:permissions:1");
+    REQUIRE(wrong);
+    CHECK(w.shell.ui().find(std::string(wrong->id) + "/error") != nullptr);
+    CHECK(w.shell.ui().find(std::string(w.node("platform:item:permissions:0")->id) + "/error") == nullptr);
+    CHECK(w.registry().find("is not a permission name") != std::string::npos);
+
+    // From another page: the footer names the first error and goes to it.
+    w.window.show("linux");
+    w.settle();
+    const toolui::Node* bad = w.node("platform:item:linux-categories:1");
+    REQUIRE(bad);
+    CHECK(w.shell.ui().find(std::string(bad->id) + "/error") != nullptr);
+    w.settings.project.linux.categories = {"Game"};
+    w.settle();
+    CHECK(w.registry().find("is not a permission name") != std::string::npos);
+    const toolui::Node* show = w.node("platform:show-error");
+    REQUIRE(show);
+    w.click(*show);
+    CHECK(w.platform.act == fa::editor::PlatformAct::ShowError);
+    CHECK(std::string(w.platform.arg) == "android.permissions");
+}
+
+TEST_CASE("settings window: every pointer the export settings report has a row to go to") {
+    using fa::editor::settings_row_of;
+    CHECK(std::string(settings_row_of("/icon")) == "general.icon");
+    CHECK(std::string(settings_row_of("/export/windows/msix/identityName")) == "windows.identityName");
+    CHECK(std::string(settings_row_of("/export/linux/categories/3")) == "linux.categories");
+    CHECK(std::string(settings_row_of("/export/android/permissions/0")) == "android.permissions");
+    CHECK(std::string(settings_row_of("/export/android/adaptiveIcon/foreground")) == "android.foreground");
+    CHECK(std::string(settings_row_of("/export/android/signing/keystore")) == "android.keystore");
+    CHECK(std::string(settings_row_of("/export/ios/teamId")) == "ios.teamId");
+    CHECK(settings_row_of("/export/steam/appId").empty());
+    CHECK(settings_row_of("/name").empty());
 }

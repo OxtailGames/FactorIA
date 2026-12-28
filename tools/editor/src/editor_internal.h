@@ -329,6 +329,14 @@ enum class AiAnswer : std::uint8_t;
 
 class Editor {
 public:
+    // The panels hand the textures they hold to these as they go, so they are declared first: destroyed last.
+    struct RetiredTexture {
+        std::uint64_t frame = 0;
+        std::uint32_t image = 0, view = 0;
+    };
+    std::vector<RetiredTexture> retiredTextures_;  // replaced or let go: freed two frames later
+    std::uint64_t uiFrame_ = 0;
+
     explicit Editor(EditorOptions options);
     ~Editor();
 
@@ -2094,7 +2102,6 @@ public:
     double time_ = 0.0;
     double fps_ = 60.0;
     std::uint64_t skippedTurns_ = 0;  // app_skipped_turns() at the last frame
-    std::uint64_t uiFrame_ = 0;
     int scriptErrors_ = 0;
     std::string iniPath_;
     bool resetLayout_ = false;
@@ -2482,13 +2489,10 @@ public:
 
     // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
-    // Pictures texture_for replaced because their file changed: freed two frames later (this frame's draw list may still name them).
-    struct RetiredTexture {
-        std::uint64_t frame = 0;
-        std::uint32_t image = 0, view = 0;
-    };
-    std::vector<RetiredTexture> retiredTextures_;
+    // Frees retiredTextures_ once this frame's draw list cannot name them; all: now.
     void free_retired_textures(bool all = false);
+    // Lets go of the pictures the Settings window holds and frees what waits: on closing, while the GPU is still up.
+    void release_held_textures();
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;

@@ -33,6 +33,8 @@ constexpr const char* kSpend = "it sends a paid request to a provider: an agent 
 constexpr const char* kSharing = "sending reports out is the person's decision: feedback.list reads them";
 constexpr const char* kInstall = "installing and updating programs is the person's decision";
 constexpr const char* kKeys = "signing keys are the person's alone";
+constexpr const char* kToolFolders =
+    "an export runs programs of the JDK and SDK folders, which this computer's settings keep: the person's alone";
 constexpr const char* kDialog = "it opens a system dialog, which stops the editor until somebody answers it: set the "
                                 "field, or use the command that "
                                 "takes the path";
@@ -211,9 +213,13 @@ constexpr Rule kRules[] = {
     {"export:windows-format", nullptr},
     {"platform:*", nullptr},
     {"platform:choose:**", kDialog},
+    {"platform:clear:jdk", kToolFolders},
+    {"platform:clear:sdk", kToolFolders},
     {"platform:close-discard", kDiscard},
     {"platform:disk-reload", kDiscard},
+    {"platform:field:android.jdk", kToolFolders},
     {"platform:field:android.keystore", kKeys},
+    {"platform:field:android.sdk", kToolFolders},
     {"platform:keystore-*", kKeys},
     {"platform:remember", kKeys},
     {"platform:revert", kDiscard},

@@ -369,6 +369,10 @@ void Editor::run_platform_acts() {
             d.platform.diskChanged = false;
             break;
         case PlatformAct::Close: request_close_platform_settings(); break;
+        case PlatformAct::ShowError:
+            d.window.go_to(d.actArg);
+            changed = true;
+            break;
     }
     if (d.setupAsked) {
         request_setup(*std::exchange(d.setupAsked, std::nullopt));

@@ -5,17 +5,21 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <random>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "ai_panel_view.h"
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/tooling/checkpoint.h"
+#include "settings_dock.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -516,6 +520,44 @@ TEST_CASE("settings graphics: factoria.json written outside is taken, or said wh
     r.ed->graphics_settings_check_disk();
     CHECK(r.ed->graphicsWork_.sharpness == doctest::Approx(0.9));
     CHECK(contains(r.ed->graphicsMessage_, "changed on disk"));
+}
+
+TEST_CASE("settings window: an editor closing with an icon on screen lets go of it in time") {
+    std::vector<std::uint32_t> dropped;  // before the editor: its destructor still adds to it
+    Rig r;
+    // The panels hand their textures to these as they are destroyed: declared before every panel, so destroyed after.
+    const std::less<const void*> before;
+    CHECK(before(&r.ed->retiredTextures_, &r.ed->settings_));
+    CHECK(before(&r.ed->retiredTextures_, &r.ed->imageDock_));
+    CHECK(before(&r.ed->retiredTextures_, &r.ed->graphDock_));
+    CHECK(before(&r.ed->uiFrame_, &r.ed->settings_));
+
+    Image picture;
+    picture.width = picture.height = 32;
+    picture.rgba.assign(32 * 32 * 4, 200);
+    REQUIRE(save_png(picture, (r.dir / "icon.png").generic_string()).ok());
+    r.ed->settings_dock();
+    IconViews& icons = r.ed->settings_->icons;
+    Editor* const ed = r.ed.get();  // r.ed is already null while the editor's destructor runs
+    icons.set_textures(
+        [](const Image&, std::uint32_t& image, std::uint32_t& view) { return image = 7, view = 8, true; },
+        [&dropped, ed](std::uint32_t image, std::uint32_t view) {
+            dropped.push_back(image);
+            ed->retiredTextures_.push_back({ed->uiFrame_, image, view});
+        });
+    const auto see = [&] {
+        for (int i = 0; i < 2000; ++i) {
+            if (icons.get(r.ed->projectDir_, "icon.png", 64, 1).view == 8) return true;
+            icons.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    REQUIRE(see());
+    r.ed->release_held_textures();  // what on_cleanup does before the GPU shuts down
+    CHECK(dropped == std::vector<std::uint32_t>{7});
+    CHECK(r.ed->retiredTextures_.empty());
+    REQUIRE(see());  // and one still held when the editor is destroyed is safe too
 }
 
 TEST_CASE("ai change apply: restoring the scene file keeps the undo history") {
