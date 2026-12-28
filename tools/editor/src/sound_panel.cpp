@@ -347,6 +347,11 @@ void SoundPanel::WaveTool::drag(toolui::CanvasPoint at, bool ended, bool cancell
 
 bool SoundPanel::WaveTool::first_key(const toolui::FieldInput& input) {
     if (input.kind != toolui::FieldInput::Kind::Key || input.modifiers != 0) return false;
+    // Space held over the picture pans it; let go without panning, it plays and stops as it does elsewhere.
+    if (input.key == toolui::UiKey::Space) {
+        if (panel->host_) panel->toggle_play(*panel->host_);
+        return true;
+    }
     if (input.key != toolui::UiKey::F && input.key != toolui::UiKey::Home) return false;
     panel->fit_ = true;
     return true;

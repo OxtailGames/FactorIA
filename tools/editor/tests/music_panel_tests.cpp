@@ -205,6 +205,31 @@ TEST_CASE("the Music panel: a drag draws a note, Escape leaves the pattern as it
     w.release_at(on, toolui::PointerButton::Secondary);
     CHECK(w.notes() == before);
     CHECK(w.edits == 2);
+
+    // The Delete key removes what is selected, also after a button of the toolbar was used.
+    w.drag(w.note_at(1200, pitch), w.note_at(1700, pitch));
+    REQUIRE(w.notes() == before + 1);
+    w.click_on("mus:zoom_out");
+    // (The editor hands the panel the keyboard when it is pressed in: here the test does.)
+    w.panel.focus();
+    w.frame();
+    w.send(InputEvent::key_down(UiKey::Delete, 0, w.time));
+    w.send(InputEvent::key_up(UiKey::Delete, 0));
+    CHECK(w.notes() == before);
+    CHECK(w.edits == 4);
+
+    // Space plays after a click in the panel.
+    const toolui::Node* roll = w.node("mus:roll");
+    REQUIRE(roll);  // a click on its ruler moves the cursor only
+    const fa::Vec2 ruler{roll->rect.x + 200.0f, roll->rect.y + 6.0f};
+    w.press_at(ruler);
+    w.release_at(ruler);
+    w.panel.focus();
+    w.frame();
+    w.send(InputEvent::key_down(UiKey::Space, 0, w.time));
+    w.send(InputEvent::key_up(UiKey::Space, 0));
+    CHECK(w.preview->playing());
+    CHECK(w.notes() == before);
 }
 
 TEST_CASE("the Music panel: a pattern of 50000 notes costs what the notes in sight cost") {
@@ -236,14 +261,14 @@ TEST_CASE("the Music panel: a pattern of 50000 notes costs what the notes in sig
         };
         return Cost{w.panel.notes_drawn(), w.panel.notes_read(), w.panel.pointer_read(), w.shell->ui().nodes().size()};
     };
-    const auto small = measure(3000);
+    const auto few = measure(3000);
     const auto huge = measure(50000);
     CHECK(huge.drawn > 0);
     CHECK(huge.drawn < 3000);
     CHECK(huge.read < 3500);
     CHECK(huge.pointer < 3500);
-    CHECK(huge.drawn == small.drawn);
-    CHECK(huge.nodes == small.nodes);
+    CHECK(huge.drawn == few.drawn);
+    CHECK(huge.nodes == few.nodes);
 }
 
 TEST_CASE("the Music panel: Play asks for frames while the song is heard and draws no roll again; Stop ends it") {

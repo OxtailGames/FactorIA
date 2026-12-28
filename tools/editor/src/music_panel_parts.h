@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "fa/toolui/tree.h"
+#include "fa/toolui/widgets/basic.h"
 
 namespace fa::editor::parts {
 
@@ -25,7 +26,16 @@ inline toolui::Layout wrapping_row() {
     return layout;
 }
 
-inline void note(toolui::Ui& ui, std::string_view key, const toolui::Text& text, bool bad = false, bool wrap = false) {
+// A button of an edit: off while the game runs, and then or else it says why.
+inline void off_when(toolui::ButtonProps& props, bool edit, bool possible, toolui::Text limit) {
+    using toolui::operator""_k;
+    props.enabled = edit && possible;
+    props.reason = edit ? std::move(limit) : toolui::Text("editor.music.stopFirst"_k);
+}
+
+// `width` above 0 holds the line that wide, so that a text that changes moves nothing beside it.
+inline void note(toolui::Ui& ui, std::string_view key, const toolui::Text& text, bool bad = false, bool wrap = false,
+                 float width = 0.0f) {
     toolui::NodeDesc desc;
     desc.kind = "label";
     desc.role = toolui::Role::Text;
@@ -34,6 +44,10 @@ inline void note(toolui::Ui& ui, std::string_view key, const toolui::Text& text,
     desc.look.wrap = wrap;
     desc.decor.ink = bad ? toolui::ColorRole::Danger : toolui::ColorRole::TextDim;
     desc.layout.shrink = wrap ? 0.0f : 1.0f;
+    if (width > 0.0f) {
+        desc.layout.width = width;
+        desc.layout.shrink = 0.0f;
+    }
     ui.leaf(key, desc);
 }
 

@@ -155,20 +155,28 @@ void MusicPanel::declare_roll_tab(toolui::Ui& ui, const MusicHost& host) {
     const SongPattern* pat = m.pattern(track_, pattern_);
     const int bars = pat ? pat->bars : 0;
     const bool edit = host.canEdit;
-    const auto action = [&](std::string_view key, const char* name, Text label, Text tip, bool enabled) {
+    const auto action = [&](std::string_view key, const char* name, Text label, Text tip, bool possible,
+                            Text limit = {}) {
         toolui::ButtonProps props;
         props.name = std::move(label);
         props.tooltip = std::move(tip);
-        props.enabled = enabled;
-        props.reason = "editor.music.stopFirst"_k;
+        parts::off_when(props, edit, possible, std::move(limit));
         return button(ui, key, name, props);
     };
-    if (action("new-pattern", "mus:new_pattern", "editor.music.newPattern"_k, {}, edit)) {
+    // Zoom and the octaves move the view, also while the game runs.
+    const auto look = [&](std::string_view key, const char* name, Text label, Text tip) {
+        toolui::ButtonProps props;
+        props.name = std::move(label);
+        props.tooltip = std::move(tip);
+        return button(ui, key, name, props);
+    };
+    if (action("new-pattern", "mus:new_pattern", "editor.music.newPattern"_k, {}, true)) {
         const std::string name = m.free_name("pattern", patterns);
         report(host, m.add_pattern(track_, name, std::max(1, bars), false));
         pattern_ = name;
     }
-    if (action("remove-pattern", "mus:remove_pattern", "editor.music.removePattern"_k, {}, edit && pat)) {
+    if (action("remove-pattern", "mus:remove_pattern", "editor.music.removePattern"_k, {}, pat != nullptr,
+               "editor.music.noPattern"_k)) {
         report(host, m.remove_pattern(track_, pattern_));
         pattern_.clear();
     }
@@ -183,10 +191,11 @@ void MusicPanel::declare_roll_tab(toolui::Ui& ui, const MusicHost& host) {
         }
         report(host, m.set_notes(track_, pattern_, clipped, to, label));
     };
-    if (action("bars-minus", "mus:bars_minus", literal_text("-"), "editor.music.shorten"_k, edit && bars > 1))
+    if (action("bars-minus", "mus:bars_minus", literal_text("-"), "editor.music.shorten"_k, bars > 1,
+               "editor.music.oneBar"_k))
         resize(bars - 1, "Shorten pattern");
     if (action("bars-plus", "mus:bars_plus", literal_text("+"), "editor.music.lengthen"_k,
-               edit && bars > 0 && bars < kSongMaxBars))
+               bars > 0 && bars < kSongMaxBars, Text("editor.music.maxBars"_k, Json{{"n", kSongMaxBars}})))
         resize(bars + 1, "Lengthen pattern");
     std::vector<std::string> snaps;
     for (const auto& [name, ticks] : kSnaps) snaps.emplace_back(name);
@@ -218,11 +227,17 @@ void MusicPanel::declare_roll_tab(toolui::Ui& ui, const MusicHost& host) {
         view_.zoomX = std::clamp(view_.zoomX * factor, kMinPixelsPerBeat / kSongPpq, kMaxPixelsPerBeat / kSongPpq);
         view_.x = left - double(kGutter) / view_.zoomX;
     };
-    if (action("zoom-out", "mus:zoom_out", literal_text("-"), "editor.music.zoomOut"_k, true)) zoom(1.0 / 1.25);
-    if (action("zoom-in", "mus:zoom_in", literal_text("+"), "editor.music.zoomIn"_k, true)) zoom(1.25);
-    if (action("octave-up", "mus:octave_up", "editor.music.up"_k, "editor.music.upTip"_k, true)) view_.y -= 12.0 * kRow;
-    if (action("octave-down", "mus:octave_down", "editor.music.down"_k, "editor.music.downTip"_k, true))
-        view_.y += 12.0 * kRow;
+    if (look("zoom-out", "mus:zoom_out", literal_text("-"), "editor.music.zoomOut"_k)) zoom(1.0 / 1.25);
+    if (look("zoom-in", "mus:zoom_in", literal_text("+"), "editor.music.zoomIn"_k)) zoom(1.25);
+    if (look("octave-up", "mus:octave_up", "editor.music.up"_k, "editor.music.upTip"_k)) view_.y -= 12.0 * kRow;
+    if (look("octave-down", "mus:octave_down", "editor.music.down"_k, "editor.music.downTip"_k)) view_.y += 12.0 * kRow;
+    // Delete works wherever the keyboard is in the panel.
+    toolui::ButtonProps erase;
+    erase.name = "editor.music.deleteNotes"_k;
+    erase.tooltip = "editor.music.deleteNotesTip"_k;
+    erase.shortcut = toolui::Shortcut{toolui::UiKey::Delete};
+    parts::off_when(erase, edit, selectedCount_ != 0, "editor.music.noSelection"_k);
+    if (button(ui, "delete", "mus:delete_notes", erase) && drag_ == Drag::None) delete_selected(host);
     ui.close();
 
     // What was just done to the song may have changed the pattern shown.
@@ -654,9 +669,24 @@ void MusicPanel::RollTool::drag(toolui::CanvasPoint at, bool ended, bool cancell
     ++p.rollStamp_;
 }
 
+// Space held over the roll or the grid pans it; let go without panning, it plays and stops as it does elsewhere.
+bool MusicPanel::RollTool::space(const toolui::FieldInput& input) {
+    if (input.key != toolui::UiKey::Space) return false;
+    if (panel->host_) panel->toggle_play(*panel->host_);
+    return true;
+}
+
+bool MusicPanel::GridTool::key(const toolui::FieldInput& input) {
+    if (input.kind != toolui::FieldInput::Kind::Key || input.modifiers != 0 || input.key != toolui::UiKey::Space)
+        return false;
+    if (panel->host_) panel->toggle_play(*panel->host_);
+    return true;
+}
+
 bool MusicPanel::RollTool::key(const toolui::FieldInput& input) {
     MusicPanel& p = *panel;
     if (input.kind != toolui::FieldInput::Kind::Key || input.modifiers != 0) return false;
+    if (space(input)) return true;
     if (input.key != toolui::UiKey::Delete && input.key != toolui::UiKey::Backspace) return false;
     if (p.host_ && p.host_->canEdit && p.drag_ == Drag::None) p.delete_selected(*p.host_);
     return true;
@@ -829,12 +859,12 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
     std::vector<std::string> patterns = pattern_names(m, drumTrack_);
     if (!contains(patterns, drumPattern_)) drumPattern_ = patterns.empty() ? std::string() : patterns.front();
     const bool edit = host.canEdit;
-    const auto action = [&](std::string_view key, const char* name, Text label, Text tip, bool enabled) {
+    const auto action = [&](std::string_view key, const char* name, Text label, Text tip, bool possible,
+                            Text limit = {}) {
         toolui::ButtonProps props;
         props.name = std::move(label);
         props.tooltip = std::move(tip);
-        props.enabled = enabled;
-        props.reason = "editor.music.stopFirst"_k;
+        parts::off_when(props, edit, possible, std::move(limit));
         return button(ui, key, name, props);
     };
     ui.row("drum-row", parts::wrapping_row());
@@ -845,13 +875,13 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
     }
     choose(ui, "pattern", "mus:drumpattern", "editor.music.pattern"_k, patterns, drumPattern_, 110.0f,
            "editor.music.pattern"_k, true);
-    if (action("new-pattern", "mus:new_drum_pattern", "editor.music.newPattern"_k, {}, edit)) {
+    if (action("new-pattern", "mus:new_drum_pattern", "editor.music.newPattern"_k, {}, true)) {
         const std::string name = m.free_name("groove", patterns);
         report(host, m.add_pattern(drumTrack_, name, 1, true));
         drumPattern_ = name;
     }
     if (action("remove-pattern", "mus:remove_drum_pattern", "editor.music.removePattern"_k, {},
-               edit && !drumPattern_.empty())) {
+               !drumPattern_.empty(), "editor.music.noPattern"_k)) {
         report(host, m.remove_pattern(drumTrack_, drumPattern_));
         drumPattern_.clear();
     }
@@ -872,7 +902,7 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
     }
     if (!grid_) {
         parts::note(ui, "not-grid", "editor.music.notGrid"_k, false, true);
-        if (action("empty-grid", "mus:empty_grid", "editor.music.emptyGrid"_k, {}, edit)) {
+        if (action("empty-grid", "mus:empty_grid", "editor.music.emptyGrid"_k, {}, true)) {
             MusicDrumGrid empty;
             empty.bars = std::max(1, pat->bars);
             empty.lanes.emplace_back("kick", "");
@@ -922,13 +952,13 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
         other.bars = bars;
         report(host, m.set_grid(drumTrack_, drumPattern_, other, label));
     };
-    if (action("bars-minus", "mus:drumbars_minus", literal_text("-"), "editor.music.shorten"_k,
-               edit && grid.bars > 1))
+    if (action("bars-minus", "mus:drumbars_minus", literal_text("-"), "editor.music.shorten"_k, grid.bars > 1,
+               "editor.music.oneBar"_k))
         with_bars(grid.bars - 1, "Shorten drum pattern");
     if (action("bars-plus", "mus:drumbars_plus", literal_text("+"), "editor.music.lengthen"_k,
-               edit && grid.bars < kSongMaxBars))
+               grid.bars < kSongMaxBars, Text("editor.music.maxBars"_k, Json{{"n", kSongMaxBars}})))
         with_bars(grid.bars + 1, "Lengthen drum pattern");
-    if (action("clear", "mus:drum_clear", "editor.music.clear"_k, {}, edit)) {
+    if (action("clear", "mus:drum_clear", "editor.music.clear"_k, {}, true)) {
         MusicDrumGrid other = grid;
         for (auto& [lane, row] : other.lanes) row.clear();
         report(host, m.set_grid(drumTrack_, drumPattern_, other, "Clear drum pattern"));
@@ -1003,20 +1033,19 @@ void MusicPanel::declare_grid(toolui::Ui& ui, const MusicHost& host, const std::
         if (std::find(free.begin(), free.end(), newLane_) == free.end()) newLane_ = free.front();
         choose(ui, "new-lane", "mus:lane", "editor.music.lane"_k, free, newLane_, 110.0f, "editor.music.lane"_k, edit);
     }
-    const auto action = [&](std::string_view key, const char* name, Text label, bool enabled) {
+    const auto action = [&](std::string_view key, const char* name, Text label, bool possible, Text limit) {
         toolui::ButtonProps made;
         made.name = std::move(label);
-        made.enabled = enabled;
-        made.reason = "editor.music.stopFirst"_k;
+        parts::off_when(made, edit, possible, std::move(limit));
         return button(ui, key, name, made);
     };
-    if (action("add-lane", "mus:add_lane", "editor.music.addLane"_k, edit && !free.empty())) {
+    if (action("add-lane", "mus:add_lane", "editor.music.addLane"_k, !free.empty(), "editor.music.allLanes"_k)) {
         MusicDrumGrid other = *grid_;
         other.lanes.emplace_back(newLane_, "");
         report(host, m.set_grid(drumTrack_, drumPattern_, other, "Add drum lane " + newLane_));
     }
-    if (action("remove-lane", "mus:remove_lane", "editor.music.removeLane"_k,
-               edit && grid_ && grid_->lanes.size() > 1)) {
+    if (action("remove-lane", "mus:remove_lane", "editor.music.removeLane"_k, grid_ && grid_->lanes.size() > 1,
+               "editor.music.oneLane"_k)) {
         MusicDrumGrid other = *grid_;
         const std::string gone = other.lanes.back().first;
         other.lanes.pop_back();

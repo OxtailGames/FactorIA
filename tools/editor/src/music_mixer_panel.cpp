@@ -86,6 +86,13 @@ toolui::ButtonProps plain(Text name, bool enabled, Text tooltip = {}) {
     return props;
 }
 
+// Off while the game runs, or because there is no further to go that way.
+toolui::ButtonProps limited(Text name, bool edit, bool possible, Text limit) {
+    toolui::ButtonProps props = plain(std::move(name), true);
+    parts::off_when(props, edit, possible, std::move(limit));
+    return props;
+}
+
 }  // namespace
 
 void MusicPanel::later(const MusicHost& host, std::function<MusicEditOutcome()> edit) {
@@ -252,22 +259,23 @@ void MusicPanel::declare_sections(toolui::Ui& ui, const MusicHost& host) {
         const auto repeat = [&](int to) {
             set(Json::object({{"repeat", to}}), "Repeat " + name + " " + std::to_string(to) + "x");
         };
-        if (button(ui, "less", ("mus:repeat_minus:" + name).c_str(), plain(literal_text("-"), edit && s.repeat > 1)))
+        if (button(ui, "less", ("mus:repeat_minus:" + name).c_str(), limited(literal_text("-"), edit, s.repeat > 1, "editor.music.oneRepeat"_k)))
             repeat(s.repeat - 1);
         node("mus:repeat_value:" + name, ui.child_id("repeat"));
         parts::note(ui, "repeat", literal_text(std::to_string(s.repeat)));
-        if (button(ui, "more", ("mus:repeat_plus:" + name).c_str(), plain(literal_text("+"), edit && s.repeat < 64)))
+        if (button(ui, "more", ("mus:repeat_plus:" + name).c_str(), limited(literal_text("+"), edit, s.repeat < 64, "editor.music.maxRepeat"_k)))
             repeat(s.repeat + 1);
         parts::note(ui, "bars", Text("editor.music.bars"_k, Json{{"n", s.bars}}));
-        if (button(ui, "up", ("mus:sec_up:" + name).c_str(), plain("editor.music.up"_k, edit && i > 0)))
+        if (button(ui, "up", ("mus:sec_up:" + name).c_str(), limited("editor.music.up"_k, edit, i > 0, "editor.music.firstSection"_k)))
             op(Json::object({{"op", "move_section"}, {"section", name}, {"index", static_cast<int>(i)}}),
                "Move section " + name);
         if (button(ui, "down", ("mus:sec_down:" + name).c_str(),
-                   plain("editor.music.down"_k, edit && i + 1 < doc.sections.size())))
+                   limited("editor.music.down"_k, edit, i + 1 < doc.sections.size(),
+                           "editor.music.lastSection"_k)))
             op(Json::object({{"op", "move_section"}, {"section", name}, {"index", static_cast<int>(i) + 2}}),
                "Move section " + name);
         if (button(ui, "remove", ("mus:sec_remove:" + name).c_str(),
-                   plain("editor.music.remove"_k, edit && doc.sections.size() > 1)))
+                   limited("editor.music.remove"_k, edit, doc.sections.size() > 1, "editor.music.oneSection"_k)))
             op(Json::object({{"op", "remove_section"}, {"section", name}}), "Remove section " + name);
         if (button(ui, "play", ("mus:sec_play:" + name).c_str(), plain("editor.music.play"_k, true))) {
             section_ = static_cast<int>(i);
@@ -385,7 +393,7 @@ void MusicPanel::declare_layers(toolui::Ui& ui, const MusicHost& host) {
             set(Json::object({{l.name, body.contains("intensity") ? body : names}}));
         }
         if (button(ui, "remove", ("mus:layer_remove:" + l.name).c_str(),
-                   plain("editor.music.remove"_k, edit && written)))
+                   limited("editor.music.remove"_k, edit, written, "editor.music.restTip"_k)))
             set(Json::object({{l.name, Json()}}));
         ui.close();
     }
@@ -504,7 +512,7 @@ void MusicPanel::declare_strips(toolui::Ui& ui, const MusicHost& host) {
             set(Json::object({{"solo", !t.solo}}), std::string(t.solo ? "Unsolo " : "Solo ") + name);
         parts::note(ui, "instrument", literal_text(t.instrument));
         if (button(ui, "remove", ("mus:track_remove:" + name).c_str(),
-                   plain("editor.music.remove"_k, edit && doc.tracks.size() > 1))) {
+                   limited("editor.music.remove"_k, edit, doc.tracks.size() > 1, "editor.music.oneTrack"_k))) {
             const Json change = Json::object({{"op", "remove_track"}, {"track", name}});
             later(host, [model, change, label = "Remove track " + name] {
                 return model->edit(label, Json::array({change}));

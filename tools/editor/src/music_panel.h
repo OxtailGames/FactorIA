@@ -143,6 +143,7 @@ private:
         bool press(toolui::CanvasPoint at, std::uint8_t modifiers, int presses) override;
         void drag(toolui::CanvasPoint at, bool ended, bool cancelled) override;
         bool key(const toolui::FieldInput& input) override;
+        bool space(const toolui::FieldInput& input);
         bool wants_escape() const override { return panel->drag_ != Drag::None; }
         std::uint64_t drawn() const override { return panel->rollStamp_; }
     };
@@ -150,6 +151,7 @@ private:
         MusicPanel* panel = nullptr;
         bool press(toolui::CanvasPoint at, std::uint8_t modifiers, int presses) override;
         void drag(toolui::CanvasPoint, bool, bool) override {}  // a press is the whole gesture
+        bool key(const toolui::FieldInput& input) override;
         std::uint64_t drawn() const override { return panel->gridStamp_; }
     };
     // What a number or a text holds while it is being changed: one edit when it is let go.

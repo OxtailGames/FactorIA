@@ -19,6 +19,7 @@ using toolui::Text;
 
 namespace {
 
+constexpr float kPositionWidth = 190.0f;  // the line under the playhead keeps its place while it counts
 constexpr double kRenderWait = 0.1;  // seconds between looks at a render under way
 
 std::string time_text(double s) {
@@ -270,6 +271,9 @@ void MusicPanel::declare(toolui::Ui& ui, const MusicHost& host) {
         parts::note(ui, "hint", "editor.music.brokenHint"_k, false, true);
     } else {
         if (!host.canEdit) parts::note(ui, "running", "editor.music.gameRuns"_k, false, true);
+        if (!m->render_error().empty())
+            parts::note(ui, "render-error", Text("editor.music.cannotRender"_k, Json{{"error", m->render_error()}}),
+                        true, true);
         declare_transport(ui, host);
 
         const std::vector<toolui::TabItem> views = {{.key = "roll", .name = "editor.music.tabRoll"_k},
@@ -428,9 +432,10 @@ void MusicPanel::declare_transport(toolui::Ui& ui, const MusicHost& host) {
                     Text("editor.music.position"_k, Json{{"bar", where.bar},
                                                          {"beat", where.beat},
                                                          {"time", time_text(player->position_seconds())},
-                                                         {"section", section}}));
+                                                         {"section", section}}),
+                    false, false, kPositionWidth);
     } else {
-        parts::note(ui, "position", "editor.music.stopped"_k);
+        parts::note(ui, "position", "editor.music.stopped"_k, false, false, kPositionWidth);
     }
 
     const MusicSourcePtr source = m.source();
