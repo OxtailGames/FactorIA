@@ -1002,7 +1002,10 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.rigError.clear();
             c->undo = undo_depth();
         });
-        scroll_to("bone:rig:create", "Bone tools");
+        // The form is in the Animation panel: the bone tools have a button to it.
+        scroll_to("bone:rig:open", "Bone tools");
+        click_widget("bone:rig:open");
+        wait_until([this] { return at_visible("bone:rig:create"); });
         step(2, [this] {
             at_check(bone_.rigTemplates.is_array() && bone_.rigTemplates.size() >= 5,
                      "the templates come from rig2d.templates (" + std::to_string(bone_.rigTemplates.size()) + ")");
