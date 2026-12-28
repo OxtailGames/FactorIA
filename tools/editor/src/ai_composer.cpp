@@ -226,8 +226,10 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
         const std::string noText = ui.strings().resolve("editor.ai.compose.noText"_k);
         item("cut", "textmenu:Cut", "editor.ai.compose.cut"_k, Act::Cut, selected ? nullptr : nothing.c_str());
         item("copy", "textmenu:Copy", "editor.ai.menu.copy"_k, Act::Copy, selected ? nullptr : nothing.c_str());
-        item("paste", "textmenu:Paste", "editor.ai.compose.paste"_k, Act::Paste, ui.clipboard().get().empty() ? noText.c_str() : nullptr);
-        item("all", "textmenu:Select all", "editor.ai.menu.all"_k, Act::SelectAll, draft.empty() ? nothing.c_str() : nullptr);
+        item("paste", "textmenu:Paste", "editor.ai.compose.paste"_k, Act::Paste,
+             ui.clipboard().get().empty() ? noText.c_str() : nullptr);
+        item("all", "textmenu:Select all", "editor.ai.menu.all"_k, Act::SelectAll,
+             draft.empty() ? nothing.c_str() : nullptr);
         ui.invalidate();
     }
 

@@ -73,8 +73,8 @@ TEST_CASE("ai conversation: a message becomes blocks") {
     ChatItem user = message(ChatItem::Kind::User, "move # it\n\n- really");
     user.images = {"art/in.png"};
     c.sync({user, message(ChatItem::Kind::Assistant, kReply)});
-    CHECK(kinds(c) == std::vector<K>{K::Speaker, K::Paragraph, K::Picture, K::Speaker, K::Heading,
-                                     K::Paragraph, K::Code, K::List, K::Table, K::Picture, K::Paragraph});
+    CHECK(kinds(c) == std::vector<K>{K::Speaker, K::Paragraph, K::Picture, K::Speaker, K::Heading, K::Paragraph,
+                                     K::Code, K::List, K::Table, K::Picture, K::Paragraph});
     CHECK(c.block(0).user);
     CHECK(c.block(0).text == "You");
     CHECK(c.block(1).text == "move # it\n\n- really");  // the person's text is not Markdown: kept whole

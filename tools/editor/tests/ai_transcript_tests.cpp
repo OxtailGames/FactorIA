@@ -370,8 +370,12 @@ TEST_CASE("the conversation view: the buttons under a block are pressed, and say
     std::vector<std::string> pressed;
     window.host.buttons = [](const fa::editor::AiBlock& block, std::vector<fa::editor::AiBlockButton>& out) {
         if (block.kind != fa::editor::AiBlockKind::Paragraph) return;
-        out.push_back({.key = "yes", .track = "ai:approve:yes", .name = toolui::literal_text("Approve"), .primary = true});
-        out.push_back({.key = "no", .track = "ai:approve:cancel", .name = toolui::literal_text("Cancel"), .enabled = false,
+        out.push_back(
+            {.key = "yes", .track = "ai:approve:yes", .name = toolui::literal_text("Approve"), .primary = true});
+        out.push_back({.key = "no",
+                       .track = "ai:approve:cancel",
+                       .name = toolui::literal_text("Cancel"),
+                       .enabled = false,
                        .reason = toolui::literal_text("Not now")});
     };
     window.host.press = [&](const fa::editor::AiBlock&, const std::string& key) { pressed.push_back(key); };

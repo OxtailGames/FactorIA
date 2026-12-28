@@ -471,10 +471,10 @@ void split(std::string_view src, std::size_t from, AiMarkState state, bool plain
 bool same_block(const AiBlock& a, const AiBlock& b) {
     return a.kind == b.kind && a.item == b.item && a.sub == b.sub && a.continued == b.continued && a.quote == b.quote &&
            a.level == b.level && a.depth == b.depth && a.open == b.open && a.isError == b.isError && a.user == b.user &&
-           a.plain == b.plain &&
-           a.tool == b.tool && a.files == b.files && a.sceneChanged == b.sceneChanged && a.reverted == b.reverted &&
-           a.undone == b.undone && a.isUndo == b.isUndo && a.state.token == b.state.token && a.info == b.info &&
-           a.markdown == b.markdown && a.detail == b.detail && a.text == b.text && a.pictures == b.pictures;
+           a.plain == b.plain && a.tool == b.tool && a.files == b.files && a.sceneChanged == b.sceneChanged &&
+           a.reverted == b.reverted && a.undone == b.undone && a.isUndo == b.isUndo && a.state.token == b.state.token &&
+           a.info == b.info && a.markdown == b.markdown && a.detail == b.detail && a.text == b.text &&
+           a.pictures == b.pictures;
 }
 
 std::string file_lines(const ChatItem& c) {

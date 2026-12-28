@@ -45,19 +45,20 @@ AiDock& Editor::ai_dock() {
     };
     // Runs on the pictures' thread. The paths come from the chat, which the model writes: ai_picture_file refuses
     // whatever is not a file of the project.
-    d.thumbs.set_functions(std::move(textures), [root = fs::path_from_utf8(projectDir_),
-                                                 limits = import_limits()](const std::string& path) {
-        const std::optional<std::filesystem::path> file = ai_picture_file(root, path);
-        if (!file) return Image{};
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(*file, ec);
-        if (ec || size == 0 || size > kPictureFile) return Image{};
-        std::ifstream in(*file, std::ios::binary);
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-        if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return Image{};
-        Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
-        return image ? std::move(*image) : Image{};
-    });
+    d.thumbs.set_functions(std::move(textures),
+                           [root = fs::path_from_utf8(projectDir_), limits = import_limits()](const std::string& path) {
+                               const std::optional<std::filesystem::path> file = ai_picture_file(root, path);
+                               if (!file) return Image{};
+                               std::error_code ec;
+                               const auto size = std::filesystem::file_size(*file, ec);
+                               if (ec || size == 0 || size > kPictureFile) return Image{};
+                               std::ifstream in(*file, std::ios::binary);
+                               std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+                               if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size())))
+                                   return Image{};
+                               Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
+                               return image ? std::move(*image) : Image{};
+                           });
     return d;
 }
 
@@ -285,7 +286,7 @@ void Editor::declare_ai_panel() {
         }
         d.configError = aiConfigError_;
     }
-    state.providers = !detected ? (aiDetecting_.load() ? AiProviders::Detecting : AiProviders::NotStarted)
+    state.providers = !detected  ? (aiDetecting_.load() ? AiProviders::Detecting : AiProviders::NotStarted)
                       : anyReady ? AiProviders::Ready
                                  : AiProviders::None;
     state.localListed = anyListed;

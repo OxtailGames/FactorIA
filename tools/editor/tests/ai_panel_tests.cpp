@@ -200,8 +200,8 @@ TEST_CASE("the AI panel: with nothing running it asks for no frame") {
     window.settle();
     CHECK(window.still());
     CHECK(window.says("Context 12k / 200k"));
-    for (const char* name : {"ai:input", "ai:input:grip", "ai:run", "ai:message", "ai:review:art", "ai:review:game",
-                             "ai:review:list"}) {
+    for (const char* name :
+         {"ai:input", "ai:input:grip", "ai:run", "ai:message", "ai:review:art", "ai:review:game", "ai:review:list"}) {
         CAPTURE(name);
         CHECK(window.at(name));
     }

@@ -453,7 +453,8 @@ Json frame_strings() {
               {"gameTip", "Read-only reviewers play the game and score it from 0 to 10, with the problems they found.\n"
                           "They cannot change anything. It asks before it starts, and costs tokens."},
               {"gameTipOff",
-               "Read-only reviewers play the game and score it from 0 to 10, with the problems they found.\nThey cannot "
+               "Read-only reviewers play the game and score it from 0 to 10, with the problems they found.\nThey "
+               "cannot "
                "change anything. It asks before it starts, and costs tokens.\nThe Reviewer role is off: it runs on the "
                "Orchestrator's provider and model."},
               {"reviews", "Reviews..."},
@@ -485,10 +486,10 @@ Json frame_strings() {
               {"start", "Start"},
               {"back", "Back"},
               {"backTip", "Back to the chat"},
-              {"noReviews",
-               "No reviews yet. Press Art critique or Game review in the AI Assistant: read-only agents look at and play "
-               "the game and give an opinion with a score from 0 to 10. Every review is saved in "
-               ".factoria/ai/reviews/."},
+              {"noReviews", "No reviews yet. Press Art critique or Game review in the AI Assistant: read-only agents "
+                            "look at and play "
+                            "the game and give an opinion with a score from 0 to 10. Every review is saved in "
+                            ".factoria/ai/reviews/."},
               {"reviewList", "Saved reviews"},
               {"kindArt", "art"},
               {"kindGame", "game"},
@@ -514,7 +515,8 @@ Json frame_strings() {
               {"cost", "API cost est. ${cost}"},
               {"costPlan", "API cost est. ${cost} (not billed on a subscription)"},
               {"costTip",
-               "API cost estimate: what this conversation's tokens would cost on the provider's pay-per-token API (USD, "
+               "API cost estimate: what this conversation's tokens would cost on the provider's pay-per-token API "
+               "(USD, "
                "from the price\nthe CLI reports or the engine's price table). While an agent works it is the engine's "
                "running estimate (every agent\ncounts, workers included); the CLI's own total replaces it when the "
                "agent finishes.\nWith a subscription (Claude Code / Codex sign-in, a ChatGPT plan...) none of this is "
@@ -550,11 +552,9 @@ Json frame_strings() {
               {"revertTip", "Put the project's files and the open scene back as they were before this run.\nAsks "
                             "first; the scene part is one Ctrl+Z step."},
               {"undoRevert", "Undo revert"},
-              {"undoRevertTip",
-               "Take the revert back: the project returns to how it was just before you reverted."},
+              {"undoRevertTip", "Take the revert back: the project returns to how it was just before you reverted."},
               {"attach", "Attach"},
-              {"detached",
-               "Worker still running: the orchestrator's turn ended, its report will continue the chat."},
+              {"detached", "Worker still running: the orchestrator's turn ended, its report will continue the chat."},
               {"working", "The assistant is working"},
               {"status", "running {elapsed}  |  last activity {idle} ago"},
               {"assets", "assets ~{value} (estimate)"},

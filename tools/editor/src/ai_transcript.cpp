@@ -49,8 +49,8 @@ bool folding(AiBlockKind k) { return k == AiBlockKind::Tool || k == AiBlockKind:
 bool warning(const AiBlock& b) { return b.kind == AiBlockKind::Info && b.isError; }
 bool headed(const AiBlock& b) {
     return folding(b.kind) || (b.kind == AiBlockKind::Code && !b.continued) || (warning(b) && !b.continued) ||
-           b.kind == AiBlockKind::Change ||
-           b.kind == AiBlockKind::Revert || b.kind == AiBlockKind::Permission || b.kind == AiBlockKind::Candidates;
+           b.kind == AiBlockKind::Change || b.kind == AiBlockKind::Revert || b.kind == AiBlockKind::Permission ||
+           b.kind == AiBlockKind::Candidates;
 }
 
 toolui::Text headline(const AiBlock& b) {
@@ -209,8 +209,8 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
         host.buttons(b, buttons_);
         if (!buttons_.empty()) {
             const auto taken = feet_.find(id_of(b.item, b.sub));
-            out.foot = taken != feet_.end() ? taken->second
-                                            : px(theme.size(toolui::Size::Control) + theme.space(Space::X4));
+            out.foot =
+                taken != feet_.end() ? taken->second : px(theme.size(toolui::Size::Control) + theme.space(Space::X4));
         }
     }
     const int pad = welled(b.kind) ? px(theme.space(Space::X8)) : 0;

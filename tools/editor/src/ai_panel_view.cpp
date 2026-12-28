@@ -25,9 +25,9 @@ using toolui::Space;
 
 namespace {
 
-constexpr std::size_t kHistoryShown = 30;    // the rows of the history: typing narrows them
-constexpr std::size_t kActivityShown = 60;   // bytes of what the run did last
-constexpr double kSpinnerStep = 0.2;         // seconds: 5 frames a second while a run is shown at work
+constexpr std::size_t kHistoryShown = 30;       // the rows of the history: typing narrows them
+constexpr std::size_t kActivityShown = 60;      // bytes of what the run did last
+constexpr double kSpinnerStep = 0.2;            // seconds: 5 frames a second while a run is shown at work
 constexpr std::uint64_t kAskBits = 0x7FFFFFFF;  // of a card's number that its block keeps
 
 toolui::Layout wrapping_row() {
@@ -144,7 +144,8 @@ void AiPanel::tabs(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
     for (const AiChatRow& chat : state.chats) {
         toolui::TabItem item;
         item.key = chat.id;
-        item.name = chat.title.empty() ? toolui::Text("editor.ai.panel.newChatName"_k) : toolui::literal_text(chat.title);
+        item.name =
+            chat.title.empty() ? toolui::Text("editor.ai.panel.newChatName"_k) : toolui::literal_text(chat.title);
         item.closable = true;
         if (chat.asking) {
             item.icon = toolui::Icon::Warning;
@@ -249,11 +250,11 @@ void AiPanel::history(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
             const toolui::Text title = entry.title.empty() ? toolui::Text("editor.ai.panel.untitled"_k)
                                                            : toolui::literal_text(one_line(entry.title, 80));
             toolui::ButtonProps pick;
-            pick.name = open ? toolui::Text("editor.ai.panel.openOne"_k,
-                                            Json::object({{"title", ui.strings().resolve(title)}}))
-                             : title;
-            pick.tooltip = toolui::Text("editor.ai.panel.openTip"_k,
-                                        Json::object({{"when", format_date_time(entry.updated)}}));
+            pick.name =
+                open ? toolui::Text("editor.ai.panel.openOne"_k, Json::object({{"title", ui.strings().resolve(title)}}))
+                     : title;
+            pick.tooltip =
+                toolui::Text("editor.ai.panel.openTip"_k, Json::object({{"when", format_date_time(entry.updated)}}));
             pick.layout.grow = 1.0f;
             pick.layout.shrink = 1.0f;
             pick.layout.minWidth = 0.0f;
@@ -332,8 +333,7 @@ void AiPanel::providers(toolui::Ui& ui, const AiPanelState& state, const AiPanel
         ui.close();
     }
     if (!state.configError.empty())
-        say(ui, "config",
-            toolui::Text("editor.ai.panel.configError"_k, Json::object({{"error", state.configError}})),
+        say(ui, "config", toolui::Text("editor.ai.panel.configError"_k, Json::object({{"error", state.configError}})),
             toolui::ColorRole::Danger, toolui::Icon::Error);
     ui.close();
 }
@@ -349,8 +349,8 @@ void AiPanel::review_row(toolui::Ui& ui, const AiPanelState& state, const AiPane
         props.name = name;
         props.tooltip = tip;
         props.enabled = !state.reviewBusy && !state.gameRuns;
-        props.reason = state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k)
-                                      : toolui::Text("editor.ai.panel.reviewBusy"_k);
+        props.reason =
+            state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.ai.panel.reviewBusy"_k);
         node(track, ui.child_id(key));
         if (toolui::button(ui, key, props).clicked) {
             reviewAsk_ = kind;
@@ -391,12 +391,11 @@ void AiPanel::usage(toolui::Ui& ui, const AiPanelState& state) {
     ui.row("usage", row);
     if (state.contextTokens) {
         const bool known = state.contextWindow > 0;
-        const toolui::Text words =
-            known ? toolui::Text("editor.ai.panel.contextOf"_k,
-                                 Json::object({{"used", format_tokens(state.contextTokens)},
-                                               {"window", format_tokens(state.contextWindow)}}))
-                  : toolui::Text("editor.ai.panel.context"_k,
-                                 Json::object({{"used", format_tokens(state.contextTokens)}}));
+        const toolui::Text words = known ? toolui::Text("editor.ai.panel.contextOf"_k,
+                                                        Json::object({{"used", format_tokens(state.contextTokens)},
+                                                                      {"window", format_tokens(state.contextWindow)}}))
+                                         : toolui::Text("editor.ai.panel.context"_k,
+                                                        Json::object({{"used", format_tokens(state.contextTokens)}}));
         const float used =
             known ? float(std::min(1.0, double(state.contextTokens) / double(state.contextWindow))) : 0.0f;
         std::string tip = ui.strings().resolve("editor.ai.panel.contextTip"_k);
@@ -405,18 +404,18 @@ void AiPanel::usage(toolui::Ui& ui, const AiPanelState& state) {
             // Estimates from the request's size, not the provider's count.
             const auto tokens_of = [](u64 bytes) { return format_tokens(ai::estimate_tokens(bytes)); };
             tip += "\n" + ui.strings().resolve("editor.ai.panel.splitTitle"_k);
-            tip += "\n" + ui.strings().resolve(toolui::Text(
-                              split.catalogCount > 0 ? "editor.ai.panel.splitCatalog"_k
-                                                     : "editor.ai.panel.splitSystem"_k,
-                              Json::object({{"tokens", tokens_of(split.systemBytes)},
-                                            {"count", split.catalogCount},
-                                            {"catalog", tokens_of(split.catalogBytes)}})));
+            tip +=
+                "\n" + ui.strings().resolve(toolui::Text(split.catalogCount > 0 ? "editor.ai.panel.splitCatalog"_k
+                                                                                : "editor.ai.panel.splitSystem"_k,
+                                                         Json::object({{"tokens", tokens_of(split.systemBytes)},
+                                                                       {"count", split.catalogCount},
+                                                                       {"catalog", tokens_of(split.catalogBytes)}})));
             tip += "\n" + ui.strings().resolve(toolui::Text(
                               "editor.ai.panel.splitTools"_k,
                               Json::object({{"tokens", tokens_of(split.toolBytes)}, {"count", split.toolCount}})));
-            tip += "\n" + ui.strings().resolve(toolui::Text(
-                              "editor.ai.panel.splitTalk"_k,
-                              Json::object({{"tokens", tokens_of(split.conversationBytes)}})));
+            tip += "\n" +
+                   ui.strings().resolve(toolui::Text("editor.ai.panel.splitTalk"_k,
+                                                     Json::object({{"tokens", tokens_of(split.conversationBytes)}})));
         }
         NodeDesc label;
         label.role = toolui::Role::Text;
@@ -469,12 +468,12 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
         AiAsk ask;
         ask.id = card.id;
         ask.title = ui.strings().resolve("editor.ai.panel.askTitle"_k);
-        ask.what = card.title + "\n" + card.what + "\n" +
-                   ui.strings().resolve(toolui::Text("editor.ai.block.estimate"_k,
-                                                     Json::object({{"value", card.estimate}})));
+        ask.what =
+            card.title + "\n" + card.what + "\n" +
+            ui.strings().resolve(toolui::Text("editor.ai.block.estimate"_k, Json::object({{"value", card.estimate}})));
         if (!card.prompt.empty())
-            ask.prompt = ui.strings().resolve(
-                toolui::Text("editor.ai.panel.prompt"_k, Json::object({{"value", card.prompt}})));
+            ask.prompt =
+                ui.strings().resolve(toolui::Text("editor.ai.panel.prompt"_k, Json::object({{"value", card.prompt}})));
         asks_.push_back(std::move(ask));
     }
     conversation_.set_asks(asks_);
@@ -512,8 +511,8 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
         else
             return;
         out.back().enabled = !state.busy && !state.gameRuns;
-        out.back().reason = state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k)
-                                           : toolui::Text("editor.ai.compose.busy"_k);
+        out.back().reason =
+            state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.ai.compose.busy"_k);
     };
     view.press = [this, &state, &host](const AiBlock& b, const std::string& key) {
         const std::size_t item = b.item;
@@ -603,14 +602,13 @@ void AiPanel::run(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& 
         if (!still) ui.wake_in(kSpinnerStep);
 
         std::string words = ui.strings().resolve(
-            toolui::Text("editor.ai.panel.status"_k,
-                         Json::object({{"elapsed", ai::format_duration(state.elapsed)},
-                                       {"idle", ai::format_duration(state.idle)}})));
+            toolui::Text("editor.ai.panel.status"_k, Json::object({{"elapsed", ai::format_duration(state.elapsed)},
+                                                                   {"idle", ai::format_duration(state.idle)}})));
         if (!state.activity.empty()) words += "  |  " + one_line(state.activity, kActivityShown);
         if (state.assetSpent > 0.0)
-            words += "  |  " + ui.strings().resolve(toolui::Text(
-                                   "editor.ai.panel.assets"_k,
-                                   Json::object({{"value", ai::format_usd(state.assetSpent)}})));
+            words += "  |  " +
+                     ui.strings().resolve(toolui::Text("editor.ai.panel.assets"_k,
+                                                       Json::object({{"value", ai::format_usd(state.assetSpent)}})));
         // It changes with the clock: the second it says, not the frame, asks for the next build.
         ui.wake_in(1.0);
         node("ai:status", ui.child_id("status"));
@@ -673,10 +671,10 @@ void AiPanel::compose(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
             const LimitView v = limit_view(window, now);
             const std::string percent = format_percent(v.used);
             AiPlanRow row;
-            row.label = v.known ? ui.strings().resolve(toolui::Text(
-                                      "editor.ai.panel.planUsed"_k,
-                                      Json::object({{"label", v.label}, {"percent", percent}})))
-                                : v.label;
+            row.label =
+                v.known ? ui.strings().resolve(toolui::Text("editor.ai.panel.planUsed"_k,
+                                                            Json::object({{"label", v.label}, {"percent", percent}})))
+                        : v.label;
             row.used = float(std::clamp(v.used, 0.0, 1.0));
             const toolui::TextKey reset = v.resetsAt <= 0 ? "editor.ai.panel.resetUnknown"_k
                                           : v.wasReset    ? "editor.ai.panel.resetAt"_k
@@ -691,14 +689,15 @@ void AiPanel::compose(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
                 row.tip += "\n" + ui.strings().resolve(toolui::Text("editor.ai.panel.planWasReset"_k,
                                                                     Json::object({{"provider", provider}})));
             else if (v.resetsAt > 0)
-                row.tip += "\n" + ui.strings().resolve(toolui::Text(
-                                      "editor.ai.panel.planResets"_k,
-                                      Json::object({{"time", format_date_time(v.resetsAt)}})));
+                row.tip +=
+                    "\n" + ui.strings().resolve(toolui::Text("editor.ai.panel.planResets"_k,
+                                                             Json::object({{"time", format_date_time(v.resetsAt)}})));
             if (state.limits->updated > 0)
-                row.tip += "\n" + ui.strings().resolve(toolui::Text(
-                                      "editor.ai.panel.planAsOf"_k,
-                                      Json::object({{"time", format_clock(state.limits->updated, now)},
-                                                    {"provider", provider}})));
+                row.tip +=
+                    "\n" +
+                    ui.strings().resolve(toolui::Text(
+                        "editor.ai.panel.planAsOf"_k,
+                        Json::object({{"time", format_clock(state.limits->updated, now)}, {"provider", provider}})));
             plan_.push_back(std::move(row));
         }
     }
@@ -826,8 +825,8 @@ void AiPanel::reviews(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
     send.name = "editor.ai.panel.send"_k;
     send.tooltip = "editor.ai.panel.sendTip"_k;
     send.enabled = !state.sendBusy && !state.gameRuns;
-    send.reason = state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k)
-                                 : toolui::Text("editor.ai.panel.sendBusy"_k);
+    send.reason =
+        state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.ai.panel.sendBusy"_k);
     node("ai:review:send", ui.child_id("send"));
     if (toolui::button(ui, "send", send).clicked)
         later([act = host.sendReview, review = r] {  // a copy: sending may read the list again
@@ -864,8 +863,8 @@ void AiPanel::review_dialog(toolui::Ui& ui, const AiPanelState& state, const AiP
     const Json n = Json::object({{"count", count}});
     say(ui, "summary",
         art ? toolui::Text("editor.ai.panel.artSummary"_k, n) : toolui::Text("editor.ai.panel.gameSummary"_k, n));
-    const Json by = Json::object({{"role", who.name},
-                                  {"who", who.model.empty() ? who.provider : who.provider + " / " + who.model}});
+    const Json by = Json::object(
+        {{"role", who.name}, {"who", who.model.empty() ? who.provider : who.provider + " / " + who.model}});
     say(ui, "role",
         who.off ? toolui::Text("editor.ai.panel.roleOff"_k, by) : toolui::Text("editor.ai.panel.role"_k, by),
         toolui::ColorRole::TextDim);

@@ -29,7 +29,6 @@ std::string score_text(double score) {
 
 }  // namespace
 
-
 void Editor::ai_review_request(const std::string& kind, int count, const std::string& focus) {
     if (!engine_ || aiReview_.active) return;
     const std::string role = ai::review_role_for_kind(kind);

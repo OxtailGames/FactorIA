@@ -2013,7 +2013,7 @@ public:
     // ended.
     bool ai_running() const;
     bool ai_streaming() const;  // a run's text is coming in
-    bool ai_blocks_play();  // in edit mode while the assistant works: true (and says why), Play / Step must wait
+    bool ai_blocks_play();      // in edit mode while the assistant works: true (and says why), Play / Step must wait
     const std::vector<ChatItem>& chat() const { return chat_.current().items; }  // transcript of the active chat
 
     // autotest
@@ -2517,7 +2517,7 @@ public:
     std::unordered_map<std::string, ImageSizeEntry> imageSizes_;
 
     // console
-    std::shared_ptr<class LogPanel> log_;  // what the toolkit's Log remembers (log_panel.cpp)
+    std::shared_ptr<class LogPanel> log_;    // what the toolkit's Log remembers (log_panel.cpp)
     std::shared_ptr<struct AiDock> aiDock_;  // the AI Assistant panel and what it shows (ai_editor.h)
 
     // validation / docs
@@ -2783,7 +2783,7 @@ public:
     bool aiReviewDirty_ = true;
     std::string aiReviewSelected_;  // id of the review whose report the window shows
     LimitsByProvider aiLimits_;     // plan windows reported since the editor started, shared by every tab
-    bool aiRolesOpen_ = false;     // request to restart the role edits from the loaded config this frame
+    bool aiRolesOpen_ = false;      // request to restart the role edits from the loaded config this frame
     std::optional<ai::AiConfig>
         aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles tab showed): an edit is a row that differs from it
     bool aiRolesKeepEdits_ =

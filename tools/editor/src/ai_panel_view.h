@@ -51,11 +51,11 @@ enum class AiProviders : std::uint8_t { Ready, Detecting, NotStarted, None };
 struct AiPanelState {
     // The chats.
     std::vector<AiChatRow> chats;
-    std::string_view chat;                             // the active one's id
-    const std::vector<ChatItem>* items = nullptr;      // of the active one
-    std::string* draft = nullptr;                      // its unsent text
-    std::span<const ChatAttachment> pending;           // its unsent pictures
-    std::span<const AiPanelCard> cards;                // what waits for an answer in it
+    std::string_view chat;                         // the active one's id
+    const std::vector<ChatItem>* items = nullptr;  // of the active one
+    std::string* draft = nullptr;                  // its unsent text
+    std::span<const ChatAttachment> pending;       // its unsent pictures
+    std::span<const AiPanelCard> cards;            // what waits for an answer in it
     // The providers.
     AiProviders providers = AiProviders::Ready;
     bool localListed = false;  // local servers can be chosen although nothing is configured
@@ -83,8 +83,8 @@ struct AiPanelState {
     bool stuck = false;
     std::string_view playNotice;  // after Stop: the play session had something to look at
     // The reviews.
-    bool reviewBusy = false;  // no review can start now
-    bool sendBusy = false;    // a report cannot be posted now
+    bool reviewBusy = false;         // no review can start now
+    bool sendBusy = false;           // a report cannot be posted now
     std::string_view reviewRunning;  // "art" or "game" while one runs
     int reviewAt = 0, reviewOf = 0;
     int* reviewCount = nullptr;

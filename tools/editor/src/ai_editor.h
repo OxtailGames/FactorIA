@@ -29,11 +29,11 @@ struct AiDock {
     std::vector<AiPanelCard> cards;
     std::vector<AiPanelLock> locks;
     // When to build again.
-    bool dirty = true;           // a run's events arrived
-    std::size_t seen = 0;        // a digest of the rest of what it shows
-    std::size_t draftSize = 0;   // of the chat's unsent text, as the last build left it
-    bool pickPicture = false;    // the system's file dialog was asked for: opened between builds
-    float inputHeight = 0.0f;    // the field's height last given to or read from the panel
+    bool dirty = true;          // a run's events arrived
+    std::size_t seen = 0;       // a digest of the rest of what it shows
+    std::size_t draftSize = 0;  // of the chat's unsent text, as the last build left it
+    bool pickPicture = false;   // the system's file dialog was asked for: opened between builds
+    float inputHeight = 0.0f;   // the field's height last given to or read from the panel
 };
 
 }  // namespace fa::editor
