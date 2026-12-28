@@ -21,6 +21,7 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
+#include "fa/toolui/registry.h"
 #include "sokol_app.h"
 #include "imgui_internal.h"
 #include "ui_backend.h"
@@ -277,6 +278,27 @@ void Editor::at_section_P3(AtScript& at) {
                 inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{ps->start.x + by.x, ps->start.y + by.y});
             });
         };
+        // A key of a curve is dragged from where it is: a view nobody has touched is fitted again to the first key.
+        auto drag_key = [this, &step, ps](const std::string& name, const std::string& key, Vec2 by) {
+            step(2, [this, name, key, ps] {
+                for (const auto& [at, id] : particle_.panel->nodes()) {
+                    if (at != name) continue;
+                    const auto point = toolui::registry_point(shell_->ui(), id + "/" + key);
+                    at_check(point.ok(), "the curve '" + name + "' has the key " + key);
+                    ps->start = point.ok() ? Vec2{point.value().x / dpi_, point.value().y / dpi_} : Vec2{-100, -100};
+                }
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, ps->start);
+            });
+            step(2, [this, ps] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, ps->start); });
+            for (int i = 1; i <= 3; ++i)
+                step(2, [this, ps, by, i] {
+                    inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
+                                 Vec2{ps->start.x + by.x * float(i) / 3.0f, ps->start.y + by.y * float(i) / 3.0f});
+                });
+            step(4, [this, ps, by] {
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{ps->start.x + by.x, ps->start.y + by.y});
+            });
+        };
         auto read_text = [this](const std::string& r) {
             std::ifstream in(projectDir_ + "/" + r, std::ios::binary);
             return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -407,7 +429,7 @@ void Editor::at_section_P3(AtScript& at) {
             ps->t1 = c.is_array() && !c.empty() && c[0].is_array() && !c[0].empty() ? c[0][0].get<double>() : 0.0;
         });
         step(40, [] {});  // long enough that the next press is not part of the double click
-        drag("pt:curve:sizeCurve", Vec2{0, 0}, Vec2{50, -12});
+        drag_key("pt:curve:sizeCurve", "v:1", Vec2{50, -12});
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
             at_check(c.is_array() && c.size() == 1 && c[0][0].get<double>() > ps->t1,

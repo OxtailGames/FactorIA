@@ -3191,13 +3191,13 @@ struct Spread {
 }  // namespace
 
 TEST_CASE("table: 100,000 rows by 200 columns declare what 20 by 8 declare") {
-    Spread small(20, 8), large(100000, 200);
+    Spread few(20, 8), large(100000, 200);
     CHECK(large.stage.ui.errors().empty());
-    for (Spread* s : {&small, &large}) {
+    for (Spread* s : {&few, &large}) {
         s->stage.ui.invalidate();
         s->build();
     }
-    CHECK(small.stage.ui.nodes().size() == large.stage.ui.nodes().size());
+    CHECK(few.stage.ui.nodes().size() == large.stage.ui.nodes().size());
     large.model.asked = 0;
     large.stage.ui.invalidate();
     large.build();
@@ -3209,7 +3209,7 @@ TEST_CASE("table: 100,000 rows by 200 columns declare what 20 by 8 declare") {
     CHECK(large.stage.has(Spread::cell(0, 199)));
     CHECK_FALSE(large.stage.has(Spread::cell(0, 2)));
     CHECK(large.stage.has(Spread::cell(0, 0)));
-    CHECK(large.stage.ui.nodes().size() <= small.stage.ui.nodes().size() + 16);
+    CHECK(large.stage.ui.nodes().size() <= few.stage.ui.nodes().size() + 16);
     // The columns keep their places: the last one ends at the right edge of the table.
     const Node& last = large.stage.at(Spread::cell(0, 199));
     CHECK(last.rect.x + last.rect.w <= 500.5f);
