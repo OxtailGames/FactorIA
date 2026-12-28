@@ -238,6 +238,9 @@ the id before the node is declared. After an action the window is built once mor
   [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
 - The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key, Shift+F10 and a finger held
   still for half a second (`InputSettings::longPressSeconds`); its release then presses nothing.
+- A node with `Interaction::secondary` takes the secondary button (and Ctrl+click on a Mac) as a button of its own
+  instead: it gets the press (`FieldInput::secondary`) and the drag (`Response::secondaryDrag`), and asks for no
+  context menu then. A paint surface uses it for the second colour.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
   `wheelAtStart` or `wheelAtEnd`. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.

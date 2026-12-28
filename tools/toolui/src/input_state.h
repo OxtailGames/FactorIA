@@ -79,6 +79,7 @@ struct InputState {
     std::string capture;     // the node that is held, "" when the press was on nothing
     PointerButton button = PointerButton::Primary;
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
+    bool secondary = false;  // the held button is the secondary one of a node that takes it (Interaction::secondary)
     std::uint8_t pressModifiers = 0, dragHeld = 0;            // held at the press; at the drag's last movement
     double holdAt = std::numeric_limits<double>::infinity();  // when a finger held still asks for the context menu
     Vec2 pressAt, lastAt;                                     // pixels

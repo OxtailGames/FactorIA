@@ -667,6 +667,10 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         io.captureContext =
             event.button == PointerButton::Secondary ||
             (io.settings.mac && event.button == PointerButton::Primary && (event.modifiers & mods::kCtrl) != 0);
+        const bool secondary =
+            io.captureContext && target != kNoNode && nodes_[target].enabled && nodes_[target].input.secondary;
+        if (secondary) io.captureContext = false;
+        io.secondary = secondary;
         io.panDrag = pans && !io.captureContext;
         if (io.panDrag && io.spaceHeld) io.spaceFor.clear();  // used to pan: its release says nothing
         bool swallowed = false;
@@ -741,7 +745,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             io.doublePress = true;
             note(n, "doubleClick");
         }
-        if (event.button == PointerButton::Primary && !io.captureContext && !io.panDrag && n.input.presses) {
+        if ((event.button == PointerButton::Primary || io.secondary) && !io.captureContext && !io.panDrag &&
+            n.input.presses) {
             const bool again = io.pressNode == id && io.now - io.pressTime <= io.settings.doubleClickSeconds &&
                                distance(p, io.pressPoint) <= io.settings.clickSlop * scale;
             io.pressCount = again ? io.pressCount % 3 + 1 : 1;
@@ -753,6 +758,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             press.kind = FieldInput::Kind::Press;
             press.modifiers = event.modifiers;
             press.presses = io.pressCount;
+            press.secondary = io.secondary;
             press.at = (p - Vec2{r.x, r.y}) * logical_of(id);
             std::vector<FieldInput>& into = io.pending[id].input;
             if (into.size() < kMaxFieldInputs) into.push_back(std::move(press));
@@ -797,10 +803,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
                 }
             }
             if (n && n->enabled && !io.captureContext &&
-                (io.panDrag ? n->input.pan : n->input.drag && io.button == PointerButton::Primary)) {
+                (io.panDrag ? n->input.pan : n->input.drag && (io.button == PointerButton::Primary || io.secondary))) {
                 io.dragging = true;
                 io.pending[io.capture].dragStarted = true;
                 io.pending[io.capture].panDrag = io.panDrag;
+                io.pending[io.capture].secondaryDrag = io.secondary;
                 io.pending[io.capture].modifiers = io.pressModifiers;
                 io.lastAt = io.pressAt;
             } else if (io.touch && !io.panArea.empty()) {

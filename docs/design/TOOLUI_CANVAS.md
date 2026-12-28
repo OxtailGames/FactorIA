@@ -53,6 +53,10 @@ Headers: `fa/toolui/widgets/canvas.h`, `node_graph.h`, `timeline.h`, `curves.h`.
 | Enter, Delete, Mod+A, Escape | activates, asks to remove, selects all, selects nothing |
 | Home or F (Shift+F), Mod+0 or 1, `=` and `-` | fit (the selection), 100 %, zoom |
 
+**A canvas of one's own**: a node with `NodeDesc::canvas` draws a `Canvas` the host fills: boxes, lines, curves,
+quads, runs of text and pictures (`Canvas::images`, a texture's view with its rectangle and corners, nearest or
+linear), all in pixels relative to the node and clipped to it.
+
 When the keyboard put the focus on a control that is not the canvas or the timeline (Tab), `Space` is that control's,
 wherever the mouse rests. `Space` released without a drag reaches the canvas as a key. The pinch is an input event (`EventType::Pinch`): a host has
 to feed it from its windowing system.

@@ -244,6 +244,9 @@ struct Interaction {
     // Its view is panned: a drag of the middle button, or of the main one while Space is held, is its own
     // (Response::panDrag), also when it begins on something inside it.
     bool pan = false;
+    // The secondary button (and Ctrl with the main one on macOS) presses and drags it as the main one does (a canvas that
+    // paints with a second colour): `presses` and the drag say which it was. It asks for no context menu then.
+    bool secondary = false;
 };
 
 // One key or piece of text that reached a node, in the order it arrived. Press: a press of the main button on a node
@@ -257,6 +260,7 @@ struct FieldInput {
     std::string text;
     int presses = 0;  // of a Press: 1, 2 (a double one), 3, in the same place and close together
     Vec2 at;          // of a Press: logical units from the node's top left, where it was on screen
+    bool secondary = false;  // of a Press: with the secondary button (Interaction::secondary)
 };
 
 // What happened to a node since the last build, and how it is now.
@@ -281,6 +285,7 @@ struct Response {
     std::uint8_t wheelModifiers = 0;  // mods:: bits held at the last movement of the wheel
     float pinch = 1.0f;               // the factor pinched since the last build (of a node that takes the wheel)
     bool panDrag = false;             // the drag these fields tell of pans (Interaction::pan)
+    bool secondaryDrag = false;       // and this one is the secondary button's (Interaction::secondary)
     double hoveredFor = 0.0;          // seconds the pointer has been over it
     std::vector<FieldInput> input;
     std::optional<Json> setValue;
