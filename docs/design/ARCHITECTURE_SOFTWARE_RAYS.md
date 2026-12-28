@@ -99,7 +99,7 @@ scene asks and released 60 frames after the last one that did.
 
 Time at 1080p on an Apple M5 (market scene of the example `clockwork-courier` with 13 lamps, 200 meshes, 2800 pages), measured as the
 difference of frame wall time: Metal has no per-pass GPU timers here. The gather's march costs about 17 ms, the prepass attributes,
-denoiser and apply about 5 ms, lighting 48 pages about 2 ms; the CPU part is under 0.5 ms a frame. The march is where to work next.
+denoiser and apply about 5 ms, lighting 48 pages under 2 ms; the CPU part is under 0.5 ms a frame. The march is where to work next.
 
 ## Not done
 
