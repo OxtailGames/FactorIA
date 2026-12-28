@@ -68,8 +68,16 @@ far from it followed faster (71) and raised the error in motion (3.26, 10.9 %), 
 
 ## Settling
 
+A probe's direction remembers 10 or 12 frames and a block of the resolve 32, which is too long after what lights the world changed:
+a light, the sky or ambient light, a mesh that came, left or changed colour or emission (`ClipWorld::surfaces_changed`). Then, and
+for 32 frames after the lit points rest (240 at most, where something keeps some unsettled), the two caps are 2 and 4; a mesh that
+only moved gives 6 and 10 for that frame. The caps go to the shaders (`probe.w`, `output_.z`), so the stored counts grow again by
+themselves. A new history starts the same way. The blocks of the frame before are not read where there is no history, or where that
+frame wrote none (Ray Reconstruction): `output_.y`. A value that is not a number is never taken into the average.
+
 The editor draws on demand. A camera's probes count 32 frames after the last change of its view, the world's instances or lights,
-the ambient light or the sky in the probe atlas (`software_rays_stats().unsettled`), then stop asking for frames.
+the ambient light or the sky, the end of the short memory included, in `software_rays_stats().unsettled`, then stop asking for
+frames.
 
 ## Reuse
 

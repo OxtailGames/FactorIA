@@ -665,6 +665,41 @@ TEST_CASE("global illumination gather: the probes of a still view carry their li
     CHECK(moving < 0.2);
 }
 
+TEST_CASE("global illumination gather: a lamp put out leaves no old light once nothing is left to draw") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    const auto lamp_room = [](GatherRoom& room) {
+        const Entity lamp = add_box(room.w, "lamp", {1.0f, 2.9f, -0.5f}, {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
+        room.w.get<MeshRenderer>(lamp)->emissiveStrength = 16.0f;
+        return lamp;
+    };
+    // The editor's case: it draws while `unsettled` says so and then keeps that picture, whatever is in it.
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room;
+    const Entity lamp = lamp_room(room);
+    own.settle(room.w);
+    const double on = level(own.draw(room.w), kFloorX, kFloorY);
+    room.w.get<MeshRenderer>(lamp)->emissiveStrength = 0.0f;
+    const int frames = own.settle(room.w);
+    const Image after = own.draw(room.w);
+    Own other(g);
+    REQUIRE_MESSAGE(other.ok, other.error);
+    GatherRoom dark;
+    dark.w.get<MeshRenderer>(lamp_room(dark))->emissiveStrength = 0.0f;
+    other.settle(dark.w);
+    const Image fresh = other.draw(dark.w);
+    MESSAGE("floor with the lamp " << on << ", after " << frames << " frames " << level(after, kFloorX, kFloorY)
+                                   << ", a fresh picture " << level(fresh, kFloorX, kFloorY));
+    CHECK(frames <= 600);
+    CHECK(on > level(fresh, kFloorX, kFloorY) + 25.0);  // the lamp lit the floor
+    for (const auto& [x, y] : {std::pair{kFloorX, kFloorY}, {20, 45}, {140, 45}, {80, 20}}) {
+        MESSAGE("at " << x << "," << y << ": " << level(after, x, y) << " after, " << level(fresh, x, y) << " fresh");
+        CHECK(std::fabs(level(after, x, y) - level(fresh, x, y)) < 2.0);
+    }
+}
+
 TEST_CASE("global illumination: probes and screen are obeyed where no ray is traced for every pixel") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

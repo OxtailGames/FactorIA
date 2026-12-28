@@ -124,6 +124,8 @@ public:
     bool instances_changed() const { return instancesChanged_; }
     std::span<const Light> lights() const { return lights_; }
     bool lights_changed() const { return lightsChanged_; }
+    // A mesh came, left or changed its colour or its light this frame (a move alone is only instances_changed).
+    bool surfaces_changed() const { return surfacesChanged_; }
     // The local position of the min corner of each level's window, and its toroidal base (min page & 15).
     Vec3 window_min(int level) const { return windowMin_[level]; }
     const int* window_base(int level) const { return windowBase_[level]; }
@@ -232,6 +234,7 @@ private:
     std::vector<Light> chosen_;  // scratch of set_lights
     std::vector<std::pair<float, int>> scores_;
     bool tableChanged_ = false, instancesChanged_ = false, lightsChanged_ = false;
+    bool surfacesChanged_ = false;
     int updated_ = 0, lost_ = 0, unsettled_ = 0;
 };
 

@@ -111,7 +111,7 @@ void ClipWorld::clear() {
     headers_.clear();
     fresh_.clear();
     lightList_.clear();
-    tableChanged_ = instancesChanged_ = lightsChanged_ = true;
+    tableChanged_ = instancesChanged_ = lightsChanged_ = surfacesChanged_ = true;
     unsettled_ = 0;
 }
 
@@ -122,7 +122,7 @@ void ClipWorld::begin(const DVec3& origin, Vec3 eye) {
     rewritten_.clear();
     headers_.clear();
     fresh_.clear();
-    tableChanged_ = instancesChanged_ = lightsChanged_ = false;
+    tableChanged_ = instancesChanged_ = lightsChanged_ = surfacesChanged_ = false;
     updated_ = lost_ = 0;
     for (int level = 0; level < kLevels; ++level) move_window(level);
 }
@@ -298,6 +298,7 @@ void ClipWorld::add(const Source& s) {
         dirty_box(r.lo, r.hi);
     }
     if (shaped || repainted) changed(r.lo, r.hi);
+    surfacesChanged_ = surfacesChanged_ || added || repainted;
     write_instance(index);
 }
 
@@ -570,7 +571,7 @@ void ClipWorld::compose(int maxPages) {
         std::uint32_t* w = &instanceWords_[i * kInstanceWords];
         w[12] = kNoField;
         w[29] = kInstanceAway;
-        instancesChanged_ = true;
+        instancesChanged_ = surfacesChanged_ = true;
     }
     for (std::size_t i = 0; i < grounds_.size();) {
         if (grounds_[i].seen == frame_) {

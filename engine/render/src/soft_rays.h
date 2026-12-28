@@ -149,6 +149,9 @@ private:
         Mat4 view;
         float cam[4] = {};
         int settling = 0;       // frames until the light of a still view has filled in
+        int hold = 0;           // frames the light's memory stays short after a change of what lights the world
+        int held = 0;           // frames of them spent waiting for the lit points
+        bool raw = false;       // the frame before wrote no past blocks (a value for every pixel)
         std::uint64_t sky = 0;  // the sky and ambient light the history was gathered under (skyShown_)
     };
     struct CamImage {

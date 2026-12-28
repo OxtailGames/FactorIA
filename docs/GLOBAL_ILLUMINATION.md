@@ -52,8 +52,13 @@ the rays see"), and takes the sky where it leaves the world. Each pixel blends t
 lie on its surface, plus a small occlusion from the depth image for the corners the probes are too far apart for.
 
 The result is worked out for each 2 x 2 block of pixels, spread over the screen following depth and normals, and averaged over up
-to 32 frames (only over frames that saw the same surface), so a change takes a moment to settle. Where DLSS Ray Reconstruction takes
-the frame (with ray tracing on), it gets one unaveraged value for every pixel instead.
+to 32 frames (only over frames that saw the same surface), so a change takes a moment to settle. When what lights the world changes
+(a light, the sky, the ambient light, a mesh's colour or emission, a mesh that comes or goes), that memory is cut to a few frames
+until the light rests again, so that the old light goes fast, at the price of more grain meanwhile; a mesh that only moves cuts it
+less. A camera cut is not announced to it: where the point a pixel sees was off screen on the frame before, or at another depth there
+(more than 3% of the distance plus 2 cm), its average starts again; where a new view happens to have a surface at the same depth, old
+light is averaged in for those 32 frames. Where DLSS Ray Reconstruction takes the frame (with ray tracing on), it gets one unaveraged
+value for every pixel instead.
 
 ## What it costs
 

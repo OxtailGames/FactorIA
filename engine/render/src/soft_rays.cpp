@@ -48,6 +48,11 @@ constexpr std::uint32_t kSignalId = 40;    // DenoiseSignal::id of the gathered 
 constexpr std::uint64_t kQuietFrames = 8;  // a runtime mesh that changed waits this long without another change
 constexpr std::uint64_t kForgetFrames = 600;
 constexpr int kProbeSettle = 32;  // frames of a still view until its probes have filled in
+// What lights the world changed (a light, the sky, a mesh's colour or light, a mesh come or gone): for this many frames
+// after its lit points rest, the probes and the resolve keep a short memory, so that the old light goes. A view that keeps
+// changing something else keeps some pages unsettled for ever, hence the most it waits for them.
+constexpr int kLightHold = 32;
+constexpr int kLightHoldMost = 240;
 
 std::uint64_t mix_hash(std::uint64_t a, std::uint64_t b) { return (a ^ b) * 1099511628211ull; }
 
@@ -638,9 +643,13 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     device_ = &gpu.device();
     gpu_ = &gpu;
     if (f.width <= 0 || f.height <= 0 || !f.prepass.valid() || (f.debug == 0 && !f.albedo.valid())) return false;
-    if (!make_shaders(gpu) || !make_buffers(*device_)) return false;
+    if (!make_shaders(gpu) || !make_buffers(*device_)) {
+        gatherFailed_ = gatherFailed_ || f.gather > 0;  // the next frame takes "screen"
+        return false;
+    }
     CamImage* img = image_of(f);
     if (!img) {
+        gatherFailed_ = gatherFailed_ || f.gather > 0;
         if (!warned_)
             FA_WARN("render", "softwareRays: no {}x{} image could be made; nothing is traced", f.width, f.height);
         warned_ = true;
@@ -778,9 +787,20 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                             set.originShifts == f.denoise.originShifts;
         const bool moved =
             std::memcmp(&set.view, &f.view, sizeof(Mat4)) != 0 || set.cam[0] != u.cam[0] || set.cam[1] != u.cam[1];
-        const bool changed = !before || moved || set.sky != skyShown_ || clip_->instances_changed() ||
-                             clip_->lights_changed() || clip_->counts().unsettled > 0;
+        const bool relit = !before || set.sky != skyShown_ || clip_->lights_changed() || clip_->surfaces_changed();
+        if (relit) {
+            set.hold = kLightHold;
+            set.held = 0;
+        } else if (set.hold > 0) {
+            set.hold = clip_->counts().unsettled > 0 && ++set.held < kLightHoldMost ? kLightHold : set.hold - 1;
+        }
+        const bool changed =
+            relit || moved || set.hold > 0 || clip_->instances_changed() || clip_->counts().unsettled > 0;
         set.settling = changed ? kProbeSettle : std::max(set.settling - 1, 0);
+        // How many frames a value may remember: of one direction of a probe, and of the resolve's blocks.
+        const bool slid = clip_->instances_changed();  // something moved: between the two
+        const float probeCap = set.hold > 0 ? 2.0f : slid ? 6.0f : f.gather == 1 ? 12.0f : 10.0f;
+        const float blockCap = set.hold > 0 ? 4.0f : slid ? 10.0f : 32.0f;
         p.grid[0] = float(across);
         p.grid[1] = float(down);
         p.grid[2] = float(tile);
@@ -788,12 +808,15 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         p.probe[0] = float(f.frame % 65536);
         p.probe[1] = f.gather >= 2 ? 1.0f : 0.0f;
         p.probe[2] = before ? 1.0f : 0.0f;
-        p.probe[3] = f.gather == 1 ? 12.0f : 10.0f;  // fewer rays, a longer history
+        p.probe[3] = probeCap;  // fewer rays, a longer history
         float* prevRows[3] = {p.prev0, p.prev1, p.prev2};
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 4; ++c) prevRows[r][c] = set.view.at(c, r);
         std::memcpy(p.prev_cam, set.cam, sizeof(p.prev_cam));
         p.output_[0] = f.raw ? 1.0f : 0.0f;
+        p.output_[1] = before && !set.raw ? 1.0f : 0.0f;  // the past blocks are there to read
+        p.output_[2] = blockCap;
+        set.raw = f.raw;
         set.view = f.view;
         set.cam[0] = u.cam[0];
         set.cam[1] = u.cam[1];

@@ -673,6 +673,7 @@ layout(binding=2) uniform soft_probe_params {
     vec4 prev2;
     vec4 prev_cam;   // x, y = its half sizes, z, w = its lean
     vec4 output_;    // x = 1: a value for every pixel (nothing filters it but the upscaler), else one for each 2x2
+                     // block; y = 1: the blocks of the frame before can be read, z: the most frames they remember
 };
 struct soft_meta { vec4 at; vec4 facing; };  // at: world position, w = view depth (<= 0: no probe); facing: normal, w = the probe of the frame before, -1 none
 
@@ -1090,6 +1091,12 @@ struct soft_past { uint rg; uint bn; float depth; float pad; };
 layout(binding=4) readonly buffer soft_prev_past_buf { soft_past data[]; } soft_prev_past;
 layout(binding=7) writeonly buffer soft_past_out_buf { soft_past data[]; } soft_pasts;
 
+// A NaN (or an infinity) by the bits of the float: a GPU compiler that assumes there are none may drop isnan().
+bool soft_nan(vec4 v) {
+    uvec4 b = floatBitsToUint(v) & uvec4(0x7fffffffu);
+    return any(greaterThanEqual(b, uvec4(0x7f800000u)));
+}
+
 // One value for each block of 2x2 pixels, worked out at its first pixel and written there (apply_fs spreads them over
 // the screen), and averaged over frames (`soft_pasts`: the point is found on the frame before, and only its own surface
 // is taken). For an upscaler that denoises (output_.x), one for every pixel and no average.
@@ -1190,7 +1197,7 @@ void main() {
         ivec2 blocks = (full + 1) / 2;
         float frames = 1.0;
         float depth = pre.a >= 0.5 ? pre.r : 0.0;
-        if (depth > 0.0 && probe.z > 0.5) {
+        if (depth > 0.0 && output_.y > 0.5) {
             vec3 v = vec3(dot(prev0.xyz, p) + prev0.w, dot(prev1.xyz, p) + prev1.w, dot(prev2.xyz, p) + prev2.w);
             // Where the point was on the frame before, in blocks (a block's value is its first pixel's).
             vec2 was = (soft_tex(soft_project(v, prev_cam, cam.z)) * size.xy - 0.5) * 0.5;
@@ -1209,15 +1216,24 @@ void main() {
                 if (past.depth <= 0.0 || abs(past.depth + v.z) > 0.03 * -v.z + 0.02) {
                     continue;
                 }
+                vec4 had = vec4(unpackHalf2x16(past.rg), unpackHalf2x16(past.bn));
+                // A NaN would stay in the average for ever.
+                if (soft_nan(had)) {
+                    continue;
+                }
                 vec2 w = mix(vec2(1.0) - fr, fr, vec2(o));
-                sum += (w.x * w.y + 0.001) * vec4(unpackHalf2x16(past.rg), unpackHalf2x16(past.bn));
+                sum += (w.x * w.y + 0.001) * had;
                 total += w.x * w.y + 0.001;
             }
             if (total > 0.01) {
                 sum /= total;
-                frames = min(sum.a + 1.0, 32.0);
+                frames = min(sum.a + 1.0, output_.z);
                 result = mix(sum.rgb, result, 1.0 / frames);
             }
+        }
+        if (soft_nan(vec4(result, frames))) {
+            result = vec3(0.0);
+            frames = 1.0;
         }
         soft_pasts.data[corner.y / 2 * blocks.x + corner.x / 2] =
             soft_past(packHalf2x16(result.rg), packHalf2x16(vec2(result.b, frames)), depth, 0.0);
@@ -1257,6 +1273,22 @@ layout(binding=12) uniform texture2D soft_mat_tex;
 layout(location=0) in vec2 uv;
 out vec4 frag_color;
 
+// One block's share of soft_spread: its value times its weight, and the weight.
+vec4 soft_block(ivec2 q, vec2 b, ivec2 full, vec3 at, vec3 n, float reach) {
+    if (q.x >= full.x || q.y >= full.y) {
+        return vec4(0.0);
+    }
+    vec4 other = texelFetch(sampler2D(soft_pre_tex, soft_smp), q, 0);
+    vec4 value = texelFetch(sampler2D(soft_signal_tex, soft_smp), q, 0);
+    if (other.a < 0.5 || value.a < 0.5) {
+        return vec4(0.0);
+    }
+    float off = abs(dot(soft_view_pos(soft_tex((vec2(q) + 0.5) / size.xy), other.r) - at, n));
+    float c = max(dot(n, soft_oct_decode(other.gb)), 0.0);
+    float w = (b.x * b.y + 0.001) * exp(-off / reach) * c * c * c * c;
+    return vec4(value.rgb * w, w);
+}
+
 // The signal of "gather" at a pixel, from the four blocks of 2x2 round it (a value at each one's first pixel): by
 // distance, and only from those that lie on the pixel's own surface.
 vec3 soft_spread(ivec2 px) {
@@ -1267,27 +1299,13 @@ vec3 soft_spread(ivec2 px) {
     vec3 n = soft_oct_decode(pre.gb);
     vec3 at = soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r);
     vec2 f = vec2(px - base) * 0.5;
-    vec3 sum = vec3(0.0);
-    float total = 0.0;
-    for (int k = 0; k < 4; ++k) {
-        ivec2 o = ivec2(k & 1, k >> 1);
-        ivec2 q = base + o * 2;
-        if (q.x >= full.x || q.y >= full.y) {
-            continue;
-        }
-        vec4 other = texelFetch(sampler2D(soft_pre_tex, soft_smp), q, 0);
-        vec4 value = texelFetch(sampler2D(soft_signal_tex, soft_smp), q, 0);
-        if (other.a < 0.5 || value.a < 0.5) {
-            continue;
-        }
-        vec2 b = mix(vec2(1.0) - f, f, vec2(o));
-        float off = abs(dot(soft_view_pos(soft_tex((vec2(q) + 0.5) / size.xy), other.r) - at, n));
-        float c = max(dot(n, soft_oct_decode(other.gb)), 0.0);
-        float w = (b.x * b.y + 0.001) * exp(-off / max(0.005 * pre.r, 0.005)) * c * c * c * c;
-        sum += w * value.rgb;
-        total += w;
-    }
-    return total > 1e-5 ? sum / total : own.rgb;
+    // The four blocks written out: a loop of texel reads in a fragment shader has made WARP lose its device.
+    float reach = max(0.005 * pre.r, 0.005);
+    vec4 sum = soft_block(base, vec2(1.0) - f, full, at, n, reach) +
+               soft_block(base + ivec2(2, 0), vec2(f.x, 1.0 - f.y), full, at, n, reach) +
+               soft_block(base + ivec2(0, 2), vec2(1.0 - f.x, f.y), full, at, n, reach) +
+               soft_block(base + ivec2(2, 2), f, full, at, n, reach);
+    return sum.a > 1e-5 ? sum.rgb / sum.a : own.rgb;
 }
 
 void main() {
