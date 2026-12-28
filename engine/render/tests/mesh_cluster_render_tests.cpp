@@ -1480,11 +1480,29 @@ TEST_CASE("cluster visibility: a custom material is drawn forward in the same pi
     s.w.get<MeshRenderer>(glow)->material = "materials/glow.material.json";
     g.renderer.set_cluster_visibility("off");
     const Image want = clustered(g, s.w);
+    // Not the material that stands for one that failed to load, which would be the same in both pictures.
+    s.w.get<MeshRenderer>(glow)->material = "materials/no_such.material.json";
+    CHECK(differing(want, frames(g, s.w, 4), 16) > covered(want) / 200);
+    s.w.get<MeshRenderer>(glow)->material = "materials/glow.material.json";
     g.renderer.set_cluster_visibility("on");
     const Image got = frames(g, s.w, 4);
     CHECK(g.renderer.stats().clusterMaterialsResolved >= 4);
     CHECK(holes(want, got) == 0);
     CHECK(differing(want, got, 16) <= covered(want) / 500);
+}
+
+TEST_CASE("cluster visibility: a GL driver with few storage buffers in the fragment stage is refused with its count") {
+    render::FeatureEnv env;
+    env.backend = render::FeatureBackend::Gl;
+    env.gpuBackend = gpu::Backend::Gl;
+    env.compute = env.drawIndirect = true;
+    env.storageBuffers = 16;
+    env.fragmentStorageBuffers = 3;
+    std::string why;
+    CHECK_FALSE(render::cluster_visibility_supported(env, &why));
+    CHECK_MESSAGE(why.find("reads 3 storage buffers in the fragment stage") != std::string::npos, why);
+    env.fragmentStorageBuffers = 4;
+    CHECK(render::cluster_visibility_supported(env, &why));
 }
 
 TEST_CASE("cluster visibility: a camera cut has no hole in its first frame") {

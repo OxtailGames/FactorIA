@@ -8472,17 +8472,25 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
                                                              false, false)) == gpu::ResourceState::Valid;
-    if (!built && !clusterVisibilityWarned) {
-        clusterVisibilityWarned = true;
-        FA_WARN("render", "render.clusterVisibility: this graphics backend could not build its shaders; the clusters "
-                          "draw forward");
+    // The job's size: a view's image is not the game target's.
+    built = built && visibility.prepare(gpu, physW, physH);
+    gpu::PassDesc vp;
+    if (built) {
+        vp = visibility.pass(mp.depth, mp.format.depth);
+        for (const VisDraw& d : visDraws)
+            built =
+                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided,
+                                                                 false)) == gpu::ResourceState::Valid;
     }
-    if (!built || !visibility.prepare(gpu, physW, physH)) {  // the job's size: a view's image is not the game target's
+    if (!built) {
+        if (!clusterVisibilityWarned)
+            FA_WARN("render", "render.clusterVisibility: this graphics backend could not build its shaders or images; "
+                              "the clusters draw forward");
+        clusterVisibilityWarned = true;
         visDraws.clear();
         return;
     }
     gpu::CommandList& cl = gpu.commands();
-    const gpu::PassDesc vp = visibility.pass(mp.depth, mp.format.depth);
     mesh_visbuf_fa_vis_camera_t camera{};
     std::memcpy(camera.fa_vis_view_proj, vs.fa_view_proj, sizeof camera.fa_vis_view_proj);
     cl.begin_pass(vp);

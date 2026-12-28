@@ -1337,9 +1337,15 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
     const gpu::Shader shader = make_shader(*device_, d, "mesh-cluster");
     if (!shader_valid(shader)) {
         if (shader.id) device_->destroy_shader(shader);
-        FA_ERROR("render",
-                 "render.meshClusters: a shader that draws clusters failed to compile for this graphics backend (see "
-                 "the log lines above), so what it draws is missing. Turn render.meshClusters off.");
+        if (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)
+            FA_ERROR("render",
+                     "render.clusterVisibility: a shader of the visibility buffer failed to compile for this graphics "
+                     "backend (see the log lines above), so the clusters draw forward.");
+        else
+            FA_ERROR(
+                "render",
+                "render.meshClusters: a shader that draws clusters failed to compile for this graphics backend (see "
+                "the log lines above), so what it draws is missing. Turn render.meshClusters off.");
         return nullptr;
     }
     out = program_slots(shader, d);

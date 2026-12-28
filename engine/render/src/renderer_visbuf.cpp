@@ -44,8 +44,9 @@ bool VisibilityBuffer::prepare(Gpu& gpu, int width, int height) {
         vd.storageBuffer.buffer = list_;
         if (valid(device, list_)) list_view_ = device.make_view(vd);
     }
-    if (!kernel_.id || device.state(kernel_) != gpu::ResourceState::Valid || !gpu.compute_pipeline(kernel_).id ||
-        !valid(device, args_view_) || !valid(device, list_view_))
+    if (!kernel_.id || device.state(kernel_) != gpu::ResourceState::Valid ||
+        device.state(gpu.compute_pipeline(kernel_)) != gpu::ResourceState::Valid || !valid(device, args_view_) ||
+        !valid(device, list_view_))
         return false;
 
     for (std::size_t i = 0; i < images_.size(); ++i)
