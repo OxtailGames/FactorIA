@@ -65,27 +65,13 @@ struct AnimUi {
     bool snap = true;
     // ---- view
     bool curves = false;              // the curve view instead of the dopesheet
-    float pps = 240.0f;               // pixels per second
-    double viewStart = 0;             // seconds at the left edge of the time area
-    bool fitNext = true;              // fit the clip to the width on the next frame
+    bool fitNext = true;              // zoom the time axis to the whole clip at the next build
     std::set<std::string> collapsed;  // parts (track paths) whose rows are folded
     std::set<int> curveTracks;        // tracks whose curves the curve view draws
     // ---- selection
     KeySet selection;
     int selectedEvent = -1;
     KeyClipboard clipboard;
-    // ---- a drag in the time area
-    enum class Drag { None, Scrub, Keys, Scale, Box, Event, Tangent, Value, Pan } drag = Drag::None;
-    double dragPressT = 0, dragOffset = 0, dragScale = 1;
-    float dragStartX = 0, dragStartY = 0;
-    bool dragMoved = false, dragAdd = false;
-    int dragTrack = -1, dragChannel = 0;
-    double dragKeyT = 0;
-    bool dragOutgoing = true;
-    float dragSlope = 0, dragValue = 0;
-    int dragEvent = -1;
-    double dragEventTo = 0;
-    KeySet dragBase;  // the selection when a drag began
     // ---- popups
     std::string newClipName = "idle";
     float newClipDuration = 1.0f;
@@ -121,9 +107,6 @@ struct AnimUi {
     // ---- onion cache
     std::vector<OnionPose> ghosts;
     std::string ghostKey;
-    // ---- layout of the last frame (the autotest clicks by these)
-    float timeX0 = 0, timeX1 = 0;  // screen x of the time area's left and right edge
-    float rulerY = 0, rowsY0 = 0;
     // ---- counters the autotest reads
     int recordedKeys = 0;  // keys record mode wrote
     int onionDrawn = 0;    // ghost quads the viewport drew in the last frame
@@ -176,5 +159,8 @@ struct BoneUi {
     int rigsMade = 0;      // prefabs the section made (the autotest reads it)
     std::string error;
 };
+
+// The file's name without folder or extensions: "prefabs/hero.prefab.json" -> "hero" (anim_generate.cpp).
+std::string anim_stem_of(const std::string& path);
 
 }  // namespace fa::editor

@@ -703,6 +703,7 @@ void Editor::forget_project() {
     voxel_ = VoxelUi{};        // its document and stroke belong to the old project
     level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
+    animClips_.reset();
     hierarchy_.reset();  // its rows are the old project's
     files_.reset();      // and its pictures: the job that decodes them is told to stop
     inspector_.reset();  // its entity and file choices, and what was being edited
@@ -1852,6 +1853,7 @@ void Editor::on_frame(double dt) {
         update_log_panel();
         update_sound_panel();
         update_music_panel();
+        update_animation_panel();
         update_ai_panel();
         update_image_panel();
         ai_asset_notify_other_chats();
@@ -2942,6 +2944,7 @@ void Editor::build_ui() {
         track_log();
         track_sound();
         track_music();
+        track_animation();
         track_ai();
         answer_ai_revert();
         answer_review();
@@ -2975,7 +2978,7 @@ void Editor::build_ui() {
         if (showPostFx_) draw_postfx_panel();
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
-        if (showAnimation_) draw_animation_panel();
+        if (showAnimation_) draw_animation_bridge();
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
         if (showTimeline_) draw_timeline_panel();
         if (showTable_) draw_table_panel();

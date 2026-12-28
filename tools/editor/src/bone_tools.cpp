@@ -447,6 +447,14 @@ void Editor::bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
 }
 
 // ----------------------------------------------------------------------------------------------------------- the panel --
+// The form of rig2d.create is in the Animation panel.
+void Editor::draw_bone_autorig_link() {
+    ImGui::SeparatorText("Auto-rig");
+    if (ImGui::Button("Auto-rig...")) anim_show_autorig();
+    at_track("bone:rig:open");
+    ImGui::SetItemTooltip("Opens the Animation panel at Auto-rig: a rig prefab from a folder of part pictures");
+}
+
 void Editor::draw_bone_tools_panel() {
     if (!begin_panel("boneTools", "Bone tools")) {
         ImGui::End();
@@ -460,7 +468,7 @@ void Editor::draw_bone_tools_panel() {
     if (!view_is_flat()) {
         ImGui::TextWrapped(
             "The bone tools draw in the 2D view: look at the scene head on with an orthographic camera.");
-        draw_bone_autorig();  // rig2d.create writes a prefab and needs no camera
+        draw_bone_autorig_link();  // rig2d.create writes a prefab and needs no camera
         if (!bone_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", bone_.error.c_str());
         ImGui::End();
         return;
@@ -645,7 +653,7 @@ void Editor::draw_bone_tools_panel() {
             ImGui::TextWrapped("Drag the diamonds in the viewport. The bones turn to follow; the pose stays in the "
                                "bones' rotation until you change it.");
     }
-    draw_bone_autorig();
+    draw_bone_autorig_link();
     if (!b.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", b.error.c_str());
     ImGui::End();
 }
