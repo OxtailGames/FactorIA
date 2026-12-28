@@ -700,6 +700,142 @@ TEST_CASE("global illumination gather: a lamp put out leaves no old light once n
     }
 }
 
+namespace {
+
+// The four rooms the gather is measured in against the path tracer.
+void reference_room(World& w, GatherRoom& r, int which) {
+    const auto lamp_at = [&w](Vec3 at, float intensity) {
+        const Entity e = make(w, "bulb", at);
+        auto& l = w.add<Light>(e);
+        l.type = LightType::Point;
+        l.range = 12.0f;
+        l.intensity = intensity;
+        l.castShadows = true;
+    };
+    switch (which) {
+    case 0:  // a Cornell room: a lamp under the ceiling, a red wall, a box
+        lamp_at({0.0f, 2.4f, 0.0f}, 0.25f);
+        w.get<MeshRenderer>(w.find("left"))->color = Color{0.8f, 0.15f, 0.1f, 1.0f};
+        add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
+        break;
+    case 1: {  // a corridor lit through one small door (the sky outside)
+        auto* left = w.get<Transform>(w.find("left"));
+        left->position.z = -2.0f;
+        left->scale.z = 2.6f;  // a door of 1.4 m from here
+        add_box(w, "left2", {-3.15f, 1.5f, 2.0f}, {0.3f, 3, 2.6f}, 0.8f);
+        break;
+    }
+    case 2: {  // outdoors, a sun and two boxes
+        const Entity sun = make(w, "sun", {0, 5, 0});
+        w.get<Transform>(sun)->rotation = {-50, 35, 0};
+        auto& l = w.add<Light>(sun);
+        l.type = LightType::Directional;
+        l.intensity = 0.8f;
+        l.castShadows = true;
+        add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
+        add_box(w, "wall", {-1.2f, 0.9f, -0.6f}, {0.3f, 1.8f, 2.4f}, 0.8f);
+        break;
+    }
+    default: {  // lit by a small glowing mesh alone
+        const Entity lamp = add_box(w, "lamp", {1.0f, 2.9f, -0.5f}, {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
+        w.get<MeshRenderer>(lamp)->emissiveStrength = 16.0f;
+        add_box(w, "box", {0.6f, 0.45f, -1.0f}, {0.9f, 0.9f, 0.9f}, 0.8f);
+        break;
+    }
+    }
+    (void)r;
+}
+
+double brightness(const Image& img) {
+    double sum = 0.0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color c = img.pixel(x, y);
+            sum += (c.r + c.g + c.b) / 3.0 * 255.0;
+        }
+    return sum / double(img.width * img.height);
+}
+
+double mean_error(const Image& a, const Image& b) {
+    double sum = 0.0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            sum += (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b)) / 3.0 * 255.0;
+        }
+    return sum / double(a.width * a.height);
+}
+
+}  // namespace
+
+TEST_CASE("global illumination gather: four rooms against the path tracer") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    if (!g.renderer.supports("raytracing")) {
+        MESSAGE("SKIPPED: no ray tracing here, there is no reference to compare with");
+        return;
+    }
+    const char* names[] = {"Cornell", "corridor", "outdoor", "emissive only"};
+    // The mean difference from the reference, out of 255, that each room may have: about half as much again as measured on
+    // the machine that set it (11.5, 3.2, 3.6, 10). Without the glowing mesh as a light of the grid the last is 36.
+    const double bounds[] = {17.0, 5.0, 6.0, 15.0};
+    for (int which = 0; which < 4; ++which) {
+        const bool closed = which != 2;
+        const float ambient = which == 1 ? 0.8f : which == 2 ? 0.3f : 0.0f;
+        const auto build = [&](GatherRoom& room, GlobalIllumination gi) {
+            reference_room(room.w, room, which);
+            // The path tracer adds the sky's gradient to the ambient light: a black one leaves the ambient light alone.
+            room.w.settings().skyColor = room.w.settings().horizonColor = Color{0, 0, 0, 1};
+            room.w.settings().globalIllumination = gi;
+        };
+        Image reference;
+        {
+            Own own(g);
+            REQUIRE_MESSAGE(own.ok, own.error);
+            GatherRoom room(ambient, 0.8f, 0.0f, closed);
+            build(room, GlobalIllumination::None);
+            render::PathTracerSettings s;
+            s.enabled = true;
+            s.maxBounces = 8;
+            s.samplesPerFrame = 32;
+            s.maxSamples = 512;
+            own.r.set_path_tracer(s);
+            for (int i = 0; i < 24; ++i) own.frame(room.w);
+            if (!own.r.path_tracer_status().failure.empty()) {
+                MESSAGE("SKIPPED: the path tracer cannot run here: " << own.r.path_tracer_status().failure);
+                return;
+            }
+            reference = own.draw(room.w);
+        }
+        Image flat;
+        {
+            Own own(g);
+            REQUIRE_MESSAGE(own.ok, own.error);
+            GatherRoom room(ambient, 0.8f, 0.0f, closed);
+            build(room, GlobalIllumination::None);
+            flat = own.draw(room.w, 4);
+        }
+        MESSAGE(std::string(names[which]) << ": reference brightness " << brightness(reference) << ", without GI error "
+                             << mean_error(flat, reference));
+        for (const render::GatherQuality quality :
+             {render::GatherQuality::Low, render::GatherQuality::Medium, render::GatherQuality::High}) {
+            Own own(g);
+            REQUIRE_MESSAGE(own.ok, own.error);
+            render::QualityLimits limits;
+            limits.gather = quality;
+            own.r.set_quality(limits);
+            GatherRoom room(ambient, 0.8f, 0.0f, closed);
+            build(room, GlobalIllumination::Gather);
+            own.settle(room.w);
+            const Image got = own.draw(room.w, 32);
+            MESSAGE(std::string(names[which]) << " quality " << int(quality) << ": brightness " << brightness(got) << ", error "
+                                 << mean_error(got, reference));
+            CHECK(mean_error(got, reference) < bounds[which]);
+        }
+    }
+}
+
 TEST_CASE("global illumination: probes and screen are obeyed where no ray is traced for every pixel") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

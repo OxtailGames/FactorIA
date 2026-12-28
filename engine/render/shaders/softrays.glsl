@@ -24,7 +24,7 @@ layout(binding=1) uniform soft_params {
     vec4 level_base[4];  // xyz = the toroidal base of the page table (0 .. 15)
     vec4 sun_dir;        // xyz = toward the sun, w = 1 when there is one
     vec4 sun_color;
-    vec4 ground;         // rgb = the terrain's albedo
+    vec4 ground;         // rgb = the terrain's albedo, w = the least share a new value of a lit point takes (light_cs)
     vec4 ambient;        // rgb = the constant ambient light, w = 1: the sky's spherical harmonics replace it
     vec4 sky;            // xy = the sky's tile in the probe atlas, z = size of the atlas, w = 1 when the atlas is RGBA8
     vec4 flash;          // x = the gain of a lightning flash on the ambient light
@@ -505,7 +505,8 @@ void main() {
             vec4 aim = soft_lights.data[li + 2].v;     // xyz = the direction, w = cos of the outer angle
             vec3 to = place.xyz - x;
             float reach = length(to);
-            if (reach >= place.w || reach < 1e-4) {
+            bool ball = colour.w > 2.5;  // a small mesh that glows (SoftRays::sample_emitter); it does not light itself
+            if (reach >= place.w || reach < 1e-4 || (ball && reach <= aim.w + 0.5 * h)) {
                 continue;
             }
             vec3 l = to / reach;
@@ -516,13 +517,18 @@ void main() {
             float ratio = reach / max(place.w, 1e-3);
             float atten = clamp(1.0 - ratio * ratio, 0.0, 1.0);
             atten *= atten;
-            if (colour.w > 1.5) {
+            float short_of = 0.5 * h;
+            if (ball) {
+                // Falls off as the square of the distance, to nothing over the last fifth of its reach.
+                atten = (1.0 - smoothstep(0.8, 1.0, ratio)) / max(reach * reach, soft_lights.data[li + 3].v.x);
+                short_of += aim.w;
+            } else if (colour.w > 1.5) {
                 atten *= smoothstep(aim.w, soft_lights.data[li + 3].v.x, dot(-l, aim.xyz));
             }
             if (atten <= 0.0) {
                 continue;
             }
-            float far_end = length(place.xyz - start) - 0.5 * h;  // short of the lamp: its own fitting casts nothing
+            float far_end = length(place.xyz - start) - short_of;  // short of the lamp: its own fitting casts nothing
             if (far_end > 0.0 && soft_blocked(start, normalize(place.xyz - start), far_end)) {
                 continue;
             }
@@ -539,6 +545,12 @@ void main() {
             if (soft_march(start, d, 200.0, true, 96, 8.0, t, hid, hn)) {
                 vec3 seen;
                 if (soft_cached(start + d * t, hn, seen)) {
+                    // What a mesh that is a light of the grid sends by itself is in `direct` already.
+                    if (hid != SOFT_TERRAIN && soft_inst_float(int(hid) * 32 + 30) != 0.0) {
+                        int m = int(hid) * 32;
+                        seen = max(seen - vec3(soft_inst_float(m + 26), soft_inst_float(m + 27), soft_inst_float(m + 28)),
+                                   vec3(0.0));
+                    }
                     bounced += seen;
                 }
             } else {
@@ -554,8 +566,9 @@ void main() {
         if (before_code != 0u && ((before_code - 1u) >> 12u) == ((code - 1u) >> 12u)) {
             vec3 before = vec3(unpackHalf2x16(old.a), unpackHalf2x16(old.b & 0xffffu).x);
             // Each new one takes half while the bounces travel (the light of a bounce is the cache of the update before), and
-            // the last eight of a page's 48 are averaged, which takes the noise of four rays away.
-            float share = age < 40u ? max(1.0 / float(age + 1u), 0.5) : 1.0 / float(age - 37u);
+            // the last eight of a page's 48 are averaged, which takes the noise of four rays away. "gather" takes more
+            // (ground.w): in a closed room half left a visible trace of a lamp put out, for good.
+            float share = age < 40u ? max(1.0 / float(age + 1u), ground.w) : 1.0 / float(age - 37u);
             light = mix(before, light, share);
         }
         light = min(light, vec3(60000.0));

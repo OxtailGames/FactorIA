@@ -53,6 +53,10 @@ constexpr int kProbeSettle = 32;  // frames of a still view until its probes hav
 // changing something else keeps some pages unsettled for ever, hence the most it waits for them.
 constexpr int kLightHold = 32;
 constexpr int kLightHoldMost = 240;
+// The meshes that are lights of the grid too (sample_emitter): brighter than this (linear radiance), no side over this
+// many metres (a larger one is found by the bounce rays), this many at most.
+constexpr float kEmitterMin = 1.0f, kEmitterLargest = 1.0f;
+constexpr int kEmitterMost = 32;
 
 std::uint64_t mix_hash(std::uint64_t a, std::uint64_t b) { return (a ^ b) * 1099511628211ull; }
 
@@ -255,8 +259,36 @@ void SoftRays::add_meshes(const RenderScene& scene, bool linear, std::uint64_t f
         s.field = f.box ? nullptr : f.field.get();
         s.fieldOffset = f.box ? soft::kNoField : f.offset;
         surface_of(sm, linear, s.albedo, s.emissive);
+        s.sampled = sample_emitter(sm, s);
         clip_->add(s);
     }
+}
+
+// A small bright mesh is found by too few of the bounce rays of the lit points (their light comes out in blotches), so it
+// is also a light of the grid: a ball with the area of its box, one shadow ray from each lit point it reaches. Its own
+// emission is then left out of what a bounce ray brings back (softrays.glsl).
+bool SoftRays::sample_emitter(const SceneMesh& sm, const soft::Source& s) {
+    const float brightest = std::max({s.emissive.x, s.emissive.y, s.emissive.z});
+    if (int(emitters_.size()) >= emitterRoom_ || !(brightest > kEmitterMin)) return false;
+    const Vec3 size = (s.bmax - s.bmin) * 0.5f;
+    const float a = length(sm.model.transform_dir(Vec3{size.x, 0, 0})),
+                b = length(sm.model.transform_dir(Vec3{0, size.y, 0})),
+                c = length(sm.model.transform_dir(Vec3{0, 0, size.z}));
+    if (!(std::max({a, b, c}) * 2.0f <= kEmitterLargest)) return false;
+    const float radius2 = 8.0f * (a * b + b * c + c * a) / (4.0f * kPi);
+    // As far as it still adds 0.01 of light to a surface that faces it.
+    const float range = std::min(std::sqrt(brightest * radius2 / 0.01f), 20.0f);
+    if (!(range >= 0.5f)) return false;
+    soft::Light l;
+    l.id = s.id;
+    l.position = sm.model.transform_point((s.bmin + s.bmax) * 0.5f);
+    l.range = range;
+    l.color = s.emissive * radius2;
+    l.type = 3;
+    l.cosOuter = std::sqrt(a * a + b * b + c * c);
+    l.cosInner = radius2;
+    emitters_.push_back(l);
+    return true;
 }
 
 void SoftRays::add_lights(World& world, bool linear) {
@@ -290,11 +322,12 @@ void SoftRays::add_lights(World& world, bool linear) {
         }
         sunless_.push_back(out);
     });
+    sunless_.insert(sunless_.end(), emitters_.begin(), emitters_.end());
     clip_->set_lights(sunless_, sunDirection, sunColor);
 }
 
 void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                            std::uint64_t frame) {
+                            std::uint64_t frame, bool emitters) {
     if (worldFrame_ == frame) return;
     worldFrame_ = frame;
     if (!clip_) clip_ = std::make_unique<soft::ClipWorld>();
@@ -333,6 +366,16 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
             if (f && f->build) take(*f);
 
     clip_->begin(world.origin(), eye);
+    // Small bright meshes as lights of the grid, as many as there is room for beside the scene's own.
+    emitters_.clear();
+    emitterRoom_ = 0;
+    if (emitters) {
+        int own = 0;
+        world.each<Light>([&](Entity e, Light& l) {
+            own += entity_active(world, e) && l.type != LightType::Directional ? 1 : 0;
+        });
+        emitterRoom_ = std::min(kEmitterMost, soft::kMaxLights - own);
+    }
     add_meshes(scene, linear, frame);
 
     // The terrains: the samplers first, so that none moves once a ground points at it.
@@ -699,6 +742,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     u.ground[0] = groundColor.x;
     u.ground[1] = groundColor.y;
     u.ground[2] = groundColor.z;
+    u.ground[3] = f.gather > 0 ? 0.8f : 0.5f;  // of a relit point, the least a new value takes while the bounces travel
 
     const SsgiAmbient* ambient = f.ambient;
     const std::function<void()> prepare = f.prepare;

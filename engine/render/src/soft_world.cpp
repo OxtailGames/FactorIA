@@ -220,7 +220,8 @@ void ClipWorld::write_instance(std::size_t index) {
                             r.albedo.y, r.albedo.z,    r.emissive.x,  r.emissive.y,  r.emissive.z};
     for (int i = 0; i < 15; ++i) w[14 + i] = float_bits(tail[i]);
     w[29] = !r.field ? kInstanceBox : r.fieldOffset == kNoField ? kInstanceAway : kInstanceField;
-    w[30] = w[31] = 0;
+    w[30] = float_bits(r.sampled ? 1.0f : 0.0f);
+    w[31] = 0;
     instancesChanged_ = true;
 }
 
@@ -266,7 +267,8 @@ void ClipWorld::add(const Source& s) {
                   std::fabs(position.z - r.position.z) > 0.005;
     for (int c = 0; c < 3 && !shaped; ++c)
         shaped = !same(cols[c], Vec3{r.basis[c * 3], r.basis[c * 3 + 1], r.basis[c * 3 + 2]}, 1e-5f);
-    const bool repainted = !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f));
+    const bool repainted = !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f) ||
+                                      r.sampled != s.sampled);
     const bool shifted = !shaped && !same(r.model.transform_point(Vec3{0, 0, 0}), t, 1e-4f);
     r.field = s.field;
     if (!shaped && !repainted && !shifted) return;
@@ -279,6 +281,7 @@ void ClipWorld::add(const Source& s) {
     r.shape = s.shape;
     r.albedo = s.albedo;
     r.emissive = s.emissive;
+    r.sampled = s.sampled;
     r.bmin = s.bmin;
     r.bmax = s.bmax;
     r.fieldOffset = s.fieldOffset;

@@ -59,6 +59,7 @@ struct Source {
     const sdf::MeshSdf* field = nullptr;   // null: the box itself (cube, plane, quad)
     std::uint32_t fieldOffset = kNoField;  // where the field is in the GPU's field buffer (kNoField: not there)
     Vec3 albedo{0.5f, 0.5f, 0.5f}, emissive{0, 0, 0};  // linear
+    bool sampled = false;                              // its light is a Light of type 3: a bounce ray does not take it too
 };
 
 struct Ground {  // one terrain
@@ -73,10 +74,10 @@ struct Light {             // a point, spot or area light (an area light is a po
     Vec3 position{0, 0, 0};
     float range = 1.0f;
     Vec3 color{0, 0, 0};  // linear, intensity included
-    int type = 1;         // 1 point, 2 spot
+    int type = 1;         // 1 point, 2 spot, 3 a small mesh that glows: a ball of its area
     Vec3 direction{0, -1, 0};
-    float cosOuter = 0.0f;
-    float cosInner = 1.0f;
+    float cosOuter = 0.0f;  // of a ball: the half diagonal of its mesh's box
+    float cosInner = 1.0f;  // of a ball: its radius squared (and the colour is its radiance times that)
 };
 
 struct CacheEntry {   // one page of this frame's lit point update (std430: two vec4)
@@ -154,6 +155,7 @@ private:
         float basis[9] = {};  // the columns of the model matrix
         DVec3 lo, hi;         // absolute box
         Vec3 albedo, emissive;
+        bool sampled = false;
         Vec3 bmin, bmax;
         Mat4 model, inverse;  // local coordinates of the frame that last added it
         const sdf::MeshSdf* field = nullptr;

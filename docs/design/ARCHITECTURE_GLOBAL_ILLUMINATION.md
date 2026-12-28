@@ -68,6 +68,9 @@ far from it followed faster (71) and raised the error in motion (3.26, 10.9 %), 
 
 ## Settling
 
+Under `"gather"` a lit point takes at least 0.8 of each new value while its bounces travel (`ground.w`; software rays keep 0.5):
+with half, a closed room kept a visible trace of a lamp put out after its 48 updates.
+
 A probe's direction remembers 10 or 12 frames and a block of the resolve 32, which is too long after what lights the world changed:
 a light, the sky or ambient light, a mesh that came, left or changed colour or emission (`ClipWorld::surfaces_changed`). Then, and
 for 32 frames after the lit points rest (240 at most, where something keeps some unsettled), the two caps are 2 and 4; a mesh that

@@ -51,6 +51,12 @@ is in no distance field), then walks the distance fields of the meshes (so what 
 the rays see"), and takes the sky where it leaves the world. Each pixel blends the probes round it that
 lie on its surface, plus a small occlusion from the depth image for the corners the probes are too far apart for.
 
+A small bright mesh (emission above 1 in linear light, no side of its box over 1 m) would be hit by too few rays and leave
+blotches, so it is also a light for the lit points of the traced world: a ball with the area of its box, with a shadow ray.
+There are 32 of them at most, beside the scene's own lights (64 in all), and each part of the traced world takes its 8 strongest
+lights, so among many lamps close together the weakest are left out. Larger and dimmer emissive meshes are found by the rays;
+no ray brings back more than 16.
+
 The result is worked out for each 2 x 2 block of pixels, spread over the screen following depth and normals, and averaged over up
 to 32 frames (only over frames that saw the same surface), so a change takes a moment to settle. When what lights the world changes
 (a light, the sky, the ambient light, a mesh's colour or emission, a mesh that comes or goes), that memory is cut to a few frames

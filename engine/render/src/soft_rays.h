@@ -36,6 +36,7 @@ namespace fa::render {
 class Assets;
 class Gpu;
 class RenderScene;
+struct SceneMesh;
 class TransientTargets;
 struct MeshAsset;
 
@@ -88,7 +89,8 @@ public:
     // The world of this frame, from the scene's meshes, terrains and lights. Call once a frame before add_passes;
     // `sceneKey` changing empties it.
     void update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                      std::uint64_t frame);
+                      std::uint64_t frame,
+                      bool emitters = false);
     // Where the fields of the meshes are made: jobs, in any case. `exact` (a replay, a headless run) waits for them in the
     // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
     // and reads the geometry of one mesh at most.
@@ -168,6 +170,7 @@ private:
     void drop(Field& f);  // forgets the build in flight, keeping it until its job ends
     void add_meshes(const RenderScene& scene, bool linear, std::uint64_t frame);
     void add_lights(World& world, bool linear);
+    bool sample_emitter(const SceneMesh& sm, const soft::Source& s);
     bool make_shaders(Gpu& gpu);
     bool make_buffers(gpu::Device& device);
     void upload(gpu::CommandList& list);
@@ -186,6 +189,8 @@ private:
         soft::Ground ground;
     };
 
+    std::vector<soft::Light> emitters_;  // of this frame's meshes ("gather" only)
+    int emitterRoom_ = 0;
     std::unique_ptr<soft::ClipWorld> clip_;  // made by the first update_world: nothing is held while the setting is off
     std::vector<TerrainSampler> samplers_;
     std::vector<Terrain> terrains_;     // of this frame, for samplers_
