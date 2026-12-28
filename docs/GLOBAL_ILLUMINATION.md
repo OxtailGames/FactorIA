@@ -122,9 +122,9 @@ off.
 |---|---|---|---|---|---|
 | `"none"`, `"probes"` (no probes baked) | 0 | | 0 | 9.3 | 59 % |
 | `"screen"` | 6.7 | | 0 | 9.4 | 55 % |
-| `"gather"`, preset `medium` | 4.3 | 5.1 | 105 | 1.9 | 3.2 % |
-| `"gather"`, preset `high` | 5.9 | 6.8 | 116 | 1.8 | 2.4 % |
-| `"gather"`, preset `ultra` | 8.0 | 8.9 | 117 | 1.7 | 2.2 % |
+| `"gather"`, preset `medium` | 4.3 | 5.1 | 105 | 1.7 | 3.1 % |
+| `"gather"`, preset `high` | 5.9 | 6.8 | 116 | 1.6 | 2.2 % |
+| `"gather"`, preset `ultra` | 8.0 | 8.9 | 117 | 1.5 | 2.1 % |
 | `softwareRays: "on"`, for comparison | 10.1 | 10.1 | 80 | 1.3 | 1.5 % |
 | `softwareRays: "high"` | 19.1 | 19.3 | 80 | 1.2 | 1.2 % |
 
