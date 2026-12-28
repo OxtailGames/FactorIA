@@ -1304,3 +1304,42 @@ TEST_CASE("cluster visibility: an overflowing cluster list still has no hole") {
     CHECK(g.renderer.stats().clusterMaterialsResolved > 0);
     CHECK(holes(coarse, got) == 0);
 }
+
+TEST_CASE("cluster visibility: a camera with a render target resolves, a split screen draws forward") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!resolves(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.clear_asset_cache();
+    VisScene s;
+    // A second camera looks down into a texture that a box in the main picture shows (and that it does not see itself).
+    const Entity other = add_camera(s.w, {0, 6, -1});
+    s.w.get<Transform>(other)->rotation = {-90, 0, 0};
+    Camera* second = s.w.get<Camera>(other);
+    second->renderTarget = "side";
+    second->renderTargetSize = {128, 128};
+    const Entity screen = add_mesh(s.w, "cube", {1.0f, 0.2f, 3.5f}, 0.5f);
+    s.w.get<MeshRenderer>(screen)->texture = "target:side";
+    s.w.get<MeshRenderer>(screen)->unlit = true;
+    g.renderer.set_cluster_visibility("off");
+    const Image want = clustered(g, s.w);
+    g.renderer.set_cluster_visibility("on");
+    const Image got = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved >= 8);  // both views
+    CHECK(holes(want, got) == 0);
+    MESSAGE("two views: off by more than 16: " << differing(want, got, 16) << " of " << covered(want));
+    CHECK(differing(want, got, 16) <= covered(want) / 250);
+
+    // Two halves of one screen: a camera that does not cover its target draws its clusters forward.
+    s.w.set_active(screen, false);
+    second->renderTarget.clear();
+    second->viewport = Rect{0.5f, 0, 0.5f, 1};
+    s.w.get<Camera>(s.cam)->viewport = Rect{0, 0, 0.5f, 1};
+    g.renderer.set_cluster_visibility("off");
+    const Image halves = frames(g, s.w, 4);
+    g.renderer.set_cluster_visibility("on");
+    const Image same = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved == 0);
+    CHECK(diff_images(halves, same, 0.0f).maxError == 0.0);
+}

@@ -8466,7 +8466,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
     }
     if (visDraws.empty()) return;
     if (!gpu.cluster_program(render::ClusterProgram::Vis) || !gpu.cluster_program(render::ClusterProgram::Resolve) ||
-        !visibility.prepare(gpu, gameTarget.w, gameTarget.h)) {
+        !visibility.prepare(gpu, physW, physH)) {  // the job's size: a view's image is not the game target's
         visDraws.clear();
         return;
     }
@@ -8501,7 +8501,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
 void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs) {
     const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve);
     gpu::CommandList& cl = gpu.commands();
-    const float width = float(gameTarget.w), height = float(gameTarget.h);
+    const float width = float(physW), height = float(physH);
     for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
