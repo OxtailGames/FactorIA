@@ -161,6 +161,7 @@ public:
     void mark(std::string name, std::string_view key) { window.mark(std::move(name), ui.child_id(key)); }
 
 private:
+    bool begun_ = false;  // something stands above what comes next on the page
     toolui::Text tip_;
     toolui::FormRowProps row_begin(std::string_view id, bool enabled, const toolui::Text& reason);
     toolui::FormRowResult row_end(const toolui::FormRowProps& props);
