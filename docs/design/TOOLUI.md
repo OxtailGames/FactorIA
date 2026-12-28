@@ -489,7 +489,7 @@ panel that is ported, comes or goes changes both.
 | Timeline | toolkit panel | opens with its file or the selection |
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
-| Dialogue | ImGui panel | opens with its file or the selection |
+| Dialogue | toolkit panel | opens with its file or the selection |
 | Table | ImGui panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
 | Spline tool | ImGui panel | right panel, with the selection |

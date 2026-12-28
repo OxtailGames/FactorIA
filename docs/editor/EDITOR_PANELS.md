@@ -435,65 +435,56 @@ of 4000 rows to check that only the rows on screen are drawn. It is in the secon
 ## Dialogue panel
 
 Panels > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
-time as text and as a flow graph, and plays it from any node (the format is [DIALOGUE.md](../DIALOGUE.md)). It docks next to Animation or the Console the
-first time.
+time as text and as a flow graph, and plays it from any node (the format is [DIALOGUE.md](../DIALOGUE.md)).
 
-- **Text.** The file with the colours of its syntax (comments, `@` lines, node headers and names, speakers, `#tags`, `*` choices and their `[if ...]`
-  conditions, `-> target`, `if` / `elif` / `else` / `set` / `call` / `end`, `$variables`, `{placeholders}`, texts and numbers in expressions, escapes) and a
-  gutter with the line numbers. Typing changes an in-memory buffer; nothing is written until Save. Tab inserts four spaces (a tab character is an error
-  in a `.dialogue`). The text field's own undo (Ctrl+Z while typing) undoes typing. The colours follow the line they are on, so they are right even when the
-  file does not parse.
-- **Problems.** A few frames after you stop typing the buffer is parsed and checked again (the issues of `dialogue.check`: the parser's and the checker's,
-  errors and warnings). Each one has a zigzag under its range and a round mark in the gutter (red for an error, yellow for a warning); hover the zigzag
-  or the mark for the message and the fix. The status line counts them. Until the new parse arrives the marks are those of the last one and the status
-  line says "checking...".
-- **Side column** (when the panel is wider than about 560 pixels). **Nodes** lists the nodes of the file in order: a click puts the cursor on the
-  header line; a node with an error is red, and the node the cursor is in is highlighted. **Issues (N)** lists every issue with its line and column; a
-  click puts the cursor on it.
-- **Toolbar.** The file (a menu of the project's `*.dialogue`; changing it while the buffer has edits asks Save, Discard or Cancel), **New** (name and
-  speakers: `dialogue.create` makes `assets/dialogue/<name>.dialogue` with a start node that ends the conversation and opens it), **Save** (Ctrl+S while
-  the text has the keyboard), **Reload** (reads the file again; asks first when there are edits), **Fix ids** (`dialogue.fix_ids`: writes ` #id:...` on
-  every text that has none; it saves first, and is off while the file has errors) and **Write ids on save**.
-- **Saving.** Save runs `dialogue.restore` with the whole text, then, when Write ids on save is on and the file has no errors, `dialogue.fix_ids`: the
-  same calls the Console, the AI and MCP make. A byte-order mark and CRLF line ends the file had are written back exactly (a file that mixes LF and CRLF
-  is written with the first kind, even when you did not edit it, and the panel says so). Save and Fix ids are ONE step of the editor's own undo stack (Edit > Undo, a `$dialogue`
-  step that puts the whole file back); a typed edit is not a step of that stack until it is saved.
+- **Text.** The file with the colours of its syntax and a gutter of line numbers. Typing changes a buffer in memory; nothing is written until Save.
+  Tab inserts four spaces (a tab character is an error in a `.dialogue`). Ctrl+Z while typing undoes typing. Ctrl+F finds and replaces. Only the lines on
+  screen are drawn, so 20,000 lines cost what 200 do.
+- **Problems.** After a short rest in the typing the buffer is parsed and checked again (the issues of `dialogue.check`: errors and warnings; a text of
+  more than 16 KiB is parsed on a worker thread). Each issue has a zigzag under its range, a mark in the gutter (red for an error) and its message
+  written after the line; hover the zigzag or the mark for the message and the fix. A text without an id has no message after its line. Until the new
+  parse arrives the marks are those of the last one and the status line says "checking...". The status line also has the cursor's line and column, the
+  number of errors and warnings, whether the buffer is modified, and BOM and CRLF when the file has them.
+- **Side column** (Text and Graph views, panel wider than 560 points). **Nodes** lists the nodes in the order of the file, with an icon on one that has
+  errors or warnings; the row of the cursor's node is lit and hovering a row says its lines and counts. **Issues (N)** lists every issue with its line
+  and column (hover for the fix). A click or Enter on a row puts the cursor there and the keyboard in the text; the arrows move the cursor and keep the
+  keyboard on the list.
+- **Toolbar.** The file (a list of the project's `*.dialogue`; changing it while the buffer has edits asks Save, Discard or Cancel), **New** (name and
+  speakers: `dialogue.create` makes `assets/dialogue/<name>.dialogue` with a start node that ends the conversation and opens it), **Save** (Ctrl+S, or
+  Cmd+S on a Mac, saves the dialogue while the keyboard is in the panel and the scene otherwise), **Reload** (reads the file again; asks first when there
+  are edits), **Fix ids** (`dialogue.fix_ids`: writes ` #id:...` on every text that has none; it saves first and is off while the file has errors),
+  **Write ids on save**, the views **Text | Graph | Split** and **Play**.
+- **Saving.** Save runs `dialogue.restore` with the whole text, then, with Write ids on save on and no errors in the file, `dialogue.fix_ids`: the same
+  calls the Console, the AI and MCP make. A byte-order mark and CRLF line ends the file had are written back (a file that mixes LF and CRLF is written
+  with one kind, even where you did not edit it, and the panel says so). Save and Fix ids are ONE step of the editor's undo stack that puts the whole
+  file back; a typed edit is not a step of that stack until it is saved.
 - **The file changes on disk.** The panel looks at the file twice a second. With no unsaved edits it takes the new text; with edits it keeps them and
-  shows "This file changed on disk while you were editing it" with **Reload from disk** (drops your edits) and **Keep mine** (your next Save writes over
-  the file). A deleted file is noted and Save writes it again. Undoing a Save while the buffer has edits raises the same question.
-- **Views.** The toolbar's **Text | Graph | Split** buttons choose what the body shows: the text, the graph, or both side by side (the text on the
-  left, about 42%). The Nodes / Issues column only shows in Text and Graph when the panel is wider than about 560 pixels.
-- **Graph.** One box per node: its name (the start node has a START tag), the first lines of its text, how many lines and choices it has and a badge
-  with its errors and warnings (red or yellow). A link is drawn for every `-> target` jump, every choice's target and every divert, labelled with the
-  choice text or the condition it sits under; a link to a node that does not exist is red and ends in a "missing: name" stub. `-> end` is not a link. The
-  boxes are laid out in layers from the start node (a node nobody reaches goes after them). The layout is kept stable: a node keeps its cell while the text
-  changes (the key is the node name; renaming a node keeps its place), and the layout is only computed again when the parsed text changes, not every
-  frame. Wheel zooms, dragging the background pans, **Fit** shows everything, a box off screen is not drawn (500 nodes stay smooth).
-  A click on a box puts the text cursor on its node (in Graph the jump is made as soon as the text is drawn, in Split at once); selecting text in a node
-  outlines its box in gold. **Auto layout** (asks first) forgets every place you set.
-- **Places you set.** Dragging a box pins it where you drop it. Pinned places win over the automatic layout and are saved in a sidecar the panel
-  owns, `.factoria/dialogue-layout/<path of the file>.json` (`/` becomes `__`, `_` becomes `_u` and a character Windows refuses `_` and its two hex digits, so two paths never share a file; for `assets/dialogue/elder.dialogue`: `assets__dialogue__elder.dialogue.json`,
-  format `factoria.dialogue.layout/1`, node name -> x, y). It is never written into the `.dialogue` text, `.factoria/` is not versioned, and the place of a
-  node that does not exist now (commented out, renamed away) stays in the file, so it is back when the node is. A sidecar that is not valid is ignored with a note. The box's context menu has **Reset its place**.
-- **Play from this node.** The context menu of a box (**Play from this node**) and the toolbar's **Play** (the node under the text cursor, or the start
-  node) open a preview pane at the bottom of the panel. It runs a dialogue runner on the CURRENT buffer, the unsaved edits included, on a private world: no
-  game has to run, and neither the scene, the play session nor the editor's undo stack is touched. The pane shows each line (speaker, text, tags) and the
-  choices as buttons (a disabled one shows its reason); **Continue**, a choice, **Restart** (from the same node, with the variables typed before), **Stop** and
-  **Close**. The variables table (typed: number, switch, text) lists every variable declared with `@var` (the only ones a conversation can use: a `set` of an undeclared one is an error); editing one while the conversation runs
-  changes it at once (and marks it), editing one while it does not run is the value the next start begins with. The nodes the run visited are
-  outlined in green in the graph, the current one in orange and the links it took are thick and orange. The log keeps the last 400 entries. A runner
-  error (a condition that divides by zero, for example) ends the preview with its message, line and column and a **Go to line N** button that puts the
-  text cursor there. When the text changes after Play the pane says the run uses an older text; Restart plays the new one.
+  says so, with **Reload from disk** (drops your edits) and **Keep mine** (your next Save writes over the file). A deleted file is noted and Save writes
+  it again.
+- **Graph.** One box per node: its name, the first lines it says, how many lines and choices it has, whether it ends the conversation, and a tag
+  (start, or its errors and warnings). A wire goes from a node to each node its jumps and choices lead to, one per pair, with their words on it; one to
+  a node that does not exist is red and ends in a "missing: name" box. The boxes are laid out in layers from the start node and a node keeps its place
+  while the text changes. The wheel zooms, dragging with the middle button (or Space) pans, **Fit** shows everything, and only the boxes on screen are
+  drawn. A click on a box puts the text cursor on its node (in Split the keyboard goes to the text), a double click or Enter goes to type there, and
+  selecting text over several nodes selects their boxes.
+- **Places you set.** Dragging a box pins it where you drop it. The places are saved in `.factoria/dialogue-layout/<path of the file>.json` (`/` becomes
+  `__`, `_` becomes `_u`, a character Windows refuses `_` and two hex digits; `assets__dialogue__elder.dialogue.json`; format
+  `factoria.dialogue.layout/1`, node name -> x, y), never in the `.dialogue` text, and `.factoria/` is not versioned. A renamed node keeps its place. A
+  sidecar that is not valid is ignored with a note. **Reset its place** (the box's menu) and **Auto layout** (all of them; asks first) forget places.
+- **Play.** **Play from here** (the box's menu) or the toolbar's **Play** (the node of the cursor, else the start node) opens a preview at the bottom of
+  the panel. It runs a dialogue runner on the CURRENT buffer, unsaved edits included, on a private world: no game has to run, and neither the scene nor
+  the undo stack is touched. It shows what was said (the last 400 entries), the choices as buttons (a disabled one says why), **Continue**,
+  **Restart**, **Stop** and **Close**. The variables declared with `@var` are beside it (number, switch or text): a change while the conversation runs
+  applies at once, one while it does not is where the next start begins. The graph tags the current node and outlines the visited ones and the links
+  taken. A runner error (a division by zero in a condition) ends the preview with its line and column and a **Go to line N** button. When the text
+  changes after Play the pane says so; Restart plays the new one.
+- **Language and voice.** In a project with localization on, the preview has a language list and shows each line in that language; a line that has a
+  voice clip for it has a button to hear it again, and plays it when it appears.
 
-Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
-and quit drops it), and so does a switch to another project or the welcome screen (the one question for all [unsaved work](../EDITOR.md#unsaved-work): Save and open, Discard and open, Cancel). Opening the
-file that is already open with edits keeps the edits. Ctrl+S (File > Save, which on a Mac is Cmd+S) saves the dialogue while the panel has the
-keyboard and the scene otherwise.
+Unsaved text is not lost silently: closing the editor asks, and so does a switch to another project or the welcome screen (the one question for all
+[unsaved work](../EDITOR.md#unsaved-work)). Opening the file that is already open with edits keeps the edits.
 
-**Autotest.** Section D3 of `fa_editor_autotest` writes a `.dialogue` with a byte-order mark and CRLF line ends and one text without an id, opens it in the
-panel (nodes in the outline, no errors), clicks the node name of a line (the cursor lands on that line and column), types a letter in front of it (the error
-mark appears on that line and column after the typing stops, nothing is written and no undo step is added), takes it back with Backspace, checks that Tab
-inserts four spaces, saves (the id is written, the bytes keep their mark and CRLF, one undo step that undo and redo reverse byte for byte), changes the
-file on disk (a clean buffer reloads; an edited one raises the question: Reload from disk takes the file's text, Keep mine keeps the edits),
-opens the open file again with edits (they stay), holds a project switch while the buffer has edits and cancels it, saves with Ctrl+S in the text (one undo step, the scene
-untouched), deletes the file (Save writes it again), saves a file that mixes LF and CRLF without an edit (one kind of line end afterwards), and makes a file with New. It also toggles Graph (a box per node, the start node marked, a link for the choice and the jump back), clicks a box (the text cursor goes to its node), drags a box (the place is saved in the sidecar and the text file is untouched), toggles Split (a click on a box puts the cursor in the text field), plays from the cursor's node, continues, chooses, changes a variable while it runs and before a Restart, stops, restarts and closes the preview, and plays a text whose condition divides by zero (the pane shows the line and **Go to line** moves the cursor).
+**Autotest.** Section D3 of `fa_editor_autotest` drives the panel by its controls: a file with a byte-order mark and CRLF, the outline, a typed
+mistake and its mark, Tab, Save with its undo and redo, changes of the file on disk, the unsaved-edits questions, Ctrl+S, New, the Graph and Split
+views (click and drag of a box) and the preview. `fa_test_editor` (`dialogue_panel_tests.cpp`) checks without a window that the panel asks for no
+frame while still and that 20,000 lines and 2,000 boxes make what a short file makes.
