@@ -151,7 +151,7 @@ struct Window {
     void click(const std::string& name) {
         const toolui::Node* n = node(name);
         REQUIRE_MESSAGE(n, name);
-        click({n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f});
+        click(fa::Vec2{n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f});
     }
     void press(UiKey key) {
         time += 0.5;

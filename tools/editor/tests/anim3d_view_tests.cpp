@@ -327,7 +327,7 @@ TEST_CASE("the Animation panel, 3D: a drag moves a key in one undo step, Escape 
     CHECK(Json::parse(r.clip_text()).at("tracks") == Json::parse(before).at("tracks"));
 }
 
-TEST_CASE("the Animation panel, 3D: the keys answer after a press, and what moves nothing is not an edit") {
+TEST_CASE("the Animation panel, 3D: the keys answer after a press") {
     Rig r(1, 3, false);
     REQUIRE(r.view().sheet_shown());
     const std::size_t keys = r.keys_of(0);

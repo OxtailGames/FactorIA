@@ -142,6 +142,13 @@ NodeIndex Ui::panel_keys(NodeIndex hit, NodeIndex modal) const {
     for (; panel != kNoNode && !nodes_[panel].input.keepsKeyboard; panel = nodes_[panel].parent)
         if (canvas == kNoNode && nodes_[panel].input.pan && can_focus(panel, modal)) canvas = panel;
     if (panel == kNoNode || canvas != kNoNode) return panel == kNoNode ? kNoNode : canvas;
+    // A canvas of the panel that has the keyboard keeps it: Delete after "Fit" is still the canvas's.
+    if (const Node* held = focus_.empty() ? nullptr : find(focus_); held && held->input.pan) {
+        const NodeIndex at = NodeIndex(held - nodes_.data());
+        NodeIndex up = at;
+        while (up != kNoNode && up != panel) up = nodes_[up].parent;
+        if (up == panel && can_focus(at, modal)) return at;
+    }
     if (can_focus(panel, modal)) return panel;
     for (NodeIndex i = nodes_[panel].firstChild; i != kNoNode;) {
         if (nodes_[i].input.pan && can_focus(i, modal)) return i;

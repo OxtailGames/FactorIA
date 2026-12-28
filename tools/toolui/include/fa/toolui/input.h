@@ -232,8 +232,9 @@ struct Interaction {
     bool modal = false;          // keeps the pointer and the keyboard in while it is shown
     bool shortcutScope = false;  // the shortcuts inside it work while the focus is inside it
     // Of a panel, in a window whose presses take no keyboard (InputSettings::pressTakesKeyboard): a press inside it that
-    // is not on a text field gives the keyboard to the canvas under the press (a node with `pan`); under none, to the
-    // panel itself if the keyboard can be on it, or to its first canvas. Its keys then work after a click anywhere in it.
+    // is not on a text field gives the keyboard to the canvas under the press (a node with `pan`); under none, it stays
+    // on the panel's canvas that has it, or goes to the panel itself if the keyboard can be on it, or to its first
+    // canvas. Its keys then work after a click anywhere in it.
     bool keepsKeyboard = false;
     Dismiss dismiss = Dismiss::None;
     FocusGroup group = FocusGroup::None;

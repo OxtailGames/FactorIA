@@ -201,8 +201,7 @@ TEST_CASE("the Sound panel: a click places the cursor without drawing the wavefo
     CHECK_FALSE(w.panel.has_selection());
     // The keyboard is the waveform's after a press on it, and after one on a button of the panel.
     const std::string keys(w.shell->ui().focus());
-    CHECK_FALSE(keys.empty());
-    w.shell->ui().set_focus("");
+    CHECK(keys.ends_with("/wave"));
     w.click_on("snd:fit");
     CHECK(w.shell->ui().focus() == keys);
     CHECK(w.panel.waveforms_drawn() == drawn);
