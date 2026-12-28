@@ -1275,7 +1275,7 @@ public:
     MusicHost music_host();
     void declare_music_panel();
     void update_music_panel();
-    void track_music();  // the autotest's names of the panel's controls
+    void track_music();                                // the autotest's names of the panel's controls
     bool open_music_document(const std::string& rel);  // *.song.json; false and a toast on failure
     void music_edited(const MusicEditOutcome& out);    // after an edit: the undo entry, a toast for an error
     void music_apply_undo(const Json& entry, bool forward);

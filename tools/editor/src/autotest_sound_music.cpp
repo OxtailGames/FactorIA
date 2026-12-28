@@ -507,7 +507,8 @@ void Editor::at_section_M3(AtScript& at) {
         step(2, [this] { undo(); });
         wait_until(settled);
         step(3, [this, ms] {
-            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes && undo_depth() == ms->undo,
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes &&
+                         undo_depth() == ms->undo,
                      "two more Undos took the drawn note out again");
         });
         step(2, [this] { redo(); });
@@ -523,7 +524,8 @@ void Editor::at_section_M3(AtScript& at) {
         wait_until([this] { return at_visible("mus:drumgrid") && !music_.panel->drum_lanes().empty(); });
         step(2, [this, ms] {
             ms->undo = undo_depth();
-            const auto g = music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
+            const auto g =
+                music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
             at_check(g.has_value() && g->at("snare", 1, music_.model->doc()->meter) == '.',
                      "the drum grid shows the groove with an empty snare cell");
         });
@@ -532,7 +534,8 @@ void Editor::at_section_M3(AtScript& at) {
         step(4, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, music_drum_cell_pos("snare", 1)); });
         wait_until(settled);
         step(3, [this, ms] {
-            const auto g = music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
+            const auto g =
+                music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
             at_check(g.has_value() && g->at("snare", 1, music_.model->doc()->meter) == 'x',
                      "a click on the grid put a snare hit on step 2");
             at_check(undo_depth() == ms->undo + 1, "...as one undo step");
@@ -562,7 +565,8 @@ void Editor::at_section_M3(AtScript& at) {
         wait_until(settled);
         step(3, [this, ms] {
             const SongTrack* t = music_.model->track("arp");
-            at_check(t && t->mute && undo_depth() == ms->undo + 1, "the Mute button muted the arp track as one undo step");
+            at_check(t && t->mute && undo_depth() == ms->undo + 1,
+                     "the Mute button muted the arp track as one undo step");
         });
         step(2, [this] { undo(); });
         wait_until(settled);
@@ -623,9 +627,7 @@ void Editor::at_section_M3(AtScript& at) {
             at_check(music_.preview->loop_section() == 1, "...and Loop keeps it looping");
         });
         click_widget("mus:play");
-        step(3, [this] {
-            at_check(!music_.preview->playing(), "Stop stopped the section");
-        });
+        step(3, [this] { at_check(!music_.preview->playing(), "Stop stopped the section"); });
         click_widget("mus:loop");
 
         // ---- Save bakes the mix and the layers

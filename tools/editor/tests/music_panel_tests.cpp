@@ -22,11 +22,11 @@
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
 using fa::Json;
+using fa::SongRollNote;
 using fa::editor::MusicHost;
 using fa::editor::MusicModel;
 using fa::editor::MusicPanel;
 using fa::editor::MusicPreview;
-using fa::SongRollNote;
 using toolui::InputEvent;
 using toolui::UiKey;
 

@@ -20,7 +20,7 @@ using toolui::Text;
 namespace {
 
 constexpr float kPositionWidth = 190.0f;  // the line under the playhead keeps its place while it counts
-constexpr double kRenderWait = 0.1;  // seconds between looks at a render under way
+constexpr double kRenderWait = 0.1;       // seconds between looks at a render under way
 
 std::string time_text(double s) {
     return std::format("{:02}:{:04.1f}", static_cast<int>(s / 60.0), std::fmod(s, 60.0));
@@ -79,9 +79,8 @@ double MusicPanel::idle(const MusicHost& host, double now) {
         } else if (!m.busy()) {
             pendingSection_ = -2;
             if (host.notify)
-                host.notify("The song could not be rendered: " +
-                                (m.render_error().empty() ? m.error() : m.render_error()),
-                            1);
+                host.notify(
+                    "The song could not be rendered: " + (m.render_error().empty() ? m.error() : m.render_error()), 1);
         }
     }
     if (player.playing()) player.set_loop_section(loop_ ? player.loop_section() : -1);
@@ -365,8 +364,8 @@ void MusicPanel::declare_toolbar(toolui::Ui& ui, const MusicHost& host) {
         save.reason = host.canEdit ? Text("editor.music.notEditable"_k) : Text("editor.music.stopFirst"_k);
         save.tooltip = "editor.music.saveTip"_k;
         if (button(ui, "save", "mus:save", save) && host.save) host.save();
-        check(ui, "overwrite", "mus:overwrite", "editor.music.overwrite"_k, overwrite_,
-              "editor.music.overwriteTip"_k, host.canEdit);
+        check(ui, "overwrite", "mus:overwrite", "editor.music.overwrite"_k, overwrite_, "editor.music.overwriteTip"_k,
+              host.canEdit);
         toolui::ButtonProps reload;
         reload.name = "editor.music.reload"_k;
         reload.tooltip = "editor.music.reloadTip"_k;
@@ -424,10 +423,9 @@ void MusicPanel::declare_transport(toolui::Ui& ui, const MusicHost& host) {
     const double heard = player ? player->position_frames() : 0.0;
     if (playing || heard != 0) {
         const MusicPreview::Where where = player->where();
-        const std::string section =
-            doc && where.section >= 0 && where.section < sections
-                ? doc->sections[static_cast<std::size_t>(where.section)].name
-                : std::string();
+        const std::string section = doc && where.section >= 0 && where.section < sections
+                                        ? doc->sections[static_cast<std::size_t>(where.section)].name
+                                        : std::string();
         parts::note(ui, "position",
                     Text("editor.music.position"_k, Json{{"bar", where.bar},
                                                          {"beat", where.beat},

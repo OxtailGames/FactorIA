@@ -32,8 +32,8 @@ constexpr double kResizeGrab = 7.0, kBarGrab = 6.0;
 constexpr float kLabelWidth = 78.0f, kCellHeight = 22.0f;  // of the drum grid
 
 constexpr std::pair<const char*, int> kSnaps[] = {
-    {"1/1", 4 * kSongPpq},  {"1/2", 2 * kSongPpq},  {"1/4", kSongPpq},        {"1/8", kSongPpq / 2},
-    {"1/16", kSongPpq / 4}, {"1/32", kSongPpq / 8}, {"1/8t", kSongPpq / 3},   {"1/16t", kSongPpq / 6},
+    {"1/1", 4 * kSongPpq},  {"1/2", 2 * kSongPpq},  {"1/4", kSongPpq},      {"1/8", kSongPpq / 2},
+    {"1/16", kSongPpq / 4}, {"1/32", kSongPpq / 8}, {"1/8t", kSongPpq / 3}, {"1/16t", kSongPpq / 6},
 };
 
 std::int64_t snap_ticks(const std::string& label) {
@@ -259,8 +259,8 @@ void MusicPanel::declare_chords(toolui::Ui& ui, const MusicHost& host, std::int6
     const bool edit = host.canEdit;
     const std::string mode = doc.mode;
     if (progression_.empty()) {
-        const bool minor = mode == "minor" || mode == "aeolian" || mode == "dorian" || mode == "phrygian" ||
-                           mode == "locrian";
+        const bool minor =
+            mode == "minor" || mode == "aeolian" || mode == "dorian" || mode == "phrygian" || mode == "locrian";
         progression_ = minor ? "i VI III VII" : "I V vi IV";
     }
     const std::vector<std::pair<std::string, std::string>>& styles = song_bass_styles();
@@ -297,8 +297,8 @@ void MusicPanel::declare_chords(toolui::Ui& ui, const MusicHost& host, std::int6
             const std::int64_t snap = snap_ticks(snap_);
             const std::int64_t at = std::clamp(static_cast<std::int64_t>(cursorTick_), std::int64_t{0},
                                                std::max(std::int64_t{0}, length - snap));
-            const std::int64_t duration = std::max(std::int64_t{1}, std::min(std::max(snap, doc.meter.beatTicks()),
-                                                                             length - at));
+            const std::int64_t duration =
+                std::max(std::int64_t{1}, std::min(std::max(snap, doc.meter.beatTicks()), length - at));
             std::vector<SongRollNote> notes = roll_.notes();
             for (const int pitch : pitches) {
                 SongRollNote n;
@@ -332,10 +332,10 @@ void MusicPanel::declare_chords(toolui::Ui& ui, const MusicHost& host, std::int6
     choose(ui, "bass-style", "mus:bass_style", "editor.music.bassStyle"_k, names, bassStyle_, 110.0f,
            "editor.music.bassStyle"_k, edit, &tips);
     if (action("bassline", "mus:bassline", "editor.music.bassline"_k, "editor.music.basslineTip"_k))
-        report(host, m.generate("music.bassline", {{"progression", progression_},
-                                                   {"track", track_},
-                                                   {"pattern", pattern_},
-                                                   {"style", bassStyle_}}));
+        report(host,
+               m.generate(
+                   "music.bassline",
+                   {{"progression", progression_}, {"track", track_}, {"pattern", pattern_}, {"style", bassStyle_}}));
     ui.close();
     parts::note(ui, "roll-hint", "editor.music.rollHint"_k, false, true);
 }
@@ -474,8 +474,8 @@ std::vector<SongRollNote> MusicPanel::edited_notes() const {
         SongRollNote& n = out[i];
         switch (drag_) {
             case Drag::Move:
-                n.tick = std::clamp(n.tick + deltaTick_, std::int64_t{0},
-                                    std::max(std::int64_t{0}, length_ - n.duration));
+                n.tick =
+                    std::clamp(n.tick + deltaTick_, std::int64_t{0}, std::max(std::int64_t{0}, length_ - n.duration));
                 n.pitch = std::clamp(n.pitch + deltaPitch_, 0, kPitches - 1);
                 break;
             case Drag::Resize: {
@@ -536,8 +536,7 @@ bool MusicPanel::RollTool::press(toolui::CanvasPoint at, std::uint8_t modifiers,
     const double sx = (at.x - p.view_.x) * zoom, sy = at.y - p.view_.y;
     if (sx < kGutter) return true;
     const std::int64_t snap = snap_ticks(p.snap_);
-    const std::int64_t floored =
-        static_cast<std::int64_t>(std::floor(std::max(0.0, at.x) / double(snap))) * snap;
+    const std::int64_t floored = static_cast<std::int64_t>(std::floor(std::max(0.0, at.x) / double(snap))) * snap;
     ++p.rollStamp_;
     if (sy >= p.rollHeight_ - kVelocityLane) {
         if (!host->canEdit) return true;
@@ -554,8 +553,8 @@ bool MusicPanel::RollTool::press(toolui::CanvasPoint at, std::uint8_t modifiers,
         if (!p.selected_[*nearest]) p.select_only(*nearest);
         p.drag_ = Drag::Velocity;
         const double laneTop = p.rollHeight_ - kVelocityLane;
-        p.dragVelocity_ = static_cast<int>(
-            std::clamp(std::lround((1.0 - (sy - laneTop) / kVelocityLane) * 127.0), 1L, 127L));
+        p.dragVelocity_ =
+            static_cast<int>(std::clamp(std::lround((1.0 - (sy - laneTop) / kVelocityLane) * 127.0), 1L, 127L));
         return true;
     }
     const std::int64_t cursor = std::clamp(floored, std::int64_t{0}, std::max(std::int64_t{0}, p.length_));
@@ -570,8 +569,8 @@ bool MusicPanel::RollTool::press(toolui::CanvasPoint at, std::uint8_t modifiers,
     });
     if (hit) {
         const SongRollNote& n = p.roll_.notes()[*hit];
-        const bool resize = (double(n.tick + n.duration) - at.x) * zoom <= kResizeGrab &&
-                            double(n.duration) * zoom > 16.0;
+        const bool resize =
+            (double(n.tick + n.duration) - at.x) * zoom <= kResizeGrab && double(n.duration) * zoom > 16.0;
         if (modifiers & toolui::mods::kShift) {
             if (p.selected_[*hit]) {
                 p.selected_[*hit] = 0;
@@ -639,8 +638,7 @@ void MusicPanel::RollTool::drag(toolui::CanvasPoint at, bool ended, bool cancell
             break;
         }
         case Drag::Draw: {
-            const std::int64_t end =
-                static_cast<std::int64_t>(std::ceil(at.x / double(snap))) * snap;
+            const std::int64_t end = static_cast<std::int64_t>(std::ceil(at.x / double(snap))) * snap;
             const std::int64_t room = std::max(std::int64_t{1}, p.length_ - p.draft_.tick);
             const std::int64_t duration = std::clamp(end - p.draft_.tick, std::min(snap, room), room);
             if (duration != p.draft_.duration) ++p.rollStamp_;
@@ -649,8 +647,8 @@ void MusicPanel::RollTool::drag(toolui::CanvasPoint at, bool ended, bool cancell
         }
         case Drag::Velocity: {
             const double laneTop = p.rollHeight_ - kVelocityLane;
-            const int velocity = static_cast<int>(std::clamp(
-                std::lround((1.0 - (at.y - p.view_.y - laneTop) / kVelocityLane) * 127.0), 1L, 127L));
+            const int velocity = static_cast<int>(
+                std::clamp(std::lround((1.0 - (at.y - p.view_.y - laneTop) / kVelocityLane) * 127.0), 1L, 127L));
             if (velocity != p.dragVelocity_) ++p.rollStamp_;
             p.dragVelocity_ = velocity;
             break;
@@ -706,9 +704,7 @@ void MusicPanel::draw_roll(toolui::CanvasPainter& painter) {
     const float gutter = kGutter * s, ruler = kRuler * s, lane = size.y - kVelocityLane * s;
     const float row = static_cast<float>(kRow * t.sy);
     const auto px = [&](double tick) { return t.to_px(toolui::CanvasPoint{tick, 0.0}).x; };
-    const auto py = [&](int pitch) {
-        return t.to_px(toolui::CanvasPoint{0.0, double(kPitches - 1 - pitch) * kRow}).y;
-    };
+    const auto py = [&](int pitch) { return t.to_px(toolui::CanvasPoint{0.0, double(kPitches - 1 - pitch) * kRow}).y; };
     const int firstRow = std::clamp(static_cast<int>(std::floor(seen.y / double(kRow))), 0, kPitches - 1);
     const int lastRow = std::clamp(static_cast<int>(std::floor((seen.y + seen.h) / double(kRow))), 0, kPitches - 1);
     const int high = kPitches - 1 - firstRow, low = kPitches - 1 - lastRow;
@@ -717,8 +713,7 @@ void MusicPanel::draw_roll(toolui::CanvasPainter& painter) {
     for (int c = 0; c < 12; ++c) inScale[c] = music_in_scale(doc, 60 + c);
     for (int pitch = low; pitch <= high; ++pitch) {
         const float y = py(pitch);
-        if (black_key(pitch))
-            painter.px_box({gutter, y, size.x - gutter, row}, painter.color(ColorRole::Line, 0.35f));
+        if (black_key(pitch)) painter.px_box({gutter, y, size.x - gutter, row}, painter.color(ColorRole::Line, 0.35f));
         if (scale_ && !inScale[pitch % 12])
             painter.px_box({gutter, y, size.x - gutter, row}, painter.color(ColorRole::Line, 0.45f));
         else if (scale_ && pitch % 12 == doc.keyRoot)
@@ -770,8 +765,7 @@ void MusicPanel::draw_roll(toolui::CanvasPainter& painter) {
         const float alpha = 0.3f + 0.6f * float(std::clamp(n.velocity, 0, 127)) / 127.0f;
         painter.px_box({x, y, w, h},
                        selected ? painter.color(ColorRole::Selected) : painter.color(ColorRole::Text, alpha), 2.0f * s);
-        if (n.accent)
-            painter.px_box({x, y, std::min(w, 3.0f * s), h}, painter.color(ColorRole::Text), 1.0f * s);
+        if (n.accent) painter.px_box({x, y, std::min(w, 3.0f * s), h}, painter.color(ColorRole::Text), 1.0f * s);
         if (n.staccato && w > 6.0f * s)
             painter.px_dot({x + w - 3.0f * s, y + h * 0.5f}, 1.5f * s, painter.color(ColorRole::Surface));
         ++notesDrawn_;
@@ -786,8 +780,8 @@ void MusicPanel::draw_roll(toolui::CanvasPainter& painter) {
         for (const std::size_t i : picked_) {
             SongRollNote n = notes[i];
             if (drag_ == Drag::Move) {
-                n.tick = std::clamp(n.tick + deltaTick_, std::int64_t{0},
-                                    std::max(std::int64_t{0}, length_ - n.duration));
+                n.tick =
+                    std::clamp(n.tick + deltaTick_, std::int64_t{0}, std::max(std::int64_t{0}, length_ - n.duration));
                 n.pitch = std::clamp(n.pitch + deltaPitch_, 0, kPitches - 1);
             } else if (drag_ == Drag::Resize) {
                 const std::int64_t room = std::max(std::int64_t{1}, length_ - n.tick);
@@ -868,8 +862,8 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
         return button(ui, key, name, props);
     };
     ui.row("drum-row", parts::wrapping_row());
-    if (choose(ui, "track", "mus:drumtrack", "editor.music.track"_k, tracks, drumTrack_, 110.0f,
-               "editor.music.track"_k, true)) {
+    if (choose(ui, "track", "mus:drumtrack", "editor.music.track"_k, tracks, drumTrack_, 110.0f, "editor.music.track"_k,
+               true)) {
         patterns = pattern_names(m, drumTrack_);
         drumPattern_ = patterns.empty() ? std::string() : patterns.front();
     }
@@ -880,8 +874,8 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
         report(host, m.add_pattern(drumTrack_, name, 1, true));
         drumPattern_ = name;
     }
-    if (action("remove-pattern", "mus:remove_drum_pattern", "editor.music.removePattern"_k, {},
-               !drumPattern_.empty(), "editor.music.noPattern"_k)) {
+    if (action("remove-pattern", "mus:remove_drum_pattern", "editor.music.removePattern"_k, {}, !drumPattern_.empty(),
+               "editor.music.noPattern"_k)) {
         report(host, m.remove_pattern(drumTrack_, drumPattern_));
         drumPattern_.clear();
     }
@@ -914,8 +908,8 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
     const MusicDrumGrid grid = *grid_;  // a press below changes the song, and grid_ with it
     steps_ = grid.total_steps(meter);
     perBar_ = grid.steps_per_bar(meter);
-    perBeat_ = static_cast<int>(std::max<std::int64_t>(1, meter.beatTicks() /
-                                                              std::max<std::int64_t>(1, music_step_ticks(grid.step))));
+    perBeat_ = static_cast<int>(
+        std::max<std::int64_t>(1, meter.beatTicks() / std::max<std::int64_t>(1, music_step_ticks(grid.step))));
     lanes_.clear();
     std::vector<std::string> free;
     for (const SongDrumLane& lane : song_drum_lanes()) {
@@ -955,8 +949,8 @@ void MusicPanel::declare_drums_tab(toolui::Ui& ui, const MusicHost& host) {
     if (action("bars-minus", "mus:drumbars_minus", literal_text("-"), "editor.music.shorten"_k, grid.bars > 1,
                "editor.music.oneBar"_k))
         with_bars(grid.bars - 1, "Shorten drum pattern");
-    if (action("bars-plus", "mus:drumbars_plus", literal_text("+"), "editor.music.lengthen"_k,
-               grid.bars < kSongMaxBars, Text("editor.music.maxBars"_k, Json{{"n", kSongMaxBars}})))
+    if (action("bars-plus", "mus:drumbars_plus", literal_text("+"), "editor.music.lengthen"_k, grid.bars < kSongMaxBars,
+               Text("editor.music.maxBars"_k, Json{{"n", kSongMaxBars}})))
         with_bars(grid.bars + 1, "Lengthen drum pattern");
     if (action("clear", "mus:drum_clear", "editor.music.clear"_k, {}, true)) {
         MusicDrumGrid other = grid;
@@ -978,7 +972,8 @@ void MusicPanel::declare_grid(toolui::Ui& ui, const MusicHost& host, const std::
     const Rect last = ui.last_rect(gridId_);
     const float scale = ui.scale();
     const float width = last.w > 0.0f ? last.w / scale : 600.0f;
-    const float cell = std::clamp((width - kLabelWidth - 24.0f) / static_cast<float>(std::max(1, steps_)), 10.0f, 34.0f);
+    const float cell =
+        std::clamp((width - kLabelWidth - 24.0f) / static_cast<float>(std::max(1, steps_)), 10.0f, 34.0f);
     if (cell != cellWidth_) {
         cellWidth_ = cell;
         ++gridStamp_;
@@ -1075,8 +1070,8 @@ void MusicPanel::declare_grid(toolui::Ui& ui, const MusicHost& host, const std::
 }
 
 void MusicPanel::cycle_cell(const MusicHost& host, int lane, int step, bool clear) {
-    if (!grid_ || !host.model || !host.model->doc() || lane < 0 || lane >= static_cast<int>(lanes_.size()) || step < 0 ||
-        step >= steps_)
+    if (!grid_ || !host.model || !host.model->doc() || lane < 0 || lane >= static_cast<int>(lanes_.size()) ||
+        step < 0 || step >= steps_)
         return;
     MusicModel& m = *host.model;
     const SongMeter meter = m.doc()->meter;
@@ -1128,7 +1123,10 @@ void MusicPanel::draw_grid(toolui::CanvasPainter& painter) {
             if (c == '.') continue;
             const float inset = c == 'X' ? 2.0f * s : c == 'o' ? std::min(6.0f * s, w * 0.3f) : 3.0f * s;
             painter.px_box({x + inset, y + inset, std::max(2.0f, w - 2.0f * inset), h - 2.0f * inset},
-                           painter.color(ColorRole::Text, c == 'X' ? 1.0f : c == 'o' ? 0.45f : 0.75f), 2.0f * s);
+                           painter.color(ColorRole::Text, c == 'X'   ? 1.0f
+                                                          : c == 'o' ? 0.45f
+                                                                     : 0.75f),
+                           2.0f * s);
         }
     }
     if (perBar_ > 0) {

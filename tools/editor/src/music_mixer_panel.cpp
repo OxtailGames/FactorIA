@@ -21,7 +21,7 @@ using toolui::Text;
 
 namespace {
 
-constexpr double kMeterEvery = 0.1;      // seconds between two readings
+constexpr double kMeterEvery = 0.1;         // seconds between two readings
 constexpr std::size_t kMeterWindow = 4410;  // frames of a reading (a tenth of a second)
 constexpr std::size_t kMeterStride = 4;
 
@@ -147,8 +147,7 @@ void MusicPanel::sync_timeline(const MusicModel& m) {
                             clip.key = std::to_string(si) + ":" + std::to_string(ti) + ":" + std::to_string(count++);
                             clip.name = e.pattern;
                             clip.start = doc.ticks_to_seconds(span.startTick + offset);
-                            clip.length =
-                                doc.ticks_to_seconds(std::min(pattern->lengthTicks, length - offset));
+                            clip.length = doc.ticks_to_seconds(std::min(pattern->lengthTicks, length - offset));
                             clip.movable = clip.trimmable = false;
                             timeline_.tracks[static_cast<std::size_t>(ti)].clips.push_back(std::move(clip));
                             offset += pattern->lengthTicks;
@@ -259,19 +258,21 @@ void MusicPanel::declare_sections(toolui::Ui& ui, const MusicHost& host) {
         const auto repeat = [&](int to) {
             set(Json::object({{"repeat", to}}), "Repeat " + name + " " + std::to_string(to) + "x");
         };
-        if (button(ui, "less", ("mus:repeat_minus:" + name).c_str(), limited(literal_text("-"), edit, s.repeat > 1, "editor.music.oneRepeat"_k)))
+        if (button(ui, "less", ("mus:repeat_minus:" + name).c_str(),
+                   limited(literal_text("-"), edit, s.repeat > 1, "editor.music.oneRepeat"_k)))
             repeat(s.repeat - 1);
         node("mus:repeat_value:" + name, ui.child_id("repeat"));
         parts::note(ui, "repeat", literal_text(std::to_string(s.repeat)));
-        if (button(ui, "more", ("mus:repeat_plus:" + name).c_str(), limited(literal_text("+"), edit, s.repeat < 64, "editor.music.maxRepeat"_k)))
+        if (button(ui, "more", ("mus:repeat_plus:" + name).c_str(),
+                   limited(literal_text("+"), edit, s.repeat < 64, "editor.music.maxRepeat"_k)))
             repeat(s.repeat + 1);
         parts::note(ui, "bars", Text("editor.music.bars"_k, Json{{"n", s.bars}}));
-        if (button(ui, "up", ("mus:sec_up:" + name).c_str(), limited("editor.music.up"_k, edit, i > 0, "editor.music.firstSection"_k)))
+        if (button(ui, "up", ("mus:sec_up:" + name).c_str(),
+                   limited("editor.music.up"_k, edit, i > 0, "editor.music.firstSection"_k)))
             op(Json::object({{"op", "move_section"}, {"section", name}, {"index", static_cast<int>(i)}}),
                "Move section " + name);
         if (button(ui, "down", ("mus:sec_down:" + name).c_str(),
-                   limited("editor.music.down"_k, edit, i + 1 < doc.sections.size(),
-                           "editor.music.lastSection"_k)))
+                   limited("editor.music.down"_k, edit, i + 1 < doc.sections.size(), "editor.music.lastSection"_k)))
             op(Json::object({{"op", "move_section"}, {"section", name}, {"index", static_cast<int>(i) + 2}}),
                "Move section " + name);
         if (button(ui, "remove", ("mus:sec_remove:" + name).c_str(),
@@ -323,10 +324,8 @@ void MusicPanel::declare_sections(toolui::Ui& ui, const MusicHost& host) {
              "editor.music.playsHelp"_k, edit);
         if (entries != before) {
             const bool empty = entries.find_first_not_of(" \t") == std::string::npos;
-            const Json change = Json::object({{"op", "arrange"},
-                                              {"section", section},
-                                              {"track", t},
-                                              {"entries", empty ? Json() : Json(entries)}});
+            const Json change = Json::object(
+                {{"op", "arrange"}, {"section", section}, {"track", t}, {"entries", empty ? Json() : Json(entries)}});
             later(host, [model, change, label = "Arrange " + t + " in " + section] {
                 return model->edit(label, Json::array({change}));
             });
@@ -334,8 +333,8 @@ void MusicPanel::declare_sections(toolui::Ui& ui, const MusicHost& host) {
         bool muted = std::find(sel.mute.begin(), sel.mute.end(), t) != sel.mute.end();
         if (check(ui, "muted", "mus:smute:" + section + ":" + t, "editor.music.muted"_k, muted,
                   "editor.music.mutedTip"_k, edit)) {
-            const Json change = Json::object(
-                {{"op", "mute"}, {"section", section}, {"tracks", Json::array({t})}, {"muted", muted}});
+            const Json change =
+                Json::object({{"op", "mute"}, {"section", section}, {"tracks", Json::array({t})}, {"muted", muted}});
             later(host, [model, change, label = std::string(muted ? "Mute " : "Unmute ") + t + " in " + section] {
                 return model->edit(label, Json::array({change}));
             });
@@ -535,9 +534,8 @@ void MusicPanel::declare_strips(toolui::Ui& ui, const MusicHost& host) {
             }
         }
         ui.close();
-        declare_effects(ui, host, "fxt:" + name,
-                        Text("editor.music.effects"_k, Json{{"n", t.effects.size()}}), t.effects,
-                        json_at(file, "tracks", name, "effects"), [model, name](const Json& list) {
+        declare_effects(ui, host, "fxt:" + name, Text("editor.music.effects"_k, Json{{"n", t.effects.size()}}),
+                        t.effects, json_at(file, "tracks", name, "effects"), [model, name](const Json& list) {
                             return model->set_track(name, Json::object({{"effects", list}}), "Effects of " + name);
                         });
     }
@@ -603,8 +601,7 @@ void MusicPanel::declare_buses(toolui::Ui& ui, const MusicHost& host) {
     ui.row("new-bus", parts::wrapping_row());
     text(ui, "name", "mus:new_bus_name", "editor.music.newBus"_k, newBus_, 90.0f, "editor.music.newBus"_k, edit);
     if (button(ui, "add", "mus:add_bus", plain("editor.music.addBus"_k, edit))) {
-        const Json change =
-            Json::object({{"buses", Json::object({{newBus_, Json::object({{"volume", 1.0}})}})}});
+        const Json change = Json::object({{"buses", Json::object({{newBus_, Json::object({{"volume", 1.0}})}})}});
         later(host, [model, change, label = "Add bus " + newBus_] { return model->set_mixer(change, label); });
     }
     ui.close();
@@ -626,9 +623,10 @@ void MusicPanel::declare_master(toolui::Ui& ui, const MusicHost& host) {
     ui.row("master", parts::wrapping_row());
     parts::note(ui, "volume-label", "editor.music.songVolume"_k);
     double volume = doc.volume;
-    if (number(ui, "song-volume", "mus:song_volume",
-               number_props("editor.music.songVolume"_k, 0.0, 1.5, 0.01, 2, edit), volume))
-        later(host, [model, v = round2(volume)] { return model->set_song(Json::object({{"volume", v}}), "Song volume"); });
+    if (number(ui, "song-volume", "mus:song_volume", number_props("editor.music.songVolume"_k, 0.0, 1.5, 0.01, 2, edit),
+               volume))
+        later(host,
+              [model, v = round2(volume)] { return model->set_song(Json::object({{"volume", v}}), "Song volume"); });
     bool limiter = master.limiter;
     if (check(ui, "limiter", "mus:limiter", "editor.music.limiter"_k, limiter, "editor.music.limiterTip"_k, edit))
         set(Json::object({{"limiter", limiter}}), limiter ? "Limiter on" : "Limiter off");
@@ -691,9 +689,7 @@ void MusicPanel::declare_effects(toolui::Ui& ui, const MusicHost& host, const st
     const bool edit = host.canEdit;
     Json list = raw.is_array() ? raw : Json::array();
     while (list.size() < steps.size()) list.push_back(Json::object({{"type", steps[list.size()].type}}));
-    const auto change = [&](Json next) {
-        later(host, [apply, next = std::move(next)] { return apply(next); });
-    };
+    const auto change = [&](Json next) { later(host, [apply, next = std::move(next)] { return apply(next); }); };
     const auto found = openEffects_.find(id);
     const bool open = found != openEffects_.end();
     const int openStep = open ? found->second : -1;
@@ -761,8 +757,7 @@ void MusicPanel::declare_effects(toolui::Ui& ui, const MusicHost& host, const st
                                     : Json(value));
                 } else if (f.type == "string" && !f.choices.empty() && current.is_string()) {
                     std::string value = current.get<std::string>();
-                    if (choose(ui, "value", name, literal_text(f.key), f.choices, value, 110.0f, tip, edit))
-                        put(value);
+                    if (choose(ui, "value", name, literal_text(f.key), f.choices, value, 110.0f, tip, edit)) put(value);
                 } else {
                     parts::note(ui, "value", literal_text(current.dump()));
                 }

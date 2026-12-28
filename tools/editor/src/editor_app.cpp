@@ -794,7 +794,7 @@ bool Editor::boot(const std::string& dirIn) {
         reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
         artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
         music_release();
-        drop_shell();              // its pictures belong to the painter that goes
+        drop_shell();  // its pictures belong to the painter that goes
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;

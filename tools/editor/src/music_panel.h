@@ -100,7 +100,7 @@ public:
     bool quiet() const;
 
     bool overwrite_baked() const { return overwrite_; }  // the box "Replace foreign file"
-    bool focused() const { return focused_; }  // the keyboard is in the panel
+    bool focused() const { return focused_; }            // the keyboard is in the panel
     void focus() { wantsFocus_ = true; }
 
     // What the autotest and the tests look at.
@@ -111,15 +111,15 @@ public:
     const std::string& drum_track() const { return drumTrack_; }
     const std::string& drum_pattern() const { return drumPattern_; }
     const std::vector<std::string>& drum_lanes() const { return lanes_; }  // as the grid shows them
-    int pitch_top() const;                                                // the highest row in sight
+    int pitch_top() const;                                                 // the highest row in sight
     int section() const { return section_; }
     void select_section(int section) { section_ = section; }
     bool loop_section() const { return loop_; }
     bool pending() const { return pendingSection_ != -2; }
     const NoteIndex& roll() const { return roll_; }
     std::size_t selected_count() const { return selectedCount_; }
-    int notes_drawn() const { return notesDrawn_; }          // by the last roll drawn
-    std::size_t notes_read() const { return notesRead_; }    // looked at to draw it
+    int notes_drawn() const { return notesDrawn_; }            // by the last roll drawn
+    std::size_t notes_read() const { return notesRead_; }      // looked at to draw it
     std::size_t pointer_read() const { return pointerRead_; }  // looked at for the last press
     int rolls_drawn() const { return rollsDrawn_; }
     const std::vector<float>& levels() const { return levels_; }  // the meters: each stem and, last, the mix
@@ -289,8 +289,8 @@ private:
 
     // Mixer.
     std::string newTrack_ = "keys", newInstrument_ = "pluck", newBus_ = "hall";
-    std::vector<float> levels_;  // of each stem and, last, of the mix: peaks of what is heard now
-    double levelsAt_ = -1.0;     // the frame of the song they were read at
+    std::vector<float> levels_;               // of each stem and, last, of the mix: peaks of what is heard now
+    double levelsAt_ = -1.0;                  // the frame of the song they were read at
     std::map<std::string, int> openEffects_;  // the chains that are open, and which step of each (-1: none)
     Json measured_;
 

@@ -99,18 +99,20 @@ struct Window {
     void open_patch(double seconds = 0.0) {
         command("sfx.preset", Json::object({{"name", "coin"}, {"path", kPatch}}));
         if (seconds > 0.0)
-            command("sfx.edit", Json::object({{"path", kPatch}, {"op", "set"}, {"pointer", "/length"}, {"value", seconds}}));
+            command("sfx.edit",
+                    Json::object({{"path", kPatch}, {"op", "set"}, {"pointer", "/length"}, {"value", seconds}}));
         files = {kPatch};
         open(kPatch);
     }
     void open_document() {
         command("sfx.preset", Json::object({{"name", "coin"}, {"path", kPatch}}));
         command("sfx.render", Json::object({{"path", kPatch}, {"picture", false}}));
-        command("audio.create",
-                Json::object({{"path", kDoc},
-                              {"source", "assets/audio/coin.wav"},
-                              {"bake", false},
-                              {"steps", Json::array({Json::object({{"type", "loop"}, {"start", 0.05}, {"end", 0.15}})})}}));
+        command(
+            "audio.create",
+            Json::object({{"path", kDoc},
+                          {"source", "assets/audio/coin.wav"},
+                          {"bake", false},
+                          {"steps", Json::array({Json::object({{"type", "loop"}, {"start", 0.05}, {"end", 0.15}})})}}));
         files = {kPatch, kDoc};
         open(kDoc);
     }
