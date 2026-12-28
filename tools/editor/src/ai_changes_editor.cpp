@@ -14,6 +14,8 @@
 #include "ai_panel_view.h"
 #include "background_job.h"
 #include "editor_internal.h"
+#include "fa/scene/terrain.h"
+#include "graph_model.h"
 #include "fa/core/hash.h"
 #include "fa/tooling/checkpoint.h"
 
@@ -38,6 +40,7 @@ struct AiUndoPending {
     std::map<std::size_t, std::string> files;  // entry -> project-relative path
     bool redo = false;
     int answer = 0;  // Editor::AiChangeAnswer
+    std::set<std::size_t> asked;  // the entries the question named or counted
     BackgroundJob<std::shared_ptr<AiUndoRead>> job;
 };
 
@@ -48,6 +51,7 @@ struct AiChangesState {
     struct Question {
         std::string chat, checkpoint;  // an empty checkpoint: no question
         std::vector<std::size_t> entries;
+        std::set<std::size_t> changed;  // what the answer covers: anything else that changes is asked about again
         bool redo = false;
         std::string text;
     } ask;
@@ -93,7 +97,8 @@ void Editor::ai_build_changes(const std::string& checkpoint, std::shared_ptr<con
     const std::string scene = fs::path_to_utf8(stdfs::path(project_relative(scenePath_, projectDir_)));
     ai_changes_state().store.build(checkpoint, [project = projectDir_, checkpoint, scene, before = std::move(before),
                                                 after = std::move(after), modified = diff.modified, added = diff.added,
-                                                deleted = diff.deleted](const std::atomic<bool>&) {
+                                                deleted = diff.deleted, hashes = diff.hashes](
+                                                   const std::atomic<bool>&) {
         ChangeSource source;
         source.checkpoint = checkpoint;
         source.scenePath = scene;
@@ -113,6 +118,7 @@ void Editor::ai_build_changes(const std::string& checkpoint, std::shared_ptr<con
                                                               : ChangeFileState::Deleted;
             if (objects.ok() && file.state != ChangeFileState::Added) file.before = objects.value()[i];
             if (file.state != ChangeFileState::Deleted) file.after = stdfs::path(project) / stdfs::path(all[i]);
+            if (const auto hash = hashes.find(all[i]); hash != hashes.end()) file.hash = hash->second;
             source.files.push_back(std::move(file));
         }
         return source;
@@ -178,7 +184,7 @@ void Editor::ai_change_act(std::size_t item, std::size_t first, std::size_t coun
         if (s.ask.chat != chat.id || s.ask.checkpoint != checkpoint) return;
         AiChangesState::Question question = std::exchange(s.ask, {});
         ai_change_apply(chat.id, item, std::move(question.entries), question.redo,
-                        act == "overwrite" ? AiChangeAnswer::Overwrite : AiChangeAnswer::Skip);
+                        act == "overwrite" ? AiChangeAnswer::Overwrite : AiChangeAnswer::Skip, question.changed);
         return;
     }
     const ChangeView view = s.store.get(checkpoint);
@@ -221,9 +227,15 @@ struct FileWanted {
     bool shared = false;   // another chat changed it too
 };
 
+// True when `changed` holds an entry the person was not asked about.
+bool news(const std::set<std::size_t>& changed, const std::set<std::size_t>& asked) {
+    return !std::ranges::includes(asked, changed);
+}
+
 // On the job's thread: hashes what is there, then copies what will be written. Changes no file of the project.
 std::shared_ptr<AiUndoRead> read_undo(const std::string& project, const std::string& run, std::vector<FileWanted> files,
-                                      bool ask, bool skip, bool askAnyway, const std::atomic<bool>& cancel) {
+                                      const std::set<std::size_t>& asked, bool skip, bool askAnyway,
+                                      const std::atomic<bool>& cancel) {
     auto out = std::make_shared<AiUndoRead>();
     std::vector<std::string> then;
     for (const FileWanted& f : files)
@@ -242,12 +254,13 @@ std::shared_ptr<AiUndoRead> read_undo(const std::string& project, const std::str
             return false;
         });
     }
+    std::map<std::string, std::string> seen;  // path -> its hash now
     for (const FileWanted& f : files) {
         if (cancel) return out;
-        const bool differs = file_hash(stdfs::path(project) / stdfs::path(f.rel)) != f.expected;
-        if (differs || f.shared) out->changed.insert(f.entry);
+        const std::string now = seen[f.rel] = file_hash(stdfs::path(project) / stdfs::path(f.rel));
+        if (now != f.expected || f.shared) out->changed.insert(f.entry);
     }
-    if (ask && (askAnyway || !out->changed.empty())) return out;
+    if (askAnyway || news(out->changed, asked)) return out;
 
     std::map<std::string, std::pair<std::vector<std::size_t>, std::vector<std::string>>> sources;
     for (const FileWanted& f : files) {
@@ -263,7 +276,16 @@ std::shared_ptr<AiUndoRead> read_undo(const std::string& project, const std::str
             out->refused.push_back(staged.error().to_string());
             continue;
         }
-        out->staged.emplace_back(std::move(group.first), std::make_shared<CheckpointStaged>(std::move(staged.value())));
+        // Written between the look above and the copy: that is a change nobody was asked about.
+        for (const CheckpointStaged::File& s : staged.value().files)
+            if (const auto was = seen.find(s.path); was != seen.end() && was->second != s.hash) {
+                for (const FileWanted& f : files)
+                    if (f.rel == s.path) out->changed.insert(f.entry);
+                out->staged.clear();
+                return out;
+            }
+        out->staged.emplace_back(std::move(group.first),
+                                 std::make_shared<CheckpointStaged>(std::move(staged.value())));
     }
     out->prepared = true;
     return out;
@@ -324,7 +346,7 @@ std::map<std::size_t, std::string> Editor::ai_change_shared(const std::string& c
 }
 
 void Editor::ai_change_apply(const std::string& chatId, std::size_t item, std::vector<std::size_t> entries, bool redo,
-                             AiChangeAnswer answer) {
+                             AiChangeAnswer answer, const std::set<std::size_t>& asked) {
     AiChat* chat = chat_.find(chatId);
     if (!engine_ || !chat || item >= chat->items.size()) return;
     const ChatItem& run = chat->items[item];
@@ -390,7 +412,7 @@ void Editor::ai_change_apply(const std::string& chatId, std::size_t item, std::v
     if (read.empty()) {
         AiUndoRead none;
         none.prepared = true;
-        ai_change_finish(chatId, item, std::move(scene), {}, redo, answer, none);
+        ai_change_finish(chatId, item, std::move(scene), {}, redo, answer, asked, none);
         return;
     }
     // Files to read: all of it, the scene's part included, happens when they are ready (ai_changes_poll).
@@ -402,15 +424,17 @@ void Editor::ai_change_apply(const std::string& chatId, std::size_t item, std::v
     p.entries = std::move(scene);
     p.redo = redo;
     p.answer = static_cast<int>(answer);
+    p.asked = asked;
     p.files.clear();
     for (const FileWanted& f : read) p.files[f.entry] = f.rel;
-    bool askAnyway = false;
-    if (answer == AiChangeAnswer::Ask && !p.entries.empty())
-        askAnyway = !plan_change(model, p.entries, redo, world()).changed.empty();
-    p.job.start("ai undo", [project = projectDir_, checkpoint = run.checkpointId, read = std::move(read),
-                            ask = answer == AiChangeAnswer::Ask, skip = answer == AiChangeAnswer::Skip,
-                            askAnyway](const std::atomic<bool>& cancel) mutable {
-        return read_undo(project, checkpoint, std::move(read), ask, skip, askAnyway, cancel);
+    bool askAnyway = false;  // something of the scene to ask about: no file is copied yet
+    if (!p.entries.empty()) {
+        const std::vector<std::size_t> differ = plan_change(model, p.entries, redo, world()).changed;
+        askAnyway = news(std::set<std::size_t>(differ.begin(), differ.end()), asked);
+    }
+    p.job.start("ai undo", [project = projectDir_, checkpoint = run.checkpointId, read = std::move(read), asked,
+                            skip = answer == AiChangeAnswer::Skip, askAnyway](const std::atomic<bool>& cancel) mutable {
+        return read_undo(project, checkpoint, std::move(read), asked, skip, askAnyway, cancel);
     });
     wake_in(0.03, "ai changes");
 }
@@ -421,9 +445,10 @@ void Editor::ai_changes_poll() {
     const std::shared_ptr<AiUndoRead> read = p.job.take();
     std::vector<std::size_t> entries = std::move(p.entries);
     std::map<std::size_t, std::string> files = std::move(p.files);
+    const std::set<std::size_t> asked = std::move(p.asked);
     if (!read || !engine_ || p.project != projectDir_) return;  // another project: what was read is dropped
     ai_change_finish(p.chat, p.item, std::move(entries), std::move(files), p.redo,
-                     static_cast<AiChangeAnswer>(p.answer), *read);
+                     static_cast<AiChangeAnswer>(p.answer), asked, *read);
 }
 
 void Editor::ai_change_refused(const std::vector<std::string>& refused) {
@@ -435,7 +460,7 @@ void Editor::ai_change_refused(const std::vector<std::string>& refused) {
 // The second half of an Undo, with everything looked at again: what was true at the press may not be any more.
 void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::vector<std::size_t> scene,
                               std::map<std::size_t, std::string> files, bool redo, AiChangeAnswer answer,
-                              const AiUndoRead& read) {
+                              const std::set<std::size_t>& asked, const AiUndoRead& read) {
     AiChat* chat = chat_.find(chatId);
     if (!engine_ || !chat || item >= chat->items.size() || chat->items[item].kind != ChatItem::Kind::Run) return;
     const ChatItem& run = chat->items[item];
@@ -464,11 +489,13 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
     changed.insert(read.changed.begin(), read.changed.end());
     for (const auto& w : who) changed.insert(w.first);
 
-    if (answer == AiChangeAnswer::Ask && !changed.empty()) {
+    // What differs from what the run left and the person has not been asked about: asked (again).
+    if (news(changed, asked)) {
         std::vector<std::size_t> all = std::move(scene);
         for (const auto& f : files) all.push_back(f.first);
         std::ranges::sort(all);
-        s.ask = {chatId, run.checkpointId, std::move(all), redo, ai_change_question(model, changed, who)};
+        std::string text = ai_change_question(model, changed, who);
+        s.ask = {chatId, run.checkpointId, std::move(all), std::move(changed), redo, std::move(text)};
         return;
     }
     // Looked only, and by now there is nothing to ask: prepare it.
@@ -476,7 +503,7 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
         std::vector<std::size_t> all = std::move(scene);
         for (const auto& f : files) all.push_back(f.first);
         std::ranges::sort(all);
-        return ai_change_apply(chatId, item, std::move(all), redo, answer);
+        return ai_change_apply(chatId, item, std::move(all), redo, answer, asked);
     }
     if (answer == AiChangeAnswer::Skip && !changed.empty()) {
         std::erase_if(scene, [&](std::size_t i) { return changed.contains(i); });
@@ -521,23 +548,25 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
     for (const auto& [group, staged] : read.staged) {
         if (held) break;  // something was taken or edited while the files were read: none is written
         const auto restored = checkpoint_commit_restore(*staged);
-        if (!restored.ok()) {
-            refused.push_back(restored.error().to_string());
-            continue;
-        }
-        wrote = true;
+        if (!restored.ok()) refused.push_back(restored.error().to_string());
         for (const std::size_t i : group) {
             const auto file = files.find(i);
             if (file == files.end()) continue;
-            wroteScene = wroteScene || file->second == sceneRel;
-            if (!redo) marks.safety[i] = restored.value().safetyId;
+            const auto in = std::ranges::find(staged->files, file->second, &CheckpointStaged::File::path);
+            // Not among them: it was already as the checkpoint has it. Among them: only if it was put in place.
+            if (in != staged->files.end() ? !in->done : !restored.ok()) continue;
+            if (in != staged->files.end()) {
+                wrote = true;
+                wroteScene = wroteScene || file->second == sceneRel;
+                if (!redo) marks.safety[i] = staged->restored.safetyId;
+            }
             done.push_back(i);
         }
     }
     if (wrote) {
         engine_->scripts().refresh_modules(true);
         project_files_changed();
-        if (wroteScene) reload_scene_from_disk(true);
+        if (wroteScene) reload_scene_from_disk(true, /*keepHistory=*/true);
     }
     for (const std::size_t i : done) {
         marks.set(i, redo ? ChangeMark::None : ChangeMark::Undone);
@@ -556,14 +585,31 @@ void Editor::ai_change_marks_follow(const ChangeMarkStep& step, bool forward) {
     ai_changes_state().store.patch_marks(step.checkpoint, std::move(marks));
 }
 
+// Is `rel` a file that work not saved yet (unsaved_things()) will write? Writing it now would be undone by that save.
 bool Editor::ai_has_unsaved_file(const std::string& rel) {
     const auto same = [&](const std::string& path) {
         return !path.empty() && project_relative(path, projectDir_) == rel;
     };
-    if (has_unsaved_scene() && same(scenePath_)) return true;
+    for (const auto& [scene, edits] : vehiclePanel_.edits)
+        if (same(scene)) return true;
+    if (has_unsaved_scene()) {
+        if (same(scenePath_)) return true;
+        for (const Entity e : world().terrain().entities())
+            if (const std::shared_ptr<TerrainHeights> h = world().terrain().find(e); h && h->any_unsaved())
+                if (same(h->source) || same(h->holesSource) || same(h->splat[0].source) || same(h->splat[1].source))
+                    return true;
+        if (cells_.any_dirty()) {
+            if (same(cells_.index_path())) return true;
+            for (const CellRow& row : cells_.rows(world(), 0.0, 0.0, CellEdit::kMaxLoaded))
+                if (row.dirty && same(row.scene)) return true;
+        }
+    }
     if (has_unsaved_dialogue() && same(dialogue_.model.path())) return true;
     if (has_unsaved_world_map() && same(worldMap_.openPath)) return true;
-    return graph_.model && graph_.model->dirty() && same(graph_.model->path());
+    if (graph_.model && graph_.model->dirty() && same(graph_.model->path())) return true;
+    const bool settings = (platformSettings_.loaded() && platformSettings_.dirty()) ||
+                          (!projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_));
+    return settings && rel == "factoria.json";
 }
 
 }  // namespace fa::editor

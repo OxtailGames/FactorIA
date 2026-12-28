@@ -89,22 +89,29 @@ struct Rig {
 
     // One run of the assistant: the player moves, a script changes and another appears.
     void run(i64 startedAt = 100) {
+        run_of(startedAt, [this] {
+            move("player", 5);
+            write("scripts/a.js", "let a = 2;\n// run\n");
+            write("scripts/new.js", "let n = 1;\n");
+        });
+    }
+    // A run that does `work`; `late` is what somebody does between the run's close and the reading of its files.
+    void run_of(i64 startedAt, const std::function<void()>& work, const std::function<void()>& late = {}) {
         const auto made = checkpoint_create(dir.generic_string(), "before");
         REQUIRE(made.ok());
         checkpoint = made.value().info.id;
         auto before = std::make_shared<const Json>(ed->snapshot_state());
-        move("player", 5);
-        write("scripts/a.js", "let a = 2;\n// run\n");
-        write("scripts/new.js", "let n = 1;\n");
+        work();
         auto diff = checkpoint_diff(dir.generic_string(), checkpoint);
         REQUIRE(diff.ok());
+        if (late) late();
         ed->ai_build_changes(checkpoint, before, std::make_shared<const Json>(ed->snapshot_state()), diff.value());
         ChatItem it;
         it.kind = ChatItem::Kind::Run;
         it.checkpointId = checkpoint;
         it.modified = diff.value().modified;
         it.added = diff.value().added;
-        it.sceneChanged = true;
+        it.sceneChanged = true;  // as the person's Revert would list it
         it.startedAt = startedAt;
         it.endedAt = startedAt + 10;
         item = ed->chat_.current().items.size();
@@ -139,6 +146,20 @@ struct Rig {
         return 0;
     }
     ChangeMark mark(const std::string& group) { return view().marks->of(entry(group)); }
+    std::vector<std::string> kids(const char* id) const {
+        std::vector<std::string> out;
+        for (const Entity e : ed->world().children(ed->world().find_by_id(id))) out.push_back(ed->world().id_of(e));
+        return out;
+    }
+    void spawn(const char* id, const char* parent) {
+        call("scene.spawn", Json{{"id", id}, {"name", id}, {"parent", parent}});
+    }
+    std::string parent_of(const char* id) const {
+        const Entity p = ed->world().parent(ed->world().find_by_id(id));
+        return ed->world().alive(p) ? ed->world().id_of(p) : std::string();
+    }
+    std::size_t checkpoints() const { return checkpoint_list(dir.generic_string()).size(); }
+
     void act(const std::string& group, const std::string& what) {
         ed->ai_change_act(item, entry(group), 1, what);
         settle();
@@ -314,4 +335,131 @@ TEST_CASE("ai change apply: a row's mark follows Ctrl+Z and Ctrl+Y") {
     r.settle();
     CHECK(r.x("player") == doctest::Approx(1.0));
     CHECK(r.mark("player") == ChangeMark::Undone);
+}
+
+TEST_CASE("ai change apply: a child the run removed or added comes back under its parent, at its place") {
+    Rig r;
+    r.spawn("c1", "bin");
+    r.spawn("c2", "bin");
+    SUBCASE("removed") {
+        r.run_of(100, [&] { r.call("scene.destroy", Json{{"id", "c1"}}); });
+        r.act("c1", "undo");
+        CHECK(r.kids("bin") == std::vector<std::string>{"c1", "c2"});
+        r.act("c1", "redo");
+        CHECK(r.kids("bin") == std::vector<std::string>{"c2"});
+    }
+    SUBCASE("added") {
+        r.run_of(100, [&] { r.spawn("c3", "bin"); });
+        r.act("c3", "undo");
+        CHECK(r.kids("bin") == std::vector<std::string>{"c1", "c2"});
+        r.act("c3", "redo");
+        CHECK(r.kids("bin") == std::vector<std::string>{"c1", "c2", "c3"});
+    }
+}
+
+TEST_CASE("ai change apply: undoing a group the run made keeps the entity it moved into it") {
+    Rig r;
+    r.run_of(100, [&] {
+        r.call("scene.spawn", Json{{"id", "group"}, {"name", "Group"}});
+        r.call("scene.set_parent", Json{{"id", "player"}, {"parent", "group"}});
+        r.spawn("leaf", "group");
+    });
+    r.act("group", "undo");
+    CHECK_FALSE(r.has("group"));
+    CHECK_FALSE(r.has("leaf"));  // made by the run too
+    REQUIRE(r.has("player"));
+    CHECK(r.parent_of("player").empty());
+    CHECK(r.x("player") == doctest::Approx(1.0));
+    r.ed->undo();
+    r.settle();
+    CHECK(r.parent_of("player") == "group");
+    CHECK(r.has("leaf"));
+}
+
+TEST_CASE("ai change apply: undoing files one by one does not push out the checkpoints of earlier runs") {
+    Rig r;
+    const auto first = checkpoint_create(r.dir.generic_string(), "an earlier run");
+    REQUIRE(first.ok());
+    r.run();
+    const std::size_t listed = r.checkpoints();
+    for (int i = 0; i < 20; ++i) {
+        r.act("scripts/a.js", "undo");
+        r.act("scripts/a.js", "redo");
+    }
+    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");
+    CHECK(r.checkpoints() == listed);
+    CHECK(checkpoint_diff(r.dir.generic_string(), first.value().info.id).ok());
+    CHECK(checkpoint_diff(r.dir.generic_string(), r.checkpoint).ok());
+}
+
+TEST_CASE("ai change apply: what changed after the question was shown is asked about again") {
+    Rig r;
+    r.run();
+    r.write("scripts/a.js", "// mine\n");
+    r.act_all("undo");
+    CHECK_FALSE(contains(r.view().question, "scripts/new.js"));
+    r.write("scripts/new.js", "// mine too\n");
+    r.act_all("overwrite");
+    CHECK(contains(r.view().question, "scripts/new.js"));
+    CHECK(r.read("scripts/a.js") == "// mine\n");  // nothing is written until the new one is answered
+    CHECK(r.read("scripts/new.js") == "// mine too\n");
+    r.act_all("overwrite");
+    CHECK(r.view().question.empty());
+    CHECK(r.read("scripts/a.js") == "let a = 1;\n");
+    CHECK_FALSE(r.exists("scripts/new.js"));
+}
+
+TEST_CASE("ai change apply: a file written after the run closed counts as changed since") {
+    Rig r;
+    r.run_of(
+        100, [&] { r.write("scripts/a.js", "let a = 2;\n"); },
+        [&] { r.write("scripts/a.js", "// written while the changes were read\n"); });
+    r.act("scripts/a.js", "undo");
+    CHECK(contains(r.view().question, "scripts/a.js"));
+    CHECK(r.read("scripts/a.js") == "// written while the changes were read\n");
+}
+
+TEST_CASE("ai change apply: a file that cannot be written is said, and the others are recorded") {
+    Rig r;
+    r.run();
+    stdfs::remove(r.dir / "scripts" / "a.js");
+    stdfs::create_directory(r.dir / "scripts" / "a.js");  // a folder where the file has to go
+    r.act_all("undo");
+    r.act_all("overwrite");
+    CHECK(contains(r.said(), "scripts/a.js"));
+    CHECK(r.mark("scripts/a.js") == ChangeMark::None);
+    CHECK_FALSE(r.exists("scripts/new.js"));
+    CHECK(r.mark("scripts/new.js") == ChangeMark::Undone);
+    CHECK(r.mark("player") == ChangeMark::Undone);
+}
+
+TEST_CASE("ai change apply: unsaved graphics settings hold factoria.json") {
+    Rig r;
+    CHECK_FALSE(r.ed->ai_has_unsaved_file("factoria.json"));
+    r.ed->graphicsDir_ = r.ed->projectDir_;
+    r.ed->graphicsWork_ = r.ed->graphicsSaved_;
+    r.ed->graphicsWork_.sharpness = 0.9;
+    CHECK(r.ed->ai_has_unsaved_file("factoria.json"));
+    CHECK_FALSE(r.ed->ai_has_unsaved_file("scripts/a.js"));
+}
+
+TEST_CASE("ai change apply: restoring the scene file keeps the undo history") {
+    Rig r;
+    r.ed->undo_.push_back(UndoEntry::snapshot(r.ed->snapshot_state()));  // a step of the person's
+    r.move("bin", 3);
+    r.call("scene.save", Json::object());
+    r.run_of(100, [&] {
+        std::string text = r.read("scenes/main.scene.json");
+        const std::size_t at = text.find("\"Bin\"");
+        REQUIRE(at != std::string::npos);
+        r.write("scenes/main.scene.json", text.replace(at, 5, "\"Box\""));
+    });
+    r.act("scenes/main.scene.json", "undo");
+    CHECK(r.view().question.empty());
+    CHECK(contains(r.read("scenes/main.scene.json"), "\"Bin\""));
+    CHECK(r.ed->undo_depth() == 2);
+    r.ed->undo();  // what was on screen before the file came back
+    r.ed->undo();  // and the person's own step
+    r.settle();
+    CHECK(r.x("bin") == doctest::Approx(0.0));
 }

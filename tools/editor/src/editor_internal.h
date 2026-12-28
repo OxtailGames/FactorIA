@@ -339,7 +339,9 @@ public:
     reload_imported_scene();  // an import a script made over the open scene: the viewport reads the file when the call ends
     void install_command_overrides();
     bool save_scene_now();
-    void reload_scene_from_disk(bool keepUndo = false);  // keepUndo: Ctrl+Z brings back what was on screen before
+    // keepUndo: Ctrl+Z brings back what was on screen before. keepHistory (with it): and the steps before that stay, for
+    // a file the person changed from inside the editor.
+    void reload_scene_from_disk(bool keepUndo = false, bool keepHistory = false);
     // `withCells` false: the cells carried in the snapshot ("$cells") are not put back (Play streams them by distance and suspends the
     // editor's cells); true: they come back, and the cells loaded since the snapshot stay as they are (cell_edit.h). `withCells`
     // false is also the start of Play: the terrains with edits are held in playTerrains_ and the game gets copies; true after that
@@ -2012,13 +2014,14 @@ public:
     // "keep", "undo", "redo", "open", "overwrite", "skip" or "cancel" on `count` entries from `first` of a run's item.
     void ai_change_act(std::size_t item, std::size_t first, std::size_t count, const std::string& act);
     enum class AiChangeAnswer { Ask, Overwrite, Skip };  // what to do with what changed since the run
+    // `asked`: the entries the person was already asked about; anything else that differs is asked about.
     void ai_change_apply(const std::string& chatId, std::size_t item, std::vector<std::size_t> entries, bool redo,
-                         AiChangeAnswer answer);
+                         AiChangeAnswer answer, const std::set<std::size_t>& asked = {});
     void ai_changes_poll();          // once a frame: the files of an Undo that were read are put in place
     bool ai_change_pending() const;  // an Undo of files is being prepared
     void ai_change_finish(const std::string& chatId, std::size_t item, std::vector<std::size_t> scene,
                           std::map<std::size_t, std::string> files, bool redo, AiChangeAnswer answer,
-                          const struct AiUndoRead& read);
+                          const std::set<std::size_t>& asked, const struct AiUndoRead& read);
     std::string ai_change_held(const std::string& rel);
     std::string ai_change_question(const struct ChangeModel& model, const std::set<std::size_t>& changed,
                                    const std::map<std::size_t, std::string>& who);

@@ -486,3 +486,49 @@ TEST_CASE(
     CHECK(all->kept.empty());
     CHECK(read_all(p.dir.path / ".mcp.json") == "{\"old\":1}\n");
 }
+
+TEST_CASE("checkpoint: restoring a few files at a time keeps a partial copy that neither lists nor crowds out others") {
+    Project p;
+    CommandRegistry reg;
+    register_tooling_commands(reg, p.dir.str());
+    const std::string id = reg.call("checkpoint.create").result["id"];
+    write_all(p.dir.path / "scripts/player.js", "changed\n");
+    write_all(p.dir.path / "scenes/main.scene.json", "{\"x\":1}\n");
+
+    std::string safety;
+    for (int i = 0; i < kCheckpointLimit + 5; ++i) {
+        auto there = checkpoint_stage_restore(p.dir.str(), id, {"scripts/player.js"});
+        REQUIRE(there.ok());
+        REQUIRE(checkpoint_commit_restore(*there).ok());
+        auto back = checkpoint_stage_restore(p.dir.str(), there->restored.safetyId, {"scripts/player.js"});
+        REQUIRE(back.ok());
+        REQUIRE(checkpoint_commit_restore(*back).ok());
+        safety = there->restored.safetyId;
+    }
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "changed\n");
+    CHECK(reg.call("checkpoint.list").result["checkpoints"].size() == 1);
+
+    // A partial copy says nothing about the other files: restoring it whole leaves them alone.
+    write_all(p.dir.path / "scripts/player.js", "later\n");
+    REQUIRE(reg.call("checkpoint.restore", Json::object({{"id", safety}})).ok);
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "changed\n");
+    CHECK(read_all(p.dir.path / "scenes/main.scene.json") == "{\"x\":1}\n");
+}
+
+TEST_CASE("checkpoint: a file that cannot be put in place fails the restore and says which others were") {
+    Project p;
+    CommandRegistry reg;
+    register_tooling_commands(reg, p.dir.str());
+    const std::string id = reg.call("checkpoint.create").result["id"];
+    write_all(p.dir.path / "scripts/player.js", "changed\n");
+    stdfs::remove(p.dir.path / "scenes/main.scene.json");
+    stdfs::create_directory(p.dir.path / "scenes/main.scene.json");  // a folder where the file has to go
+
+    auto staged = checkpoint_stage_restore(p.dir.str(), id, {"scripts/player.js", "scenes/main.scene.json"});
+    REQUIRE(staged.ok());
+    const auto done = checkpoint_commit_restore(*staged);
+    REQUIRE_FALSE(done.ok());
+    CHECK(done.error().message.find("scenes/main.scene.json") != std::string::npos);
+    for (const CheckpointStaged::File& f : staged->files) CHECK(f.done == (f.path == "scripts/player.js"));
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 1;\n");
+}

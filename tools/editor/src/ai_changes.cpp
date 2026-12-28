@@ -305,11 +305,28 @@ struct Builder {
         for (const std::string& name : names) component(name, find(a, name), find(b, name));
     }
 
-    void whole_entity(const std::string& id, const Json& json, bool added) {
+    // The entities below `json` that `other` has too: the topmost ones.
+    static void shared_below(const Json& json, const Flat& other, std::vector<std::string>& out, int depth) {
+        const Json& kids = member(json, "children");
+        if (!kids.is_array() || depth > 256) return;
+        for (const Json& k : kids) {
+            const std::string id = string_member(k, "id");
+            if (!id.empty() && other.byId.count(id))
+                out.push_back(id);
+            else
+                shared_below(k, other, out, depth + 1);
+        }
+    }
+
+    void whole_entity(const std::string& id, const Node& node, bool added) {
+        const Json& json = *node.json;
         open({false, false, id, "", entity_label(before, after, id)});
         Change c;
         c.kind = added ? ChangeKind::EntityAdded : ChangeKind::EntityRemoved;
         c.count = components_in(json, c.children);
+        c.parent = node.parent;
+        c.index = node.index;
+        shared_below(json, added ? before : after, c.others, 0);
         (added ? c.after : c.before) = json;
         add(std::move(c));
         close();
@@ -330,7 +347,7 @@ struct Builder {
             const auto it = before.byId.find(*id);
             if (it == before.byId.end()) {
                 // Inside another new entity it is part of that one.
-                if (is_.parent.empty() || before.byId.count(is_.parent)) whole_entity(*id, *is_.json, true);
+                if (is_.parent.empty() || before.byId.count(is_.parent)) whole_entity(*id, is_, true);
                 continue;
             }
             open({false, false, *id, "", entity_label(before, after, *id)});
@@ -341,7 +358,7 @@ struct Builder {
             if (stopped(cancel)) return;
             const Node& was_ = before.byId.at(*id);
             if (after.byId.count(*id)) continue;
-            if (was_.parent.empty() || after.byId.count(was_.parent)) whole_entity(*id, *was_.json, false);
+            if (was_.parent.empty() || after.byId.count(was_.parent)) whole_entity(*id, was_, false);
         }
     }
 
@@ -378,6 +395,8 @@ struct Builder {
         std::string a, b, hashBefore;
         const bool hadBefore = read(f.before, c.sizeBefore, a, hashBefore);
         const bool hasAfter = read(f.after, c.sizeAfter, b, c.hashAfter);
+        // What Undo compares with is what the run left, not what is there by the time this runs.
+        if (hasAfter && !f.hash.empty()) c.hashAfter = f.hash;
         const bool whole = a.size() <= limits.textBytes && b.size() <= limits.textBytes;
         const bool textual = (hadBefore || f.state == ChangeFileState::Added) &&
                              (hasAfter || f.state == ChangeFileState::Deleted) && whole &&
@@ -569,6 +588,9 @@ Json change_model_json(const ChangeModel& m) {
             if (c.colour) j["colour"] = true;
             if (c.count) j["count"] = c.count;
             if (c.children) j["children"] = c.children;
+            if (!c.parent.empty()) j["parent"] = c.parent;
+            if (c.index) j["index"] = c.index;
+            if (!c.others.empty()) j["others"] = c.others;
             if (c.kind == ChangeKind::File) {
                 j["state"] = kStates[static_cast<int>(c.file)];
                 j["text"] = c.text;
@@ -632,6 +654,11 @@ ChangeModel change_model_from_json(const Json& j) {
             c.colour = bool_member(cj, "colour");
             c.count = int_member(cj, "count");
             c.children = int_member(cj, "children");
+            c.parent = string_member(cj, "parent");
+            c.index = int_member(cj, "index");
+            if (const Json& others = member(cj, "others"); others.is_array())
+                for (const Json& o : others)
+                    if (o.is_string()) c.others.push_back(o.get<std::string>());
             c.file = static_cast<ChangeFileState>(std::max(0, index_of(kStates, string_member(cj, "state"))));
             c.text = bool_member(cj, "text");
             c.linesAdded = int_member(cj, "linesAdded");
@@ -713,6 +740,78 @@ Json without_existing(const Json& entity, const World& world) {
     return out;
 }
 
+// `entity` without the named entities below it.
+Json without(const Json& entity, const std::vector<std::string>& ids, int depth = 0) {
+    Json out = entity;
+    const Json& kids = member(entity, "children");
+    if (!kids.is_array() || depth > 256) return out;
+    Json keep = Json::array();
+    for (const Json& k : kids)
+        if (std::find(ids.begin(), ids.end(), string_member(k, "id")) == ids.end())
+            keep.push_back(without(k, ids, depth + 1));
+    if (keep.empty())
+        out.erase("children");
+    else
+        out["children"] = std::move(keep);
+    return out;
+}
+
+void ids_of(const Json& entity, std::set<std::string>& out, int depth = 0) {
+    if (const std::string id = string_member(entity, "id"); !id.empty()) out.insert(id);
+    const Json& kids = member(entity, "children");
+    if (kids.is_array() && depth <= 256)
+        for (const Json& k : kids) ids_of(k, out, depth + 1);
+}
+
+bool is_below(const World& world, Entity e, Entity ancestor) {
+    for (Entity p = world.parent(e); world.alive(p); p = world.parent(p))
+        if (p == ancestor) return true;
+    return false;
+}
+
+// Before an entity is destroyed: what is inside it and was not made by the run goes back where it was before the run
+// (or, when that place is gone, beside it). Without this, undoing a group the run made would take what it grouped.
+void move_out(const ChangeModel& m, bool redo, const World& world, const std::vector<std::size_t>& doomed,
+              const std::set<std::string>& spawned, std::vector<ChangeStep>& moves, ChangePlan& plan) {
+    std::set<std::string> moved;
+    for (const ChangeStep& s : moves) moved.insert(string_member(s.args, "id"));
+    for (const std::size_t i : doomed) {
+        const Change& c = m.changes[i];
+        const Entity root = world.find_by_id(m.groups[c.group].entity);
+        for (const std::string& id : c.others) {
+            const Entity e = world.find_by_id(id);
+            if (!world.alive(e) || moved.count(id) || !is_below(world, e, root)) continue;
+            std::size_t entry = m.changes.size();  // the row of its move
+            for (std::size_t k = 0; k < m.changes.size(); ++k)
+                if (m.changes[k].kind == ChangeKind::EntityMoved && m.changes[k].group < m.groups.size() &&
+                    m.groups[m.changes[k].group].entity == id) {
+                    entry = k;
+                    break;
+                }
+            Json args = Json::object({{"id", id}});
+            const Json* target =
+                entry < m.changes.size() ? &(redo ? m.changes[entry].after : m.changes[entry].before) : nullptr;
+            const std::string to = target ? string_member(*target, "parent") : std::string();
+            const Entity np = to.empty() ? kNullEntity : world.find_by_id(to);
+            if (target && (to.empty() || spawned.count(to) || (world.alive(np) && np != e && !is_below(world, np, e) &&
+                                                               np != root && !is_below(world, np, root)))) {
+                args["parent"] = to;
+                args["keepWorldTransform"] = false;
+                const int index = int_member(*target, "index");
+                if (world.alive(np) && static_cast<std::size_t>(index) <= world.children(np).size())
+                    args["index"] = index;
+                plan.scene.push_back(entry);
+            } else {
+                const Entity beside = world.parent(root);
+                args["parent"] = world.alive(beside) ? world.id_of(beside) : std::string();
+                args["keepWorldTransform"] = true;
+            }
+            moved.insert(id);
+            moves.push_back({"scene.set_parent", std::move(args)});
+        }
+    }
+}
+
 Json entity_now(const World& world, Entity e) {
     EntityJsonOptions o;
     o.prefabs = PrefabSave::Marks;
@@ -727,6 +826,8 @@ ChangePlan plan_change(const ChangeModel& m, std::span<const std::size_t> entrie
     // Fields of one component go in one call: (entity, component) -> its step.
     std::map<std::pair<std::string, std::string>, std::size_t> setOf;
     std::set<std::string> spawned;
+    std::map<std::string, std::size_t> added;  // parent -> children the steps before give it
+    std::vector<std::size_t> doomed;           // entries whose entity is destroyed
     const auto set = [&](const std::string& id, const std::string& component, const Json& fields) {
         const auto [it, fresh] = setOf.try_emplace({id, component}, sets.size());
         if (fresh) {
@@ -765,23 +866,35 @@ ChangePlan plan_change(const ChangeModel& m, std::span<const std::size_t> entrie
         if (c.kind == ChangeKind::EntityAdded || c.kind == ChangeKind::EntityRemoved) {
             if (makes(c)) {
                 if (there) {
-                    if (entity_now(world, e) == target) {
+                    if (without(entity_now(world, e), c.others) == without(target, c.others)) {
                         plan.scene.push_back(i);
                     } else {
                         plan.impossible.push_back(i);  // an entity with this id is in the scene now
                     }
                     continue;
                 }
+                const Entity p = c.parent.empty() ? kNullEntity : world.find_by_id(c.parent);
+                if (!c.parent.empty() && !world.alive(p) && !spawned.count(c.parent)) {
+                    plan.impossible.push_back(i);  // what it hung from is gone
+                    continue;
+                }
                 Json args = Json::object({{"entity", without_existing(target, world)}});
-                spawned.insert(g.entity);
+                if (!c.parent.empty()) {
+                    // Back in its place among its siblings, when the parent has that many by then.
+                    args["parent"] = c.parent;
+                    const std::size_t has = (world.alive(p) ? world.children(p).size() : 0) + added[c.parent]++;
+                    if (static_cast<std::size_t>(c.index) <= has) args["index"] = c.index;
+                }
+                ids_of(args["entity"], spawned);
                 spawns.push_back({"scene.spawn", std::move(args)});
             } else {
                 if (!there) {
                     plan.scene.push_back(i);
                     continue;
                 }
-                if (entity_now(world, e) != left) plan.changed.push_back(i);
+                if (without(entity_now(world, e), c.others) != without(left, c.others)) plan.changed.push_back(i);
                 destroys.push_back({"scene.destroy", Json::object({{"id", g.entity}})});
+                doomed.push_back(i);
             }
             plan.scene.push_back(i);
             continue;
@@ -848,6 +961,9 @@ ChangePlan plan_change(const ChangeModel& m, std::span<const std::size_t> entrie
             set(g.entity, c.component, target);
         }
     }
+    move_out(m, redo, world, doomed, spawned, moves, plan);
+    std::ranges::sort(plan.scene);
+    plan.scene.erase(std::unique(plan.scene.begin(), plan.scene.end()), plan.scene.end());
     for (std::vector<ChangeStep>* list : {&spawns, &moves, &sets, &removals, &destroys})
         for (ChangeStep& s : *list) plan.steps.push_back(std::move(s));
     return plan;

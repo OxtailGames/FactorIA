@@ -583,10 +583,8 @@ int ai_code_tokens(std::string_view lang, std::string_view line, int state, std:
 
 AiChanges AiConversation::changes_of(const ChatItem& c, std::uint32_t index) const {
     if (!changes_ || c.kind != ChatItem::Kind::Run || c.checkpointId.empty()) return {};
-    if (index != lastRun_) {
-        const auto it = openRuns_.find(index);
-        if (it == openRuns_.end() || !it->second) return {};
-    }
+    // Asked for the last run, and for one the person unfolded, folded or acted on: folded, it keeps its marks.
+    if (index != lastRun_ && !openRuns_.contains(index) && !acted_.contains(index)) return {};
     return changes_(c);
 }
 
@@ -702,7 +700,7 @@ void AiConversation::build_run(const ChatItem& c, std::uint32_t index, AiBlock h
     const auto user = openRuns_.find(index);
     if (!of.model || of.model->changes.empty()) {
         // The names of the files, as ever. A run whose model was not asked for yet can be unfolded to ask.
-        const bool asked = index == lastRun_ || (user != openRuns_.end() && user->second);
+        const bool asked = index == lastRun_ || user != openRuns_.end() || acted_.contains(index);
         if (changes_ && !c.checkpointId.empty() && !asked) head.folds = true;
         head.open = head.folds && user != openRuns_.end() && user->second;
         if (head.files) head.text = file_lines(c, head.open);
@@ -892,6 +890,7 @@ bool AiConversation::sync(const std::vector<ChatItem>& items, std::size_t budget
         const std::size_t end = items_[items.size()].first;
         openItems_.erase(openItems_.lower_bound(static_cast<std::uint32_t>(items.size())), openItems_.end());
         openRuns_.erase(openRuns_.lower_bound(static_cast<std::uint32_t>(items.size())), openRuns_.end());
+        acted_.erase(acted_.lower_bound(static_cast<std::uint32_t>(items.size())), acted_.end());
         toggled_.erase(toggled_.lower_bound(std::uint64_t(items.size()) << 32), toggled_.end());
         blocks_.resize(end);
         items_.resize(items.size());
@@ -976,6 +975,7 @@ void AiConversation::clear() {
     asks_.clear();
     openItems_.clear();
     openRuns_.clear();
+    acted_.clear();
     toggled_.clear();
     lastRun_ = UINT32_MAX;
     askBlocks_ = 0;

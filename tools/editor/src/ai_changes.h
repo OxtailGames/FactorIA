@@ -53,6 +53,11 @@ struct Change {
     std::string hashAfter;  // of what the run left ("" = it deleted the file)
     std::vector<ChangeLine> lines;
     bool linesCut = false;  // the diff was longer than what is kept
+    // EntityAdded and EntityRemoved: where it hangs ("" = at the root) and its place there, and the entities inside it
+    // that are in the scene without it too (the run moved them in or out): destroying it moves those out first.
+    std::string parent;
+    int index = 0;
+    std::vector<std::string> others;
 };
 
 // Entries of one entity, of the scene's settings or of one file: `count` entries from `first`.
@@ -108,6 +113,7 @@ struct ChangeFile {
     std::string path;  // project-relative, UTF-8
     ChangeFileState state = ChangeFileState::Modified;
     std::filesystem::path before, after;  // where their bytes are (empty = there is none)
+    std::string hash;                     // of `after` when the run was closed ("" = taken when it is read)
 };
 
 struct ChangeSource {

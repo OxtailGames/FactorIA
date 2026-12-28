@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,6 +43,7 @@ struct CheckpointDiff {
     std::vector<std::string> modified;  // in both, content differs
     std::vector<std::string> added;     // exist now, not in the checkpoint
     std::vector<std::string> deleted;   // in the checkpoint, gone now
+    std::map<std::string, std::string> hashes;  // of `modified` and `added`: the SHA-256 each had when compared
     bool empty() const { return modified.empty() && added.empty() && deleted.empty(); }
 };
 
@@ -73,26 +75,32 @@ Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, con
                                               const std::optional<std::vector<std::string>>& only = std::nullopt,
                                               bool includeAiConfig = false);
 
-// A restore in two steps, for a caller that must not wait for the disk on its own thread. The first does everything that
-// reads (the scan, the safety checkpoint) and copies what will be written into .factoria/checkpoints/staging; the
-// second only renames those files into place, so it takes the same time whatever their size.
+// A restore of a few files in two steps, for a caller that must not wait for the disk on its own thread. The first does
+// everything that reads and copies what will be written into .factoria/checkpoints/staging; the second only renames
+// those files into place, so it takes the same time whatever their size.
 struct CheckpointStaged {
     struct File {
+        std::string path;                      // project-relative, forward slashes
         std::filesystem::path target, staged;  // staged empty: the target is removed
         bool existed = false;                  // and what the target was when this was made
         std::uint64_t size = 0;
         std::int64_t modified = 0;
+        std::string hash;   // SHA-256 of what was there ("" = no file)
+        bool done = false;  // put in place by checkpoint_commit_restore
     };
     std::filesystem::path root;
-    std::vector<File> files;
+    std::vector<File> files;      // those that differ from the checkpoint
     CheckpointRestored restored;  // what putting it in place does
     std::shared_ptr<void> hold;   // removes what was not put in place when the last copy goes
 };
-// Changes no file of the project. The arguments are those of checkpoint_restore.
+// Changes no file of the project. `paths`, `includeAiConfig`: as `only` of checkpoint_restore. The safety checkpoint it
+// makes (restored.safetyId) holds these paths only: restoring it takes this back and touches nothing else. Such partial
+// checkpoints are not listed and are not counted against kCheckpointLimit, so restoring one file at a time never
+// pushes out the checkpoints of whole projects.
 Result<CheckpointStaged> checkpoint_stage_restore(const std::string& projectDir, const std::string& id,
-                                                  const std::optional<std::vector<std::string>>& only = std::nullopt,
-                                                  bool includeAiConfig = false);
-// Puts a staged restore in place. Fails, having changed nothing, when a file is no longer as it was when staged.
+                                                  const std::vector<std::string>& paths, bool includeAiConfig = false);
+// Puts a staged restore in place. Fails, having changed nothing, when a file is no longer as it was when staged; a file
+// that then cannot be written or removed is also a failure, and `done` says which others were.
 Result<CheckpointRestored> checkpoint_commit_restore(CheckpointStaged& staged);
 
 // checkpoint.{create,list,diff,read,restore}

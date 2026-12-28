@@ -46,6 +46,10 @@ struct Manifest {
     CheckpointInfo info;
     std::int64_t seq = 0;
     FileMap files;
+    // A partial checkpoint holds only these paths, as they were (one of them without a file = it did not exist). Made
+    // before a restore of a few files; it is counted apart and not listed.
+    bool partial = false;
+    std::set<std::string> paths;
 };
 
 stdfs::path root_dir(const std::string& projectDir) { return stdfs::absolute(projectDir).lexically_normal(); }
@@ -221,8 +225,10 @@ Scan scan_project(const std::string& projectDir, bool store) {
 Json manifest_json(const Manifest& m) {
     Json files = Json::object();
     for (const auto& [path, e] : m.files) files[path] = Json::object({{"hash", e.hash}, {"size", e.size}});
-    return Json::object(
+    Json out = Json::object(
         {{"id", m.info.id}, {"label", m.info.label}, {"created", m.info.created}, {"seq", m.seq}, {"files", files}});
+    if (m.partial) out["paths"] = m.paths;
+    return out;
 }
 
 bool load_manifest(const stdfs::path& file, Manifest& m) {
@@ -236,6 +242,11 @@ bool load_manifest(const stdfs::path& file, Manifest& m) {
     m.info.created = j.value("created", std::int64_t{0});
     m.seq = j.value("seq", std::int64_t{0});
     m.files.clear();
+    m.paths.clear();
+    m.partial = j.contains("paths") && j["paths"].is_array();
+    if (m.partial)
+        for (const Json& path : j["paths"])
+            if (path.is_string()) m.paths.insert(path.get<std::string>());
     for (auto it = j["files"].begin(); it != j["files"].end(); ++it) {
         if (!it.value().is_object() || !it.value().contains("hash") || !it.value()["hash"].is_string()) continue;
         m.files[it.key()] = {it.value()["hash"].get<std::string>(), it.value().value("size", std::uint64_t{0})};
@@ -261,15 +272,19 @@ std::vector<Manifest> load_all(const std::string& projectDir) {  // newest first
     return out;
 }
 
+// Partial checkpoints hold a few files each: many more of them are kept.
+constexpr int kPartialLimit = 500;
+
 // Keeps the newest kCheckpointLimit manifests (and `keepId`), then deletes the objects no manifest uses.
 void prune(const std::string& projectDir, const std::string& keepId) {
     const stdfs::path store = store_dir(projectDir);
     std::error_code ec;
-    int kept = 0;
+    int kept = 0, partials = 0;
     std::set<std::string> used;
     for (const Manifest& m : load_all(projectDir)) {
-        if (kept < kCheckpointLimit || m.info.id == keepId) {
-            ++kept;
+        int& count = m.partial ? partials : kept;
+        if (count < (m.partial ? kPartialLimit : kCheckpointLimit) || m.info.id == keepId) {
+            ++count;
             for (const auto& [p, e] : m.files) used.insert(e.hash);
         } else {
             fs::remove_file(store / (m.info.id + ".json"), ec);
@@ -304,6 +319,11 @@ std::string make_id(std::int64_t created, std::int64_t seq) {
     return std::string(buf) + "-" + std::to_string(seq);
 }
 
+void keep_only(CheckpointDiff& d, const std::set<std::string>& paths) {
+    for (std::vector<std::string>* list : {&d.modified, &d.added, &d.deleted})
+        std::erase_if(*list, [&](const std::string& rel) { return !paths.contains(rel); });
+}
+
 CheckpointDiff diff_maps(const FileMap& then, const FileMap& now) {
     CheckpointDiff d;
     for (const auto& [path, e] : now) {
@@ -312,6 +332,9 @@ CheckpointDiff diff_maps(const FileMap& then, const FileMap& now) {
             d.added.push_back(path);
         else if (it->second.hash != e.hash)
             d.modified.push_back(path);
+        else
+            continue;
+        d.hashes[path] = e.hash;
     }
     for (const auto& [path, e] : then)
         if (!now.count(path)) d.deleted.push_back(path);
@@ -388,7 +411,8 @@ Result<CheckpointCreated> checkpoint_create(const std::string& projectDir, const
 std::vector<CheckpointInfo> checkpoint_list(const std::string& projectDir) {
     std::lock_guard<std::mutex> lock(g_mutex);
     std::vector<CheckpointInfo> out;
-    for (const Manifest& m : load_all(projectDir)) out.push_back(m.info);
+    for (const Manifest& m : load_all(projectDir))
+        if (!m.partial) out.push_back(m.info);
     return out;
 }
 
@@ -400,7 +424,9 @@ Result<CheckpointDiff> checkpoint_diff(const std::string& projectDir, const std:
     if (!scan.error.empty())
         return Error{"Cannot compare with the checkpoint: " + scan.error + ".",
                      "Close whatever holds the file open and try again."};
-    return diff_maps(m.files, scan.files);
+    CheckpointDiff d = diff_maps(m.files, scan.files);
+    if (m.partial) keep_only(d, m.paths);
+    return d;
 }
 
 namespace {
@@ -411,65 +437,6 @@ Error unknown_path(const std::string& id, const std::string& path, const FileMap
             "Paths are relative to the project folder with forward slashes, e.g. scripts/player.js. checkpoint.diff "
             "{id} lists what changed since."};
 }
-// What a restore will do, its safety checkpoint made; g_mutex held.
-struct RestorePlan {
-    Manifest target;
-    CheckpointDiff changes;
-    std::vector<std::string> toWrite, kept;
-    CheckpointCreated safety;
-};
-
-Result<RestorePlan> plan_restore_locked(const std::string& projectDir, const std::string& id,
-                                        const std::optional<std::vector<std::string>>& only, bool includeAiConfig) {
-    Manifest target;
-    if (!find_manifest(projectDir, id, target)) return unknown_id(projectDir, id);
-    const stdfs::path root = root_dir(projectDir);
-    const stdfs::path store = store_dir(projectDir);
-    std::error_code ec;
-
-    // Every object the restore needs must be there before anything on disk changes.
-    Scan before = scan_project(projectDir, false);
-    if (!before.error.empty())
-        return Error{"Cannot restore: " + before.error + ".", "Close whatever holds the file open and try again."};
-    CheckpointDiff changes = diff_maps(target.files, before.files);
-    if (only) {
-        const std::set<std::string> wanted(only->begin(), only->end());
-        for (std::vector<std::string>* list : {&changes.modified, &changes.added, &changes.deleted})
-            std::erase_if(*list, [&](const std::string& rel) { return !wanted.contains(rel); });
-    }
-    // The configuration of the user's AI tools stays as it is unless the caller is the user: a restore an agent runs would
-    // otherwise bring back or delete what says which programs those tools may start. Judged on the file it really is (a
-    // folder that became a link since the checkpoint).
-    std::vector<std::string> kept;
-    for (std::vector<std::string>* list : {&changes.modified, &changes.added, &changes.deleted})
-        std::erase_if(*list, [&](const std::string& rel) {
-            if (includeAiConfig) return false;
-            auto p = fs::resolve_for_write_in(root, fs::WriteRoot::Project, rel, /*allowAnywhere=*/false,
-                                              fs::ManagedFolders::AllowExceptAiConfig);
-            const bool keep =
-                fs::is_ai_config_path(rel) || (!p.ok() && fs::path_error_code(p.error()) == "managed_path_denied");
-            if (keep) kept.push_back(rel);
-            return keep;
-        });
-    std::sort(kept.begin(), kept.end());
-    std::vector<std::string> toWrite = changes.modified;
-    toWrite.insert(toWrite.end(), changes.deleted.begin(), changes.deleted.end());
-    for (const std::string& rel : toWrite) {
-        if (!safe_rel(rel))
-            return Error{"Checkpoint '" + id + "' lists the path '" + rel + "', which is not inside the project.",
-                         "The manifest in .factoria/checkpoints was edited; delete it."};
-        if (!stdfs::exists(object_path(store, target.files[rel].hash), ec))
-            return Error{"Checkpoint '" + id + "' is damaged: the saved content of '" + rel +
-                             "' is missing from .factoria/checkpoints/objects.",
-                         "Nothing was changed. Restore a different checkpoint (checkpoint.list)."};
-    }
-
-    // The automatic checkpoint that lets the user take this restore back.
-    auto safety = create_locked(projectDir, "Before restoring " + target.info.label, id);
-    if (!safety.ok()) return safety.error();
-    return RestorePlan{std::move(target), std::move(changes), std::move(toWrite), std::move(kept), safety.value()};
-}
-
 }  // namespace
 
 Result<std::string> checkpoint_read(const std::string& projectDir, const std::string& id, const std::string& path) {
@@ -513,23 +480,60 @@ Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, con
                                               const std::optional<std::vector<std::string>>& only,
                                               bool includeAiConfig) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    auto planned = plan_restore_locked(projectDir, id, only, includeAiConfig);
-    if (!planned.ok()) return planned.error();
-    auto& [target, changes, toWrite, kept, safety] = planned.value();
+    Manifest target;
+    if (!find_manifest(projectDir, id, target)) return unknown_id(projectDir, id);
     const stdfs::path root = root_dir(projectDir);
     const stdfs::path store = store_dir(projectDir);
     std::error_code ec;
+
+    // Every object the restore needs must be there before anything on disk changes.
+    Scan before = scan_project(projectDir, false);
+    if (!before.error.empty())
+        return Error{"Cannot restore: " + before.error + ".", "Close whatever holds the file open and try again."};
+    CheckpointDiff changes = diff_maps(target.files, before.files);
+    if (target.partial) keep_only(changes, target.paths);  // it says nothing about the other files
+    if (only) keep_only(changes, std::set<std::string>(only->begin(), only->end()));
+    // The configuration of the user's AI tools stays as it is unless the caller is the user: a restore an agent runs would
+    // otherwise bring back or delete what says which programs those tools may start. Judged on the file it really is (a
+    // folder that became a link since the checkpoint).
+    std::vector<std::string> kept;
+    for (std::vector<std::string>* list : {&changes.modified, &changes.added, &changes.deleted})
+        std::erase_if(*list, [&](const std::string& rel) {
+            if (includeAiConfig) return false;
+            auto p = fs::resolve_for_write_in(root, fs::WriteRoot::Project, rel, /*allowAnywhere=*/false,
+                                              fs::ManagedFolders::AllowExceptAiConfig);
+            const bool keep =
+                fs::is_ai_config_path(rel) || (!p.ok() && fs::path_error_code(p.error()) == "managed_path_denied");
+            if (keep) kept.push_back(rel);
+            return keep;
+        });
+    std::sort(kept.begin(), kept.end());
+    std::vector<std::string> toWrite = changes.modified;
+    toWrite.insert(toWrite.end(), changes.deleted.begin(), changes.deleted.end());
+    for (const std::string& rel : toWrite) {
+        if (!safe_rel(rel))
+            return Error{"Checkpoint '" + id + "' lists the path '" + rel + "', which is not inside the project.",
+                         "The manifest in .factoria/checkpoints was edited; delete it."};
+        if (!stdfs::exists(object_path(store, target.files[rel].hash), ec))
+            return Error{"Checkpoint '" + id + "' is damaged: the saved content of '" + rel +
+                             "' is missing from .factoria/checkpoints/objects.",
+                         "Nothing was changed. Restore a different checkpoint (checkpoint.list)."};
+    }
+
+    // The automatic checkpoint that lets the user take this restore back.
+    auto safety = create_locked(projectDir, "Before restoring " + target.info.label, id);
+    if (!safety.ok()) return safety.error();
 
     for (const std::string& rel : toWrite) {
         std::string bytes;
         if (!read_bytes(object_path(store, target.files[rel].hash), bytes))
             return Error{"Cannot read the saved content of '" + rel + "'.",
-                         "Restore the safety checkpoint '" + safety.info.id + "' to undo the partial restore."};
+                         "Restore the safety checkpoint '" + safety.value().info.id + "' to undo the partial restore."};
         std::string err;
         if (!write_atomic(root / rel, bytes.data(), bytes.size(), &err))
             return Error{"Cannot restore '" + rel + "': " + err + ".",
-                         "Close whatever holds the file open and try again; the safety checkpoint '" + safety.info.id +
-                             "' holds the state before this restore."};
+                         "Close whatever holds the file open and try again; the safety checkpoint '" +
+                             safety.value().info.id + "' holds the state before this restore."};
     }
     for (const std::string& rel : changes.added) {
         if (!safe_rel(rel)) continue;
@@ -544,53 +548,106 @@ Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, con
     // The restore changed files; refresh the stat cache so a diff right after is exact.
     scan_project(projectDir, false);
     prune(projectDir, id);
-    return CheckpointRestored{std::move(changes), safety.info.id, std::move(kept)};
+    return CheckpointRestored{std::move(changes), safety.value().info.id, std::move(kept)};
 }
 
+namespace {
+
+bool hash_file(const stdfs::path& p, std::string& bytes, std::string& hash) {
+    if (!read_bytes(p, bytes)) return false;
+    Sha256 sha;
+    sha.update(bytes.data(), bytes.size());
+    hash = sha.finish_hex();
+    return true;
+}
+
+}  // namespace
+
 Result<CheckpointStaged> checkpoint_stage_restore(const std::string& projectDir, const std::string& id,
-                                                  const std::optional<std::vector<std::string>>& only,
-                                                  bool includeAiConfig) {
+                                                  const std::vector<std::string>& paths, bool includeAiConfig) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    auto planned = plan_restore_locked(projectDir, id, only, includeAiConfig);
-    if (!planned.ok()) return planned.error();
-    RestorePlan& p = planned.value();
+    Manifest target;
+    if (!find_manifest(projectDir, id, target)) return unknown_id(projectDir, id);
     const stdfs::path store = store_dir(projectDir);
+    std::error_code ec;
     CheckpointStaged out;
     out.root = root_dir(projectDir);
-    const stdfs::path dir = store / "staging" / p.safety.info.id;
-    std::error_code ec;
+
+    // What is there now is what the safety checkpoint holds. Only these files are read, not the whole project.
+    Manifest safety;
+    safety.partial = true;
+    safety.info.label = "Before restoring " + target.info.label;
+    safety.info.created =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    for (const Manifest& m : load_all(projectDir)) safety.seq = std::max(safety.seq, m.seq);
+    safety.info.id = make_id(safety.info.created, ++safety.seq);
+    const stdfs::path dir = store / "staging" / safety.info.id;
     stdfs::create_directories(dir, ec);
     out.hold = std::shared_ptr<void>(nullptr, [dir](void*) {
         std::error_code gone;
         stdfs::remove_all(dir, gone);
     });
-    const auto stamp = [](CheckpointStaged::File& f) {
-        std::error_code e;
-        f.existed = stdfs::is_regular_file(f.target, e);
-        if (!f.existed) return;
-        f.size = stdfs::file_size(f.target, e);
-        f.modified = mtime_ns(f.target, e);
-    };
-    for (const std::string& rel : p.toWrite) {
+
+    for (const std::string& rel : std::set<std::string>(paths.begin(), paths.end())) {
+        if (!safe_rel(rel))
+            return Error{"'" + rel + "' is not a path inside the project.", "Pass project-relative paths."};
+        if (target.partial && !target.paths.contains(rel)) continue;
+        if (!includeAiConfig) {
+            auto p = fs::resolve_for_write_in(out.root, fs::WriteRoot::Project, rel, /*allowAnywhere=*/false,
+                                              fs::ManagedFolders::AllowExceptAiConfig);
+            if (fs::is_ai_config_path(rel) || (!p.ok() && fs::path_error_code(p.error()) == "managed_path_denied")) {
+                out.restored.kept.push_back(rel);
+                continue;
+            }
+        }
         CheckpointStaged::File f;
+        f.path = rel;
         f.target = out.root / stdfs::path(rel);
-        f.staged = dir / std::to_string(out.files.size());
-        stamp(f);
-        std::string bytes, err;
-        if (!read_bytes(object_path(store, p.target.files[rel].hash), bytes))
-            return Error{"Cannot read the saved content of '" + rel + "'.", "Nothing was changed."};
-        if (!write_atomic(f.staged, bytes.data(), bytes.size(), &err))
-            return Error{"Cannot prepare '" + rel + "': " + err + ".", "Nothing was changed; check the disk space."};
+        // The stamp first: a write after it is caught when the file is put in place.
+        f.existed = stdfs::is_regular_file(f.target, ec);
+        if (f.existed) {
+            f.size = stdfs::file_size(f.target, ec);
+            f.modified = mtime_ns(f.target, ec);
+        }
+        std::string now;
+        if (f.existed && !hash_file(f.target, now, f.hash))
+            return Error{"Cannot read '" + rel + "'.", "Close whatever holds the file open and try again."};
+        const auto then = target.files.find(rel);
+        if (then == target.files.end() ? !f.existed : f.existed && then->second.hash == f.hash) continue;
+        if (f.existed) {
+            const stdfs::path object = object_path(store, f.hash);
+            std::string err;
+            if (!stdfs::exists(object, ec)) {
+                stdfs::create_directories(object.parent_path(), ec);
+                if (!write_atomic(object, now.data(), now.size(), &err))
+                    return Error{"Cannot keep a copy of '" + rel + "': " + err + ".",
+                                 "Nothing was changed; check the disk space."};
+            }
+            safety.files[rel] = {f.hash, now.size()};
+        }
+        safety.paths.insert(rel);
+        if (then == target.files.end()) {
+            out.restored.changes.added.push_back(rel);  // exists now and did not then: removed
+        } else {
+            std::string bytes, err;
+            if (!read_bytes(object_path(store, then->second.hash), bytes))
+                return Error{"Checkpoint '" + id + "' is damaged: the saved content of '" + rel +
+                                 "' is missing from .factoria/checkpoints/objects.",
+                             "Nothing was changed."};
+            f.staged = dir / std::to_string(out.files.size());
+            if (!write_atomic(f.staged, bytes.data(), bytes.size(), &err))
+                return Error{"Cannot prepare '" + rel + "': " + err + ".",
+                             "Nothing was changed; check the disk space."};
+            (f.existed ? out.restored.changes.modified : out.restored.changes.deleted).push_back(rel);
+        }
         out.files.push_back(std::move(f));
     }
-    for (const std::string& rel : p.changes.added) {
-        if (!safe_rel(rel)) continue;
-        CheckpointStaged::File f;
-        f.target = out.root / stdfs::path(rel);
-        stamp(f);
-        out.files.push_back(std::move(f));
-    }
-    out.restored = {std::move(p.changes), p.safety.info.id, std::move(p.kept)};
+
+    const std::string text = manifest_json(safety).dump(2);
+    std::string err;
+    if (!write_atomic(store / (safety.info.id + ".json"), text.data(), text.size(), &err))
+        return Error{"Cannot save the safety checkpoint: " + err + ".", "Nothing was changed."};
+    out.restored.safetyId = safety.info.id;
     prune(projectDir, id);
     return out;
 }
@@ -599,38 +656,46 @@ Result<CheckpointRestored> checkpoint_commit_restore(CheckpointStaged& staged) {
     for (const CheckpointStaged::File& f : staged.files) {
         std::error_code ec;
         const bool exists = stdfs::is_regular_file(f.target, ec);
-        const bool same =
-            exists == f.existed &&
-            (!exists || (stdfs::file_size(f.target, ec) == f.size && mtime_ns(f.target, ec) == f.modified));
+        const bool same = exists == f.existed &&
+                          (!exists || (stdfs::file_size(f.target, ec) == f.size && mtime_ns(f.target, ec) == f.modified));
         if (!same)
-            return Error{"'" + f.target.lexically_relative(staged.root).generic_string() +
-                             "' changed while the restore was being prepared.",
+            return Error{"'" + f.path + "' changed while the restore was being prepared.",
                          "Nothing was changed; try again."};
     }
-    const std::string back = "Restore the safety checkpoint '" + staged.restored.safetyId +
-                             "' to go back to how it was before this restore.";
-    for (const CheckpointStaged::File& f : staged.files) {
+    // Every file is tried: one another program holds open must not stop the rest, and `done` says which were written.
+    std::string failed;
+    for (CheckpointStaged::File& f : staged.files) {
         std::error_code ec;
-        const std::string rel = f.target.lexically_relative(staged.root).generic_string();
         if (f.staged.empty()) {
             fs::remove_file(f.target, ec);
-            if (ec) return Error{"Cannot remove '" + rel + "': " + ec.message() + ".", back};
+            if (ec) {
+                if (failed.empty()) failed = "Cannot remove '" + f.path + "': " + ec.message() + ".";
+                continue;
+            }
             // Folders that are empty now go with their files.
+            std::error_code gone;
             for (stdfs::path dir = f.target.parent_path(); dir != staged.root && dir.has_parent_path();
                  dir = dir.parent_path()) {
-                if (!stdfs::is_empty(dir, ec) || ec) break;
-                stdfs::remove(dir, ec);
+                if (!stdfs::is_empty(dir, gone) || gone) break;
+                stdfs::remove(dir, gone);
             }
-            continue;
+        } else {
+            stdfs::create_directories(f.target.parent_path(), ec);
+            fs::replace_file(f.staged, f.target, ec);
+            if (ec == std::errc::cross_device_link) {  // a folder of the project on another volume: copied over
+                std::string bytes, err;
+                if (read_bytes(f.staged, bytes) && write_atomic(f.target, bytes.data(), bytes.size(), &err)) ec.clear();
+            }
+            if (ec) {
+                if (failed.empty()) failed = "Cannot restore '" + f.path + "': " + ec.message() + ".";
+                continue;
+            }
         }
-        stdfs::create_directories(f.target.parent_path(), ec);
-        fs::replace_file(f.staged, f.target, ec);
-        if (ec == std::errc::cross_device_link) {  // a folder of the project on another volume: copied over
-            std::string bytes, err;
-            if (read_bytes(f.staged, bytes) && write_atomic(f.target, bytes.data(), bytes.size(), &err)) continue;
-        }
-        if (ec) return Error{"Cannot restore '" + rel + "': " + ec.message() + ".", back};
+        f.done = true;
     }
+    if (!failed.empty())
+        return Error{failed, "Close whatever holds the file open and try again; the safety checkpoint '" +
+                                 staged.restored.safetyId + "' holds what was there."};
     staged.hold.reset();
     return staged.restored;
 }

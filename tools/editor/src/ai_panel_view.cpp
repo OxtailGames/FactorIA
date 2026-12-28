@@ -497,6 +497,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
     // Keep, undo, put back and open on a block of changes: the entries it stands for.
     const auto change = [this, &items, &host](const AiBlock& b, const std::string& act) {
         if (!b.changes) return;
+        conversation_.keep_model(b.item);
         std::size_t first = 0, count = b.changes->changes.size();
         if (b.kind == AiBlockKind::ChangeEntry) {
             first = b.row;

@@ -2353,7 +2353,7 @@ bool Editor::save_scene_now() {
     return true;
 }
 
-void Editor::reload_scene_from_disk(bool keepUndo) {
+void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     if (!engine_) return;
     if (play_ != PlayState::Edit) stop();
     // What is on screen now; with keepUndo it becomes the first Ctrl+Z step, so nothing is lost silently.
@@ -2365,7 +2365,7 @@ void Editor::reload_scene_from_disk(bool keepUndo) {
         return;
     }
     world().set_scene_path(scenePath_);
-    undo_.clear();
+    if (!keepUndo || !keepHistory) undo_.clear();  // the older steps go back to `before`, and on from there
     redo_.clear();
     if (keepUndo) undo_.push_back(std::move(before));
     dirty_ = false;

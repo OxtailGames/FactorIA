@@ -155,6 +155,8 @@ public:
     void set_open(std::size_t i, bool open, const std::vector<ChatItem>& items);
     // The same for the whole change block of a run, by its item.
     void set_item_open(std::uint32_t item, bool open, const std::vector<ChatItem>& items);
+    // The person acted on the changes of this run: its marks stay in view after it stops being the last one.
+    void keep_model(std::uint32_t item) { acted_.insert(item); }
     std::size_t messages() const { return items_.size(); }
     // Grows with every change of any block.
     // The first block that changed, came or went since the last call; size() when none did. For the one view of it.
@@ -213,6 +215,7 @@ private:
     bool relabel_ = false;
     std::size_t askBlocks_ = 0;          // at the end of blocks_
     std::set<std::uint32_t> openItems_;  // the tool calls and reasonings unfolded
+    std::set<std::uint32_t> acted_;      // the runs whose changes the person acted on
     AiChangesSource changes_;
     std::map<std::uint32_t, bool> openRuns_;  // the change blocks the reader unfolded or folded
     std::set<std::uint64_t> toggled_;         // groups (item << 32 | group) that are not as they start
