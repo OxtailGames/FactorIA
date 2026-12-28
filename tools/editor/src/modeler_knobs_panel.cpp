@@ -393,7 +393,7 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip(
                         "Runs model.variants on the document as it is on disk (every edit is already written), then "
-                        "opens the variants in the Review window. Picking one there bakes it as an asset (its knob "
+                        "opens the variants in the AI Assistant. Picking one there bakes it as an asset (its knob "
                         "values go into the recipe) and, unless \"Keep the other files where they are\" is ticked, "
                         "moves the other variant documents to the review drop folder.%s",
                         vary.empty() ? "\nTick at least one knob." : "");
@@ -418,7 +418,7 @@ void Editor::modeler_start_variants(ModelerModel& m, const std::vector<std::stri
     u.variantsDoc = m.path();
     u.variantsLabel = std::format("Variants of {} (seed {})", m.title(), u.variantsSeed);
     u.variantsBad = false;
-    u.variantsMessage = std::format("Drawing {} variants of {}... they open in the Review window when they are done.",
+    u.variantsMessage = std::format("Drawing {} variants of {}... they open in the AI Assistant when they are done.",
                                     u.variantsCount, m.title());
     u.variantsStage = 1;
     modelerVariantsJob_.start(stdfs::path(projectDir_), "model.variants", args, kVariantsTimeoutSeconds);
@@ -486,7 +486,7 @@ void Editor::modeler_poll_variants() {
     u.variantsMessage =
         id.empty() ? "The sheet was made."
                    : "Made " + id +
-                         ": pick the variant you like in the Review window (1-9 or the arrows, then Enter). The "
+                         ": pick the variant you like in the AI Assistant (1-9 or the arrows, then Enter). The "
                          "pick bakes it and, unless you keep the other files, moves the other variant documents to "
                          "the review drop folder.";
     project_files_changed();

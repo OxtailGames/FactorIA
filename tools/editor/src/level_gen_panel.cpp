@@ -367,13 +367,13 @@ void Editor::draw_level_gen_panel() {
         at_track("levelgen:generate");
         ImGui::SetItemTooltip("Generate a level with these options. Same options, same level.");
     }
-    // A sheet of N seeds: the levels of this seed and the next ones side by side in the Review window; picking one comes back here.
+    // A sheet of N seeds: the levels of this seed and the next ones side by side in the review sheets view; picking one comes back here.
     // On the Generate row when the whole group fits (the window keeps its height at 1024x642), else on a line of its own; under the
     // progress bar while a level is generated.
     const ImGuiStyle& st = ImGui::GetStyle();
     const bool seedsRunning = reviewSeedsJob_.running();
     const std::string seedsText =
-        seedsRunning ? std::format("Making a sheet of {} seeds, it opens in the Review window... {:.0f} s",
+        seedsRunning ? std::format("Making a sheet of {} seeds, it opens in the AI Assistant... {:.0f} s",
                                    review_.seedsCount, reviewSeedsJob_.elapsed_seconds())
                      : std::string();
     const float seedsCountW =
@@ -400,7 +400,7 @@ void Editor::draw_level_gen_panel() {
         at_track("levelgen:seeds-sheet", haveSample);
         tooltip_even_when_disabled(haveSample ? "Make the levels of this seed and the next ones (same options) as one "
                                                 "numbered sheet and open it in the "
-                                                "Review window: pick the one you like and this window shows that seed."
+                                                "AI Assistant: pick the one you like and this window shows that seed."
                                               : "Choose a sample first (a Tilemap or a level file).");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(seedsCountW);

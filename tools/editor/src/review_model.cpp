@@ -1,4 +1,4 @@
-// The Review window's model (review_model.h).
+// The review sheets' model (review_model.h).
 #include "review_model.h"
 
 #include <algorithm>

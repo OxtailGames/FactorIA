@@ -1,4 +1,4 @@
-// Review sheets (AI > Review...; docs/EDITOR.md "Review window"): the sheets review.sheet made (.factoria/review/), shown inside the
+// Review sheets (AI > Review...; docs/EDITOR.md "Review sheets"): the sheets review.sheet made (.factoria/review/), shown inside the
 // assistant's panel (review_view.cpp) and picked with the keyboard or the mouse. The reader thread (review_loader.h) lists the sheets,
 // reads manifests and decodes pictures; the UI thread uploads at most one picture a frame and frees the textures it stopped drawing. A pick is the command itself (review.pick, or assets.pick for a sheet
 // of asset candidates) through the engine's registry, exactly what the AI or the Console would call. The Level generator's "Sheet of

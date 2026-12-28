@@ -1,5 +1,5 @@
 // Autotest sections R3, A3, T2, S3 and R4: the Level generator, paid asset calls, Play on phone, Play sessions and the
-// Review window.
+// Review sheets.
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
@@ -852,7 +852,7 @@ void Editor::at_section_S3(AtScript& at) {
 
 void Editor::at_section_R4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // AI > Review... (docs/EDITOR.md, "Review window"): a sheet of four pictures made by a command (the way the AI makes one) is offered
+    // AI > Review... (docs/EDITOR.md, "Review sheets"): a sheet of four pictures made by a command (the way the AI makes one) is offered
     // in a toast without taking the focus; its button opens the window on that sheet. The digit 3 selects number 3, the arrows move,
     // Compare shows 1 and 2 side by side, Enter and the confirmation pick it through review.pick (the other three files move to the
     // drop folder), History shows the pick, and the Level generator's "Sheet of seeds" makes a sheet of its seeds in a child factoria
@@ -920,13 +920,13 @@ void Editor::at_section_R4(AtScript& at) {
                                      return t.actionId == "review:open-announced" &&
                                             t.text.find(rv->sheet) != std::string::npos;
                                  }),
-                     "...a toast offers to open " + rv->sheet + " in the Review window");
+                     "...a toast offers to open " + rv->sheet + " in the review sheets view");
         });
         click("review:open-announced");
         wait_for(sheet_ready);
         step(3, [this, rv] {
             at_check(review_.show && review_.sheetId == rv->sheet,
-                     "the toast's button opens the Review window on the sheet");
+                     "the toast's button opens the review sheets view on the sheet");
             at_check(review_.sheet && review_.sheet->items.size() == 4 && !review_.sheet->is_picked(),
                      "...four numbers, waiting for an answer");
             at_check(
@@ -1150,7 +1150,7 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) return;
             at_check(review_.show && review_.sheet && review_.sheet->kind == "levelSeeds" &&
                          review_.sheet->items.size() == 3,
-                     "...and opens in the Review window: three levels");
+                     "...and opens in the review sheets view: three levels");
             at_check(review_.tab == 0, "...on its Sheet tab");
             rv->seedsSheet = review_.sheetId;
             review_.focus = true;

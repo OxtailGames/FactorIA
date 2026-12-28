@@ -1,4 +1,4 @@
-// The Review window's reader (review_panel.cpp): one worker thread that lists the sheets, reads a sheet's manifest and decodes its
+// The review sheets' reader (review_panel.cpp): one worker thread that lists the sheets, reads a sheet's manifest and decodes its
 // pictures, so the UI thread never scans .factoria/review/ or decodes a PNG of up to 8192 px a side. The UI thread asks, polls take()
 // every frame and uploads at most one decoded picture per frame. Every request carries the window's generation: a result of an older
 // generation (another project, another sheet) is dropped by the caller. Plain logic: no ImGui, no Editor (tests drive it).

@@ -792,7 +792,7 @@ bool Editor::boot(const std::string& dirIn) {
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
-        reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
+        reset_review_state();      // the review sheets' reader and its sheet of seeds stop; its pictures are freed
         artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
         sound_.player.reset();     // before the engine: it owns a voice of the mixer
         music_.preview.reset();    // ...and so does the Music panel's preview
@@ -1535,7 +1535,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     }
     if (!queue_.current_tag().empty())
         ai_note_command(queue_.current_tag(), name, args, r);  // which chat's run changed what
-    // A sheet the AI (or an MCP client) made for the person: offered in the Review window, without taking the focus. Any command that
+    // A sheet the AI (or an MCP client) made for the person: offered as a review sheet, without taking the focus. Any command that
     // changes the project and answers with a review sheet id (review.sheet; assets.generate_image with a count: a sheet of candidates
     // for a slot); never a pick, which answers a sheet instead of making one.
     if (r.ok && r.result.is_object() && info && !info->readOnly && name != "review.pick" && name != "assets.pick") {
@@ -2116,7 +2116,7 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
                                 : std::string());
         }
     }
-    // The Review window reads the sheets again (a sheet made, picked or cleaned up by the AI, the Console or the window itself).
+    // The review sheets are read again (a sheet made, picked or cleaned up by the AI, the Console or the view itself).
     if (name.rfind("review.", 0) == 0 || name == "assets.pick") {
         review_.listDirty = true;
         review_.sheetDirty = true;

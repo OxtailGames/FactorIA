@@ -1,4 +1,4 @@
-// The Review window's model (AI > Review..., docs/EDITOR.md "Review window"): the sheets review.sheet made, read from their
+// The review sheets' model (AI > Review..., docs/EDITOR.md "Review sheets"): the sheets review.sheet made, read from their
 // manifests (fa/tooling/review.h) into what the window draws, the keyboard moves of the selection, the size a picture is uploaded
 // at, what a pick will do before it is asked (the command, its arguments and the files it moves), the history of past picks and the
 // review.sheet arguments of the Level generator's "Sheet of N seeds". No ImGui, no Editor: tests/review_tests.cpp drives it. The window

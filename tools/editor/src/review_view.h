@@ -1,4 +1,4 @@
-// The review sheets in the assistant's panel (docs/EDITOR.md "Review window"): the list of sheets, one sheet with its
+// The review sheets in the assistant's panel (docs/EDITOR.md "Review sheets"): the list of sheets, one sheet with its
 // numbered thumbnails, Compare, History and the question before a pick. Declared in the tools' own toolkit from plain
 // data: the Editor (review_panel.cpp) reads the sheets, holds the pictures and runs the pick.
 #pragma once

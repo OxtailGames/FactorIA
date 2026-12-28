@@ -1342,7 +1342,7 @@ public:
     void draw_modeler_bound_field(ModelerModel& m, const std::string& ptr, const std::string& key,
                                   const std::vector<ModelerBinding>& bound);
     void modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary);
-    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the Review window
+    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the review sheets view
     void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
     // "Compare with reference..." (modeler_compare_panel.cpp): model.compare_reference in a child factoria (the editor never waits),
     // its numbers and difference picture beside the model.
@@ -1867,7 +1867,7 @@ public:
     void start_auto_play();
     void poll_auto_play();         // every frame: takes a finished run's outcome
     void reset_auto_play_state();  // project switch: stops a running bot and forgets the list
-    // Review sheets (review_panel.cpp, review_view.cpp; AI > Review..., docs/EDITOR.md "Review window"): the sheets review.sheet
+    // Review sheets (review_panel.cpp, review_view.cpp; AI > Review..., docs/EDITOR.md "Review sheets"): the sheets review.sheet
     // made, shown in the assistant's panel with keyboard picking, Compare two and the History of past picks. The reader thread
     // (review_loader.h) lists, reads and decodes; the UI thread uploads one picture a frame. A pick is review.pick (assets.pick for
     // asset candidates) through the command registry.
@@ -2424,7 +2424,7 @@ public:
     AutoPlayJob autoPlay_;
     std::optional<AutoPlayOutcome> autoPlayLast_;  // the last run's outcome (an error stays under the button)
     double autoPlaySeconds_ = kAutoPlayDefaultSeconds;
-    // Review window
+    // Review sheets
     struct ReviewDeadTexture {
         std::uint32_t image = 0, view = 0;
         std::uint64_t frame = 0;

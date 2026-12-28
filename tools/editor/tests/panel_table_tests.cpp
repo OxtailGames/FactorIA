@@ -100,7 +100,7 @@ const Loose kLoose[] = {
     {"Play on phone", "phone_panel.cpp", "ImGui window", "Devices"},
     {"Art check", "art_check_panel.cpp", "ImGui window", "Image"},
     {"Animation sheets", "anim3d_panel.cpp", "ImGui window", "Animation"},
-    {"Review", "review_panel.cpp", "ImGui window", "AI Assistant"},
+    {"Review", "review_view.cpp", "toolkit view", "AI Assistant"},
 };
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,
@@ -117,7 +117,6 @@ const std::map<std::string, int> kBegins = {
     {"phone_panel.cpp", 1},
     {"platform_settings_panel.cpp", 1},
     {"play_sessions_panel.cpp", 1},
-    {"review_panel.cpp", 1},
     {"setup_panel.cpp", 1},
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
     {"shell_editor.cpp", 1},  // the time bar of the viewport
