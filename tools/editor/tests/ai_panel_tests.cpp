@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 
 #include "ai_link.h"
 #include "ai_panel_view.h"
+#include "ai_revert_view.h"
 #include "fa/core/fs.h"
 #include "fa/platform/clipboard.h"
 #include "shell.h"
@@ -63,6 +65,7 @@ struct Window {
     std::array<bool, fa::editor::kShellPanels> on{};
     std::array<bool*, fa::editor::kShellPanels> flags{};
     std::vector<std::string> did;  // what the panel asked for, in order
+    std::function<void(toolui::Ui&)> over;
     double time = 0.0;
     static constexpr float kWidth = 1024.0f, kHeight = 800.0f;
 
@@ -129,6 +132,7 @@ struct Window {
         ui.open("host", area);
         panel.declare(ui, state, host);
         ui.close();
+        if (over) over(ui);  // what the editor declares over the whole window
         shell.end(flags);
     }
     void settle() {
@@ -337,6 +341,77 @@ TEST_CASE("the AI panel: Compare on a run that changed the scene, off with its r
     CHECK_FALSE(off->reason.empty());
     window.click(*off);
     CHECK(window.did.empty());
+}
+
+TEST_CASE("the AI panel: Revert asks with what goes back, what cannot, and the other chats' files") {
+    using fa::editor::AiRevertChoice;
+    Window window("fa_ai_revert_ask");
+    fa::CheckpointDiff diff;
+    diff.modified = {"scripts/a.js", "scripts/b.js"};
+    diff.added = {"scripts/new.js"};
+    fa::editor::RevertPlan plan;
+    fa::editor::AiRevertView view{false, &diff, &plan, 1};
+    std::vector<std::pair<std::string, std::string>> nodes;
+    std::optional<AiRevertChoice> chosen;
+    bool open = true;
+    window.over = [&](toolui::Ui& ui) {
+        if (!open) return;
+        nodes.clear();
+        const AiRevertChoice now = fa::editor::declare_ai_revert(ui, view, &nodes);
+        if (now == AiRevertChoice::None) return;
+        chosen = now;
+        open = false;
+        ui.invalidate();
+    };
+    const auto ask = [&] {
+        open = false;
+        window.settle();
+        chosen.reset();
+        open = true;
+        window.shell.ui().invalidate();
+        window.settle();
+    };
+    const auto node = [&](const std::string& name) -> const toolui::Node* {
+        for (const auto& [known, id] : nodes)
+            if (known == name) return window.shell.ui().find(id);
+        return nullptr;
+    };
+    ask();
+    CHECK(window.says("2 files written back to their earlier content"));
+    CHECK(window.says("1 file deleted"));
+    CHECK(window.says("Added since, to be deleted: scripts/new.js"));
+    CHECK(window.says("the later run is taken back too"));
+    CHECK(window.says("edited by hand"));
+    CHECK(window.still());
+    CHECK(node("ai:revert:confirm-all") == nullptr);
+    window.press(UiKey::Enter);  // the keyboard starts on the way out: Return reverts nothing
+    CHECK(chosen == AiRevertChoice::Cancel);
+    ask();
+    window.press(UiKey::Escape);
+    CHECK(chosen == AiRevertChoice::Cancel);
+    ask();
+    REQUIRE(node("ai:revert:confirm"));
+    window.click(*node("ai:revert:confirm"));
+    CHECK(chosen == AiRevertChoice::Revert);
+
+    plan.whole = false;
+    plan.shared = {{"scripts/b.js", {"Doors"}}};
+    plan.running = {"Lights"};
+    plan.sceneShared = true;
+    ask();
+    CHECK(window.says("scripts/b.js  (\"Doors\")"));
+    CHECK(window.says("Still running: \"Lights\""));
+    CHECK(window.says("The open scene was edited by another chat as well."));
+    CHECK(window.button("Revert, keep their changes"));
+    REQUIRE(node("ai:revert:confirm-all"));
+    window.click(*node("ai:revert:confirm-all"));
+    CHECK(chosen == AiRevertChoice::RevertAll);
+
+    view.undo = true;
+    ask();
+    CHECK(window.button("Undo revert"));
+    CHECK(node("ai:revert:confirm-all") == nullptr);
+    CHECK(node("ai:revert:cancel") != nullptr);
 }
 
 TEST_CASE("the AI panel: after Stop the play session can be attached") {

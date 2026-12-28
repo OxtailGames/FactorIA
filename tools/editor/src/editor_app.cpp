@@ -708,6 +708,7 @@ void Editor::forget_project() {
     views_.reset();  // the validation report is the old project's: the check that runs is told to stop
     ai_compare_close();
     aiCompare_.clear();
+    aiRevert_ = {};
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -2917,6 +2918,7 @@ void Editor::build_ui() {
             declare_inspector_dialogs();
         }
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
+        declare_ai_revert_dialog();
         declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
@@ -2931,6 +2933,7 @@ void Editor::build_ui() {
         track_inspector();
         track_log();
         track_ai();
+        answer_ai_revert();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -3057,7 +3060,6 @@ void Editor::build_ui() {
         if (ImGui::Button("Cancel")) close();
         ImGui::EndPopup();
     }
-    draw_ai_revert_dialog();
     if (showReloadConfirm_) ImGui::OpenPopup("Reload scene##confirm");
     if (ImGui::BeginPopupModal("Reload scene##confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Discard unsaved changes and reload the scene from disk?");

@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "ai_compare.h"
+#include "ai_revert_view.h"
 #include "fa/ai/activity.h"
 #include "fa/ai/commands.h"
 #include "fa/ai/config.h"
@@ -2001,7 +2002,8 @@ public:
     int ai_last_revertable_run() const;  // index of the active chat's newest Run item not reverted, or -1
     void ai_revert_request(const std::string& chatId,
                            int item);  // opens the confirm dialog for a Run (Revert) or Revert (Undo revert) item
-    void draw_ai_revert_dialog();
+    void declare_ai_revert_dialog();
+    void answer_ai_revert();
     void ai_revert_apply(bool includeShared);
     void ai_remember_scene(const std::string& checkpointId, bool dirty);  // the world as it is now, for ai_revert_apply
     // What other chats' runs that overlapped or followed one (started at `startedAt`) changed, for plan_revert.
@@ -2804,7 +2806,7 @@ public:
     };
     std::vector<SceneAtCheckpoint> aiScenes_;
     struct AiRevertRequest {
-        bool open = false, shown = false, undo = false;
+        bool open = false, undo = false;
         std::string chatId, target, error;
         int item = -1, laterRuns = 0;
         CheckpointDiff diff;
@@ -2812,6 +2814,8 @@ public:
         std::set<std::string> own;  // the files of the run and of its chat's later runs
         std::string scene;          // the open scene's file when the run (or a later one of the chat) changed the scene
     } aiRevert_;
+    AiRevertChoice aiRevertChoice_ = AiRevertChoice::None;  // pressed in this build, done after it
+    std::vector<std::pair<std::string, std::string>> aiRevertNodes_;  // the autotest's names of its buttons
     // The review job in progress (ai_review.cpp): N reviewers one after another, each in the same chat tab.
     struct AiReviewJob {
         bool active = false;
