@@ -64,7 +64,7 @@ follow the text again. The height is kept with the layout.
   and textures, 3D models, audio, fonts and other assets (a domain or an address, and an optional note), and **Use only these
   sites** forbids searching anywhere else (enforced for Claude Code; for other providers it is an instruction). **Save**
   rewrites only those parts of `ai.json` and the next message uses them (see `docs/AI_PROVIDERS.md`, "The AI settings
-  window" and "Asset sources"). The **Agents** tab sets the permission mode of Claude Code and Codex (a combo and one line per value
+  window" and "Asset sources"). **Settings > Agent permissions** (search "permission mode") sets the permission mode of Claude Code and Codex (a combo and one line per value
   on what it allows; a dangerous mode asks first; docs/AI_PROVIDERS.md, "Permission mode"). Section D2 of the autotest covers it.
   **With a project open** the window is titled "AI settings - This project: <name>" and edits that project's own settings,
   `<project>/.factoria/ai/settings.json`, instead of `ai.json`; without a project it says "Your defaults" and edits `ai.json`.

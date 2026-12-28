@@ -116,7 +116,6 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets, bool kee
     }
     if (keepTools) {
         d.tools = std::move(old.tools);
-        d.agents = std::move(old.agents);
     }
 }
 
@@ -425,18 +424,6 @@ void Editor::draw_ai_settings_window() {
             ImGui::TextDisabled("Your own extensions and savers (ai.json) are the same in every project; the project's "
                                 "extensions are the ones marked project below.");
         draw_ai_extensions_tab(user, cfgErr.empty());
-        ImGui::EndTabItem();
-    }
-    const bool agentsShown =
-        ImGui::BeginTabItem("Agents", nullptr, wantTab == 5 ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
-    at_track("aiset:tab:agents");
-    ImGui::SetItemTooltip(
-        "How much each command-line agent (Claude Code, Codex) may do without asking you: its permission mode.");
-    if (agentsShown) {
-        if (projectMode)
-            ImGui::TextDisabled("The permission mode is yours (ai.json), the same in every project: a project's file "
-                                "cannot change it.");
-        draw_ai_agents_tab(user, cfgErr.empty());
         ImGui::EndTabItem();
     }
     const bool assetsShown =

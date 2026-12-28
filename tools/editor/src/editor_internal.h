@@ -1748,6 +1748,7 @@ public:
     void trust_check_join();
     bool trust_check_pending() const { return trustChecking_; }
     void settings_trust_page(SettingsForm& form);
+    void settings_agents_page(SettingsForm& form);  // settings_ai_editor.cpp
     // The "checking" note and the question of an opened project, over the editor; {name, node id} of their widgets.
     void declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes);
     void run_trust_act();  // after the build: what a button of either asked for
@@ -2827,14 +2828,6 @@ public:
             std::vector<std::string>
                 inheritEnvGlobal;  // ai.json's top-level inheritEnv: a server made in the form or pasted gets it too (its Test inherits it)
         } tools;
-        // The "Agents" tab: the permission mode of each CLI agent (ai.json providers.<name>.permissionMode).
-        struct AgentsDraft {
-            std::map<std::string, std::string>
-                mode;             // by provider: the mode picked in the combo (only providers the person touched)
-            std::string confirm;  // the provider whose dangerous mode waits for the confirmation ("" = none)
-            std::string message;  // what the last Save did, or why it failed
-            bool failed = false;
-        } agents;
         // The "Extensions" tab: plugins, skill folders and hooks (ai.json "extensions" and the project's .factoria/extensions.json).
         struct ExtensionsDraft {
             std::vector<ai::Extension> user;  // the user's entries, the working copy
@@ -2891,9 +2884,7 @@ public:
     bool ai_settings_reload_keeping_edits(bool userChanged);
     void ai_settings_save_assets(bool asDefaults);  // Save / Save as my defaults of the Assets tab
     void draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable);  // ai_extensions.cpp
-    void draw_ai_agents_tab(const ai::AiConfig& cfg,
-                            bool configReadable);      // ai_permissions.cpp: the permission mode of each CLI agent
-    void ai_agents_reload(const std::string& notice);  // ai_permissions.cpp: after a save, the editor follows ai.json
+    void ai_config_saved(const std::string& notice);  // settings_ai_editor.cpp: the editor follows ai.json
     // The Add TokenEconomizer section of that tab (ai_economizer.cpp): a dry run of ai::plugin_install says what is installed, the button
     // asks first, the install runs on its own thread and the result lands in the draft. One job at a time.
     struct AiPluginJob {

@@ -22,7 +22,8 @@ namespace {
     X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                                         \
     X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                                            \
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
-    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")
+    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface") \
+    X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")
 
 // Setting: id (its page first), name, what it does, its key in the file that keeps it.
 #define FA_ROWS(X)                                                                                                     \
@@ -404,7 +405,10 @@ namespace {
       "trackpad")                                                                                                      \
     X("interface.logLines", "Log history (lines)", "How many lines of the log are kept in memory, 1000 to 2000000.",   \
       "logLines")                                                                                                      \
-    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.", "logMemoryMb")
+    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.", "logMemoryMb")                  \
+    X("agents.mode", "Permission mode",                                                                               \
+      "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.", \
+      "permissionMode")
 
 struct PageWords {
     std::string_view id;
@@ -437,6 +441,31 @@ const std::vector<SettingsRow>& rows_with_pages() {
 
 // The words of the window itself, which the pages' code asks for.
 void add_words(Json& words) {
+    words["ai"] = {{"unreadable", "ai.json could not be read:"},
+                   {"fixFile",
+                    "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
+    words["agents"] = {
+        {"intro",
+         "How much each command-line agent may do without asking you. It applies to the roles that run on that "
+         "agent; a role that only reads (a reviewer) is always held to read-only, whatever is chosen here. Saved in "
+         "your own ai.json, the same in every project: a project's file cannot change it."},
+        {"none", "No Claude Code or Codex provider in ai.json."},
+        {"dangerous", "(dangerous)"},
+        {"default", "(default)"},
+        {"ownArgv",
+         "This provider has its own command line (argv): the flag below is added only when a mode is saved here, "
+         "unless that line already has one."},
+        {"guard",
+         "lifts the guard rails: the agent can run any command and change any file it can reach without asking. Use "
+         "it only in a folder you can lose."},
+        {"noChange", "Choose another mode first."},
+        {"allow", "Yes, allow it"},
+        {"cancel", "Cancel"},
+        {"save", "Save"},
+        {"saveAsk", "Save..."},
+        {"saveTip", "Writes this mode into your ai.json. The next message to the AI uses it."},
+        {"useDefault", "Use the default"},
+        {"useDefaultTip", "Takes the permission mode out of ai.json: the default of the agent applies"}};
     words["group"] = {{"project", "Project"}, {"computer", "This computer"}, {"editor", "Editor"}, {"ai", "AI"}};
     words["title"] = "Settings";
     words["search"] = "Search settings";

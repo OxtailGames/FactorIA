@@ -13,6 +13,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -901,22 +902,25 @@ void Editor::at_section_D2(AtScript& at) {
                      "Remove and Save take the server out of the file");
             at_check(j.is_object() && j["roles"]["worker"]["model"] == "sonnet", "the other keys stayed again");
         });
-        // The Agents tab: the permission mode of Claude Code and Codex (docs/AI_PROVIDERS.md, "Permission mode").
+        // The Agent permissions page of Settings: the permission mode of Claude Code and Codex (docs/AI_PROVIDERS.md, "Permission mode").
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        step(2, [this] { aiSettingsTab_ = 5; });
-        step(3, [this] {
+        step(2, [this] {
+            showAiSettings_ = false;  // the old window lies over the panel; its draft stays
+            open_settings("agents");
+        });
+        step(4, [this] {
             at_check(at_visible("aiset:agents:combo:claude-code") && at_visible("aiset:agents:combo:codex"),
-                     "the Agents tab has a permission mode combo for Claude Code and for Codex");
+                     "the page has a permission mode combo for Claude Code and for Codex");
             at_check(!at_enabled("aiset:agents:save:claude-code"), "Save waits for a change");
-            aiSettings_.agents.mode["claude-code"] = "bypassPermissions";
+            settings_dock().agents.picked["claude-code"] = "bypassPermissions";
         });
         step(2, [this] { at_check(at_enabled("aiset:agents:save:claude-code"), "picking another mode enables Save"); });
         click("aiset:agents:save:claude-code");
         step(3, [this, x] {
-            at_check(aiSettings_.agents.confirm == "claude-code" && at_visible("aiset:agents:confirm") &&
+            at_check(settings_dock().agents.confirm == "claude-code" && at_visible("aiset:agents:confirm") &&
                          at_visible("aiset:agents:cancel"),
                      "a dangerous mode asks before it is saved");
             Json j = Json::parse(read_file(x->path), nullptr, false);
@@ -924,7 +928,7 @@ void Editor::at_section_D2(AtScript& at) {
         });
         click("aiset:agents:cancel");
         step(2, [this] {
-            at_check(aiSettings_.agents.confirm.empty() && !at_visible("aiset:agents:confirm"),
+            at_check(settings_dock().agents.confirm.empty() && !at_visible("aiset:agents:confirm"),
                      "Cancel closes the question");
         });
         click("aiset:agents:save:claude-code");
@@ -934,7 +938,7 @@ void Editor::at_section_D2(AtScript& at) {
             Json j = Json::parse(read_file(x->path), nullptr, false);
             at_check(j.is_object() && j.contains("providers") &&
                          j["providers"]["claude-code"].value("permissionMode", std::string()) == "bypassPermissions",
-                     "confirming writes permissionMode into the provider (" + aiSettings_.agents.message + ")");
+                     "confirming writes permissionMode into the provider (" + settings_dock().agents.message + ")");
             at_check(j.is_object() && j["roles"]["worker"]["model"] == "sonnet" &&
                          j["mcpServers"].contains("scenario") && j["inheritEnv"].size() == 1,
                      "the other keys of the file stayed");
@@ -944,14 +948,14 @@ void Editor::at_section_D2(AtScript& at) {
                 at_check(it != aiConfig_.providers.end() && it->second.permissionMode == "bypassPermissions",
                          "the editor's config was reloaded with the mode");
             }
-            at_check(aiSettings_.agents.mode.empty() && aiSettings_.tools.servers.size() == 1,
+            at_check(settings_dock().agents.picked.empty() && aiSettings_.tools.servers.size() == 1,
                      "the draft shows the saved mode and kept the other tab");
         });
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        step(2, [this] { aiSettings_.agents.mode["codex"] = "read-only"; });
+        step(2, [this] { settings_dock().agents.picked["codex"] = "read-only"; });
         click("aiset:agents:save:codex");  // not dangerous: saved at once
         step(6, [this, x] {
             Json j = Json::parse(read_file(x->path), nullptr, false);
@@ -985,10 +989,9 @@ void Editor::at_section_D2(AtScript& at) {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        click("aiset:agents:close");
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded && aiSettings_.tools.servers.empty(),
-                     "Close closes the window and drops the draft");
+            open_panel("inspector");
+            ai_settings_discard();
         });
         step(1, [this] {
             atWaitCount_ = 0;

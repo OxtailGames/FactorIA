@@ -20,6 +20,7 @@
 #include "settings_platform_dialogs.h"
 #include "settings_platform_page.h"
 #include "settings_trust_page.h"
+#include "settings_ai_pages.h"
 #include "settings_window.h"
 #include "shell.h"
 
@@ -44,6 +45,8 @@ struct Window {
     fa::editor::IconViews::View noIcon;
     fa::editor::PlatformPage platform;
     fa::editor::InterfacePage look;
+    std::vector<fa::editor::AgentProvider> agentProviders = fa::editor::agent_providers(fa::ai::default_config());
+    fa::editor::AgentsState agents;
     fa::ProjectTrustStatus trust;
     fa::GraphicsSettings graphics, saved;
     fa::editor::GraphicsPageLines lines;
@@ -89,6 +92,9 @@ struct Window {
             fa::editor::declare_graphics_page(form, page);
         });
         window.set_page("interface", [this](SettingsForm& form) { fa::editor::declare_interface_page(form, look); });
+        window.set_page("agents", [this](SettingsForm& form) {
+            (void)fa::editor::declare_agents_page(form, agentProviders, agents, std::string());
+        });
         window.set_page("trust", [this](SettingsForm& form) {
             const fa::editor::TrustView view_{trust, false, true, false, {}};
             std::vector<std::pair<std::string, std::string>> marks;

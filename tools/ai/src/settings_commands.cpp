@@ -296,7 +296,7 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                                            "'permissionMode' is not allowed in a project's AI settings file: what an "
                                            "agent may do without asking is the "
                                            "user's decision (a project copied to another computer must not loosen it)",
-                                           "The user sets it in ~/.factoria/ai.json (editor: AI settings > Agents) or "
+                                           "The user sets it in ~/.factoria/ai.json (editor: Settings > Agent permissions) or "
                                            "with ai.settings.set scope \"user\".");
                     }
                     if (!value.is_null() && !value.is_string()) {

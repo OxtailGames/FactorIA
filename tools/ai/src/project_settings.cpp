@@ -366,8 +366,8 @@ Problem not_allowed(const std::string& pointer, std::string_view key, const Area
         return {pointer, "'permissionMode' is not allowed in a project's AI settings file: what a command-line agent "
                          "may do without asking is "
                          "your decision, and a project copied to another computer must not loosen it. Set it in the "
-                         "editor's AI settings "
-                         "> Agents tab (it is saved in ~/.factoria/ai.json), or with ai.settings.set scope \"user\"; "
+                         "editor's Settings "
+                         "window > Agent permissions (it is saved in ~/.factoria/ai.json), or with ai.settings.set scope \"user\"; "
                          "remove the key here."};
     }
     return {pointer,

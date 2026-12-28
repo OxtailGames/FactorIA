@@ -43,6 +43,7 @@ SettingsDock& Editor::settings_dock() {
     window.set_page("interface", [this](SettingsForm& form) { settings_interface_page(form); });
     window.set_page("setup", [this](SettingsForm& form) { settings_setup_page(form); });
     window.set_page("trust", [this](SettingsForm& form) { settings_trust_page(form); });
+    window.set_page("agents", [this](SettingsForm& form) { settings_agents_page(form); });
     for (const char* id : {"general", "windows", "macos", "linux", "android", "ios"})
         window.set_page(
             id, [this, id](SettingsForm& form) { settings_platform_page(form, id, false); },
@@ -61,6 +62,7 @@ void Editor::declare_settings_panel() {
     if (d.project != projectDir_) {
         d.project = projectDir_;
         d.window.forget();
+        d.agents = {};
     }
     d.wasOpen = true;
     d.platformWasSeen = !d.platformPage.empty();

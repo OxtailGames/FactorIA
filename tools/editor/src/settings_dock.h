@@ -10,6 +10,7 @@
 
 #include "background_job.h"
 #include "platform_settings.h"
+#include "settings_ai_pages.h"
 #include "export_job.h"
 #include "fa/toolui/text_editor.h"
 #include "settings_icons.h"
@@ -64,6 +65,12 @@ struct SettingsDock {
     toolui::TextEditor license;      // the license dialog's read-only view of the text
     std::string licenseShown;        // the text `license` holds
     int setupAnswer = 0;             // the license dialog: 1 accepted, -1 declined
+
+    // ---- The AI pages ----
+    AgentsState agents;
+    std::vector<AgentProvider> agentProviders;
+    std::uint64_t agentsRevision = ~std::uint64_t{0};  // the ai.json they were read from
+    std::string aiConfigError;
 
     // ---- Project trust ----
     TrustAct trustAct = TrustAct::None;  // what the page or the question asked for, done after the build

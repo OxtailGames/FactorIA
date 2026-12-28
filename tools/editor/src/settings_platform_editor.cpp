@@ -75,6 +75,7 @@ void Editor::settings_panel_closed() {
     d.wasOpen = false;
     d.platformPage.clear();
     d.window.drop_secrets(shell_->ui());
+    d.agents = {};
     if (!platformSettings_.loaded()) return;
     if (platformSettings_.dirty())
         platformCloseAsk_ = true;
