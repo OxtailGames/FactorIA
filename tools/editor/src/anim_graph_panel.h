@@ -54,6 +54,7 @@ public:
 
     // ---- what the autotest and the tests read
     const std::vector<std::pair<std::string, std::string>>& nodes() const { return nodes_; }  // name -> node id
+    const std::vector<std::string>& rig_files() const { return rigFiles_; }  // the models the Layers tab offers
     AnimGraphModel* model() { return model_.get(); }
     std::vector<std::string> selected() const;  // the names of the selected nodes
     int selected_transition() const;            // its index on the level on screen; -1 none
@@ -78,6 +79,7 @@ public:
     void run_check();
     AnimDiagram& diagram() { return diagram_; }
     bool linking() const { return tool_.linking(); }
+    bool menu_open() const { return !menu_.empty(); }  // the context menu of the diagram
 
     bool shown = false;      // the Animation panel shows this view
     bool floatNext = false;  // it is about to: the panel takes more room once
@@ -133,7 +135,7 @@ private:
     void go_to(const std::string& part);  // the layer, machine, state or transition a finding or a search points at
     void show_machine(const std::string& machine);
     void align(int kind);  // 0 left, 1 top, 2 spread across, 3 spread down
-    void nudge(double dx, double dy);
+    void nudge(double dx, double dy, bool repeat);
     Vec2 new_place() const;  // where a state added without a pointer goes: a free place in view
 
     // ---- what is declared
@@ -211,6 +213,7 @@ private:
     std::map<std::string, std::string> clipFiles_;
     std::vector<std::string> clips_;
     std::map<std::string, bool> additive_;
+    std::uint64_t additiveAt_ = 0;  // files_revision() its files were read at
     std::string inlineNote_;
     // ---- popups
     std::vector<toolui::menus::Item> menu_;
@@ -222,6 +225,9 @@ private:
     std::string addAnchor_;
     std::vector<toolui::SearchEntry> openEntries_, addEntries_, findEntries_;
     std::uint64_t openRevision_ = 0, addRevision_ = 0, findRevision_ = 0, findKey_ = 0, findReset_ = 0;
+    std::optional<std::uint64_t> openListedAt_;  // files_revision() the graphs of "Open graph..." were listed at
+    std::uint64_t menuGeneration_ = 0;           // the model's when the context menu was opened
+    Json nudgeStep_;                             // the step of Undo of the last nudge, for the repeats of its key
     std::string renameFrom_, renameTo_;
     std::string linkFrom_, linkTo_, linkWhen_;
     bool wantsFocus_ = false;
@@ -260,7 +266,7 @@ private:
     std::future<std::pair<std::string, Result<std::shared_ptr<const SkeletonAsset>>>> skeletonLoad_;
     std::shared_ptr<AnimGraphBones> bones_;
     std::vector<std::string> rigFiles_;
-    bool rigListed_ = false;
+    std::optional<std::uint64_t> rigListedAt_;                // files_revision() then
     std::vector<std::pair<std::string, std::string>> lists_;  // prefix -> drop down id
 
     std::vector<std::pair<std::string, std::string>> nodes_;

@@ -1746,8 +1746,8 @@ void AnimGraphPanel::declare_bones(Form& f, const Json& mask, const std::string&
             if (mesh->mesh.ends_with(".glb") || mesh->mesh.ends_with(".gltf")) rig = mesh->mesh;
     }
     if (rig.empty()) {
-        if (!rigListed_) {
-            rigListed_ = true;
+        if (rigListedAt_ != ed_.files_revision()) {
+            rigListedAt_ = ed_.files_revision();
             rigFiles_ = project_files({".glb", ".gltf"});
         }
         if (const auto v = f.pick_row("rig", "ag:rig", "ag:rig:", "editor.animgraph.rig"_k, "editor.animgraph.rigTip"_k,

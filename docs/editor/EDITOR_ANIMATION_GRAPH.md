@@ -66,8 +66,8 @@ bone next to its name; feather, children, the name patterns and the morph target
 command it offers. Graphs of up to 64 states (all layers together) are checked when opened and after an edit; bigger ones when you press
 **Check now**, and a change drops their findings until you check again.
 
-Every edit made in these forms, a dragged number or blend point included, is one step of Undo; Escape, or the window losing the keyboard,
-gives up a drag or a value that is being typed.
+Every edit made in these forms, a dragged number or blend point included, is one step of Undo. Escape gives up a drag or a value that is being
+typed; the window losing the keyboard gives up a drag.
 
 **Live** shows the running machine of one entity that uses the graph (the selected one, when it does): the state and its path, outlined on the diagram,
 the fade's progress, the clips and weights, the layers and the last transitions with the reason of each. While the game runs, **Params** holds the live

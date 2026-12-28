@@ -128,6 +128,7 @@ struct AnimDiagramAsk {
     bool fromEntry = false;
     toolui::CanvasPoint at;  // AddClip, Paste: where
     double dx = 0, dy = 0;   // Nudge
+    bool repeat = false;     // Nudge: of a key held down, so it joins the step of Undo its press made
 };
 
 // The tool of the canvas: the port of a node (a drag from it makes a transition), the link mode of T and of the menu (the

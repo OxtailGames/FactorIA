@@ -467,3 +467,79 @@ TEST_CASE("the animation graph forms: Tab completes a parameter in a condition")
     CHECK(r.graph()["transitions"][0]["when"] == "speed");
     CHECK(r.ed->undo_depth() == depth + 1);
 }
+
+TEST_CASE("the animation graph view: a held key makes, pastes and deletes nothing, and a held arrow is one step") {
+    Rig r;
+    r.click_at(r.at("run"));
+    const std::string before = r.graph_text();
+    const std::size_t depth = r.ed->undo_depth();
+    const std::uint8_t mod = r.ed->shell_->ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    r.send(InputEvent::key_down(UiKey::C, mod, r.time));
+    r.send(InputEvent::key_up(UiKey::C, mod));
+    for (UiKey k : {UiKey::V, UiKey::D}) r.send(InputEvent::key_down(k, mod, r.time, true));
+    for (UiKey k : {UiKey::N, UiKey::Delete, UiKey::Backspace}) r.send(InputEvent::key_down(k, 0, r.time, true));
+    CHECK(r.graph_text() == before);
+    CHECK(r.ed->undo_depth() == depth);
+
+    const float x = r.at("run").x;
+    r.send(InputEvent::key_down(UiKey::Right, 0, r.time));
+    for (int i = 0; i < 3; ++i) r.send(InputEvent::key_down(UiKey::Right, 0, r.time, true));
+    r.send(InputEvent::key_up(UiKey::Right, 0));
+    CHECK(r.graph()["editor"]["layout"][""]["run"][0].get<double>() == doctest::Approx(332.0));
+    CHECK(r.at("run").x > x);
+    CHECK(r.ed->undo_depth() == depth + 1);
+    r.ed->undo();
+    r.settle();
+    CHECK(r.graph() == Json::parse(before));
+
+    // A second press is a second step.
+    r.key(UiKey::Right);
+    r.key(UiKey::Right);
+    CHECK(r.ed->undo_depth() == depth + 2);
+}
+
+TEST_CASE("the animation graph view: reading the file again closes the menu of an arrow") {
+    Rig r;
+    float x = 0.0f, y = 0.0f;
+    REQUIRE(r.panel().edge_screen(0, x, y));
+    r.time += 1.0;
+    r.send(InputEvent::move(x, y, r.time));
+    r.send(InputEvent::down(x, y, r.time, toolui::PointerButton::Secondary));
+    r.send(InputEvent::up(x, y, r.time, toolui::PointerButton::Secondary));
+    REQUIRE(r.panel().menu_open());
+    Json graph = r.graph();
+    graph["transitions"].insert(graph["transitions"].begin(),
+                                Json::object({{"from", "run"}, {"to", "idle"}, {"when", "speed < 0.25"}}));
+    r.write("anim/g.animgraph.json", graph.dump());
+    r.time += 1.0;
+    r.settle();
+    CHECK_FALSE(r.panel().menu_open());
+}
+
+TEST_CASE("the animation graph view: a position written from outside is not lost by the next move") {
+    Rig r;
+    r.click_at(r.at("run"));
+    const Vec2 idle = r.at("idle"), run = r.at("run");
+    Json graph = r.graph();
+    graph["editor"]["layout"][""]["idle"] = Json::array({0, 200});
+    r.write("anim/g.animgraph.json", graph.dump(2));
+    r.send(InputEvent::key_down(UiKey::Right, 0, r.time));  // no time passes: the panel has not looked at the file
+    r.send(InputEvent::key_up(UiKey::Right, 0));
+    CHECK(r.graph()["editor"]["layout"][""]["idle"][1].get<double>() == doctest::Approx(200.0));
+    CHECK(r.at("idle").y - idle.y > (r.at("run").x - run.x) * 4.0f);
+}
+
+TEST_CASE("the animation graph forms: a model added to the project joins the Layers tab's list") {
+    Rig r;
+    r.click("ag:tab:layers");
+    r.type("ag:layer:name", "arms");
+    REQUIRE(r.node("ag:rig"));
+    CHECK(r.panel().rig_files().empty());
+    stdfs::create_directories(r.dir / "models");
+    r.write("models/a.glb", "x");
+    r.settle();
+    CHECK(r.panel().rig_files().empty());  // nothing has said that the files changed, and no frame lists them
+    ++r.ed->focusReturns_;                 // coming back to the window does (as the file watcher)
+    r.settle();
+    CHECK(r.panel().rig_files() == std::vector<std::string>{"models/a.glb"});
+}

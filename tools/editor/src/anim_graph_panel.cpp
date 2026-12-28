@@ -105,6 +105,9 @@ void AnimGraphPanel::ensure_model() {
         skeleton_.reset();
         skeletonPath_.clear();
         openEntries_.clear();
+        rigFiles_.clear();
+        rigListedAt_.reset();
+        nudgeStep_ = Json();
         editKey_.clear();
         diagramGeneration_ = 0;
         findKey_ = 0;
@@ -413,6 +416,10 @@ std::string AnimGraphPanel::clip_file(const std::string& clip) const {
 
 bool AnimGraphPanel::clip_additive(const std::string& file) {
     if (file.empty()) return false;
+    if (additiveAt_ != ed_.files_revision()) {
+        additiveAt_ = ed_.files_revision();
+        additive_.clear();
+    }
     if (const auto it = additive_.find(file); it != additive_.end()) return it->second;
     bool is = false;
     if (auto safe = fs::normalize_checked(file); safe.ok())
@@ -910,7 +917,7 @@ void AnimGraphPanel::link(const std::string& from, const std::string& to, const 
     }
 }
 
-void AnimGraphPanel::nudge(double dx, double dy) {
+void AnimGraphPanel::nudge(double dx, double dy, bool repeat) {
     if (!blocked().empty()) return;
     std::map<std::string, Vec2> places;
     for (const std::string& k : selection_.keys)
@@ -918,7 +925,21 @@ void AnimGraphPanel::nudge(double dx, double dy) {
             const AnimViewNode& n = diagram_.nodes()[std::size_t(i)];
             places[n.key] = Vec2{float(double(n.x) + dx), float(double(n.y) + dy)};
         }
-    if (!places.empty()) commit(model_->move_nodes(places));
+    if (places.empty() || !commit(model_->move_nodes(places))) return;
+    if (ed_.undo_.empty() || !ed_.undo_.back().is_special("$animgraph")) return;
+    // The repeats of a held arrow are the step of Undo its press made: the newest one, if it is still that one.
+    if (repeat && !nudgeStep_.is_null() && ed_.undo_.size() >= 2) {
+        const UndoEntry last = ed_.undo_.take_back();
+        if (ed_.undo_.back().data == nudgeStep_) {
+            Json joined = nudgeStep_["$animgraph"];
+            anim_merge_undo(joined, last.data["$animgraph"]);
+            ed_.undo_.pop_back();
+            ed_.undo_.push_back(Json::object({{"$animgraph", joined}}));
+        } else {
+            ed_.undo_.push_back(last);
+        }
+    }
+    nudgeStep_ = ed_.undo_.back().data;
 }
 
 // 0 left edges, 1 top edges, 2 spread across, 3 spread down: of the selected nodes, in one step of Undo.
@@ -958,7 +979,7 @@ void AnimGraphPanel::run_asks(toolui::Ui& ui) {
             case AnimDiagramAsk::Kind::Rename: open_rename(a.from); break;
             case AnimDiagramAsk::Kind::Link: finish_link(a.from, a.to, a.fromEntry); break;
             case AnimDiagramAsk::Kind::GoUp: go_up(); break;
-            case AnimDiagramAsk::Kind::Nudge: nudge(a.dx, a.dy); break;
+            case AnimDiagramAsk::Kind::Nudge: nudge(a.dx, a.dy, a.repeat); break;
             case AnimDiagramAsk::Kind::Fit: view_.request = toolui::CanvasRequest::Fit; break;
         }
         ui.invalidate();
@@ -1072,19 +1093,21 @@ void AnimGraphPanel::declare_open(toolui::Ui& ui) {
     mark("ag:open", ui, r.node);
     if (r.clicked) {
         openOpen_ = !openOpen_;
-        if (openOpen_) {
-            openEntries_.clear();
-            for (const std::string& f : project_files({".animgraph.json"})) {
-                toolui::SearchEntry e;
-                e.key = f;
-                e.name = literal_text(f);
-                openEntries_.push_back(std::move(e));
-            }
-            ++openRevision_;
-        }
+        openListedAt_.reset();
         ui.invalidate();
     }
     if (!openOpen_) return;
+    if (openListedAt_ != ed_.files_revision()) {
+        openListedAt_ = ed_.files_revision();
+        openEntries_.clear();
+        for (const std::string& f : project_files({".animgraph.json"})) {
+            toolui::SearchEntry e;
+            e.key = f;
+            e.name = literal_text(f);
+            openEntries_.push_back(std::move(e));
+        }
+        ++openRevision_;
+    }
     toolui::PopoverProps pop;
     pop.name = "editor.animgraph.openGraph"_k;
     pop.anchor = anchor;
@@ -1385,6 +1408,7 @@ void AnimGraphPanel::after_canvas(const toolui::CanvasViewResult& r, toolui::Ui&
         const std::string key = r.context->key;
         if (!key.empty() && !selection_.contains(key)) set_selection({key});
         contextKey_ = key;
+        menuGeneration_ = model_->generation();
         contextAt_ = Vec2{float(r.context->at.x), float(r.context->at.y)};
         menuKeyboard_ = !r.hovered;
         menuAt_ = Rect{canvasRect_.x + 12.0f * scale_, canvasRect_.y + 12.0f * scale_, 1.0f, 1.0f};
@@ -1397,6 +1421,11 @@ void AnimGraphPanel::after_canvas(const toolui::CanvasViewResult& r, toolui::Ui&
 
 void AnimGraphPanel::declare_menu(toolui::Ui& ui) {
     if (menu_.empty()) return;
+    if (menuGeneration_ != model_->generation()) {  // read again: an arrow's number may name another one now
+        menu_.clear();
+        ui.invalidate();
+        return;
+    }
     const toolui::Text why = blocked();
     const bool can = why.empty();
     const auto say = [&](const toolui::Text& t) { return ui.strings().resolve(t); };

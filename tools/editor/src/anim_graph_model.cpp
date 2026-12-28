@@ -5,7 +5,10 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <set>
+
+#include "fa/core/fs.h"
 
 namespace fa::editor {
 
@@ -529,6 +532,12 @@ AnimGraphModel::AnimGraphModel(std::string projectDir, AnimGraphCall call)
 
 void AnimGraphModel::touched() { ++generation_; }
 
+std::size_t AnimGraphModel::file_seen_now() const {
+    if (graph_.empty()) return 0;
+    const Result<std::string> body = fs::read_text(projectDir_ + "/" + graph_);
+    return body ? std::hash<std::string>{}(*body) : 0;
+}
+
 bool AnimGraphModel::open(const std::string& graph, const std::string& entity) {
     if (graph.empty() == entity.empty()) return false;
     const bool same = graph == graph_ && entity == entity_;
@@ -570,6 +579,7 @@ std::string AnimGraphModel::fail_text(const CommandResult& r) const {
 
 bool AnimGraphModel::reload() {
     if (!is_open()) return false;
+    fileSeen_ = file_seen_now();  // before the read: a write in between is seen by the next look
     Json args = target_args();
     if (!layer_.empty()) args["layer"] = layer_;
     CommandResult r = call("animator.get", args);
@@ -772,6 +782,8 @@ std::string AnimGraphModel::unique_state_name(const std::string& base, const std
 }
 
 AnimGraphEdit AnimGraphModel::move_nodes(const std::map<std::string, Vec2>& positions) {
+    // Somebody else may have written the file since, its `editor` part alone included: what is held would hide that.
+    if (!graph_.empty() && file_seen_now() != fileSeen_) reload();
     const AnimView& v = view();
     const std::string prefix = machine_.empty() ? std::string() : machine_ + "/";
     bool saved = false;
@@ -797,6 +809,7 @@ AnimGraphEdit AnimGraphModel::move_nodes(const std::map<std::string, Vec2>& posi
     Json& layout = doc_["layout"];
     if (!layout.is_object()) layout = Json::object();
     for (auto it = out.begin(); it != out.end(); ++it) layout[it.key()] = it.value();
+    fileSeen_ = file_seen_now();
     touched();
     return b.out;
 }

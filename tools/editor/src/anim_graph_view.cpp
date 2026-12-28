@@ -488,6 +488,10 @@ void AnimDiagramTool::drag(CanvasPoint at, bool ended, bool cancelled) {
 bool AnimDiagramTool::key(const toolui::FieldInput& input) {
     if (input.kind != toolui::FieldInput::Kind::Key) return false;
     const bool mod = (input.modifiers & primary) != 0, shift = (input.modifiers & toolui::mods::kShift) != 0;
+    // A key held down makes, pastes, duplicates and deletes nothing more than its press did.
+    if (input.repeat && (mod ? input.key == UiKey::C || input.key == UiKey::V || input.key == UiKey::D
+                             : input.key == UiKey::N || input.key == UiKey::Delete || input.key == UiKey::Backspace))
+        return true;
     if (mod) {
         if (input.key == UiKey::C) {
             ask(AnimDiagramAsk::Kind::Copy);
@@ -527,10 +531,14 @@ bool AnimDiagramTool::key(const toolui::FieldInput& input) {
         case UiKey::Up:
         case UiKey::Down: {
             if (!nodesSelected || !editable) return false;  // the canvas goes to the next item
-            ask(AnimDiagramAsk::Kind::Nudge);
             const double step = shift ? 40.0 : 8.0;
-            asked_.back().dx = input.key == UiKey::Left ? -step : input.key == UiKey::Right ? step : 0.0;
-            asked_.back().dy = input.key == UiKey::Up ? -step : input.key == UiKey::Down ? step : 0.0;
+            // A key held down is one build of several repeats: they are one nudge.
+            if (asked_.empty() || asked_.back().kind != AnimDiagramAsk::Kind::Nudge) {
+                ask(AnimDiagramAsk::Kind::Nudge);
+                asked_.back().repeat = input.repeat;
+            }
+            asked_.back().dx += input.key == UiKey::Left ? -step : input.key == UiKey::Right ? step : 0.0;
+            asked_.back().dy += input.key == UiKey::Up ? -step : input.key == UiKey::Down ? step : 0.0;
             return true;
         }
         default: return false;
