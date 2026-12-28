@@ -8,7 +8,9 @@
 // model can build (bulk_set_args, new_row_args, ...), and the panel runs it.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -56,6 +58,20 @@ struct TableCellRef {
     bool operator==(const TableCellRef& o) const { return row == o.row && column == o.column; }
 };
 
+// The values of the computed columns, by column then row (empty for a stored column).
+using TableComputed = std::vector<std::vector<Json>>;
+
+// What the rows shown are made of. It holds what it reads, so a worker can run table_view() while the model changes.
+struct TableViewInput {
+    std::shared_ptr<const TableDoc> doc;
+    std::shared_ptr<const TableComputed> computed;         // null: none read
+    std::shared_ptr<const std::set<std::string>> problems;  // ids of the rows with a mark (only for problemsOnly)
+    std::vector<TableSortKey> sort;
+    TableFilter filter;
+};
+// The rows that pass the filter, in the order of the sort (document indices). Empty once `cancel` is set.
+std::vector<int> table_view(const TableViewInput& input, const std::atomic<bool>* cancel = nullptr);
+
 class TableModel {
 public:
     // ---- loading ------------------------------------------------------------------------------------------------------
@@ -65,6 +81,7 @@ public:
     Result<void> load_text(std::string_view text, std::string_view file);
     bool loaded() const { return doc_ != nullptr; }
     const TableDoc& doc() const { return *doc_; }
+    const std::shared_ptr<const TableDoc>& shared_doc() const { return doc_; }
     const std::vector<TableIssue>& load_issues() const { return loadIssues_; }
     const Json& json() const { return json_; }  // the file as written (null when it did not parse)
     Json column_json(int column) const;         // the column as written in the file (null when unknown)
@@ -85,6 +102,7 @@ public:
     // The values of the computed columns: the `rows` array of a data.query answer (every row, in file order, computed columns
     // evaluated). False (and nothing taken) when it does not fit the document.
     bool set_computed(const Json& queryRows);
+    void adopt_computed(TableComputed values);  // by column then row, evaluated by the caller
     void clear_computed();
     // One computed cell read on its own (data.get), when the whole data.query failed: the other computed cells stay unread (null).
     bool set_computed_cell(int row, int column, const Json& value);
@@ -92,6 +110,8 @@ public:
     // The value of a cell: a stored cell as written (a missing cell shows its default), a computed cell from set_computed (null
     // before it was read).
     Json cell_value(int row, int column) const;
+    // What a cell shows until the file is read again (the value an edit just wrote). Sort and filter do not look at it.
+    void overlay_cell(int row, int column, Json value);
     // What the cell shows as text, also what the filter and the text search look at: numbers without a trailing ".0", a list its
     // elements joined by ", ", a bool true / false, a null "".
     std::string cell_text(int row, int column) const;
@@ -134,8 +154,19 @@ public:
     // The rows shown, as indices into the document, in display order.
     const std::vector<int>& view() const;
     int view_position(int row) const;  // the position of a document row in view(), -1 when it is filtered out
+    // Deferred: a change of the sort or the filter leaves view() as it was until the caller, who computes the new one with
+    // table_view(view_input()) (on a worker), gives it to adopt_view().
+    void set_deferred(bool deferred) { deferred_ = deferred; }
+    bool deferred() const { return deferred_; }
+    bool view_stale() const { return viewDirty_; }
+    TableViewInput view_input() const;
+    void adopt_view(std::vector<int> rows) const;
+    std::uint64_t view_revision() const { return viewRevision_; }  // another number whenever view() is another
 
     // ---- selection ----------------------------------------------------------------------------------------------------
+    // A selection made elsewhere (the panel's grid): these rows, and in each of them the cells from column `first` to
+    // `last` (-1: no cells).
+    void set_picks(const std::vector<int>& rows, int primary, int first, int last);
     void select_row(int row, TablePick how);
     void select_all_visible();
     void clear_selection();
@@ -179,8 +210,7 @@ public:
 
 private:
     void rebuild_view() const;
-    int compare_rows(int a, int b, const std::vector<std::pair<int, bool>>& keys) const;
-    Json sort_key(int row, int column) const;
+    void set_problem_row(const std::string& id);
 
     std::shared_ptr<const TableDoc> doc_;
     Json json_;
@@ -190,12 +220,12 @@ private:
     std::size_t textSize_ = 0;
     bool haveText_ = false;
 
-    // the values of the computed columns, by column then row (empty for a stored column)
-    std::vector<std::vector<Json>> computed_;
+    std::shared_ptr<TableComputed> computed_;  // copied before a change while a worker holds it
+    std::map<std::pair<int, int>, Json> overlay_;
     bool computedSet_ = false;
     std::map<std::pair<std::string, std::string>, std::vector<TableMark>> cellMarks_;  // (row id, column name) -> marks
     std::map<std::pair<std::string, std::string>, std::vector<TableMark>> computedMarks_;
-    std::set<std::string> problemRows_;  // ids of the rows with a mark
+    std::shared_ptr<std::set<std::string>> problemRows_;  // ids of the rows with a mark
     std::vector<TableMark> tableMarks_;
     int errors_ = 0, warnings_ = 0;
 
@@ -204,6 +234,9 @@ private:
     mutable bool viewDirty_ = true;
     mutable std::vector<int> view_;
     mutable std::vector<int> pos_;  // document row -> position in view_ (-1 hidden)
+    mutable std::uint64_t viewRevision_ = 0;
+    bool deferred_ = false;
+    int pickFirst_ = -1, pickLast_ = -1;  // set_picks: the columns of the picked cells
 
     std::set<int> selectedRows_;
     int primaryRow_ = -1;
@@ -225,5 +258,20 @@ Json table_column_edit_spec(const Json& before, const Json& after);
 
 // The text of a JSON cell as the table shows it (the model's cell_text for a value without a column).
 std::string table_value_text(const Json& value);
+
+// ---- text from outside: a typed cell, a paste --------------------------------------------------------------------------
+// What `text` means in a cell of `column`: null for "" (the cell takes the default again), a number for a number column, one
+// of the values of an enum (case ignored), a list as JSON or as "a, b". The command still checks limits and references.
+Result<Json> table_parse_cell(const TableColumn& column, std::string_view text);
+// The text of a spreadsheet's clipboard: rows by newlines (CRLF too), cells by tabs; a cell that starts with a quote goes on
+// to the closing one, with "" for a quote inside. A newline at the end adds no row.
+std::vector<std::vector<std::string>> table_parse_tsv(std::string_view text);
+// The `cells` of data.set for a paste of `text` over the selection: `rows` are the selected document rows in view order,
+// `first` and `last` the selected columns. One value fills all of them; a block goes down the view and to the right from the
+// first selected cell, cut at the edges. The id and computed columns are left as they are. An error names the row and column
+// of the first value that does not fit, and then nothing is written.
+Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view, const std::vector<int>& rows, int first,
+                              int last, std::string_view text);
+inline constexpr std::size_t kTableMaxPasteCells = 100000;
 
 }  // namespace fa::editor

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/strings.h"
+
 namespace fa::editor {
 
 namespace {
@@ -46,7 +48,242 @@ void errors_first(std::vector<TableMark>& v) {
     std::stable_sort(v.begin(), v.end(), [](const TableMark& a, const TableMark& b) { return a.error && !b.error; });
 }
 
+// A stored cell as written (a missing one shows its default), a computed one as read.
+Json value_at(const TableDoc& doc, const TableComputed* computed, int row, int column) {
+    const TableColumn& col = doc.columns[std::size_t(column)];
+    if (col.spec.type == TableColumnType::Computed) {
+        if (!computed || std::size_t(column) >= computed->size() ||
+            std::size_t(row) >= (*computed)[std::size_t(column)].size())
+            return Json();
+        return (*computed)[std::size_t(column)][std::size_t(row)];
+    }
+    const TableRow& r = doc.rows[std::size_t(row)];
+    if (std::size_t(column) < r.cells.size() && !r.cells[std::size_t(column)].is_null())
+        return r.cells[std::size_t(column)];
+    return col.defaultValue;
+}
+
+// Whether a cell's text passes a column filter: an enum or bool must be the same text (case ignored), others contain it.
+bool passes(const TableColumn& column, const std::string& text, std::string_view wanted) {
+    const TableColumnType t = column.spec.type;
+    if (t == TableColumnType::Enum || t == TableColumnType::Bool) return lower_ascii(text) == lower_ascii(wanted);
+    return contains_nocase(text, wanted);
+}
+
+std::string_view trimmed(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.remove_suffix(1);
+    return s;
+}
+
+Result<Json> parse_value(const TableValueSpec& spec, std::string_view text) {
+    const std::string shown = "'" + std::string(text.substr(0, 40)) + (text.size() > 40 ? "..." : "") + "'";
+    switch (spec.type) {
+        case TableColumnType::Int:
+        case TableColumnType::Number: {
+            const std::string_view t = trimmed(text);
+            const Json v = Json::parse(t.begin(), t.end(), nullptr, false);
+            if (v.is_discarded() || !v.is_number())
+                return err(shown + " is not a number.", "Write digits, with a point for decimals: 12.5");
+            if (spec.type == TableColumnType::Number || v.is_number_integer()) return v;
+            const double d = v.get<double>();
+            if (!(std::fabs(d) < 9.0e15) || d != std::floor(d))
+                return err(shown + " is not a whole number.", "This column takes whole numbers.");
+            return Json(static_cast<std::int64_t>(d));
+        }
+        case TableColumnType::Bool: {
+            const std::string t = lower_ascii(trimmed(text));
+            if (t == "true" || t == "1" || t == "yes") return Json(true);
+            if (t == "false" || t == "0" || t == "no") return Json(false);
+            return err(shown + " is not true or false.", "Write true or false.");
+        }
+        case TableColumnType::Enum: {
+            const std::string t = lower_ascii(trimmed(text));
+            for (const std::string& v : spec.values)
+                if (lower_ascii(v) == t) return Json(v);
+            return err(shown + " is not one of the column's values.", did_you_mean(trimmed(text), spec.values));
+        }
+        case TableColumnType::Color: {
+            const std::string t(trimmed(text));
+            float rgba[4];
+            if (!table_color_to_rgba(t, rgba)) return err(shown + " is not a color.", "Write #rrggbb or #rrggbbaa.");
+            return Json(t);
+        }
+        default: return Json(std::string(text));
+    }
+}
+
 }  // namespace
+
+Result<Json> table_parse_cell(const TableColumn& column, std::string_view text) {
+    if (text.empty()) return Json(nullptr);
+    if (column.spec.type == TableColumnType::Computed)
+        return err("A computed column holds no value.", "Change its expression with Edit column.");
+    if (column.spec.type != TableColumnType::List) return parse_value(column.spec, text);
+    const std::string_view t = trimmed(text);
+    if (t.starts_with("[")) {
+        const Json v = Json::parse(t.begin(), t.end(), nullptr, false);
+        if (v.is_discarded() || !v.is_array())
+            return err("The list is not a JSON array.", "Write it as [\"a\", \"b\"] or as a, b");
+        return v;
+    }
+    Json out = Json::array();
+    for (std::size_t at = 0; at <= t.size() && !t.empty();) {
+        const std::size_t comma = std::min(t.find(',', at), t.size());
+        auto item = parse_value(column.item, trimmed(t.substr(at, comma - at)));
+        if (!item.ok()) return item.error();
+        out.push_back(std::move(*item));
+        at = comma + 1;
+    }
+    return out;
+}
+
+std::vector<std::vector<std::string>> table_parse_tsv(std::string_view text) {
+    std::vector<std::vector<std::string>> rows;
+    std::vector<std::string> row;
+    std::string cell;
+    std::size_t i = 0;
+    bool more = false;  // the row has a cell that is not closed yet
+    while (i < text.size()) {
+        if (cell.empty() && text[i] == '"') {
+            for (++i; i < text.size(); ++i) {
+                if (text[i] == '"') {
+                    if (i + 1 < text.size() && text[i + 1] == '"') {
+                        cell += '"';
+                        ++i;
+                        continue;
+                    }
+                    ++i;
+                    break;
+                }
+                if (text[i] != '\r') cell += text[i];
+            }
+            more = true;
+        }
+        for (; i < text.size() && text[i] != '\t' && text[i] != '\n'; ++i)
+            if (!(text[i] == '\r' && (i + 1 == text.size() || text[i + 1] == '\n'))) {
+                cell += text[i];
+                more = true;
+            }
+        if (i == text.size()) break;
+        const bool newline = text[i++] == '\n';
+        row.push_back(std::move(cell));
+        cell.clear();
+        more = !newline;
+        if (newline) {
+            rows.push_back(std::move(row));
+            row.clear();
+        }
+    }
+    if (more || !row.empty()) {
+        row.push_back(std::move(cell));
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+Result<Json> table_plan_paste(const TableDoc& doc, const std::vector<int>& view, const std::vector<int>& rows, int first,
+                              int last, std::string_view text) {
+    const int columns = int(doc.columns.size());
+    if (rows.empty() || first < 0 || last < first || last >= columns)
+        return err("No cell is selected.", "Click the cell where the paste starts.");
+    if (text.size() > std::size_t(kTableMaxFileBytes))
+        return err("The clipboard holds more than a table can.", "Import a large sheet with CSV.");
+    const std::vector<std::vector<std::string>> block = table_parse_tsv(text);
+    if (block.empty()) return err("The clipboard is empty.", "Copy the cells first.");
+    const bool fill = block.size() == 1 && block[0].size() == 1;
+    Json cells = Json::array();
+    std::size_t count = 0;
+    auto put = [&](int row, int column, const std::string& value) -> Result<void> {
+        const TableColumn& col = doc.columns[std::size_t(column)];
+        if (col.spec.type == TableColumnType::Id || col.spec.type == TableColumnType::Computed) return {};
+        if (++count > kTableMaxPasteCells)
+            return err("The paste is over " + std::to_string(kTableMaxPasteCells) + " cells.",
+                       "Paste it in parts, or import it with CSV.");
+        const std::string& id = doc.rows[std::size_t(row)].id;
+        auto v = table_parse_cell(col, value);
+        if (!v.ok())
+            return err("row '" + id + "', column '" + col.name + "': " + v.error().message, v.error().hint);
+        cells.push_back(Json::object({{"row", id}, {"column", col.name}, {"value", std::move(*v)}}));
+        return {};
+    };
+    if (fill) {
+        for (int r : rows)
+            for (int c = first; c <= last; ++c)
+                if (auto done = put(r, c, block[0][0]); !done.ok()) return done.error();
+    } else {
+        const auto from = std::find(view.begin(), view.end(), rows.front());
+        if (from == view.end()) return err("No cell is selected.", "Click the cell where the paste starts.");
+        const std::size_t top = std::size_t(from - view.begin());
+        for (std::size_t i = 0; i < block.size() && top + i < view.size(); ++i)
+            for (std::size_t k = 0; k < block[i].size() && first + int(k) < columns; ++k)
+                if (auto done = put(view[top + i], first + int(k), block[i][k]); !done.ok()) return done.error();
+    }
+    if (cells.empty())
+        return err("The paste lands only on the id or computed columns.", "Select a cell of another column.");
+    return cells;
+}
+
+std::vector<int> table_view(const TableViewInput& input, const std::atomic<bool>* cancel) {
+    std::vector<int> out;
+    if (!input.doc) return out;
+    const TableDoc& doc = *input.doc;
+    const TableFilter& filter = input.filter;
+    const TableComputed* computed = input.computed.get();
+    const int rows = int(doc.rows.size()), columns = int(doc.columns.size());
+    auto text_of = [&](int r, int c) { return table_value_text(value_at(doc, computed, r, c)); };
+    std::vector<std::pair<int, std::string>> colFilters;
+    for (const auto& [name, wanted] : filter.columns) {
+        const int c = doc.column_index(name);
+        if (c >= 0 && !wanted.empty()) colFilters.emplace_back(c, wanted);
+    }
+    const std::string needle = lower_ascii(filter.text);
+    for (int r = 0; r < rows; ++r) {
+        if (cancel && (r & 255) == 0 && cancel->load()) return {};
+        if (filter.problemsOnly &&
+            (!input.problems || input.problems->count(doc.rows[std::size_t(r)].id) == 0))
+            continue;
+        bool ok = true;
+        for (const auto& [c, wanted] : colFilters)
+            if (!passes(doc.columns[std::size_t(c)], text_of(r, c), wanted)) {
+                ok = false;
+                break;
+            }
+        if (ok && !needle.empty()) {
+            ok = lower_ascii(doc.rows[std::size_t(r)].id).find(needle) != std::string::npos;
+            for (int c = 1; c < columns && !ok; ++c) ok = lower_ascii(text_of(r, c)).find(needle) != std::string::npos;
+        }
+        if (ok) out.push_back(r);
+    }
+    std::vector<std::pair<int, bool>> keys;
+    for (const TableSortKey& k : input.sort) {
+        const int c = doc.column_index(k.column);
+        if (c >= 0 && doc.columns[std::size_t(c)].spec.type != TableColumnType::List)
+            keys.emplace_back(c, k.descending);
+    }
+    if (keys.empty()) return out;
+    // The key of every row is read once; an enum sorts by the order its values are declared in.
+    std::vector<std::vector<Json>> keyed(static_cast<std::size_t>(rows));
+    for (int r : out) {
+        if (cancel && (r & 255) == 0 && cancel->load()) return {};
+        for (const auto& [c, desc] : keys) {
+            Json v = value_at(doc, computed, r, c);
+            const TableColumn& col = doc.columns[std::size_t(c)];
+            if (col.spec.type == TableColumnType::Enum && v.is_string())
+                v = int(std::find(col.spec.values.begin(), col.spec.values.end(), v.get<std::string>()) -
+                        col.spec.values.begin());
+            keyed[std::size_t(r)].push_back(std::move(v));
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            const int c = compare_values(keyed[std::size_t(a)][i], keyed[std::size_t(b)][i]);
+            if (c != 0) return keys[i].second ? c > 0 : c < 0;
+        }
+        return false;
+    });
+    return out;
+}
 
 std::string table_value_text(const Json& value) {
     if (value.is_null()) return {};
@@ -157,6 +394,11 @@ Result<void> TableModel::load_text(std::string_view text, std::string_view file)
     selectedRows_.clear();
     primaryRow_ = anchorRow_ = -1;
     anchorCell_ = cursor_ = {};
+    pickFirst_ = pickLast_ = -1;
+    overlay_.clear();
+    view_.clear();
+    pos_.clear();
+    ++viewRevision_;
     viewDirty_ = true;
     haveText_ = true;
     textHash_ = std::hash<std::string_view>{}(text);
@@ -254,15 +496,19 @@ bool TableModel::set_computed(const Json& queryRows) {
             if (v != obj.end()) values[c][r] = *v;
         }
     }
-    computed_ = std::move(values);
-    computedSet_ = true;
+    adopt_computed(std::move(values));
     computedMarks_.clear();
-    viewDirty_ = true;
     return true;
 }
 
+void TableModel::adopt_computed(TableComputed values) {
+    computed_ = std::make_shared<TableComputed>(std::move(values));
+    computedSet_ = true;
+    viewDirty_ = true;
+}
+
 void TableModel::clear_computed() {
-    computed_.clear();
+    computed_.reset();
     computedSet_ = false;
     computedMarks_.clear();
     viewDirty_ = true;
@@ -270,8 +516,12 @@ void TableModel::clear_computed() {
 
 bool TableModel::set_computed_cell(int row, int column, const Json& value) {
     if (!doc_ || row < 0 || row >= rows() || !is_computed(column)) return false;
-    if (computed_.size() != doc_->columns.size()) computed_.assign(doc_->columns.size(), {});
-    auto& col = computed_[std::size_t(column)];
+    if (!computed_)
+        computed_ = std::make_shared<TableComputed>();
+    else if (computed_.use_count() > 1)
+        computed_ = std::make_shared<TableComputed>(*computed_);
+    if (computed_->size() != doc_->columns.size()) computed_->assign(doc_->columns.size(), {});
+    auto& col = (*computed_)[std::size_t(column)];
     if (col.size() != doc_->rows.size()) col.resize(doc_->rows.size());
     col[std::size_t(row)] = value;
     computedSet_ = true;
@@ -281,29 +531,36 @@ bool TableModel::set_computed_cell(int row, int column, const Json& value) {
 
 Json TableModel::cell_value(int row, int column) const {
     if (!doc_ || row < 0 || row >= rows() || column < 0 || column >= columns()) return Json();
-    if (is_computed(column)) {
-        if (!computedSet_ || std::size_t(column) >= computed_.size() ||
-            std::size_t(row) >= computed_[std::size_t(column)].size())
-            return Json();
-        return computed_[std::size_t(column)][std::size_t(row)];
-    }
-    const TableRow& r = doc_->rows[std::size_t(row)];
-    if (std::size_t(column) < r.cells.size() && !r.cells[std::size_t(column)].is_null())
-        return r.cells[std::size_t(column)];
-    return doc_->columns[std::size_t(column)].defaultValue;
+    if (!overlay_.empty())
+        if (const auto at = overlay_.find({row, column}); at != overlay_.end())
+            return at->second.is_null() ? doc_->columns[std::size_t(column)].defaultValue : at->second;
+    return value_at(*doc_, computed_.get(), row, column);
+}
+
+void TableModel::overlay_cell(int row, int column, Json value) {
+    if (!doc_ || row < 0 || row >= rows() || column < 0 || column >= columns()) return;
+    overlay_[{row, column}] = std::move(value);
 }
 
 std::string TableModel::cell_text(int row, int column) const { return table_value_text(cell_value(row, column)); }
 
 // ----------------------------------------------------------------------------------------------------------- problems --
 
+void TableModel::set_problem_row(const std::string& id) {
+    if (!problemRows_)
+        problemRows_ = std::make_shared<std::set<std::string>>();
+    else if (problemRows_.use_count() > 1)
+        problemRows_ = std::make_shared<std::set<std::string>>(*problemRows_);
+    problemRows_->insert(id);
+}
+
 void TableModel::clear_checks() {
     cellMarks_.clear();
-    problemRows_.clear();
+    problemRows_.reset();
     tableMarks_.clear();
     errors_ = warnings_ = 0;
     for (const auto& [key, marks] : computedMarks_) {
-        problemRows_.insert(key.first);
+        set_problem_row(key.first);
         for (const TableMark& m : marks) (m.error ? errors_ : warnings_)++;
     }
     viewDirty_ = true;
@@ -331,7 +588,7 @@ void TableModel::set_checks(const Json& checkResult) {
                 tableMarks_.push_back(m);
                 continue;
             }
-            problemRows_.insert(row);
+            set_problem_row(row);
             cellMarks_[{row, column}].push_back(std::move(m));
         }
     }
@@ -347,7 +604,7 @@ void TableModel::add_cell_error(int row, int column, std::string message, std::s
     m.message = std::move(message);
     m.hint = std::move(hint);
     computedMarks_[{id, doc_->columns[std::size_t(column)].name}].push_back(std::move(m));
-    problemRows_.insert(id);
+    set_problem_row(id);
     ++errors_;
     viewDirty_ = true;
 }
@@ -380,7 +637,7 @@ const TableMark* TableModel::first_mark(int row, int column) const {
 
 bool TableModel::row_has_problem(int row) const {
     if (!doc_ || row < 0 || row >= rows()) return false;
-    return problemRows_.count(doc_->rows[std::size_t(row)].id) != 0;
+    return problemRows_ && problemRows_->count(doc_->rows[std::size_t(row)].id) != 0;
 }
 
 std::vector<TableModel::Problem> TableModel::problems() const {
@@ -443,80 +700,47 @@ void TableModel::set_filter(TableFilter filter) {
 bool TableModel::matches_column(int row, int column, std::string_view wanted) const {
     if (wanted.empty()) return true;
     if (!doc_ || column < 0 || column >= columns()) return false;
-    const std::string text = cell_text(row, column);
-    const TableColumnType t = doc_->columns[std::size_t(column)].spec.type;
-    if (t == TableColumnType::Enum || t == TableColumnType::Bool) return lower_ascii(text) == lower_ascii(wanted);
-    return contains_nocase(text, wanted);
+    return passes(doc_->columns[std::size_t(column)], cell_text(row, column), wanted);
 }
 
-void TableModel::rebuild_view() const {
-    view_.clear();
+TableViewInput TableModel::view_input() const {
+    return {doc_, computed_, filter_.problemsOnly ? problemRows_ : nullptr, sort_, filter_};
+}
+
+void TableModel::adopt_view(std::vector<int> rowsShown) const {
+    view_ = std::move(rowsShown);
     pos_.assign(std::size_t(rows()), -1);
+    for (std::size_t i = 0; i < view_.size(); ++i)
+        if (view_[i] >= 0 && view_[i] < rows()) pos_[std::size_t(view_[i])] = int(i);
     viewDirty_ = false;
-    if (!doc_) return;
-    std::vector<std::pair<int, std::string>> colFilters;
-    for (const auto& [name, wanted] : filter_.columns) {
-        const int c = doc_->column_index(name);
-        if (c >= 0) colFilters.emplace_back(c, wanted);
-    }
-    const std::string needle = lower_ascii(filter_.text);
-    for (int r = 0; r < rows(); ++r) {
-        if (filter_.problemsOnly && !row_has_problem(r)) continue;
-        bool ok = true;
-        for (const auto& [c, wanted] : colFilters)
-            if (!matches_column(r, c, wanted)) {
-                ok = false;
-                break;
-            }
-        if (ok && !needle.empty()) {
-            ok = lower_ascii(doc_->rows[std::size_t(r)].id).find(needle) != std::string::npos;
-            for (int c = 1; c < columns() && !ok; ++c)
-                ok = lower_ascii(cell_text(r, c)).find(needle) != std::string::npos;
-        }
-        if (ok) view_.push_back(r);
-    }
-    std::vector<std::pair<int, bool>> keys;
-    for (const TableSortKey& k : sort_) {
-        const int c = doc_->column_index(k.column);
-        if (c >= 0 && !is_list(c)) keys.emplace_back(c, k.descending);
-    }
-    if (!keys.empty()) {
-        // The key of every row is read once.
-        std::vector<std::vector<Json>> keyed(static_cast<std::size_t>(rows()));
-        for (int r : view_)
-            for (const auto& [c, desc] : keys) keyed[std::size_t(r)].push_back(sort_key(r, c));
-        std::stable_sort(view_.begin(), view_.end(), [&](int a, int b) {
-            for (std::size_t i = 0; i < keys.size(); ++i) {
-                const int c = compare_values(keyed[std::size_t(a)][i], keyed[std::size_t(b)][i]);
-                if (c != 0) return keys[i].second ? c > 0 : c < 0;
-            }
-            return false;
-        });
-    }
-    for (std::size_t i = 0; i < view_.size(); ++i) pos_[std::size_t(view_[i])] = int(i);
+    ++viewRevision_;
 }
 
-Json TableModel::sort_key(int row, int column) const {
-    const Json v = cell_value(row, column);
-    const TableColumn& col = doc_->columns[std::size_t(column)];
-    if (col.spec.type == TableColumnType::Enum && v.is_string()) {
-        const auto at = std::find(col.spec.values.begin(), col.spec.values.end(), v.get<std::string>());
-        return int(at - col.spec.values.begin());
-    }
-    return v;
-}
+void TableModel::rebuild_view() const { adopt_view(table_view(view_input())); }
 
 const std::vector<int>& TableModel::view() const {
-    if (viewDirty_) rebuild_view();
+    if (viewDirty_ && !deferred_) rebuild_view();
     return view_;
 }
 
 int TableModel::view_position(int row) const {
-    if (viewDirty_) rebuild_view();
+    if (viewDirty_ && !deferred_) rebuild_view();
     return row >= 0 && std::size_t(row) < pos_.size() ? pos_[std::size_t(row)] : -1;
 }
 
 // ---------------------------------------------------------------------------------------------------------- selection --
+
+void TableModel::set_picks(const std::vector<int>& picked, int primary, int first, int last) {
+    selectedRows_.clear();
+    for (int r : picked)
+        if (r >= 0 && r < rows()) selectedRows_.insert(r);
+    primaryRow_ = anchorRow_ = primary >= 0 && primary < rows() ? primary : -1;
+    anchorCell_ = cursor_ = {};
+    const bool cells = first >= 0 && last >= first && last < columns();
+    pickFirst_ = cells ? first : -1;
+    pickLast_ = cells ? last : -1;
+    if (cells && primaryRow_ >= 0) cursor_ = {primaryRow_, first};
+}
 
 void TableModel::select_row(int row, TablePick how) {
     if (!doc_ || row < 0 || row >= rows()) return;
@@ -567,13 +791,18 @@ std::vector<int> TableModel::selected_rows() const {
 
 void TableModel::select_cell(int row, int column, bool extend) {
     if (!doc_ || row < 0 || row >= rows() || column < 0 || column >= columns()) return;
+    pickFirst_ = pickLast_ = -1;
     if (!extend || anchorCell_.row < 0) anchorCell_ = {row, column};
     cursor_ = {row, column};
 }
 
-void TableModel::clear_cells() { anchorCell_ = cursor_ = {}; }
+void TableModel::clear_cells() {
+    anchorCell_ = cursor_ = {};
+    pickFirst_ = pickLast_ = -1;
+}
 
 bool TableModel::cell_selected(int row, int column) const {
+    if (pickFirst_ >= 0) return selectedRows_.count(row) && column >= pickFirst_ && column <= pickLast_;
     if (anchorCell_.row < 0 || cursor_.row < 0) return false;
     const int ra = view_position(anchorCell_.row), rb = view_position(cursor_.row), rr = view_position(row);
     if (ra < 0 || rb < 0 || rr < 0) return false;
@@ -583,6 +812,11 @@ bool TableModel::cell_selected(int row, int column) const {
 
 std::vector<TableCellRef> TableModel::selected_cells() const {
     std::vector<TableCellRef> out;
+    if (pickFirst_ >= 0) {
+        for (int r : selected_rows())
+            for (int c = pickFirst_; c <= pickLast_; ++c) out.push_back({r, c});
+        return out;
+    }
     if (anchorCell_.row < 0 || cursor_.row < 0) return out;
     const int ra = view_position(anchorCell_.row), rb = view_position(cursor_.row);
     if (ra < 0 || rb < 0) return out;
