@@ -212,6 +212,38 @@ TEST_CASE("settings window: a search goes to any setting, on a page never opened
     }
 }
 
+TEST_CASE("settings window: the log limits change when the drag ends, and Escape leaves them as they were") {
+    Window w;
+    w.window.show("interface");
+    w.settle();
+    for (const char* mark : {"set:user:logLines", "set:user:logMemory"}) {
+        CAPTURE(std::string(mark));
+        const toolui::Node* field = w.node(mark);
+        REQUIRE(field);
+        const float x = field->rect.x + field->rect.w * 0.5f, y = field->rect.y + field->rect.h * 0.5f;
+        const auto limits = [&] { return std::pair(w.look.settings.logLines, w.look.settings.logMemoryMb); };
+        const auto start = limits();
+        const auto drag = [&] {
+            w.time += 1.0;
+            w.send(InputEvent::move(x, y, w.time));
+            w.send(InputEvent::down(x, y, w.time, toolui::PointerButton::Primary));
+            w.send(InputEvent::move(x + 40.0f, y, w.time + 0.1));
+            w.send(InputEvent::move(x + 80.0f, y, w.time + 0.2));
+        };
+        const auto release = [&] {
+            w.send(InputEvent::up(x + 80.0f, y, w.time + 0.3, toolui::PointerButton::Primary));
+        };
+        drag();
+        CHECK(limits() == start);  // still being dragged
+        w.key(toolui::UiKey::Escape);
+        release();
+        CHECK(limits() == start);
+        drag();
+        release();
+        CHECK(limits() != start);
+    }
+}
+
 TEST_CASE("settings window: a still window asks for no frame and a page not shown costs nothing") {
     Window w;
     const auto draw = toolui::DrawSize{1024, 900, 1.0f};

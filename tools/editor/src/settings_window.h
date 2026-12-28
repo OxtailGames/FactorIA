@@ -138,7 +138,9 @@ public:
                 bool enabled = true, const toolui::Text& reason = {});
     bool toggle(std::string_view id, std::string mark, bool& value, bool enabled = true,
                 const toolui::Text& reason = {});
-    bool number(std::string_view id, std::string mark, double& value, toolui::NumberFieldProps props);
+    // `onRelease`: true only for a finished edit (not at each step of a drag, which Escape takes back).
+    bool number(std::string_view id, std::string mark, double& value, toolui::NumberFieldProps props,
+                bool onRelease = false);
     bool slider(std::string_view id, std::string mark, double& value, toolui::SliderProps props);
     void shown(std::string_view id, const toolui::Text& value);  // read only
     // A password of a row (or of the child `key` of what is open): the field never shows what is kept, `value` takes

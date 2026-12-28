@@ -58,8 +58,8 @@ void declare_interface_page(SettingsForm& form, InterfacePage& page) {
     count.min = 1000.0;
     count.max = 2'000'000.0;
     count.step = 1000.0;
-    double lines = s.logLines;
-    if (form.number("interface.logLines", "set:user:logLines", lines, count)) {
+    double lines = s.logLines;  // applied when the edit ends: each step would cut the history and write the file
+    if (form.number("interface.logLines", "set:user:logLines", lines, count, true)) {
         s.logLines = static_cast<int>(std::lround(std::clamp(lines, count.min, count.max)));
         page.changed = true;
     }
@@ -67,7 +67,7 @@ void declare_interface_page(SettingsForm& form, InterfacePage& page) {
     count.max = 1024.0;
     count.step = 4.0;
     double memory = s.logMemoryMb;
-    if (form.number("interface.logMemory", "set:user:logMemory", memory, count)) {
+    if (form.number("interface.logMemory", "set:user:logMemory", memory, count, true)) {
         s.logMemoryMb = static_cast<int>(std::lround(std::clamp(memory, count.min, count.max)));
         page.changed = true;
     }

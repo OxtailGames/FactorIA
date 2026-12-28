@@ -456,7 +456,8 @@ bool SettingsForm::toggle(std::string_view id, std::string mark, bool& value, bo
     return changed;
 }
 
-bool SettingsForm::number(std::string_view id, std::string mark, double& value, NumberFieldProps props) {
+bool SettingsForm::number(std::string_view id, std::string mark, double& value, NumberFieldProps props,
+                          bool onRelease) {
     bool changed = false;
     if (const SettingsRow* known = settings_row(id)) {
         props.name = known->name;
@@ -469,7 +470,7 @@ bool SettingsForm::number(std::string_view id, std::string mark, double& value, 
             props.layout.grow = 1.0f;
             const NumberFieldResult typed = number_field(ui, "v", props);
             this->mark(std::move(mark), "v");
-            if ((typed.changed || typed.committed) && typed.value != value) {
+            if ((onRelease ? typed.committed : typed.changed || typed.committed) && typed.value != value) {
                 value = typed.value;
                 changed = true;
             }
