@@ -329,10 +329,10 @@ void AnimClipsPanel::declare_motion(toolui::Ui& ui, AnimNodes& nodes) {
             line.text = literal_text(lines[i]);
             line.wrap = i > 0;
             const auto r = toolui::label(ui, "line" + std::to_string(i), line);
-            if (i == 0) add_name(nodes_, ui, "md:title", r.node);
+            if (i == 0) add_name(nodes, ui, "md:title", r.node);
         }
         if (ed_.play_ == PlayState::Edit) note(ui, "edit", "editor.anim.motionEdit"_k, true);
-        check(ui, nodes_, "show", "md:show", "editor.anim.motionShow"_k, "editor.anim.motionShowTip"_k,
+        check(ui, nodes, "show", "md:show", "editor.anim.motionShow"_k, "editor.anim.motionShowTip"_k,
               ed_.showMotionDebug_);
         const std::vector<std::string> jumps = motion_debug_jump_lines(ed_.motionDebug_);
         if (!jumps.empty()) {
