@@ -138,6 +138,9 @@ public:
               const toolui::Text& error = {}, bool enabled = true, const toolui::Text& reason = {});
     bool choice(std::string_view id, std::string mark, std::span<const toolui::DropOption> options, std::string& value,
                 bool enabled = true, const toolui::Text& reason = {});
+    // A drop-down among other controls (the child `key` of what is open), its options marked "<mark>:<key>". True when
+    // another one was picked; `value` follows.
+    bool drop(std::string_view key, const std::string& mark, const toolui::DropDownProps& props, std::string& value);
     bool toggle(std::string_view id, std::string mark, bool& value, bool enabled = true,
                 const toolui::Text& reason = {});
     // `onRelease`: true only for a finished edit (not at each step of a drag, which Escape takes back).

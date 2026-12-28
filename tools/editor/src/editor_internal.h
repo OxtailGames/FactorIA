@@ -700,6 +700,17 @@ public:
     std::optional<toolui::Thumbnail> ai_picture(const std::string& path, bool large);
     void ai_answer_card(std::uint64_t id, AiAnswer answer);
     void draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::ProviderStatus>& status);
+    // The AI pages of the Settings window that edit the project's settings file (settings_roles_editor.cpp and the
+    // others): false while ai.json is being read, with the row the page is walked by.
+    bool settings_ai_ready(SettingsForm& form, std::string_view row);
+    void settings_ai_banner(SettingsForm& form);  // the project's file: accept, ignore, delete
+    // Before Save replaces a file that was never accepted; true when "Replace it" was pressed.
+    bool settings_ai_replace_question(SettingsForm& form, std::string_view from);
+    std::string ai_config_problem();  // why ai.json could not be read, "" when it could
+    void settings_roles_page(SettingsForm& form, bool footer);
+    void restart_ai_roles(const ai::AiConfig& cfg);  // the rows start from `cfg`, keeping edits when asked to
+    bool ai_roles_pending() const;                   // edits that Save has not written
+    bool save_ai_roles(bool asDefaults);             // the person alone
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
     // AI settings window (ai_settings.cpp; AI > AI Settings... and AI > Roles...): a Roles tab (the provider and model of each role),
     // and an Assets tab: where each kind of asset is made (provider, model, voice, API key) and which websites the AI looks at. Save goes through

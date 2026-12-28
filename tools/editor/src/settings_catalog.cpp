@@ -24,6 +24,7 @@ namespace {
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")                           \
     X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
+    X("roles", Ai, "Roles", "AI Settings Roles provider model effort context", "aiset:tab:roles")                      \
     X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")                     \
     X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                       \
     X("tools", Ai, "Tool servers", "AI Settings External tools MCP servers Scenario", "aiset:tab:tools")
@@ -410,6 +411,16 @@ namespace {
       "logLines")                                                                                                      \
     X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.",               \
       "logMemoryMb")                                                                                                   \
+    X("roles.orchestrator", "Orchestrator", "Plans, reviews and delegates to the other roles.", "roles.orchestrator")  \
+    X("roles.worker", "Worker", "Implements features and fixes.", "roles.worker")                                      \
+    X("roles.fast", "Fast", "Small mechanical edits, quickly.", "roles.fast")                                          \
+    X("roles.artist", "Artist", "Makes the game's art: images, textures, sprites, models, UI skins, the look.",        \
+      "roles.artist")                                                                                                  \
+    X("roles.audio", "Audio", "Makes the game's audio: sound effects, music, voice, mixing.", "roles.audio")           \
+    X("roles.artCritic", "Art critic", "Looks at the game and judges its art. Read only, and only when you ask.",      \
+      "roles.artCritic")                                                                                               \
+    X("roles.reviewer", "Reviewer", "Plays the game, reviews it and scores it. Read only, and only when you ask.",     \
+      "roles.reviewer")                                                                                                \
     X("agents.mode", "Permission mode",                                                                                \
       "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.",  \
       "permissionMode")                                                                                                \
@@ -694,6 +705,97 @@ void add_words(Json& words) {
         {"save", "Save"},
         {"revert", "Revert"},
         {"revertTip", "Drops the changes here and reads the file again."}};
+    words["banner"] = {
+        {"reading", "Reading ai.json..."},
+        {"unreadable", "ai.json could not be read: {0}\nFix the file first (or delete it); saving here would not be able "
+                       "to keep what is in it."},
+        {"noProject", "No project is open: these are your defaults ({0}). Every project starts from them."},
+        {"editing", "You are editing the AI settings of this project. A row says whether its value is set by the "
+                    "project or comes from your defaults ({0})."},
+        {"cannotUse", "This project's AI settings file cannot be used: {0}"},
+        {"meanwhile", "Until it is fixed the project runs, and this page shows, your defaults. {0}"},
+        {"delete", "Delete the project's file..."},
+        {"deleteTip", "Removes {0}. Your defaults (ai.json) are not touched."},
+        {"deleteAsk", "This removes .factoria/ai/settings.json from the project and forgets that you accepted it. Your "
+                      "defaults (ai.json) are not touched. There is no copy of the file."},
+        {"deleteYes", "Delete the file"},
+        {"cancel", "Cancel"},
+        {"waiting", "This project's AI settings file is waiting for your approval."},
+        {"came", "{0} came with the project, or changed since you last accepted it. Until you accept it the project "
+                 "uses your own settings; it changes nothing."},
+        {"cannotAccept", "It cannot be accepted: {0}"},
+        {"nothing", "It sets nothing that differs from your defaults."},
+        {"lets", "Accepting lets it change:"},
+        {"moreChanges", "... and {0} more."},
+        {"accept", "Accept"},
+        {"acceptTip", "Trust this file as it is: its values apply from the next message. A file that changes afterwards "
+                      "waits for you again."},
+        {"ignore", "Ignore"},
+        {"ignoreTip", "Leave the file as it is and keep working with your own settings. Saving here replaces it with "
+                      "what you choose."},
+        {"ignored", "This project's AI settings file is not accepted and has no effect."},
+        {"review", "Review it"},
+        {"reviewTip", "Show what the file would change, with Accept."},
+        {"set", {{"one", "{count} value set by this project ({0})."}, {"other", "{count} values set by this project ({0})."}}},
+        {"noFile", "This project has no AI settings file yet: everything comes from your defaults. Save writes it ({0})."},
+        {"moreWarnings", "... and {0} more warnings: factoria ai doctor lists them."},
+        {"replaceAsk", "Save replaces the AI settings file that came with this project (.factoria/ai/settings.json), which "
+                       "you did not accept. A copy is kept as .factoria/ai/settings.replaced.json."},
+        {"replaceYes", "Replace it"},
+        {"locked", "Accept or ignore the project's settings file at the top of this page first."},
+        {"broken", "Fix ai.json first."},
+        {"unsaved", "Unsaved changes."}};
+    words["roles"] = {
+        {"intro", "Your messages go to the Orchestrator. It answers and plans, and hands implementation work to the "
+                  "Worker, small mechanical edits to Fast, art to the Artist and sound to Audio by itself. A role you "
+                  "turn off is not used: the Orchestrator does that work itself. The Art critic and the Reviewer only "
+                  "run when you press Art critique or Game review; they cannot change the project."},
+        {"enabled", "Enabled"},
+        {"alwaysOn", "The Orchestrator is always on: it talks to you and does the work of every role that is off."},
+        {"offReview", "Off: the {0} button still works, but the review runs on the Orchestrator's provider, model and "
+                      "effort, still read only."},
+        {"off", "Off: the Orchestrator does the work of the {0} role itself and nothing is delegated to it."},
+        {"disabled", "This role is off."},
+        {"providerOf", "{0}: provider"},
+        {"unavailable", "{0} (not available)"},
+        {"modelOf", "{0}: model"},
+        {"notAvailable", "Provider not available"},
+        {"default", "default"},
+        {"defaultTip", "The default of the role (Anthropic API) or of the program itself."},
+        {"other", "Other..."},
+        {"noList", "Its models could not be listed, so these are the names it always accepts. {0}"},
+        {"typeTip", "A model name for this provider, for example opus, sonnet or haiku (Claude Code). Empty: the "
+                    "default."},
+        {"effortOf", "{0}: effort"},
+        {"defaultEffort", "default effort"},
+        {"effortTip", "How hard the model thinks (API providers). Command-line agents use their own setting."},
+        {"contextOf", "{0}: context"},
+        {"contextTip", "The most context a session of this role keeps. When it gets there the earlier part of the "
+                       "conversation is replaced by a summary, so each message costs less. full: the model's whole "
+                       "window. Claude Code and the Anthropic API; other providers ignore it."},
+        {"from", "From: {0}"},
+        {"follows", "From: {0}. The file does not name this role: it follows the Worker or the Orchestrator, so reset "
+                    "that one."},
+        {"reset", "Reset"},
+        {"resetTip", "Back to what your ai.json gives it: {0}."},
+        {"savedProject", "Saved in {0}, this project's own file, not part of the game. Only what differs from your "
+                         "defaults is written."},
+        {"savedUser", "Saved in {0}"},
+        {"save", "Save"},
+        {"saveTip", "Saves these roles in your ai.json. The next message uses them."},
+        {"saveProjectTip", "Saves these roles for this project only. The next message uses them."},
+        {"revert", "Revert"},
+        {"revertTip", "Throws away the changes made here since the last Save."},
+        {"resetAll", "Reset all to my defaults"},
+        {"resetAllTip", "Removes every role override of this project: all seven roles use your ai.json again."},
+        {"resetAllNone", "This project sets no role."},
+        {"defaults", "Save as my defaults"},
+        {"defaultsTip", "Writes every role you see here into your ai.json ({0}), so every new project starts from them. "
+                        "Artist, Audio, Art critic and Reviewer are not written while they still follow the "
+                        "Orchestrator and the Worker."},
+        {"refresh", "Refresh models"},
+        {"refreshTip", "Asks each provider again which models it offers."},
+        {"checking", "Checking models..."}};
     words["agents"] = {
         {"intro",
          "How much each command-line agent may do without asking you. It applies to the roles that run on that "

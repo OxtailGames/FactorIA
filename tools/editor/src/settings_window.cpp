@@ -451,20 +451,23 @@ bool SettingsForm::choice(std::string_view id, std::string mark, std::span<const
             props.enabled = enabled;
             props.reason = reason;
             props.layout.grow = 1.0f;
-            const DropDownResult chosen = drop_down(ui, "v", props);
-            this->mark(mark, "v");
-            if (chosen.open) {  // its options, by name too
-                const std::string node = ui.child_id("v");
-                for (const DropOption& option : options)
-                    window.mark(mark + ":" + option.key, node + ".list/rows/" + menus::escaped_key("o:" + option.key));
-            }
-            if (chosen.changed && chosen.value != value) {
-                value = chosen.value;
-                changed = true;
-            }
+            changed = drop("v", mark, props, value);
         },
         enabled, reason);
     return changed;
+}
+
+bool SettingsForm::drop(std::string_view key, const std::string& mark, const DropDownProps& props, std::string& value) {
+    const DropDownResult chosen = drop_down(ui, key, props);
+    this->mark(mark, key);
+    if (chosen.open) {  // its options, by name too
+        const std::string node = ui.child_id(key);
+        for (const DropOption& option : props.options)
+            window.mark(mark + ":" + option.key, node + ".list/rows/" + menus::escaped_key("o:" + option.key));
+    }
+    if (!chosen.changed || chosen.value == value) return false;
+    value = chosen.value;
+    return true;
 }
 
 bool SettingsForm::toggle(std::string_view id, std::string mark, bool& value, bool enabled, const Text& reason) {
