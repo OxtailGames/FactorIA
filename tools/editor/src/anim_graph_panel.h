@@ -230,6 +230,8 @@ private:
     Tab tab_ = Tab::Selection;
     std::string editKey_;  // what the buffers below were filled for
     std::string nameBuf_, whenBuf_, onEnterBuf_, onExitBuf_, whenError_;
+    std::uint64_t whenReset_ = 0;  // the condition field takes its text again (a completion)
+    std::string whenTabbed_;       // the field Tab completed, until that text is applied or left
     std::string newParam_, newLayer_, otherName_, otherFor_, maskName_, extractPath_;
     bool newParamBool_ = false;
     int blendPoint_ = -1;

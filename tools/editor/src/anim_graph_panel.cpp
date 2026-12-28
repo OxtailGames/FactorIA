@@ -1677,6 +1677,24 @@ bool AnimGraphPanel::declare_condition(toolui::Ui& ui, const std::string& trackN
     const toolui::Text why = blocked();
     f.enabled = why.empty();
     f.reason = why;
+    // Tab completes a name that is partly typed; with nothing to complete it moves on, as everywhere else.
+    const std::string fieldId = ui.child_id("when");
+    const Json& paramList = get(model_->doc(), "params");
+    const auto partial = [&] {
+        return why.empty() && !buffer.empty() && !anim_condition_completions(buffer, paramList).empty() &&
+               anim_apply_completion(buffer, "") != buffer;
+    };
+    for (const toolui::FieldInput& in : ui.response(fieldId).input)
+        if (in.kind == toolui::FieldInput::Kind::Key && in.key == toolui::UiKey::Tab && in.modifiers == 0 && partial()) {
+            buffer = anim_apply_completion(buffer, anim_condition_completions(buffer, paramList).front());
+            f.value = buffer;
+            ++whenReset_;
+            whenTabbed_ = fieldId;
+            whenError_.clear();
+            ui.invalidate();
+        }
+    f.takesTab = partial();
+    f.reset = whenReset_;
     std::string error = whenError_;
     if (!buffer.empty()) {
         const auto compiled = compile_anim_condition(buffer);
@@ -1692,7 +1710,10 @@ bool AnimGraphPanel::declare_condition(toolui::Ui& ui, const std::string& trackN
         ui.invalidate();
     }
     submitted = t.submitted;
-    if (t.committed && buffer != stored) apply = true;
+    // (a completion alone is no edit of the field's own: it is applied by Enter or on leaving, as typed text is)
+    const bool left = whenTabbed_ == fieldId && !ui.response(fieldId).focused && !ui.response(fieldId).focusGained;
+    if ((t.committed || t.submitted || left) && buffer != stored) apply = true;
+    if (t.committed || t.submitted || left) whenTabbed_.clear();
     if (!buffer.empty()) {
         const auto compiled = compile_anim_condition(buffer);
         if (compiled->valid) {

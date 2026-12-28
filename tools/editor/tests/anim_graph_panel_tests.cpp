@@ -445,3 +445,23 @@ TEST_CASE("the animation graph: reading a lost file again is the person's, by it
     CHECK(agent_node_access(reload->id, "ag:reload", true, false).person);
     CHECK_FALSE(agent_node_access("editor/dock/panel/animation/area/graph/bar/fit", "ag:fit", true, false).person);
 }
+
+TEST_CASE("the animation graph forms: Tab completes a parameter in a condition") {
+    Rig r;
+    float x = 0.0f, y = 0.0f;
+    REQUIRE(r.panel().edge_screen(0, x, y));
+    r.click_at({x, y});
+    REQUIRE(r.panel().selected_transition() == 0);
+    const std::size_t depth = r.ed->undo_depth();
+    r.click("ag:when");
+    const std::uint8_t mod = r.ed->shell_->ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    r.send(InputEvent::key_down(UiKey::A, mod, r.time));
+    r.send(InputEvent::key_up(UiKey::A, mod));
+    r.send(InputEvent::typed("sp", r.time));
+    r.key(UiKey::Tab);
+    CHECK(r.ed->undo_depth() == depth);  // a completion alone writes nothing
+    r.key(UiKey::Enter);
+    r.settle();
+    CHECK(r.graph()["transitions"][0]["when"] == "speed");
+    CHECK(r.ed->undo_depth() == depth + 1);
+}
