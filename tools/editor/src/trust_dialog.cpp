@@ -278,7 +278,8 @@ void Editor::declare_trust_question(std::vector<std::pair<std::string, std::stri
     std::vector<TrustButton> buttons = trust_buttons(view);
     // The button that leaves the project as it is goes first: the keyboard starts on it, so an Enter or a Space of
     // somebody who was typing when the question came up trusts nothing.
-    std::stable_partition(buttons.begin(), buttons.end(), [](const TrustButton& b) { return b.act == TrustAct::Later; });
+    std::stable_partition(buttons.begin(), buttons.end(),
+                          [](const TrustButton& b) { return b.act == TrustAct::Later; });
     DialogProps props;
     props.title = trust_title(view);
     props.layout.width = std::clamp(ui.frame_size().width / scale - 40.0f, 200.0f, 760.0f);

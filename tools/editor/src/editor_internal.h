@@ -1733,11 +1733,7 @@ public:
     // code..." shows meanwhile and the question opens when it is done. trust_check_join (boot, before the old project goes;
     // ~Editor) waits for it and drops its result. trust_check_pending(): a check runs or waits to run; what acts on trust_
     // (the autotest, a plugin's or a test's gate) waits until it is false.
-    enum class TrustCheck {
-        Menu,
-        Boot,
-        Quiet
-    };  // the menu's / ask if it must / only refresh trust_
+    enum class TrustCheck { Menu, Boot, Quiet };  // the menu's / ask if it must / only refresh trust_
     void trust_check_after_boot();
     void trust_check_start(TrustCheck why);
     void trust_check_poll();  // every frame (build_ui): takes a finished check's status
@@ -1864,9 +1860,9 @@ public:
     void search_toolchain();  // aside: the JDK and SDK the machine settings find
     void settings_setup_buttons(SettingsForm& form, std::string_view platform);
     void settings_panel_closed();
-    void declare_settings_dialogs();  // the keystore and the unsaved question, at the window's level
-    void run_platform_acts();         // after the build: what they and the pages asked for
-    void poll_platform_settings();    // every frame: factoria.json changed on disk, what was read aside, keytool
+    void declare_settings_dialogs();         // the keystore and the unsaved question, at the window's level
+    void run_platform_acts();                // after the build: what they and the pages asked for
+    void poll_platform_settings();           // every frame: factoria.json changed on disk, what was read aside, keytool
     void reset_platform_settings_state();    // project switch: forgets the working copy
     void request_close_platform_settings();  // closes now, or asks first when there are unsaved changes
     void set_windows_format(
@@ -1874,15 +1870,16 @@ public:
     void
     set_android_format(const std::string& format);  // the Export window's format combo: saves export.android.format
 
-    // The page "Set up this computer" of the Settings window (setup_panel.cpp; File > Set Up This Computer..., the "Set up" buttons of the Export and
-    // Platform settings windows): the five components fa::setup_status looks at and fa::setup_install on a worker thread
-    // (setup_job.h has the logic). Nothing is installed without a click; the Android SDK license is shown first.
+    // The page "Set up this computer" of the Settings window (setup_panel.cpp; File > Set Up This Computer..., the
+    // "Set up" buttons of the Export window and the platform pages): the components fa::setup_status looks at and
+    // fa::setup_install on a worker thread (setup_job.h has the logic). Nothing is installed without a click; the
+    // Android SDK license is shown first.
     void open_setup_window();
     void settings_setup_page(SettingsForm& form);
     // The dialog that shows a license before its install, over the editor; {name, node id} of its widgets.
     void declare_setup_license(std::vector<std::pair<std::string, std::string>>& nodes);
     void run_setup_act();  // after the build: the answer to it
-    void poll_setup();  // every frame: takes a finished install, status and license text in; keeps the status fresh
+    void poll_setup();     // every frame: takes a finished install, status and license text in; keeps the status fresh
     // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set up this computer page.
     void request_setup(const SetupAction& action);
     // The "Set up" buttons of `platform`'s row (Export window, Platform settings tabs); idPrefix names them for the autotest.
@@ -2472,15 +2469,15 @@ public:
 
     // Set up this computer (a page of the Settings window)
     bool setupScrollToReport_ = false;  // an install started or ended: the page scrolls to it once it is declared
-    SetupJob setupJob_;               // the install that runs (one at a time)
-    SetupStatusCache setupStatus_;    // what each component says now; refreshed on a worker, never downloads
-    bool setupRefreshAgain_ = false;  // an install finished: look again when the refresh in flight is done
+    SetupJob setupJob_;                 // the install that runs (one at a time)
+    SetupStatusCache setupStatus_;      // what each component says now; refreshed on a worker, never downloads
+    bool setupRefreshAgain_ = false;    // an install finished: look again when the refresh in flight is done
     std::shared_ptr<SetupCache> setupCache_ =
         std::make_shared<SetupCache>();      // one Android listing for the license and the install
     std::optional<SetupOutcome> setupLast_;  // the last install's report (or error), shown in the page
     SetupLicenseLoad setupLicense_;          // the Android SDK license text, loaded when the dialog opens
     bool setupLicenseOpen_ = false, setupLicenseTick_ = false;  // the dialog; its "I accept" checkbox
-    SetupAction setupPending_;       // what the license dialog installs when it is accepted
+    SetupAction setupPending_;                                  // what the license dialog installs when it is accepted
     std::optional<SetupContext>
         setupTestContext_;  // tests: a fake downloader and process runner instead of the real ones
 

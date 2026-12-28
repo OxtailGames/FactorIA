@@ -23,7 +23,7 @@ struct SettingsDock {
     // ---- The platform pages ----
     IconViews icons;
     PlatformView platform;
-    std::string platformPage;  // the platform page declared in the last build, "": none
+    std::string platformPage;      // the platform page declared in the last build, "": none
     bool platformWasSeen = false;  // one was in the build before this one
     bool wasOpen = false;          // the panel was declared since it was last closed
     std::string lastPlatformPage = "general";

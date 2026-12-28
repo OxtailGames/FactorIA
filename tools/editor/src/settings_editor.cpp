@@ -144,8 +144,8 @@ bool Editor::graphics_settings_save(std::string* error) {
 void Editor::settings_graphics_page(SettingsForm& form, bool footer) {
     const bool open = !projectDir_.empty() && engine_;
     if (open && graphicsDir_ != projectDir_) graphics_settings_reload();
-    GraphicsPage page{graphicsWork_, graphicsSaved_, graphicsSupport_, graphicsLoadError_, graphicsMessage_,
-                      graphicsLines_};
+    GraphicsPage page{graphicsWork_,      graphicsSaved_,   graphicsSupport_,
+                      graphicsLoadError_, graphicsMessage_, graphicsLines_};
     page.project = open;
     if (open && !footer) {
         // The renderer's own table (what render.supports answers), not a command call: nothing is logged. A vendor probe

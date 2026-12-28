@@ -18,13 +18,9 @@ bool is_platform_page(std::string_view id) {
     return id == "general" || id == "windows" || id == "macos" || id == "linux" || id == "android" || id == "ios";
 }
 
-std::string page_of(SettingsTab tab) {
-    return tab == SettingsTab::General ? "general" : settings_tab_platform(tab);
-}
+std::string page_of(SettingsTab tab) { return tab == SettingsTab::General ? "general" : settings_tab_platform(tab); }
 
-std::string toolchain_key(const MachineExportConfig& machine) {
-    return machine.androidJdk + "\n" + machine.androidSdk;
-}
+std::string toolchain_key(const MachineExportConfig& machine) { return machine.androidJdk + "\n" + machine.androidSdk; }
 
 }  // namespace
 
@@ -251,8 +247,8 @@ void Editor::run_platform_acts() {
 
     switch (std::exchange(d.keystoreChoice, KeystoreChoice::None)) {
         case KeystoreChoice::Create: {
-            auto req = make_keystore_request(keystoreForm_, ps.project_dir(),
-                                             d.toolchain ? d.toolchain->jdk : std::string());
+            auto req =
+                make_keystore_request(keystoreForm_, ps.project_dir(), d.toolchain ? d.toolchain->jdk : std::string());
             if (req.ok() && !keystoreJob_.running()) {
                 keystoreError_.clear();
                 keystoreRunning_ = *req;

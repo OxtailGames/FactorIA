@@ -276,7 +276,8 @@ void Editor::settings_setup_page(SettingsForm& form) {
             int n = 0;
             for (const auto& [key, value] : c.paths)
                 line_of(ui, "path" + std::to_string(n++), path_label(key) + ": " + value, ColorRole::TextDim);
-            for (const std::string& p : c.problems) line_of(ui, "problem" + std::to_string(n++), "- " + p, ColorRole::Danger);
+            for (const std::string& p : c.problems)
+                line_of(ui, "problem" + std::to_string(n++), "- " + p, ColorRole::Danger);
             if (const std::optional<SetupAction> action = setup_action_for_component(c, status.home)) {
                 ButtonProps install;
                 install.name = literal_text(action->label);
@@ -309,7 +310,8 @@ void Editor::settings_setup_page(SettingsForm& form) {
         progress(ui, "progress", bar_);
         form.mark("setup:progress", "progress");
         const std::string latest = setupJob_.progress_line();
-        line_of(ui, "latest", latest.empty() ? std::string(ui.strings().resolve("editor.settings.setup.working"_k)) : latest,
+        line_of(ui, "latest",
+                latest.empty() ? std::string(ui.strings().resolve("editor.settings.setup.working"_k)) : latest,
                 ColorRole::TextDim);
         wake_in(0.1, "set up");  // the lines and the bar move while the page is on screen
         ButtonProps cancel;
@@ -440,8 +442,7 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
         ScrollAreaProps area;
         area.name = literal_text(licenseName + " license");
         area.focusable = true;
-        area.layout.height =
-            std::clamp(ui.frame_size().height / scale - 300.0f, 100.0f, 360.0f);
+        area.layout.height = std::clamp(ui.frame_size().height / scale - 300.0f, 100.0f, 360.0f);
         area.layout.shrink = 0.0f;
         nodes.emplace_back("setup:license-text", ui.child_id("text"));
         scroll_area_begin(ui, "text", area);

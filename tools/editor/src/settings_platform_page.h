@@ -31,8 +31,8 @@ enum class PlatformAct : std::uint8_t {
 
 // What the pages keep besides the settings.
 struct PlatformView {
-    int backgroundMode = -1;  // of Android's adaptive background: 0 a colour, 1 an image; -1: as its value says
-    std::string message;      // of the last Save that failed
+    int backgroundMode = -1;   // of Android's adaptive background: 0 a colour, 1 an image; -1: as its value says
+    std::string message;       // of the last Save that failed
     bool diskChanged = false;  // factoria.json changed on disk while there are edits
 };
 
@@ -40,7 +40,7 @@ struct PlatformPage {
     PlatformSettings& settings;
     PlatformView& view;
     std::function<const IconViews::View&(const std::string& rel, int recommended)> icon;
-    const AndroidToolchain* toolchain = nullptr;  // null while it is being searched
+    const AndroidToolchain* toolchain = nullptr;                          // null while it is being searched
     std::function<void(SettingsForm&, std::string_view platform)> setup;  // buttons that install what a platform lacks
     PlatformAct act = PlatformAct::None;
     std::string arg;

@@ -68,10 +68,8 @@ struct Window {
     }
 
     Window()
-        : root(fa::fs::make_temp_dir("fa_editor_settings_window").value()),
-          dir(make_project(root)),
-          machine(root / "home" / "export.json"),
-          shell(root / "layout.json", root / "missing.ini", {}),
+        : root(fa::fs::make_temp_dir("fa_editor_settings_window").value()), dir(make_project(root)),
+          machine(root / "home" / "export.json"), shell(root / "layout.json", root / "missing.ini", {}),
           platform{settings, view, [this](const std::string&, int) -> const fa::editor::IconViews::View& {
                        ++icons;
                        return noIcon;
@@ -84,8 +82,9 @@ struct Window {
                 id, [this, id](SettingsForm& form) { fa::editor::declare_platform_page(form, id, platform); },
                 [this](SettingsForm& form) { fa::editor::declare_platform_footer(form, platform); });
         window.set_page("graphics", [this](SettingsForm& form) {
-            fa::editor::GraphicsPage page{graphics, saved, support, none, none, lines, Json(),
-                                          [](const char*, const char*) { return std::string(); }};
+            fa::editor::GraphicsPage page{
+                graphics, saved, support, none,
+                none,     lines, Json(),  [](const char*, const char*) { return std::string(); }};
             page.project = true;
             fa::editor::declare_graphics_page(form, page);
         });
@@ -276,7 +275,7 @@ TEST_CASE("settings window: a password typed in is not listed, logged, copied, u
         w.shell.ui().clipboard().set("untouched");
         const std::uint64_t logged = fa::log_last_seq();
         w.window.go_to(std::string_view(mark).ends_with("store-password") ? "android.storePassword"
-                                                                        : "android.keyPassword");
+                                                                          : "android.keyPassword");
         w.settle();
         const toolui::Node* field = w.node(mark);
         REQUIRE(field);
@@ -355,8 +354,7 @@ TEST_CASE("settings window: the passwords of a new keystore are not listed, copi
 TEST_CASE("settings window: what an agent may press") {
     using fa::editor::agent_node_access;
     for (const char* name : {"set:search", "set:pages", "set:results", "set:page:trust", "set:page:setup",
-                             "set:page:general", "gfx:preset", "gfx:save", "platform:save",
-                             "setup:cancel"}) {
+                             "set:page:general", "gfx:preset", "gfx:save", "platform:save", "setup:cancel"}) {
         CAPTURE(std::string(name));
         CHECK_FALSE(agent_node_access("editor/x", name, true, false).person);
     }
@@ -366,13 +364,26 @@ TEST_CASE("settings window: what an agent may press") {
         CHECK_FALSE(access.person);
         CHECK(access.need == fa::Capability::WriteAnywhere);
     }
-    for (const char* name : {"trust:version", "trust:folder", "trust:record", "trust:forget", "trust:later",
-                             "setup:install:android", "setup:license-accept", "setup:license-check",
-                             "setup:license-decline", "setup:license-retry", "setup:show-folder",
-                             "platform:keystore-store-password", "platform:keystore-key-password",
-                             "platform:keystore-create", "platform:keystore-create-confirm",
-                             "platform:keystore-store-clear", "platform:remember", "platform:choose:jdk",
-                             "platform:close-discard", "gfx:revert"}) {
+    for (const char* name : {"trust:version",
+                             "trust:folder",
+                             "trust:record",
+                             "trust:forget",
+                             "trust:later",
+                             "setup:install:android",
+                             "setup:license-accept",
+                             "setup:license-check",
+                             "setup:license-decline",
+                             "setup:license-retry",
+                             "setup:show-folder",
+                             "platform:keystore-store-password",
+                             "platform:keystore-key-password",
+                             "platform:keystore-create",
+                             "platform:keystore-create-confirm",
+                             "platform:keystore-store-clear",
+                             "platform:remember",
+                             "platform:choose:jdk",
+                             "platform:close-discard",
+                             "gfx:revert"}) {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/x", name, true, false).person);
     }

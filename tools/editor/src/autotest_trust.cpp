@@ -37,7 +37,6 @@ bool dialog_fits(const toolui::Ui& ui, const std::vector<std::pair<std::string, 
 
 }  // namespace
 
-
 namespace stdfs = std::filesystem;
 using at_support::read_file;
 using at_support::write_file;

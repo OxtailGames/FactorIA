@@ -130,17 +130,15 @@ void Rows::icon_control(const char* id, std::string& path, const std::string& fa
     if (button_of("choose", "platform:choose:" + std::string(id), "editor.settings.platform.choose"_k, true,
                   "editor.settings.platform.chooseTip"_k))
         act(PlatformAct::ChooseIcon, id);
-    if (button_of("clear", "platform:clear:" + std::string(id), "editor.settings.platform.clear"_k,
-                  !path.empty()))
+    if (button_of("clear", "platform:clear:" + std::string(id), "editor.settings.platform.clear"_k, !path.empty()))
         path.clear();
     u.close();  // buttons
     u.close();  // side
     u.close();  // line
     if (own.empty()) {
         if (!shown.empty())
-            form.note("fallback",
-                      literal_text(std::string(u.strings().resolve("editor.settings.platform.usesGame"_k)) + " (" +
-                                   shown + ")."));
+            form.note("fallback", literal_text(std::string(u.strings().resolve("editor.settings.platform.usesGame"_k)) +
+                                               " (" + shown + ")."));
         else
             form.note("empty", emptyNote);
     }
@@ -154,10 +152,10 @@ void Rows::icon_control(const char* id, std::string& path, const std::string& fa
             }
             if (!view.check.error.empty())
                 form.note("unreadable",
-                          literal_text(own.empty() ? std::string(u.strings().resolve(
-                                                         "editor.settings.platform.gameIconBad"_k)) +
-                                                         " " + view.check.error
-                                                   : view.check.error),
+                          literal_text(
+                              own.empty() ? std::string(u.strings().resolve("editor.settings.platform.gameIconBad"_k)) +
+                                                " " + view.check.error
+                                          : view.check.error),
                           true);
             for (std::size_t i = 0; i < view.check.warnings.size(); ++i)
                 form.warning("check:" + std::to_string(i), literal_text(view.check.warnings[i]));
@@ -166,8 +164,8 @@ void Rows::icon_control(const char* id, std::string& path, const std::string& fa
     warning(pointer);
     u.close();  // icon
 }
-void Rows::icon(std::string_view row, const char* id, std::string& path, const std::string& fallback,
-                int recommended, const char* pointer, TextKey emptyNote) {
+void Rows::icon(std::string_view row, const char* id, std::string& path, const std::string& fallback, int recommended,
+                const char* pointer, TextKey emptyNote) {
     form.row(row, [&] { icon_control(id, path, fallback, recommended, pointer, emptyNote); });
 }
 
@@ -246,8 +244,7 @@ void Rows::whole(std::string_view row, const char* mark, int& value, const char*
     props.decimals = 0;
     double typed = value;
     if (form.number(row, mark, typed, props) && std::isfinite(typed))
-        value = static_cast<int>(std::clamp(std::round(typed),
-                                            static_cast<double>(std::numeric_limits<int>::min()),
+        value = static_cast<int>(std::clamp(std::round(typed), static_cast<double>(std::numeric_limits<int>::min()),
                                             static_cast<double>(std::numeric_limits<int>::max())));
     said_of(pointer);
 }
@@ -286,8 +283,7 @@ void Rows::notices() {
     if (page.view.diskChanged) {
         form.warning("disk", "editor.settings.platform.disk"_k);
         open_box(ui(), "diskButtons", Direction::Row, false);
-        if (button_of("reload", "platform:disk-reload", "editor.settings.platform.reload"_k))
-            act(PlatformAct::Reload);
+        if (button_of("reload", "platform:disk-reload", "editor.settings.platform.reload"_k)) act(PlatformAct::Reload);
         if (button_of("keep", "platform:disk-keep", "editor.settings.platform.keep"_k)) {
             page.view.diskChanged = false;
             ui().invalidate();
@@ -311,8 +307,8 @@ void Rows::general() {
     add(ps.project.android.icon, "Android");
     add(ps.project.ios.icon, "iOS");
     if (!own.empty())
-        form.note("own", literal_text(std::string(ui().strings().resolve("editor.settings.platform.ownIcons"_k)) +
-                                      " " + own + "."));
+        form.note("own", literal_text(std::string(ui().strings().resolve("editor.settings.platform.ownIcons"_k)) + " " +
+                                      own + "."));
 
     form.heading("h:game", "editor.settings.platform.game"_k);
     const auto line = [&](std::string_view row, const std::string& value) {
@@ -322,9 +318,8 @@ void Rows::general() {
     line("general.id", ps.info.id);
     line("general.version", ps.info.version);
     line("general.orientation", ps.info.orientation);
-    line("general.resolution", ps.info.width > 0 ? std::to_string(ps.info.width) + " x " +
-                                                       std::to_string(ps.info.height)
-                                                 : std::string());
+    line("general.resolution",
+         ps.info.width > 0 ? std::to_string(ps.info.width) + " x " + std::to_string(ps.info.height) : std::string());
     form.note("readOnly", "editor.settings.platform.readOnly"_k);
 
     form.heading("h:computer", "editor.settings.group.computer"_k);
@@ -346,8 +341,7 @@ void Rows::windows() {
     choice("windows.format", "platform:windows-format", windows_formats(), w.format, "/export/windows/format");
     WindowsMsixSettings& m = w.msix;
     text("windows.identityName", m.identityName, "12345MyStudio.MyGame", "/export/windows/msix/identityName");
-    text("windows.publisher", m.publisher, "CN=0123ABCD-4567-89EF-0123-456789ABCDEF",
-         "/export/windows/msix/publisher");
+    text("windows.publisher", m.publisher, "CN=0123ABCD-4567-89EF-0123-456789ABCDEF", "/export/windows/msix/publisher");
     text("windows.publisherDisplayName", m.publisherDisplayName, "My Studio",
          "/export/windows/msix/publisherDisplayName");
     text("windows.displayName", m.displayName, "", "/export/windows/msix/displayName");
@@ -395,8 +389,7 @@ void Rows::macos() {
     });
     text("macos.minimumSystemVersion", m.minimumSystemVersion, "11.0", "/export/macos/minimumSystemVersion");
     text("macos.copyright", m.copyright, "Copyright 2026 My Studio", "/export/macos/copyright");
-    const std::string from = ps.info.version.empty() ? "the game's version"
-                                                     : ps.info.version + " (the game's version)";
+    const std::string from = ps.info.version.empty() ? "the game's version" : ps.info.version + " (the game's version)";
     text("macos.buildNumber", m.buildNumber, from.c_str(), "/export/macos/buildNumber");
     setup("macos");
 }
@@ -427,8 +420,8 @@ void Rows::android() {
     form.note("intro", "editor.settings.platform.android"_k);
     form.heading("h:build", "editor.settings.platform.build"_k);
     choice("android.format", "platform:android-format", android_formats(), a.format, "/export/android/format");
-    form.note("needs", a.format == "gradle" ? "editor.settings.platform.noJdkNeeded"_k
-                                            : "editor.settings.platform.jdkNeeded"_k);
+    form.note("needs",
+              a.format == "gradle" ? "editor.settings.platform.noJdkNeeded"_k : "editor.settings.platform.jdkNeeded"_k);
     // Phones are "": a drop-down takes it as nothing chosen, so it stands as "phones" here.
     std::string headset = a.headset.empty() ? "phones" : a.headset;
     std::vector<SettingsChoice> headsets = android_headsets_choices();
@@ -439,11 +432,10 @@ void Rows::android() {
     if (headset != before) a.headset = headset == "phones" ? std::string() : headset;
     whole("android.versionCode", "platform:version-code", a.versionCode, "/export/android/versionCode");
     form.note("versionCode",
-              literal_text(a.versionCode == 0
-                               ? "0 = from the version (" + ps.info.version + "): " +
-                                     std::to_string(ps.derived_version_code())
-                               : "The game's version " + ps.info.version + " would give " +
-                                     std::to_string(android_version_code_from(ps.info.version))));
+              literal_text(a.versionCode == 0 ? "0 = from the version (" + ps.info.version +
+                                                    "): " + std::to_string(ps.derived_version_code())
+                                              : "The game's version " + ps.info.version + " would give " +
+                                                    std::to_string(android_version_code_from(ps.info.version))));
     whole("android.minSdk", "platform:min-sdk", a.minSdk, "/export/android/minSdk");
     whole("android.targetSdk", "platform:target-sdk", a.targetSdk, "/export/android/targetSdk");
     list("android.permissions", "permissions", a.permissions, android_permissions(),
@@ -566,8 +558,7 @@ void Rows::this_computer() {
             if (!tc->jdk.empty())
                 form.note("jdk", literal_text("JDK " + std::to_string(tc->jdkMajor) + ": " + tc->jdk + " (" +
                                               tc->jdkFrom + ")"));
-            if (!tc->sdk.empty())
-                form.note("sdk", literal_text("Android SDK: " + tc->sdk + " (" + tc->sdkFrom + ")"));
+            if (!tc->sdk.empty()) form.note("sdk", literal_text("Android SDK: " + tc->sdk + " (" + tc->sdkFrom + ")"));
             for (std::size_t i = 0; i < tc->problems.size(); ++i)
                 form.note("problem:" + std::to_string(i), literal_text(tc->problems[i]), true);
             for (std::size_t i = 0; i < tc->warnings.size(); ++i)
@@ -623,8 +614,7 @@ void Rows::ios() {
     colour("ios.iconBackground", "platform:ios-background", s.iconBackground);
     said_of("/export/ios/iconBackground");
     text("ios.teamId", s.teamId, "ABCDE12345 (empty: FA_IOS_DEVELOPMENT_TEAM)", "/export/ios/teamId");
-    const std::string from = ps.info.version.empty() ? "the game's version"
-                                                     : ps.info.version + " (the game's version)";
+    const std::string from = ps.info.version.empty() ? "the game's version" : ps.info.version + " (the game's version)";
     text("ios.buildNumber", s.buildNumber, from.c_str(), "/export/ios/buildNumber");
     setup("ios");
 }

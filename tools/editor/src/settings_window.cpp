@@ -397,8 +397,8 @@ bool SettingsForm::text(std::string_view id, std::string mark, std::string& valu
     return changed;
 }
 
-bool SettingsForm::choice(std::string_view id, std::string mark, std::span<const DropOption> options, std::string& value,
-                          bool enabled, const Text& reason) {
+bool SettingsForm::choice(std::string_view id, std::string mark, std::span<const DropOption> options,
+                          std::string& value, bool enabled, const Text& reason) {
     bool changed = false;
     const SettingsRow* known = settings_row(id);
     row(
@@ -419,8 +419,7 @@ bool SettingsForm::choice(std::string_view id, std::string mark, std::span<const
             if (chosen.open) {  // its options, by name too
                 const std::string node = ui.child_id("v");
                 for (const DropOption& option : options)
-                    window.mark(mark + ":" + option.key,
-                                node + ".list/rows/" + menus::escaped_key("o:" + option.key));
+                    window.mark(mark + ":" + option.key, node + ".list/rows/" + menus::escaped_key("o:" + option.key));
             }
             if (chosen.changed && chosen.value != value) {
                 value = chosen.value;
@@ -533,7 +532,9 @@ void SettingsForm::heading(std::string_view key, const Text& title) {
     toolui::heading(ui, key, props);
 }
 
-void SettingsForm::note(std::string_view key, const Text& text, bool bad) { panel_note(ui, key, text, bad, true, !bad); }
+void SettingsForm::note(std::string_view key, const Text& text, bool bad) {
+    panel_note(ui, key, text, bad, true, !bad);
+}
 
 void SettingsForm::note_of(std::string_view key, const Text& text, ColorRole ink) {
     NodeDesc desc;

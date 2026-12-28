@@ -1,5 +1,5 @@
-// The logic of the Set up this computer page (File > Set Up This Computer..., the "Set up" buttons of the Export and Platform
-// settings windows): which setup fixes which export row, one install on a worker thread with its progress, the license
+// The logic of the Set up this computer page (File > Set Up This Computer..., the "Set up" buttons of the Export window and the
+// platform pages): which setup fixes which export row, one install on a worker thread with its progress, the license
 // text of the Android SDK, and the cached status the UI shows.
 //
 // Everything here is plain logic over fa/tooling/setup.h: no ImGui, no Editor, no window. setup_panel.cpp only draws it, and

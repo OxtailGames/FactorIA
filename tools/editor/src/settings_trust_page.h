@@ -36,8 +36,7 @@ toolui::TextKey trust_title(const TrustView& view);
 // What the state of the project is, in a sentence or two.
 void declare_trust_state(toolui::Ui& ui, const TrustView& view);
 // The list of what the project runs and what each choice means. `marks` takes {name, node id} of what scripts look for.
-void declare_trust_body(toolui::Ui& ui, const TrustView& view,
-                        std::vector<std::pair<std::string, std::string>>& marks);
+void declare_trust_body(toolui::Ui& ui, const TrustView& view, std::vector<std::pair<std::string, std::string>>& marks);
 std::vector<TrustButton> trust_buttons(const TrustView& view);
 
 }  // namespace fa::editor

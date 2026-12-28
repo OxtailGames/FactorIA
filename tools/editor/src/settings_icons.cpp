@@ -56,9 +56,9 @@ const IconViews::View& IconViews::get(const std::string& projectDir, const std::
             if (!image.ok() || image->empty()) return out;
             const int longSide = std::max(image->width, image->height);
             out.shrunk = longSide > kPictureSide
-                            ? resize_image(*image, std::max(1, image->width * kPictureSide / longSide),
-                                           std::max(1, image->height * kPictureSide / longSide))
-                            : std::move(*image);
+                             ? resize_image(*image, std::max(1, image->width * kPictureSide / longSide),
+                                            std::max(1, image->height * kPictureSide / longSide))
+                             : std::move(*image);
             return out;
         });
     }

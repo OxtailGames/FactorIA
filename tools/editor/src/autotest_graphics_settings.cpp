@@ -261,9 +261,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...and the SDKs it cannot run greyed out (their reason is the tooltip)");
     });
     click("gfx:fgMode:dlss");
-    step(4, [this] {
-        at_check(graphicsWork_.frameGenMode == "off", "a click on a mode that cannot run is refused");
-    });
+    step(4, [this] { at_check(graphicsWork_.frameGenMode == "off", "a click on a mode that cannot run is refused"); });
     close_combo();  // a refused item leaves the combo open
     step(3, [this] {
         at_check(!at_visible("gfx:fgMode:fsr"), "...and the mode combo is closed again before the next click");
@@ -487,7 +485,8 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsSupport_ = Json::object();  // no row at all (an older engine): not usable either
     });
     step(4, [this] {
-        at_check(graphicsLines_.rayTracing.find("cannot trace rays") != std::string::npos && at_enabled("gfx:rtEnabled"),
+        at_check(graphicsLines_.rayTracing.find("cannot trace rays") != std::string::npos &&
+                     at_enabled("gfx:rtEnabled"),
                  "a table with no raytracing row cannot trace either, and the controls stay editable");
         graphicsWork_.rayTracing = render::RayTracingSettings{};
         graphicsWork_.pathTracer = render::PathTracerSettings{};

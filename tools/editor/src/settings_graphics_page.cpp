@@ -127,8 +127,7 @@ struct Rows {
         props.enabled = enabled;
         props.reason = reason;
         double held = static_cast<double>(value);
-        if (form.slider(row, mark, held, props))
-            value = static_cast<Float>(rounded(std::clamp(held, low, high), per));
+        if (form.slider(row, mark, held, props)) value = static_cast<Float>(rounded(std::clamp(held, low, high), per));
     }
     void whole(std::string_view row, const char* mark, int& value, int low, int high, int step, bool enabled,
                const Text& reason) {
@@ -141,8 +140,8 @@ struct Rows {
         props.reason = reason;
         double held = value;
         if (form.number(row, mark, held, props))
-            value = static_cast<int>(
-                std::lround(std::clamp(held, static_cast<double>(low), static_cast<double>(high))));
+            value =
+                static_cast<int>(std::lround(std::clamp(held, static_cast<double>(low), static_cast<double>(high))));
     }
 
     void upscaler();
@@ -269,9 +268,9 @@ void Rows::ray_tracing() {
         form.note("rtDevice", "editor.settings.graphics.canTrace"_k);
     } else {
         page.lines.rayTracing = "This machine cannot trace rays: " + device.why;
-        page.lines.cannotShow =
-            page.project ? std::string(form.ui.strings().resolve("editor.settings.graphics.cannotShow"_k))
-                         : std::string();
+        page.lines.cannotShow = page.project
+                                    ? std::string(form.ui.strings().resolve("editor.settings.graphics.cannotShow"_k))
+                                    : std::string();
         form.warning("rtDevice", literal_text(page.lines.rayTracing));
         if (page.project) form.warning("rtCannotShow", literal_text(page.lines.cannotShow));
     }
@@ -297,8 +296,8 @@ void Rows::ray_tracing() {
     pick_of("graphics.rtGi", "gfx:rtGi", render::kRtGiNames, rt.gi, rt.enabled, off);
     bad("/render/rayTracing/gi");
     doc("render.ray_tracing", "raysPerPixel");
-    slide("graphics.rtRays", "gfx:rtRays", rt.raysPerPixel, render::kRtMinRaysPerPixel, render::kRtMaxRaysPerPixel,
-          1.0, rt.enabled, off);
+    slide("graphics.rtRays", "gfx:rtRays", rt.raysPerPixel, render::kRtMinRaysPerPixel, render::kRtMaxRaysPerPixel, 1.0,
+          rt.enabled, off);
     bad("/render/rayTracing/raysPerPixel");
     page.lines.presetNote = ray_tracing_preset_note(g);
     if (!page.lines.presetNote.empty()) form.warning("presetNote", literal_text(page.lines.presetNote));
@@ -328,8 +327,8 @@ void Rows::low_resolution() {
     whole("graphics.lrWidth", "gfx:lrWidth", lr.width, render::kLowResMinSize, render::kLowResMaxSize, 8, lr.enabled,
           off);
     bad("/render/lowRes/width");
-    whole("graphics.lrHeight", "gfx:lrHeight", lr.height, render::kLowResMinSize, render::kLowResMaxSize, 8,
-          lr.enabled, off);
+    whole("graphics.lrHeight", "gfx:lrHeight", lr.height, render::kLowResMinSize, render::kLowResMaxSize, 8, lr.enabled,
+          off);
     bad("/render/lowRes/height");
     pick_of("graphics.lrScaling", "gfx:lrScaling", render::kLowResScalingNames, lr.scaling, lr.enabled, off);
     bad("/render/lowRes/scaling");
@@ -393,8 +392,8 @@ void Rows::screen() {
             if (picked.changed || picked.committed) {
                 const float channel[3] = {picked.value.r, picked.value.g, picked.value.b};
                 for (int i = 0; i < 3; ++i)
-                    l.tint[i] = static_cast<float>(
-                        rounded(std::clamp(static_cast<double>(channel[i]), 0.0, 1.0), 100.0));
+                    l.tint[i] =
+                        static_cast<float>(rounded(std::clamp(static_cast<double>(channel[i]), 0.0, 1.0), 100.0));
             }
         });
         bad("/render/screen/lcd/tint");

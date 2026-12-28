@@ -31,8 +31,7 @@ void declare_interface_page(SettingsForm& form, InterfacePage& page) {
         std::vector<DropOption> options;
         options.reserve(std::size(kPercents) + 1);
         const auto offer = [&options](int percent) {
-            options.push_back(
-                {.key = std::to_string(percent), .name = literal_text(std::to_string(percent) + "%")});
+            options.push_back({.key = std::to_string(percent), .name = literal_text(std::to_string(percent) + "%")});
         };
         for (const int percent : kPercents) offer(percent);
         const int now = static_cast<int>(std::lround(std::clamp(s.scale, kMinUiScale, kMaxUiScale) * 100.0));

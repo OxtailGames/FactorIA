@@ -12,16 +12,16 @@ using namespace toolui;
 namespace {
 
 // Page: id, group, title, the window it was in, the alias of its entry.
-#define FA_PAGES(X)                                                                                       \
-    X("general", Project, "General", "Platform Settings General", "platform:tab:general")                 \
-    X("windows", Project, "Windows", "Platform Settings Windows Export", "platform:tab:windows")          \
-    X("macos", Project, "macOS", "Platform Settings macOS Export", "platform:tab:macos")                  \
-    X("linux", Project, "Linux", "Platform Settings Linux Export", "platform:tab:linux")                  \
-    X("android", Project, "Android", "Platform Settings Android Export Signing", "platform:tab:android")  \
-    X("ios", Project, "iOS", "Platform Settings iOS Export", "platform:tab:ios")                          \
-    X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                            \
-    X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                               \
-    X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                \
+#define FA_PAGES(X)                                                                                                    \
+    X("general", Project, "General", "Platform Settings General", "platform:tab:general")                              \
+    X("windows", Project, "Windows", "Platform Settings Windows Export", "platform:tab:windows")                       \
+    X("macos", Project, "macOS", "Platform Settings macOS Export", "platform:tab:macos")                               \
+    X("linux", Project, "Linux", "Platform Settings Linux Export", "platform:tab:linux")                               \
+    X("android", Project, "Android", "Platform Settings Android Export Signing", "platform:tab:android")               \
+    X("ios", Project, "iOS", "Platform Settings iOS Export", "platform:tab:ios")                                       \
+    X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                                         \
+    X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                                            \
+    X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")
 
 // Setting: id (its page first), name, what it does, its key in the file that keeps it.
@@ -43,7 +43,7 @@ namespace {
     X("general.resolution", "Design resolution", "factoria.json: display.width and display.height.",                   \
       "display.width display.height")                                                                                  \
     X("general.setup", "This computer",                                                                                \
-      "Exporting needs a few things that are not part of the game: the Android build tools, the players of the other "  \
+      "Exporting needs a few things that are not part of the game: the Android build tools, the players of the other " \
       "platforms, CMake and Xcode. FactorIA can install them for you.",                                                \
       "")                                                                                                              \
     X("windows.icon", "Icon",                                                                                          \
@@ -66,7 +66,8 @@ namespace {
       "(Package/Properties/PublisherDisplayName).",                                                                    \
       "export.windows.msix.publisherDisplayName")                                                                      \
     X("windows.displayName", "Display name",                                                                           \
-      "factoria.json: export.windows.msix.displayName. The name of the app in the Start menu. Empty: the game's name.", \
+      "factoria.json: export.windows.msix.displayName. The name of the app in the Start menu. Empty: the game's "      \
+      "name.",                                                                                                         \
       "export.windows.msix.displayName")                                                                               \
     X("windows.description", "Description",                                                                            \
       "factoria.json: export.windows.msix.description. The short description Windows shows. Empty: the display name.", \
@@ -197,189 +198,172 @@ namespace {
     X("ios.teamId", "Team ID",                                                                                         \
       "factoria.json: export.ios.teamId. Your Apple developer Team ID (10 capital letters and digits, at "             \
       "developer.apple.com/account under Membership details), used to sign device builds. Default: the "               \
-      "FA_IOS_DEVELOPMENT_TEAM environment variable, which wins when it is set.",                                     \
+      "FA_IOS_DEVELOPMENT_TEAM environment variable, which wins when it is set.",                                      \
       "export.ios.teamId")                                                                                             \
     X("ios.buildNumber", "Build number",                                                                               \
       "factoria.json: export.ios.buildNumber (CFBundleVersion). Up to three whole numbers separated by dots, e.g. "    \
       "42 or 1.2.3; it must grow with every App Store upload of the same version. Empty: the game's version.",         \
       "export.ios.buildNumber")                                                                                        \
-    X("graphics.preset", "Preset", \
-      "render.graphicsPreset. low, medium, high and ultra lower what the scenes ask for (shadows, ambient " \
-      "occlusion, reflections, level-of-detail distances...), never raise it; custom, the default, is no layer: " \
-      "the game looks as its author made it.", \
-      "render.graphicsPreset") \
-    X("graphics.upscalerMode", "Upscaler", \
-      "render.upscaler.mode. stretch is the plain blit (the default); spatial is our edge-adaptive upscale plus " \
-      "sharpen; temporal accumulates jittered frames; metalfx is Apple's MetalFX (Metal only); dlss, xess and fsr " \
-      "are NVIDIA DLSS, Intel XeSS and AMD FSR 3.1 (Windows, each needs its SDK: `factoria setup streamline`, " \
-      "`xess` or `fidelityfx`); auto takes the GPU maker's own SDK when it is installed, else the best this GPU " \
-      "draws. A mode the GPU cannot draw draws as the next best one; read window.upscaler.effectiveMode in a " \
-      "script for what draws.", \
-      "render.upscaler.mode") \
-    X("graphics.upscalerQuality", "Upscaler quality", \
-      "render.upscaler.quality. How much smaller than the window the frame is drawn: native 1, quality 1/1.5, " \
-      "balanced 1/1.7, performance 1/2, ultraPerformance 1/3 of its width and height.", \
-      "render.upscaler.quality") \
-    X("graphics.sharpness", "Sharpness", \
-      "render.upscaler.sharpness, 0 to 1. The contrast-adaptive sharpen of the spatial and temporal modes; the " \
-      "plain stretch has none.", \
-      "render.upscaler.sharpness") \
-    X("graphics.dynEnabled", "Dynamic resolution", \
-      "render.dynamicResolution.enabled. The render scale follows the frame time so the game holds the target: it " \
-      "multiplies into the render scale and the upscaler's quality, between the two scales below, in steps and at " \
-      "most twice a second. Off (the default) draws at the fixed render scale. It runs in the player, not in the " \
-      "editor's own viewport.", \
-      "render.dynamicResolution.enabled") \
-    X("graphics.dynTarget", "Target frame time", \
-      "render.dynamicResolution.targetMs. The frame time to hold: 33.3 is 30 fps, 16.7 is 60 fps, 8.3 is 120 fps " \
-      "(4 to 100). 0, the default, follows one refresh of the display (the OS's rate, else an estimate from the " \
-      "frame times, else 60 Hz).", \
-      "render.dynamicResolution.targetMs") \
-    X("graphics.dynMin", "Minimum scale", \
-      "render.dynamicResolution.minScale, 0.25 to 1. The smallest share of the render size's width and height the " \
-      "controller may use; 0.5 is a quarter of the pixels.", \
-      "render.dynamicResolution.minScale") \
-    X("graphics.dynMax", "Maximum scale", \
-      "render.dynamicResolution.maxScale, 0.25 to 1. The largest share, and where the controller starts.", \
-      "render.dynamicResolution.maxScale") \
-    X("graphics.latMode", "Latency mode", \
-      "render.latency.mode. off (the default) paces nothing. auto takes the SDK of the GPU's maker when it can " \
-      "run (AMD Anti-Lag 2, Intel XeLL, NVIDIA Reflex), else the engine's own pacing. reflex, antilag2 and xell " \
-      "name one SDK; a mode this machine cannot run is greyed out with the reason, and a run falls back to the " \
-      "engine's own pacing. Only a run of the game paces: the editor's own viewport never does.", \
-      "render.latency.mode") \
-    X("graphics.latBoost", "Latency boost", \
-      "render.latency.boost. Keeps the GPU clocks up while the game waits, for less latency at more power (Reflex " \
-      "and XeLL). Anti-Lag 2, the engine's own pacing and off have no such switch.", \
-      "render.latency.boost") \
-    X("graphics.fgMode", "Frame generation", \
-      "render.frameGeneration.mode. off (the default) loads no SDK. auto takes the SDK of the GPU's maker when it " \
-      "can run (NVIDIA DLSS, AMD FSR 3, Intel XeSS). dlss, fsr and xess name one SDK; a mode this machine cannot " \
-      "run is greyed out with the reason, and a run shows the rendered frames only. A generated frame sits " \
-      "between two rendered ones, so the display shows more frames than the game renders. It runs only in a game " \
-      "window on Direct3D 12 or Vulkan with the temporal upscaler (a render scale below 1), and a provider takes " \
-      "part in making the window, so it is chosen when the game starts. The editor's own viewport never generates.", \
-      "render.frameGeneration.mode") \
-    X("graphics.fgMinFps", "Minimum base fps", \
-      "render.frameGeneration.minBaseFps (0 to 1000). The frame rate the game renders at, generated frames not " \
-      "counted, below which generation switches off: a generated frame between two slow ones adds delay and shows " \
-      "artefacts. It comes back at 10% above. 0 never switches off.", \
-      "render.frameGeneration.minBaseFps") \
-    X("graphics.rtEnabled", "Ray tracing", \
-      "render.rayTracing.enabled. Traced shadows, ambient occlusion, reflections and global illumination, where " \
-      "the machine can trace rays.", \
-      "render.rayTracing.enabled") \
-    X("graphics.rtShadows", "Ray-traced shadows", \
-      "render.rayTracing.shadows. Which lights cast traced shadows.", \
-      "render.rayTracing.shadows") \
-    X("graphics.rtAo", "Ray-traced ambient occlusion", \
-      "render.rayTracing.ao. Ambient occlusion by tracing.", \
-      "render.rayTracing.ao") \
-    X("graphics.rtReflections", "Ray-traced reflections", \
-      "render.rayTracing.reflections. Reflections by tracing.", \
-      "render.rayTracing.reflections") \
-    X("graphics.rtTranslucency", "Ray-traced translucency", \
-      "render.rayTracing.translucency. Glass and water by tracing.", \
-      "render.rayTracing.translucency") \
-    X("graphics.rtGi", "Ray-traced global illumination", \
-      "render.rayTracing.gi. Bounced light by tracing.", \
-      "render.rayTracing.gi") \
-    X("graphics.rtRays", "Rays per pixel", \
-      "render.rayTracing.raysPerPixel. More rays, less noise and more cost.", \
-      "render.rayTracing.raysPerPixel") \
-    X("graphics.ptEnabled", "Path tracer", \
-      "render.pathTracer.enabled. A reference picture, not a game mode.", \
-      "render.pathTracer.enabled") \
-    X("graphics.ptSamples", "Samples per frame", \
-      "render.pathTracer.samplesPerFrame.", \
-      "render.pathTracer.samplesPerFrame") \
-    X("graphics.ptMax", "Samples to accumulate", \
-      "render.pathTracer.maxSamples. 0: it never stops.", \
-      "render.pathTracer.maxSamples") \
-    X("graphics.lrEnabled", "Low resolution", \
-      "render.lowRes.enabled. Draws the game at the fixed size below (a console-like 320x240, say) whatever the " \
-      "window is, then scales it to the window. Off (the default) draws at the window's size.", \
-      "render.lowRes.enabled") \
-    X("graphics.lrWidth", "Low resolution width", \
-      "render.lowRes.width, 8 to 4096. The picture's width in pixels.", \
-      "render.lowRes.width") \
-    X("graphics.lrHeight", "Low resolution height", \
-      "render.lowRes.height, 8 to 4096. The picture's height in pixels.", \
-      "render.lowRes.height") \
-    X("graphics.lrScaling", "Low resolution scaling", \
-      "render.lowRes.scaling. integer scales by whole multiples (every pixel the same size, the rest black), fit " \
-      "as large as fits with the right aspect (uneven pixels), stretch fills the window.", \
-      "render.lowRes.scaling") \
-    X("graphics.lrFilter", "Low resolution filter", \
-      "render.lowRes.filter. How a pixel is sampled when scaled up: nearest (hard edges), sharpBilinear (hard " \
-      "with a smooth one-pixel edge, no shimmer at a fractional scale) or linear (soft).", \
-      "render.lowRes.filter") \
-    X("graphics.lrPixelAspect", "Pixel aspect", \
-      "render.lowRes.pixelAspect, 0 or 0.25 to 4. The shape of one pixel on the screen, width over height: 0 is " \
-      "square; 1.1428 shows 256x224 as the nearly 4:3 picture a TV made of it.", \
-      "render.lowRes.pixelAspect") \
-    X("graphics.lrHud", "HUD", \
-      "render.lowRes.hud. low draws the HUD and the UI into the low picture (as pixelated as the game); native " \
-      "draws them at the design size over it (sharp text).", \
-      "render.lowRes.hud") \
-    X("graphics.scMode", "Display screen", \
-      "render.screen.mode. The way the finished picture is shown: none (no pass, the default), crt (scanlines, " \
-      "phosphor mask, curvature, glow), lcd (pixel grid, ghosting, tint), composite (NTSC or PAL colour bleed) or " \
-      "vhs (tracking, noise, chroma shift). It covers the HUD and the UI too. With render.lowRes on, a scanline " \
-      "is one row of the low picture.", \
-      "render.screen.mode") \
-    X("graphics.crtScanlines", "Scanlines", \
-      "render.screen.crt.scanlines, 0 to 1. How dark the gap between two scanlines is.", \
-      "render.screen.crt.scanlines") \
-    X("graphics.crtMask", "Phosphor mask", \
-      "render.screen.crt.mask. The phosphor mask: aperture (vertical RGB stripes), slot (stripes broken into " \
-      "slots) or shadow (RGB dots); none draws no mask.", \
-      "render.screen.crt.mask") \
-    X("graphics.crtMaskStrength", "Mask strength", \
-      "render.screen.crt.maskStrength, 0 to 1. How much the mask tints the pixels.", \
-      "render.screen.crt.maskStrength") \
-    X("graphics.crtCurvature", "Curvature", \
-      "render.screen.crt.curvature, 0 to 1. How much the tube bulges (black outside it).", \
-      "render.screen.crt.curvature") \
-    X("graphics.crtBloom", "Bloom", \
-      "render.screen.crt.bloom, 0 to 1. The glow of bright pixels.", \
-      "render.screen.crt.bloom") \
-    X("graphics.crtPersistence", "Persistence", \
-      "render.screen.crt.persistence, 0 to 1. How much of the last frame's light is still there (phosphor " \
-      "afterglow).", \
-      "render.screen.crt.persistence") \
-    X("graphics.crtVignette", "Vignette", \
-      "render.screen.crt.vignette, 0 to 1. Darkening of the corners.", \
-      "render.screen.crt.vignette") \
-    X("graphics.lcdGrid", "Grid strength", \
-      "render.screen.lcd.gridStrength, 0 to 1. How dark the gaps between the pixels are.", \
-      "render.screen.lcd.gridStrength") \
-    X("graphics.lcdGhosting", "Ghosting", \
-      "render.screen.lcd.ghosting, 0 to 1. How much of the last frame's picture is still there (a slow pixel " \
-      "response).", \
-      "render.screen.lcd.ghosting") \
-    X("graphics.lcdTint", "Tint", \
-      "render.screen.lcd.tint, [r, g, b] each 0 to 1. The colour of the backlight (a green-grey for a handheld).", \
-      "render.screen.lcd.tint") \
-    X("graphics.compStandard", "Video standard", \
-      "render.screen.composite.standard. ntsc: the colour carrier's phase moves every frame (dot crawl); pal: it " \
-      "flips on every line, which cancels most of the crawl and averages the colour of two lines.", \
-      "render.screen.composite.standard") \
-    X("graphics.compArtefacts", "Artefacts", \
-      "render.screen.composite.artefacts, 0 to 1. Chroma bleed, dot crawl and colour fringing.", \
-      "render.screen.composite.artefacts") \
-    X("graphics.vhsTracking", "Tracking", \
-      "render.screen.vhs.tracking, 0 to 1. The tracking bands that roll up the picture.", \
-      "render.screen.vhs.tracking") \
-    X("graphics.vhsNoise", "Noise", \
-      "render.screen.vhs.noise, 0 to 1. Tape noise.", \
-      "render.screen.vhs.noise") \
-    X("graphics.vhsChroma", "Chroma shift", \
-      "render.screen.vhs.chromaShift, 0 to 1. How far the colour is shifted off the picture.", \
-      "render.screen.vhs.chromaShift") \
-    X("graphics.vhsWobble", "Wobble", \
-      "render.screen.vhs.wobble, 0 to 1. The horizontal jitter of the lines.", \
-      "render.screen.vhs.wobble") \
+    X("graphics.preset", "Preset",                                                                                     \
+      "render.graphicsPreset. low, medium, high and ultra lower what the scenes ask for (shadows, ambient "            \
+      "occlusion, reflections, level-of-detail distances...), never raise it; custom, the default, is no layer: "      \
+      "the game looks as its author made it.",                                                                         \
+      "render.graphicsPreset")                                                                                         \
+    X("graphics.upscalerMode", "Upscaler",                                                                             \
+      "render.upscaler.mode. stretch is the plain blit (the default); spatial is our edge-adaptive upscale plus "      \
+      "sharpen; temporal accumulates jittered frames; metalfx is Apple's MetalFX (Metal only); dlss, xess and fsr "    \
+      "are NVIDIA DLSS, Intel XeSS and AMD FSR 3.1 (Windows, each needs its SDK: `factoria setup streamline`, "        \
+      "`xess` or `fidelityfx`); auto takes the GPU maker's own SDK when it is installed, else the best this GPU "      \
+      "draws. A mode the GPU cannot draw draws as the next best one; read window.upscaler.effectiveMode in a "         \
+      "script for what draws.",                                                                                        \
+      "render.upscaler.mode")                                                                                          \
+    X("graphics.upscalerQuality", "Upscaler quality",                                                                  \
+      "render.upscaler.quality. How much smaller than the window the frame is drawn: native 1, quality 1/1.5, "        \
+      "balanced 1/1.7, performance 1/2, ultraPerformance 1/3 of its width and height.",                                \
+      "render.upscaler.quality")                                                                                       \
+    X("graphics.sharpness", "Sharpness",                                                                               \
+      "render.upscaler.sharpness, 0 to 1. The contrast-adaptive sharpen of the spatial and temporal modes; the "       \
+      "plain stretch has none.",                                                                                       \
+      "render.upscaler.sharpness")                                                                                     \
+    X("graphics.dynEnabled", "Dynamic resolution",                                                                     \
+      "render.dynamicResolution.enabled. The render scale follows the frame time so the game holds the target: it "    \
+      "multiplies into the render scale and the upscaler's quality, between the two scales below, in steps and at "    \
+      "most twice a second. Off (the default) draws at the fixed render scale. It runs in the player, not in the "     \
+      "editor's own viewport.",                                                                                        \
+      "render.dynamicResolution.enabled")                                                                              \
+    X("graphics.dynTarget", "Target frame time",                                                                       \
+      "render.dynamicResolution.targetMs. The frame time to hold: 33.3 is 30 fps, 16.7 is 60 fps, 8.3 is 120 fps "     \
+      "(4 to 100). 0, the default, follows one refresh of the display (the OS's rate, else an estimate from the "      \
+      "frame times, else 60 Hz).",                                                                                     \
+      "render.dynamicResolution.targetMs")                                                                             \
+    X("graphics.dynMin", "Minimum scale",                                                                              \
+      "render.dynamicResolution.minScale, 0.25 to 1. The smallest share of the render size's width and height the "    \
+      "controller may use; 0.5 is a quarter of the pixels.",                                                           \
+      "render.dynamicResolution.minScale")                                                                             \
+    X("graphics.dynMax", "Maximum scale",                                                                              \
+      "render.dynamicResolution.maxScale, 0.25 to 1. The largest share, and where the controller starts.",             \
+      "render.dynamicResolution.maxScale")                                                                             \
+    X("graphics.latMode", "Latency mode",                                                                              \
+      "render.latency.mode. off (the default) paces nothing. auto takes the SDK of the GPU's maker when it can "       \
+      "run (AMD Anti-Lag 2, Intel XeLL, NVIDIA Reflex), else the engine's own pacing. reflex, antilag2 and xell "      \
+      "name one SDK; a mode this machine cannot run is greyed out with the reason, and a run falls back to the "       \
+      "engine's own pacing. Only a run of the game paces: the editor's own viewport never does.",                      \
+      "render.latency.mode")                                                                                           \
+    X("graphics.latBoost", "Latency boost",                                                                            \
+      "render.latency.boost. Keeps the GPU clocks up while the game waits, for less latency at more power (Reflex "    \
+      "and XeLL). Anti-Lag 2, the engine's own pacing and off have no such switch.",                                   \
+      "render.latency.boost")                                                                                          \
+    X("graphics.fgMode", "Frame generation",                                                                           \
+      "render.frameGeneration.mode. off (the default) loads no SDK. auto takes the SDK of the GPU's maker when it "    \
+      "can run (NVIDIA DLSS, AMD FSR 3, Intel XeSS). dlss, fsr and xess name one SDK; a mode this machine cannot "     \
+      "run is greyed out with the reason, and a run shows the rendered frames only. A generated frame sits "           \
+      "between two rendered ones, so the display shows more frames than the game renders. It runs only in a game "     \
+      "window on Direct3D 12 or Vulkan with the temporal upscaler (a render scale below 1), and a provider takes "     \
+      "part in making the window, so it is chosen when the game starts. The editor's own viewport never generates.",   \
+      "render.frameGeneration.mode")                                                                                   \
+    X("graphics.fgMinFps", "Minimum base fps",                                                                         \
+      "render.frameGeneration.minBaseFps (0 to 1000). The frame rate the game renders at, generated frames not "       \
+      "counted, below which generation switches off: a generated frame between two slow ones adds delay and shows "    \
+      "artefacts. It comes back at 10% above. 0 never switches off.",                                                  \
+      "render.frameGeneration.minBaseFps")                                                                             \
+    X("graphics.rtEnabled", "Ray tracing",                                                                             \
+      "render.rayTracing.enabled. Traced shadows, ambient occlusion, reflections and global illumination, where "      \
+      "the machine can trace rays.",                                                                                   \
+      "render.rayTracing.enabled")                                                                                     \
+    X("graphics.rtShadows", "Ray-traced shadows", "render.rayTracing.shadows. Which lights cast traced shadows.",      \
+      "render.rayTracing.shadows")                                                                                     \
+    X("graphics.rtAo", "Ray-traced ambient occlusion", "render.rayTracing.ao. Ambient occlusion by tracing.",          \
+      "render.rayTracing.ao")                                                                                          \
+    X("graphics.rtReflections", "Ray-traced reflections", "render.rayTracing.reflections. Reflections by tracing.",    \
+      "render.rayTracing.reflections")                                                                                 \
+    X("graphics.rtTranslucency", "Ray-traced translucency",                                                            \
+      "render.rayTracing.translucency. Glass and water by tracing.", "render.rayTracing.translucency")                 \
+    X("graphics.rtGi", "Ray-traced global illumination", "render.rayTracing.gi. Bounced light by tracing.",            \
+      "render.rayTracing.gi")                                                                                          \
+    X("graphics.rtRays", "Rays per pixel", "render.rayTracing.raysPerPixel. More rays, less noise and more cost.",     \
+      "render.rayTracing.raysPerPixel")                                                                                \
+    X("graphics.ptEnabled", "Path tracer", "render.pathTracer.enabled. A reference picture, not a game mode.",         \
+      "render.pathTracer.enabled")                                                                                     \
+    X("graphics.ptSamples", "Samples per frame", "render.pathTracer.samplesPerFrame.",                                 \
+      "render.pathTracer.samplesPerFrame")                                                                             \
+    X("graphics.ptMax", "Samples to accumulate", "render.pathTracer.maxSamples. 0: it never stops.",                   \
+      "render.pathTracer.maxSamples")                                                                                  \
+    X("graphics.lrEnabled", "Low resolution",                                                                          \
+      "render.lowRes.enabled. Draws the game at the fixed size below (a console-like 320x240, say) whatever the "      \
+      "window is, then scales it to the window. Off (the default) draws at the window's size.",                        \
+      "render.lowRes.enabled")                                                                                         \
+    X("graphics.lrWidth", "Low resolution width", "render.lowRes.width, 8 to 4096. The picture's width in pixels.",    \
+      "render.lowRes.width")                                                                                           \
+    X("graphics.lrHeight", "Low resolution height",                                                                    \
+      "render.lowRes.height, 8 to 4096. The picture's height in pixels.", "render.lowRes.height")                      \
+    X("graphics.lrScaling", "Low resolution scaling",                                                                  \
+      "render.lowRes.scaling. integer scales by whole multiples (every pixel the same size, the rest black), fit "     \
+      "as large as fits with the right aspect (uneven pixels), stretch fills the window.",                             \
+      "render.lowRes.scaling")                                                                                         \
+    X("graphics.lrFilter", "Low resolution filter",                                                                    \
+      "render.lowRes.filter. How a pixel is sampled when scaled up: nearest (hard edges), sharpBilinear (hard "        \
+      "with a smooth one-pixel edge, no shimmer at a fractional scale) or linear (soft).",                             \
+      "render.lowRes.filter")                                                                                          \
+    X("graphics.lrPixelAspect", "Pixel aspect",                                                                        \
+      "render.lowRes.pixelAspect, 0 or 0.25 to 4. The shape of one pixel on the screen, width over height: 0 is "      \
+      "square; 1.1428 shows 256x224 as the nearly 4:3 picture a TV made of it.",                                       \
+      "render.lowRes.pixelAspect")                                                                                     \
+    X("graphics.lrHud", "HUD",                                                                                         \
+      "render.lowRes.hud. low draws the HUD and the UI into the low picture (as pixelated as the game); native "       \
+      "draws them at the design size over it (sharp text).",                                                           \
+      "render.lowRes.hud")                                                                                             \
+    X("graphics.scMode", "Display screen",                                                                             \
+      "render.screen.mode. The way the finished picture is shown: none (no pass, the default), crt (scanlines, "       \
+      "phosphor mask, curvature, glow), lcd (pixel grid, ghosting, tint), composite (NTSC or PAL colour bleed) or "    \
+      "vhs (tracking, noise, chroma shift). It covers the HUD and the UI too. With render.lowRes on, a scanline "      \
+      "is one row of the low picture.",                                                                                \
+      "render.screen.mode")                                                                                            \
+    X("graphics.crtScanlines", "Scanlines",                                                                            \
+      "render.screen.crt.scanlines, 0 to 1. How dark the gap between two scanlines is.",                               \
+      "render.screen.crt.scanlines")                                                                                   \
+    X("graphics.crtMask", "Phosphor mask",                                                                             \
+      "render.screen.crt.mask. The phosphor mask: aperture (vertical RGB stripes), slot (stripes broken into "         \
+      "slots) or shadow (RGB dots); none draws no mask.",                                                              \
+      "render.screen.crt.mask")                                                                                        \
+    X("graphics.crtMaskStrength", "Mask strength",                                                                     \
+      "render.screen.crt.maskStrength, 0 to 1. How much the mask tints the pixels.", "render.screen.crt.maskStrength") \
+    X("graphics.crtCurvature", "Curvature",                                                                            \
+      "render.screen.crt.curvature, 0 to 1. How much the tube bulges (black outside it).",                             \
+      "render.screen.crt.curvature")                                                                                   \
+    X("graphics.crtBloom", "Bloom", "render.screen.crt.bloom, 0 to 1. The glow of bright pixels.",                     \
+      "render.screen.crt.bloom")                                                                                       \
+    X("graphics.crtPersistence", "Persistence",                                                                        \
+      "render.screen.crt.persistence, 0 to 1. How much of the last frame's light is still there (phosphor "            \
+      "afterglow).",                                                                                                   \
+      "render.screen.crt.persistence")                                                                                 \
+    X("graphics.crtVignette", "Vignette", "render.screen.crt.vignette, 0 to 1. Darkening of the corners.",             \
+      "render.screen.crt.vignette")                                                                                    \
+    X("graphics.lcdGrid", "Grid strength",                                                                             \
+      "render.screen.lcd.gridStrength, 0 to 1. How dark the gaps between the pixels are.",                             \
+      "render.screen.lcd.gridStrength")                                                                                \
+    X("graphics.lcdGhosting", "Ghosting",                                                                              \
+      "render.screen.lcd.ghosting, 0 to 1. How much of the last frame's picture is still there (a slow pixel "         \
+      "response).",                                                                                                    \
+      "render.screen.lcd.ghosting")                                                                                    \
+    X("graphics.lcdTint", "Tint",                                                                                      \
+      "render.screen.lcd.tint, [r, g, b] each 0 to 1. The colour of the backlight (a green-grey for a handheld).",     \
+      "render.screen.lcd.tint")                                                                                        \
+    X("graphics.compStandard", "Video standard",                                                                       \
+      "render.screen.composite.standard. ntsc: the colour carrier's phase moves every frame (dot crawl); pal: it "     \
+      "flips on every line, which cancels most of the crawl and averages the colour of two lines.",                    \
+      "render.screen.composite.standard")                                                                              \
+    X("graphics.compArtefacts", "Artefacts",                                                                           \
+      "render.screen.composite.artefacts, 0 to 1. Chroma bleed, dot crawl and colour fringing.",                       \
+      "render.screen.composite.artefacts")                                                                             \
+    X("graphics.vhsTracking", "Tracking",                                                                              \
+      "render.screen.vhs.tracking, 0 to 1. The tracking bands that roll up the picture.",                              \
+      "render.screen.vhs.tracking")                                                                                    \
+    X("graphics.vhsNoise", "Noise", "render.screen.vhs.noise, 0 to 1. Tape noise.", "render.screen.vhs.noise")         \
+    X("graphics.vhsChroma", "Chroma shift",                                                                            \
+      "render.screen.vhs.chromaShift, 0 to 1. How far the colour is shifted off the picture.",                         \
+      "render.screen.vhs.chromaShift")                                                                                 \
+    X("graphics.vhsWobble", "Wobble", "render.screen.vhs.wobble, 0 to 1. The horizontal jitter of the lines.",         \
+      "render.screen.vhs.wobble")                                                                                      \
     X("trust.state", "Trust",                                                                                          \
       "Whether this computer lets the project run the code it carries (scripts, tools, plugins and extensions), and "  \
       "what that code is.",                                                                                            \
@@ -409,8 +393,8 @@ namespace {
       "Off: Select, Move, Turn, Size, Export, Panels and the tabs behind show only an icon.", "buttonNames")           \
     X("interface.motion", "Reduce motion",                                                                             \
       "Nothing slides or fades in the interface. The system's own setting counts too.", "reduceMotion")                \
-    X("interface.playFull", "Play takes the whole window",                                                             \
-      "Play shows the game alone, with Pause and Stop over it.", "playFullWindow")                                     \
+    X("interface.playFull", "Play takes the whole window", "Play shows the game alone, with Pause and Stop over it.",  \
+      "playFullWindow")                                                                                                \
     X("interface.onDemand", "Draw only when needed",                                                                   \
       "The editor draws a frame when something changes: your input, a command of the AI, a running game, an "          \
       "animation. The rest of the time it sleeps, which saves battery. Off: a frame on every refresh of the display.", \
@@ -418,10 +402,9 @@ namespace {
     X("interface.trackpad", "Trackpad",                                                                                \
       "The viewport camera is moved as a trackpad does it: two fingers pan and pinch zooms, instead of the wheel.",    \
       "trackpad")                                                                                                      \
-    X("interface.logLines", "Log history (lines)",                                                                     \
-      "How many lines of the log are kept in memory, 1000 to 2000000.", "logLines")                                    \
-    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.",              \
-      "logMemoryMb")
+    X("interface.logLines", "Log history (lines)", "How many lines of the log are kept in memory, 1000 to 2000000.",   \
+      "logLines")                                                                                                      \
+    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.", "logMemoryMb")
 
 struct PageWords {
     std::string_view id;
@@ -432,10 +415,10 @@ struct RowWords {
     const char *name, *doc;
 };
 
-#define FA_PAGE_ENTRY(id, group, title, before, alias) \
+#define FA_PAGE_ENTRY(id, group, title, before, alias)                                                                 \
     SettingsPage{id, SettingsArea::group, "editor.settings.page." id ""_k, "editor.settings.before." id ""_k, alias},
 #define FA_PAGE_WORDS(id, group, title, before, alias) PageWords{id, title, before},
-#define FA_ROW_ENTRY(id, name, doc, json) \
+#define FA_ROW_ENTRY(id, name, doc, json)                                                                              \
     SettingsRow{id, std::string_view(), "editor.settings.row." id ""_k, "editor.settings.doc." id ""_k, json},
 #define FA_ROW_WORDS(id, name, doc, json) RowWords{id, name, doc},
 
@@ -477,8 +460,8 @@ void add_words(Json& words) {
         {"checkAgain", "Check again"},
         {"checkAgainTip", "Looks at the folders again (after installing a JDK or the Android SDK)."},
         {"choose", "Choose..."},
-        {"chooseTip",
-         "Picks a PNG or JPG. A file outside the project is copied into its assets folder (icons must be inside the project; nothing is overwritten)."},
+        {"chooseTip", "Picks a PNG or JPG. A file outside the project is copied into its assets folder (icons must be "
+                      "inside the project; nothing is overwritten)."},
         {"clear", "Clear"},
         {"clearFolderTip", "Clear: look for it by itself."},
         {"close", "Close"},
@@ -492,19 +475,21 @@ void add_words(Json& words) {
         {"game", "The game"},
         {"gameIconBad", "The game icon cannot be used:"},
         {"general",
-         "One square image (1024x1024 recommended, at least 512x512) becomes the icon of every platform: the .icns of a macOS app, the icon of the Windows exe and its window, the launcher icons of Android, the App Store icon of iOS and the PNG of a Linux build. A platform's own page can use another picture."},
+         "One square image (1024x1024 recommended, at least 512x512) becomes the icon of every platform: the .icns of "
+         "a macOS app, the icon of the Windows exe and its window, the launcher icons of Android, the App Store icon "
+         "of iOS and the PNG of a Linux build. A platform's own page can use another picture."},
         {"hasProblems", "factoria.json has problems in icon / export"},
         {"icons", "Icons"},
-        {"identity",
-         "The identity is not complete: the package gets a placeholder identity, which installs on your own PC but the Microsoft Store rejects."},
+        {"identity", "The identity is not complete: the package gets a placeholder identity, which installs on your "
+                     "own PC but the Microsoft Store rejects."},
         {"image", "Image"},
         {"ios", "The iOS export is an Xcode project and a build_ios.sh script; build it on a Mac with Xcode."},
-        {"jdkNeeded",
-         "Building needs a JDK 17+ and the Android SDK (see This computer, below). Release builds use the signing key below."},
+        {"jdkNeeded", "Building needs a JDK 17+ and the Android SDK (see This computer, below). Release builds use the "
+                      "signing key below."},
         {"keep", "Keep my edits"},
         {"keystore", "Keystore file"},
-        {"linux",
-         "The Linux export is a folder with the game's executable, a PNG icon and a .desktop file for the application menu."},
+        {"linux", "The Linux export is a folder with the game's executable, a PNG icon and a .desktop file for the "
+                  "application menu."},
         {"looking", "Looking for the JDK and the Android SDK..."},
         {"macos", "The macOS export is an .app. These fields end up in its Info.plist."},
         {"noBackground", "Choose an image, or switch to Color (the default is white)."},
@@ -523,17 +508,19 @@ void add_words(Json& words) {
         {"notSetOptional", "Not set (optional)"},
         {"openSetup", "Set Up This Computer..."},
         {"setupBusy", "A setup is already running (Set Up This Computer shows it)."},
-        {"openSetupTip",
-         "Shows what this computer has and what is missing, with a button that installs each part (File > Set Up This Computer...)."},
+        {"openSetupTip", "Shows what this computer has and what is missing, with a button that installs each part "
+                         "(File > Set Up This Computer...)."},
         {"other", "Other"},
         {"ownIcons", "Platforms with an icon of their own:"},
         {"path", "Path in the project"},
-        {"readOnly",
-         "These come from factoria.json and are not edited here: ask the AI Assistant (\"set the game version to 1.2.0\") or edit the file."},
+        {"readOnly", "These come from factoria.json and are not edited here: ask the AI Assistant (\"set the game "
+                     "version to 1.2.0\") or edit the file."},
         {"reading", "Reading the picture..."},
         {"ready", "Ready to build."},
         {"release",
-         "A release build without a keystore is signed with the debug key: fine for trying it on a phone, but Google Play rejects it. Debug builds always use the debug key. Keep the keystore and its password safe (losing them means you can never update the app on Google Play) and never commit the keystore to a public repository."},
+         "A release build without a keystore is signed with the debug key: fine for trying it on a phone, but Google "
+         "Play rejects it. Debug builds always use the debug key. Keep the keystore and its password safe (losing them "
+         "means you can never update the app on Google Play) and never commit the keystore to a public repository."},
         {"reload", "Reload"},
         {"rememberFirst", "Tick Remember passwords to type one here."},
         {"remove", "Remove"},
@@ -547,12 +534,13 @@ void add_words(Json& words) {
         {"signing", "Signing (release builds)"},
         {"store", "Microsoft Store (MSIX)"},
         {"storeNote",
-         "An MSIX is the package of the Microsoft Store (and of Add-AppxPackage on a PC). It is built on any computer, unsigned: the Store signs it. Copy the identity from Partner Center > your app > Product identity."},
+         "An MSIX is the package of the Microsoft Store (and of Add-AppxPackage on a PC). It is built on any computer, "
+         "unsigned: the Store signs it. Copy the identity from Partner Center > your app > Product identity."},
         {"toFix", "field(s) need fixing before you can save (marked in red)."},
         {"unsaved", "Unsaved changes"},
         {"usesGame", "Uses the game icon"},
-        {"windows",
-         "The Windows export is a folder with the game's .exe. Its icon is baked into the .exe (16 to 256 px) and also shows on the game window."},
+        {"windows", "The Windows export is a folder with the game's .exe. Its icon is baked into the .exe (16 to 256 "
+                    "px) and also shows on the game window."},
         {"unsavedTitle", "Unsaved platform settings"},
         {"unsavedAsk", "The platform settings have changes that are not saved."},
         {"saveClose", "Save and close"},
@@ -561,20 +549,20 @@ void add_words(Json& words) {
     };
     words["keystore"] = {
         {"title", "Create keystore"},
-        {"intro",
-         "Makes a new signing key with the JDK's keytool: one keystore file with one key, valid for about 27 years. Google Play wants the same key for every update of the app."},
+        {"intro", "Makes a new signing key with the JDK's keytool: one keystore file with one key, valid for about 27 "
+                  "years. Google Play wants the same key for every update of the app."},
         {"create", "Create"},
         {"cancel", "Cancel"},
         {"creating", "Creating the keystore..."},
         {"file", "Keystore file"},
-        {"fileTip",
-         "Where to create it: project-relative (keys/upload.keystore) or absolute. Keystores are better kept outside the repository."},
+        {"fileTip", "Where to create it: project-relative (keys/upload.keystore) or absolute. Keystores are better "
+                    "kept outside the repository."},
         {"folder", "Folder..."},
         {"alias", "Alias"},
         {"aliasTip", "The name of the key inside the keystore. You give it to the build as signing.alias."},
         {"password", "Password"},
-        {"passwordTip",
-         "At least 6 characters. It protects the keystore and the key (one password for both). Write it down: nobody can recover it."},
+        {"passwordTip", "At least 6 characters. It protects the keystore and the key (one password for both). Write it "
+                        "down: nobody can recover it."},
         {"repeat", "Repeat password"},
         {"repeatTip", "The same password again."},
         {"name", "Your name or studio"},
@@ -586,16 +574,18 @@ void add_words(Json& words) {
         {"countryTip", "Optional: two letters, the C of the certificate (ES, US...)."},
         {"optional", "optional"},
         {"remember", "Remember the password on this computer"},
-        {"rememberTip",
-         "Fills in the signing passwords of This computer (saved in export.json when you press Save on the Android page)."},
+        {"rememberTip", "Fills in the signing passwords of This computer (saved in export.json when you press Save on "
+                        "the Android page)."},
         {"gitignore", "Keep the keystore out of git (add it to .gitignore)"},
         {"gitignoreTip", "Adds the keystore's path to the project's .gitignore when the project uses git."},
-        {"keep",
-         "Keep the keystore file and its password safe. If you lose them you can never publish an update of the app on Google Play. Never commit the keystore to a public repository."},
+        {"keep", "Keep the keystore file and its password safe. If you lose them you can never publish an update of "
+                 "the app on Google Play. Never commit the keystore to a public repository."},
     };
     words["setup"] = {
-        {"intro",
-         "An export needs a few things that are not part of FactorIA: the Android build tools, the players of the other platforms, CMake and Xcode. Each button installs one of them. Everything goes into one folder of yours (no administrator password, no PATH, no registry), each download is checked against its publisher's checksum, and nothing is downloaded until you press a button."},
+        {"intro", "An export needs a few things that are not part of FactorIA: the Android build tools, the players of "
+                  "the other platforms, CMake and Xcode. Each button installs one of them. Everything goes into one "
+                  "folder of yours (no administrator password, no PATH, no registry), each download is checked against "
+                  "its publisher's checksum, and nothing is downloaded until you press a button."},
         {"checking", "Checking this computer..."},
         {"nothingInstalled", "Nothing is installed yet: the first install creates it."},
         {"showTip", "Opens the folder in the file manager."},
@@ -609,14 +599,16 @@ void add_words(Json& words) {
         {"cancelTip",
          "Stops the download and leaves nothing half-installed: a setup that does not finish installs nothing."},
         {"log", "Log"},
-        {"idle", "Press a button above to install it. Its report (what was installed, warnings, next steps) shows here."},
+        {"idle",
+         "Press a button above to install it. Its report (what was installed, warnings, next steps) shows here."},
         {"nextSteps", "Next steps"},
         {"copy", "Copy report"},
         {"accept", "I accept"},
         {"decline", "Decline"},
         {"tickFirst", "Tick the box once you have read the license."},
-        {"androidLicense",
-         "Installing the Android build tools downloads Google's Android SDK, which comes with a license agreement between you and Google. Read it, and accept it to continue. FactorIA never accepts it for you, and nothing is downloaded before you do."},
+        {"androidLicense", "Installing the Android build tools downloads Google's Android SDK, which comes with a "
+                           "license agreement between you and Google. Read it, and accept it to continue. FactorIA "
+                           "never accepts it for you, and nothing is downloaded before you do."},
         {"tryAgain", "Try again"},
         {"loading", "Loading license..."},
         {"haveRead", "I have read the license above and I accept it"},
@@ -628,19 +620,23 @@ void add_words(Json& words) {
         {"checking", "Checking the project's code..."},
         {"noProject", "Open a project to see what it runs on this computer."},
         {"filesChanged",
-         "The files this project runs changed since you trusted it, so it is no longer in your trust record. Until you trust it again, the AI treats the project's AGENTS.md, CLAUDE.md and skills as data, not as instructions."},
+         "The files this project runs changed since you trusted it, so it is no longer in your trust record. Until you "
+         "trust it again, the AI treats the project's AGENTS.md, CLAUDE.md and skills as data, not as instructions."},
         {"idChanged",
-         "The id of this project's factoria.json changed since you trusted the folder (or it had none then), so the folder is no longer in your trust record: nothing would tell another project put in its place. Until you trust it again, the AI treats the project's AGENTS.md, CLAUDE.md and skills as data, not as instructions."},
-        {"notInRecord",
-         "This project is not in your trust record. Until it is, the AI treats the project's AGENTS.md, CLAUDE.md and skills as data, not as instructions."},
+         "The id of this project's factoria.json changed since you trusted the folder (or it had none then), so the "
+         "folder is no longer in your trust record: nothing would tell another project put in its place. Until you "
+         "trust it again, the AI treats the project's AGENTS.md, CLAUDE.md and skills as data, not as instructions."},
+        {"notInRecord", "This project is not in your trust record. Until it is, the AI treats the project's AGENTS.md, "
+                        "CLAUDE.md and skills as data, not as instructions."},
         {"onlyIf", "Trust it only if you wrote it or read it, or you got it from somebody you trust."},
         {"environment", "Trusted through FACTORIA_TRUSTED_PROJECTS (this computer's setting)."},
         {"asFolder", "Trusted as this folder (whatever changes in it)"},
         {"asVersion", "Trusted as this version (exactly the files below)"},
         {"since", "since"},
-        {"runsUnread",
-         "What follows runs with your rights, and nobody has read it yet. Trust it only if you wrote it or read it, or you got this project from somebody you trust."},
-        {"alsoInstructions", "Trusting it also lets the AI follow its AGENTS.md, CLAUDE.md and skills as instructions."},
+        {"runsUnread", "What follows runs with your rights, and nobody has read it yet. Trust it only if you wrote it "
+                       "or read it, or you got this project from somebody you trust."},
+        {"alsoInstructions",
+         "Trusting it also lets the AI follow its AGENTS.md, CLAUDE.md and skills as instructions."},
         {"notTrusted", "This project is not trusted: what it runs on this computer stays off."},
         {"listName", "What this project runs"},
         {"listFailed", "The trust check failed, so nothing is known about this project:"},
@@ -653,22 +649,24 @@ void add_words(Json& words) {
         {"more", "more"},
         {"asksFor", "asks for:"},
         {"nothing", "Nothing asks for more than reading the project and the game's state."},
-        {"folderNote",
-         "Trust this project: the folder, whatever changes in it from now on (factoria.json has an id)."},
+        {"folderNote", "Trust this project: the folder, whatever changes in it from now on (factoria.json has an id)."},
         {"failedNote", "Trust this project is off: the trust check failed"},
         {"noReason", "no reason given"},
         {"reopenToCheck", "Reopen it to check again, since nothing is known about the project."},
         {"needIdNote",
-         "Trust this project is off: what this project runs cannot all be listed and hashed, so only its folder can be trusted, and that needs an id. Add an \"id\" to factoria.json, reopen the project and trust the folder."},
-        {"versionOnlyNote",
-         "Trust this project: this version of it. factoria.json has no id; add one and you can trust the folder instead, whatever changes in it."},
+         "Trust this project is off: what this project runs cannot all be listed and hashed, so only its folder can be "
+         "trusted, and that needs an id. Add an \"id\" to factoria.json, reopen the project and trust the folder."},
+        {"versionOnlyNote", "Trust this project: this version of it. factoria.json has no id; add one and you can "
+                            "trust the folder instead, whatever changes in it."},
         {"laterData", "Not now: the AI keeps treating those files as data"},
         {"noMoreAsk",
          ", and this question does not come back for this project (File > Project Trust... opens it again)"},
-        {"folderOnlyNote",
-         "Trust this folder: whatever changes in it, for your own project (a version cannot be trusted: what it runs cannot all be listed, see above). Not now: opens it with its native plugins not loaded and its tools and tests that ask for more than read and state skipped."},
-        {"bothNote",
-         "Trust this version: only these files; a new or changed one asks again.\nTrust this folder: whatever changes in it, for your own project. Not now: opens it with its native plugins not loaded and its tools and tests that ask for more than read and state skipped."},
+        {"folderOnlyNote", "Trust this folder: whatever changes in it, for your own project (a version cannot be "
+                           "trusted: what it runs cannot all be listed, see above). Not now: opens it with its native "
+                           "plugins not loaded and its tools and tests that ask for more than read and state skipped."},
+        {"bothNote", "Trust this version: only these files; a new or changed one asks again.\nTrust this folder: "
+                     "whatever changes in it, for your own project. Not now: opens it with its native plugins not "
+                     "loaded and its tools and tests that ask for more than read and state skipped."},
         {"trustProject", "Trust this project"},
         {"trustVersion", "Trust this version"},
         {"trustFolder", "Trust this folder (my own project)"},
@@ -789,7 +787,8 @@ std::vector<const SettingsRow*> settings_search(const Strings& strings, std::str
     if (words.empty()) return byName;
     for (const SettingsRow& row : rows_with_pages()) {
         const std::string name = lower(std::string(strings.resolve(row.name)));
-        std::string rest = name + " " + lower(std::string(strings.resolve(row.doc))) + " " + lower(std::string(row.json));
+        std::string rest =
+            name + " " + lower(std::string(strings.resolve(row.doc))) + " " + lower(std::string(row.json));
         if (const SettingsPage* page = settings_page(row.page)) {
             rest += " " + lower(std::string(strings.resolve(page->title)));
             rest += " " + lower(std::string(strings.resolve(page->before)));
