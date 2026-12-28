@@ -356,9 +356,9 @@ Json frame_strings() {
               {"shared", "Another chat's run also changed:"},
               {"sceneShared", "The open scene was edited by another chat as well."},
               {"byHand", "Anything you edited by hand in these files since then is lost."},
-              {"safety",
-               "The scene goes back as one Undo step (Ctrl+Z). A safety checkpoint is saved first, so you can take this "
-               "back."},
+              {"safety", "The scene goes back as one Undo step (Ctrl+Z). A safety checkpoint is saved first, so you "
+                         "can take this "
+                         "back."},
               {"go", "Revert"},
               {"undoGo", "Undo revert"},
               {"keep", "Revert, keep their changes"},

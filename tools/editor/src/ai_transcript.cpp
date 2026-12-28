@@ -223,7 +223,8 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
         const int gap = px(theme.space(Space::X8)), side = px(kThumb);
         const int per = std::max(1, (bodyWidth + gap) / (side + gap));
         const bool sheet = !b.info.empty();  // numbered, and a button that opens the sheet under them
-        const int rows = (static_cast<int>(std::min<std::size_t>(b.pictures.size(), shown_pictures(b))) + per - 1) / per;
+        const int rows =
+            (static_cast<int>(std::min<std::size_t>(b.pictures.size(), shown_pictures(b))) + per - 1) / per;
         out.body = std::max(1, rows) * (side + (sheet ? px(theme.size(toolui::Size::Control)) : 0) + gap) - gap;
         if (sheet) out.body += gap + px(theme.size(toolui::Size::Control));
         out.height = out.above + out.body;
@@ -662,7 +663,8 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
             if (sheet) {
                 picture.name = {"editor.ai.sheets.number"_k, Json{{"n", number}}};
                 picture.tooltip = {"editor.ai.sheets.numberTip"_k, Json{{"n", number}}};
-                if (number <= 9) picture.input.shortcut = toolui::Shortcut{toolui::UiKey(int(toolui::UiKey::Num0) + number)};
+                if (number <= 9)
+                    picture.input.shortcut = toolui::Shortcut{toolui::UiKey(int(toolui::UiKey::Num0) + number)};
             }
             picture.input.click = picture.input.focus = picture.input.hover = true;
             picture.decor.skin = toolui::Skin::Button;

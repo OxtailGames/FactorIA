@@ -144,7 +144,7 @@ struct sapp_event;
 
 namespace fa::editor {
 
-struct AtScript;  // the autotest's script under construction (autotest_common.h)
+struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
 
 enum class PlayState { Edit, Playing, Paused };
@@ -1872,10 +1872,10 @@ public:
     // (review_loader.h) lists, reads and decodes; the UI thread uploads one picture a frame. A pick is review.pick (assets.pick for
     // asset candidates) through the command registry.
     void open_review(const std::string& sheet = std::string(), bool focus = true);
-    void close_review();                           // back to the conversation
-    void declare_review_view(toolui::Ui& ui);      // inside the assistant's panel
-    void declare_review_pick_dialog();             // "Pick this one?", over the whole window
-    void answer_review();                          // after the shell's build: does the confirmed pick
+    void close_review();                       // back to the conversation
+    void declare_review_view(toolui::Ui& ui);  // inside the assistant's panel
+    void declare_review_pick_dialog();         // "Pick this one?", over the whole window
+    void answer_review();                      // after the shell's build: does the confirmed pick
     void poll_review();         // every frame: the reader's results, one upload, the seeds sheet job, a pick waiting
     void reset_review_state();  // project switch, autotest section: stops the reader and the job, frees the textures
     void review_release_textures();
@@ -2046,7 +2046,7 @@ public:
     struct {
         EditorCamera camera;
         bool free = false, placed = false, hud = true;
-    } aiCompareWas_;  // the person's view while a comparison is open
+    } aiCompareWas_;                                        // the person's view while a comparison is open
     std::uint32_t aiCompareImage_ = 0, aiCompareView_ = 0;  // the texture of the picture of before
     std::string aiCompareProject_;
     std::uint64_t vpDrawnFrame_ = 0;  // the uiFrame_ the viewport last showed the scene
@@ -2430,9 +2430,9 @@ public:
         std::uint64_t frame = 0;
     };
     struct ReviewUi : ReviewState {  // what the view shows (review_view.h), and what the Editor keeps behind it
-        int askN = 0;           // the number to ask for once the sheet shown is read
-    int blockRequests = 0;  // sheets the reader still reads for the conversation
-    bool wasShown = false, listDirty = true, sheetDirty = false;
+        int askN = 0;                // the number to ask for once the sheet shown is read
+        int blockRequests = 0;       // sheets the reader still reads for the conversation
+        bool wasShown = false, listDirty = true, sheetDirty = false;
         std::uint64_t gen = 1;       // the listing's generation (a project switch bumps it): older results are dropped
         std::uint64_t sheetGen = 1;  // the shown sheet's generation (another sheet bumps it): its manifest and pictures
         std::uint64_t build = 0;     // counts the builds of the view: a texture knows the last one that used it
@@ -2802,7 +2802,7 @@ public:
         std::set<std::string> own;  // the files of the run and of its chat's later runs
         std::string scene;          // the open scene's file when the run (or a later one of the chat) changed the scene
     } aiRevert_;
-    AiRevertChoice aiRevertChoice_ = AiRevertChoice::None;  // pressed in this build, done after it
+    AiRevertChoice aiRevertChoice_ = AiRevertChoice::None;            // pressed in this build, done after it
     std::vector<std::pair<std::string, std::string>> aiRevertNodes_;  // the autotest's names of its buttons
     // The review job in progress (ai_review.cpp): N reviewers one after another, each in the same chat tab.
     struct AiReviewJob {

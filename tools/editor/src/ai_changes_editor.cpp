@@ -40,7 +40,7 @@ struct AiUndoPending {
     std::vector<std::size_t> entries;
     std::map<std::size_t, std::string> files;  // entry -> project-relative path
     bool redo = false;
-    int answer = 0;  // Editor::AiChangeAnswer
+    int answer = 0;               // Editor::AiChangeAnswer
     std::set<std::size_t> asked;  // the entries the question named or counted
     BackgroundJob<std::shared_ptr<AiUndoRead>> job;
 };
@@ -98,34 +98,37 @@ AiChangesState& Editor::ai_changes_state() {
 void Editor::ai_build_changes(const std::string& checkpoint, std::shared_ptr<const Json> before,
                               std::shared_ptr<const Json> after, const CheckpointDiff& diff) {
     const std::string scene = fs::path_to_utf8(stdfs::path(project_relative(scenePath_, projectDir_)));
-    ai_changes_state().store.build(checkpoint, [project = projectDir_, checkpoint, scene, before = std::move(before),
-                                                after = std::move(after), modified = diff.modified, added = diff.added,
-                                                deleted = diff.deleted, hashes = diff.hashes](
-                                                   const std::atomic<bool>&) {
-        ChangeSource source;
-        source.checkpoint = checkpoint;
-        source.scenePath = scene;
-        source.before = before;
-        source.after = after;
-        std::vector<std::string> all = modified;
-        all.insert(all.end(), added.begin(), added.end());
-        all.insert(all.end(), deleted.begin(), deleted.end());
-        const auto objects = checkpoint_objects(project, checkpoint, all);
-        source.noCheckpoint = !objects.ok();
-        source.files.reserve(all.size());
-        for (std::size_t i = 0; i < all.size(); ++i) {
-            ChangeFile file;
-            file.path = fs::path_to_utf8(stdfs::path(all[i]));
-            file.state = i < modified.size()                  ? ChangeFileState::Modified
-                         : i < modified.size() + added.size() ? ChangeFileState::Added
-                                                              : ChangeFileState::Deleted;
-            if (objects.ok() && file.state != ChangeFileState::Added) file.before = objects.value()[i];
-            if (file.state != ChangeFileState::Deleted) file.after = stdfs::path(project) / stdfs::path(all[i]);
-            if (const auto hash = hashes.find(all[i]); hash != hashes.end()) file.hash = hash->second;
-            source.files.push_back(std::move(file));
-        }
-        return source;
-    });
+    ai_changes_state().store.build(checkpoint,
+                                   [project = projectDir_, checkpoint, scene, before = std::move(before),
+                                    after = std::move(after), modified = diff.modified, added = diff.added,
+                                    deleted = diff.deleted, hashes = diff.hashes](const std::atomic<bool>&) {
+                                       ChangeSource source;
+                                       source.checkpoint = checkpoint;
+                                       source.scenePath = scene;
+                                       source.before = before;
+                                       source.after = after;
+                                       std::vector<std::string> all = modified;
+                                       all.insert(all.end(), added.begin(), added.end());
+                                       all.insert(all.end(), deleted.begin(), deleted.end());
+                                       const auto objects = checkpoint_objects(project, checkpoint, all);
+                                       source.noCheckpoint = !objects.ok();
+                                       source.files.reserve(all.size());
+                                       for (std::size_t i = 0; i < all.size(); ++i) {
+                                           ChangeFile file;
+                                           file.path = fs::path_to_utf8(stdfs::path(all[i]));
+                                           file.state = i < modified.size()                  ? ChangeFileState::Modified
+                                                        : i < modified.size() + added.size() ? ChangeFileState::Added
+                                                                                             : ChangeFileState::Deleted;
+                                           if (objects.ok() && file.state != ChangeFileState::Added)
+                                               file.before = objects.value()[i];
+                                           if (file.state != ChangeFileState::Deleted)
+                                               file.after = stdfs::path(project) / stdfs::path(all[i]);
+                                           if (const auto hash = hashes.find(all[i]); hash != hashes.end())
+                                               file.hash = hash->second;
+                                           source.files.push_back(std::move(file));
+                                       }
+                                       return source;
+                                   });
 }
 
 void Editor::ai_changes_host(AiPanelHost& host) {
@@ -291,8 +294,7 @@ std::shared_ptr<AiUndoRead> read_undo(const std::string& project, const std::str
                 out->staged.clear();
                 return out;
             }
-        out->staged.emplace_back(std::move(group.first),
-                                 std::make_shared<CheckpointStaged>(std::move(staged.value())));
+        out->staged.emplace_back(std::move(group.first), std::make_shared<CheckpointStaged>(std::move(staged.value())));
     }
     out->prepared = true;
     return out;

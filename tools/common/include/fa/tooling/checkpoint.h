@@ -40,9 +40,9 @@ struct CheckpointCreated {
 
 // What differs between a checkpoint and the files now (project-relative paths, forward slashes, sorted).
 struct CheckpointDiff {
-    std::vector<std::string> modified;  // in both, content differs
-    std::vector<std::string> added;     // exist now, not in the checkpoint
-    std::vector<std::string> deleted;   // in the checkpoint, gone now
+    std::vector<std::string> modified;          // in both, content differs
+    std::vector<std::string> added;             // exist now, not in the checkpoint
+    std::vector<std::string> deleted;           // in the checkpoint, gone now
     std::map<std::string, std::string> hashes;  // of `modified` and `added`: the SHA-256 each had when compared
     bool empty() const { return modified.empty() && added.empty() && deleted.empty(); }
 };

@@ -971,9 +971,7 @@ void Editor::at_section_R4(AtScript& at) {
                      "the key 2 on the block opens the sheet and asks before it picks number 2");
         });
         key(SAPP_KEYCODE_ESCAPE);
-        step(3, [this] {
-            at_check(!review_.confirmOpen && !review_.sheet->is_picked(), "Escape picks nothing");
-        });
+        step(3, [this] { at_check(!review_.confirmOpen && !review_.sheet->is_picked(), "Escape picks nothing"); });
         step(2, [] {});
         // AI > Review... closes and opens it again on the same sheet.
         click("menu:ai");

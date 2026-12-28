@@ -656,8 +656,9 @@ Result<CheckpointRestored> checkpoint_commit_restore(CheckpointStaged& staged) {
     for (const CheckpointStaged::File& f : staged.files) {
         std::error_code ec;
         const bool exists = stdfs::is_regular_file(f.target, ec);
-        const bool same = exists == f.existed &&
-                          (!exists || (stdfs::file_size(f.target, ec) == f.size && mtime_ns(f.target, ec) == f.modified));
+        const bool same =
+            exists == f.existed &&
+            (!exists || (stdfs::file_size(f.target, ec) == f.size && mtime_ns(f.target, ec) == f.modified));
         if (!same)
             return Error{"'" + f.path + "' changed while the restore was being prepared.",
                          "Nothing was changed; try again."};

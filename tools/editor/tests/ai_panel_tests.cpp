@@ -594,7 +594,8 @@ fa::editor::ReviewSheetView sheet_of_four() {
         {{"id", "sheet-0002"},
          {"label", "Which hero?"},
          {"createdAt", "today"},
-         {"sheet", {{"file", ".factoria/review/sheet-0002/sheet.png"}, {"width", 420}, {"height", 140}, {"columns", 4}}},
+         {"sheet",
+          {{"file", ".factoria/review/sheet-0002/sheet.png"}, {"width", 420}, {"height", 140}, {"columns", 4}}},
          {"items", items}});
 }
 
@@ -641,9 +642,9 @@ TEST_CASE("the AI panel: the review sheets are picked with the keys and the poin
     window.settle();
     CHECK(window.still());
     CHECK_FALSE(view.focus);
-    for (const std::string name : {"review:window", "review:refresh", "review:back", "review:row:sheet-0002",
-                                   "review:tab:Sheet", "review:picture", "review:item:4", "review:selection",
-                                   "review:pick"})
+    for (const std::string name :
+         {"review:window", "review:refresh", "review:back", "review:row:sheet-0002", "review:tab:Sheet",
+          "review:picture", "review:item:4", "review:selection", "review:pick"})
         CHECK_MESSAGE(node(name), name);
     CHECK(window.says("Waiting for an answer"));
 

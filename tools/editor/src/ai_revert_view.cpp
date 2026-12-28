@@ -14,9 +14,7 @@ using toolui::operator""_k;
 constexpr std::size_t kListedFiles = 60;  // of each kind
 constexpr std::size_t kListedShared = 8;
 
-toolui::Text counted(toolui::TextKey key, std::size_t count) {
-    return {key, Json::object({{"count", count}})};
-}
+toolui::Text counted(toolui::TextKey key, std::size_t count) { return {key, Json::object({{"count", count}})}; }
 
 // Words on as many lines as they take.
 void line(toolui::Ui& ui, std::string_view key, const toolui::Text& text,
@@ -91,8 +89,7 @@ void body(toolui::Ui& ui, const AiRevertView& view) {
         ui.column("sharedFiles", toolui::Layout{.gap = toolui::Space::X2});
         const std::size_t shown = std::min(plan.shared.size(), kListedShared);
         for (std::size_t i = 0; i < shown; ++i)
-            line(ui, std::to_string(i),
-                 literal_text(plan.shared[i].file + "  (" + quoted(plan.shared[i].chats) + ")"),
+            line(ui, std::to_string(i), literal_text(plan.shared[i].file + "  (" + quoted(plan.shared[i].chats) + ")"),
                  toolui::ColorRole::Text);
         if (plan.shared.size() > shown)
             line(ui, "more", counted("editor.ai.revert.more"_k, plan.shared.size() - shown),
@@ -117,9 +114,9 @@ AiRevertChoice declare_ai_revert(toolui::Ui& ui, const AiRevertView& view,
     props.buttons.push_back({.key = "cancel", .name = "editor.ai.revert.cancel"_k, .cancel = true});
     toolui::DialogButton go;
     go.key = "revert";
-    go.name = view.undo   ? toolui::Text("editor.ai.revert.undoGo"_k)
+    go.name = view.undo  ? toolui::Text("editor.ai.revert.undoGo"_k)
               : keepable ? toolui::Text("editor.ai.revert.keep"_k)
-                          : toolui::Text("editor.ai.revert.go"_k);
+                         : toolui::Text("editor.ai.revert.go"_k);
     if (keepable) go.tooltip = "editor.ai.revert.keepTip"_k;
     go.danger = true;  // Enter does not press it, and the keyboard starts on Cancel
     props.buttons.push_back(go);

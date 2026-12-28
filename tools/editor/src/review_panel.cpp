@@ -20,7 +20,7 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-constexpr double kSeedsTimeoutSeconds = 1800;      // a safety net: N levels at the default work cap take seconds
+constexpr double kSeedsTimeoutSeconds = 1800;  // a safety net: N levels at the default work cap take seconds
 constexpr double kPickTimeoutSeconds =
     300;  // a safety net: a pick moves a few files (about a second of retries each on Windows)
 
@@ -199,9 +199,10 @@ void Editor::poll_review() {
         } else {
             const auto s = done->value.find("sheet");
             const std::string id = s != done->value.end() && s->is_string() ? s->get<std::string>() : std::string();
-            levelGenMessage_ = "Made " + id +
-                               ": pick the level you like in the assistant's sheets (1-9 or the arrows, then Enter); the "
-                               "Level generator then shows that seed.";
+            levelGenMessage_ =
+                "Made " + id +
+                ": pick the level you like in the assistant's sheets (1-9 or the arrows, then Enter); the "
+                "Level generator then shows that seed.";
             levelGenMessageBad_ = false;
             if (!id.empty()) open_review(id);
         }
@@ -215,7 +216,8 @@ void Editor::poll_review() {
     }
     for (const ReviewAnnounce& a : announced)
         if (a.project == projectDir_)
-            review_announce_sheet(a.sheet, a.label, a.slot, "The AI", a.chat);  // (another project's sheet is not offered here)
+            review_announce_sheet(a.sheet, a.label, a.slot, "The AI",
+                                  a.chat);  // (another project's sheet is not offered here)
     // A pick that finished in its child process.
     if (std::optional<ChildCommandOutcome> done = reviewPickJob_.take_result()) {
         review_finish_pick(*done);
@@ -337,7 +339,8 @@ void Editor::poll_review() {
     // Frames for what is still on its way.
     bool waiting = !reviewGraveyard_.empty();
     if (seen) {
-        waiting = waiting || review_.listLoading || review_.sheetLoading || !review_.uploads.empty() || review_.pickPending;
+        waiting =
+            waiting || review_.listLoading || review_.sheetLoading || !review_.uploads.empty() || review_.pickPending;
         for (const auto& [key, slot] : review_.textures) waiting = waiting || (!slot.tex.view && slot.error.empty());
     }
     waiting = waiting || review_.blockRequests > 0;  // the conversation waits for a sheet's thumbnails
@@ -614,8 +617,8 @@ void Editor::declare_review_pick_dialog() {
     const ReviewSheetView& s = *review_.sheet;
     const ReviewPickPlan plan = review_plan_for(s, review_.confirmN, !review_.keepFiles, review_.note);
     const bool keep = review_.keepFiles;
-    const ReviewPickChoice choice = declare_review_pick(shell_->ui(), s, review_.confirmN, plan, review_.keepFiles,
-                                                        review_.note, reviewPickNodes_);
+    const ReviewPickChoice choice =
+        declare_review_pick(shell_->ui(), s, review_.confirmN, plan, review_.keepFiles, review_.note, reviewPickNodes_);
     if (keep != review_.keepFiles) shell_->ui().invalidate();  // another list of files
     if (choice == ReviewPickChoice::None) return;
     review_.confirmOpen = false;

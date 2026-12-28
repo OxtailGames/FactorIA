@@ -129,15 +129,15 @@ struct AiLabels {
 
 class AiConversation {
 public:
-    static constexpr std::size_t kChunkBytes = 2000;       // a paragraph, a list or a table longer is several blocks
-    static constexpr std::size_t kCodeChunkBytes = 4000;   // and so is code
-    static constexpr std::size_t kChunkLines = 40;         // of all of them
-    static constexpr std::size_t kShownArgs = 2000;        // bytes of a tool's arguments shown
-    static constexpr std::size_t kShownResult = 3000;      // and of its result, and of the reasoning
-    static constexpr std::size_t kCopyBytes = 8u << 20;    // of one copy
-    static constexpr std::size_t kFootAfter = 6;  // rows of changes over which the buttons are repeated under them
-    static constexpr std::size_t kShownFiles = 8;          // of a change that is folded, then how many more
-    static constexpr std::size_t kOpenEntries = 12;        // a run of more changes starts with its groups folded
+    static constexpr std::size_t kChunkBytes = 2000;      // a paragraph, a list or a table longer is several blocks
+    static constexpr std::size_t kCodeChunkBytes = 4000;  // and so is code
+    static constexpr std::size_t kChunkLines = 40;        // of all of them
+    static constexpr std::size_t kShownArgs = 2000;       // bytes of a tool's arguments shown
+    static constexpr std::size_t kShownResult = 3000;     // and of its result, and of the reasoning
+    static constexpr std::size_t kCopyBytes = 8u << 20;   // of one copy
+    static constexpr std::size_t kFootAfter = 6;     // rows of changes over which the buttons are repeated under them
+    static constexpr std::size_t kShownFiles = 8;    // of a change that is folded, then how many more
+    static constexpr std::size_t kOpenEntries = 12;  // a run of more changes starts with its groups folded
     static constexpr std::size_t kSyncBytes = 128u << 10;  // a view reads this much of new messages at each build
 
     // Other words make the blocks that hold them again at the next sync().

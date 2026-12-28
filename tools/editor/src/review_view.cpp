@@ -153,15 +153,14 @@ struct View {
         if (s.is_picked()) {
             const ReviewItemView* p = s.item(s.picked_n());
             std::string who = picked_field(s.picked, "who"), at = picked_field(s.picked, "at");
-            const std::string by = (who.empty() ? std::string() : who) +
-                                   (at.empty() ? std::string() : (who.empty() ? "" : ", ") + at);
+            const std::string by =
+                (who.empty() ? std::string() : who) + (at.empty() ? std::string() : (who.empty() ? "" : ", ") + at);
             line("status",
                  {"editor.ai.sheets.picked"_k,
                   Json{{"n", s.picked_n()}, {"label", p ? p->label : std::string()}, {"by", by.empty() ? "-" : by}}},
                  ColorRole::Ok);
         } else {
-            line("status",
-                 {"editor.ai.sheets.waitingAnswer"_k, Json{{"count", s.items.size()}, {"when", s.createdAt}}},
+            line("status", {"editor.ai.sheets.waitingAnswer"_k, Json{{"count", s.items.size()}, {"when", s.createdAt}}},
                  ColorRole::TextDim);
         }
         int i = 0;
@@ -199,8 +198,7 @@ struct View {
 
     // sheet.png with a button over each thumbnail; the selected one and the picked one are framed.
     void picture(const ReviewSheetView& s, std::string_view body) {
-        const std::filesystem::path sheetDir =
-            project / fs::path_from_utf8(std::string(kReviewDir) + "/" + s.id);
+        const std::filesystem::path sheetDir = project / fs::path_from_utf8(std::string(kReviewDir) + "/" + s.id);
         const std::string rel = safe_rel(s.picture);
         const ReviewPicture p =
             host.picture("sheet", rel.empty() ? sheetDir / "sheet.png" : project / fs::path_from_utf8(rel),
@@ -216,12 +214,11 @@ struct View {
         const int w = s.width > 0 ? s.width : int(p.width), h = s.height > 0 ? s.height : int(p.height);
         const float uiScale = std::max(0.25f, ui.scale());
         const Rect room = ui.last_rect(body);
-        if (room.w <= 0) ui.invalidate();  // the next build knows its room
+        if (room.w <= 0) ui.invalidate();                                   // the next build knows its room
         const float margin = 2.0f * ui.theme().space(Space::X8) * uiScale;  // the frames and a scrollbar
-        const float scale =
-            state.zoom > 0 ? state.zoom
-                           : review_fit_scale(w, h, room.w > 0 ? room.w - margin : 300.0f,
-                                              room.h > 0 ? room.h - margin : 300.0f);
+        const float scale = state.zoom > 0 ? state.zoom
+                                           : review_fit_scale(w, h, room.w > 0 ? room.w - margin : 300.0f,
+                                                              room.h > 0 ? room.h - margin : 300.0f);
         const float width = float(w) * scale, height = float(h) * scale;
 
         // The canvas is as big as the node it frames ends up (the layout snaps to whole pixels).
@@ -367,8 +364,8 @@ struct View {
         if (state.pickLines.size() > kReviewPickLinesShown + kHiddenInTooltip) rest += "\n...";
         toolui::NodeDesc more;
         more.role = toolui::Role::Text;
-        more.name = more.text = {"editor.ai.sheets.more"_k,
-                                 Json{{"count", state.pickLines.size() - kReviewPickLinesShown}}};
+        more.name =
+            more.text = {"editor.ai.sheets.more"_k, Json{{"count", state.pickLines.size() - kReviewPickLinesShown}}};
         more.tooltip = literal_text(rest);
         more.decor.ink = ColorRole::TextDim;
         more.input.hover = true;
@@ -580,7 +577,8 @@ struct View {
         ui.close();
         list();
         tabs();
-        if (state.tab != 0 || (!state.sheet && !state.sheetError.empty())) state.focus = false;  // nothing to give it to
+        if (state.tab != 0 || (!state.sheet && !state.sheetError.empty()))
+            state.focus = false;  // nothing to give it to
         if (state.tab == 2)
             history_tab();
         else if (!state.sheet) {
@@ -645,8 +643,7 @@ ReviewPickChoice declare_review_pick(toolui::Ui& ui, const ReviewSheetView& shee
             ui.column("files", toolui::Layout{.gap = Space::X2});
             for (std::size_t i = 0; i < plan.moves.size(); ++i) {
                 const ReviewMoveLine& m = plan.moves[i];
-                view.line(std::to_string(i),
-                          literal_text("#" + std::to_string(m.n) + " " + m.label + "   " + m.from));
+                view.line(std::to_string(i), literal_text("#" + std::to_string(m.n) + " " + m.label + "   " + m.from));
             }
             ui.close();
         }

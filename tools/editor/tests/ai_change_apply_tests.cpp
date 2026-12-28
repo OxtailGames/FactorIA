@@ -134,7 +134,9 @@ struct Rig {
         return false;
     }
     // The job that prepares the files, then what it wrote of the marks.
-    void settle() { REQUIRE(until([this] { return !ed->ai_changes_busy(); })); }
+    void settle() {
+        REQUIRE(until([this] { return !ed->ai_changes_busy(); }));
+    }
 
     // The entry of a field of an entity, or of a file.
     std::size_t entry(const std::string& group) {
@@ -207,8 +209,8 @@ TEST_CASE("ai change apply: undoing files is prepared off the editor's thread an
     r.run();
     r.ed->ai_change_act(r.item, r.entry("scripts/a.js"), 1, "undo");
     CHECK(r.ed->ai_change_pending());
-    CHECK(r.ed->ai_changes_busy());                        // update_ai_panel asks for the next frame
-    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");  // nothing is written before that frame
+    CHECK(r.ed->ai_changes_busy());                                     // update_ai_panel asks for the next frame
+    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");            // nothing is written before that frame
     r.ed->ai_change_act(r.item, r.entry("scripts/new.js"), 1, "undo");  // one at a time
     CHECK(contains(r.said(), "still being prepared"));
     r.settle();

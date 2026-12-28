@@ -793,8 +793,9 @@ void move_out(const ChangeModel& m, bool redo, const World& world, const std::ve
                 entry < m.changes.size() ? &(redo ? m.changes[entry].after : m.changes[entry].before) : nullptr;
             const std::string to = target ? string_member(*target, "parent") : std::string();
             const Entity np = to.empty() ? kNullEntity : world.find_by_id(to);
-            if (target && (to.empty() || spawned.count(to) || (world.alive(np) && np != e && !is_below(world, np, e) &&
-                                                               np != root && !is_below(world, np, root)))) {
+            if (target &&
+                (to.empty() || spawned.count(to) ||
+                 (world.alive(np) && np != e && !is_below(world, np, e) && np != root && !is_below(world, np, root)))) {
                 args["parent"] = to;
                 args["keepWorldTransform"] = false;
                 const int index = int_member(*target, "index");
