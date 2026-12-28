@@ -493,6 +493,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"software-rays",
          "Software rays: bounced light in compute through distance fields, its setting, what it sees, cost and limits.",
          aud({kGameAi, kUser, kEngineDev})},
+        {"global-illumination",
+         "Global illumination: SceneSettings.globalIllumination, which technique wins, tiers, fallbacks, cost and "
+         "limits.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"rendering-effects",
          "Screen-space effects: ambient occlusion, reflections and the outline, their fields, cost and limits.",
          aud({kGameAi})},
