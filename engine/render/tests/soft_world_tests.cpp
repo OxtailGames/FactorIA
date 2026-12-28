@@ -5,6 +5,7 @@
 #include <cmath>
 #include <set>
 
+#include "../../audio/tests/alloc_counter.h"
 #include "fa/scene/mesh_geometry.h"
 #include "soft_world.h"
 
@@ -187,6 +188,33 @@ TEST_CASE("soft world: of more lights than fit, those by the camera stay, whatev
     std::reverse(lights.begin(), lights.end());
     frame();
     CHECK_FALSE(world.lights_changed());
+}
+
+TEST_CASE("soft world: a still frame allocates nothing") {
+    ClipWorld world;
+    std::vector<Source> scene;
+    for (std::uint64_t i = 0; i < 400; ++i)
+        scene.push_back(box(i + 1, {float(i % 20), 0, float(i / 20)}, {0.5f, 0.5f, 0.5f}));
+    std::vector<Light> lamps;
+    for (std::uint64_t i = 0; i < 8; ++i)
+        lamps.push_back(Light{i + 1, {float(i), 2, 0}, 6.0f, {1, 1, 1}, 0, {0, -1, 0}, -1.0f, -1.0f});
+    const auto frame = [&] {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        for (const Source& s : scene) world.add(s);
+        world.set_lights(lamps, Vec3{0, -1, 0}, Vec3{1, 1, 1});
+        world.compose();
+        world.light_pages();
+    };
+    for (int i = 0; i < 2000; ++i) {
+        frame();
+        if (world.counts().pending == 0 && world.counts().unsettled == 0) break;
+    }
+    REQUIRE(world.counts().unsettled == 0);
+    frame();
+    const audio_test::AllocCounter::Scope scope;
+    frame();
+    const std::size_t allocations = scope.count();
+    if constexpr (audio_test::AllocCounter::available) CHECK(allocations == 0);
 }
 
 TEST_CASE("soft world: pages only where there is surface, and a still scene does no work") {

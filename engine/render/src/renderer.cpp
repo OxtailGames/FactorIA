@@ -1786,6 +1786,9 @@ bool RendererTestAccess::geo_cache_bounds(Renderer& r, const World& world, Entit
 }
 render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
+const render::soft::ClipWorld* RendererTestAccess::software_world(Renderer& r) {
+    return r.impl_ ? r.impl_->softRays.world() : nullptr;
+}
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
     render::TransientPoolStats out;
     if (r.impl_ && r.impl_->transients) {

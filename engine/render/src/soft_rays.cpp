@@ -155,13 +155,13 @@ void SoftRays::take(Field& f) {
 
 SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads, bool hurry) {
     Field& f = fields_[&mesh];
+    if (f.used == frame + 1) return f;  // once a frame for each mesh, however many instances it has
     if (f.name != mesh.key) {  // new, or another mesh where one that is gone was
         drop(f);
         f = Field{};
         f.name = mesh.key;
         f.nameHash = std::hash<std::string>{}(mesh.key);
     }
-    if (f.used == frame + 1) return f;
     f.used = frame + 1;
     const std::uint64_t version = mesh.geometryVersion + 1;
     if (f.wanted != version) {
