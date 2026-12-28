@@ -638,11 +638,12 @@ TEST_CASE("toolui keyboard: a press anywhere in a panel that keeps the keyboard 
     InputSettings settings = w.ui.input_settings();
     settings.pressTakesKeyboard = false;  // as the editor's shell sets it
     w.ui.set_input_settings(settings);
-    bool keeps = true;
+    bool keeps = true, own = false;
     const auto declare = [&](Ui& ui) {
         ui.leaf("outside", button());
         NodeDesc panel;
         panel.input.keepsKeyboard = keeps;
+        panel.input.focus = own;
         ui.open("panel", panel);
         ui.leaf("tool", button());
         ui.leaf("name", field());
@@ -662,10 +663,15 @@ TEST_CASE("toolui keyboard: a press anywhere in a panel that keeps the keyboard 
     CHECK(press("panel/tool") == "test/panel/canvas");
     CHECK(press("panel/name") == "test/panel/name");  // a text field still takes them
     CHECK(press("panel/tool") == "test/panel/canvas");
-    CHECK(press("outside") == "test/panel/canvas");  // and a press outside leaves them where they were
+    CHECK(press("outside") == "");  // a press outside the panel takes them away from it
     w.ui.set_focus("");
     CHECK(press("panel/canvas") == "test/panel/canvas");
-    keeps = false;
+    own = true;  // a panel that can have the keyboard itself: its canvas keeps it, any other press is the panel's
+    w.build(declare);
+    CHECK(press("panel/tool") == "test/panel/canvas");
+    w.ui.set_focus("");
+    CHECK(press("panel/tool") == "test/panel");
+    keeps = own = false;
     w.build(declare);
     w.ui.set_focus("");
     CHECK(press("panel/tool") == "");
