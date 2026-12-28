@@ -938,9 +938,13 @@ void AiTranscript::declare_row(Ui& ui, const AiConversation& conversation, const
             case ChangeKind::ComponentRemoved:
                 kind({"editor.ai.changes.componentRemoved"_k, Json{{"name", c.component}}});
                 break;
-            case ChangeKind::EntityAdded: kind({"editor.ai.changes.entityAdded"_k, Json{{"count", c.children}}}); break;
+            case ChangeKind::EntityAdded:
+                kind(c.children ? toolui::Text("editor.ai.changes.entityAdded"_k, Json{{"count", c.children}})
+                                : toolui::Text("editor.ai.changes.entityAddedAlone"_k));
+                break;
             case ChangeKind::EntityRemoved:
-                kind({"editor.ai.changes.entityRemoved"_k, Json{{"count", c.children}}});
+                kind(c.children ? toolui::Text("editor.ai.changes.entityRemoved"_k, Json{{"count", c.children}})
+                                : toolui::Text("editor.ai.changes.entityRemovedAlone"_k));
                 break;
             case ChangeKind::EntityMoved:
                 if (c.beforeText != c.afterText)

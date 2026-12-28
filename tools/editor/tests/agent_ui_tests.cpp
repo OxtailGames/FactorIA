@@ -747,6 +747,15 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one/close", {}, true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one", {}, true, false).person);
+    // Keep, undo and put back of what a run changed, by their names and by the ids of rows no name is given to.
+    for (const char* name : {"ai:change:keep", "ai:change:undo", "ai:change:redo", "ai:change:keepAll",
+                             "ai:change:overwrite", "ai:change:skip"}) {
+        CAPTURE(name);
+        CHECK(
+            agent_node_access("editor/dock/panel/ai/area/ai/talk/conversation/body/b1.2/x", name, true, false).person);
+    }
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/talk/conversation/body/b1.2/undo", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/talk/conversation/body/b1.2", {}, true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/aireview/body/content/count", {}, false, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/aireview/body/content/focus", {}, false, false).person);
     CHECK_FALSE(

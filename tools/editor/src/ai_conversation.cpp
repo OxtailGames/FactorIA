@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "fa/ai/config.h"
+#include "project_browser_model.h"
 
 namespace fa::editor {
 
@@ -756,7 +757,10 @@ void AiConversation::build_run(const ChatItem& c, std::uint32_t index, AiBlock h
         std::string title = group.title;
         if (group.isFile) {
             const Change& file = m.changes[group.first];
-            if (file.text) title += " +" + std::to_string(file.linesAdded) + " -" + std::to_string(file.linesRemoved);
+            if (file.text)
+                title += " +" + std::to_string(file.linesAdded) + " -" + std::to_string(file.linesRemoved);
+            else
+                title += "  " + size_text(file.sizeBefore) + " -> " + size_text(file.sizeAfter);
         }
         add(AiBlockKind::ChangeGroup, g, std::move(title));
         out.back().open = unfolded;

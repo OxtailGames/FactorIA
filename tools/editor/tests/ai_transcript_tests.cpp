@@ -554,6 +554,26 @@ TEST_CASE("the conversation view: an entry kept or undone says so, and only what
     CHECK(window.find(toolui::Role::Text, "Undone"));
 }
 
+TEST_CASE("the conversation view: a file that is not text says its size before and after") {
+    ChangeWindow window("fa_ai_view_changes_binary", 1);
+    auto files = std::make_shared<fa::editor::ChangeModel>(*window.model);
+    fa::editor::ChangeGroup group;
+    group.isFile = true;
+    group.path = group.title = "assets/hero.png";
+    group.first = static_cast<std::uint32_t>(files->changes.size());
+    group.count = 1;
+    fa::editor::Change file;
+    file.kind = fa::editor::ChangeKind::File;
+    file.group = static_cast<std::uint32_t>(files->groups.size());
+    file.sizeBefore = 812;
+    file.sizeAfter = 4300;
+    files->changes.push_back(file);
+    files->groups.push_back(group);
+    window.model = files;
+    window.settle();
+    CHECK(window.row("assets/hero.png  812 B -> 4.2 KB"));
+}
+
 TEST_CASE("the conversation view: 5,000 changes make the nodes of 50") {
     std::array<std::size_t, 2> nodes{};
     const std::array<std::size_t, 2> counts{50, 5000};

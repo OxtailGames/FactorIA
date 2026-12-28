@@ -27,6 +27,8 @@ constexpr const char* kAiSetup =
 constexpr const char* kApprove = "the person approves what an AI does";
 constexpr const char* kMessage = "a message to an AI is sent by the person";
 constexpr const char* kRevert = "taking a run back is the person's: checkpoint.diff shows what it changed";
+constexpr const char* kKeep =
+    "keeping or undoing what a run changed is the person's: checkpoint.diff shows what it changed";
 constexpr const char* kSpend = "it sends a paid request to a provider: an agent calls the command that does it";
 constexpr const char* kSharing = "sending reports out is the person's decision: feedback.list reads them";
 constexpr const char* kInstall = "installing and updating programs is the person's decision";
@@ -129,6 +131,7 @@ constexpr Rule kRules[] = {
     {"ai:approve:cancel", kApprove},  // saying no for the person is deciding too
     {"ai:revert*", kRevert},
     {"ai:undo-revert", kRevert},
+    {"ai:change:*", kKeep},
     {"ai:lock:release:**", "only the person releases another chat's folder"},
     {"ai:detached", nullptr},
     {"ai:input", nullptr},

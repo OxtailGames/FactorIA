@@ -281,8 +281,9 @@ chats, since they are the provider's.
 
 Before every run the editor takes a **checkpoint**: a copy of every file of the project (scripts, tests, scenes, assets;
 not folders starting with `.`, `node_modules` or a top-level `build/`) plus the open scene as it is in memory. When the
-run ends and it changed something, the transcript shows **"This run changed N files"** with a **Revert** button (and the
-list of files, and whether the open scene changed). Revert asks for confirmation, then puts every file back, deletes the
+run ends and it changed something, the transcript shows **"This run made N changes"** (see below) with a **Revert**
+button; a run whose changes are not compared (an older run, or one of a chat saved before) shows **"This run changed N
+files"** with the names instead. Revert asks for confirmation, then puts every file back, deletes the
 files the run created, and puts the scene back as ONE Undo step (Ctrl+Z brings the run's scene back). Scripts are
 reloaded. The item then reads "Reverted ..." with an **Undo revert** button, which restores the state the project had just
 before the Revert (nothing is lost: Revert makes its own safety checkpoint first). **Edit > Revert Last AI Run** does the
@@ -290,6 +291,30 @@ same for the newest run. The button works after a restart too (the item is saved
 in edit mode with no AI run in progress. The next message you send tells the AI that you reverted, so it reads the files
 again instead of assuming its changes are still there. Revert covers files, not what lives outside the project folder.
 It does not replace git: use git for long-term history.
+
+### What a run changed: Keep and Undo
+
+The changes of a run are listed by entry, grouped by entity, by scene settings and by file. A field reads as
+`Component.field`, the value before and the value after (colours with a swatch, the whole values in the tooltip);
+entities and components added or removed, and entities moved to another parent, have a row each; a text file says how
+many lines it gained and lost and unfolds into its diff (long diffs are cut); a large or binary file is one row with its
+size before and after.
+Files start folded, and so does every group of a run of more than 12 changes. Click an entity's row to select it, or a file's row to open
+it. They are compared when the run ends, in the background, and kept in `.factoria/ai/changes/`.
+
+A row shows its buttons under the pointer or with the keyboard focus:
+
+- **Keep** marks it as seen. **Keep all** marks everything and folds the list. Marks are kept with the chat, across
+  restarts.
+- **Undo** takes back one entry, one entity or one file (**Revert** takes back the whole run). The entries of the open
+  scene go back as ONE Undo step of the editor (Ctrl+Z); a file goes back from the run's checkpoint, as Revert does.
+- **Put back** restores what the run had made after an Undo.
+
+A value or file that changed after the run is never written silently: the block asks, with **Write over them**, **Leave
+those** (the rest is done) or **Cancel**. A file that another chat of the same time also changed is asked about too; one in
+a folder a running chat holds, or with unsaved changes in the editor, is left as it is and said so. Entries of a scene
+need that scene open, and nothing is undone while the game runs or the chat is running. These buttons are the person's: an
+agent driving the editor cannot press them.
 
 Checkpoints live in `.factoria/checkpoints/` (each distinct file content is stored once; the newest 30 checkpoints are kept)
 and use disk space, mostly for big assets. To clear them, delete that folder; the editor never needs it back. They are
