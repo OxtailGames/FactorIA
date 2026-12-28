@@ -325,8 +325,7 @@ void Editor::at_build_tools_script() {
             showTable_ = false;
             dialogue_ = DialogueUi{};  // section D3: the Dialogue panel, its file and its buffer are not carried over
             showDialogue_ = false;
-            dressup_ = DressupUi{};  // section D4: the Dress-up window and its message are not carried over
-            showDressup_ = false;
+            dressup_ = DressupUi{};  // section D4: the Dress-up section's message is not carried over
             anim_ = AnimUi{};
             bone_ = BoneUi{};
             terrain_ = TerrainUi{};    // section T3: the terrain tool is not carried over

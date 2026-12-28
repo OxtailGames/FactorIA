@@ -247,8 +247,11 @@ TEST_CASE("CommandRegistry interceptor: refuse, change the arguments, add to the
         if (r.ok) r.result["seen"] = true;
     };
     CHECK_FALSE(reg.has_interceptor());
+    CHECK_FALSE(reg.intercepts("t.echo"));
     reg.set_interceptor(icp);
     CHECK(reg.has_interceptor());
+    CHECK(reg.intercepts("t.echo"));  // what the interceptor wants, and only that
+    CHECK_FALSE(reg.intercepts("t.skipped"));
 
     auto refused = reg.call("t.refused");
     REQUIRE_FALSE(refused.ok);

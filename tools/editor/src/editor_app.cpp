@@ -2735,6 +2735,10 @@ void Editor::step_history(bool forward) {
         notify("The model is being saved: try again when that is done.", 1);
         return;
     }
+    if (dressup_baking()) {
+        notify("The character is being baked: try again when that is done.", 1);
+        return;
+    }
     levelGenSampleStale_ = true;    // the Level generator window reads its sample again
     tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
@@ -2748,7 +2752,7 @@ void Editor::step_history(bool forward) {
         {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
         {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_editor.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
-        {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
+        {"$kit", &Editor::kit_apply_undo},                 // dressup_edit.cpp
         {"$image", &Editor::image_apply_undo},             // image_editor.cpp
         {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
         {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
@@ -2996,7 +3000,6 @@ void Editor::build_ui() {
         if (showProfiler_) draw_profiler_panel();
         draw_devices_panel();
         if (showPostFx_) draw_postfx_panel();
-        if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
         if (showGraphics_) draw_graphics_settings_panel();

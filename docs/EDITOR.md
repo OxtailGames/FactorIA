@@ -21,7 +21,7 @@ The reference is split by topic (every heading keeps its name, so `docs.read edi
 - [Project, image, vector, sound and music panels](editor/EDITOR_PANELS.md): The asset panels: project, image, vector, sound and music.
 - [Lightmap, terrain, cells, scene settings and graph panels](editor/EDITOR_PANELS_WORLD.md): The world panels.
 - [Foliage tool](editor/EDITOR_FOLIAGE.md): The brush that paints and erases the instances of a Foliage.
-- [Dress-up window](editor/EDITOR_DRESSUP.md): Dressing an entity from a character kit: items, ramps, Random and Bake.
+- [Dress-up](editor/EDITOR_DRESSUP.md): Dressing an entity from a character kit: pieces, ramps, Random and Bake.
 - [Voxel and Blockout panels](editor/EDITOR_MODELING.md): The Voxel panel (palette, layers, frames, viewport tools), the Blockout panel (brushes, groups, materials, undo) and painting on a model.
 - [Tilemap tool](editor/EDITOR_TILEMAP.md): Painting the tiles and the logic values of a Tilemap layer in the viewport.
 - [Model, particles, animation and bone tools](editor/EDITOR_ANIMATION.md): The model, particles and animation panels and the bone tools.

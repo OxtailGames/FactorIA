@@ -494,7 +494,6 @@ panel that is ported, comes or goes changes both.
 | Timeline | toolkit panel | opens with its file or the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
-| Dress-up | ImGui panel | right panel, with the selection |
 | World Map | ImGui panel | right panel, with the selection |
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
@@ -524,5 +523,6 @@ panel that is ported, comes or goes changes both.
 | Bone tools | toolkit view | Inspector |
 | Vehicle tool | toolkit view | Inspector |
 | Soft body tool | toolkit view | Inspector |
+| Dress-up | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 32 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 33 of the 55.

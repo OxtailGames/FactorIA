@@ -520,6 +520,8 @@ struct GridProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    // As TableProps::panelKeys: a press on a tile gives the grid the keyboard in a panel with Interaction::keepsKeyboard.
+    bool panelKeys = false;
 };
 ListResult grid(Ui& ui, std::string_view key, const GridProps& props);
 

@@ -1686,13 +1686,18 @@ public:
     void draw_level_gen_panel();
     void draw_level_gen_preview(float height);
     LevelGenCaller level_gen_caller();
-    // Dress-up window (dressup_panel.cpp, docs/editor/EDITOR_DRESSUP.md): Panels > Dress-up dresses the selected entity's
-    // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` undo step.
+    // Dress-up (dressup_edit.cpp, docs/editor/EDITOR_DRESSUP.md): the Inspector's section of the selected entity's
+    // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` step.
     DressupCaller dressup_caller();
-    void draw_dressup_panel();
+    void declare_dressup_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     void dressup_refresh(const std::string& id, const CharacterAppearance& c);
-    bool dressup_set_fields(const std::string& what, const Json& fields);
-    bool dressup_bake_now(std::string* error = nullptr);
+    bool dressup_set_fields(const std::string& id, const std::string& what, const Json& fields, bool held);
+    std::optional<toolui::Thumbnail> dressup_picture(const std::string& item);
+    bool dressup_bake_start(const std::string& id, std::string* error = nullptr);
+    void dressup_bake_done(const struct FileCommandDone& done);
+    void dressup_bake_poll();
+    bool dressup_baking() const;
+    void update_dressup();                                  // every frame
     void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
     void level_gen_keep();
     void level_gen_save();
@@ -2163,7 +2168,7 @@ public:
     };
     bool showProbes_ = true;  // View button > Show light probes (and the Lightmap panel's checkbox)
     std::map<std::string, ProbeGizmoCache> probeGizmo_;
-    int probeCacheFrame_ = -1;
+    std::uint64_t probeCacheFrame_ = ~std::uint64_t{0};  // no frame yet
     int probeStaleGroups_ = 0;  // LightProbeGroups whose baked probes are not what the scene asks for now
     int probeGroupsBaked_ = 0;  // LightProbeGroups of the scene that match the baked file
     const ProbeSet* baked_probes_ = nullptr;
@@ -2269,7 +2274,6 @@ public:
     bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;
-    bool showDressup_ = false;
     DressupUi dressup_;
     LevelGenSession levelGen_;
     LevelGenOptions levelGenOpt_;
@@ -3074,7 +3078,7 @@ public:
     void at_section_J3(AtScript& at);  // autotest_joints.cpp: the 3D joints of the viewport
     void at_section_WC(AtScript& at);  // autotest_canvas.cpp: the size handles of a WorldCanvas
     void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle section
-    void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
+    void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up section
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View button > Viewport view
     void at_section_CM(AtScript& at);  // autotest_editor_camera.cpp: the viewport's own camera

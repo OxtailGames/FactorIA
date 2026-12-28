@@ -271,8 +271,9 @@ constexpr Rule kRules[] = {
     {"dlg:file:**", nullptr},
     {"dlg:graph:reset", kDiscard},
     {"dlg:reload", kDiscard},
-    {"dressup:*", nullptr},
-    {"dressup:overwrite", kReplace},
+    {"dress:*", nullptr},
+    {"dress:overwrite", kReplace},
+    {"dress:bake-replace", kReplace},
     {"feedback:*", nullptr},
     {"feedback:delete", nullptr},  // asks first
     {"feedback:delete:ok", kDelete},

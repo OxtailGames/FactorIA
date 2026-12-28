@@ -48,6 +48,7 @@ const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
         {"boneTools", "bones", "editor.bone.title"_k, "editor.bone.about"_k, toolui::Icon::Move},
         {"vehicle", "vehicle", "editor.vehicle.title"_k, "editor.vehicle.about"_k, toolui::Icon::Settings},
         {"softTool", "softbody", "editor.softbody.title"_k, "editor.softbody.about"_k, toolui::Icon::Entity},
+        {"dressup", "dressup", "editor.dressup.title"_k, "editor.dressup.about"_k, toolui::Icon::Image},
     }};
     return entries;
 }
@@ -64,6 +65,10 @@ bool Editor::tool_applies(ToolKind kind, Entity e) {
         case ToolKind::Bone: return bone_rig(e);
         case ToolKind::Vehicle: return !vehicle_of(e).is_null();
         case ToolKind::SoftBody: return world().has<SoftBody2D>(e);
+        // (and an entity that wears nothing yet, when the section was opened by name for it)
+        case ToolKind::DressUp:
+            return world().has<CharacterAppearance>(e) ||
+                   (toolSections_ && toolSections_->dressup.openedFor == world().id_of(e));
     }
     return false;
 }
@@ -77,6 +82,7 @@ bool Editor::tool_armed(ToolKind kind) const {
         case ToolKind::Bone: return bone_.tool != BoneTool::Off;
         case ToolKind::Vehicle: return false;
         case ToolKind::SoftBody: return softTool_.editing;
+        case ToolKind::DressUp: return false;
     }
     return false;
 }
@@ -112,6 +118,7 @@ void Editor::disarm_tool(ToolKind kind) {
             soft_tool_end_drag(false);
             softTool_.editing = false;
             break;
+        case ToolKind::DressUp: break;
     }
     if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
 }
@@ -286,6 +293,8 @@ void Editor::update_tool_sections() {
             lastEditTime_ = time_;
     }
     update_vehicle_recording();
+    update_dressup();
+    if (!s.dressup.openedFor.empty() && selection.primary() != s.dressup.openedFor) s.dressup.openedFor.clear();
 
     // What the sections show and nothing else would build them again for.
     std::size_t shown = 0;
@@ -361,6 +370,11 @@ void Editor::update_tool_sections() {
             mix(shown, edits.count());
         }
     }
+    // What another panel or an Undo changed of the character.
+    if (!e.is_null() && w.has<CharacterAppearance>(e)) {
+        mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
+        mix(shown, static_cast<std::size_t>(files_revision()));
+    }
     const bool changed = shown != s.shown;
     s.shown = shown;
 
@@ -396,7 +410,7 @@ bool Editor::open_tool_section(std::string_view id) {
     if (found == entries.end()) return false;
     const auto kind = static_cast<ToolKind>(found - entries.begin());
     if (!engine_ || !toolSections_) return true;
-    if (play_ != PlayState::Edit && kind != ToolKind::Vehicle) {
+    if (play_ != PlayState::Edit && kind != ToolKind::Vehicle && kind != ToolKind::DressUp) {
         const char* why = "Stop the game to paint tiles: the tool changes the scene.";
         if (kind == ToolKind::Bone) why = "Stop the game to edit bones: the tools change the scene.";
         if (kind == ToolKind::Terrain) why = "Stop the game to edit the terrain: the brush changes the scene.";
@@ -416,6 +430,9 @@ bool Editor::open_tool_section(std::string_view id) {
         }
         bone_.openedFor = selection_peek().primary();
     }
+    // One entity selected: it can be dressed, whether it wears anything or not.
+    if (kind == ToolKind::DressUp && selection_peek().size() == 1 && !selected().is_null())
+        toolSections_->dressup.openedFor = selection_peek().primary();
     if (selection_peek().size() != 1 || !tool_applies(kind, selected())) {
         std::vector<Entity> with;
         switch (kind) {
@@ -426,6 +443,9 @@ bool Editor::open_tool_section(std::string_view id) {
             case ToolKind::Bone: break;  // (every entity will do: it has one by now)
             case ToolKind::Vehicle: w.each<Vehicle>([&](Entity e, Vehicle&) { with.push_back(e); }); break;
             case ToolKind::SoftBody: w.each<SoftBody2D>([&](Entity e, SoftBody2D&) { with.push_back(e); }); break;
+            case ToolKind::DressUp:
+                w.each<CharacterAppearance>([&](Entity e, CharacterAppearance&) { with.push_back(e); });
+                break;
         }
         if (with.size() != 1) {
             const char* what = "a Tilemap component (a layer of a map). The tool paints the selected layer in "
@@ -445,6 +465,8 @@ bool Editor::open_tool_section(std::string_view id) {
             if (kind == ToolKind::SoftBody)
                 what = "a SoftBody2D component (Hierarchy > Create soft body makes one). The tool edits its outline in "
                        "the viewport.";
+            if (kind == ToolKind::DressUp)
+                what = "a CharacterAppearance component. To dress another entity, select it and open Dress-up again.";
             notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
             return true;
         }
@@ -473,6 +495,7 @@ bool Editor::open_tool_section(std::string_view id) {
             break;
         case ToolKind::Bone: s.bones.open(); break;  // no mode on its own: the three are unlike
         case ToolKind::Vehicle: s.vehicle.open(); break;
+        case ToolKind::DressUp: s.dressup.section.open(); break;
         case ToolKind::SoftBody:
             s.softBody.open();
             set_soft_editing(true);
@@ -565,6 +588,9 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
     });
     add("softbody", ToolKind::SoftBody, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
         declare_soft_body_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("dressup", ToolKind::DressUp, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_dressup_section(ui, host, sel.ids.front(), sel.playing);
     });
 }
 

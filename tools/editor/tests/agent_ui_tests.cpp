@@ -728,7 +728,8 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
                              "examples:create",
                              "tbl:force",
                              "anim:gen:overwrite",
-                             "dressup:overwrite",
+                             "dress:overwrite",
+                             "dress:bake-replace",
                              "a3:genreplace"}) {
         CAPTURE(name);
         CHECK(agent_access(name).person);

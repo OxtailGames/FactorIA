@@ -34,7 +34,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
             &showFeedback_,      &showProfiler_,  &showAnimation_, &showImage_,    &showVector_,   &showSound_,
             &showMusic_,         &showModeler_,   &showParticle_,  &showLevelGen_, &showPostFx_,   &showGraph_,
             &showSceneSettings_, &showLightmap_,  &showCells_,     &showGraphics_, &showTimeline_, &showDialogue_,
-            &showTable_,         &showDressup_,   &showWorldMap_,  &showVoxel_,    &showLevel_,    &showScenePaint_,
+            &showTable_,         &showWorldMap_,  &showVoxel_,    &showLevel_,    &showScenePaint_,
             &showDevices_};
 }
 

@@ -14,8 +14,11 @@
 #include <vector>
 
 #include "bone_section.h"
+#include "dressup_section.h"
+#include "dressup_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/scene/character_kit.h"
 #include "fa/scene/components.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/world.h"
@@ -37,6 +40,9 @@ using fa::editor::BoneHost;
 using fa::editor::BoneSection;
 using fa::editor::BoneTool;
 using fa::editor::BoneUi;
+using fa::editor::DressupHost;
+using fa::editor::DressupSection;
+using fa::editor::DressupUi;
 using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
@@ -1064,4 +1070,186 @@ TEST_CASE("the Soft body section: still, it asks for no frame; Delete waits for 
     changed();
     CHECK(w.node("sb:playing"));
     CHECK_FALSE(w.node("sb:edit"));
+}
+
+namespace {
+
+const char* const kDressKit = R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/body.png",
+  "slots":[{"id":"body","order":0,"required":true,"default":"body_a"},{"id":"top","order":2},{"id":"hair","order":3},
+           {"id":"hat","order":4}],
+  "items":[
+    {"id":"body_a","slot":"body","sheet":"assets/body.png"},
+    {"id":"shirt","slot":"top","sheet":"assets/shirt.png",
+     "ramps":{"red":["#200000","#a02020","#ff8080"],"blue":["#000020","#2020a0","#8080ff"]}},
+    {"id":"vest","slot":"top","sheet":"assets/vest.png"},
+    {"id":"hair_short","slot":"hair","sheet":"assets/hair.png"},
+    {"id":"helmet","slot":"hat","sheet":"assets/helmet.png","hides":["hair"]}]})";
+
+struct Dresses {
+    Window w;
+    DressupSection section;
+    DressupUi state;
+    DressupHost host;
+    fa::CharacterAppearance worn;
+    std::vector<std::string> kits{"assets/hero.kit.json", "assets/other.kit.json"};
+    std::vector<std::string> done;
+    bool lastHeld = false;
+
+    Dresses() {
+        auto parsed = fa::parse_kit(Json::parse(kDressKit), "assets/hero.kit.json");
+        REQUIRE(parsed.ok());
+        state.kit = parsed.value();
+        worn.kit = "assets/hero.kit.json";
+        worn.items = Json{{"body", "body_a"}, {"top", "shirt"}, {"hair", "hair_short"}};
+        worn.ramps = Json{{"top", "red"}};
+        refresh();
+        host.state = &state;
+        host.id = "hero";
+        host.worn = &worn;
+        host.kits = &kits;
+        host.write = [this](const std::string& what, const Json& fields, bool held) {
+            done.push_back(what);
+            lastHeld = held;
+            if (fields.contains("items")) worn.items = fields["items"];
+            if (fields.contains("ramps")) worn.ramps = fields["ramps"];
+            if (fields.contains("seed")) worn.seed = fields["seed"].get<int>();
+            refresh();
+            return true;
+        };
+        host.dress = [this](const std::string& kit) { done.push_back("dress " + kit); };
+        host.bake = [this] { done.emplace_back("bake"); };
+        host.cancelBake = [this] { done.emplace_back("cancel"); };
+        host.named = w.named();
+        w.height = 880.0f;
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void refresh() {
+        state.view = fa::editor::dressup_view(worn, fa::Result<std::shared_ptr<const fa::KitDoc>>(state.kit));
+        state.viewValid = true;
+        ++state.serial;
+    }
+    void changed() {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+    void click(const std::string& name) {
+        const toolui::Node* n = w.node(name);
+        REQUIRE_MESSAGE(n, name);
+        (void)w.shell->reveal(std::string(n->id));
+        w.settle();
+        w.click(name);
+        changed();  // the names are those of what is shown now
+    }
+    void key(toolui::UiKey k, bool repeat = false) {
+        w.send(InputEvent::key_down(k, 0, 0.0, repeat));
+        w.send(InputEvent::key_up(k));
+        w.settle();
+    }
+    std::string top() const { return worn.items.value("top", std::string()); }
+};
+
+}  // namespace
+
+TEST_CASE("the Dress-up section: a piece picked writes once, an arrow held goes on with its step, ramps and Random") {
+    Dresses d;
+    CHECK(d.w.still());
+    CHECK(d.w.node("dress:slot:body"));
+    CHECK(d.w.node("dress:slot:hat"));
+    CHECK_FALSE(d.w.node("dress:item:body:none"));  // a required slot
+    CHECK(d.done.empty());
+
+    d.click("dress:slot:top");
+    CHECK(d.done.empty());  // choosing a slot writes nothing
+    CHECK(d.w.node("dress:item:top:none"));
+    CHECK(d.w.node("dress:ramp:top:red"));
+    d.click("dress:item:top:vest");
+    CHECK(d.done == std::vector<std::string>{"item:top"});
+    CHECK(d.top() == "vest");
+    CHECK_FALSE(d.lastHeld);
+    CHECK_FALSE(d.w.node("dress:ramp:top:red"));  // the vest has no colours
+
+    // The keyboard stays with the grid after the click: an arrow wears the next piece, and one that repeats says so.
+    d.key(toolui::UiKey::Left);
+    CHECK(d.top() == "shirt");
+    CHECK_FALSE(d.lastHeld);
+    d.key(toolui::UiKey::Left, true);
+    CHECK(d.top().empty());
+    CHECK(d.lastHeld);
+    CHECK(d.done.size() == 3);
+
+    d.click("dress:item:top:shirt");
+    d.click("dress:ramp:top:blue");
+    CHECK(d.done.back() == "ramp:top");
+    CHECK(d.worn.ramps.value("top", std::string()) == "blue");
+    const std::size_t writes = d.done.size();
+    d.click("dress:ramp:top:blue");  // already so
+    CHECK(d.done.size() == writes);
+
+    d.click("dress:slot:hat");
+    CHECK_FALSE(d.w.node("dress:hidden:hair"));
+    d.click("dress:item:hat:helmet");
+    CHECK(d.w.node("dress:hidden:hair"));
+    d.click("dress:random");
+    CHECK(d.done.back() == "random");
+    CHECK(d.state.randoms == 1);
+    CHECK(d.worn.seed == 1);
+
+    d.w.width = 240.0f;
+    d.changed();
+    d.w.check_nothing_cut();
+    CHECK(d.w.still());
+}
+
+TEST_CASE("the Dress-up section: bake, a kit that does not load, a bare entity and Play") {
+    Dresses d;
+    d.click("dress:as:prefab");
+    CHECK(d.state.bakeAs == 1);
+    CHECK(d.state.bakeOut.ends_with(".prefab.json"));
+    CHECK_FALSE(d.w.node("dress:bake-replace"));
+    d.click("dress:overwrite");
+    CHECK(d.state.bakeOverwrite);
+    CHECK_FALSE(d.w.node("dress:bake"));  // another name while it replaces: the person's to press
+    d.click("dress:bake-replace");
+    CHECK(d.done.back() == "bake");
+    d.host.baking = true;
+    d.changed();
+    CHECK(d.w.node("dress:baking"));
+    const std::size_t asked = d.done.size();
+    d.click("dress:bake-replace");  // disabled meanwhile
+    CHECK(d.done.size() == asked);
+    d.click("dress:cancel");
+    CHECK(d.done.back() == "cancel");
+    d.w.width = 240.0f;
+    d.changed();
+    d.w.check_nothing_cut();
+
+    d.host.baking = false;
+    d.host.playing = true;
+    d.changed();
+    CHECK(d.w.node("dress:playing"));
+    const std::size_t before = d.done.size();
+    d.click("dress:random");
+    CHECK(d.done.size() == before);
+
+    d.host.playing = false;
+    d.state.view = fa::editor::dressup_view(d.worn, fa::Error{"the kit is gone", "put it back"});
+    d.changed();
+    CHECK(d.w.node("dress:kiterror"));
+    CHECK_FALSE(d.w.node("dress:random"));
+    CHECK_FALSE(d.w.node("dress:slot:top"));
+
+    d.host.worn = nullptr;
+    d.changed();
+    CHECK(d.w.node("dress:nothing"));
+    CHECK(d.w.node("dress:kitpick"));
+    d.click("dress:add");  // disabled with no kit chosen
+    CHECK(d.done.size() == before);
+    d.state.newKit = "assets/hero.kit.json";
+    d.changed();
+    d.click("dress:add");
+    CHECK(d.done.back() == "dress assets/hero.kit.json");
+    d.w.check_nothing_cut();
+    CHECK(d.w.still());
 }
