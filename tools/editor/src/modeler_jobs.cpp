@@ -25,11 +25,25 @@ FileCommandDone run_file_command(const std::string& projectDir, const std::strin
     return out;
 }
 
+namespace {
+thread_local int t_commandsHere = 0;  // FileCommandsHere
+}
+
+FileCommandsHere::FileCommandsHere() { ++t_commandsHere; }
+FileCommandsHere::~FileCommandsHere() { --t_commandsHere; }
+
 FileCommandJob::~FileCommandJob() {
     if (future_.valid()) future_.wait();
 }
 
 void FileCommandJob::start(const std::string& projectDir, const std::string& name, Json args, bool inline_) {
+    if (t_commandsHere > 0) {
+        const AppWakeOnExit wake("model command");  // the result waits for a frame to take it
+        std::promise<FileCommandDone> done;
+        future_ = done.get_future();
+        done.set_value(run_file_command(projectDir, name, args));
+        return;
+    }
     future_ =
         std::async(inline_ ? std::launch::deferred : std::launch::async, [projectDir, name, args = std::move(args)] {
             const AppWakeOnExit wake("model command");

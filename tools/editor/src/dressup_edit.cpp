@@ -274,6 +274,50 @@ void Editor::dressup_bake_poll() {
     notify(d.message, done->result.ok ? 1 : 2);
 }
 
+// Before the project is let go, and at exit: waits for a bake still running, while the world and the folder it was asked in
+// are there. A cancelled or stale one takes back what it wrote, at once and here; any other leaves its file.
+void Editor::dressup_bake_settle() {
+    if (!toolSections_) return;
+    DressupWork& work = toolSections_->dressup;
+    if (!work.job.running()) return;
+    bool drop = work.cancelled;
+    // In Play the world is the game's: what made the bake stale in Edit is in `cancelled` already (dressup_bake_poll).
+    if (!drop && !work.takingBack && play_ == PlayState::Edit && engine_) {
+        const Entity e = world().find_by_id(work.bakeId);
+        const CharacterAppearance* c =
+            e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
+        drop = !c || scenePath_ + "\n" + character_key(work.bakeId, *c) != work.bakeOf;
+    }
+    const bool takingBack = work.takingBack;
+    work.takingBack = work.cancelled = false;
+    std::optional<FileCommandDone> done = work.job.finish();
+    if (!done) return;
+    const Json& r = done->result.result;
+    if (takingBack || !done->result.ok) {
+        if (!done->result.ok)
+            FA_WARN("editor", "closing: the bake of '{}' {}: {}", work.bakeId,
+                    takingBack ? "could not be taken back" : "failed", command_error_text(done->result.error));
+        else
+            FA_INFO("editor", "closing: the dropped bake of '{}' is taken back", work.bakeId);
+        return;
+    }
+    const std::string out = done->args.value("out", std::string());
+    if (!drop) {
+        FA_INFO("editor", "closing: the bake of '{}' finished, {} stays", work.bakeId, out);
+        return;
+    }
+    if (!r.is_object() || !r.contains("undo") || !r["undo"].is_object() || !r["undo"].contains("command") ||
+        !r["undo"]["command"].is_string() || !r["undo"].contains("args"))
+        return;
+    const FileCommandDone back =
+        run_file_command(projectDir_, r["undo"]["command"].get<std::string>(), r["undo"]["args"]);
+    if (back.result.ok)
+        FA_INFO("editor", "closing: the dropped bake of '{}' is taken back ({})", work.bakeId, out);
+    else
+        FA_WARN("editor", "closing: the dropped bake of '{}' could not be taken back ({}): {}", work.bakeId, out,
+                command_error_text(back.result.error));
+}
+
 bool Editor::dressup_baking() const { return toolSections_ && toolSections_->dressup.job.running(); }
 
 // An undo or redo step of a Bake: `$kit` holds {command, args}, the call that takes the written file back (kit.restore)

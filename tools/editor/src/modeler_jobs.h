@@ -24,6 +24,17 @@ struct FileCommandDone {
 // Runs `name` here, on the calling thread.
 FileCommandDone run_file_command(const std::string& projectDir, const std::string& name, const Json& args);
 
+// While one lives on a thread, a FileCommandJob started on it runs there and then instead of on a thread of its own: what
+// holds an agent's press (its capabilities, the folder locks, the note of what its run wrote) belongs to the thread that
+// feeds the press.
+class FileCommandsHere {
+public:
+    FileCommandsHere();
+    ~FileCommandsHere();
+    FileCommandsHere(const FileCommandsHere&) = delete;
+    FileCommandsHere& operator=(const FileCommandsHere&) = delete;
+};
+
 class FileCommandJob {
 public:
     FileCommandJob() = default;

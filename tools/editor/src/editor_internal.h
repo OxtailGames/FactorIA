@@ -1711,6 +1711,7 @@ public:
     bool dressup_bake_start(const std::string& id, std::string* error = nullptr);
     void dressup_bake_done(const struct FileCommandDone& done);
     void dressup_bake_poll();
+    void dressup_bake_settle();  // before a project is let go: the bake ends, or is taken back
     bool dressup_baking() const;
     void update_dressup();                                 // every frame
     void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
@@ -3105,6 +3106,8 @@ public:
     void agent_replaces(bool replaces);
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
     void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
+    // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
+    void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
     void agent_reap();      // answers the calls given up
     void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
     void agent_record_node(const std::string& name, const std::string& nodeId);

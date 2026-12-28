@@ -8,6 +8,7 @@
 
 #include "editor_internal.h"
 #include "fa/editor/agent_ui.h"
+#include "modeler_jobs.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -252,17 +253,21 @@ std::optional<CapabilitySet> Editor::agent_acting() const {
 // While an agent's press is being fed, what the panels run is held to that agent's capabilities, and what they write is its
 // run's: a command is held to the folder locks and noted like one the run sent, and so are the files a panel writes itself
 // and an edit of the open scene, so Revert of that chat takes them back and another chat's leaves them. A caller without a
-// chat (a script, an outside client) has no run to note them for.
+// chat (a script, an outside client) has no run to note them for. A command that would go to a thread runs here.
 void Editor::agent_build_ui() {
     const std::optional<CapabilitySet> caps = agent_acting();
     if (!caps) {
         build_ui();
         return;
     }
-    CommandCapabilityScope held(*caps);
-    const std::string run = agent_->jobs.acting_run();
+    agent_held(*caps, agent_->jobs.acting_run(), [this] { build_ui(); });
+}
+
+void Editor::agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work) {
+    const CommandCapabilityScope held(caps);
+    const FileCommandsHere here;  // on a thread of its own a command would be held by none of this
     if (!ai_run_of(run)) {
-        build_ui();
+        work();
         return;
     }
     CommandWatch watch;
@@ -277,7 +282,7 @@ void Editor::agent_build_ui() {
     {
         const CommandWatchScope watched(watch);
         const fs::WriteLog log(written);
-        build_ui();
+        work();
     }
     aiSceneEdits_ += sceneEdits_ - edits;
     AiRun* r = ai_run_of(run);
