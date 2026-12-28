@@ -4,7 +4,7 @@
 // ONE command; the file is read again after each and compared with the cells the rays aim at. Undo and Redo give the same file back.
 // An open stroke that is cancelled sends nothing, nothing starts while the game plays, and a ray that points at nothing says why. The
 // ghost of the slice (the neighbouring layers) follows the document: a layer that is hidden leaves it (the 4a fix). Every mode is
-// drawn for a few frames, panel and viewport overlay, and the panel window is alive after them (an ImGui error aborts a Debug build).
+// drawn for a few frames, panel and viewport overlay, and the panel is still there after them.
 // The mouse itself is not injected: the rays are the ones the viewport would cast for those pixels.
 #include <algorithm>
 #include <memory>
@@ -16,6 +16,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "sokol_app.h"
+#include "voxel_panel.h"
 
 namespace fa::editor {
 
@@ -82,7 +83,7 @@ void Editor::at_section_V1(AtScript& at) {
     // ---- the document
     step(2, [this, m] {
         stop();
-        voxel_ = VoxelUi{};
+        voxel_forget_panel();
         const CommandResult c = engine_->commands().call(
             "voxel.create",
             Json::parse(std::string(R"({"path":")") + kVoxelPath +
@@ -130,13 +131,17 @@ void Editor::at_section_V1(AtScript& at) {
                      Vec2{2, 2});  // away from the viewport: the rest drives the tool by rays
     });
     step(3, [this] {
-        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
         at_check(voxel_tool_active(), "Add is on");
-        voxel_.drawnFrame = uiFrame_ - 5;
-        at_check(!voxel_tool_active(),
-                 "a Voxel window not drawn for a few frames (a background tab) turns the tool off");
-        voxel_.drawnFrame = uiFrame_;
+        showLevel_ = true;  // another panel comes to the front, in the Voxel panel's place
+        pendingFocus_ = "Level";
     });
+    step(3, [this] {
+        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
+        at_check(!voxel_tool_active(), "a Voxel panel behind another tab turns the tool off");
+        showLevel_ = false;
+        pendingFocus_ = "Voxel";
+    });
+    step(3, [this] { at_check(voxel_tool_active(), "...and on again when the panel is back in front"); });
 
     // ---- Add: two ground cells in one drag, (1, 0, 1) and (2, 0, 1), the second reached twice
     step(2, [this, stroke, project_file] {
@@ -299,13 +304,22 @@ void Editor::at_section_V1(AtScript& at) {
         });
     }
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
-        at_check(w != nullptr && w->Active && !w->Hidden && !w->SkipItems,
-                 "the Voxel panel drew every mode without an ImGui error");
+        voxel_.toolMode = VoxelToolMode::Add;
+        voxel_.toolStatus.clear();
+        pendingFocus_ = "Voxel";
+    });
+    snap("editor_voxel_panel.png");
+    step(3, [this] {
+        const VoxelPanel* panel = voxel_panel();
+        bool slice = false;
+        if (panel != nullptr && shell_->shown("voxel"))
+            for (const auto& [name, id] : panel->nodes())
+                slice = slice || (name == "vox:canvas" && shell_->ui().find(id) != nullptr);
+        at_check(slice, "the Voxel panel drew every mode");
         at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 ||
                      voxel_.toolMode == VoxelToolMode::Off,
                  "the preview belongs to the document");
-        voxel_ = VoxelUi{};
+        voxel_forget_panel();
         showVoxel_ = false;
     });
 }

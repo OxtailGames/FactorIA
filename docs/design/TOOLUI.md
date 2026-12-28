@@ -499,8 +499,8 @@ panel that is ported, comes or goes changes both.
 | Dress-up | ImGui panel | right panel, with the selection |
 | Spline tool | ImGui panel | right panel, with the selection |
 | World Map | ImGui panel | right panel, with the selection |
-| Voxel | ImGui panel | opens with its file or the selection |
-| Level | ImGui panel | opens with its file or the selection |
+| Voxel | toolkit panel | opens with its file or the selection |
+| Blockout | toolkit panel | opens with its file or the selection |
 | Model paint | ImGui panel | right panel, with the selection |
 | Soft body tool | ImGui panel | right panel, with the selection |
 | Devices | ImGui panel | try and publish |
@@ -523,4 +523,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 22 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 24 of the 56.

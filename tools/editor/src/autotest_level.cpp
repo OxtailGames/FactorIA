@@ -1,6 +1,6 @@
 // Autotest sections L1, L2 and L5. L2 and L5 follow L1 in this file.
 //
-// Autotest section L1: the Level panel (Panels > Level, level_panel.cpp) and its undo. A document made by level.create is opened in the
+// Autotest section L1: the Blockout panel (Panels > Blockout, level_panel.cpp) and its undo. A document made by level.create is opened in the
 // panel, a LevelGeometry entity shows it, and a box is added the way the panel's Add brush button adds one (Editor::level_run with
 // level_brush_args). The box must be listed by the panel, written to the file and built in the live LevelGeometry; it is ONE undo
 // step: Undo takes it away from all three, Redo puts it back. Every wait is on state (the panel's document, the file, the live
@@ -18,6 +18,8 @@
 #include "imgui_internal.h"
 #include "level_guides.h"
 #include "level_model.h"
+#include "level_panel.h"
+#include "sokol_app.h"
 #include "surface_pick.h"
 
 namespace fa::editor {
@@ -94,7 +96,7 @@ void Editor::at_section_L1(AtScript& at) {
     // ---- the document, the entity and the panel
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -150,7 +152,7 @@ void Editor::at_section_L1(AtScript& at) {
     step(1, [this, m, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 1 && file_brushes() == 1, "Redo puts the box back in the panel and the file");
         at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0, "...as one undo step again");
-        at_check(at_panel_rect("Level").has_value(), "the Level panel is still drawn");
+        at_check(at_panel_rect("Level").has_value(), "the Blockout panel is still drawn");
     });
 
     // ---- the panel's other edits are ONE step each; a command that fails is no step; kit_fit is an edit of the scene only with apply "scene"
@@ -195,7 +197,7 @@ void Editor::at_section_L1(AtScript& at) {
     });
 
     step(2, [this] {
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity}}));
         undo_.clear();
@@ -240,7 +242,7 @@ void Editor::at_section_L2(AtScript& at) {
     // ---- the document, the entity and the panel, the tool on in Draw box mode
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath2}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -544,7 +546,7 @@ void Editor::at_section_L2(AtScript& at) {
     });
 
     step(2, [this] {
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity2}}));
         undo_.clear();
@@ -603,7 +605,7 @@ void Editor::at_section_L5(AtScript& at) {
     // ---- the document, the level entity, the guide entity and the panel
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath5}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -651,11 +653,21 @@ void Editor::at_section_L5(AtScript& at) {
         world().get<LevelGeometry>(lg)->guideEntity = hero;
         showLevel_ = true;
         pendingFocus_ = "Level";
-        level_.forceGuidesOpen = true;
         dirty_ = false;
         m->undo0 = undo_depth();
     });
     wait_until([this, built] { return at_panel_rect("Level") && level_.doc && built(); });
+    // the section starts closed and its header opens it: only then does the panel read the body for what it draws
+    wait_until([this] { return at_visible("lev:guides"); });
+    for (const auto type : {SAPP_EVENTTYPE_MOUSE_MOVE, SAPP_EVENTTYPE_MOUSE_DOWN, SAPP_EVENTTYPE_MOUSE_UP})
+        step(3, [this, type] {
+            const LevelPanel* panel = level_panel();
+            if (panel != nullptr && !panel->guides_shown()) inject_mouse(type, at_widget("lev:guides"));
+        });
+    step(1, [this] {
+        const LevelPanel* panel = level_panel();
+        at_check(panel != nullptr && panel->guides_shown(), "a press on the header opens the guides");
+    });
 
     // ---- the body: the guide entity gives it, the capsule fits under the 3 m ceiling
     step(1, [this, fit_at] {
@@ -796,7 +808,7 @@ void Editor::at_section_L5(AtScript& at) {
 
     step(2, [this] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity5}}));
         engine_->commands().call("scene.destroy", Json::object({{"id", kPivotEntity5}}));

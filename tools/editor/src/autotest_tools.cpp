@@ -341,9 +341,9 @@ void Editor::at_build_tools_script() {
             showSoftTool_ = false;
             worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
             showWorldMap_ = false;
-            voxel_ = VoxelUi{};  // the Voxel panel's document and stroke are not carried over
+            voxel_forget_panel();  // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
-            level_ = LevelUi{};  // the Level panel's document is not carried over
+            level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
             showVehicle_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
