@@ -114,6 +114,7 @@ public:
     std::uint32_t complete_clusters(Gpu& gpu);
     void end_cluster_capture();
     ClusterStreamStats cluster_stream_stats() const;
+    std::vector<std::uint8_t> cluster_resident(const std::string& key) const;  // tests (ClusterStore::resident)
     // The models on the GPU. Tests: a smaller budget for them (what happens when it is short).
     std::size_t cluster_model_bytes() const;
     std::uint32_t cluster_models() const;

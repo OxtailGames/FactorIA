@@ -252,6 +252,9 @@ bool GpuScene::clusters_loading() const { return buffers_->clusters.loading(); }
 void GpuScene::begin_cluster_capture() { buffers_->clusters.begin_capture(); }
 void GpuScene::end_cluster_capture() { buffers_->clusters.end_capture(); }
 ClusterStreamStats GpuScene::cluster_stream_stats() const { return buffers_->clusters.stats(); }
+std::vector<std::uint8_t> GpuScene::cluster_resident(const std::string& key) const {
+    return buffers_->clusters.resident(key);
+}
 
 ClusterPasses::WantSink GpuScene::cluster_wants() {
     return [this](std::uint64_t serial, std::span<const std::uint32_t> wants) {

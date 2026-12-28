@@ -388,8 +388,9 @@ bool ClusterStore::compact(Gpu& gpu, std::uint32_t slots) {
                 slot = to;
             }
         }
+        // Only a resident page has slots to point at: the others are not drawn until they come again.
         for (std::uint32_t p = 0; p < e.pageSlots.size(); ++p)
-            point_records(e.loaded->tables, e.pageSlots, p, e.words);
+            if (!e.pageSlots[p].empty()) point_records(e.loaded->tables, e.pageSlots, p, e.words);
         e.tableSlot = *table;
         if (e.model) {
             e.model->base = *table * kClusterSlotWords;
@@ -885,6 +886,11 @@ std::uint32_t ClusterStore::complete(Gpu& gpu, const ClusterCopy& copy) {
     flush();
     copy_ = nullptr;
     return done;
+}
+
+std::vector<std::uint8_t> ClusterStore::resident(const std::string& key) const {
+    const auto found = entries_.find(key);
+    return found == entries_.end() ? std::vector<std::uint8_t>{} : found->second->resident;
 }
 
 ClusterStreamStats ClusterStore::stats() const {

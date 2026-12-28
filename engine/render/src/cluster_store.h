@@ -113,6 +113,8 @@ public:
     std::uint32_t models() const;                   // on the GPU
     bool loading() const;
     ClusterStreamStats stats() const;
+    // Tests: which pages of the file of model `key` are resident, one byte a page; empty for a model not in the store.
+    std::vector<std::uint8_t> resident(const std::string& key) const;
 
 private:
     struct Entry;

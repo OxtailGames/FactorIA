@@ -12,10 +12,13 @@
 #include <cstring>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <numbers>
+#include <random>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -25,6 +28,7 @@
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_cluster_model.h"
 #include "fa/scene/mesh_clusters.h"
+#include "cluster_pages.h"
 #include "gpu/recording_device.h"
 #include "render_features.h"
 #include "render_internal.h"
@@ -1623,4 +1627,209 @@ TEST_CASE("cluster visibility: on Vulkan the picture is the forward one") {
                                  << ", than 16: " << differing(want, got, 16));
     CHECK(differing(want, got, 3) <= covered(want) / 100);
     CHECK(differing(want, got, 16) <= covered(want) / 500);
+}
+
+// ---------------------------------------------------------------------------------------------- pages that stream (M129.4a)
+
+namespace {
+
+using PositionKey = std::array<std::uint32_t, 3>;
+
+// A model's cluster file with every cluster decoded: the ids of the positions of its triangles' corners.
+struct Decoded {
+    render::ClusterTables t;
+    std::vector<std::vector<std::array<std::uint32_t, 3>>> triangles;  // one list a cluster of the file
+};
+
+Decoded decode(const std::string& mesh) {
+    Decoded out;
+    out.t = render::load_cluster_tables(mesh, ImportLimits{});
+    REQUIRE_MESSAGE(out.t.why.empty(), out.t.why);
+    const clusters::FileInfo& info = *out.t.info;
+    const std::string file = out.t.file;
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+    std::vector<std::vector<std::uint8_t>> pages;
+    for (std::uint32_t p = 0; p < info.pages.size(); ++p) {
+        auto page = clusters::read_cluster_page(read, info, p, file);
+        REQUIRE(page.ok());
+        pages.push_back(std::move(*page));
+    }
+    std::map<PositionKey, std::uint32_t> ids;
+    for (std::uint32_t i = 0; i < info.clusters.size(); ++i) {
+        const auto c = clusters::decode_cluster(info, pages[info.slots[i].page], i);
+        REQUIRE(c.ok());
+        out.triangles.emplace_back();
+        for (std::size_t t = 0; t + 2 < c->triangles.size(); t += 3) {
+            std::array<std::uint32_t, 3> corners{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                PositionKey key{};
+                std::memcpy(key.data(), &c->positions[c->triangles[t + k]], sizeof(key));
+                corners[k] = ids.emplace(key, std::uint32_t(ids.size())).first->second;
+            }
+            out.triangles.back().push_back(corners);
+        }
+    }
+    return out;
+}
+
+// Edges of the cut's triangles that are not matched by one the other way: a hole or a crack of a closed mesh.
+int open_edges(const Decoded& d, const std::vector<std::uint32_t>& cut) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<int, 2>> edges;  // uses by direction, uses
+    for (const std::uint32_t c : cut)
+        for (const auto& corners : d.triangles[c])
+            for (std::size_t k = 0; k < 3; ++k) {
+                const std::uint32_t u = corners[k], v = corners[(k + 1) % 3];
+                if (u == v) continue;
+                auto& e = edges[{std::min(u, v), std::max(u, v)}];
+                e[0] += u < v ? 1 : -1;
+                ++e[1];
+            }
+    int open = 0;
+    for (const auto& [edge, e] : edges) open += e[0] != 0 || e[1] == 1 ? 1 : 0;
+    return open;
+}
+
+// The choice of the CPU over these resident pages: a group whose finer clusters cannot be drawn says it is small enough.
+std::vector<std::uint32_t> cut_of(const Decoded& d, const std::vector<std::uint8_t>& resident, const clusters::View& view,
+                                  float pixelError) {
+    std::vector<std::uint8_t> usable;
+    render::usable_groups(d.t, resident, usable);
+    std::vector<clusters::Group> groups = d.t.info->groups;
+    for (std::size_t g = 0; g < groups.size(); ++g)
+        if (!usable[g]) groups[g].error = 0;
+    return clusters::choose_clusters(d.t.info->clusters, groups, view, pixelError);
+}
+
+clusters::View camera_at(Vec3 eye) {
+    clusters::View view;
+    view.eye = eye;
+    view.pixelsPerUnit = 180.0f / (2.0f * std::tan(25.0f * kHalfTurn / 180.0f));
+    view.nearDistance = 0.1f;
+    return view;
+}
+
+Shape dense(float bump = 0.05f) {
+    Shape s;
+    s.rings = 192;
+    s.sectors = 384;
+    s.bump = bump;
+    s.doubleSided = true;  // no normal cone test: the lists are the whole cut
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("mesh cluster streaming: any set of resident pages gives a cut with no open edge") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    const std::string mesh = write_model("mc_sets", dense());
+    const Decoded d = decode(mesh);
+    const std::size_t pages = d.t.pages.size();
+    REQUIRE(pages > d.t.residentPages + 4u);
+    const std::vector<std::uint8_t> all(pages, 1);
+    REQUIRE(open_edges(d, cut_of(d, all, camera_at({0, 0, 3}), 0.01f)) == 0);  // the source is closed
+
+    std::mt19937 rng(129);
+    std::set<std::vector<std::uint32_t>> different;
+    int bad = 0, unresident = 0, unclosed = 0;
+    for (int set = 0; set < 60; ++set) {
+        std::vector<std::uint8_t> resident(pages, 0);
+        const std::uint32_t often = 1u + rng() % 19u;  // in twenty
+        for (std::size_t p = 0; p < pages; ++p) resident[p] = p < d.t.residentPages || rng() % 20u < often ? 1 : 0;
+        std::vector<std::uint8_t> usable;
+        render::usable_groups(d.t, resident, usable);
+        for (std::size_t group = 0; group < usable.size(); ++group)
+            for (std::uint32_t k = d.t.parentsAt[group]; usable[group] && k < d.t.parentsAt[group + 1]; ++k)
+                unclosed += usable[d.t.parents[k]] ? 0 : 1;
+        for (const Vec3 eye : {Vec3{0, 0, 1.2f}, Vec3{2, 1, 1}, Vec3{0, 0, 30}})
+            for (const float pixelError : {0.01f, 0.3f, 2.0f}) {
+                const std::vector<std::uint32_t> cut = cut_of(d, resident, camera_at(eye), pixelError);
+                bad += open_edges(d, cut) != 0 ? 1 : 0;
+                for (const std::uint32_t c : cut) unresident += resident[d.t.info->slots[c].page] ? 0 : 1;
+                different.insert(cut);
+            }
+    }
+    CHECK(bad == 0);
+    CHECK(unresident == 0);
+    CHECK(unclosed == 0);
+    CHECK(different.size() > 40);  // the sets do change the cuts
+}
+
+TEST_CASE("mesh cluster streaming: the GPU's cut over the resident pages is the CPU's, page by page") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_partial", dense());
+    const Decoded d = decode(mesh);
+    World w;
+    w.settings().occlusionMode = OcclusionMode::Cpu;
+    add_camera(w, {0, 0, 3});
+    add_mesh(w, mesh, {0, 0, 0});
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    constexpr float kPixels = 0.05f;
+    // Pages only come from complete_mesh_clusters() below.
+    struct Capture {
+        Renderer& r;
+        explicit Capture(Renderer& renderer) : r(renderer) { r.begin_cluster_capture(); }
+        ~Capture() { r.end_cluster_capture(); }
+    } capture{g.renderer};
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, kPixels);
+    for (int i = 0; i < 3000 && g.renderer.stats().clusterInstances == 0; ++i) {
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(g.renderer.stats().clusterInstances == 1);
+    const clusters::View view = camera_at({0, 0, 3});
+    std::size_t fewest = d.t.info->clusters.size(), most = 0;
+    // The GPU's list against the CPU's choice over the pages that are resident now.
+    const auto compare = [&] {
+        frames(g, w, 2);
+        const std::vector<std::uint8_t> resident = scene.cluster_resident(mesh);
+        REQUIRE(resident.size() == d.t.pages.size());
+        std::vector<std::vector<std::array<std::uint32_t, 2>>> parts;
+        REQUIRE(scene.read_cluster_list(*RendererTestAccess::gpu(g.renderer), parts));
+        REQUIRE(parts.size() == 1);
+        std::vector<std::uint32_t> got;
+        for (const auto& pair : parts[0]) got.push_back(d.t.recordId.at(pair[1]));
+        std::sort(got.begin(), got.end());
+        CHECK(open_edges(d, got) == 0);
+        const auto in = [](const std::vector<std::uint32_t>& list, std::uint32_t c) {
+            return std::binary_search(list.begin(), list.end(), c);
+        };
+        const auto want = cut_of(d, resident, view, kPixels);
+        const auto finer = cut_of(d, resident, view, kPixels * 0.999f);
+        const auto coarser = cut_of(d, resident, view, kPixels * 1.001f);
+        std::vector<std::uint32_t> differ;
+        std::set_symmetric_difference(got.begin(), got.end(), want.begin(), want.end(), std::back_inserter(differ));
+        for (const std::uint32_t c : differ) CHECK_FALSE((in(want, c) == in(finer, c) && in(want, c) == in(coarser, c)));
+        fewest = std::min(fewest, got.size());
+        most = std::max(most, got.size());
+    };
+    compare();  // the roots only
+    const std::size_t roots = scene.cluster_model_bytes();
+    int rounds = 0;
+    while (rounds < 32 && g.renderer.complete_mesh_clusters() > 0) {
+        ++rounds;
+        compare();
+    }
+    CHECK(rounds >= 1);
+    CHECK(rounds < 32);
+    // Everything the view asks for is there: the cut is that of the whole file.
+    const std::vector<std::uint8_t> all(d.t.pages.size(), 1);
+    CHECK(cut_of(d, scene.cluster_resident(mesh), view, kPixels) == cut_of(d, all, view, kPixels));
+    // Half the room: leaves go first, and what is left is still a closed cut.
+    const std::size_t whole = scene.cluster_model_bytes();
+    REQUIRE(whole > roots + 8 * render::kClusterSlotBytes);
+    for (const std::size_t budget : {roots + (whole - roots) / 2, roots + (whole - roots) / 4}) {
+        CAPTURE(budget);
+        scene.set_cluster_budget(budget);
+        compare();
+        CHECK(scene.cluster_model_bytes() <= budget);
+    }
+    scene.set_cluster_budget(render::kClusterBudgetBytes);
+    MESSAGE("rounds " << rounds << ", clusters from " << fewest << " to " << most);
+    CHECK(fewest * 2 < most);
 }
