@@ -51,6 +51,8 @@ struct SplineUi {
         SplineSpace space = SplineSpace::Space3D;
         float width = 0.0f;
         Vec3 up{};
+        bool preview = false;   // built as SplineDetail::Preview: a gesture is moving it
+        bool editable = false;  // spline_points_editable of `points`
         SplineCurve curve;
         SplinePolyline poly;
         std::uint64_t usedFrame = 0;

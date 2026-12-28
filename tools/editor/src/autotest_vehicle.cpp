@@ -33,6 +33,7 @@ struct VehicleState {
     std::string car;
     float finalDrive = 0.0f, dragged = 0.0f;
     std::size_t undo0 = 0;
+    int samples = 0;  // of the recording, before the selection left the car
     Vec2 grab;
 };
 
@@ -91,6 +92,19 @@ void Editor::at_section_VH(AtScript& at) {
         at_check(engine_->runtime_impl().vehicles.telemetry().count() == 1, "the section records the shown car only");
     });
     snap("editor_vehicle_graphs");
+    step(2, [this, m] {
+        m->samples = vehiclePanel_.recording->size();
+        select_id("");
+    });
+    step(10, [this] {
+        at_check(engine_->runtime_impl().vehicles.telemetry().count() == 1,
+                 "selecting something else leaves the recording running");
+        select_id(vehiclePanel_.vehicle);
+    });
+    step(3, [this, m] {
+        at_check(vehiclePanel_.recording && vehiclePanel_.recording->size() > m->samples,
+                 "coming back shows the whole run");
+    });
     click("veh:head:wheels");
     wait_until([this] { return at_visible("veh:top"); }, "the wheels from above");
     step(3, [] {});
@@ -119,6 +133,8 @@ void Editor::at_section_VH(AtScript& at) {
         at_check(m->dragged > m->finalDrive, "the drag changes the running car");
         at_check(vehiclePanel_.edits.begin()->second.count() == 1, "one value is kept for after Stop");
         stop();
+        at_check(!toasts_.empty() && toasts_.back().text.find("'vh_car'") != std::string::npos,
+                 "Stop says that the value of the car still waits");
     });
     wait_until([this] { return play_ == PlayState::Edit && at_visible("veh:apply"); }, "the Apply button after Stop");
     step(2, [this, m, final_drive, recorded] {

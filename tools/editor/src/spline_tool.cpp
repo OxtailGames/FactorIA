@@ -106,8 +106,11 @@ SplineUi::Cached* Editor::spline_cached(Entity e) {
         for (auto it = u.cache.begin(); it != u.cache.end();)
             it = (uiFrame_ > 120 && it->second.usedFrame + 120 < uiFrame_) ? u.cache.erase(it) : std::next(it);
     }
-    SplineUi::Cached& c = u.cache[w.id_of(e)];
-    const bool same = c.usedFrame != 0 && c.closed == sp->closed && c.space == sp->space && c.width == sp->width &&
+    const std::string id = w.id_of(e);
+    SplineUi::Cached& c = u.cache[id];
+    // While a gesture moves it, the curve is built for the picture only; the full one is built once when the gesture ends.
+    const bool preview = (u.drag.active && u.drag.wrote && u.drag.id == id) || (u.typed.active && u.typed.id == id);
+    const bool same = c.usedFrame != 0 && !(c.preview && !preview) && c.closed == sp->closed && c.space == sp->space && c.width == sp->width &&
                       c.up.x == sp->up.x && c.up.y == sp->up.y && c.up.z == sp->up.z && c.points == sp->points;
     if (!same) {
         c.points = sp->points;
@@ -115,7 +118,9 @@ SplineUi::Cached* Editor::spline_cached(Entity e) {
         c.space = sp->space;
         c.width = sp->width;
         c.up = sp->up;
-        c.curve = build_spline_curve(*sp);
+        c.preview = preview;
+        c.editable = spline_points_editable(sp->points, sp->width);
+        c.curve = build_spline_curve(*sp, preview ? SplineDetail::Preview : SplineDetail::Full);
         c.poly = spline_polyline(c.curve);
         c.revision = ++u.builds;
     }
@@ -130,8 +135,12 @@ bool Editor::spline_tool_active() {
 }
 
 bool Editor::spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err) {
-    const CommandResult res =
-        edit_command(key, "scene.set_component", field_edit_args(id, "Spline", "points", points), err);
+    // scene.set_components with one entity: a drag writes every frame, and this one does not answer with the whole component
+    // and keeps only the newest write of a gesture in the undo entry (Editor::run_edit).
+    const Json args = Json::object(
+        {{"component", "Spline"},
+         {"entities", Json::array({Json::object({{"id", id}, {"fields", Json::object({{"points", points}})}})})}});
+    const CommandResult res = edit_command(key, "scene.set_components", args, err);
     if (!res.ok)
         notify("Could not change the spline: " + (err && !err->empty() ? *err : std::string("the command failed")), 2);
     return res.ok;
@@ -231,14 +240,14 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const std::string id = w.id_of(e);
     u.select_owner(id);
     if (d.active && d.id != id) spline_end_drag(false);
-    if (!spline_points_editable(sp->points, sp->width)) {
+    const SplineUi::Cached* cached = spline_cached(e);
+    if (!cached->editable) {
         spline_end_drag(false);
         u.note = spline_not_editable_text();
         return false;
     }
     const bool twoD = sp->space == SplineSpace::Space2D;
     const View view = make_view(r, imgMin, size, !twoD && !view_is_flat(), view_is_perspective());
-    SplineUi::Cached* cached = spline_cached(e);
     const SplineCurve& curve = cached->curve;
     const std::size_t n = curve.pointCount;
     if (u.selected >= int(n)) u.selected = int(n) - 1;
@@ -396,7 +405,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             if (np != d.last) {
                 std::string err;
                 if (spline_write(d.id, d.key, np, &err)) {
-                    d.last = np;
+                    d.last = std::move(np);
                     d.wrote = true;
                 } else {
                     d.active = false;

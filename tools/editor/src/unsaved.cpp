@@ -19,7 +19,7 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
                                notify("Open " + scene + " to apply the vehicle values changed during Play.", 2);
                                return false;
                            }
-                           if (play_ != PlayState::Edit) stop();
+                           if (play_ != PlayState::Edit) stop(false);
                            return apply_vehicle_edits() && save_scene_now();
                        },
                        [this, scene] { vehiclePanel_.edits.erase(scene); }});

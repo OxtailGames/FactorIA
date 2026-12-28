@@ -785,7 +785,7 @@ void Editor::declare_spline_section(toolui::Ui& ui, InspectorHost& host, const s
         h.spline = sp;
         h.curve = &built->curve;
         h.revision = built->revision;
-        spline_.note = spline_points_editable(sp->points, sp->width) ? std::string() : spline_not_editable_text();
+        spline_.note = built->editable ? std::string() : spline_not_editable_text();
     } else {
         const auto use = [&](Entity of) {
             if (!of.is_null() && w.has<Spline>(of)) h.uses.push_back({w.id_of(of), w.info(of).name});

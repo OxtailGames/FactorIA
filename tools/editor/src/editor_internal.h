@@ -389,7 +389,8 @@ public:
     void play();
     void pause();
     void step_once();
-    void stop();
+    void stop(bool tellWaiting = true);  // false: the caller applies what was changed during Play right after
+    void tell_waiting_vehicle_changes();
 
     // ---------------------------------------------------------------- play sessions (play_session.cpp)
     // Play .. Stop is recorded (input, frame times, warnings/errors, F9 marks) and written to .factoria/sessions/<name>/ at Stop.

@@ -180,9 +180,17 @@ struct SplineCurve {
     std::vector<SplineBox> boxes;         // the box tree over the table's pieces, root first; empty when `table` is
 };
 
+// How much of a curve is built. Preview is for a picture that changes every frame (an editor dragging a point), in less than
+// a quarter of the time: the spans are the Full ones, but the table has half as many pieces (so distances and the length
+// differ a little), each frame's up is the reference up made perpendicular to the tangent instead of carried along the curve
+// (no seam correction either) and the box tree is one leaf, so spline_nearest scans the whole table. Never simulate on a
+// Preview curve.
+enum class SplineDetail { Full, Preview };
+
 // Builds the curve of a component, or of a list of points. `up` is the reference up of the frames (a zero vector means +Y).
-SplineCurve build_spline_curve(const Spline& spline);
-SplineCurve build_spline_curve(const std::vector<SplinePoint>& points, bool closed, SplineSpace space, Vec3 up);
+SplineCurve build_spline_curve(const Spline& spline, SplineDetail detail = SplineDetail::Full);
+SplineCurve build_spline_curve(const std::vector<SplinePoint>& points, bool closed, SplineSpace space, Vec3 up,
+                               SplineDetail detail = SplineDetail::Full);
 
 // Length in metres.
 double spline_length(const SplineCurve& curve);

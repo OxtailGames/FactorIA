@@ -53,10 +53,14 @@ void Editor::update_vehicle_recording() {
         return;
     }
     VehicleTelemetry& telemetry = engine_->runtime_impl().vehicles.telemetry();
-    Entity shown = kNullEntity;
-    if (play_ != PlayState::Edit && selection_peek().size() == 1 && vehicle_section_in_sight())
-        shown = vehicle_of(selected());
-    if (vp.own && shown != vp.ownEntity) {
+    const Entity picked =
+        play_ != PlayState::Edit && selection_peek().size() == 1 ? vehicle_of(selected()) : kNullEntity;
+    const Entity shown = !picked.is_null() && vehicle_section_in_sight() ? picked : kNullEntity;
+    // The section's own recording ends with Play, when the section shows another vehicle, and when the person folds it
+    // away with the vehicle still selected. Selecting something else leaves it running: coming back shows the whole run.
+    const bool folded = picked == vp.ownEntity && shown.is_null();
+    const bool another = !shown.is_null() && shown != vp.ownEntity;
+    if (vp.own && (play_ == PlayState::Edit || folded || another || !world().alive(vp.ownEntity))) {
         if (telemetry.find(vp.ownEntity) == vp.own) telemetry.stop(vp.ownEntity);
         vp.own.reset();
     }
@@ -101,6 +105,26 @@ void Editor::update_vehicle_recording() {
 }
 
 // ------------------------------------------------------------------------------------------ changes
+
+// At Stop: what was changed during Play waits for Apply, whatever is selected now, so it is said once, with where.
+void Editor::tell_waiting_vehicle_changes() {
+    const auto mine = vehiclePanel_.edits.find(scenePath_);
+    if (mine == vehiclePanel_.edits.end() || mine->second.empty()) return;
+    World& w = world();
+    std::string names;
+    std::vector<Entity> said;
+    for (const VehicleEdits::Field& f : mine->second.fields()) {
+        const Entity car = vehicle_of(w.find_by_id(f.id));
+        if (car.is_null() || std::find(said.begin(), said.end(), car) != said.end()) continue;
+        said.push_back(car);
+        names += (names.empty() ? "'" : ", '") + w.info(car).name + "'";
+    }
+    if (names.empty()) return;
+    notify(std::format("Values of {} changed during Play are not in the scene yet: select it and press Apply in the "
+                       "Inspector's Vehicle section.",
+                       names),
+           1);
+}
 
 // Writes what was changed during Play in the open scene, as one undo step.
 bool Editor::apply_vehicle_edits() {

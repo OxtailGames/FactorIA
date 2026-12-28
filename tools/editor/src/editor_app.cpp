@@ -2470,7 +2470,7 @@ void Editor::step_once() {
     ++stepPending_;
 }
 
-void Editor::stop() {
+void Editor::stop(bool tellWaiting) {
     if (!engine_ || play_ == PlayState::Edit) return;
     write_project_cover(true);  // the last frame of the game, before the scene is put back
     mark_finish(true);          // a note being typed is kept
@@ -2487,6 +2487,7 @@ void Editor::stop() {
     timebar_.reset();
     timebarJumped_ = false;
     reset_feel_choices();
+    if (tellWaiting) tell_waiting_vehicle_changes();
 }
 
 // ------------------------------------------------------------------------------------------

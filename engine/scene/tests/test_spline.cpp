@@ -752,3 +752,29 @@ TEST_CASE("spline: the biggest curve (1024 points of 64 m) takes about 23 MB, th
     CHECK(bytes > 22000000u);
     CHECK(bytes < 24000000u);
 }
+
+TEST_CASE("spline: a preview curve has the full curve's spans and points, about its length, and answers nearest") {
+    Spline s;
+    s.points = Json::parse(R"([{"position":[0,0,0]},{"position":[10,3,2],"roll":20,"width":2},{"position":[18,0,9]},
+                              {"position":[25,5,4]}])");
+    for (const bool closed : {false, true}) {
+        s.closed = closed;
+        const SplineCurve full = build_spline_curve(s), preview = build_spline_curve(s, SplineDetail::Preview);
+        REQUIRE(preview.spans.size() == full.spans.size());
+        for (std::size_t i = 0; i < full.spans.size(); ++i)
+            for (int a = 0; a < 3; ++a) {
+                CHECK(preview.spans[i].c1[a] == full.spans[i].c1[a]);
+                CHECK(preview.spans[i].c2[a] == full.spans[i].c2[a]);
+            }
+        CHECK(preview.pointCount == full.pointCount);
+        CHECK(preview.length == doctest::Approx(full.length).epsilon(0.001));
+        CHECK(preview.table.size() < full.table.size() * 3 / 4);
+        CHECK(preview.boxes.size() == 1);
+        const Vec3 at{14.0f, 6.0f, 6.0f};
+        CHECK(spline_nearest(preview, at).distance == doctest::Approx(spline_nearest(full, at).distance).epsilon(0.01));
+        for (const SplineTableEntry& e : preview.table) {
+            CHECK(length(e.up) == doctest::Approx(1.0f).epsilon(0.001));
+            CHECK(std::fabs(dot(e.up, e.tangent)) < 0.001f);
+        }
+    }
+}
