@@ -1,4 +1,4 @@
-// The Terrain, Foliage and Tilemap sections of the Inspector built headless with a fake host: a still one asks for no
+// The Terrain, Foliage, Tilemap and Spline sections of the Inspector built headless with a fake host: a still one asks for no
 // frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
 // view, picks by click and drag, zooms with Ctrl and the wheel and takes the height its grip is dragged to.
 #include <doctest.h>
@@ -17,6 +17,7 @@
 #include "fa/core/image.h"
 #include "foliage_section.h"
 #include "shell.h"
+#include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
 #include "tool_parts.h"
@@ -30,6 +31,9 @@ using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
 using fa::editor::FoliageUi;
+using fa::editor::SplineHost;
+using fa::editor::SplineSection;
+using fa::editor::SplineUi;
 using fa::editor::TerrainHost;
 using fa::editor::TerrainMode;
 using fa::editor::TerrainSection;
@@ -265,6 +269,62 @@ struct Tiles {
         REQUIRE(list);
         list->items(out);
         return out.size();
+    }
+};
+
+struct Splines {
+    Window w;
+    SplineSection section;
+    SplineUi state;
+    SplineHost host;
+    fa::Spline component;
+    fa::SplineCurve curve;
+    Json points = Json::array();
+    std::vector<std::string> written;  // "delete", "mode", "type width", "end", "cancel"
+
+    explicit Splines(int count = 4) {
+        for (int i = 0; i < count; ++i) points.push_back(Json{{"position", Json::array({i * 5.0, 0.0, 0.0})}});
+        rebuild();
+        host.state = &state;
+        host.id = "road";
+        host.name = "a road with a rather long name";
+        host.spline = &component;
+        host.curve = &curve;
+        host.points = [this]() -> const Json& { return points; };
+        host.setEditing = [this](bool on) { state.editing = on; };
+        host.setField = [this](const char* field, const Json&) { written.emplace_back(field); };
+        host.setPoints = [this](const char* what, const Json& next) {
+            written.emplace_back(what);
+            points = next;
+            rebuild();
+            return true;
+        };
+        host.typePoints = [this](const char* what, const Json& next) {
+            written.push_back(std::string("type ") + what);
+            points = next;
+            rebuild();
+        };
+        host.typeEnd = [this](bool cancel) { written.emplace_back(cancel ? "cancel" : "end"); };
+        host.named = w.named();
+        w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
+        w.settle();
+    }
+    void rebuild() {
+        component.points = points;
+        curve = fa::build_spline_curve(component);
+        ++host.revision;
+    }
+    void changed() {
+        w.shell->ui().invalidate();
+        w.settle();
+    }
+    std::size_t count_of(const std::string& what) const {
+        return static_cast<std::size_t>(std::count(written.begin(), written.end(), what));
+    }
+    void key(toolui::UiKey k) {
+        w.send(InputEvent::key_down(k));
+        w.send(InputEvent::key_up(k));
+        w.settle();
     }
 };
 
@@ -578,4 +638,72 @@ TEST_CASE("tool pictures: a full tile atlas starts again, asks for one more fram
     }
     std::error_code ignored;
     stdfs::remove_all(dir, ignored);
+}
+
+TEST_CASE("the Spline section: still, it asks for no frame; the list follows the picked point and a row picks one") {
+    Splines sp(200);
+    CHECK(sp.w.still());
+    for (const char* name : {"spl:section", "spl:editing", "spl:closed", "spl:space:3d", "spl:list", "spl:row:0",
+                             "spl:nopoint"})
+        CHECK_MESSAGE(sp.w.node(name), name);
+    CHECK_FALSE(sp.w.node("spl:row:150"));  // only the rows in view
+    sp.w.click("spl:row:2");
+    CHECK(sp.state.selected == 2);
+    CHECK(sp.w.node("spl:width"));
+    sp.state.selected = 150;  // as a press on the point in the viewport
+    sp.changed();
+    CHECK(sp.w.node("spl:row:150"));
+    CHECK(sp.w.still());
+    sp.w.click("spl:editing");
+    CHECK(sp.state.editing);
+    CHECK(sp.w.node("spl:armed"));
+    CHECK(sp.written.empty());
+}
+
+TEST_CASE("the Spline section: a typed number is one gesture, Delete works from the list and nothing is cut at 240 px") {
+    Splines sp(4);
+    sp.state.selected = 1;
+    sp.changed();
+    sp.w.click("spl:width");
+    sp.w.send(InputEvent::typed("7"));
+    sp.key(toolui::UiKey::Enter);
+    CHECK(sp.points[1].value("width", 0.0) == 7.0);
+    CHECK(sp.count_of("end") == 1);
+    CHECK(sp.count_of("cancel") == 0);
+    CHECK_FALSE(sp.points[0].contains("width"));
+
+    sp.w.click("spl:mode:bezier");
+    CHECK(sp.count_of("mode") == 1);
+    CHECK(sp.w.node("spl:tangentIn"));
+    CHECK(sp.w.node("spl:tangentOut"));
+    sp.w.width = 240.0f;
+    sp.changed();
+    sp.w.check_nothing_cut();
+    CHECK(sp.w.still());
+
+    sp.w.click("spl:row:2");
+    sp.key(toolui::UiKey::Delete);
+    CHECK(sp.count_of("delete") == 1);
+    CHECK(sp.points.size() == 3);
+    sp.w.click("spl:delete");  // two points are the fewest: the third goes, no more
+    CHECK(sp.points.size() == 2);
+    sp.w.click("spl:delete");
+    CHECK(sp.points.size() == 2);
+    CHECK(sp.count_of("delete") == 2);
+}
+
+TEST_CASE("the Spline section: what follows a spline offers to select it; in Play it offers nothing") {
+    Splines sp(3);
+    std::string shown;
+    sp.host.spline = nullptr;
+    sp.host.uses = {{"main", "the main road"}};
+    sp.host.show = [&](const std::string& id) { shown = id; };
+    sp.changed();
+    sp.w.click("spl:use:0");
+    CHECK(shown == "main");
+    sp.host.playing = true;
+    sp.w.names.clear();
+    sp.changed();
+    CHECK(sp.w.node("spl:playing"));
+    CHECK_FALSE(sp.w.node("spl:use:0"));
 }

@@ -45,12 +45,13 @@ std::optional<std::size_t> SplineSection::Points::index_of(std::string_view key)
     return row;
 }
 
-std::string SplineSection::Points::text(std::size_t row) const {
+std::string SplineSection::Points::cell(std::size_t row, std::string_view column) const {
     if (!curve || row >= curve->points.size()) return {};
     const SplinePoint& p = curve->points[row];
-    const std::string at = flat ? std::format("{:.2f}, {:.2f}", p.position.x, p.position.y)
-                                : std::format("{:.2f}, {:.2f}, {:.2f}", p.position.x, p.position.y, p.position.z);
-    return std::format("{}   {}   {}", row, at, mode_key(p.mode));
+    if (column == "index") return std::to_string(row);
+    if (column == "mode") return mode_key(p.mode);
+    return flat ? std::format("{:.2f}, {:.2f}", p.position.x, p.position.y)
+                : std::format("{:.2f}, {:.2f}, {:.2f}", p.position.x, p.position.y, p.position.z);
 }
 
 void SplineSection::declare(toolui::Ui& ui, const SplineHost& host) {
@@ -131,7 +132,7 @@ void SplineSection::declare_points(toolui::Ui& ui, const SplineHost& host) {
     const toolui::ChoiceResult spaced = toolui::segmented(ui, "space", space);
     ui.close();
 
-    // The list: brought to the point picked in the viewport.
+    // The table: brought to the point picked in the viewport.
     model_.curve = host.curve;
     model_.flat = flat;
     model_.rows = n;
@@ -151,16 +152,29 @@ void SplineSection::declare_points(toolui::Ui& ui, const SplineHost& host) {
             picked_.clear();
         }
     }
-    toolui::ListProps list;
-    list.name = "editor.spline.points"_k;
-    list.model = &model_;
-    list.selection = &picked_;
-    list.multiple = false;
-    list.typeToFind = false;
-    list.layout.height = kRow * static_cast<float>(std::min<std::size_t>(n, kRowsInSight)) + 4.0f;
-    list.layout.shrink = 0.0f;
+    toolui::TableProps table;
+    table.name = "editor.spline.points"_k;
+    table.model = &model_;
+    table.selection = &picked_;
+    table.multiple = false;
+    table.panelKeys = true;  // a press on a row gives it the arrows and Delete
+    const auto column = [&](const char* key, const Text& name, float width) {
+        toolui::TableColumn c;
+        c.key = key;
+        c.name = name;
+        c.width = width;
+        c.minWidth = 24.0f;
+        c.sortable = false;
+        table.columns.push_back(std::move(c));
+    };
+    column("index", literal_text("#"), 30.0f);
+    column("position", "editor.spline.position"_k, 130.0f);
+    column("mode", "editor.spline.mode"_k, 60.0f);
+    // One row more than the points in sight: the header.
+    table.layout.height = kRow * static_cast<float>(std::min<std::size_t>(n, kRowsInSight) + 1) + 4.0f;
+    table.layout.shrink = 0.0f;
     tool_mark(ui, host.named, "spl:list", "points");
-    const toolui::ListResult rows = toolui::list(ui, "points", list);
+    const toolui::TableResult rows = toolui::table(ui, "points", table);
     if (host.named)
         for (std::size_t i = rows.first; i < rows.first + rows.declared && i < n; ++i)
             host.named("spl:row:" + std::to_string(i), toolui::view_row_id(listId, std::to_string(i)));

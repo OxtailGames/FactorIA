@@ -282,8 +282,8 @@ to the gizmo (Q drags it). Moving an anchor makes the present pose the joint's n
 
 **Who owns the viewport's clicks.** The transform gizmos are the default. A tool that owns the clicks while it is on takes
 them from the gizmos (the handles are hidden and cannot be grabbed meanwhile): the bone tools, then the terrain, foliage and
-tilemap brushes, then the **spline tool** (Panels > Spline tool, [panel](editor/EDITOR_PANELS_WORLD.md#spline-tool)). The spline tool
-is on while its panel is open, "Edit points in the viewport" is ticked and the selected entity has a `Spline`; **P** turns it
+tilemap brushes, then the **spline tool** (Panels > Spline tool, a [section of the Inspector](editor/EDITOR_PANELS_WORLD.md#spline-tool)). The spline tool
+is on while "Edit points in the viewport" is ticked, the Inspector is shown and the selected entity has a `Spline`; **P** turns it
 off and on with the mouse over the viewport, and **W, E, R or Q** turn it off so the gizmos move the whole entity (the same
 key then sets the gizmo mode). With nothing selected, or an entity with no `Spline`, the gizmos work as always. The
 **soft body tool** (Panels > Soft body tool: the points of a `SoftBody2D`'s outline) takes and gives back the viewport the

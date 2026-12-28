@@ -50,12 +50,12 @@ public:
     void declare(toolui::Ui& ui, const SplineHost& host);
     void open() { open_ = true; }
 
-    static constexpr float kRow = 26.0f;    // of a row of the point list
-    static constexpr int kRowsInSight = 7;  // the list is no taller
+    static constexpr float kRow = 26.0f;    // of a row of the point table, about
+    static constexpr int kRowsInSight = 7;  // the table is no taller
 
 private:
-    // The points as the list reads them: text is made for the rows that are declared.
-    class Points : public toolui::ListModel {
+    // The points as the table reads them: text is made for the rows that are declared.
+    class Points : public toolui::TableModel {
     public:
         const SplineCurve* curve = nullptr;  // of the build going on
         bool flat = false;
@@ -65,7 +65,8 @@ private:
         std::size_t count() const override { return rows; }
         std::string key(std::size_t row) const override { return std::to_string(row); }
         std::optional<std::size_t> index_of(std::string_view key) const override;
-        std::string text(std::size_t row) const override;
+        std::string text(std::size_t row) const override { return std::to_string(row); }
+        std::string cell(std::size_t row, std::string_view column) const override;
         std::uint64_t revision() const override { return stamp; }
     };
 
@@ -76,7 +77,7 @@ private:
     Points model_;
     toolui::Selection picked_;
     std::string shownOwner_;
-    int shownPoint_ = -1;  // the point the list was last brought to
+    int shownPoint_ = -1;  // the point the table was last brought to
     bool open_ = true;
 };
 

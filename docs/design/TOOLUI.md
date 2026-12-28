@@ -525,4 +525,4 @@ panel that is ported, comes or goes changes both.
 | Tilemap tool | toolkit view | Inspector |
 | Spline tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 28 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 29 of the 55.
