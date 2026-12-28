@@ -220,11 +220,13 @@ toolbar's **Save** says so); for an svg layer of an image document the edits go 
 (`image.save`) bakes the document's PNG. The panel reads the file again by itself when it changes on disk (an AI, the Console, the Image
 panel) and no gesture is running.
 
-- **Toolbar.** The drawing (a menu of the project's `*.svg`), **New** (a name and a square size: writes `assets/<name>.svg` with a `viewBox`),
-  **Save**, **Reload**, **Fit**, **1:1** and a zoom percentage, then the snapping switches **Grid**, **Points** and **Guides** and **Snap...**
-  (the grid size and the guides). Grid snaps to a grid of that size in drawing units; Points snaps to the nodes, bounding-box corners and
-  centres of the other shapes and to the canvas corners and centre (a point wins over the grid and the guides); Guides are vertical and
-  horizontal lines added in **Snap...** by their position. Snapping applies to the Pen, the shape tools, node drags and moving shapes.
+- **Toolbar.** The drawing (a menu of the project's `*.svg`), **New** (a name and a square size: writes
+  `assets/<name>.svg` with a `viewBox`; when that file is there the button reads **Replace**), **Save**, **Reload**,
+  **Fit**, **1:1** and a zoom percentage, then the snapping switches **Grid**, **Points** and **Guides** and **Snap...**
+  (the grid size and the guides). Grid snaps to a grid of that size in drawing units; Points snaps to the nodes,
+  bounding-box corners and centres of the other shapes and to the canvas corners and centre (a point wins over the grid
+  and the guides); Guides are vertical and horizontal lines added in **Snap...** by their position. Snapping applies to
+  the Pen, the shape tools, node drags and moving shapes.
 - **Canvas.** A mouse wheel zooms around the pointer; a trackpad pans, and zooms with a pinch or Ctrl/Cmd; the middle button or
   Space + left drag pan. The picture is a texture of the visible part (plus a margin, at most 4096 px a side), drawn on a thread of its
   own when the drawing changes or, 0.15 s after the view stops, when it no longer covers the view or the zoom changed; meanwhile the old

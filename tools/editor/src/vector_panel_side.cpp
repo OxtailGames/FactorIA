@@ -544,7 +544,9 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
         note(ui, "facts",
              Text("editor.vector.side.facts"_k,
                   Json{{"nodes", first.nodeCount},
-                       {"curves", first.curves},
+                       {"curves", first.curves
+                                      ? std::string(ui.strings().resolve(Text("editor.vector.side.withCurves"_k)))
+                                      : std::string()},
                        {"closed", ui.strings().resolve(first.closed ? Text("editor.vector.side.closed"_k)
                                                                     : Text("editor.vector.side.openPath"_k))}}));
 

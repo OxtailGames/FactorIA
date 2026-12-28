@@ -352,6 +352,9 @@ TEST_CASE("the Vector panel: a layer is picked, hidden and locked from its row")
     Window window("fa_vector_panel_layers");
     window.click_on("vec:layer:b");
     CHECK(window.model->selection() == std::vector<std::string>{"b"});
+    // what the inspector says of the shape, in words
+    const auto nodes = window.shell.ui().nodes();
+    CHECK(std::any_of(nodes.begin(), nodes.end(), [](const toolui::Node& n) { return n.name == "4 nodes, closed"; }));
     window.click_on("vec:layer:b:visible");
     REQUIRE(window.edits.size() == 1);
     CHECK_MESSAGE(window.edits[0].ok, window.edits[0].error);
