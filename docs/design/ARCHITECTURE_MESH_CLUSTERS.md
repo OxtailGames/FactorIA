@@ -124,8 +124,20 @@ octahedral word each, 2 floats of UV and an RGBA8 colour. The second UV set is n
 no material that reads it. The bounds and the materials of the file are compared with the loaded mesh, so a file of
 another version of the model is refused. A cluster part is bound to the first `SubMesh` of its material; the others of
 that material draw nothing, since their geometry is in the part. Every model has a buffer of its own, under one budget
-(`kClusterBudgetBytes`, 512 MiB); a shared pool of pages comes with streaming. A reload makes a new buffer and swaps it,
-so no frame reads old tables with new pages.
+(`kClusterBudgetBytes`, 512 MiB); a shared pool of pages comes with streaming.
+
+**What stays.** An entry belongs to one loaded mesh (its address and `geometryVersion`): another mesh of the same path, or
+an edit, drops it and reads again, and the mesh is drawn whole until the new buffer is complete, so no frame reads old
+tables with new pages. A reload of anything else drops nothing. A model nobody draws leaves after `kClusterKeepBuilds`
+(120) builds of the scene, or after `kClusterInFlightBuilds` (the frames that may still read it) when another needs the
+room. A model refused for the budget is asked again once it fits, and one whose cluster file was missing, damaged or
+stale when the file in the cache changes (looked at every 30 builds). `clear_asset_cache` empties the store, and
+`Renderer::clusters_loading` / `wait_clusters_loaded` let a capture wait for it (`Engine`, at most 200 rounds). In a
+package, and on web and mobile, only `<model>.fclu` is read: without it nothing is loaded and nothing is said.
+
+**What can draw them.** `cluster_storage_bindings` (`render_features.h`) is the storage buffers a shader stage must bind:
+8, and on OpenGL the highest slot the programs name plus one (11), because sokol checks the slot there. The same function
+decides the use and the `meshClusters` row of `render.supports`, and nothing is read on a driver that falls short.
 
 **The cut.** After `gpu_cull.glsl`, for every list of instances it made for a clustered mesh:
 
@@ -137,16 +149,20 @@ so no frame reads old tables with new pages.
    part as (instance, cluster).
 3. `cluster_finish` writes the arguments of the next dispatch and one indirect draw per part.
 
-The eye stays in world space and the spheres come to it: a non-uniform scale uses the largest axis, for the radius and
-the error, and the normal cone is not tested on an instance whose axes differ by more than 0.1 %. A mirrored instance
+The eye stays in world space and the spheres come to it: the radius and the error use an upper bound of the largest
+stretch of the instance's matrix (the largest row sum of its columns' products: exact while the columns are orthogonal,
+above it for a sheared instance, a rotated child of a parent scaled unevenly), and the normal cone is not tested on a
+sheared instance or on one whose axes differ by more than 0.1 %. A mirrored instance
 needs no rule of its own: its matrix mirrors the cone's axis with the normals, and the draw turns the front face. The
 near distance is the camera's near plane. A shadow view has pixels of its own (texels of the map) and also keeps the
 camera's error, so a caster is never coarser than its receiver.
 
 **Full lists.** A list holds `kClusterListCap` (2^18) entries. When one does not fit, the draw of that part is made of
 the root clusters of every instance (the vertex stage reads them from the roots table: nothing is missing), and the
-pixel error grows by half, up to 16 times, until the lists fit; it comes back by 2 % a frame. The counters come back by
-an asynchronous read.
+pixel error grows by half, up to 16 times, until the lists fit; it comes back by 2 % a frame, and only while every list
+that could overflow is under a quarter full. The lists of a frame share `kListEntries` (4,194,304) and their runs
+`kRunEntries` (as many); `share_lists` serves the camera first (it never gets less than three quarters of them when it
+wants that much), so many shadow maps do not shrink its list. The counters come back by an asynchronous read.
 
 **Drawing.** The programs pull their vertices: the index buffer holds 0 to 383 and a cluster of fewer than 128 triangles
 repeats its last corner (degenerate triangles). They are programs of their own, made of the cluster vertex stage and the

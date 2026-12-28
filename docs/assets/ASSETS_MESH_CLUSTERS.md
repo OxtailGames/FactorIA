@@ -16,7 +16,8 @@ Per project, in `factoria.json`:
 
 With `meshClusters` on, `assets.import` makes the file of each model that can have one, and an export of a desktop game
 packs it beside the model as `<model>.fclu`. Web and mobile exports leave the files out. Drawing the clusters also needs
-`gpuDriven`, and a GPU with compute shaders and indirect draws (`render.supports meshClusters`).
+`gpuDriven`, and a GPU with compute shaders and indirect draws (`render.supports meshClusters`). On OpenGL the driver
+must also bind 11 storage buffers in a shader stage (OpenGL 4.3 only promises 8).
 
 | Setting of `render` | Meaning |
 |---|---|
@@ -114,7 +115,8 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 | Drawn whole | Why |
 |---|---|
 | Blended, `transmission` or `subsurface` materials | Drawn in order, or in a pass of their own. |
-| Custom materials with `vertex()` or `alphaMode: "clip"`, and `full` materials; `materials` per slot, buffers, per-instance values | Their vertex stage or their data is not the one the cluster programs have. A glTF material's own alpha mask is drawn as clusters. |
+| A custom material of any kind (`MeshRenderer.material`, or `materials` per slot), with or without a `vertex()` | A custom material has no cluster variant of its programs. A glTF material's own alpha mask is drawn as clusters. |
+| One node of a file (`model.glb#node`), or `instances` | The cluster file is of the whole model, placed once per entity. Use the whole file, or export the node as a model of its own. |
 | Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
 | `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
 | An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
@@ -123,13 +125,18 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 
 **Loading.** The file is read and decoded on a worker thread and copied to the GPU in pieces of 4 MB a frame. Until it
-is there, the mesh is drawn whole. If it cannot be used (missing, damaged, made from other materials or another size of
-model, no room) the mesh stays whole and one warning says why and what to do. All the models on the GPU together take at
-most 512 MiB. A model changed on disk replaces its clusters in one step.
+is there, the mesh is drawn whole; a capture waits for it. If it cannot be used (missing, damaged, made from other
+materials or another size of model) the mesh stays whole and one warning says why and what to do; a file that
+`assets.import` makes later is picked up by itself. All the models on the GPU together take at most 512 MiB: a model
+nothing draws any more leaves after a while (sooner when another needs the room), and one that does not fit beside the
+models in use is drawn whole until there is room. A model changed on disk is drawn whole until its new clusters are up.
+In a package only `<model>.fclu` is read, so a package without it (web and mobile exports) draws the mesh whole and says
+nothing.
 
 **Limits.** Up to 32 materials and 32 levels per model. One list of chosen clusters (a material of a mesh, in a view)
-holds 262,144; a view that wants more draws that mesh with its coarsest clusters in that frame (no hole) and uses a
-larger error until the list fits again. `game.render_stats` counts these as `fallbacks`.
+holds 262,144, and all the lists of a frame share 4,194,304 entries, the camera's before the shadow maps'. A view that
+wants more than its list draws that mesh with its coarsest clusters in that frame (no hole) and uses a larger error
+until the list fits again. `game.render_stats` counts these as `fallbacks`.
 
 **Seeing it.** `game.render_stats` has `meshClusters {instances, clustersTested, clustersDrawn, triangles, bytes,
 fallbacks}` while clusters are drawn (read back from the GPU a few frames later). `render.debug_view` with `clusters` or
