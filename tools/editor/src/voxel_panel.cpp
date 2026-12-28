@@ -97,7 +97,7 @@ void VoxelPanel::forget() {
     later_.clear();
 }
 
-void VoxelPanel::track(const char* name, std::string id) { nodes_.emplace_back(name, std::move(id)); }
+void VoxelPanel::mark(const char* name, std::string id) { nodes_.emplace_back(name, std::move(id)); }
 
 void VoxelPanel::note(toolui::Ui& ui, std::string_view key, const Text& text, bool bad) {
     panel_note(ui, key, text, bad);
@@ -201,7 +201,7 @@ void VoxelPanel::declare(toolui::Ui& ui, const VoxelHost& host) {
 void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
     VoxelUi& u = *host.state;
     ui.row("open-row", panel_line());
-    track("vox:path", ui.child_id("path"));
+    mark("vox:path", ui.child_id("path"));
     toolui::TextFieldProps path;
     path.name = "editor.voxel.path"_k;
     path.value = u.path;
@@ -211,7 +211,7 @@ void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
     path.layout.minWidth = 0.0f;
     const toolui::TextFieldResult typed = toolui::text_field(ui, "path", path);
     if (typed.changed || typed.committed) u.path = typed.value;
-    track("vox:open", ui.child_id("open"));
+    mark("vox:open", ui.child_id("open"));
     toolui::ButtonProps open;
     open.name = "editor.voxel.open"_k;
     open.enabled = !u.path.empty();
@@ -222,7 +222,7 @@ void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
         later_.push_back([&host, p = u.path] {
             if (host.open) host.open(p);
         });
-    track("vox:reload", ui.child_id("reload"));
+    mark("vox:reload", ui.child_id("reload"));
     toolui::ButtonProps reload;
     reload.name = "editor.voxel.reload"_k;
     reload.enabled = !u.openPath.empty();
@@ -251,7 +251,7 @@ void VoxelPanel::declare_info(toolui::Ui& ui, const VoxelHost& host, const Voxel
                                           {"layers", doc.layers.size()},
                                           {"frames", doc.frames.size()}}));
     ui.row("bake-row", panel_line());
-    track("vox:bake", ui.child_id("bake"));
+    mark("vox:bake", ui.child_id("bake"));
     toolui::ButtonProps bake;
     bake.name = "editor.voxel.bake"_k;
     bake.tooltip = "editor.voxel.bakeTip"_k;
@@ -262,7 +262,7 @@ void VoxelPanel::declare_info(toolui::Ui& ui, const VoxelHost& host, const Voxel
             if (host.bake) host.bake();
         });
     if (host.baking) {
-        track("vox:cancelBake", ui.child_id("cancel"));
+        mark("vox:cancelBake", ui.child_id("cancel"));
         toolui::ButtonProps cancel;
         cancel.name = "editor.voxel.cancelBake"_k;
         cancel.tooltip = "editor.voxel.cancelBakeTip"_k;
@@ -321,7 +321,7 @@ void VoxelPanel::declare_palette(toolui::Ui& ui, const VoxelHost& host, const Vo
             shownColour_ = -1;
         }
         const std::string gridId = ui.child_id("colours");
-        track("vox:palette", gridId);
+        mark("vox:palette", gridId);
         if (u.sel.color != shownColour_) {  // picked by a brush key, the button or a new document: show it
             shownColour_ = u.sel.color;
             const std::string key = "c" + std::to_string(u.sel.color);
@@ -350,7 +350,7 @@ void VoxelPanel::declare_palette(toolui::Ui& ui, const VoxelHost& host, const Vo
             if (i >= 1 && i <= count) u.sel.color = shownColour_ = i;
         }
         if (count < 255) {
-            track("vox:add-colour", ui.child_id("add-colour"));
+            mark("vox:add-colour", ui.child_id("add-colour"));
             toolui::ButtonProps add;
             add.name = "editor.voxel.addColour"_k;
             add.tooltip = "editor.voxel.addColourTip"_k;
@@ -366,7 +366,7 @@ void VoxelPanel::declare_palette(toolui::Ui& ui, const VoxelHost& host, const Vo
         const std::size_t at = static_cast<std::size_t>(index);
         note(ui, "index", Text("editor.voxel.index"_k, Json{{"n", index}, {"hex", voxel_hex(doc.palette[at])}}));
         ui.edit_target(u.openPath + "#" + std::to_string(index));
-        track("vox:colour", ui.child_id("colour"));
+        mark("vox:colour", ui.child_id("colour"));
         toolui::ColorFieldProps colour;
         colour.name = "editor.voxel.colour"_k;
         colour.value = to_color(doc.palette[at]);
@@ -383,7 +383,7 @@ void VoxelPanel::declare_palette(toolui::Ui& ui, const VoxelHost& host, const Vo
         const auto slider = [&](const char* key, const char* node, const Text& name, const Text& tip, float& value) {
             ui.row(key, panel_line());
             panel_label(ui, name);
-            track(node, ui.child_id("value"));
+            mark(node, ui.child_id("value"));
             toolui::SliderProps s;
             s.name = name;
             s.tooltip = tip;
@@ -441,7 +441,7 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
     if (section.open) {
         const int count = static_cast<int>(doc.layers.size());
         const std::string listId = ui.child_id("list");
-        track("vox:layers", listId);
+        mark("vox:layers", listId);
         layerSelection_.select("l" + std::to_string(u.sel.layer));
         toolui::ListProps list;
         list.name = "editor.voxel.layers"_k;
@@ -473,13 +473,13 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
             if (l >= 0 && l < count) u.sel.layer = l;
         }
         ui.row("layer-buttons", panel_line());
-        track("vox:add-layer", ui.child_id("add"));
+        mark("vox:add-layer", ui.child_id("add"));
         toolui::ButtonProps add;
         add.name = "editor.voxel.addLayer"_k;
         add.enabled = host.editable;
         add.reason = "editor.voxel.gameRuns"_k;
         if (toolui::button(ui, "add", add).clicked) run(host, "voxel.add_layer", voxel_add_layer_args(u.openPath, ""));
-        track("vox:remove-layer", ui.child_id("remove"));
+        mark("vox:remove-layer", ui.child_id("remove"));
         toolui::ButtonProps remove;
         remove.name = "editor.voxel.remove"_k;
         remove.tooltip = "editor.voxel.removeLayerTip"_k;
@@ -494,7 +494,7 @@ void VoxelPanel::declare_layers(toolui::Ui& ui, const VoxelHost& host, const Vox
         const int named = std::clamp(nameLayer_, 0, count - 1);
         ui.row("name-row", panel_line());
         panel_label(ui, "editor.voxel.name"_k);
-        track("vox:layer-name", ui.child_id("name"));
+        mark("vox:layer-name", ui.child_id("name"));
         toolui::TextFieldProps name;
         name.name = "editor.voxel.name"_k;
         name.value = doc.layers[static_cast<std::size_t>(named)].name;
@@ -523,7 +523,7 @@ void VoxelPanel::declare_frames(toolui::Ui& ui, const VoxelHost& host, const Vox
     const toolui::SectionResult section = toolui::section_begin(ui, "frames", props);
     if (section.open) {
         const int count = static_cast<int>(doc.frames.size());
-        track("vox:frames", ui.child_id("list"));
+        mark("vox:frames", ui.child_id("list"));
         frameSelection_.select("f" + std::to_string(u.sel.frame));
         toolui::ListProps list;
         list.name = "editor.voxel.frames"_k;
@@ -549,7 +549,7 @@ void VoxelPanel::declare_frames(toolui::Ui& ui, const VoxelHost& host, const Vox
         const float duration = doc.frames[static_cast<std::size_t>(u.sel.frame)].duration;
         ui.row("frame-buttons", panel_line());
         const auto button = [&](const char* key, const char* node, const Text& name, bool enabled, const Text& reason) {
-            track(node, ui.child_id(key));
+            mark(node, ui.child_id(key));
             toolui::ButtonProps b;
             b.name = name;
             b.enabled = enabled;
@@ -568,7 +568,7 @@ void VoxelPanel::declare_frames(toolui::Ui& ui, const VoxelHost& host, const Vox
         ui.row("duration-row", panel_line());
         panel_label(ui, "editor.voxel.duration"_k);
         ui.edit_target(u.openPath + "#frame" + std::to_string(u.sel.frame));
-        track("vox:duration", ui.child_id("duration"));
+        mark("vox:duration", ui.child_id("duration"));
         toolui::NumberFieldProps number;
         number.name = "editor.voxel.duration"_k;
         number.value = duration;
@@ -596,7 +596,7 @@ void VoxelPanel::declare_tool(toolui::Ui& ui, const VoxelHost& host, const Voxel
     props.name = "editor.voxel.viewportTool"_k;
     const toolui::SectionResult section = toolui::section_begin(ui, "tool", props);
     if (section.open) {
-        track("vox:preview", ui.child_id("preview"));
+        mark("vox:preview", ui.child_id("preview"));
         toolui::CheckboxProps show;
         show.name = "editor.voxel.showPreview"_k;
         show.tooltip = "editor.voxel.showPreviewTip"_k;
@@ -615,7 +615,7 @@ void VoxelPanel::declare_tool(toolui::Ui& ui, const VoxelHost& host, const Voxel
             {VoxelToolMode::Paint, "editor.voxel.paint"_k, "editor.voxel.paintTip"_k},
             {VoxelToolMode::Box, "editor.voxel.box"_k, "editor.voxel.boxTip"_k},
             {VoxelToolMode::Extrude, "editor.voxel.extrude"_k, "editor.voxel.extrudeTip"_k}};
-        track("vox:mode", ui.child_id("mode"));
+        mark("vox:mode", ui.child_id("mode"));
         toolui::ChoiceProps mode;
         mode.name = "editor.voxel.viewportTool"_k;
         mode.reportsEdits = false;
@@ -665,7 +665,7 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
 
     const auto slider = [&](const char* key, const char* node, const Text& name, double value, double min, double max) {
         panel_label(ui, name, "label", 56.0f);
-        track(node, ui.child_id(std::string(key) + "-value"));
+        mark(node, ui.child_id(std::string(key) + "-value"));
         toolui::SliderProps s;
         s.name = name;
         s.value = value;
@@ -692,7 +692,7 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
         cell_ = next;
         moved_ = true;
     }
-    track("vox:fit", ui.child_id("fit"));
+    mark("vox:fit", ui.child_id("fit"));
     toolui::ButtonProps fit;
     fit.name = "editor.voxel.fit"_k;
     fit.tooltip = "editor.voxel.fitTip"_k;
@@ -705,7 +705,7 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
     note(ui, "hint", Text("editor.voxel.hint"_k, Json{{"color", u.sel.color}}));
 
     canvasId_ = ui.child_id("canvas");
-    track("vox:canvas", canvasId_);
+    mark("vox:canvas", canvasId_);
     const Rect last = ui.last_rect(canvasId_);
     const float scale = std::max(ui.scale(), 0.01f);
     // While the user has not moved the view, it keeps showing the whole slice.

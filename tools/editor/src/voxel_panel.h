@@ -62,7 +62,7 @@ private:
         float u0 = 0.0f, u1 = 1.0f, v0 = 0.0f, v1 = 1.0f;
     };
 
-    void track(const char* name, std::string id);
+    void mark(const char* name, std::string id);
     void note(toolui::Ui& ui, std::string_view key, const toolui::Text& text, bool bad = false);
     void declare_open(toolui::Ui& ui, const VoxelHost& host);
     void declare_info(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);

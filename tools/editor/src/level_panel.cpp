@@ -200,7 +200,7 @@ void LevelPanel::take_keys(toolui::Ui& ui, std::string list) {
     ui.set_focus(lastList_);
 }
 
-void LevelPanel::track(const char* name, std::string id) { nodes_.emplace_back(name, std::move(id)); }
+void LevelPanel::mark(const char* name, std::string id) { nodes_.emplace_back(name, std::move(id)); }
 
 void LevelPanel::run(const LevelHost& host, std::string command, Json args, std::function<void()> done) {
     later_.push_back([&host, command = std::move(command), args = std::move(args), done = std::move(done)] {
@@ -224,7 +224,7 @@ void LevelPanel::set_slot(const LevelHost& host, const std::string& slot, const 
 
 bool LevelPanel::button(toolui::Ui& ui, const char* key, const char* node, const Text& name, const Text& tip,
                         bool enabled, const Text& reason) {
-    track(node, ui.child_id(key));
+    mark(node, ui.child_id(key));
     toolui::ButtonProps b;
     b.name = name;
     b.tooltip = tip;
@@ -274,7 +274,7 @@ void LevelPanel::declare(toolui::Ui& ui, const LevelHost& host) {
         body.layout = panel_filling();
         body.layout.direction = toolui::Direction::Column;
         body.layout.gap = toolui::Space::X4;
-        track("lev:body", ui.child_id("body"));
+        mark("lev:body", ui.child_id("body"));
         toolui::scroll_area_begin(ui, "body", body);
         ui.edit_target(u.openPath);
         if (!host.editable) panel_note(ui, "running", "editor.level.gameRuns"_k);
@@ -328,7 +328,7 @@ void LevelPanel::sync_lists(const LevelDoc& doc, std::uint64_t version) {
 void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
     ui.row("open-row", panel_line());
-    track("lev:path", ui.child_id("path"));
+    mark("lev:path", ui.child_id("path"));
     toolui::TextFieldProps path;
     path.name = "editor.level.path"_k;
     path.value = u.path;
@@ -366,11 +366,11 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
 
 void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
-    track("lev:tool", ui.child_id("tool"));
+    mark("lev:tool", ui.child_id("tool"));
     const toolui::SectionResult open = toolui::section_begin(ui, "tool", section("editor.level.viewportTool"_k, true));
     if (open.open) {
         const ModeEntry* modes = mode_entries();
-        track("lev:mode", ui.child_id("mode"));
+        mark("lev:mode", ui.child_id("mode"));
         ui.row("mode", panel_wrapping_row());
         for (int i = 0; i < kLevelToolModeCount; ++i) {
             const ModeEntry& entry = modes[i];
@@ -392,7 +392,7 @@ void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
         }
         ui.close();
         ui.row("snap-row", panel_line());
-        track("lev:snap", ui.child_id("snap"));
+        mark("lev:snap", ui.child_id("snap"));
         check_box(ui, "snap", "editor.level.snap"_k, "editor.level.snapTip"_k, u.snap);
         ui.close();
         for (int i = 0; i < kLevelToolModeCount; ++i)
@@ -405,14 +405,14 @@ void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
 
 void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
-    track("lev:guides", ui.child_id("guides"));
+    mark("lev:guides", ui.child_id("guides"));
     const toolui::SectionResult open = toolui::section_begin(ui, "guides", section("editor.level.guides"_k, false));
     if (open.open) {
         guidesShown_ = true;
         const LevelBody body = host.body ? host.body() : LevelBody{};
         ui.row("grid-row", panel_line());
         panel_label(ui, "editor.level.gridSize"_k, "label", kLabel);
-        track("lev:gridSize", ui.child_id("grid"));
+        mark("lev:gridSize", ui.child_id("grid"));
         toolui::NumberFieldProps grid =
             number_props("editor.level.gridSize"_k, doc.gridSize, 0.001, 100.0, host.editable);
         grid.tooltip = "editor.level.gridSizeTip"_k;
@@ -429,7 +429,7 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
                              LevelBodySource from, bool optional, const char* unit, double lo, double hi) {
             ui.row(which, panel_line());
             panel_label(ui, name, "label", kLabel);
-            track(node, ui.child_id("value"));
+            mark(node, ui.child_id("value"));
             toolui::NumberFieldProps n = number_props(name, value, lo, hi, host.editable);
             n.tooltip = tip;
             n.unit = unit;
@@ -470,7 +470,7 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
             run_from(host, copy);
         }
         ui.close();
-        track("lev:capsule", ui.child_id("capsule"));
+        mark("lev:capsule", ui.child_id("capsule"));
         check_box(ui, "capsule", "editor.level.capsule"_k, "editor.level.capsuleTip"_k, u.guideCapsule);
         check_box(ui, "step", "editor.level.stepMark"_k, "editor.level.stepMarkTip"_k, u.guideStep);
         check_box(ui, "jump", "editor.level.jump"_k, "editor.level.jumpTip"_k, u.guideJump);
@@ -483,7 +483,7 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
 
 void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
-    track("lev:check-section", ui.child_id("check"));
+    mark("lev:check-section", ui.child_id("check"));
     const toolui::SectionResult open = toolui::section_begin(ui, "check", section("editor.level.check"_k, true));
     if (open.open) {
         ui.row("check-row", panel_line());
@@ -514,7 +514,7 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
                                                                 {"slope", g(job->body.slopeLimit)},
                                                                 {"jump", g(job->body.jumpHeight)},
                                                                 {"reach", g(job->body.reach)}}));
-                track("lev:show", ui.child_id("show"));
+                mark("lev:show", ui.child_id("show"));
                 check_box(ui, "show", "editor.level.show"_k, "editor.level.showTip"_k, u.checkShow);
                 if (!u.checkNote.empty()) panel_note(ui, "note", literal_text(u.checkNote), false, true, false);
                 const std::size_t shown = std::min(rep.findings.size(), kListed);
@@ -543,7 +543,7 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
                 if (rep.findings.empty()) {
                     panel_note(ui, "nothing", "editor.level.nothing"_k);
                 } else {
-                    track("lev:findings", ui.child_id("findings"));
+                    mark("lev:findings", ui.child_id("findings"));
                     toolui::ListProps list;
                     list.name = "editor.level.findings"_k;
                     list.model = &findings_;
@@ -601,7 +601,7 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
 
 void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
-    track("lev:brushes-section", ui.child_id("brushes"));
+    mark("lev:brushes-section", ui.child_id("brushes"));
     const toolui::SectionResult open = toolui::section_begin(ui, "brushes", section("editor.level.brushes"_k, true));
     if (open.open) {
         static const std::vector<std::string> kKinds = level_kind_names(), kModes = level_mode_names();
@@ -615,7 +615,7 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
         const auto drop = [&](const char* key, const char* node, const Text& name,
                               const std::vector<toolui::DropOption>& all, const std::vector<std::string>& names,
                               int& value) {
-            track(node, ui.child_id(key));
+            mark(node, ui.child_id(key));
             toolui::DropDownProps d;
             d.name = name;
             d.options = all;
@@ -653,7 +653,7 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
             brushes_.indexed = false;
         }
         const std::string tableId = ui.child_id("table");
-        track("lev:brushes", tableId);
+        mark("lev:brushes", tableId);
         if (shownSelected_ != u.selected) {  // picked in the viewport, by a command or by Focus: show it
             shownSelected_ = u.selected;
             brushSelection_.clear();
@@ -732,14 +732,14 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
 
 void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
-    track("lev:groups-section", ui.child_id("groups"));
+    mark("lev:groups-section", ui.child_id("groups"));
     const toolui::SectionResult open = toolui::section_begin(ui, "groups", section("editor.level.groups"_k, false));
     if (open.open) {
         if (doc.groups.empty()) {
             panel_note(ui, "none", "editor.level.noGroups"_k);
         } else {
             const std::string listId = ui.child_id("list");
-            track("lev:groups", listId);
+            mark("lev:groups", listId);
             if (u.selectedGroup.empty())
                 groupSelection_.clear();
             else
@@ -787,7 +787,7 @@ void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const Lev
             const std::string fieldId = ui.child_id("name-row") + "/name";
             ui.row("name-row", panel_line());
             panel_label(ui, "editor.level.groupName"_k);
-            track("lev:groupName", ui.child_id("name"));
+            mark("lev:groupName", ui.child_id("name"));
             toolui::TextFieldProps name;
             name.name = "editor.level.groupName"_k;
             name.value = g.name.empty() ? g.id : g.name;
@@ -811,7 +811,7 @@ void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const Lev
         }
         ui.row("new-row", panel_line());
         panel_label(ui, "editor.level.newGroup"_k);
-        track("lev:newGroup", ui.child_id("new-name"));
+        mark("lev:newGroup", ui.child_id("new-name"));
         toolui::TextFieldProps fresh;
         fresh.name = "editor.level.newGroup"_k;
         fresh.value = u.newGroupName;
@@ -851,11 +851,11 @@ void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const Lev
 
 void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
-    track("lev:materials", ui.child_id("materials"));
+    mark("lev:materials", ui.child_id("materials"));
     const toolui::SectionResult open =
         toolui::section_begin(ui, "materials", section("editor.level.materials"_k, false));
     if (open.open) {
-        track("lev:slots", ui.child_id("list"));
+        mark("lev:slots", ui.child_id("list"));
         slotSelection_.select(u.selectedSlot);
         toolui::ListProps list;
         list.name = "editor.level.slot"_k;
@@ -884,7 +884,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
             ui.edit_target(u.openPath + "#" + slot->name);
             ui.row("colour-row", panel_line());
             panel_label(ui, "editor.level.colour"_k);
-            track("lev:colour", ui.child_id("colour"));
+            mark("lev:colour", ui.child_id("colour"));
             toolui::ColorFieldProps colour;
             colour.name = "editor.level.colour"_k;
             colour.value = to_color(slot->color);
@@ -899,7 +899,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
                                   const std::string& value, const char* field) {
                 ui.row(key, panel_line());
                 panel_label(ui, name);
-                track(node, ui.child_id("value"));
+                mark(node, ui.child_id("value"));
                 toolui::TextFieldProps text;
                 text.name = name;
                 text.value = value;
@@ -919,7 +919,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
                  "material");
             ui.row("metres-row", panel_line());
             panel_label(ui, "editor.level.metres"_k);
-            track("lev:metres", ui.child_id("metres"));
+            mark("lev:metres", ui.child_id("metres"));
             toolui::NumberFieldProps metres =
                 number_props("editor.level.metres"_k, slot->metresPerTile, 0.01, 1000.0, host.editable);
             metres.tooltip = "editor.level.metresTip"_k;
@@ -947,7 +947,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
         ui.close();
         ui.row("new-slot-row", panel_line());
         panel_label(ui, "editor.level.newSlot"_k);
-        track("lev:newSlot", ui.child_id("new-name"));
+        mark("lev:newSlot", ui.child_id("new-name"));
         toolui::TextFieldProps fresh;
         fresh.name = "editor.level.newSlot"_k;
         fresh.value = u.newSlotName;
@@ -975,7 +975,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
 
 void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
-    track("lev:edits", ui.child_id("edits"));
+    mark("lev:edits", ui.child_id("edits"));
     const toolui::SectionResult open = toolui::section_begin(ui, "edits", section("editor.level.edits"_k, true));
     if (open.open) {
         const bool one = u.selected.size() == 1, any = !u.selected.empty();
@@ -987,7 +987,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
         const auto number = [&](const char* key, const char* node, const Text& name, float& value, double min,
                                 double max) {
             panel_label(ui, name, std::string(key) + "-label", 56.0f);
-            track(node, ui.child_id(key));
+            mark(node, ui.child_id(key));
             const toolui::NumberFieldResult r =
                 toolui::number_field(ui, key, number_props(name, value, min, max, editable, 64.0f));
             if (r.changed || r.committed) value = static_cast<float>(std::clamp(r.value, min, max));
@@ -995,7 +995,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
         const auto vector = [&](const char* key, const char* node, const Text& name, float (&value)[3]) {
             ui.row(std::string(key) + "-row", panel_line());
             panel_label(ui, name, "label", kLabel);
-            track(node, ui.child_id(key));
+            mark(node, ui.child_id(key));
             toolui::VectorFieldProps v;
             v.name = name;
             v.count = 3;
@@ -1012,7 +1012,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
 
         ui.row("hollow-row", panel_wrapping_row());
         number("thickness", "lev:thickness", "editor.level.thickness"_k, u.hollowThickness, 0.001, 1000.0);
-        track("lev:openTop", ui.child_id("open-top"));
+        mark("lev:openTop", ui.child_id("open-top"));
         check_box(ui, "open-top", "editor.level.openTop"_k, {}, u.hollowOpenTop, editable);
         if (button(ui, "hollow", "lev:hollow", "editor.level.hollow"_k, "editor.level.hollowTip"_k, editable && one,
                    needOne)) {
@@ -1025,7 +1025,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
 
         static const char* kAxes[] = {"x", "y", "z"};
         ui.row("mirror-row", panel_wrapping_row());
-        track("lev:axis", ui.child_id("axis"));
+        mark("lev:axis", ui.child_id("axis"));
         toolui::ChoiceProps axis;
         axis.name = "editor.level.axis"_k;
         axis.reportsEdits = false;
@@ -1053,7 +1053,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
 
         ui.row("array-row", panel_wrapping_row());
         panel_label(ui, "editor.level.count"_k, "count-label", 56.0f);
-        track("lev:count", ui.child_id("count"));
+        mark("lev:count", ui.child_id("count"));
         toolui::NumberFieldProps count = number_props("editor.level.count"_k, u.arrayCount, 1.0,
                                                       static_cast<double>(kLevelMaxArrayCount), editable, 64.0f);
         count.decimals = 0;
@@ -1079,7 +1079,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
         static const char* kKeeps[] = {"below", "above", "both"};
         ui.row("clip-row", panel_wrapping_row());
         number("offset", "lev:offset", "editor.level.offset"_k, u.clipOffset, -1.0e6, 1.0e6);
-        track("lev:keep", ui.child_id("keep"));
+        mark("lev:keep", ui.child_id("keep"));
         toolui::ChoiceProps keep;
         keep.name = "editor.level.keep"_k;
         keep.reportsEdits = false;

@@ -70,7 +70,7 @@ private:
         mutable bool indexed = false;
     };
 
-    void track(const char* name, std::string id);
+    void mark(const char* name, std::string id);
     void take_keys(toolui::Ui& ui, std::string list);
     void run(const LevelHost& host, std::string command, Json args, std::function<void()> done = {});
     void run_from(const LevelHost& host, const LevelDoc& next);

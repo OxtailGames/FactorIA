@@ -94,7 +94,7 @@ void Editor::at_section_L1(AtScript& at) {
     // ---- the document, the entity and the panel
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -195,7 +195,7 @@ void Editor::at_section_L1(AtScript& at) {
     });
 
     step(2, [this] {
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity}}));
         undo_.clear();
@@ -240,7 +240,7 @@ void Editor::at_section_L2(AtScript& at) {
     // ---- the document, the entity and the panel, the tool on in Draw box mode
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath2}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -544,7 +544,7 @@ void Editor::at_section_L2(AtScript& at) {
     });
 
     step(2, [this] {
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity2}}));
         undo_.clear();
@@ -603,7 +603,7 @@ void Editor::at_section_L5(AtScript& at) {
     // ---- the document, the level entity, the guide entity and the panel
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath5}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -795,7 +795,7 @@ void Editor::at_section_L5(AtScript& at) {
 
     step(2, [this] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity5}}));
         engine_->commands().call("scene.destroy", Json::object({{"id", kPivotEntity5}}));
