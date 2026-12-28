@@ -84,6 +84,8 @@ void Editor::panel_closed(std::size_t panel) {
         soft_tool_end_drag(false);
     } else if (id == "voxel") {
         voxel_idle();  // a stroke never outlives the panel it was drawn in
+    } else if (id == "level") {
+        level_tool_cancel();  // a half drawn shape goes with the panel
     }
 }
 
@@ -127,6 +129,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("vector", [this] { declare_vector_panel(); });
     shell_->set_panel_body("graph", [this] { declare_graph_panel(); });
     shell_->set_panel_body("voxel", [this] { declare_voxel_panel(); }, true);
+    shell_->set_panel_body("level", [this] { declare_level_panel(); }, true);
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

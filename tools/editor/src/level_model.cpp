@@ -57,7 +57,7 @@ Result<void> check_editable(const LevelDoc& doc, std::size_t index) {
     const LevelBrush& b = doc.brushes[index];
     if (brush_locked(doc, b))
         return teach(brush_label(b) + " is locked",
-                     "Unlock it (the lock box of the brush or of its group in the Level panel), then edit it.");
+                     "Unlock it (the lock box of the brush or of its group in the Blockout panel), then edit it.");
     return {};
 }
 
@@ -825,7 +825,7 @@ namespace {
 
 Result<void> check_selection(const LevelDoc& doc, std::span<const std::size_t> indices) {
     if (indices.empty())
-        return teach("no brush is selected", "Click a brush in the view or in the Level panel's list first.");
+        return teach("no brush is selected", "Click a brush in the view or in the Blockout panel's list first.");
     for (std::size_t i : indices)
         if (auto ok = check_editable(doc, i); !ok.ok()) return ok;
     return {};

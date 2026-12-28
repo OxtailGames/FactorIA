@@ -651,7 +651,6 @@ void Editor::at_section_L5(AtScript& at) {
         world().get<LevelGeometry>(lg)->guideEntity = hero;
         showLevel_ = true;
         pendingFocus_ = "Level";
-        level_.forceGuidesOpen = true;
         dirty_ = false;
         m->undo0 = undo_depth();
     });

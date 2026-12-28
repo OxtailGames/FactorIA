@@ -1,4 +1,4 @@
-// The state of the Level panel (level_panel.cpp; Panels > Level): the open *.level.json, what is selected in it and the values of the
+// The state of the Blockout panel (level_panel.cpp; Panels > Blockout): the open *.level.json, what is selected in it and the values of the
 // tool widgets. Lives inside the Editor; closing the project replaces it with a new one. The viewport tool (package 2b) reads `doc`,
 // `path` and `selected` from here and sends its edits through Editor::level_run, which gives them the undo entry and the reload.
 #pragma once
@@ -55,7 +55,7 @@ struct LevelGesture {
     std::string error;                // why there is no preview (the model's teaching error)
 };
 
-// One run of the Check button (level_guides_ui.cpp): fa::level_check on a COPY of the document, on its own thread so the editor
+// One run of the Check button (level_guides_tool.cpp): fa::level_check on a COPY of the document, on its own thread so the editor
 // never waits for it. The thread writes `ok`, `error` and `report` and then sets `done` (release); the UI reads them only after it
 // sees `done` (acquire). The destructor joins, so a job that is dropped while it runs waits for the check to end (the check cannot
 // be cancelled: fa::level_check takes no stop flag, so closing the editor or opening another level in the middle of a check of a very
@@ -88,8 +88,6 @@ struct LevelUi {
     std::string status;      // the last thing that happened
     std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
     Json lastResult;         // the result of the last command level_run ran
-    bool focused = false;
-    std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
     double lastPollAt = -100.0;                    // Editor::time_ of the last look at the file (about every 0.3 s)
     std::uint64_t seen = 0;
     std::int64_t stampTime = -1,
@@ -142,7 +140,7 @@ struct LevelUi {
     float clipOffset = 1.0f;
     int clipKeep = 0;  // LevelClipKeep
     std::string newGroupName, newSlotName;
-    // the character guides (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"): what the viewport draws under
+    // the character guides (level_guides_tool.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"): what the viewport draws under
     // the mouse. The capsule is on by default, the others are off until switched on.
     SurfaceScene guideScene;  // the built cells the guides cast at, kept while nothing about them changes
     std::uint64_t guideSceneKey = 0;
@@ -155,7 +153,6 @@ struct LevelUi {
     std::shared_ptr<LevelCheckJob> checkJob;
     bool checkShow = true;
     int checkFocus = -1;
-    bool forceGuidesOpen = false;  // the autotest keeps the "Grid and guides" header open so the section is drawn
     std::string checkNote;         // the last thing the Check section said about its run (a failure, or what Focus did)
 };
 

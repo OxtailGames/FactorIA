@@ -3,6 +3,7 @@
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
 #include "dialogue_panel.h"
+#include "level_panel.h"
 #include "music_panel.h"
 #include "sound_panel.h"
 #include "timeline_panel.h"
@@ -174,7 +175,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"splineTool", "Spline tool", "Spline tool", "editor.panel.splineTool"_k, Icon::Link, kLower, 340, 520},
         {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
-        {"level", "Level", "Level", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
+        {"level", "Blockout", "Level", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
         {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
         {"softTool", "Soft body tool", "Soft body tool", "editor.panel.softTool"_k, Icon::Entity, kLower, 340, 320},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
@@ -228,6 +229,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", music_panel_strings(), "tools/editor/src/music_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", voxel_panel_strings(), "tools/editor/src/voxel_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", level_panel_strings(), "tools/editor/src/level_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

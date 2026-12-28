@@ -148,6 +148,9 @@ struct AtScript;         // the autotest's script under construction (autotest_c
 struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
 struct VoxelDock;        // voxel_editor.cpp
+struct LevelDock;        // level_editor.cpp
+struct LevelHost;        // level_panel.h
+class LevelPanel;
 struct VoxelHost;        // voxel_panel.h
 class VoxelPanel;
 struct ImageHost;        // image_panel.h
@@ -1451,12 +1454,20 @@ public:
     bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
     std::shared_ptr<VoxelDock> voxelDock_;
+    std::shared_ptr<LevelDock> levelDock_;
     std::uint64_t focusLosses_ = 0;  // times the window lost the keyboard: a brush stroke begun before is given up
-    // Level panel (level_panel.cpp; Panels > Level): a *.level.json as brushes, groups and material slots with the edits that act on the
+    // Blockout panel (level_panel.cpp, level_editor.cpp; Panels > Blockout): a *.level.json as brushes, groups and material slots with the edits that act on the
     // selection. Every edit is a level.* command run by level_run, which pushes ONE undo entry ({"$level": the command's `restore`},
     // run as level.restore); the commands write the file, so the panel has no unsaved state. The viewport tool (113.2b) edits through
     // level_run too.
-    void draw_level_panel();
+    LevelDock& level_dock();
+    LevelPanel* level_panel();
+    const LevelHost& level_host();
+    void declare_level_panel();
+    void update_level_panel();
+    void track_level();
+    void level_forget_panel();  // another project: nothing of the panel is carried over
+    void level_add_to_scene();
     bool open_level_document(const std::string& rel);  // *.level.json; false and a toast on failure
     bool level_run(const char* command,
                    const Json& args);  // runs a level.* command; its result is in level_.lastResult
@@ -1465,11 +1476,11 @@ public:
     bool level_run_from(const char* command, const Json& args, const LevelDoc& basis);
     void level_reload(bool force);
     void level_apply_undo(const Json& entry, bool forward);
-    // The Level tool (level_tool.cpp; Level panel > Viewport tool): draws, drags, clips and hollows brushes with the mouse. A gesture
+    // The Level tool (level_tool.cpp; Blockout panel > Viewport tool): draws, drags, clips and hollows brushes with the mouse. A gesture
     // is ONE level.* command run by level_run, so it is ONE undo step. The entry points take rays in LEVEL space (the frame turns the
     // mouse into one with the inverse of the LevelGeometry entity's transform); the autotest drives them with rays too.
     bool level_tool_available();
-    bool level_tool_active();  // the Level panel is open with a document, a mode is picked and the game is not running
+    bool level_tool_active();  // the Blockout panel is open with a document, a mode is picked and the game is not running
     void level_tool_keys();    // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
     bool level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
@@ -1486,15 +1497,12 @@ public:
     bool level_tool_commit(const LevelDoc& before, const LevelDoc& after, const std::string& path);
     Mat4
     level_space_matrix();  // the world matrix of the LevelGeometry entity that shows the open document (identity when none)
-    // Character guides and the Check button (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"). The guides
+    // Character guides and the Check button (level_guides_tool.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"). The guides
     // read the body from the document's `guides`, then the CharacterController3D of the guide entity, then the first one in the scene.
     // Check runs fa::level_check on a copy of the document on its own thread; its findings are drawn in the viewport while the list is
     // shown. Editing a number is one level.restore (one Undo step), like the grid size.
     Entity level_geometry_entity();  // the LevelGeometry entity that shows the open document (null when none)
     LevelBody level_body();          // the numbers the guides and Check use now, with where each came from
-    void draw_level_guides_section(const LevelDoc& doc,
-                                   const std::string& path);  // inside the panel's "Grid and guides"
-    void draw_level_check_section();                          // the panel's "Check" header: the button and the findings
     void level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size,
                            bool hovered);  // the viewport overlay
     void level_check_start();              // no-op while a check runs or no document is open

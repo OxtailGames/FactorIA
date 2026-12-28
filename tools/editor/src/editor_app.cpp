@@ -702,7 +702,7 @@ void Editor::forget_project() {
     dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
     voxel_forget_panel();      // its document and stroke belong to the old project
-    level_ = LevelUi{};        // its document belongs to the old project
+    level_forget_panel();      // its document belongs to the old project
     anim_ = AnimUi{};
     animClips_.reset();
     anim3dView_.reset();
@@ -1863,6 +1863,7 @@ void Editor::on_frame(double dt) {
         update_ai_panel();
         update_image_panel();
         update_voxel_panel();
+        update_level_panel();
         update_vector_panel();
         update_graph_panel();
         ai_asset_notify_other_chats();
@@ -2960,6 +2961,7 @@ void Editor::build_ui() {
         answer_review();
         track_image();
         track_voxel();
+        track_level();
         track_vector();
         track_graph();
         at_track_node("ask:field", "editor/status/ask");
@@ -3009,7 +3011,6 @@ void Editor::build_ui() {
         if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
-        if (showLevel_) draw_level_panel();
         if (pendingFocus_) {
             if (shell_) shell_->show_window(pendingFocus_);
             ImGui::SetWindowFocus(pendingFocus_);
