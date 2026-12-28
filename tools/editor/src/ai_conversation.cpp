@@ -724,7 +724,7 @@ void AiConversation::set_labels(const AiLabels& labels) {
     relabel_ = true;
 }
 
-void AiConversation::sync(const std::vector<ChatItem>& items) {
+bool AiConversation::sync(const std::vector<ChatItem>& items, std::size_t budget) {
     // Nothing new: nothing is made again (this runs at every build, with a question pending too).
     const auto unchanged = [&] {
         if (relabel_ || items.size() != items_.size()) return false;
@@ -732,7 +732,7 @@ void AiConversation::sync(const std::vector<ChatItem>& items) {
             if (!(stamp_of(items[i]) == items_[i].stamp)) return false;
         return true;
     };
-    if (unchanged()) return;
+    if (unchanged()) return true;
     drop_asks();
     if (items.size() < items_.size()) {
         const std::size_t end = items_[items.size()].first;
@@ -768,13 +768,15 @@ void AiConversation::sync(const std::vector<ChatItem>& items) {
         moved += std::ptrdiff_t(item.count) - std::ptrdiff_t(before);
     }
     relabel_ = false;
-    for (std::size_t i = items_.size(); i < items.size(); ++i) {
+    for (std::size_t i = items_.size(), read = 0; i < items.size() && read < std::max<std::size_t>(budget, 1); ++i) {
         made.clear();
         build(items[i], static_cast<std::uint32_t>(i), made);
         items_.push_back({blocks_.size(), made.size(), stamp_of(items[i])});
         put(blocks_.size(), 0, made);
+        read += items[i].text.size() + 64;  // (a message with no text costs something too)
     }
     append_asks();
+    return items_.size() == items.size();
 }
 
 void AiConversation::drop_asks() {

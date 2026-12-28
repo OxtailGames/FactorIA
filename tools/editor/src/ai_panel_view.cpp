@@ -462,7 +462,8 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
     static const std::vector<ChatItem> none;
     const std::vector<ChatItem>& items = state.items ? *state.items : none;
     conversation_.set_labels(ai_labels(ui.strings()));
-    conversation_.sync(items);
+    // A long chat is read over a few frames, so that none of them waits for it.
+    if (!conversation_.sync(items, AiConversation::kSyncBytes)) ui.wake_in(0.0);
     asks_.clear();
     for (const AiPanelCard& card : state.cards) {
         AiAsk ask;

@@ -209,6 +209,17 @@ TEST_CASE("the AI panel: with nothing running it asks for no frame") {
     CHECK_FALSE(window.at("ai:approve:yes"));
 }
 
+TEST_CASE("the AI panel: a long chat is read over a few frames that it asks for") {
+    Window window("fa_ai_panel_long");
+    for (int i = 0; i < 100; ++i) window.items.push_back(said(ChatItem::Kind::Assistant, std::string(4000, 'a')));
+    window.frame();
+    CHECK(window.panel.conversation().messages() < window.items.size());
+    CHECK_FALSE(window.still());
+    window.settle();
+    CHECK(window.panel.conversation().messages() == window.items.size());
+    CHECK(window.still());
+}
+
 TEST_CASE("the AI panel: a run at work asks for its few frames, and none once it ends") {
     Window window("fa_ai_panel_run");
     window.state.running = true;

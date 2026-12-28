@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -114,11 +115,13 @@ public:
     static constexpr std::size_t kShownResult = 3000;     // and of its result, and of the reasoning
     static constexpr std::size_t kCopyBytes = 8u << 20;   // of one copy
     static constexpr std::size_t kShownFiles = 8;         // of a change, then how many more
+    static constexpr std::size_t kSyncBytes = 128u << 10;  // a view reads this much of new messages at each build
 
     // Other words make the blocks that hold them again at the next sync().
     void set_labels(const AiLabels& labels);
-    // Reads what the chat's items hold now. What did not change is not read again.
-    void sync(const std::vector<ChatItem>& items);
+    // Reads what the chat's items hold now. What did not change is not read again. Messages it did not have yet are
+    // read until `budget` bytes of them went by (one at least): false when some are left for the next call.
+    bool sync(const std::vector<ChatItem>& items, std::size_t budget = std::numeric_limits<std::size_t>::max());
     // What is waited for, after the last message; the same ids keep their blocks.
     void set_asks(const std::vector<AiAsk>& asks);
     void clear();
