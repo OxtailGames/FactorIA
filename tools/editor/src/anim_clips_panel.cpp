@@ -235,7 +235,7 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
             label.dim = true;
             toolui::label(ui, key, label);
         };
-        declare_motion(ui);
+        declare_motion(ui, nodes_);
         // The popups and the drag in hand are about the clip shown.
         const auto give_up = [&] {
             newOpen_ = eventOpen_ = false;
@@ -1302,7 +1302,6 @@ void AnimClipsPanel::declare_event(toolui::Ui& ui) {
         if (u.eventEditing >= 0) {
             toolui::ButtonProps remove;
             remove.name = "editor.anim.delete"_k;
-            remove.style = toolui::ButtonStyle::Danger;
             const auto d = toolui::button(ui, "delete", remove);
             mark(nodes_, ui, "anim:event:delete", d.node);
             if (d.clicked) {

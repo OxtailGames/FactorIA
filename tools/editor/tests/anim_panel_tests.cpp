@@ -110,6 +110,7 @@ struct Rig {
         toolui::NodeDesc area;
         area.layout.height = 600.0f;
         area.layout.shrink = 0.0f;
+        area.input.keepsKeyboard = true;  // as its room in the dock
         ui.open("anim-area", area);
         ed->declare_animation_panel();
         ui.close();
@@ -216,8 +217,6 @@ TEST_CASE("the Animation panel: a drag moves a key in one undo step, Escape writ
     const Vec2 again = r.at("anim:key:0:100");
     r.press_at(again);
     r.release_at(again);
-    r.panel().focus();
-    r.frame();
     r.key(UiKey::Delete);
     CHECK(r.keys_of(0) == 4);
     CHECK(r.ed->undo_depth() == depth + 1);

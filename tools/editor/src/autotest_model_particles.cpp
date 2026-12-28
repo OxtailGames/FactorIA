@@ -872,7 +872,10 @@ void Editor::at_section_O3(AtScript& at) {
                          anim3d_.selection.begin()->channel == kChannelWeights && anim3d_.selection.begin()->ms > 500,
                      "...and the selection followed it, still a weights key");
         });
-        wait_until([this] { return at_shown("a3:keyvalue"); });
+        wait_until([this] {
+            atScrollTo_ = "a3:keyvalue";  // a small window hides it under the fold of the inspector
+            return at_shown("a3:keyvalue");
+        });
         // The slider of the picked key: a drag from its middle to the left sets a lower weight, one write on release.
         step(2, [this, os] {
             os->undo = undo_depth();
@@ -946,7 +949,10 @@ void Editor::at_section_O3(AtScript& at) {
             anim3d_.generateOutEdited = false;
         });
         click("a3:section:generate");
-        wait_until([this] { return at_shown("a3:generate") && at_enabled("a3:generate"); });
+        wait_until([this] {
+            atScrollTo_ = "a3:generate";  // under the fold of the inspector once its section is open
+            return at_shown("a3:generate") && at_enabled("a3:generate");
+        });
         click("a3:generate");
         wait_until([this, settled] {
             return anim3d_.model->is_open() && anim3d_.model->path() == "anim/hero_idle.anim.json" && settled();

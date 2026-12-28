@@ -152,6 +152,7 @@ struct ImageHost;        // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
 class ImagePanel;
+class Anim3DView;
 class AnimClipsPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
@@ -797,10 +798,14 @@ public:
     AnimClipsPanel& anim_clips();
     void declare_animation_panel();  // the panel's body in the dock
     void update_animation_panel();   // once a frame: playback and the pose
-    void draw_animation_bridge();    // the 3D and graph views, still drawn with ImGui
-    void track_animation();          // the autotest's names of the panel's controls
-    void anim_show_autorig();        // the panel, on its clips, at Auto-rig
+    void draw_animation_bridge();    // the node graph, still drawn with ImGui
+    Anim3DView& anim_view3d();       // the 3D mode (anim3d_view.h)
+    void track_anim_nodes(const std::vector<std::pair<std::string, std::string>>& nodes,
+                          const std::vector<std::pair<std::string, std::string>>& lists, bool plainKeys);
+    void track_animation();    // the autotest's names of the panel's controls
+    void anim_show_autorig();  // the panel, on its clips, at Auto-rig
     std::shared_ptr<AnimClipsPanel> animClips_;
+    std::shared_ptr<Anim3DView> anim3dView_;
     std::string animModesId_;  // the node of the 2D | 3D | Graph switch
     bool animImGui_ = false;   // what was declared leaves the room to ImGui
     void anim_refresh_owner();
@@ -941,13 +946,12 @@ public:
     void table_validate_edit_state();
     bool table_has_command(const char* name) const;
     TableUi table_;
-    // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
+    // Animation panel, 3D mode (anim3d_view.h, anim3d_editor.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
     // bone tools (a rotation gizmo, IK handles, mirror pose) and the generators. The rules are in anim3d_model.h: every edit is the anim3d.* / ik3d.key
     // call an AI would make, and its undo is an entry of the editor's stack (`{"$clip3d": {path, clip}}`: the arguments of anim3d.restore).
-    // The "Motion matching" section of the Animation panel and the two paths of the viewport (motion_debug.cpp): what anim3d.motion_debug says about the
-    // selected entity's MotionMatcher, read once per frame. `collapsedInEdit`: the section starts closed while the game is stopped (the 3D clip editor needs the room).
-    void draw_motion_debug_section(bool collapsedInEdit);
+    // The two paths of the viewport (motion_debug.cpp) and what the "Motion matching" section of the Animation panel
+    // lists (anim_forms.cpp): what anim3d.motion_debug says about the selected entity's MotionMatcher, once per frame.
     void draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
                                    const std::function<ImVec2(Vec3)>& project_world);
     bool refresh_motion_debug(
@@ -959,15 +963,7 @@ public:
         false;  // the game played when the section was last drawn (it opens on Play, closes on Stop)
     bool motionDebugOpen_ = false;  // the section was open the last time it was drawn (the autotest reads it)
     Entity motionDebugEntity_;
-    void
-    anim3d_prepare_window();  // before Begin: the first time the 3D mode shows, the panel leaves its dock and grows
-    void draw_animation_panel_3d();
-    void draw_anim3d_sheets();  // the filmstrip and the weights picture, in their own window
-    void anim3d_toolbar();
-    void anim3d_bone_list();
-    void anim3d_viewport();
-    void anim3d_dopesheet();
-    void anim3d_inspector();
+    void anim3d_prepare_window();  // the first time the 3D mode shows, the panel leaves its dock and grows
     Entity
     anim3d_spring_entity();  // the selected entity, or the nearest parent, that has a SpringBones (null when none)
     // The morph target names of the selected entity, or of the nearest parent, that has a MorphWeights (empty when none): the Shapes group lists them.
@@ -976,7 +972,6 @@ public:
     // The Shapes slider: sets the weight of `target` on the picked entity's MorphWeights, so the scene viewport shows it. An undoable
     // scene edit in Edit mode (the component is part of the scene); nothing in Play.
     void anim3d_preview_shape(const std::string& target, float value);
-    void anim3d_scan_lists();
     Anim3DModel& anim3d_ensure_model();
     bool open_anim3d_clip(const std::string& rel,
                           const std::string& rig = {});  // false and a toast when it does not load
@@ -987,10 +982,10 @@ public:
     void anim3d_show_filmstrip();
     void anim3d_show_weights();
     double anim3d_snap(double t) const;
-    Vec2 anim3d_time_point(double t) const;  // the ruler at time t (the autotest scrubs by it)
     Anim3DUi anim3d_;
     // The "Graph" tab of the Animation panel (anim_graph_panel.cpp).
     friend class AnimClipsPanel;
+    friend class Anim3DView;
     friend class AnimGraphPanel;
     AnimGraphPanel& anim_graph_panel();
     bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");

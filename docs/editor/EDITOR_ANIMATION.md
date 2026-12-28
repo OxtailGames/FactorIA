@@ -220,11 +220,13 @@ The mode switch at the top of the panel (**2D clips** / **3D bone clips**) turns
 it in this mode; a 2D clip still opens in the other one. The panel has four parts: the
 bone list, the viewport, the inspector and the dopesheet. It edits ONE clip at a time, with the rig the clip names (choose another in the rig
 menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene or an Animator, and no 3D clip edit marks the scene as changed.
+The bone list and the dopesheet build only the rows and keys in sight (keys closer than a pixel are one mark), so a long clip of a rig of
+hundreds of bones stays usable. A still panel draws nothing; playback stops when the panel is closed or behind another tab.
 
 - **Viewport.** The skinned model posed at the playhead, drawn by the software renderer of `model.preview` (the same picture on
   every machine, in a headless run too), with the rig's bones over it. Drag on empty space (or with the right button) to orbit, the wheel
-  zooms, **Ortho** and **Reset view** change the camera, **Bones** and **Mesh** hide a layer. Scrubbing (a click on the ruler), the
-  frame buttons and **Play** pose the model; Space plays and stops.
+  zooms, **Ortho** and **Reset view** change the camera, **Bones** and **Mesh** hide a layer. Scrubbing (the ruler) and
+  **Play** pose the model; Space plays and stops, and with the dopesheet focused Left / Right step one frame and Home goes to 0.
 - **Springs.** The **Springs** toggle next to **Mesh** plays the viewport with the spring simulation of the game
   (`SpringBones`, [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Spring bones"): the chain bones (hair, a tail, a cape,
   made by `rig.add_chain` or a template) swing behind the clip and settle when the playhead stops. The stiffness, damping and
@@ -256,14 +258,14 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   **Detect** finds them in the motion (it needs the rig). Each edit is one `anim3d.sync_markers` call and one undo step.
 - **Dopesheet.** The ruler, a lane for the clip's events and one row per bone and channel (`rot`, `pos`, `scl`, and `shape` for a morph target) under the
   bone list's order. Click a key to pick it (Shift-click adds or removes), drag to move the picked keys (one `anim3d.move_keys`, one
-  undo step; a move past the end lengthens the clip), Delete or **Delete keys** removes them. The interpolation menu (**linear**,
+  undo step; a move past the end lengthens the clip; Esc during the drag drops it), Delete or **Delete keys** removes them. The interpolation menu (**linear**,
   **step**, **bezier** and every `tween()` easing, `anim3d.set_interp`) applies to the picked keys. A double click on empty row space keys
-  the current pose of that track at that time. Ctrl+wheel zooms, Shift+wheel pans, **Fit** shows the whole clip, **Only the picked
-  bone** hides the other rows. Bars under the ruler mark the contacts the clip declares.
+  the current pose of that track at that time. The wheel moves over the rows (sideways with Shift or a touchpad), Ctrl+wheel (Cmd on
+  macOS) zooms the time, the middle button pans, **Fit** shows the whole clip, **Only the picked bone** hides the other rows. Bars under the ruler mark the contacts the clip declares.
 - **Shapes (morph targets).** When the model has morph targets (the `MorphWeights` of the selected entity or of its nearest parent) or the
   clip has `weights` tracks, a **Shapes** group at the top of the bone list shows each target by name, with its number of keys and its
   weight at the playhead. The group is a collapsing header named after the mesh node; it starts open for up to 8 targets and folded
-  for more (a face has dozens). While no track of the clip animates a target it is a slider (0 to 1, Ctrl+click to type a value outside
+  for more (a face has dozens). While no track of the clip animates a target it is a slider (0 to 1; click its number to type a value outside
   that range): it sets that weight on the picked entity's `MorphWeights`. That is a scene edit, not a preview: it marks the scene
   modified, is saved with the scene, and on a prefab instance it is an override of the prefab. It is one undo step per drag, and the
   slider always shows the weight the entity has (an undo, the inspector, the console or a script change it too). Nothing is
@@ -278,16 +280,16 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   it, else the first mesh node with morph targets in the picked entity's model (its `MeshRenderer.mesh`), else the first such node of
   the rig. When none is known, Key shape is disabled and its tooltip says why. A bone's key count in the list is its transform keys:
   the weights keys are counted on the shape's row. The pose at the playhead carries the weights (`Pose::weights`).
-- **Inspector.** *Bone* shows the picked bone's current rotation and position; *Key* edits the picked key's numbers (committed when
-  the field loses focus, `anim3d.set_keys`); *Clip* sets the duration, loop and ground speed (`anim3d.set_clip`); *Events* lists the clip's
+- **Inspector.** A column of folding sections beside the viewport. *Bone* shows the picked bone's current rotation and position;
+  *Key* edits the picked key's numbers (committed by Enter, by leaving the field or at the end of a drag, `anim3d.set_keys`); *Clip* sets the duration, loop and ground speed (`anim3d.set_clip`); *Events* lists the clip's
   events: add one at the playhead, rename, move (also by dragging its marker in the lane), edit its data and its game feel actions as JSON (`feel`, an object or an array; a wrong one is shown in red and nothing is
   written), remove (`anim3d.add_event` / `set_event` / `remove_event`).
 - **Generate a clip** (`anim3d.generate`) takes a kind (`walk`, `run`, `idle`, ...), the output file and optional parameters as a JSON
   object, writes the clip and opens it; Undo deletes it again. **Retarget to another rig** (`anim3d.retarget`) makes the clip for
   another baked rig. Both refuse to replace an existing file unless **replace the file if it exists** is on.
 - **Filmstrip and weights.** **Filmstrip** (`anim3d.preview` with `yaws` [-70, 0, 90]) draws the clip at six times from three angles into
-  the **Animation sheets** window; **Weights** (`skin3d.preview` of the rig document next to the baked rig, the picked bone only or
-  one colour per bone) shows how the mesh is skinned. A sheet is a picture made when the button was pressed: the window warns when
+  the middle of the panel, in place of the model (tabs **Filmstrip** and **Weights**, **Back to the model**); **Weights** (`skin3d.preview` of the rig document next to the baked rig, the picked bone only or
+  one colour per bone) shows how the mesh is skinned. A sheet is a picture made when the button was pressed: the panel warns when
   the clip has changed since, and only the button redraws it. The weights need the `*.rig.json` the rig was baked from.
 - **Undo.** Every write is a command (`anim3d.*`, `ik3d.key`), so it appears on the Console and an AI can make the same edit. Each
   returns the call that undoes it (`anim3d.restore` with the whole previous document and the clip's previous `provenance` record) and the panel puts it on the editor's undo

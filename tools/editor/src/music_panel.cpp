@@ -253,6 +253,7 @@ void MusicPanel::declare(toolui::Ui& ui, const MusicHost& host) {
     root.layout.padding(toolui::Space::X6);
     root.input.focus = true;
     root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;
     if (wantsFocus_) {
         ui.set_focus(rootId_);
         wantsFocus_ = false;

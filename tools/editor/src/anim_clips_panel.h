@@ -46,6 +46,8 @@ public:
     // ---- what the autotest reads
     const AnimNodes& nodes() const { return nodes_; }
     const AnimNodes& lists() const { return lists_; }  // prefix of the names, id of the drop down's list
+    // The motion matching section, which the 3D view shows too; `nodes` gets the names of its widgets.
+    void declare_motion(toolui::Ui& ui, AnimNodes& nodes);
     const std::vector<menus::Item>& menu() const { return menu_; }
     AnimSheet& sheet() { return sheet_; }
     bool sheet_shown() const { return sheetShown_; }
@@ -81,7 +83,6 @@ private:
     void declare_menu(toolui::Ui& ui);
     void declare_generate(toolui::Ui& ui);
     void declare_autorig(toolui::Ui& ui);
-    void declare_motion(toolui::Ui& ui);
     void build_rows();
     void node(const std::string& name, const std::string& id) { nodes_.emplace_back(name, id); }
     void toggle_play();

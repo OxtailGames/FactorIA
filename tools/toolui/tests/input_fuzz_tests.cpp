@@ -55,6 +55,7 @@ Spec random_spec(Dice& dice, int depth, int& budget) {
     in.motion = dice.one_in(12);
     in.passThrough = dice.one_in(20);
     in.shortcutScope = dice.one_in(10);
+    in.keepsKeyboard = dice.one_in(10);
     if (dice.one_in(10)) in.group = FocusGroup(1 + dice.roll(3));
     // One draw of the dice per statement: the order in which arguments are evaluated is the compiler's.
     if (dice.one_in(10)) {

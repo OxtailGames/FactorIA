@@ -632,6 +632,23 @@ TEST_CASE("toolui numbers: a host that refuses values out of range itself gets w
     CHECK(n.value == 10.0);
 }
 
+TEST_CASE("toolui numbers: a slider that takes what is typed past its track") {
+    Slide k;
+    k.props.max = 1.0;
+    k.props.limitsTyped = false;
+    Stage s([&](Ui& ui) { k.declare(ui, "v"); });
+    s.focus("v");
+    s.press(UiKey::Enter);
+    s.frame();
+    s.type("-0.5");
+    s.press(UiKey::Enter);
+    s.frame();
+    CHECK(k.value == -0.5);
+    CHECK(k.commits == 1);
+    s.press(UiKey::End);  // a key still keeps to the track
+    CHECK(k.value == 1.0);
+}
+
 TEST_CASE("toolui numbers: a vector that grows fits a column narrower than its natural width") {
     for (const float room : {120.0f, 400.0f}) {
         INFO(room);

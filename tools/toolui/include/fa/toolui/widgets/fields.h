@@ -99,6 +99,7 @@ struct SliderProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool limitsTyped = true;  // as of a number field: false lets a typed or set number go past the track's ends
 };
 // A track with its number beside it, which is a number field (drag it, or click to type). A press on the track goes
 // there and a drag follows (Shift: ten times finer); arrows, Page, Home and End as in a number field; Enter types.
