@@ -428,6 +428,11 @@ public:
         interceptor_ = std::move(interceptor);
     }
     bool has_interceptor() const { return interceptor_ != nullptr; }
+    // True when the interceptor sees calls of `name`: whoever would run it on another registry (a thread of its own)
+    // asks, so that what is around this registry's calls is not left out.
+    bool intercepts(std::string_view name) const {
+        return interceptor_ != nullptr && interceptor_->wants && interceptor_->wants(name);
+    }
 
 private:
     CommandResult call_intercepted(std::string_view name, const Json& args) const;

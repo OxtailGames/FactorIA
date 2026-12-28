@@ -216,4 +216,13 @@ private:
     size_t maxBytes_ = kMaxBytes;
 };
 
+// One gesture of many writes under one key (a brush stroke, a number being dragged): one undo step, which a cancel takes
+// back with everything it changed.
+struct EditGesture {
+    bool active = false, wrote = false;
+    std::string key;
+    UndoStack redoBefore;
+    bool dirtyBefore = false;
+};
+
 }  // namespace fa::editor

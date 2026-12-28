@@ -46,7 +46,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
-#include "vehicle_panel_model.h"
+#include "vehicle_section.h"
 #include "timebar_model.h"
 #include "dressup_ui.h"
 #include "editor_camera_ui.h"
@@ -309,22 +309,6 @@ struct UnsavedThing {
     std::function<void()> forget;  // drops it
 };
 
-// The Vehicle window (vehicle_panel.cpp) and what it keeps between frames.
-struct VehiclePanelState {
-    std::string vehicle;   // id of the vehicle shown
-    std::string followed;  // the selection the combo last followed
-    Entity ownEntity = kNullEntity;
-    std::shared_ptr<VehicleRecording> own;        // the recording the panel started, and stops
-    std::shared_ptr<VehicleRecording> recording;  // what the graphs show: kept after Stop
-    std::string recordingOf;                      // the id it is of
-    float seconds = 10.0f;                        // the window of the graphs
-    int wheelChannel = 0;
-    int curveWheel = 0;
-    std::map<std::string, VehicleEdits> edits;  // made while playing and not applied yet, by scene; never an empty one
-    Json report;                                // of reportOf, in reportScene
-    std::string reportOf, reportScene;
-};
-
 enum class AiAnswer : std::uint8_t;
 
 class Editor {
@@ -405,7 +389,11 @@ public:
     void play();
     void pause();
     void step_once();
-    void stop();
+    void stop(bool tellWaiting = true);  // false: the caller applies what was changed during Play right after
+    void tell_waiting_vehicle_changes();
+    void check_vehicle();          // "Check vehicle": the report of the section's vehicle, worked out on a thread
+    void vehicle_report_poll();    // every frame
+    void vehicle_report_settle();  // before a project is let go
 
     // ---------------------------------------------------------------- play sessions (play_session.cpp)
     // Play .. Stop is recorded (input, frame times, warnings/errors, F9 marks) and written to .factoria/sessions/<name>/ at Stop.
@@ -1336,17 +1324,22 @@ public:
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
-    // Bone tools (bone_tools.cpp; Panels > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
-    // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
-    // skin.set_weights and scene.set_component through edit_command.
-    void draw_bone_tools_panel();
-    bool bone_tools_active() const { return showBoneTools_ && bone_.tool != BoneTool::Off; }
+    // Bone tools (bone_tools.cpp; a section of the Inspector, bone_section.cpp): draw a bone chain by clicking, bind a
+    // sprite to bones, the weight colours of the selected bone and a brush to paint them, IK targets as handles. They call
+    // bones.create, skin.bind, skin.auto_weights, skin.set_weights and scene.set_component through edit_command.
+    void declare_bone_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void set_bone_tool(BoneTool tool);
+    bool bone_rig(Entity e);                 // the section is offered on it
+    bool bone_same_rig(Entity a, Entity b);  // an armed tool follows the selection from one to the other
+    void bone_end_gesture(bool cancel);      // a stroke or an IK drag; cancel takes it back
+    // Ends a gesture; `cancel` takes back its undo step, if it made one and it is still the last.
+    void end_edit_gesture(EditGesture& gesture, bool cancel);
+    bool bone_tools_active() const { return showInspector_ && bone_.tool != BoneTool::Off; }
     bool bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void bone_finish_chain();
     void bone_cancel_chain();
     bool bone_bind(std::string* error = nullptr);
-    void draw_bone_autorig_link();  // the button that opens the form in the Animation panel
     bool bone_autorig(std::string* error = nullptr);
     void rig2d_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a rig prefab file (rig2d.restore)
     bool bone_paint_at(Vec2 localPoint, bool firstOfStroke);
@@ -1542,10 +1535,14 @@ public:
     void set_tilemap_mode(TilemapMode mode);
     std::shared_ptr<ToolSections> toolSections_;
     // Spline tool (spline_tool.cpp; Panels > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
-    // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
-    void draw_spline_tool_panel();
+    // 2D and 3D. Every change is a scene.set_components on Spline.points through edit_command (a drag is one undo step).
+    void declare_spline_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void set_spline_editing(bool on);  // arms the tool, or gives it up
+    void spline_type_points(const std::string& id, const char* what, const Json& points);  // one gesture, one step
+    void spline_type_end(bool cancel);
+    void spline_end_gesture(SplineUi::Drag& drag, bool cancel);
     bool
-    spline_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selected entity has a Spline
+    spline_tool_active();  // "Edit points" is on, the Inspector shown, play stopped and the selected entity has a Spline
     bool spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin,
                           ImVec2 size);  // every spline's curve; the handles of the selected
@@ -1557,11 +1554,12 @@ public:
     bool spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err);
     std::string spline_edit_key(const std::string& id, const char* what);
     SplineUi spline_;
-    // Soft body tool (soft_body_tool.cpp; Panels > Soft body tool): move, add and remove the points of the selected SoftBody2D's
+    // Soft body tool (soft_body_tool.cpp; a section of the Inspector): move, add and remove the points of the selected SoftBody2D's
     // outline in the viewport. Every change is a scene.set_component through edit_command (one gesture, one undo step).
-    void draw_soft_tool_panel();
-    bool
-    soft_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selection has a SoftBody2D
+    void declare_soft_body_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void set_soft_editing(bool on);
+    void soft_tool_from_sprite(const std::string& id);
+    bool soft_tool_active();  // the tool is on, play is stopped and the selection has a SoftBody2D
     bool soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void soft_tool_keys();  // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
@@ -1693,28 +1691,33 @@ public:
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
     void draw_profiler_panel();
-    // The Vehicle window and the vehicle overlay of the viewport (vehicle_panel.cpp; the model has no ImGui).
-    void draw_vehicle_panel();
-    void draw_vehicle_apply();
-    bool apply_vehicle_edits();  // false: not all of them (a toast says why)
-    void draw_vehicle_graphs(const VehicleRecording* recording);
-    void draw_vehicle_wheels(Entity vehicle, const VehicleRecording* recording);
-    void draw_vehicle_curves(Entity vehicle);
-    void draw_vehicle_tune(Entity vehicle);
-    void draw_vehicle_report();
-    void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
+    // The Inspector's Vehicle section and the vehicle overlay of the viewport (vehicle_tool.cpp, vehicle_section.cpp).
+    void declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    Entity vehicle_of(Entity e);  // the Vehicle of a vehicle or of a wheel of it; else null
+    bool vehicle_section_in_sight();
     void update_vehicle_recording();
+    void vehicle_tune(const std::vector<std::string>& ids, const std::string& component, const std::string& field,
+                      float value);
+    void vehicle_tune_end(bool cancel);
+    bool apply_vehicle_edits();  // false: not all of them (a toast says why)
+    void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
     // Level generator window (level_gen_panel.cpp; the model, level_gen_model.h, has no ImGui).
     void draw_level_gen_panel();
     void draw_level_gen_preview(float height);
     LevelGenCaller level_gen_caller();
-    // Dress-up window (dressup_panel.cpp, docs/editor/EDITOR_DRESSUP.md): Panels > Dress-up dresses the selected entity's
-    // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` undo step.
+    // Dress-up (dressup_edit.cpp, docs/editor/EDITOR_DRESSUP.md): the Inspector's section of the selected entity's
+    // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` step.
     DressupCaller dressup_caller();
-    void draw_dressup_panel();
+    void declare_dressup_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     void dressup_refresh(const std::string& id, const CharacterAppearance& c);
-    bool dressup_set_fields(const std::string& what, const Json& fields);
-    bool dressup_bake_now(std::string* error = nullptr);
+    bool dressup_set_fields(const std::string& id, const std::string& what, const Json& fields, bool held);
+    std::optional<toolui::Thumbnail> dressup_picture(const std::string& item);
+    bool dressup_bake_start(const std::string& id, std::string* error = nullptr);
+    void dressup_bake_done(const struct FileCommandDone& done);
+    void dressup_bake_poll();
+    void dressup_bake_settle();  // before a project is let go: the bake ends, or is taken back
+    bool dressup_baking() const;
+    void update_dressup();                                 // every frame
     void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
     void level_gen_keep();
     void level_gen_save();
@@ -2192,7 +2195,7 @@ public:
     };
     bool showProbes_ = true;  // View button > Show light probes (and the Lightmap panel's checkbox)
     std::map<std::string, ProbeGizmoCache> probeGizmo_;
-    int probeCacheFrame_ = -1;
+    std::uint64_t probeCacheFrame_ = ~std::uint64_t{0};  // no frame yet
     int probeStaleGroups_ = 0;  // LightProbeGroups whose baked probes are not what the scene asks for now
     int probeGroupsBaked_ = 0;  // LightProbeGroups of the scene that match the baked file
     const ProbeSet* baked_probes_ = nullptr;
@@ -2295,12 +2298,9 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false, showSplineTool_ = false,
-         showWorldMap_ = false, showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
-    bool showVehicle_ = false;
+    bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;
-    bool showDressup_ = false;
     DressupUi dressup_;
     LevelGenSession levelGen_;
     LevelGenOptions levelGenOpt_;
@@ -3088,8 +3088,8 @@ public:
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_J3(AtScript& at);  // autotest_joints.cpp: the 3D joints of the viewport
     void at_section_WC(AtScript& at);  // autotest_canvas.cpp: the size handles of a WorldCanvas
-    void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle window
-    void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
+    void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle section
+    void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up section
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View button > Viewport view
     void at_section_CM(AtScript& at);  // autotest_editor_camera.cpp: the viewport's own camera
@@ -3110,7 +3110,9 @@ public:
     void agent_replaces(bool replaces);
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
     void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
-    void agent_reap();      // answers the calls given up
+    // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
+    void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
+    void agent_reap();  // answers the calls given up
     void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
     void agent_record_node(const std::string& name, const std::string& nodeId);
     void secret_item();  // after a password field: neither lists nor pictures show what it holds

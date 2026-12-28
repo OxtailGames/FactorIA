@@ -47,7 +47,7 @@ ImU32 probe_color(const ShL2& sh) {
 }  // namespace
 
 void Editor::refresh_probe_cache(Renderer& r) {
-    const int frame = ImGui::GetFrameCount();
+    const std::uint64_t frame = uiFrame_;
     if (frame == probeCacheFrame_) return;
     probeCacheFrame_ = frame;
     World& w = world();

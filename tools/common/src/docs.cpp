@@ -320,7 +320,7 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kUser, kEngineDev})},
         {"editor-foliage", "Editor pages: the foliage tool, a brush that paints and erases the instances of a Foliage.",
          aud({kUser, kEngineDev})},
-        {"editor-dressup", "Editor pages: the Dress-up window, dressing an entity from a character kit.",
+        {"editor-dressup", "Editor pages: the Dress-up section, dressing an entity from a character kit.",
          aud({kUser, kEngineDev})},
         {"editor-tilemap",
          "Editor pages: the Tilemap tool, painting tiles and logic values with a brush, line, rectangle, fill or "

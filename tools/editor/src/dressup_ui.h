@@ -1,7 +1,7 @@
-// The state of the Dress-up window (dressup_panel.cpp, docs/editor/EDITOR_DRESSUP.md): the view of the selected entity's
-// CharacterAppearance (dressup_model.h) and what the window needs from one frame to the next. Every change of the character is a
-// scene.set_component through Editor::edit_command (an undo step), every Bake a kit.compose with a `$kit` undo step. It lives inside
-// the Editor.
+// The state of the Inspector's Dress-up section (dressup_section.cpp, dressup_edit.cpp, docs/editor/EDITOR_DRESSUP.md):
+// the view of the selected entity's CharacterAppearance (dressup_model.h) and what the section needs from one build to
+// the next. Every change of the character is a scene.set_component through Editor::edit_command (an undo step), every
+// Bake a kit.compose with a `$kit` undo step. It lives inside the Editor.
 #pragma once
 
 #include <cstdint>
@@ -20,9 +20,11 @@ struct DressupUi {
     std::string viewKey;     // the entity and the component values `view` is for
     double viewAt = -100.0;  // files_due: when the kit file was last looked at
     std::uint64_t viewSeen = 0;
-    std::string entity;  // the entity the window showed last (`view` is of it when it has a CharacterAppearance)
-    std::string newKit;  // Dress this entity: the kit file typed or picked
-    int bakeAs = 0;      // 0 = sheet, 1 = prefab
+    std::uint64_t serial = 0;  // another one at every new `view`
+    std::string entity;        // the entity the section showed last
+    std::string slot;          // the slot whose pieces are shown ("" or unknown: the first)
+    std::string newKit;        // Dress this entity: the kit file typed or picked
+    int bakeAs = 0;            // 0 = sheet, 1 = prefab
     std::string bakeOut;
     bool bakeOutEdited = false;  // the user typed `bakeOut`: it is not made from the entity and the kit any more
     bool bakeOverwrite = false;

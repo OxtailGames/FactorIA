@@ -249,6 +249,12 @@ std::vector<std::string> command_touched_files(const std::string& name, const Js
             if (args.contains(k) && !reads(k)) add_path(out, args[k], projectDir);
         for (const char* k : {"paths", "files"})
             if (args.contains(k) && !reads(k)) add_path(out, args[k], projectDir);
+        // And every argument the schema says is written, whatever its name (kit.compose's "out").
+        if (inputSchema && inputSchema->is_object() && inputSchema->contains("properties") &&
+            (*inputSchema)["properties"].is_object())
+            for (const auto& [key, p] : (*inputSchema)["properties"].items())
+                if (p.is_object() && p.contains("x-fa-path") && p["x-fa-path"] == "write" && args.contains(key))
+                    add_path(out, args[key], projectDir);
         // scene.save with no path writes the open scene's file.
         if (name == "scene.save" && !args.contains("path")) add_path(out, Json(openScene), projectDir);
     } else if (name == "scene.save") {

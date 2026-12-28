@@ -101,15 +101,15 @@ V start_up(V tangent, V ref) {
 constexpr std::uint32_t kBoxLeafPieces = 16;  // pieces in a leaf of the box tree
 
 // The box tree over the pieces of the table (piece k = table[k] .. table[k + 1]): halves of the piece range, down to leaves of
-// kBoxLeafPieces. Children are made after their parent, so the root is 0 and no child is 0.
-void build_boxes(SplineCurve& c) {
+// `leaf`. Children are made after their parent, so the root is 0 and no child is 0.
+void build_boxes(SplineCurve& c, std::uint32_t leaf) {
     c.boxes.clear();
     if (c.table.size() < 2) return;
     struct Job {
         std::uint32_t node, first, count;
     };
     const std::uint32_t pieces = std::uint32_t(c.table.size() - 1);
-    c.boxes.reserve(std::size_t(pieces / (kBoxLeafPieces / 2)) + 2);
+    c.boxes.reserve(std::size_t(pieces / std::min(leaf / 2, pieces)) + 2);
     c.boxes.emplace_back();
     std::vector<Job> stack{{0, 0, pieces}};
     while (!stack.empty()) {
@@ -127,7 +127,7 @@ void build_boxes(SplineCurve& c) {
                 box.min[a] = std::min(box.min[a], c.table[k].pos[a]);
                 box.max[a] = std::max(box.max[a], c.table[k].pos[a]);
             }
-        if (j.count > kBoxLeafPieces) {
+        if (j.count > leaf) {
             const std::uint32_t half = j.count / 2;
             box.left = std::uint32_t(c.boxes.size());
             c.boxes.emplace_back();
@@ -142,12 +142,13 @@ void build_boxes(SplineCurve& c) {
 
 }  // namespace
 
-SplineCurve build_spline_curve(const Spline& spline) {
+SplineCurve build_spline_curve(const Spline& spline, SplineDetail detail) {
     return build_spline_curve(spline_points_from_json(spline.points, spline.width), spline.closed, spline.space,
-                              spline.up);
+                              spline.up, detail);
 }
 
-SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool closed, SplineSpace space, Vec3 upIn) {
+SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool closed, SplineSpace space, Vec3 upIn,
+                               SplineDetail detail) {
     SplineCurve c;
     const std::size_t n = std::min(pointsIn.size(), std::size_t(kSplineMaxPoints));
     c.points.assign(pointsIn.begin(), pointsIn.begin() + std::ptrdiff_t(n));
@@ -209,7 +210,9 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
             return det::f64::atan2(length_of(cross(a, b)), dot(a, b));
         };
         const double turn = angle_between(h1 - p1, h2 - h1) + angle_between(h2 - h1, p2 - h2);
-        pieces[s] = int(std::clamp(std::max(std::ceil(poly / 0.25), std::ceil(turn / 0.02)), 8.0, 256.0));
+        const double coarse = detail == SplineDetail::Full ? 1.0 : 2.0;  // Preview: pieces twice as long
+        pieces[s] = int(std::clamp(std::max(std::ceil(poly / (0.25 * coarse)), std::ceil(turn / (0.02 * coarse))),
+                                   8.0 / coarse, 256.0 / coarse));
     }
 
     // the table: positions and arc lengths
@@ -285,10 +288,12 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
         V ref = to_v(upIn);
         ref = unit_or(ref, V{0.0, 1.0, 0.0});
         up[0] = start_up(tangents[0], ref);
-        for (std::size_t k = 0; k + 1 < total; ++k)
+        const bool carried = detail == SplineDetail::Full;
+        for (std::size_t k = 1; !carried && k < total; ++k) up[k] = start_up(tangents[k], ref);
+        for (std::size_t k = 0; carried && k + 1 < total; ++k)
             up[k + 1] =
                 carry_frame(to_v(c.table[k].pos), tangents[k], up[k], to_v(c.table[k + 1].pos), tangents[k + 1]);
-        if (c.closed && c.length > kTinyLength) {
+        if (carried && c.closed && c.length > kTinyLength) {
             // the frame came back turned by phi about the tangent: spread -phi over the arc length so the ends meet
             const V t0 = tangents[0];
             const V nEnd = unit_or(up[total - 1] - t0 * dot(up[total - 1], t0), up[0]);
@@ -301,7 +306,7 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
         c.table[k].tangent = to_vec3(tangents[k]);
         c.table[k].up = to_vec3(up[k]);
     }
-    build_boxes(c);
+    build_boxes(c, detail == SplineDetail::Full ? kBoxLeafPieces : std::numeric_limits<std::uint32_t>::max());
     return c;
 }
 

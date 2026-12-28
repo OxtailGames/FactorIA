@@ -728,7 +728,8 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
                              "examples:create",
                              "tbl:force",
                              "anim:gen:overwrite",
-                             "dressup:overwrite",
+                             "dress:overwrite",
+                             "dress:bake-replace",
                              "a3:genreplace"}) {
         CAPTURE(name);
         CHECK(agent_access(name).person);
@@ -762,15 +763,25 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CAPTURE(std::string(id));
         CHECK(agent_node_access("editor/dock/panel/animation/area/clips/" + std::string(id), {}, false, false).person);
     }
-    // The Terrain, Foliage and Tilemap sections of the Inspector answer by their names, as their windows did: the brushes
+    // The tool sections of the Inspector answer by their names, as their windows did: the brushes
     // are anybody's (the one that erases too: it is a mode), and Clear asks by a second press.
     const std::string section = "editor/dock/panel/inspector/body/section-foliage/tool-keys/foliage/";
-    for (const char* name : {"ter:mode:sculpt", "ter:holes:cut", "fol:mode:add", "fol:mode:remove", "fol:scatter",
-                             "fol:clear", "tm:mode:eraser", "tm:palette", "tm:layer:0"}) {
+    for (const char* name : {"ter:mode:sculpt",  "ter:holes:cut",   "fol:mode:add",
+                             "fol:mode:remove",  "fol:scatter",     "fol:clear",
+                             "tm:mode:eraser",   "tm:palette",      "tm:layer:0",
+                             "spl:editing",      "spl:closed",      "spl:row:0",
+                             "spl:delete",       "bone:tool:chain", "bone:bind",
+                             "bone:autoweights", "veh:head:tune",   "veh:tune:Vehicle.finalDrive",
+                             "veh:apply",        "veh:check"}) {
         CAPTURE(name);
         const AgentAccess access = agent_node_access(section + "x", name, true, false);
         CHECK(access.classified);
         CHECK_FALSE(access.person);
+    }
+    // Forgetting the values changed while the game ran is the person's.
+    for (const char* name : {"veh:discard", "veh:discard:yes", "veh:discard:scenes/other.scene.json"}) {
+        CAPTURE(name);
+        CHECK(agent_node_access(section + "x", name, true, false).person);
     }
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one/close", {}, true, false).person);
@@ -863,7 +874,8 @@ TEST_CASE("editor.ui: every name a panel records is classified") {
                                << "tools/editor/src/agent_ui_person.cpp (an agent's, or why it is the person's)");
         }
     }
-    CHECK(seen > 800);
+    // The expression still finds the names. They go down as ImGui panels, which named a widget at each call, are ported.
+    CHECK(seen > 500);
 }
 
 TEST_CASE("editor.ui.press: refused by the classification, the capabilities and what is under the pointer") {

@@ -108,6 +108,7 @@ struct CurveEditorProps {
     bool snapValues = false;         // and on the lines of the grid of values (Alt: not)
     std::optional<double> playhead;  // a line at this time
     bool fields = true;              // the number fields and the mode of the selected keys under the picture
+    bool takesWheel = true;          // false: the wheel scrolls what holds the editor, and neither zooms nor pans
     // A band under the ruler of the times for the host to draw (markers, a gradient, a waveform): `area` is in pixels
     // of the canvas, painter.transform() says where a time is. `stripRevision` changes when what it draws does.
     std::function<void(CanvasPainter& painter, const Rect& area)> strip;

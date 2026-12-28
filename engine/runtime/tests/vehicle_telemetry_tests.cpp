@@ -7,9 +7,11 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <locale>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/fs.h"
@@ -541,4 +543,18 @@ TEST_CASE("vehicle.tune_report calls no preset broken") {
         const Json report = report_of(car_node(car));
         CHECK(report["ok"] == true);
     }
+}
+
+TEST_CASE("vehicle_tune_prepare: the drives hold copies, and give the command's report on another thread") {
+    Drive d({ground_node(), car_node({})});
+    const Json command = d.call("vehicle.tune_report", Json::object({{"entity", "car"}}));
+    World& world = d.world();
+    const Engine::Impl& engine = d.e.runtime_impl();
+    const std::function<Json()> drive =
+        vehicle_tune_prepare(world, world.find_by_id("car"), engine.project.surfaces,
+                             {static_cast<float>(engine.fixedDt), engine.project.pixelsPerMeter});
+    world.destroy(world.find_by_id("car"));
+    Json report;
+    std::thread([&] { report = drive(); }).join();
+    CHECK(report == command);
 }

@@ -207,6 +207,7 @@ ListResult grid(Ui& ui, std::string_view key, const GridProps& props) {
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
+    spec.panelKeys = props.panelKeys;
     spec.name = props.name;
     spec.placeholder = props.placeholder;
     spec.drag = &props.drag;

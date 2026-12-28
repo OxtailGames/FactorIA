@@ -1,6 +1,6 @@
-// The Terrain, Foliage and Tilemap tools in the Inspector: a section for each, shown when one entity with that component is
-// selected, the menu entries and shortcuts that go to it, and when an armed tool is given up. What a tool does in the
-// viewport is its own file (terrain_tool.cpp, foliage_tool.cpp, tilemap_tool.cpp).
+// The viewport tools in the Inspector: a section for each, shown when what it works on is selected, the menu entries and
+// shortcuts that go to it, and when an armed tool is given up. What a tool does in the viewport is its own file
+// (terrain_tool.cpp, foliage_tool.cpp, tilemap_tool.cpp, spline_tool.cpp, bone_tools.cpp, soft_body_tool.cpp).
 
 #include "tool_sections.h"
 
@@ -10,6 +10,10 @@
 
 #include "editor_internal.h"
 #include "fa/scene/components.h"
+#include "fa/scene/spline.h"
+#include "fa/scene/spline_junction.h"
+#include "fa/scene/spline_mesh.h"
+#include "fa/scene/vehicle.h"
 #include "inspector_drawers.h"
 #include "inspector_view.h"
 #include "shell.h"
@@ -40,6 +44,11 @@ const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
         {"terrainTool", "terrain", "editor.terrain.title"_k, "editor.terrain.about"_k, toolui::Icon::Link},
         {"foliageTool", "foliage", "editor.foliage.title"_k, "editor.foliage.about"_k, toolui::Icon::Duplicate},
         {"tilemapTool", "tilemap", "editor.tilemap.title"_k, "editor.tilemap.about"_k, toolui::Icon::Grid},
+        {"splineTool", "spline", "editor.spline.title"_k, "editor.spline.about"_k, toolui::Icon::Link},
+        {"boneTools", "bones", "editor.bone.title"_k, "editor.bone.about"_k, toolui::Icon::Move},
+        {"vehicle", "vehicle", "editor.vehicle.title"_k, "editor.vehicle.about"_k, toolui::Icon::Settings},
+        {"softTool", "softbody", "editor.softbody.title"_k, "editor.softbody.about"_k, toolui::Icon::Entity},
+        {"dressup", "dressup", "editor.dressup.title"_k, "editor.dressup.about"_k, toolui::Icon::Image},
     }};
     return entries;
 }
@@ -52,6 +61,14 @@ bool Editor::tool_applies(ToolKind kind, Entity e) {
         case ToolKind::Terrain: return world().has<Terrain3D>(e);
         case ToolKind::Foliage: return world().has<Foliage>(e);
         case ToolKind::Tilemap: return world().has<Tilemap>(e);
+        case ToolKind::Spline: return world().has<Spline>(e);
+        case ToolKind::Bone: return bone_rig(e);
+        case ToolKind::Vehicle: return !vehicle_of(e).is_null();
+        case ToolKind::SoftBody: return world().has<SoftBody2D>(e);
+        // (and an entity that wears nothing yet, when the section was opened by name for it)
+        case ToolKind::DressUp:
+            return world().has<CharacterAppearance>(e) ||
+                   (toolSections_ && toolSections_->dressup.openedFor == world().id_of(e));
     }
     return false;
 }
@@ -61,6 +78,11 @@ bool Editor::tool_armed(ToolKind kind) const {
         case ToolKind::Terrain: return terrain_.mode != TerrainMode::Off;
         case ToolKind::Foliage: return foliage_.mode != FoliageMode::Off;
         case ToolKind::Tilemap: return tilemap_.mode != TilemapMode::Off;
+        case ToolKind::Spline: return spline_.editing;
+        case ToolKind::Bone: return bone_.tool != BoneTool::Off;
+        case ToolKind::Vehicle: return false;
+        case ToolKind::SoftBody: return softTool_.editing;
+        case ToolKind::DressUp: return false;
     }
     return false;
 }
@@ -82,13 +104,28 @@ void Editor::disarm_tool(ToolKind kind) {
             tilemap_.mode = TilemapMode::Off;
             tilemap_.paletteDragFrom = tilemap_.paletteDragTo = -1;
             break;
+        case ToolKind::Spline:
+            spline_end_drag(false);
+            spline_.editing = false;
+            break;
+        case ToolKind::Bone:
+            bone_end_gesture(false);
+            bone_cancel_chain();
+            bone_.tool = BoneTool::Off;
+            break;
+        case ToolKind::Vehicle: break;
+        case ToolKind::SoftBody:
+            soft_tool_end_drag(false);
+            softTool_.editing = false;
+            break;
+        case ToolKind::DressUp: break;
     }
     if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
 }
 
 // One tool of the viewport at a time: the other sections' tools and the tools of the other panels are left.
 void Editor::arm_tool(ToolKind kind) {
-    for (const ToolKind other : {ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap})
+    for (const ToolKind other : kToolKindList)
         if (other != kind && tool_armed(other)) disarm_tool(other);
     if (voxel_.toolMode != VoxelToolMode::Off) {
         voxel_tool_cancel();
@@ -96,8 +133,6 @@ void Editor::arm_tool(ToolKind kind) {
     }
     level_.toolMode = LevelToolMode::Off;
     // Only of a tool that has the viewport: a closed panel keeps its switch for when it is opened again.
-    if (spline_tool_active()) spline_.editing = false;
-    if (soft_tool_active()) softTool_.editing = false;
     if (worldmap_tool_active()) worldMap_.paint3d = false;
     if (toolSections_) {
         toolSections_->armedFor[index_of(kind)] = selection_peek().primary();
@@ -111,10 +146,18 @@ std::uint32_t Editor::other_viewport_tools() {
     if (level_.toolMode != LevelToolMode::Off) bits |= 2u;
     if (worldmap_tool_active()) bits |= 4u;
     if (scene_paint_active()) bits |= 8u;
-    if (spline_tool_active()) bits |= 16u;
-    if (soft_tool_active()) bits |= 32u;
-    if (bone_tools_active()) bits |= 64u;
     return bits;
+}
+
+void Editor::end_edit_gesture(EditGesture& g, bool cancel) {
+    const bool takeBack =
+        g.active && g.wrote && cancel && play_ == PlayState::Edit && lastEditKey_ == g.key && !undo_.empty();
+    g.active = false;
+    if (!takeBack) return;
+    undo();
+    redo_ = std::move(g.redoBefore);
+    dirty_ = g.dirtyBefore;
+    lastEditKey_.clear();
 }
 
 void Editor::set_terrain_mode(TerrainMode mode) {
@@ -179,6 +222,11 @@ void Editor::cancel_strokes_on_focus_loss() {
     if (terrain_stroke_active()) terrain_stroke_cancel();
     if (foliage_stroke_active()) foliage_stroke_cancel();
     if (tilemap_stroke_active()) tilemap_stroke_cancel();
+    spline_end_drag(true);
+    spline_type_end(false);
+    soft_tool_end_drag(true);
+    bone_end_gesture(true);
+    vehicle_tune_end(false);
 }
 
 void Editor::update_tool_sections() {
@@ -190,21 +238,26 @@ void Editor::update_tool_sections() {
     const bool anotherTaken = (others & ~s.otherTools) != 0;
     s.otherTools = others;
 
-    const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active();
+    const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
+                           spline_.drag.active || softTool_.drag.active || bone_.gesture.active;
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
     const Selection& selection = selection_peek();
-    for (const ToolKind kind : {ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap}) {
+    for (const ToolKind kind : kToolKindList) {
         std::string& armed = s.armedFor[index_of(kind)];
         if (!tool_armed(kind)) {
             armed.clear();
             continue;
         }
         const std::string id = selection.size() == 1 ? selection.primary() : std::string();
-        const bool fits = !id.empty() && tool_applies(kind, selected());
+        // The bone tools go along from one part of a rig to another.
+        const bool fits = !id.empty() && (kind == ToolKind::Bone ? armed.empty() || armed == id ||
+                                                                       bone_same_rig(w.find_by_id(armed), selected())
+                                                                 : tool_applies(kind, selected()));
         // Closing the Inspector gives the tool up, as closing its window did (another tab on top does not).
-        if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits || (!armed.empty() && armed != id)) {
+        if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits ||
+            (kind != ToolKind::Bone && !armed.empty() && armed != id)) {
             disarm_tool(kind);
             continue;
         }
@@ -212,12 +265,37 @@ void Editor::update_tool_sections() {
         if (escape && !strokeNow && !s.strokeSeen) {  // an Escape during a stroke only takes the stroke back
             if (kind == ToolKind::Terrain && terrain_.pickingHeight)
                 terrain_.pickingHeight = false;
+            else if (kind == ToolKind::Spline && spline_.selected >= 0)
+                spline_.selected = -1;  // the first Escape lets go of the point
+            else if (kind == ToolKind::SoftBody && softTool_.selected >= 0)
+                softTool_.selected = -1;
+            else if (kind == ToolKind::Bone && !bone_.chain.empty())
+                bone_cancel_chain();  // the first Escape forgets the chain being drawn
             else
                 disarm_tool(kind);
         }
     }
-    s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active();
+    s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
+                   spline_.drag.active || softTool_.drag.active || bone_.gesture.active;
     note_foliage_instances();
+    // A number of a point being typed or dragged ends with what it was for, and is one undo step however long it rests.
+    if (spline_.typed.active) {
+        if (play_ != PlayState::Edit || selection.primary() != spline_.typed.id)
+            spline_type_end(false);
+        else if (lastEditKey_ == spline_.typed.key)
+            lastEditTime_ = time_;
+    }
+    if (vehiclePanel_.typed.active) {
+        const Entity tuned = vehicle_of(selected());
+        if (tuned.is_null() || w.id_of(tuned) != vehiclePanel_.vehicle)
+            vehicle_tune_end(false);
+        else if (lastEditKey_ == vehiclePanel_.typed.key)
+            lastEditTime_ = time_;
+    }
+    update_vehicle_recording();
+    vehicle_report_poll();
+    update_dressup();
+    if (!s.dressup.openedFor.empty() && selection.primary() != s.dressup.openedFor) s.dressup.openedFor.clear();
 
     // What the sections show and nothing else would build them again for.
     std::size_t shown = 0;
@@ -256,11 +334,48 @@ void Editor::update_tool_sections() {
     mix(shown, m.error);
     mix(shown, m.notice);
     const Entity e = selected();
+    mix(shown, static_cast<std::size_t>(spline_.selected + 1));
+    mix(shown, static_cast<std::size_t>(spline_.editing ? 1 : 0));
+    mix(shown, static_cast<std::size_t>(spline_.edits + spline_.drags));
+    mix(shown, spline_.note);
+    mix(shown, static_cast<std::size_t>(softTool_.selected + 1));
+    mix(shown, static_cast<std::size_t>(softTool_.editing ? 1 : 0));
+    mix(shown, static_cast<std::size_t>(softTool_.edits + softTool_.drags));
+    if (!e.is_null() && w.has<SoftBody2D>(e)) mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
+    if (!e.is_null() && (w.has<Spline>(e) || w.has<SplineMesh>(e) || w.has<SplineJunction>(e)))
+        mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
     if (selection.size() == 1 && !e.is_null() && w.has<Terrain3D>(e))
         if (const std::shared_ptr<TerrainHeights> h = w.terrain().find(e)) {
             mix(shown, h->undo_depth());
             mix(shown, static_cast<std::size_t>(h->any_unsaved() ? 1 : 0));
         }
+    const BoneUi& b = bone_;
+    mix(shown, static_cast<std::size_t>(b.tool));
+    mix(shown, static_cast<std::size_t>(b.mode));
+    mix(shown, static_cast<std::size_t>(b.boneIndex));
+    mix(shown, static_cast<std::size_t>(b.strokes));
+    mix(shown, b.chain.size());
+    mix(shown, b.chainParent);
+    mix(shown, b.bindRoot);
+    mix(shown, b.skinId);
+    mix(shown, b.radius);
+    mix(shown, b.strength);
+    mix(shown, b.error);
+    mix(shown, s.armedFor[index_of(ToolKind::Bone)]);
+    if (const Entity vehicle = vehicle_of(e); !vehicle.is_null()) {
+        mix(shown, static_cast<std::size_t>(play_));
+        mix(shown, static_cast<std::size_t>(w.entity_revision(vehicle)));
+        mix(shown, scenePath_);
+        for (const auto& [scene, edits] : vehiclePanel_.edits) {
+            mix(shown, scene);
+            mix(shown, edits.count());
+        }
+    }
+    // What another panel or an Undo changed of the character.
+    if (!e.is_null() && w.has<CharacterAppearance>(e)) {
+        mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
+        mix(shown, static_cast<std::size_t>(files_revision()));
+    }
     const bool changed = shown != s.shown;
     s.shown = shown;
 
@@ -296,30 +411,63 @@ bool Editor::open_tool_section(std::string_view id) {
     if (found == entries.end()) return false;
     const auto kind = static_cast<ToolKind>(found - entries.begin());
     if (!engine_ || !toolSections_) return true;
-    if (play_ != PlayState::Edit) {
-        notify(kind == ToolKind::Terrain   ? "Stop the game to edit the terrain: the brush changes the scene."
-               : kind == ToolKind::Foliage ? "Stop the game to paint foliage: the brush changes the scene."
-                                           : "Stop the game to paint tiles: the tool changes the scene.",
-               1);
+    if (play_ != PlayState::Edit && kind != ToolKind::Vehicle && kind != ToolKind::DressUp) {
+        const char* why = "Stop the game to paint tiles: the tool changes the scene.";
+        if (kind == ToolKind::Bone) why = "Stop the game to edit bones: the tools change the scene.";
+        if (kind == ToolKind::Terrain) why = "Stop the game to edit the terrain: the brush changes the scene.";
+        if (kind == ToolKind::Foliage) why = "Stop the game to paint foliage: the brush changes the scene.";
+        if (kind == ToolKind::Spline) why = "Stop the game to edit the spline: the tool changes the scene.";
+        if (kind == ToolKind::SoftBody) why = "Stop the game to edit the outline: the tool changes the scene.";
+        notify(why, 1);
         return true;
     }
     World& w = world();
+    if (kind == ToolKind::Bone) {  // any entity: bones hang from whatever is selected
+        if (selection_peek().size() != 1 || selected().is_null()) {
+            notify("Select the entity the bones hang from (or the sprite to bind): the bone tools are a section of its "
+                   "Inspector.",
+                   1);
+            return true;
+        }
+        bone_.openedFor = selection_peek().primary();
+    }
+    // One entity selected: it can be dressed, whether it wears anything or not.
+    if (kind == ToolKind::DressUp && selection_peek().size() == 1 && !selected().is_null())
+        toolSections_->dressup.openedFor = selection_peek().primary();
     if (selection_peek().size() != 1 || !tool_applies(kind, selected())) {
         std::vector<Entity> with;
         switch (kind) {
             case ToolKind::Terrain: w.each<Terrain3D>([&](Entity e, Terrain3D&) { with.push_back(e); }); break;
             case ToolKind::Foliage: w.each<Foliage>([&](Entity e, Foliage&) { with.push_back(e); }); break;
             case ToolKind::Tilemap: w.each<Tilemap>([&](Entity e, Tilemap&) { with.push_back(e); }); break;
+            case ToolKind::Spline: w.each<Spline>([&](Entity e, Spline&) { with.push_back(e); }); break;
+            case ToolKind::Bone: break;  // (every entity will do: it has one by now)
+            case ToolKind::Vehicle: w.each<Vehicle>([&](Entity e, Vehicle&) { with.push_back(e); }); break;
+            case ToolKind::SoftBody: w.each<SoftBody2D>([&](Entity e, SoftBody2D&) { with.push_back(e); }); break;
+            case ToolKind::DressUp:
+                w.each<CharacterAppearance>([&](Entity e, CharacterAppearance&) { with.push_back(e); });
+                break;
         }
         if (with.size() != 1) {
-            const char* what = kind == ToolKind::Terrain
-                                   ? "a Terrain3D component (terrain.create makes one). The brush works in the "
-                                     "viewport on the selected terrain."
-                               : kind == ToolKind::Foliage
-                                   ? "a Foliage component (a terrain with a Foliage on it works too). The brush works "
-                                     "in the viewport on the ground of the selected Foliage."
-                                   : "a Tilemap component (a layer of a map). The tool paints the selected layer in "
-                                     "the viewport.";
+            const char* what = "a Tilemap component (a layer of a map). The tool paints the selected layer in "
+                               "the viewport.";
+            if (kind == ToolKind::Terrain)
+                what = "a Terrain3D component (terrain.create makes one). The brush works in the viewport on the "
+                       "selected terrain.";
+            if (kind == ToolKind::Foliage)
+                what = "a Foliage component (a terrain with a Foliage on it works too). The brush works in the "
+                       "viewport on the ground of the selected Foliage.";
+            if (kind == ToolKind::Spline)
+                what = "a Spline component (add one in the Inspector or with scene.add_component). The tool edits its "
+                       "points in the viewport.";
+            if (kind == ToolKind::Vehicle)
+                what = "a Vehicle component (vehicle.create makes one, from a model or from nothing). Its section of "
+                       "the Inspector graphs, tunes and checks it.";
+            if (kind == ToolKind::SoftBody)
+                what = "a SoftBody2D component (Hierarchy > Create soft body makes one). The tool edits its outline in "
+                       "the viewport.";
+            if (kind == ToolKind::DressUp)
+                what = "a CharacterAppearance component. To dress another entity, select it and open Dress-up again.";
             notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
             return true;
         }
@@ -342,6 +490,17 @@ bool Editor::open_tool_section(std::string_view id) {
             s.tilemap.open();
             set_tilemap_mode(tilemap_.lastMode);
             break;
+        case ToolKind::Spline:
+            s.spline.open();
+            set_spline_editing(true);
+            break;
+        case ToolKind::Bone: s.bones.open(); break;  // no mode on its own: the three are unlike
+        case ToolKind::Vehicle: s.vehicle.open(); break;
+        case ToolKind::DressUp: s.dressup.section.open(); break;
+        case ToolKind::SoftBody:
+            s.softBody.open();
+            set_soft_editing(true);
+            break;
     }
     shell_->ui().invalidate();
     wake_in(0.0, "inspector");
@@ -350,8 +509,10 @@ bool Editor::open_tool_section(std::string_view id) {
 
 // After a build: the section asked for is scrolled to as soon as it is in the tree.
 void Editor::reveal_tool_section(const std::string& bodyId) {
-    if (!toolSections_ || toolSections_->reveal.empty() || !shell_) return;
+    if (!toolSections_ || !shell_) return;
     ToolSections& s = *toolSections_;
+    s.bodyId = bodyId;
+    if (s.reveal.empty()) return;
     toolui::Ui& ui = shell_->ui();
     const std::string node = bodyId + "/section-" + s.reveal;
     bool done = false;
@@ -383,8 +544,16 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
         section.id = id;
         section.order = -1;
         section.applies = [this, kind](const InspectorSelection& selection) {
-            return selection.ids.size() == 1 && engine_ &&
-                   tool_applies(kind, world().find_by_id(selection.ids.front()));
+            if (selection.ids.size() != 1 || !engine_) return false;
+            const Entity e = world().find_by_id(selection.ids.front());
+            if (kind == ToolKind::Spline && !e.is_null() &&
+                (world().has<SplineMesh>(e) || world().has<SplineJunction>(e)))
+                return true;
+            // (an armed bone tool stays offered wherever in its rig the selection went)
+            if (kind == ToolKind::Bone && tool_armed(kind) && toolSections_ &&
+                toolSections_->armedFor[index_of(kind)] == selection.ids.front())
+                return !e.is_null();
+            return tool_applies(kind, e);
         };
         section.draw = [draw = std::move(draw)](toolui::Ui& ui, InspectorHost& host,
                                                 const InspectorSelection& selection) {
@@ -407,6 +576,22 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
     });
     add("tilemap", ToolKind::Tilemap, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
         declare_tilemap_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    // Also of what follows a spline: its points are another entity's.
+    add("spline", ToolKind::Spline, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_spline_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("bones", ToolKind::Bone, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_bone_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("vehicle", ToolKind::Vehicle, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_vehicle_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("softbody", ToolKind::SoftBody, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_soft_body_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("dressup", ToolKind::DressUp, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_dressup_section(ui, host, sel.ids.front(), sel.playing);
     });
 }
 
@@ -574,6 +759,79 @@ void Editor::declare_tilemap_section(toolui::Ui& ui, InspectorHost& host, const 
     h.named = names_of(host);
     s.tilemap.declare(ui, h);
     if (s.pictures.busy()) wake_in(0.02, "inspector");
+}
+
+void Editor::set_spline_editing(bool on) {
+    if (!on) {
+        disarm_tool(ToolKind::Spline);
+        return;
+    }
+    arm_tool(ToolKind::Spline);
+    spline_.editing = true;
+}
+
+void Editor::declare_spline_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
+    if (!toolSections_) return;
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    if (e.is_null()) return;
+    SplineHost h;
+    h.state = &spline_;
+    h.playing = playing;
+    h.id = id;
+    h.name = w.info(e).name;
+    if (const Spline* sp = w.get<Spline>(e)) {
+        spline_.select_owner(id);
+        const SplineUi::Cached* built = spline_cached(e);
+        h.spline = sp;
+        h.curve = &built->curve;
+        h.revision = built->revision;
+        spline_.note = built->editable ? std::string() : spline_not_editable_text();
+    } else {
+        const auto use = [&](Entity of) {
+            if (!of.is_null() && w.has<Spline>(of)) h.uses.push_back({w.id_of(of), w.info(of).name});
+        };
+        if (const SplineMesh* mesh = w.get<SplineMesh>(e)) use(mesh->spline);
+        if (const SplineJunction* junction = w.get<SplineJunction>(e); junction && junction->arms.is_array())
+            for (const Json& arm : junction->arms)
+                if (arm.is_object() && arm.contains("spline") && arm["spline"].is_string())
+                    use(w.find(arm["spline"].get_ref<const std::string&>()));
+    }
+    // The lambdas run during this build, while `id` stands.
+    h.points = [this, &id]() -> const Json& {
+        static const Json none = Json::array();
+        const Spline* now = world().get<Spline>(world().find_by_id(id));
+        return now ? now->points : none;
+    };
+    h.setEditing = [this](bool on) {
+        set_spline_editing(on);
+        shell_->ui().invalidate();
+    };
+    h.setField = [this, &id](const char* field, const Json& value) {
+        std::string err;
+        if (edit_command(spline_edit_key(id, field), "scene.set_component", field_edit_args(id, "Spline", field, value),
+                         &err)
+                .ok)
+            ++spline_.edits;
+        else
+            notify(std::format("Could not change {}: {}", field, err), 2);
+        shell_->ui().invalidate();
+    };
+    h.setPoints = [this, &id](const char* what, const Json& points) {
+        std::string err;
+        const bool done = spline_write(id, spline_edit_key(id, what), points, &err);
+        if (done) ++spline_.edits;
+        shell_->ui().invalidate();
+        return done;
+    };
+    h.typePoints = [this, &id](const char* what, const Json& points) { spline_type_points(id, what, points); };
+    h.typeEnd = [this](bool cancel) { spline_type_end(cancel); };
+    h.show = [this](const std::string& other) {
+        select_id(other);
+        shell_->ui().invalidate();
+    };
+    h.named = names_of(host);
+    toolSections_->spline.declare(ui, h);
 }
 
 }  // namespace fa::editor
