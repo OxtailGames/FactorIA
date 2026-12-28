@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "ai_editor.h"
+#include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "editor_internal.h"
 #include "log_panel.h"
@@ -53,6 +54,7 @@ void Editor::panel_closed(std::size_t panel) {
     } else if (id == "animation") {
         if (anim_.posed) anim_unpose();  // the entity goes back to its rest values
         if (animClips_) animClips_->release();
+        if (anim3dView_) anim3dView_->release();
     } else if (id == "timeline") {
         if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();
     } else if (id == "table") {

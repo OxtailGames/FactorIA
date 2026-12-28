@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "music_panel.h"
 #include "sound_panel.h"
@@ -209,6 +210,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", sound_panel_strings(), "tools/editor/src/sound_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", anim_panel_strings(), "tools/editor/src/anim_strings.cpp"); !r)
+        FA_ERROR("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", anim3d_panel_strings(), "tools/editor/src/anim3d_strings.cpp"); !r)
         FA_ERROR("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", music_panel_strings(), "tools/editor/src/music_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

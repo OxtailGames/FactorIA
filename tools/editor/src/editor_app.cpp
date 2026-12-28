@@ -704,6 +704,7 @@ void Editor::forget_project() {
     level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
     animClips_.reset();
+    anim3dView_.reset();
     hierarchy_.reset();  // its rows are the old project's
     files_.reset();      // and its pictures: the job that decodes them is told to stop
     inspector_.reset();  // its entity and file choices, and what was being edited
@@ -777,6 +778,7 @@ bool Editor::boot(const std::string& dirIn) {
         sound_release();
         anim3d_release_textures();
         anim3d_.model.reset();
+        anim3dView_.reset();
         modeler_cancel_variants();       // the child factoria of a Variants run is killed
         modeler_cancel_tree();           // ...and the one of a New tree run
         modeler_cancel_compare();        // ...and the one of a comparison with a reference
@@ -2736,7 +2738,7 @@ void Editor::step_history(bool forward) {
     };
     static const Special kSpecials[] = {
         {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
-        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_panel.cpp
+        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_editor.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
         {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
         {"$image", &Editor::image_apply_undo},             // image_editor.cpp
@@ -2979,7 +2981,6 @@ void Editor::build_ui() {
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showAnimation_) draw_animation_bridge();
-        if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
         if (showTimeline_) draw_timeline_panel();
         if (showTable_) draw_table_panel();
         if (showDialogue_) draw_dialogue_panel();

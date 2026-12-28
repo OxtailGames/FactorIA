@@ -301,7 +301,7 @@ void AnimClipsPanel::declare_autorig(toolui::Ui& ui) {
     toolui::section_end(ui, section);
 }
 
-void AnimClipsPanel::declare_motion(toolui::Ui& ui) {
+void AnimClipsPanel::declare_motion(toolui::Ui& ui, AnimNodes& nodes) {
     if (!ed_.refresh_motion_debug(ed_.selected())) {
         ed_.motionDebugOpen_ = false;
         return;
@@ -316,7 +316,7 @@ void AnimClipsPanel::declare_motion(toolui::Ui& ui) {
     props.layout = form();
     const std::string id = ui.child_id("motion");
     const auto section = toolui::section_begin(ui, "motion", props);
-    nodes_.emplace_back("md:header", id + "/header");
+    nodes.emplace_back("md:header", id + "/header");
     if (section.changed) {
         motionOpen_ = section.open;
         ui.invalidate();

@@ -405,7 +405,7 @@ panel a rectangle (a `foreign` node) and the panel is an ImGui window there, wit
 its popups draw above. ImGui's DockSpace is not used.
 
 A panel the toolkit draws declares its body itself (`Shell::set_panel_body`). One that draws part of itself with ImGui
-still (the Animation panel's 3D and graph views) gives that part a `foreign` node of its body, and its ImGui window takes
+still (the Animation panel's node graph) gives that part a `foreign` node of its body, and its ImGui window takes
 that node's room (`Shell::set_panel_room`). The table of panels below still counts that one as ImGui's.
 
 | Part | Drawn with |
@@ -519,7 +519,7 @@ panel that is ported, comes or goes changes both.
 | AI reviews | toolkit view | AI Assistant |
 | Play on phone | ImGui window | Devices |
 | Art check | toolkit view | Image |
-| Animation sheets | ImGui window | Animation |
+| Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 14 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 15 of the 56.

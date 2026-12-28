@@ -235,7 +235,7 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
             label.dim = true;
             toolui::label(ui, key, label);
         };
-        declare_motion(ui);
+        declare_motion(ui, nodes_);
         if (ed_.play_ != PlayState::Edit) {
             clip_.reset();
             message("running", "editor.anim.running"_k);
