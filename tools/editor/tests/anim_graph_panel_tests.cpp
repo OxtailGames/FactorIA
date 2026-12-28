@@ -6,10 +6,12 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 
 #include "anim_graph_panel.h"
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa_test_paths.h"
 #include "fa/runtime/engine.h"
 #include "imgui.h"
 
@@ -172,6 +174,22 @@ struct Rig {
         send(InputEvent::key_down(k, 0, time));
         send(InputEvent::key_up(k, 0));
     }
+    // Writes `text` over what a field holds and presses Enter.
+    void type(const std::string& name, const std::string& text) {
+        click(name);
+        const std::uint8_t mod = ed->shell_->ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+        send(InputEvent::key_down(UiKey::A, mod, time));
+        send(InputEvent::key_up(UiKey::A, mod));
+        send(InputEvent::typed(text, time));
+        key(UiKey::Enter);
+        settle();
+    }
+    Vec2 plot_point(const std::string& name) {
+        for (const auto& [n, r] : panel().plot_points())
+            if (n == name) return {r.x + r.w * 0.5f, r.y + r.h * 0.5f};
+        FAIL(name);
+        return {};
+    }
     bool still() {
         toolui::Ui& ui = ed->shell_->ui();
         const toolui::FrameNeed need = ui.next_frame(ui.now() + 100.0, {int(kWidth), int(kHeight), 1.0f});
@@ -287,4 +305,126 @@ TEST_CASE("the animation graph view: 500 states are built once and cost nothing 
     CHECK(r.panel().zoom() > 0.5);
     CHECK(r.panel().drawn_nodes() < 100);
     CHECK(r.panel().builds() == builds);
+}
+
+TEST_CASE("the animation graph forms: a name and a speed are one undo step each, and transitions follow the name") {
+    Rig r;
+    const std::string before = r.graph_text();
+    r.click_at(r.at("run"));
+    const std::size_t depth = r.ed->undo_depth();
+    r.type("ag:state:name", "sprint");
+    CHECK(r.graph()["states"].contains("sprint"));
+    CHECK(r.graph()["transitions"][0]["to"] == "sprint");
+    CHECK(r.ed->undo_depth() == depth + 1);
+    CHECK(r.panel().selected() == std::vector<std::string>{"sprint"});
+
+    r.type("ag:state:speed", "2");
+    CHECK(r.graph()["states"]["sprint"]["speed"].get<double>() == doctest::Approx(2.0));
+    CHECK(r.ed->undo_depth() == depth + 2);
+    r.ed->undo();
+    r.ed->undo();
+    r.settle();
+    CHECK(r.graph() == Json::parse(before));
+}
+
+TEST_CASE("the animation graph forms: a transition's fade and a new parameter") {
+    Rig r;
+    float x = 0.0f, y = 0.0f;
+    REQUIRE(r.panel().edge_screen(0, x, y));
+    r.click_at({x, y});
+    REQUIRE(r.panel().selected_transition() == 0);
+    const std::size_t depth = r.ed->undo_depth();
+    r.type("ag:trans:fade", "0.5");
+    CHECK(r.graph()["transitions"][0]["fade"].get<double>() == doctest::Approx(0.5));
+    CHECK(r.ed->undo_depth() == depth + 1);
+    CHECK(r.panel().selected_transition() == 0);
+
+    r.click("ag:tab:params");
+    r.type("ag:param:name", "jump");
+    CHECK(r.graph()["params"].contains("jump"));
+    CHECK(r.ed->undo_depth() == depth + 2);
+}
+
+TEST_CASE("the animation graph forms: a layer is added from its name") {
+    Rig r;
+    r.click("ag:tab:layers");
+    const std::size_t depth = r.ed->undo_depth();
+    r.type("ag:layer:name", "upper");
+    REQUIRE(r.graph().contains("layers"));
+    CHECK(r.graph()["layers"][0]["name"] == "upper");
+    CHECK(r.ed->undo_depth() == depth + 1);
+    CHECK(r.node("ag:layer:base"));
+    CHECK(r.node("ag:layer:weight"));
+}
+
+TEST_CASE("the animation graph forms: a point of a blend space is dragged in one step, Escape writes nothing") {
+    Rig r;
+    r.click_at(r.at("run"));
+    r.click("ag:state:as-blend");
+    r.settle();
+    REQUIRE(r.graph()["states"]["run"].contains("blend"));
+    const std::string before = r.graph_text();
+    const std::size_t depth = r.ed->undo_depth();
+    Vec2 from = r.plot_point("ag:blend:point1");
+    r.press_at(from);
+    r.send(InputEvent::move(from.x - 30.0f, from.y, r.time));
+    CHECK(r.plot_point("ag:blend:point1").x < from.x - 10.0f);
+    r.send(InputEvent::key_down(UiKey::Escape, 0, r.time));
+    r.send(InputEvent::key_up(UiKey::Escape, 0));
+    r.release_at({from.x - 30.0f, from.y});
+    CHECK(r.graph_text() == before);
+    CHECK(r.ed->undo_depth() == depth);
+
+    from = r.plot_point("ag:blend:point1");
+    r.drag(from, {from.x - 30.0f, from.y});
+    CHECK(r.ed->undo_depth() == depth + 1);
+    const Json points = r.graph()["states"]["run"]["blend"]["points"];
+    CHECK(points[1]["at"].get<double>() < 1.0);
+    CHECK(points[1]["at"].get<double>() > 0.0);
+    r.ed->undo();
+    r.settle();
+    CHECK(r.graph() == Json::parse(before));
+}
+
+TEST_CASE("the animation graph forms: in Play the machine is asked at most ten times a second, and not once it stops") {
+    Rig r;
+    r.click("ag:tab:live");
+    r.ed->play_ = PlayState::Playing;
+    const std::uint64_t polled = r.panel().polls(), builds = r.panel().builds();
+    for (int i = 0; i < 100; ++i) {
+        r.time += 0.01;
+        r.frame();
+    }
+    CHECK(r.panel().polls() > polled);
+    CHECK(r.panel().polls() <= polled + 11);
+    CHECK(r.panel().builds() == builds);
+    r.ed->play_ = PlayState::Edit;
+    r.settle();
+    const std::uint64_t after = r.panel().polls();
+    r.rest();
+    CHECK(r.panel().polls() == after);
+    CHECK(r.still());
+}
+
+TEST_CASE("the animation graph forms: the bones of a mask are read off the main thread, then the panel is still") {
+    Rig r;
+    const stdfs::path robot = stdfs::path(u8"" FA_REPO_ROOT) / "examples/clockwork-courier/assets/models/robot.glb";
+    REQUIRE(stdfs::exists(robot));
+    stdfs::create_directories(r.dir / "assets");
+    stdfs::copy_file(robot, r.dir / "assets" / "robot.glb");
+    REQUIRE(r.ed->engine_->commands()
+                .call("scene.set_component", Json{{"id", "hero"}, {"component", "Animator"},
+                                                  {"fields", Json{{"model", "assets/robot.glb"}}}, {"merge", true}})
+                .ok);
+    r.click("ag:tab:layers");
+    r.type("ag:layer:name", "upper");
+    for (int i = 0; i < 400 && !r.node("ag:mask:tree"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        r.time += 0.1;
+        r.frame();
+    }
+    r.settle();
+    REQUIRE(r.node("ag:mask:tree"));
+    r.rest();
+    CHECK(r.still());
 }

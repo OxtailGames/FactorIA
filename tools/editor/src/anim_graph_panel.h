@@ -64,6 +64,8 @@ public:
     int drawn_nodes() const { return drawn_; }     // nodes drawn that time
     std::uint64_t builds() const { return builds_; }  // times the diagram was built from the graph
     std::uint64_t polls() const { return livePolls_; }
+    // The points of the blend space on screen: ag:blend:pointN and its place in pixels of the window.
+    const std::vector<std::pair<std::string, Rect>>& plot_points() const { return plotPoints_; }
     void show_tab(Tab tab);
     void fit();
     void select(const std::string& name);

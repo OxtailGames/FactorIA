@@ -1774,8 +1774,7 @@ void AnimGraphPanel::declare_bones(Form& f, const Json& mask, const std::string&
     }
     if (!skeleton_) {
         f.note("loading", "editor.animgraph.loadingRig"_k);
-        ed_.wake_in(0.05, "graph rig");
-        ui.invalidate();
+        ui.wake_in(0.05);  // look again soon; nothing else asks for a frame meanwhile
         return;
     }
     if (!bones_) bones_ = std::make_shared<AnimGraphBones>();
