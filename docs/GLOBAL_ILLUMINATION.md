@@ -16,6 +16,20 @@ world.settings.globalIllumination = "gather";
 
 A scene that does not set it draws and costs what it did.
 
+## Which to choose
+
+| Your game | Desktop and consoles of that class | Phones, the web, weaker machines |
+|---|---|---|
+| levels that do not change, lamps that stay put (interiors, puzzle rooms, stylised scenes) | baked lightmaps and probes: the best picture for the least cost | the same |
+| lamps that move or switch, neon and glowing screens, doors that let daylight in, levels built or broken while playing | `"gather"` | `"probes"` with a `RealtimeGI` grid |
+| large open worlds with a time of day | `"probes"` with probe volumes, `"gather"` where the rooms matter and the machine has time to spare | `"probes"` |
+| bright outdoor scenes with little shade | `"none"` or `"screen"`: bounced light changes them little | `"none"` |
+| XR | baked light or `"probes"`: `"gather"` gives the eyes only the screen technique | the same |
+| stills and film shots | the path tracer (`render.pathTracer`, RAY_TRACING.md) | |
+
+A 2D game has no use for this setting. Start with `"gather"` and let the graphics preset scale it down: on a machine that cannot
+draw it you get `"screen"` or `"probes"`, so light the game so that it still reads without bounced light.
+
 ## Which wins
 
 | First that applies | The bounced light of the picture |
