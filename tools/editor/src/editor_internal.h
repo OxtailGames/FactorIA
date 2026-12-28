@@ -1871,6 +1871,7 @@ public:
     void declare_settings_dialogs();         // the keystore and the unsaved question, at the window's level
     void run_platform_acts();                // after the build: what they and the pages asked for
     void poll_platform_settings();           // every frame: factoria.json changed on disk, what was read aside, keytool
+    void reread_platform_project();          // factoria.json changed on disk: read again, rows and icons with it
     void reset_platform_settings_state();    // project switch: forgets the working copy
     void request_close_platform_settings();  // closes now, or asks first when there are unsaved changes
     void set_windows_format(

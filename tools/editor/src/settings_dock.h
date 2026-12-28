@@ -2,6 +2,7 @@
 // pages show that is read aside.
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,7 +51,7 @@ struct SettingsDock {
     // ---- Set up this computer ----
     std::string setupHome;  // the folder `setupHomeExists` was looked at for, "": look again
     bool setupHomeExists = false;
-    std::size_t setupLogSize = 0;  // lines of the log when it last followed the newest
+    std::uint64_t setupLogSeen = 0;  // SetupJob::line_count() when the log last followed the newest
     int setupAnswer = 0;           // the license dialog: 1 accepted, -1 declined
 
     // ---- Project trust ----

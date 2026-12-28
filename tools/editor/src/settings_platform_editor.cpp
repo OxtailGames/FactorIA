@@ -364,9 +364,7 @@ void Editor::run_platform_acts() {
             d.platform = {};
             break;
         case PlatformAct::Reload:
-            ps.reload_project();
-            d.icons.clear();
-            d.platform.diskChanged = false;
+            reread_platform_project();
             break;
         case PlatformAct::Close: request_close_platform_settings(); break;
         case PlatformAct::ShowError:
@@ -382,6 +380,15 @@ void Editor::run_platform_acts() {
         shell_->ui().invalidate();
         wake_in(0.0, "panels");
     }
+}
+
+// factoria.json as it is now: the pictures and what each platform lacks are looked at again.
+void Editor::reread_platform_project() {
+    SettingsDock& d = settings_dock();
+    platformSettings_.reload_project();
+    d.icons.clear();
+    d.rowsStale = true;
+    d.platform.diskChanged = false;
 }
 
 void Editor::poll_platform_settings() {
@@ -439,9 +446,7 @@ void Editor::poll_platform_settings() {
     if (!files_due(platformPolled_, platformSeen_, 0.5)) return;
     if (platformSettings_.project_file_changed()) {  // an AI or another tool wrote factoria.json
         if (!platformSettings_.project_dirty()) {
-            platformSettings_.reload_project();
-            d.icons.clear();
-            d.platform.diskChanged = false;
+            reread_platform_project();
             notify("factoria.json changed on disk: the platform settings were reloaded.", 0);
         } else {
             d.platform.diskChanged = true;

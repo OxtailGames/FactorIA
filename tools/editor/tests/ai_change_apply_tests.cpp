@@ -560,6 +560,42 @@ TEST_CASE("settings window: an editor closing with an icon on screen lets go of 
     REQUIRE(see());  // and one still held when the editor is destroyed is safe too
 }
 
+TEST_CASE("settings window: the rows are made again after an install ends and after factoria.json is read again") {
+    Rig r;
+    SetupContext fake;  // looks at nothing of this computer, runs and downloads nothing
+    fake.env = [](const std::string&) { return std::string(); };
+    fake.home = (r.dir / "home").generic_string();
+    fake.machineConfigPath = (r.dir / "export.json").generic_string();
+    fake.executableDir = (r.dir / "no-exe").generic_string();
+    fake.applicationsDir = (r.dir / "no-apps").generic_string();
+    fake.run = [](const ProcessOptions&) -> Result<ProcessResult> { return make_error("no programs in a test"); };
+    fake.download = [](const DownloadRequest&) {
+        DownloadResult refused;
+        refused.error = make_error("no downloads in a test");
+        return refused;
+    };
+    fake.toolchainSearch = AndroidToolchainSearch{};
+    fake.toolchainSearch->env = fake.env;
+    r.ed->setupTestContext_ = fake;
+    SettingsDock& d = r.ed->settings_dock();
+
+    d.rowsStale = false;
+    SetupInstallOptions nothing;
+    nothing.component = "nope";  // an install that ends at once
+    REQUIRE(r.ed->setupJob_.start(nothing, r.ed->make_setup_context()));
+    r.ed->setupJob_.wait();
+    r.ed->poll_setup();
+    CHECK(d.rowsStale);
+
+    d.rowsStale = false;
+    r.ed->platformSettings_.env = fake.env;
+    r.ed->platformSettings_.toolchainSearch = fake.toolchainSearch;
+    r.ed->platformSettings_.load(r.ed->projectDir_, fake.machineConfigPath);
+    d.act = PlatformAct::Reload;  // the button of "factoria.json changed on disk"
+    r.ed->run_platform_acts();
+    CHECK(d.rowsStale);
+}
+
 TEST_CASE("ai change apply: restoring the scene file keeps the undo history") {
     Rig r;
     r.ed->undo_.push_back(UndoEntry::snapshot(r.ed->snapshot_state()));  // a step of the person's

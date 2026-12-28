@@ -160,7 +160,10 @@ void Editor::poll_setup() {
         if (!shell_ || !shell_->shown("settings")) open_settings("setup");
         setupRefreshAgain_ = true;  // look at the computer again, as soon as no other look is in flight
         exportChecked_ = -100;      // the Export rows may be ready now
-        if (settings_) settings_->setupHome.clear();  // the folder may have been created by it
+        if (settings_) {
+            settings_->setupHome.clear();  // the folder may have been created by it
+            settings_->rowsStale = true;   // what each platform lacks is looked at again
+        }
         if (changed && platformSettings_.loaded() && !platformSettings_.machine_dirty()) {
             platformSettings_.reload_machine();  // setup wrote the JDK and SDK it installed into export.json
             if (settings_) settings_->toolchain.reset();
@@ -343,8 +346,9 @@ void Editor::settings_setup_page(SettingsForm& form) {
                 for (std::size_t i = 0; i < lines.size(); ++i) line_of(ui, "l" + std::to_string(i), lines[i]);
                 ui.close();
                 scroll_area_end(ui);
-                if (atBottom && d.setupLogSize != lines.size()) {  // follow the newest line unless it was scrolled up
-                    d.setupLogSize = lines.size();
+                const std::uint64_t added = setupJob_.line_count();  // the list itself stops growing
+                if (atBottom && d.setupLogSeen != added) {  // follow the newest line unless it was scrolled up
+                    d.setupLogSeen = added;
                     ui.set_scroll(areaId, {0.0f, 1e6f});
                 }
             });

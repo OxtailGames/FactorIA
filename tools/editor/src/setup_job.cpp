@@ -470,7 +470,13 @@ void SetupJob::add_line(const std::string& raw) {
     std::lock_guard<std::mutex> lock(mu_);
     percent_ = percent ? *percent : -1;
     lines_.push_back(std::move(line));
+    ++lineCount_;
     while (lines_.size() > kMaxLines) lines_.pop_front();
+}
+
+std::uint64_t SetupJob::line_count() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return lineCount_;
 }
 
 std::string SetupJob::progress_line() const {
