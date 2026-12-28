@@ -905,8 +905,9 @@ TEST_CASE("mesh clusters: a missing or stale cluster file says how to fix it, an
     CHECK(has(said, "`overwrite` true"));
 
     make_clusters(stale);  // only the cache is written: nothing is reloaded
-    for (int i = 0; i < 3000 && g.renderer.stats().clusterInstances == 0; ++i) {
-        g.render(w);
+    for (int i = 0; i < 3000; ++i) {
+        g.render(w);  // the statistics are those of the last picture: another test's before the first
+        if (g.renderer.stats().clusterInstances > 0) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     CHECK(g.renderer.stats().clusterInstances == 1);
@@ -1777,8 +1778,9 @@ TEST_CASE("mesh cluster streaming: the GPU's cut over the resident pages is the 
     } capture{g.renderer};
     g.renderer.set_gpu_driven(true);
     g.renderer.set_mesh_clusters(true, kPixels);
-    for (int i = 0; i < 3000 && g.renderer.stats().clusterInstances == 0; ++i) {
-        g.render(w);
+    for (int i = 0; i < 3000; ++i) {
+        g.render(w);  // the statistics are those of the last picture: another test's before the first
+        if (g.renderer.stats().clusterInstances > 0) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     REQUIRE(g.renderer.stats().clusterInstances == 1);
