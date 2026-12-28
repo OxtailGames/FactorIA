@@ -52,7 +52,7 @@ BRDF. A scene with a `ReflectionProbe` skips it (`trace.y`), since what the lit 
 
 ## What was measured
 
-The scene and the error of GLOBAL_ILLUMINATION.md, "What it costs". Of the gather at preset medium (5.0 ms), found by leaving passes
+The scene and the error of GLOBAL_ILLUMINATION.md, "What it costs". Of the gather at preset medium (5 ms when these were measured), found by leaving passes
 out one at a time: the prepass and G-buffer about 1.2, the resolve 1.2, the apply pass 0.9, the lit points 0.8, the rays 0.55; placing,
 blending and projecting the probes are too small to see, so skipping them for a probe that is still valid would save nothing. Numbers
 are wall-clock frame times of synchronous frames, not GPU counters.
