@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../src/widgets/canvas_core.h"
@@ -717,4 +718,77 @@ TEST_CASE("canvas: a box over items that change says what it holds once, not at 
     CHECK(board.keys().empty());
     CHECK(board.last.changed);
     board.release(board.px(150, 90));
+}
+
+TEST_CASE("canvas: a picture and the squares behind it go under every shape") {
+    Board board(grid_model(1, 1));
+    int frames = 0;
+    board.props.underlay = [&](CanvasPainter& paint) {
+        ++frames;
+        paint.px_box({0.0f, 0.0f, 10.0f, 10.0f}, Color{1, 0, 0, 1});
+        paint.px_checker({5.0f, 6.0f, 100.0f, 50.0f}, 12.0f, Color{1, 1, 1, 1}, Color{0, 0, 0, 1});
+        paint.px_image({{5.0f, 6.0f, 100.0f, 50.0f}, 7u});
+        // nothing to show, nothing kept
+        paint.px_checker({0.0f, 0.0f, 0.0f, 10.0f}, 12.0f, {}, {});
+        paint.px_image({{0.0f, 0.0f, 10.0f, 10.0f}, 0u});
+    };
+    Stage& stage = board.start();
+    const std::shared_ptr<const Canvas> picture = stage.at("board").canvas;
+    REQUIRE(picture);
+    CHECK(frames > 0);
+    const Canvas* under = picture->below ? picture->below.get() : picture.get();
+    REQUIRE(under->checkers.size() == 1);
+    CHECK(under->checkers[0].rect.w == doctest::Approx(100.0f));
+    CHECK(under->checkers[0].cell == doctest::Approx(12.0f));
+    REQUIRE(under->images.size() == 1);
+    CHECK(under->images[0].view == 7u);
+    CHECK(under->images[0].rect.x == doctest::Approx(5.0f));
+}
+
+TEST_CASE("canvas: a tool is told the modifiers held before each movement of its press") {
+    struct Recorder final : CanvasTool {
+        std::vector<int> held;  // of each drag(): the bits holding() gave, -1 when it gave none
+        int last = -1;
+        bool press(CanvasPoint, std::uint8_t, int) override { return true; }
+        void holding(std::uint8_t modifiers) override { last = modifiers; }
+        void drag(CanvasPoint, bool, bool) override { held.push_back(std::exchange(last, -1)); }
+    } tool;
+    Board board(grid_model(1, 1));
+    board.props.tool = &tool;
+    board.start();
+    board.hold(board.px(200, 200), board.px(260, 220), mods::kShift);
+    REQUIRE(!tool.held.empty());
+    CHECK(tool.held.back() == int(mods::kShift));
+    board.release(board.px(260, 220));
+    for (int bits : tool.held) CHECK(bits >= 0);
+}
+
+TEST_CASE("canvas: a tool that waits to be confirmed is given Enter from under the pointer") {
+    struct Path final : CanvasTool {
+        bool open = false;
+        int enters = 0;
+        bool press(CanvasPoint, std::uint8_t, int) override { return true; }
+        void drag(CanvasPoint, bool, bool) override {}
+        bool wants_confirm() const override { return open; }
+        bool key(const FieldInput& in) override {
+            if (in.kind != FieldInput::Kind::Key || in.key != UiKey::Enter) return false;
+            ++enters;
+            return true;
+        }
+    } tool;
+    Board board(grid_model(1, 1));
+    board.props.tool = &tool;
+    board.start();
+    // as in the editor's window: a press gives the canvas no keyboard
+    InputSettings settings = board.stage->ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    board.stage->ui.set_input_settings(settings);
+    board.click(board.px(200, 200));
+    board.stage->press(UiKey::Enter);
+    CHECK(tool.enters == 0);
+    tool.open = true;
+    board.stage->ui.invalidate();
+    board.stage->frame();
+    board.stage->press(UiKey::Enter);
+    CHECK(tool.enters == 1);
 }

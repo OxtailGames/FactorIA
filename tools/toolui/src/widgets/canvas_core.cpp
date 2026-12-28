@@ -16,10 +16,11 @@ constexpr double kMinZoom = 1.0e-6, kMaxZoom = 1.0e6;
 constexpr std::size_t kGroup = 16;  // of the index
 constexpr double kWorn = 3.0;       // see BoxIndex::refit()
 constexpr std::size_t kRebuildMost = 32768;
-constexpr std::size_t kMaxOps = 200000;  // of one picture
-constexpr double kMaxLines = 2000.0;     // of a grid or a ruler, each way
-constexpr float kSmallestText = 5.5f;    // pixels per em; smaller, a text is not drawn
-constexpr std::size_t kMaxTexts = 8192;  // that a canvas remembers
+constexpr std::size_t kMaxOps = 200000;     // of one picture
+constexpr double kMaxLines = 2000.0;        // of a grid or a ruler, each way
+constexpr float kSmallestText = 5.5f;       // pixels per em; smaller, a text is not drawn
+constexpr std::size_t kMaxPictures = 4096;  // checkers or images of one picture
+constexpr std::size_t kMaxTexts = 8192;     // that a canvas remembers
 
 double zoom_clean(double v, double lo, double hi) {
     lo = std::isfinite(lo) ? std::clamp(lo, kMinZoom, kMaxZoom) : kMinZoom;
@@ -233,6 +234,16 @@ Color CanvasPainter::color(ColorRole role, float alpha) const {
 }
 
 bool CanvasPainter::room() const { return out_.ops.size() < kMaxOps; }
+
+void CanvasPainter::px_checker(const Rect& r, float cell, Color a, Color b) {
+    if (out_.checkers.size() >= kMaxPictures || !(r.w > 0.0f) || !(r.h > 0.0f) || !(cell > 0.0f)) return;
+    out_.checkers.push_back({r, std::max(1.0f, cell), a, b});
+}
+
+void CanvasPainter::px_image(const CanvasImage& image) {
+    if (out_.images.size() >= kMaxPictures || !image.view || !(image.rect.w > 0.0f) || !(image.rect.h > 0.0f)) return;
+    out_.images.push_back(image);
+}
 
 void CanvasPainter::px_box(const Rect& r, Color color, float radius) {
     if (!room() || !(r.w > 0.0f) || !(r.h > 0.0f)) return;

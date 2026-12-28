@@ -476,7 +476,7 @@ panel that is ported, comes or goes changes both.
 | Animation | ImGui panel | opens with its file or the selection |
 | Bone tools | ImGui panel | right panel, with the selection |
 | Image | toolkit panel | opens with its file or the selection |
-| Vector | ImGui panel | opens with its file or the selection |
+| Vector | toolkit panel | opens with its file or the selection |
 | Sound | toolkit panel | opens with its file or the selection |
 | Music | toolkit panel | opens with its file or the selection |
 | Model | ImGui panel | opens with its file or the selection |
@@ -522,4 +522,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | ImGui window | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 14 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 15 of the 56.

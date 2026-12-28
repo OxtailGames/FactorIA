@@ -6,49 +6,9 @@
 #include "editor_internal.h"
 #include "fa/platform/app.h"
 #include "image_panel.h"
-#include "ui_backend.h"
+#include "painter_pictures.h"
 
 namespace fa::editor {
-
-namespace {
-
-// The panel's textures, in the painter that draws the editor. A frame may still name one that goes: it is retired.
-class PainterPictures final : public PictureStore {
-public:
-    std::function<void(std::uint32_t image, std::uint32_t view)> retire;
-
-    std::uint64_t make(int width, int height) override {
-        render::UiPainter* painter = ui::painter();
-        if (!painter) return 0;
-        const render::UiTexture texture = painter->make_updatable_texture(width, height);
-        if (!texture.valid()) return 0;
-        textures_[++last_] = texture;
-        return last_;
-    }
-    void update(std::uint64_t texture, int x, int y, int width, int height, const std::uint8_t* rgba,
-                int bytesPerRow) override {
-        render::UiPainter* painter = ui::painter();
-        const auto it = textures_.find(texture);
-        if (painter && it != textures_.end())
-            painter->update_texture(it->second, x, y, width, height, rgba, bytesPerRow);
-    }
-    void destroy(std::uint64_t texture) override {
-        const auto it = textures_.find(texture);
-        if (it == textures_.end()) return;
-        if (retire) retire(it->second.image, it->second.view);
-        textures_.erase(it);
-    }
-    std::uint32_t view(std::uint64_t texture) const override {
-        const auto it = textures_.find(texture);
-        return it == textures_.end() ? 0 : it->second.view;
-    }
-
-private:
-    std::map<std::uint64_t, render::UiTexture> textures_;
-    std::uint64_t last_ = 0;
-};
-
-}  // namespace
 
 struct ImageDock {
     PainterPictures pictures;  // before the panel: it lets go of its textures when it is destroyed
@@ -57,6 +17,9 @@ struct ImageDock {
     double filesAt = -100.0, providerAt = -100.0;  // files_due
     std::uint64_t filesSeen = 0, providerSeen = 0, revision = 1;
     bool front = false;
+    // the documents of the project, of revision `documentsOf` of the Files panel's list
+    std::vector<std::string> documents;
+    std::uint64_t documentsOf = ~std::uint64_t{0};
 };
 
 ImageModel& Editor::image_ensure_model() {
@@ -101,11 +64,15 @@ ImageHost Editor::image_host() {
     h.model = &image_ensure_model();
     h.editable = play_ == PlayState::Edit;
     h.documents = [this] {
-        std::vector<std::string> out;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (f.path.ends_with(".image.json")) out.push_back(f.path);
-        std::sort(out.begin(), out.end());
-        return out;
+        ImageDock& d = image_dock();
+        if (d.documentsOf != projBrowser_.revision) {
+            d.documentsOf = projBrowser_.revision;
+            d.documents.clear();
+            for (const BrowserFile& f : projBrowser_.listing.files)
+                if (f.path.ends_with(".image.json")) d.documents.push_back(f.path);
+            std::sort(d.documents.begin(), d.documents.end());
+        }
+        return d.documents;
     };
     h.open = [this](const std::string& rel) { return open_image_document(rel); };
     h.command = [this](const std::string& name, const Json& args) {
