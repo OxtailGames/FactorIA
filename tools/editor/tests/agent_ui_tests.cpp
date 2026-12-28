@@ -744,6 +744,18 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     // The way out of a question is anybody's; saying no to a paid call, or closing a chat, is the person's.
     CHECK_FALSE(agent_node_access("editor/ask/buttons/cancel", {}, true, false).person);
     CHECK_FALSE(agent_node_access("editor/ask/close", {}, true, false).person);
+    // What the Table panel writes over, or deletes for good, is the person's; the rest of it and Particles is anybody's.
+    for (const char* id : {"error-actions/force", "removecol/buttons/remove", "csv-pop/csv-actions/import-replace",
+                           "csv-pop/csv-actions/export"}) {
+        CAPTURE(std::string(id));
+        CHECK(agent_node_access("editor/dock/panel/table/area/table/" + std::string(id), {}, true, false).person);
+    }
+    for (const char* id : {"editor/dock/panel/table/area/table/toolbar/add",
+                           "editor/dock/panel/table/area/table/csv-pop/csv-actions/import",
+                           "editor/dock/panel/particle/area/particles/toolbar/play"}) {
+        CAPTURE(std::string(id));
+        CHECK_FALSE(agent_node_access(id, {}, true, false).person);
+    }
     // What the Animation panel writes over is the person's to decide.
     for (const char* id : {"generate/body/overwrite", "generate/body/generate-replace", "autorig/body/overwrite",
                            "autorig/body/create-replace"}) {

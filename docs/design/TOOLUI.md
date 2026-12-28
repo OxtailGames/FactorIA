@@ -425,7 +425,8 @@ A panel the toolkit draws declares its body itself (`Shell::set_panel_body`) and
   A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
   the scene. In a panel that keeps the keyboard (`Interaction::keepsKeyboard` on its root node: the ones whose work is a
   canvas, such as Image, Vector, Sound, Music and Animation) a press anywhere gives the keys to its canvas, so Delete
-  after a click on a key, a note or a button of the panel is the canvas's.
+  after a click on a key, a note or a button of the panel is the canvas's. A table edited in place takes its place with
+  `TableProps::panelKeys`.
 - **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
   (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer
@@ -480,7 +481,7 @@ panel that is ported, comes or goes changes both.
 | Sound | toolkit panel | opens with its file or the selection |
 | Music | toolkit panel | opens with its file or the selection |
 | Model | ImGui panel | opens with its file or the selection |
-| Particles | ImGui panel | opens with its file or the selection |
+| Particles | toolkit panel | opens with its file or the selection |
 | Level generator | ImGui panel | right panel, with the selection |
 | Post-processing | ImGui panel | right panel, with the selection |
 | Graph | toolkit panel | opens with its file or the selection |
@@ -494,7 +495,7 @@ panel that is ported, comes or goes changes both.
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
-| Table | ImGui panel | opens with its file or the selection |
+| Table | toolkit panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
 | Spline tool | ImGui panel | right panel, with the selection |
 | World Map | ImGui panel | right panel, with the selection |
@@ -522,4 +523,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 20 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 22 of the 56.

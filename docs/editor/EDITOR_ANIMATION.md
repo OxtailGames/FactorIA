@@ -110,32 +110,33 @@ when it changes on disk and no drag is running; the undo steps stay. While the g
 - **Toolbar.** The effect (a menu of the project's `*.vfx.json`), **New** (writes `assets/vfx/effect.vfx.json`, or the next free `effectN`, with one burst
   emitter), **Play** and **Pause**, **Restart**, **Loop** (starts again a moment after the last particle is gone), **Reload**, the preview's **Speed** (0.1 to 2) and
   **Seed**, the canvas **Zoom** and a **Grid**. Space plays and pauses while the panel has the keyboard. The row of buttons wraps on a narrow window.
-- **Timeline.** A ruler in seconds over one bar per part: orange for an emitter (from `at` for its `duration`), yellow for a light, a blue diamond for a sound and a
-  purple one for a command; a grey line marks where the effect ends. The red playhead is the **time scrubber**: press or drag on the timeline and the preview is
-  built again up to that moment with the same seed, so a moment always shows the same particles. Scrubbing pauses the preview; Play goes on from there. A click on a
-  part's row selects it.
+- **Timeline.** A ruler in seconds over one row per part: a bar from `at` for the `duration` of an emitter or a light, a dot for a sound or a command, and a line
+  where the effect ends. Press or drag on the **ruler** to move the playhead: the preview is built again up to that moment with the same seed, so a moment always
+  shows the same particles. Moving the playhead pauses the preview; Play goes on from there. A click on a bar selects its part and Delete removes the selected
+  ones (several at once are one edit). Parts are not dragged here: type `at` and `duration` in the fields.
 - **Preview.** The effect played by the same timeline (`update_vfx`) and the same particle simulation (`ParticleSim`) a game runs, in a scratch world with no
-  renderer: dots with the renderer's size, colour and alpha formulas, and lights as glows. It steps by a fixed 1/60 s from the start every time it is built, so the
-  preview is repeatable. Dragging the playhead, a slider or the seed never freezes the editor: a later moment goes on from the state the preview has, an earlier one or an
-  edit starts again, and each frame does a bounded share of the steps (240 at most, fewer when there are many particles), so the particles shown can lag the playhead
-  for a few frames; the readout says "catching up to" the moment asked for. Where the preview ends up does not depend on how many frames it took. What it does not show: ribbon trails, textures and flipbooks (a dot stands for the quad), and additive blending (it draws as normal).
-  Sounds and commands are not run, so a preview never shakes the editor or plays a clip; they only appear as markers on the timeline. The mouse wheel zooms.
-- **Parts.** The list with **+ Emitter**, **+ Light**, **+ Sound** (the first audio file of the project; pick the clip in the inspector) and **+ Command**, and **Up**,
-  **Down** and **Remove** for the selected part (an effect has 1 to 16 parts).
-- **Inspector.** The effect's `doc` and `duration` (left out, it lasts until the last part ends), the **Problems** of the file with their pointers and hints, and the
-  selected part: its name, `at`, `duration`, `offset`, the light's or emitter's fields from the same reflection the Inspector uses (the descriptions are the tooltips;
-  the common ones first, the rest under **All other fields** with a filter), the sound's clip, volume, pitch and bus, a command's name (a list of the allowed ones) and
-  arguments. A field the document does not set shows its default dimmed, and the small **x** next to a set field removes it from the document (back to its default).
-  A light part with no `light` object has an **Add light settings** button.
-- **Gradient and curve editors.** `colorGradient` and `trailGradient` are a colour bar: click it to add a key (it gets the colour the bar already had there, so the
-  picture does not change), drag a key along it, and set the selected key's position and colour (alpha included) or remove it. `sizeCurve`, `speedCurve`,
-  `alphaCurve`, `trailWidthCurve` and a light's `fade` are a graph: click to add a key, drag one (it stays between its neighbours), type its time and value, pick the
-  interpolation (linear, smooth or step), remove it or clear them all. At most 16 keys each. A drag shows the change in the preview as it goes and writes ONE
-  `vfx.edit` when the mouse is let go, which is one undo step.
+  renderer: dots with the renderer's size, colour and alpha formulas (at most 4000 are drawn), and lights as glows. It steps by a fixed 1/60 s from the start every
+  time it is built, so the preview is repeatable. Dragging the playhead, a slider or the seed never freezes the editor: a later moment goes on from the state the
+  preview has, an earlier one or an edit starts again, and each frame does a bounded share of the steps (240 at most, fewer when there are many particles), so the
+  particles shown can lag the playhead for a few frames; the readout says "catching up to" the moment asked for. Where the preview ends up does not depend on how
+  many frames it took. It runs only while it plays (or catches up) and the panel is in sight: paused, behind another tab or closed, it asks for no frame. What it
+  does not show: ribbon trails, textures and flipbooks (a dot stands for the quad), and additive blending (it draws as normal). Sounds and commands are not run, so
+  a preview never shakes the editor or plays a clip; they only appear on the timeline. The mouse wheel zooms.
+- **Parts.** The list with **+ Emitter**, **+ Light**, **+ Sound** (the first audio file of the project; pick the clip below) and **+ Command**, and **Up**,
+  **Down** and **Remove** for the selected part (an effect has 1 to 16 parts). Delete on the list removes the selected part.
+- **Fields** (beside the preview, or under it in a narrow panel). The effect's `doc` and `duration` (left out, it lasts until the last part ends), the **Problems**
+  of the file with their pointers and hints, and the selected part: its name, `at`, `duration`, `offset`, the light's or emitter's fields as the Inspector draws them
+  (the descriptions are the tooltips; the common ones first, the rest under **All other fields** with a filter), the sound's clip, volume, pitch and bus, a
+  command's name (a list of the allowed ones) and arguments. A field the document does not set shows its default, and the reset button next to a set field removes
+  it from the document (back to its default). A light part with no `light` object has an **Add light settings** button.
+- **Gradient and curve editors.** `colorGradient` and `trailGradient` are the toolkit's gradient editor: the stops of colour and of alpha are dragged along the bar,
+  and a press where there is none adds one. `sizeCurve`, `speedCurve`, `alphaCurve`, `trailWidthCurve` and a light's `fade` are its curve editor: a double click
+  adds a key, a drag moves it, Delete removes it (the reset button clears them all). At most 16 keys each. A drag shows the change in the preview as it goes and
+  writes ONE `vfx.edit` when the mouse is let go, which is one undo step.
 
 **Autotest.** Section P3 of `fa_editor_autotest` presses New (the file exists and opens with its one emitter), checks that the preview has live particles, pauses, drags
-the playhead over the timeline and back to the same pixel (the same time and the same particles), drags a gradient key and a curve key (the file on disk and ONE undo
-step each), adds a second curve key, adds a light part and removes it, then walks five Undos back to the file as New wrote it, four Redos and four Undos again. It runs
+the playhead over the timeline and back to the same pixel (the same time and the same particles), drags a gradient stop and a curve key (the file on disk and ONE undo
+step each), adds a second curve key, adds a light part and removes it, then walks six Undos back to the file as New wrote it, five Redos and five Undos again. It runs
 at the macOS CI window size too (`FA_EDITOR_AUTOTEST_SIZE=1024x642`). It is in the first shard.
 
 ## Animation panel

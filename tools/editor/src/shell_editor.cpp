@@ -61,7 +61,12 @@ void Editor::panel_closed(std::size_t panel) {
     } else if (id == "dialogue") {
         if (dialogue_.voice != 0) dialogue_play_voice("");  // closed: the preview's clip goes quiet
     } else if (id == "table") {
-        table_.pending.clear();  // edits queued before the panel was closed never run when it reopens
+        if (table_.loading.valid() || table_.viewing.valid()) table_.reload = true;  // read again when it is opened
+        table_.loading.cancel();
+        table_.viewing.cancel();
+        table_.panel->give_up();
+    } else if (id == "particle") {
+        if (particle_.model && particle_.model->field_previewing()) particle_.model->cancel_field_preview();
     } else if (id == "sound") {
         if (sound_.player && sound_.player->playing()) sound_.player->stop();
     } else if (id == "sceneSettings") {
@@ -116,6 +121,8 @@ void Editor::build_shell() {
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     shell_->set_panel_body("console", [this] { declare_log_panel(); });
     shell_->set_panel_body("timeline", [this] { declare_timeline_panel(); });
+    shell_->set_panel_body("table", [this] { declare_table_panel(); });
+    shell_->set_panel_body("particle", [this] { declare_particle_panel(); });
     shell_->set_panel_body("dialogue", [this] { declare_dialogue_panel(); });
     shell_->set_panel_body("sound", [this] { declare_sound_panel(); });
     shell_->set_panel_body("music", [this] { declare_music_panel(); });

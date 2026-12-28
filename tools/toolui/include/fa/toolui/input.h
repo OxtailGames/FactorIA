@@ -236,6 +236,8 @@ struct Interaction {
     // on the panel's canvas that has it, or goes to the panel itself if the keyboard can be on it, or to its first
     // canvas. Its keys then work after a click anywhere in it.
     bool keepsKeyboard = false;
+    // With keepsKeyboard above it: a node the panel's keyboard goes to, as one with `pan` (a grid edited in place).
+    bool panelKeys = false;
     Dismiss dismiss = Dismiss::None;
     FocusGroup group = FocusGroup::None;
     bool groupAtSelected = false;  // Tab enters the group at its selected node, not where it was last

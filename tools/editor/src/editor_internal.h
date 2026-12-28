@@ -900,42 +900,25 @@ public:
     void dialogue_play_voice(const std::string& path);  // of the preview; "" stops it
     DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
-    // Table panel (table_panel.cpp; Panels > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)
-    // as a grid with one typed editor per column, errors at the cell, filter, sort, bulk edit, CSV, and the files that use it. The
-    // model (table_model.h) holds no ImGui. Every edit is a data.* command run by table_edit(), so the Console and the AI see the same
-    // calls; a table file is not part of the scene, so its undo steps are entries of the editor's own stack ({"$table": data.restore
-    // arguments}).
-    struct TableWidgetOut {
-        bool changed = false, committed = false, reverted = false;
-    };
-    void draw_table_panel();
-    void draw_table_toolbar();
-    void draw_table_grid(float height);
-    void draw_table_cell(int row, int column);
-    void draw_table_side();
-    void draw_table_column_menu(int column);
-    void draw_table_popups();
-    TableWidgetOut table_value_widget(const TableValueSpec& spec, bool localized, Json& value,
-                                      const std::string& localKey,
-                                      float width = 0.0f);  // width 0: the rest of the cell
-    const std::vector<std::string>& table_row_ids(const std::string& table);
+    // Table panel (table_editor.cpp; Panels > Table, a double click on a *.table.json in the Project panel): a data table
+    // (docs/DATA_TABLES.md) as a grid (table_panel.cpp draws it). Every edit is a data.* command run by table_edit(), so
+    // the Console and the AI see the same calls; a table file is not part of the scene, so its undo steps are entries of
+    // the editor's own stack ({"$table": data.restore arguments}).
+    void declare_table_panel();
+    void update_table_panel();  // once a frame: the file, what was read and ordered aside, the Used by scan
+    void track_table();         // the autotest's names of the panel's controls
+    TableHost table_host();
     bool open_table_document(const std::string& rel);  // *.table.json; false and a toast on failure
     void table_switch(const std::string& rel);
-    void table_reload(bool force = false);
-    void table_read_values();  // data.check and the computed columns of the document just read
-    bool table_edit(const std::string& key, const std::string& command, const Json& args, std::string* error = nullptr);
+    void table_reload(bool force = false);  // a big table is read aside
+    void table_take(TableRead read);
+    void table_order();  // the sort and filter of a big table, aside
+    const std::vector<std::string>& table_row_ids(const std::string& table);
+    void table_scan_used_by(bool again);
+    TableEditResult table_edit(const std::string& key, const std::string& command, const Json& args);
     void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
-    void table_start_used_by();
-    // The drawing code never runs a command (it would read the file again under the frame's own references): it queues the edit, and
-    // draw_table_panel runs one queued edit per frame once everything is drawn.
-    void table_queue(const std::string& key, const std::string& command, const Json& args,
-                     std::function<void()> onOk = {}, const std::string& closePopup = std::string(),
-                     bool closeList = false);
-    void table_run_pending();
     // ends the Used by scan before an edit writes a file (Windows cannot replace a file that is open); false: still reading
     bool stop_used_by_scan();
-    void table_validate_edit_state();
-    bool table_has_command(const char* name) const;
     TableUi table_;
     // Animation panel, 3D mode (anim3d_view.h, anim3d_editor.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
@@ -1064,25 +1047,14 @@ public:
     Vec2 sound_screen_pos(double seconds, double yFraction) const;  // the autotest drives the waveform
     SoundUi sound_;
     bool showSound_ = false;
-    // Particle panel (particle_panel.cpp; Panels > Particles, or a double click on a *.vfx.json in the Project panel): an effect document played
-    // by the engine's own timeline (update_vfx and one ParticleSim per emitter, ParticlePreview) with a time scrubber, a parts list and an
-    // inspector built from the emitter's reflected fields, with gradient and curve editors. The rules are in particle_model.h: every edit it
-    // keeps is a vfx.edit call, so the Console and an AI make the same edit.
+    // Particles panel (particle_editor.cpp; the widgets are particle_panel.h): an effect document played by the engine's
+    // own timeline (update_vfx and one ParticleSim per emitter, ParticlePreview). The rules are in particle_model.h:
+    // every edit it keeps is a vfx.edit call, so the Console and an AI make the same edit.
     ParticleModel& particle_ensure_model();  // makes the panel's model and preview on first use
-    void draw_particle_panel();
-    void draw_particle_toolbar(ParticleModel& m);
-    void draw_particle_canvas(ParticleModel& m);
-    void draw_particle_timeline(ParticleModel& m);
-    void draw_particle_parts(ParticleModel& m);
-    void draw_particle_inspector(ParticleModel& m);
-    void draw_particle_object_fields(ParticleModel& m, const std::string& base, const TypeInfo& type, const Json& patch,
-                                     bool essentialsOnly);
-    bool draw_particle_row(ParticleModel& m, const std::string& key, const FieldInfo& f, const std::string& pointer,
-                           const Json& cur, bool present);
-    bool draw_particle_curve_field(ParticleModel& m, const std::string& pointer, const std::string& label,
-                                   const Json& cur, float lo, float hi);
-    bool draw_particle_gradient_field(ParticleModel& m, const std::string& pointer, const std::string& label,
-                                      const Json& cur);
+    ParticleHost particle_host();
+    void declare_particle_panel();
+    void update_particle_panel();  // once a frame: the preview's clock and the look at the file
+    void track_particle();
     bool open_particle_document(const std::string& rel);   // *.vfx.json; false and a toast on failure
     void particle_edited(const ParticleEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void particle_apply_undo(const Json& entry, bool forward);

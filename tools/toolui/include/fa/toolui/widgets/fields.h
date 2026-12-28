@@ -41,7 +41,9 @@ struct TextFieldProps {
     // Tab comes to the field, which does nothing with it: the host reads it from Ui::response (a completion). Shift+Tab
     // still moves the keyboard back.
     bool takesTab = false;
-    bool errorFloats = false;  // `error` floats under the field instead of taking room (a field in a row)
+    bool takesBackTab = false;  // with takesTab: Shift+Tab comes to the field too
+    bool caretAtEnd = false;    // when the keyboard comes to it nothing is selected and the caret is at the end
+    bool errorFloats = false;   // `error` floats under the field instead of taking room (a field in a row)
 };
 struct TextFieldResult : WidgetResult {
     std::string value;       // what it holds after this build's input

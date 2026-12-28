@@ -1,115 +1,95 @@
-// Table panel (Panels > Table; a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md) as a grid with one
-// typed editor per column, frozen id column and header, and a clipper so 20000 rows scroll like 20. Click a header to sort (Shift adds a
-// key), type in the filter box, select rows with the id cell (Ctrl toggles, Shift extends) and cells with Alt+click, and change many cells
-// at once with Bulk set. A problem found by data.check (or by reading a computed cell) is drawn on its cell with the message and the fix
-// in a tooltip, and listed in the Problems tab; the Used by tab lists the files that refer to the table (the project graph).
-//
-// Nothing here writes the file itself: every edit is a data.* command run by Editor::table_edit (the path the Console and the AI use),
-// whose `undo` (the arguments of data.restore) is a step of the editor's stack ({"$table": ...}). A refused edit shows the command's
-// message and hint under the toolbar. The column menu calls data.add_column, data.set_column, data.rename_column, data.remove_column and
-// data.move_column; an item is disabled, with a tooltip, in a build where the command is not registered.
-//
-// The model (table_model.h) holds the document, the marks, the sort, the filter and the selection and has no ImGui; this file is the
-// drawing and the commands.
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <format>
-#include <thread>
+#include "table_panel.h"
 
-#include "editor_internal.h"
-#include "fa/core/fs.h"
-#include "fa/core/strings.h"
-#include "fa/platform/app.h"
-#include "fa/tooling/project_graph.h"
-#include "imgui_internal.h"
-#include "imgui_stdlib.h"
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <optional>
+
+#include "fa/core/types.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/tabs.h"
+#include "fa/toolui/widgets/text.h"
+#include "inspector_drawers.h"
 #include "inspector_model.h"
-#include "project_browser_model.h"
 
 namespace fa::editor {
 
-// ----------------------------------------------------------------------------------------------------------- used by --
-void TableUsedByHandle::start(const std::string& projectDir, const std::string& path) {
-    cancel();
-    state_ = std::make_shared<TableUsedByScan>();
-    state_->path = path;
-    std::thread([state = state_, dir = projectDir, path] {
-        const AppWakeOnExit wake("table");
-        auto graph = build_project_graph(dir, &state->cancel);
-        if (graph.ok()) {
-            for (const GraphEdge& e : graph_used_by(*graph, path)) {
-                std::string line = e.from;
-                if (!e.pointer.empty()) line += " " + e.pointer;
-                if (e.line > 0) line += ":" + std::to_string(e.line);
-                line += " (" + e.kind + (e.weak ? ", weak" : "") + ")";
-                state->lines.push_back(std::move(line));
-            }
-            state->ok = !state->cancel.load();
-        }
-        state->done.store(true, std::memory_order_release);
-    }).detach();
-}
-
-void TableUsedByHandle::cancel() {
-    if (state_) state_->cancel.store(true);
-    state_.reset();
-}
-
-bool TableUsedByHandle::stop() {
-    if (!state_) return true;
-    state_->cancel.store(true);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCloseWaitMs);
-    while (!state_->done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    const bool ended = state_->done.load(std::memory_order_acquire);
-    state_.reset();  // a scan that outlasted the wait ends by itself: the thread holds its own share of the state
-    return ended;
-}
-
-TableUsedByHandle::~TableUsedByHandle() { stop(); }
+using toolui::literal_text;
+using toolui::operator""_k;
+using toolui::Text;
+using toolui::Ui;
 
 namespace {
 
-const ImVec4 kErrorText(1.0f, 0.45f, 0.4f, 1.0f);
-const ImU32 kErrorFrame = IM_COL32(235, 80, 70, 255);
-const ImU32 kWarnFrame = IM_COL32(230, 170, 60, 255);
-const ImU32 kErrorBg = IM_COL32(150, 40, 35, 90);
-const ImU32 kWarnBg = IM_COL32(160, 110, 30, 80);
-const ImU32 kCellBg = IM_COL32(70, 120, 200, 90);
+constexpr float kSide = 190.0f;          // the height of the details under the grid, logical units
+constexpr std::size_t kShownText = 200;  // of a cell: no more is laid out
+constexpr std::size_t kErrorLines = 6;   // of the entries a refusal names
 
-std::string normal_path(std::string p) {
-    std::replace(p.begin(), p.end(), '\\', '/');
-    while (p.rfind("./", 0) == 0) p.erase(0, 2);
-    return p;
+toolui::Layout wrapping_row() {
+    toolui::Layout layout;
+    layout.direction = toolui::Direction::Row;
+    layout.wrap = true;
+    layout.align = toolui::Align::Center;
+    layout.gap = toolui::Space::X6;
+    layout.shrink = 0.0f;
+    return layout;
 }
 
-float table_em() { return ImGui::GetFontSize(); }
-
-// Where the last item of a toolbar line goes: next to the one before when it fits, else on a new line.
-void tb_flow(float width) {
-    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
+toolui::Layout column_of(toolui::Space gap = toolui::Space::X6) {
+    toolui::Layout layout;
+    layout.direction = toolui::Direction::Column;
+    layout.gap = gap;
+    layout.shrink = 0.0f;
+    return layout;
 }
-float tb_button(const char* label) { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f; }
 
-float initial_width(const TableColumn& c) {
-    const float em = table_em();
-    switch (c.spec.type) {
-        case TableColumnType::Id: return em * 9;
-        case TableColumnType::Text: return em * 14;
+toolui::Layout filling() {
+    toolui::Layout layout;
+    layout.grow = 1.0f;
+    layout.minWidth = layout.minHeight = 0.0f;
+    return layout;
+}
+
+void text_line(Ui& ui, std::string_view key, const Text& text, bool bad = false, bool wrap = true) {
+    toolui::NodeDesc desc;
+    desc.kind = "label";
+    desc.role = toolui::Role::Text;
+    desc.name = text;
+    desc.text = text;
+    desc.look.tabular = true;
+    desc.look.wrap = wrap;
+    desc.decor.ink = bad ? toolui::ColorRole::Danger : toolui::ColorRole::TextDim;
+    desc.layout.shrink = wrap ? 0.0f : 1.0f;
+    ui.leaf(key, desc);
+}
+
+// At most `bytes` of `text`, cut between characters.
+std::string clipped(const std::string& text, std::size_t bytes = kShownText) {
+    if (text.size() <= bytes) return text;
+    std::size_t end = bytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+    return text.substr(0, end) + "...";
+}
+
+float width_of(TableColumnType type) {
+    switch (type) {
+        case TableColumnType::Id: return 120.0f;
+        case TableColumnType::Text: return 180.0f;
         case TableColumnType::Int:
-        case TableColumnType::Number: return em * 7;
-        case TableColumnType::Bool: return em * 4.5f;
-        case TableColumnType::Enum: return em * 9;
-        case TableColumnType::Color: return em * 9;
-        case TableColumnType::Asset: return em * 16;
-        case TableColumnType::Row: return em * 11;
-        case TableColumnType::List: return em * 12;
-        case TableColumnType::Computed: return em * 9;
+        case TableColumnType::Number: return 90.0f;
+        case TableColumnType::Bool: return 60.0f;
+        case TableColumnType::Enum: return 110.0f;
+        case TableColumnType::Color: return 130.0f;
+        case TableColumnType::Asset: return 200.0f;
+        case TableColumnType::Row: return 140.0f;
+        case TableColumnType::List: return 160.0f;
+        case TableColumnType::Computed: return 110.0f;
     }
-    return em * 9;
+    return 110.0f;
 }
 
 // A line for one entry of an error's `data` list (a reference, a cell, a use): the fields that say where it is.
@@ -126,1341 +106,1651 @@ std::string describe_entry(const Json& e) {
     return out.empty() ? e.dump() : out;
 }
 
-bool ci_contains(const std::string& hay, const std::string& needle) {
-    if (needle.empty()) return true;
-    return to_lower(hay).find(to_lower(needle)) != std::string::npos;
+Color color_of(const Json& value) {
+    float rgba[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    if (value.is_string() && !table_color_to_rgba(value.get<std::string>(), rgba))
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = 1.0f;
+    return Color{rgba[0], rgba[1], rgba[2], rgba[3]};
 }
 
-void wrapped_tooltip(const std::vector<TableMark>& marks, const char* header = nullptr) {
-    ImGui::BeginTooltip();
-    ImGui::PushTextWrapPos(table_em() * 32);
-    if (header) ImGui::TextUnformatted(header);
-    for (const TableMark& mk : marks) {
-        ImGui::TextColored(mk.error ? kErrorText : ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", mk.message.c_str());
-        if (!mk.hint.empty()) ImGui::TextDisabled("%s", mk.hint.c_str());
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::EndTooltip();
+// What a drag of the pointer makes of a number: `distance` logical units from where it was.
+Json dragged_number(const TableValueSpec& spec, const Json& from, float distance, bool fine) {
+    const bool isInt = spec.type == TableColumnType::Int;
+    const double start = from.is_number() ? from.get<double>() : 0.0;
+    const double lo = spec.min ? *spec.min : -1e15, hi = spec.max ? *spec.max : 1e15;
+    double speed = isInt ? 0.2 : std::max(0.01, std::fabs(start) * 0.01);
+    if (spec.min && spec.max) speed = std::max((hi - lo) / 300.0, isInt ? 0.1 : 0.001);
+    if (fine) speed *= 0.1;
+    const double value = std::clamp(start + double(distance) * speed, lo, hi);
+    if (isInt) return static_cast<std::int64_t>(std::llround(std::clamp(value, -9e15, 9e15)));
+    // Six significant digits: what the cell shows is what is written.
+    const std::string shown = std::format("{:.6g}", value);
+    return std::clamp(std::strtod(shown.c_str(), nullptr), lo, hi);
+}
+
+toolui::DropOption option(const std::string& key, Text name) {
+    toolui::DropOption o;
+    o.key = key;
+    o.name = std::move(name);
+    return o;
+}
+
+toolui::menus::Item menu_item(const std::string& label, const std::string& key) {
+    toolui::menus::Item item;
+    item.label = label;
+    item.key = key;
+    return item;
+}
+
+bool button_of(Ui& ui, std::string_view key, const Text& name, const Text& tip = {}, bool enabled = true,
+               const Text& reason = {}, toolui::ButtonStyle style = toolui::ButtonStyle::Plain, bool bare = false,
+               std::optional<toolui::Icon> icon = std::nullopt) {
+    toolui::ButtonProps props;
+    props.name = name;
+    props.tooltip = tip;
+    props.enabled = enabled;
+    props.reason = reason;
+    props.style = style;
+    props.bare = bare;
+    props.icon = icon;
+    return toolui::button(ui, key, props).clicked;
 }
 
 }  // namespace
 
-// ------------------------------------------------------------------------------------------------------- which file --
-bool Editor::table_has_command(const char* name) const { return engine_ && engine_->commands().has(name); }
+// --------------------------------------------------------------------------------------------- the model, as a grid --
 
-bool Editor::open_table_document(const std::string& rel) {
-    if (!engine_) return false;
-    table_switch(rel);
-    table_reload(true);
-    showTable_ = true;
-    focus_window("Table");
-    if (!table_.model.loaded()) {
-        notify("Cannot open " + rel + " in the Table panel: " + table_.loadError, 2);
-        return false;
+class TableRows : public toolui::TableModel {
+public:
+    void show(std::shared_ptr<editor::TableModel> model, std::uint64_t generation, std::uint64_t marks) {
+        model_ = std::move(model);
+        generation_ = generation;
+        marks_ = marks;
     }
-    return true;
+    const editor::TableModel* model() const { return model_.get(); }
+    int doc_row(std::size_t i) const {
+        return model_ && model_->loaded() && i < model_->view().size() ? model_->view()[i] : -1;
+    }
+
+    std::size_t count() const override { return model_ && model_->loaded() ? model_->view().size() : 0; }
+    std::string key(std::size_t i) const override {
+        const int r = doc_row(i);
+        return r < 0 ? std::string() : model_->doc().rows[std::size_t(r)].id;
+    }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        if (!model_ || !model_->loaded()) return std::nullopt;
+        const int r = model_->doc().row_index(key);
+        if (r < 0) return std::nullopt;
+        const int p = model_->view_position(r);
+        return p < 0 ? std::nullopt : std::optional<std::size_t>(std::size_t(p));
+    }
+    std::string text(std::size_t i) const override { return key(i); }
+    std::string tip(std::size_t i) const override {
+        const int r = doc_row(i);
+        if (r < 0 || !model_->row_has_problem(r)) return {};
+        std::string out;
+        for (int c = 0; c < model_->columns() && out.size() < 600; ++c)
+            for (const TableMark& m : model_->marks(r, c)) {
+                if (!out.empty()) out += '\n';
+                out += model_->doc().columns[std::size_t(c)].name + ": " + m.message;
+                if (!m.hint.empty()) out += " " + m.hint;
+            }
+        return out;
+    }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        const int r = doc_row(i), c = model_ ? model_->column_index(column) : -1;
+        return r < 0 || c < 0 ? std::string() : model_->cell_text(r, c);
+    }
+    bool can_edit(std::size_t i, std::string_view column) const override {
+        if (!editable_ || doc_row(i) < 0) return false;
+        const int c = model_->column_index(column);
+        if (c < 0) return false;
+        const TableColumnType type = model_->doc().columns[std::size_t(c)].spec.type;
+        return type == TableColumnType::Id || type == TableColumnType::Text || type == TableColumnType::Int ||
+               type == TableColumnType::Number;
+    }
+    bool scrubs(std::size_t i, std::string_view column) const override {
+        if (!editable_ || doc_row(i) < 0) return false;
+        const int c = model_->column_index(column);
+        if (c < 0) return false;
+        const TableColumnType type = model_->doc().columns[std::size_t(c)].spec.type;
+        return type == TableColumnType::Int || type == TableColumnType::Number;
+    }
+    std::uint64_t revision() const override {
+        if (!model_) return 0;
+        return (generation_ * 1000003u + model_->view_revision()) * 1000003u + marks_;
+    }
+    void set_editable(bool on) { editable_ = on; }
+
+private:
+    std::shared_ptr<editor::TableModel> model_;
+    std::uint64_t generation_ = 0, marks_ = 0;
+    bool editable_ = true;
+};
+
+// -------------------------------------------------------------------------------------------------------- the panel --
+
+TablePanel::TablePanel() : rows_(std::make_unique<TableRows>()) {}
+TablePanel::~TablePanel() = default;
+
+std::string TablePanel::once(const char* key) { return std::string("tbl:") + key + ":" + std::to_string(++presses_); }
+
+void TablePanel::opened() {
+    selection_.clear();
+    selection_.column.clear();
+    selection_.anchorColumn.clear();
+    state_ = {};
+    filterText_.clear();
+    reveal_.clear();
+    columnsOf_ = ~std::uint64_t{0};
+    give_up();
 }
 
-void Editor::table_switch(const std::string& rel) {
-    const bool side = table_.showSide;
-    table_ = TableUi{};  // the model, the edit state, the popups and the Used by scan belong to the file
-    table_.showSide = side;
-    table_.path = normal_path(rel);
+void TablePanel::give_up() {
+    close_pop();
+    error_.clear();
+    note_.clear();
+    errorData_ = Json();
+    forceCommand_.clear();
+    forceArgs_ = Json();
+    drag_ = {};
 }
 
-void Editor::table_reload(bool force) {
-    TableUi& u = table_;
-    u.reload = false;
-    u.checkedAt = time_;
-    if (u.path.empty()) {
-        u.model = TableModel{};
-        return;
-    }
-    const std::string fingerprint =
-        std::to_string(fs::modified_time(u.path)) + ":" + std::to_string(fs::file_size(u.path));
-    if (!force && !u.model.changed_on_disk(fingerprint)) return;  // the file is read again only when it changed on disk
-    auto text = fs::read_text(u.path);
-    if (!text.ok()) {
-        u.model = TableModel{};
-        u.model.set_fingerprint(fingerprint);
-        u.loadError = text.error().to_string();
-        ++u.version;
-        return;
-    }
-    u.model.set_fingerprint(fingerprint);
-    if (u.model.loaded() && u.model.same_text(*text))
-        return;  // nothing changed: the selection, the marks and the values stay
-    auto loaded = u.model.load_text(*text, u.path);
-    u.model.set_fingerprint(fingerprint);
-    u.loadError = loaded.ok() ? std::string() : loaded.error().to_string();
-    u.readComputed.clear();
-    ++u.version;
-    u.rowIds.clear();       // the ids of the rows a `row` cell offers come from files that may have changed
-    u.usedByAsked = false;  // the tab scans the project again the next time it is shown
+void TablePanel::open(Pop pop, std::string anchor, const std::string& row, const std::string& column) {
+    pop_ = pop;
+    popAnchor_ = std::move(anchor);
+    popRow_ = row;
+    popColumn_ = column;
+    popFresh_ = true;
 }
 
-// What data.check says about the file and the values of its computed columns, read once per version of the document.
-void Editor::table_read_values() {
-    TableUi& u = table_;
-    u.valuesVersion = u.version;
-    u.checkNote.clear();
-    u.lazyComputed = false;
-    ++u.marksStamp;
-    if (!engine_ || !u.model.loaded()) return;
-    const std::string table = u.model.doc().file.empty() ? u.model.doc().name : u.model.doc().file;
-    if (table_has_command("data.check")) {
-        const CommandResult r = engine_->commands().call("data.check", Json::object({{"table", table}}));
-        if (r.ok)
-            u.model.set_checks(r.result);
-        else
-            u.checkNote = "data.check: " + command_error_text(r.error);
-    } else {
-        u.checkNote = "data.check is not available in this build: problems are not marked.";
-    }
-    bool anyComputed = false;
-    for (int c = 0; c < u.model.columns(); ++c) anyComputed = anyComputed || u.model.is_computed(c);
-    if (!anyComputed || !table_has_command("data.query")) return;
-    const CommandResult q = engine_->commands().call("data.query", Json::object({{"table", u.model.doc().name}}));
-    if (q.ok && q.result.is_object() && q.result.contains("rows") && u.model.set_computed(q.result["rows"])) return;
-    // One computed cell that fails makes the whole query fail: read the visible computed cells one by one instead, so the
-    // good ones show their value and the bad one shows its error.
-    u.lazyComputed = true;
+void TablePanel::close_pop() {
+    pop_ = Pop::None;
+    popRow_.clear();
+    popColumn_.clear();
+    listValue_ = listFrom_ = columnFrom_ = Json();
+    choicesOf_.clear();
 }
 
-const std::vector<std::string>& Editor::table_row_ids(const std::string& table) {
-    auto& entry = table_.rowIds[table];
-    if (entry.first <= 0.0 || time_ - entry.first > 2.0) {
-        entry.first = std::max(time_, 0.001);
-        entry.second.clear();
-        if (engine_ && table_has_command("data.list")) {
-            const CommandResult r = engine_->commands().call("data.list", Json::object({{"table", table}}));
-            if (r.ok && r.result.is_object() && r.result.contains("ids") && r.result["ids"].is_array())
-                for (const Json& id : r.result["ids"])
-                    if (id.is_string()) entry.second.push_back(id.get<std::string>());
-        }
-    }
-    return entry.second;
+bool TablePanel::cell_of(const TableModel& model, const std::string& id, const std::string& column, int& row,
+                         int& col) const {
+    if (!model.loaded()) return false;
+    row = model.doc().row_index(id);
+    col = model.column_index(column);
+    return row >= 0 && col >= 0;
 }
 
-void Editor::table_start_used_by() {
-    TableUi& u = table_;
-    u.usedByAsked = true;
-    u.usedByFor = u.path;
-    u.usedByLines.clear();
-    u.usedByOk = false;
-    if (!projectDir_.empty() && !u.path.empty()) u.usedBy.start(projectDir_, u.path);
+void TablePanel::select_cell(Ui& ui, const std::string& id, const std::string& column) {
+    selection_.select(id);
+    selection_.column = selection_.anchorColumn = column;
+    reveal_ = id;
+    toGrid_ = true;
+    ui.invalidate();
 }
 
-// ----------------------------------------------------------------------------------------------------------- edits --
-bool Editor::table_edit(const std::string& key, const std::string& command, const Json& args, std::string* error) {
-    TableUi& u = table_;
-    auto fail = [&](const std::string& message) {
-        u.error = message;
-        if (error) *error = message;
-        return false;
-    };
-    if (!engine_) return fail("No project is open.");
-    if (play_ != PlayState::Edit) return fail("Stop the game to edit data tables.");
-    if (!engine_->commands().has(command))
-        return fail(command + " is not available in this build of the engine, so this edit cannot be made here.");
-    if (!stop_used_by_scan())
-        return fail("The Used by scan is still reading the project's files, so the edit was not written. Try it again "
-                    "in a moment.");
-    const CommandResult r = engine_->commands().call(command, args);
-    u.forceCommand.clear();
-    u.forceArgs = Json();
-    u.errorData = Json();
-    if (!r.ok) {
-        const std::string text = command + ": " + command_error_text(r.error);
-        if (r.error.is_object() && r.error.contains("data")) u.errorData = r.error["data"];
-        // A removal that other rows refer to can be repeated with `force` (the references are then listed by data.check).
-        // data.remove_column cannot be forced while a computed column of the same table reads the column: the table would be invalid.
-        bool sameTableUse = false;
-        if (u.errorData.is_object() && u.errorData.contains("uses") && u.errorData["uses"].is_array() &&
-            u.model.loaded())
-            for (const Json& use : u.errorData["uses"])
-                if (use.is_object() && use.value("table", std::string()) == u.model.doc().name) sameTableUse = true;
-        if ((command == "data.remove" || command == "data.remove_column") && u.errorData.is_object() && !sameTableUse &&
-            (u.errorData.contains("references") || u.errorData.contains("uses")) && !args.contains("force")) {
-            u.forceCommand = command;
-            u.forceArgs = args;
-            u.forceArgs["force"] = true;
-        }
-        return fail(text);
-    }
-    u.lastResult = r.result;
-    if (r.result.is_object() && r.result.contains("undo") && r.result["undo"].contains("args")) {
-        const Json& undoArgs = r.result["undo"]["args"];
-        const bool coalesce = edit_coalesces(key, lastEditKey_, time_, lastEditTime_) && !undo_.empty() &&
-                              undo_.back().is_special("$table");
-        if (!coalesce) {
-            undo_.push_back(Json::object({{"$table", undoArgs}}));
-            redo_.clear();
-        }
-        lastEditKey_ = key;
-        lastEditTime_ = time_;
-        lastEditKind_ =
-            UndoEntry::Kind::Special;  // a table entry: neither a snapshot nor a command edit merges into it
-    }
-    u.error.clear();
-    table_reload(true);
-    if (command == "data.export_csv") project_files_changed();  // a new file in the project
-    return true;
-}
-
-// The Used by scan reads the project's files from its own thread; a write that replaces one of them while it is open fails on
-// Windows. So an edit first ends the scan; the tab asks for a new one once the table is read again.
-// False when the scan was still reading after the wait: the edit is refused then, never written under an open file. The tab scans
-// again only 0.5 s after the last edit and never while edits are queued, so a burst of edits does not wait for a scan each time.
-bool Editor::stop_used_by_scan() {
-    TableUi& u = table_;
-    u.usedByHoldUntil = time_ + 0.5;
-    wake_in(0.5, "table");
-    if (!u.usedBy.running()) return true;
-    u.usedByAsked = false;
-    return u.usedBy.stop();
-}
-
-void Editor::table_queue(const std::string& key, const std::string& command, const Json& args,
-                         std::function<void()> onOk, const std::string& closePopup, bool closeList) {
-    table_.pending.push_back(TablePending{key, command, args, std::move(onOk), closePopup, closeList, table_.path});
-}
-
-// One queued edit per frame, run after the frame drew everything that points into the document.
-void Editor::table_run_pending() {
-    TableUi& u = table_;
-    if (!showTable_)
-        u.pending.clear();  // the panel was closed (its X, the menu) in this frame: nothing queued runs when it reopens
-    if (u.pending.empty()) return;
-    TablePending p = std::move(u.pending.front());
-    u.pending.erase(u.pending.begin());
-    if (!table_edit(p.key, p.command, p.args)) {
-        // The edits queued after it for the same table were made for the state the refused edit was meant to change: they are
-        // dropped, and the message says how many. Another table's queued edits are not touched.
-        const std::size_t before = u.pending.size();
-        u.pending.erase(
-            std::remove_if(u.pending.begin(), u.pending.end(), [&](const TablePending& q) { return q.path == p.path; }),
-            u.pending.end());
-        if (const std::size_t dropped = before - u.pending.size(); dropped > 0)
-            u.error += std::format(" {} edit(s) not applied.", dropped);
-        return;
-    }
-    if (!p.closePopup.empty()) u.closePopup = p.closePopup;
-    if (p.closeList) u.listClose = true;
-    if (p.onOk) p.onOk();
-}
-
-// A reload can shift the rows: the edit in progress and the open list belong to a row and a column by name, so they follow them to
-// where they are now and are dropped only when the document no longer has that row or that column.
-void Editor::table_validate_edit_state() {
-    TableUi& u = table_;
-    const TableModel& m = u.model;
-    auto follow = [&](int& row, int& col, const std::string& rowId, const std::string& colName) {
-        if (row < 0) return false;
-        if (m.loaded()) {
-            const int newRow = m.doc().row_index(rowId);
-            const int newCol = m.doc().column_index(colName);
-            if (newRow >= 0 && newCol >= 0) {
-                row = newRow;
-                col = newCol;
-                return true;
-            }
-        }
-        row = col = -1;
-        return false;
-    };
-    if (u.editRow >= 0 && !follow(u.editRow, u.editColumn, u.editRowId, u.editColumnName)) u.colorPending = false;
-    follow(u.listRow, u.listColumn, u.listRowId, u.listColumnName);
-}
-
-void Editor::table_apply_undo(const Json& entry, bool forward) {
-    const Json& args = entry["$table"];
-    if (!stop_used_by_scan()) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the table edit: the Used by scan is still reading the project's files. Try again in a moment.",
-               2);
-        return;
-    }
-    const CommandResult r = engine_->commands().call("data.restore", args);
-    if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the table edit: " + command_error_text(r.error),
-               2);
-        return;
-    }
-    if (r.result.is_object() && r.result.contains("undo") && r.result["undo"].contains("args")) {
-        auto& other = forward ? undo_ : redo_;
-        other.push_back(Json::object({{"$table", r.result["undo"]["args"]}}));
-    }
-    // Show the table the step changed when it is not the open one.
-    if (args.is_object() && args.contains("files") && args["files"].is_array()) {
-        std::string first;
-        bool same = false;
-        for (const Json& f : args["files"]) {
-            const std::string p = f.is_object() ? normal_path(f.value("path", std::string())) : std::string();
-            if (!ends_with(p, kTableSuffix)) continue;
-            if (first.empty()) first = p;
-            same = same || p == table_.path;
-        }
-        if (!same && !first.empty()) table_switch(first);
-    }
-    table_.error.clear();
-    table_.forceCommand.clear();
-    table_reload(true);
-    project_files_changed();
-}
-
-// ------------------------------------------------------------------------------------------------------------ widgets --
-Editor::TableWidgetOut Editor::table_value_widget(const TableValueSpec& spec, bool localized, Json& value,
-                                                  const std::string& localKey, float width) {
-    TableWidgetOut out;
-    const ImGuiID wid = ImGui::GetID("##v");
-    const bool escape = ImGui::GetActiveID() == wid && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    const float full = width > 0 ? width : std::max(ImGui::GetContentRegionAvail().x, table_em() * 3);
-    const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-    switch (spec.type) {
-        case TableColumnType::Int:
-        case TableColumnType::Number: {
-            const bool isInt = spec.type == TableColumnType::Int;
-            double v = value.is_number() ? value.get<double>() : 0.0;
-            const double lo = spec.min ? *spec.min : -1e15, hi = spec.max ? *spec.max : 1e15;
-            double speed;
-            if (spec.min && spec.max)
-                speed = std::max((hi - lo) / 300.0, isInt ? 0.1 : 0.001);
-            else
-                speed = isInt ? 0.2 : std::max(0.01, std::fabs(v) * 0.01);
-            ImGui::SetNextItemWidth(full);
-            if (ImGui::DragScalar("##v", ImGuiDataType_Double, &v, float(speed), &lo, &hi, isInt ? "%.0f" : "%.6g",
-                                  (spec.min || spec.max) ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None)) {
-                v = std::clamp(v, lo, hi);
-                if (isInt)
-                    value = static_cast<std::int64_t>(std::llround(v));
-                else
-                    value = v;
-                out.changed = true;
-            }
-            out.committed = ImGui::IsItemDeactivatedAfterEdit();
-            break;
-        }
-        case TableColumnType::Bool: {
-            bool b = value.is_boolean() && value.get<bool>();
-            if (ImGui::Checkbox("##v", &b)) {
-                value = b;
-                out.changed = out.committed = true;
-            }
-            break;
-        }
-        case TableColumnType::Enum: {
-            const std::string cur = value.is_string() ? value.get<std::string>() : std::string();
-            ImGui::SetNextItemWidth(full);
-            if (ImGui::BeginCombo("##v", cur.c_str())) {
-                for (const std::string& v : spec.values)
-                    if (ImGui::Selectable(v.c_str(), v == cur)) {
-                        value = v;
-                        out.changed = out.committed = true;
-                    }
-                ImGui::EndCombo();
-            }
-            break;
-        }
-        case TableColumnType::Color: {
-            const std::string cur = value.is_string() ? value.get<std::string>() : std::string("#ffffff");
-            float rgba[4] = {1, 1, 1, 1};
-            if (!table_color_to_rgba(cur, rgba)) rgba[0] = rgba[1] = rgba[2] = rgba[3] = 1.0f;
-            if (ImGui::ColorEdit4("##v", rgba,
-                                  ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar |
-                                      ImGuiColorEditFlags_AlphaPreviewHalf)) {
-                value = table_rgba_to_color(rgba, cur.size() > 7 || rgba[3] < 1.0f);
-                out.changed = true;
-            }
-            ImGui::SameLine(0, spacing);
-            ImGui::TextUnformatted((value.is_string() ? value.get<std::string>() : cur).c_str());
-            break;
-        }
-        case TableColumnType::Text:
-        case TableColumnType::Id: {
-            std::string s = value.is_string() ? value.get<std::string>() : std::string();
-            const float marker = localized ? ImGui::CalcTextSize("L").x + spacing * 2 : 0.0f;
-            ImGui::SetNextItemWidth(std::max(full - marker, table_em() * 2));
-            if (ImGui::InputText("##v", &s)) {
-                value = s;
-                out.changed = true;
-            }
-            out.committed = ImGui::IsItemDeactivatedAfterEdit();
-            if (localized) {
-                ImGui::SameLine(0, spacing);
-                ImGui::TextDisabled("L");
-                ImGui::SetItemTooltip("Localized text: the locale file key is\n%s\nThe text here is the fallback.",
-                                      localKey.c_str());
-            }
-            break;
-        }
-        case TableColumnType::Asset: {
-            std::string s = value.is_string() ? value.get<std::string>() : std::string();
-            ImGui::SetNextItemWidth(std::max(full - ImGui::GetFrameHeight() - spacing, table_em() * 3));
-            if (ImGui::InputText("##v", &s)) {
-                value = s;
-                out.changed = true;
-            }
-            out.committed = ImGui::IsItemDeactivatedAfterEdit();
-            if (ImGui::BeginDragDropTarget()) {
-                const ImGuiPayload* live = ImGui::GetDragDropPayload();
-                if (live && live->IsDataType(kAssetPayload) && live->Data) {
-                    const std::string dropped(static_cast<const char*>(live->Data));
-                    if (!asset_file_matches(spec.assetType, dropped)) {
-                        ImGui::SetTooltip("This column takes %s files", spec.assetType.c_str());
-                    } else if (ImGui::AcceptDragDropPayload(kAssetPayload)) {
-                        value = dropped;
-                        out.changed = out.committed = true;
-                    }
-                }
-                ImGui::EndDragDropTarget();
-            }
-            ImGui::SameLine(0, spacing);
-            if (ImGui::BeginCombo("##pick", "", ImGuiComboFlags_NoPreview)) {
-                auto& cache = assetFiles_[spec.assetType];
-                if (cache.first + 2.0 < time_ || cache.second.empty()) {
-                    cache.first = time_;
-                    cache.second = list_asset_choices(projectDir_, spec.assetType);
-                }
-                if (ImGui::Selectable("(none)", s.empty())) {
-                    value = std::string();
-                    out.changed = out.committed = true;
-                }
-                for (const std::string& file : cache.second)
-                    if (ImGui::Selectable(file.c_str(), file == s)) {
-                        value = file;
-                        out.changed = out.committed = true;
-                    }
-                if (cache.second.empty()) ImGui::TextDisabled("No %s files in the project.", spec.assetType.c_str());
-                ImGui::EndCombo();
-            }
-            break;
-        }
-        case TableColumnType::Row: {
-            const std::string cur = value.is_string() ? value.get<std::string>() : std::string();
-            ImGui::SetNextItemWidth(full);
-            if (ImGui::BeginCombo("##v", cur.empty() ? "(none)" : cur.c_str())) {
-                if (ImGui::IsWindowAppearing()) {
-                    table_.rowSearch.clear();
-                    ImGui::SetKeyboardFocusHere();
-                }
-                ImGui::SetNextItemWidth(table_em() * 12);
-                ImGui::InputTextWithHint("##search", "search the ids", &table_.rowSearch);
-                const std::vector<std::string>& ids = table_row_ids(spec.table);
-                int shown = 0, matching = 0;
-                for (const std::string& id : ids) {
-                    if (!ci_contains(id, table_.rowSearch)) continue;
-                    ++matching;
-                    if (shown >= 200) continue;
-                    ++shown;
-                    if (ImGui::Selectable(id.c_str(), id == cur)) {
-                        value = id;
-                        out.changed = out.committed = true;
-                    }
-                    at_track("tbl:rowpick:" + id);
-                }
-                if (matching > shown) ImGui::TextDisabled("%d more: type to narrow the list", matching - shown);
-                if (ids.empty()) ImGui::TextDisabled("Table '%s' has no rows (or is not found).", spec.table.c_str());
-                ImGui::EndCombo();
-            }
-            break;
-        }
-        case TableColumnType::List:
-        case TableColumnType::Computed: ImGui::TextDisabled("%s", table_value_text(value).c_str()); break;
-    }
-    if (escape) {
-        out.reverted = true;
-        out.changed = out.committed = false;
-    }
-    return out;
-}
-
-// ------------------------------------------------------------------------------------------------------------ cells --
-void Editor::draw_table_cell(int row, int c) {
-    TableUi& u = table_;
-    TableModel& m = u.model;
-    const TableDoc& doc = m.doc();
-    const TableColumn& col = doc.columns[std::size_t(c)];
-    const std::string& rowId = doc.rows[std::size_t(row)].id;
-    const std::string track = "tbl:cell:" + rowId + ":" + col.name;
-    ImGuiIO& io = ImGui::GetIO();
-    ImGui::PushID(c);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const float cellW = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
-    const float h = ImGui::GetFrameHeight();
-    const TableMark* mark = m.first_mark(row, c);
-    if (m.cell_selected(row, c))
-        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, kCellBg);
-    else if (mark)
-        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, mark->error ? kErrorBg : kWarnBg);
-
-    if (c == 0) {
-        const bool selected = m.is_selected(row);
-        ImGui::SetNextItemWidth(cellW);
-        if (ImGui::Selectable((rowId + "##v").c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, 0))) {
-            m.select_row(row, (io.KeyCtrl || io.KeySuper) ? TablePick::Toggle
-                              : io.KeyShift               ? TablePick::Range
-                                                          : TablePick::Replace);
-        }
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            m.select_row(row, TablePick::Replace);
-            u.renameTo = rowId;
-            u.popupRequest = "rename";
-        }
-        at_track("tbl:id:" + rowId);
-    } else if (m.is_computed(c)) {
-        if (u.lazyComputed && !u.readComputed.count({row, c})) {
-            u.readComputed.insert({row, c});
-            const CommandResult r = engine_->commands().call(
-                "data.get", Json::object({{"table", doc.name}, {"row", rowId}, {"column", col.name}}));
-            if (r.ok && r.result.is_object() && r.result.contains("value")) {
-                m.set_computed_cell(row, c, r.result["value"]);
-            } else {
-                m.add_cell_error(row, c, command_error_text(r.error), "Fix the expression of the column.");
-                ++u.marksStamp;
-                mark = m.first_mark(row, c);
-            }
-        }
-        std::string text = m.cell_text(row, c);
-        ImGui::SetNextItemWidth(cellW);
-        ImGui::InputText("##v", &text, ImGuiInputTextFlags_ReadOnly);
-        at_track(track);
-        if (ImGui::IsItemHovered() && !mark)
-            ImGui::SetTooltip("Computed: %s\nRead-only; change the expression with Edit column.", col.expr.c_str());
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) m.select_cell(row, c, io.KeyShift);
-    } else if (m.is_list(c)) {
-        const std::string text = m.cell_text(row, c);
-        const std::string label = (text.empty() ? std::string("(empty)") : text) + "##v";
-        if (ImGui::Button(label.c_str(), ImVec2(cellW, 0))) {
-            u.listRow = row;
-            u.listColumn = c;
-            u.listRowId = rowId;
-            u.listColumnName = col.name;
-            u.listClose = false;
-            u.listValue = m.cell_value(row, c);
-            if (!u.listValue.is_array()) u.listValue = Json::array();
-            m.select_cell(row, c, false);
-            ImGui::OpenPopup("##list");
-        }
-        at_track(track);
-        const bool mine = u.listRow == row && u.listColumn == c;
-        if (mine && ImGui::BeginPopup("##list")) {
-            if (u.listClose) {  // the Apply of the last frame worked
-                u.listClose = false;
-                u.listRow = u.listColumn = -1;
-                ImGui::CloseCurrentPopup();
-                ImGui::EndPopup();
-                ImGui::PopID();
-                return;
-            }
-            ImGui::TextDisabled("%s of %s: %d", col.name.c_str(), table_column_type_name(col.item.type),
-                                int(u.listValue.size()));
-            int removeAt = -1;
-            for (int i = 0; i < int(u.listValue.size()); ++i) {
-                ImGui::PushID(i);
-                Json element = u.listValue[std::size_t(i)];
-                const TableWidgetOut o = table_value_widget(col.item, col.localized, element,
-                                                            m.localization_key(row, c, i + 1), table_em() * 14);
-                if (o.changed) u.listValue[std::size_t(i)] = element;
-                ImGui::SameLine();
-                if (ImGui::SmallButton("x")) removeAt = i;
-                ImGui::SetItemTooltip("Remove this entry");
-                ImGui::PopID();
-            }
-            if (removeAt >= 0) u.listValue.erase(u.listValue.begin() + removeAt);
-            if (int(u.listValue.size()) >= kTableMaxListLength) ImGui::BeginDisabled();
-            if (ImGui::Button("Add entry")) u.listValue.push_back(table_zero_value(col.item));
-            if (int(u.listValue.size()) >= kTableMaxListLength) ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button("Apply"))
-                table_queue(track, "data.set", m.set_args(row, c, u.listValue), {}, std::string(), true);
-            at_track("tbl:list:apply");
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel")) {
-                u.listRow = u.listColumn = -1;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        } else if (mine && !ImGui::IsPopupOpen("##list")) {
-            u.listRow = u.listColumn = -1;
-        }
-    } else {
-        const bool editing = u.editRow == row && u.editColumn == c;
-        const Json stored = m.cell_value(row, c);
-        Json v = editing ? u.editValue : stored;
-        const TableWidgetOut out =
-            table_value_widget(col.spec, col.localized, v, col.localized ? m.localization_key(row, c) : std::string());
-        at_track(track);
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) m.select_cell(row, c, io.KeyShift);
-        const bool isColor = col.spec.type == TableColumnType::Color;
-        if (out.reverted) {
-            u.editRow = u.editColumn = -1;
-            u.colorPending = false;
-        } else {
-            if (out.changed) {
-                u.editRow = row;
-                u.editColumn = c;
-                u.editRowId = rowId;
-                u.editColumnName = col.name;
-                u.editValue = v;
-                if (isColor) u.colorPending = true;
-            }
-            bool commit = out.committed;
-            // A colour changes while the picker is dragged: the edit is one step, made when the mouse is released.
-            if (isColor && u.colorPending && u.editRow == row && u.editColumn == c &&
-                !ImGui::IsMouseDown(ImGuiMouseButton_Left))
-                commit = true;
-            if (commit) {
-                u.editRow = u.editColumn = -1;
-                u.colorPending = false;
-                if (v != stored) table_queue(track, "data.set", m.set_args(row, c, v));
-            } else if (editing && !out.changed && ImGui::GetActiveID() == 0 && !isColor) {
-                u.editRow = u.editColumn = -1;  // the widget lost the focus without a change
-            }
-        }
-    }
-    // Alt+click picks the cell; Alt+Shift+click extends the rectangle from the cell picked before.
-    const ImVec2 p1(p0.x + cellW, p0.y + h);
-    const bool overCell = ImGui::IsMouseHoveringRect(p0, p1) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-    if (overCell && io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) m.select_cell(row, c, io.KeyShift);
-    if (mark) {
-        ImGui::GetWindowDrawList()->AddRect(p0, p1, mark->error ? kErrorFrame : kWarnFrame, 0.0f, 0, 1.5f);
-        if (overCell && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
-            wrapped_tooltip(m.marks(row, c));
-    }
-    ImGui::PopID();
-}
-
-// ------------------------------------------------------------------------------------------------------------- grid --
-void Editor::draw_table_grid(float height) {
-    TableUi& u = table_;
-    TableModel& m = u.model;
-    const int nc = m.columns();
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float rowH = ImGui::GetFrameHeight() + style.CellPadding.y * 2.0f;
-    u.rowHeight = rowH;
-    u.drawnRows = 0;
-    const ImGuiTableFlags flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
-                                  ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV |
-                                  ImGuiTableFlags_NoSavedSettings;
-    // Nothing to draw in the rows: say why, so an empty grid is not mistaken for a broken one.
-    const bool noRows = m.rows() == 0, hidden = m.rows() > 0 && m.view().empty();
-    if (noRows || hidden) {
-        ImGui::TextDisabled(noRows ? "This table has no rows yet: Add row makes the first one."
-                                   : "No row matches the filter: Reset view shows every row.");
-        at_track(noRows ? "tbl:norows" : "tbl:nomatch");
-        height = std::max(height - ImGui::GetTextLineHeightWithSpacing(), ImGui::GetFrameHeight() * 3.0f);
-    }
-    if (!ImGui::BeginTable(("##grid:" + u.path).c_str(), nc, flags, ImVec2(0, height))) return;
-    if (ImGuiTable* t = ImGui::GetCurrentTable()) t->DisableDefaultContextMenu = true;  // the header menu is ours
-    const TableDoc& doc = m.doc();
-    ImGui::TableSetupScrollFreeze(1, 1);
-    for (int c = 0; c < nc; ++c)
-        ImGui::TableSetupColumn(doc.columns[std::size_t(c)].name.c_str(), ImGuiTableColumnFlags_WidthFixed,
-                                initial_width(doc.columns[std::size_t(c)]));
-
-    // Header: a click sorts (Shift adds a key), a right click opens the column menu.
-    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-    for (int c = 0; c < nc; ++c) {
-        if (!ImGui::TableSetColumnIndex(c)) continue;
-        const TableColumn& col = doc.columns[std::size_t(c)];
-        ImGui::PushID(c);
-        std::string label = (m.is_computed(c) ? "= " : "") + col.name;
-        const auto& keys = m.sort();
-        for (std::size_t k = 0; k < keys.size(); ++k)
-            if (keys[k].column == col.name)
-                label += std::string(keys.size() > 1 ? " " + std::to_string(k + 1) : "") +
-                         (keys[k].descending ? " v" : " ^");
-        label += "###h" + col.name;
-        ImGui::TableHeader(label.c_str());
-        at_track("tbl:head:" + col.name);
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !m.is_list(c))
-            m.toggle_sort(col.name, ImGui::GetIO().KeyShift);
-        // On release, not on press: TableHeader opens its own (hidden) context popup at the release of the right button,
-        // and a popup opened before that would be replaced by it.
-        if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
-            u.columnTarget = col.name;
-            u.columnFilterText.clear();
-            const auto f = m.filter().columns.find(col.name);
-            if (f != m.filter().columns.end()) u.columnFilterText = f->second;
-            ImGui::OpenPopup("##colmenu");
-        }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !ImGui::IsPopupOpen("##colmenu")) {
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(table_em() * 30);
-            ImGui::Text("%s: %s%s", col.name.c_str(), table_column_type_name(col.spec.type),
-                        col.required ? ", required" : "");
-            if (!col.doc.empty()) ImGui::TextUnformatted(col.doc.c_str());
-            if (m.is_computed(c)) ImGui::TextDisabled("= %s", col.expr.c_str());
-            ImGui::TextDisabled("Click: sort. Shift+click: add a sort key. Right click: column menu.");
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        }
-        if (ImGui::BeginPopup("##colmenu")) {
-            draw_table_column_menu(c);
-            ImGui::EndPopup();
-        }
-        ImGui::PopID();
-    }
-
-    if (u.scrollToRow >= 0) {
-        const int pos = m.view_position(u.scrollToRow);
-        if (pos >= 0) ImGui::SetScrollY(std::max(0.0f, pos * rowH - (height - rowH * 2.0f) * 0.5f));
-        u.scrollToRow = -1;
-    }
-    // A copy: a cell that reads a computed value late can change the model's marks, and with them the view it was built from.
-    const std::vector<int> view = m.view();
-    ImGuiListClipper clipper;
-    clipper.Begin(int(view.size()), rowH);
-    while (clipper.Step()) {
-        u.drawnRows += clipper.DisplayEnd - clipper.DisplayStart;
-        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-            const int row = view[std::size_t(i)];
-            ImGui::TableNextRow(ImGuiTableRowFlags_None, rowH);
-            if (m.is_selected(row))
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_Header, 0.45f));
-            ImGui::PushID(row);
-            for (int c = 0; c < nc; ++c) {
-                if (!ImGui::TableSetColumnIndex(c)) continue;
-                draw_table_cell(row, c);
-            }
-            ImGui::PopID();
-        }
-    }
-    ImGui::EndTable();
-}
-
-void Editor::draw_table_column_menu(int c) {
-    TableUi& u = table_;
-    TableModel& m = u.model;
-    const TableColumn& col = m.doc().columns[std::size_t(c)];
-    ImGui::TextDisabled("%s", col.name.c_str());
-    if (ImGui::MenuItem("Sort ascending")) m.set_sort({{col.name, false}});
-    if (ImGui::MenuItem("Sort descending")) m.set_sort({{col.name, true}});
-    if (ImGui::MenuItem("No sort", nullptr, false, !m.sort().empty())) m.set_sort({});
-    ImGui::SetNextItemWidth(table_em() * 10);
-    if (ImGui::InputTextWithHint("##colfilter", "show only this value", &u.columnFilterText)) {
-        TableFilter f = m.filter();
-        if (u.columnFilterText.empty())
-            f.columns.erase(col.name);
-        else
-            f.columns[col.name] = u.columnFilterText;
-        m.set_filter(f);
-    }
-    ImGui::SetItemTooltip(
-        "Only the rows whose cell in this column shows this value: a text column contains it, an enum or a bool is "
-        "the same text.");
-    ImGui::Separator();
-    struct Item {
-        const char* label;
-        const char* command;
-        const char* request;  // "" = acts at once
-        bool allowed;
-    };
-    const bool isId = c == 0;
-    const Item items[] = {
-        {"Add column...", "data.add_column", "addcol", true},
-        {"Rename column...", "data.rename_column", "renamecol", true},
-        {"Edit column...", "data.set_column", "editcol", !isId},
-        {"Move left", "data.move_column", "left", c > 1},
-        {"Move right", "data.move_column", "right", !isId && c + 1 < m.columns()},
-        {"Remove column...", "data.remove_column", "removecol", !isId},
-    };
-    for (const Item& it : items) {
-        const bool have = table_has_command(it.command);
-        if (ImGui::MenuItem(it.label, nullptr, false, have && it.allowed)) {
-            u.columnTarget = col.name;
-            const std::string req = it.request;
-            if (req == "left" || req == "right") {
-                table_queue("tbl:movecol:" + std::to_string(uiFrame_), "data.move_column",
-                            Json::object({{"table", m.doc().file.empty() ? m.doc().name : m.doc().file},
-                                          {"column", col.name},
-                                          {"to", req == "left" ? c - 1 : c + 1}}));
-            } else {
-                if (req == "addcol")
-                    u.columnText = "{\"name\": \"newColumn\", \"type\": \"number\"}";
-                else if (req == "editcol")
-                    u.columnText = m.column_json(c).dump(2);
-                else if (req == "renamecol")
-                    u.renameTo = col.name;
-                u.popupRequest = req;
-            }
-        }
-        at_track(std::string("tbl:colmenu:") + it.request);
-        if (!have && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s is not registered in this build of the engine.", it.command);
-        else if (have && !it.allowed &&
-                 ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("Not for the id column, or no room to move that way.");
-    }
-}
-
-// --------------------------------------------------------------------------------------------------------- toolbar --
-void Editor::draw_table_toolbar() {
-    TableUi& u = table_;
-    TableModel& m = u.model;
-    const std::string table = m.loaded() ? (m.doc().file.empty() ? m.doc().name : m.doc().file) : u.path;
-    const float em = table_em();
-
-    ImGui::SetNextItemWidth(em * 22);
-    if (ImGui::BeginCombo("##tbfile", u.path.empty() ? "Open a table..." : u.path.c_str())) {
-        // Made only while the combo is open (it lowercases every file name of the project).
-        std::vector<std::string> files;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (ends_with(to_lower(f.path), kTableSuffix)) files.push_back(f.path);
-        std::sort(files.begin(), files.end());
-        for (const std::string& f : files) {
-            if (ImGui::Selectable(f.c_str(), normal_path(f) == u.path)) {
-                table_switch(f);
-                table_reload(true);
-            }
-            at_track("tbl:file:" + f);
-        }
-        if (files.empty()) ImGui::TextDisabled("No tables in the project yet (data.create makes one).");
-        ImGui::EndCombo();
-    }
-    at_track("tbl:file");
-    ImGui::SetItemTooltip(
-        "The data tables (*.table.json) of the project. A double click on one in the Project panel opens it too.");
+void TablePanel::sync_picks(const TableHost& host) {
+    TableModel& m = *host.model;
     if (!m.loaded()) return;
-    const TableDoc& doc = m.doc();
+    std::vector<int> picked;
+    picked.reserve(selection_.size());
+    for (const std::string& key : selection_.keys) {
+        const int r = m.doc().row_index(key);
+        if (r >= 0) picked.push_back(r);
+    }
+    int first = m.column_index(selection_.anchorColumn), last = m.column_index(selection_.column);
+    if (first < 0) first = last;
+    if (last < 0) last = first;
+    if (first > last) std::swap(first, last);
+    m.set_picks(picked, selection_.cursor.empty() ? -1 : m.doc().row_index(selection_.cursor), first, last);
+}
 
-    tb_flow(tb_button("Add row"));
-    if (ImGui::Button("Add row")) {
-        Json row = m.required_template();
-        const std::string id = m.suggest_row_id("new_row");
-        row[doc.columns[0].name] = id;
-        const std::string after = m.primary_row() >= 0 && m.primary_row() < m.rows()
-                                      ? doc.rows[std::size_t(m.primary_row())].id
-                                      : std::string();
-        table_queue("tbl:addrow:" + std::to_string(uiFrame_), "data.add", m.new_row_args(row, after), [this, id] {
-            const int at = table_.model.doc().row_index(id);
-            if (at >= 0) {
-                table_.model.select_row(at, TablePick::Replace);
-                table_.scrollToRow = at;
+std::vector<std::string> TablePanel::selected_ids(const TableModel& model) const {
+    std::vector<std::string> ids;
+    for (int r : model.target_rows()) ids.push_back(model.doc().rows[std::size_t(r)].id);
+    return ids;
+}
+
+bool TablePanel::run(const TableHost& host, const std::string& key, const std::string& command, const Json& args) {
+    ran_ = true;
+    error_.clear();
+    note_.clear();
+    errorData_ = Json();
+    forceCommand_.clear();
+    forceArgs_ = Json();
+    if (!host.edit) return false;
+    const TableEditResult result = host.edit(key, command, args);
+    if (result.ok) return true;
+    error_ = result.error;
+    errorData_ = result.data;
+    // A removal that other rows refer to can be repeated with `force` (data.check then lists the references). A column
+    // that a computed column of the same table reads cannot be removed at all: the table would be invalid.
+    bool sameTableUse = false;
+    if (errorData_.is_object() && errorData_.contains("uses") && errorData_["uses"].is_array() && host.model &&
+        host.model->loaded())
+        for (const Json& use : errorData_["uses"])
+            if (use.is_object() && use.contains("table") && use["table"].is_string() &&
+                use["table"].get<std::string>() == host.model->doc().name)
+                sameTableUse = true;
+    if ((command == "data.remove" || command == "data.remove_column") && errorData_.is_object() && !sameTableUse &&
+        (errorData_.contains("references") || errorData_.contains("uses")) && !args.contains("force")) {
+        forceCommand_ = command;
+        forceArgs_ = args;
+        forceArgs_["force"] = true;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------------------------------------------------ edits --
+
+void TablePanel::set_cell(const TableHost& host, int row, int column, const Json& value) {
+    TableModel& m = *host.model;
+    const std::string id = m.doc().rows[std::size_t(row)].id, name = m.doc().columns[std::size_t(column)].name;
+    const Json args = m.set_args(row, column, value);
+    // Shown at once; the file is read again behind it.
+    m.overlay_cell(row, column, value);
+    if (!run(host, once(("cell:" + id + ":" + name).c_str()), "data.set", args)) {
+        const int r = m.doc().row_index(id), c = m.column_index(name);
+        if (r >= 0 && c >= 0) m.overlay_cell(r, c, m.cell_value(r, c));
+    }
+}
+
+void TablePanel::type_cell(const TableHost& host, int row, int column, const std::string& text) {
+    TableModel& m = *host.model;
+    const TableColumn& col = m.doc().columns[std::size_t(column)];
+    auto value = table_parse_cell(col, text);
+    if (!value.ok()) {
+        error_ =
+            "row '" + m.doc().rows[std::size_t(row)].id + "', column '" + col.name + "': " + value.error().to_string();
+        return;
+    }
+    if (table_value_text(*value) == m.cell_text(row, column)) return;
+    set_cell(host, row, column, *value);
+}
+
+void TablePanel::rename_row(const TableHost& host, const std::string& from, const std::string& to) {
+    if (to.empty() || to == from) return;
+    if (!run(host, once("rename"), "data.rename_row", host.model->rename_args(from, to))) return;
+    selection_.select(to);
+    reveal_ = to;
+    note_ = "Renamed '" + from + "' to '" + to + "'.";
+}
+
+void TablePanel::paste(const TableHost& host, const std::string& text) {
+    TableModel& m = *host.model;
+    if (!m.loaded() || !host.canEdit) return;
+    sync_picks(host);
+    int first = m.column_index(selection_.anchorColumn), last = m.column_index(selection_.column);
+    if (first < 0) first = last;
+    if (last < 0) last = first;
+    if (first > last) std::swap(first, last);
+    auto cells = table_plan_paste(m.doc(), m.view(), m.selected_rows(), first, last, text);
+    if (!cells.ok()) {
+        error_ = "Paste: " + cells.error().to_string();
+        return;
+    }
+    const std::size_t count = cells->size();
+    const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
+    if (run(host, once("paste"), "data.set", Json::object({{"table", table}, {"cells", std::move(*cells)}})))
+        note_ = "Pasted " + std::to_string(count) + " cell(s).";
+}
+
+void TablePanel::remove_rows(const TableHost& host) {
+    TableModel& m = *host.model;
+    if (!m.loaded()) return;
+    sync_picks(host);
+    const std::vector<std::string> ids = selected_ids(m);
+    if (ids.empty()) return;
+    if (run(host, once("remove"), "data.remove", m.remove_ids_args(ids, false))) {
+        selection_.clear();
+        note_ = "Removed " + std::to_string(ids.size()) + " row(s).";
+    }
+}
+
+// Delete on the selection: the cells lose their value; on the id column alone the rows are removed.
+void TablePanel::clear_cells(const TableHost& host) {
+    TableModel& m = *host.model;
+    if (!m.loaded() || !host.canEdit) return;
+    sync_picks(host);
+    const int id = 0;
+    const int first = m.column_index(selection_.anchorColumn), last = m.column_index(selection_.column);
+    if ((first == id || first < 0) && last == id) {
+        remove_rows(host);
+        return;
+    }
+    Json cells = Json::array();
+    for (const TableCellRef& c : m.selected_cells()) {
+        const TableColumn& col = m.doc().columns[std::size_t(c.column)];
+        if (col.spec.type == TableColumnType::Computed || col.spec.type == TableColumnType::Id) continue;
+        cells.push_back(Json::object(
+            {{"row", m.doc().rows[std::size_t(c.row)].id}, {"column", col.name}, {"value", Json(nullptr)}}));
+        if (cells.size() > kTableMaxPasteCells) {
+            error_ = "Clear: more than " + std::to_string(kTableMaxPasteCells) + " cells are selected.";
+            return;
+        }
+    }
+    if (cells.empty()) return;
+    const std::size_t count = cells.size();
+    const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
+    if (run(host, once("clear"), "data.set", Json::object({{"table", table}, {"cells", std::move(cells)}})))
+        note_ = "Cleared " + std::to_string(count) + " cell(s).";
+}
+
+void TablePanel::add_row(Ui& ui, const TableHost& host) {
+    TableModel& m = *host.model;
+    if (!m.loaded()) return;
+    sync_picks(host);
+    Json row = m.required_template();
+    const std::string id = m.suggest_row_id("new_row");
+    row[m.doc().columns[0].name] = id;
+    const int at = m.primary_row();
+    const std::string after = at >= 0 ? m.doc().rows[std::size_t(at)].id : std::string();
+    if (!run(host, once("add"), "data.add", m.new_row_args(row, after))) return;
+    selection_.select(id);
+    reveal_ = id;
+    note_ = "Added row '" + id + "'.";
+    ui.invalidate();
+}
+
+void TablePanel::scrub(Ui& ui, const TableHost& host, const toolui::TableScrub& drag) {
+    TableModel& m = *host.model;
+    int row = -1, col = -1;
+    if (!host.canEdit || !cell_of(m, drag.key, drag.column, row, col)) return;
+    if (drag_.on && (drag_.row != drag.key || drag_.column != drag.column || drag_.generation != host.generation))
+        end_drag(host);  // another cell, or the file was read again
+    if (!drag_.on)
+        drag_ = {.on = true,
+                 .told = true,
+                 .row = drag.key,
+                 .column = drag.column,
+                 .generation = host.generation,
+                 .from = m.cell_value(row, col)};
+    drag_.told = true;
+    const TableValueSpec& spec = m.doc().columns[std::size_t(col)].spec;
+    const Json value = dragged_number(spec, drag_.from.is_null() ? Json(0) : drag_.from, drag.distance, drag.fine);
+    if (drag.phase == toolui::TableScrub::Phase::Move) {
+        m.overlay_cell(row, col, value);
+        ui.invalidate();
+        return;
+    }
+    const bool write =
+        drag.phase == toolui::TableScrub::Phase::End && table_value_text(value) != table_value_text(drag_.from);
+    end_drag(host);
+    if (write) set_cell(host, row, col, value);
+    ui.invalidate();
+}
+
+void TablePanel::end_drag(const TableHost& host) {
+    const Drag drag = std::exchange(drag_, {});
+    int row = -1, col = -1;
+    // After a reading the model shows the file already.
+    if (drag.on && host.model && host.model->loaded() && drag.generation == host.generation &&
+        cell_of(*host.model, drag.row, drag.column, row, col))
+        host.model->overlay_cell(row, col, drag.from);
+}
+
+void TablePanel::run_later(Ui& ui) {
+    const std::vector<std::function<void()>> acts = std::exchange(later_, {});
+    const std::function<void()> rename = std::exchange(rename_, nullptr);
+    if (acts.empty() && !rename) return;
+    // An edit that fails is the last one: the next would take its message away.
+    const std::string before = std::exchange(error_, {});
+    ran_ = false;
+    for (const std::function<void()>& act : acts)
+        if (error_.empty()) act();
+    if (rename && error_.empty()) rename();
+    if (!ran_ && error_.empty()) error_ = before;  // nothing was tried: the message stays
+    ui.invalidate();
+}
+
+// ------------------------------------------------------------------------------------------------------- the widgets --
+
+void TablePanel::declare(Ui& ui, const TableHost& host) {
+    nodes_.clear();
+    lists_.clear();
+    menu_.clear();
+    later_.clear();
+    rename_ = nullptr;
+    drag_.told = false;
+    rootId_ = ui.child_id("table");
+    if (host.path != path_) {
+        path_ = host.path;
+        opened();
+    }
+    // What is being typed in a cell belongs to this file: another one drops it.
+    const std::string outer(ui.edit_target());
+    ui.edit_target(host.path);
+    rows_->show(host.model, host.generation, host.marksRevision);
+    rows_->set_editable(host.canEdit);
+
+    toolui::NodeDesc root;
+    root.kind = "tablePanel";
+    root.role = toolui::Role::Group;
+    root.name = "editor.panel.table"_k;
+    root.layout = filling();
+    root.layout.gap = toolui::Space::X4;
+    root.layout.padding(toolui::Space::X6);
+    root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;  // a press on a button leaves the keys on the grid
+    if ((wantsFocus_ || toGrid_) && !gridId_.empty() && ui.find(gridId_)) {
+        ui.set_focus(gridId_);
+        wantsFocus_ = toGrid_ = false;
+    }
+    ui.open("table", root);
+    const std::string& focus = ui.focus();
+    focused_ = focus == rootId_ ||
+               (focus.size() > rootId_.size() && focus.starts_with(rootId_) && focus[rootId_.size()] == '/');
+
+    if (!host.hasProject) {
+        text_line(ui, "no-project", "editor.table.noProject"_k);
+    } else if (!host.canEdit) {
+        close_pop();
+        text_line(ui, "running", "editor.table.gameRuns"_k);
+    } else {
+        const bool loaded = host.model && host.model->loaded();
+        declare_toolbar(ui, host);
+        if (loaded) declare_filters(ui, host);
+        declare_error(ui, host);
+        if (host.path.empty()) {
+            text_line(ui, "help", "editor.table.help"_k);
+        } else if (!host.loadError.empty()) {
+            text_line(ui, "unreadable", "editor.table.unreadable"_k, true);
+            text_line(ui, "load-error", literal_text(host.loadError), true);
+            if (host.model) {
+                std::size_t n = 0;
+                for (const TableIssue& issue : host.model->load_issues()) {
+                    if (n >= kErrorLines) break;
+                    text_line(ui, "issue" + std::to_string(n++), literal_text(table_issue_text(issue)), true);
+                }
             }
-            table_.note = "Added row '" + id + "'.";
+            text_line(ui, "unreadable-help", "editor.table.unreadableHelp"_k);
+        } else if (!loaded) {
+            text_line(ui, "reading", "editor.table.reading"_k);
+        } else {
+            if (!host.checkNote.empty()) text_line(ui, "check", literal_text(host.checkNote), true);
+            if (details_) {
+                const Rect last = ui.last_rect(rootId_);
+                const float height = last.h > 0.0f ? last.h / ui.scale() : 600.0f;
+                toolui::SplitterProps split;
+                split.name = "editor.table.split"_k;
+                split.direction = toolui::Direction::Column;
+                split.size = std::max(96.0f, height - kSide - 90.0f);
+                split.min = 72.0f;
+                split.minOther = 64.0f;
+                split.layout = filling();
+                toolui::splitter(ui, "split", split, [&] { declare_grid(ui, host); }, [&] { declare_side(ui, host); });
+            } else {
+                // The same ids as under the splitter: the grid keeps the keyboard, the scroll and the columns' widths.
+                toolui::NodeDesc half;
+                half.layout = filling();
+                ui.open("split", half);
+                ui.open("first", half);
+                declare_grid(ui, host);
+                ui.close();
+                ui.close();
+            }
+        }
+        declare_popups(ui, host);
+    }
+    run_later(ui);
+    if (drag_.on && !drag_.told) {  // its row left the screen, or the game runs
+        end_drag(host);
+        ui.invalidate();
+    }
+    ui.close();
+    ui.edit_target(outer);
+}
+
+void TablePanel::declare_toolbar(Ui& ui, const TableHost& host) {
+    ui.row("toolbar", wrapping_row());
+    TableModel* m = host.model.get();
+    const bool loaded = m && m->loaded() && host.loadError.empty();
+    if (host.files && filesRevision_ != host.filesRevision) {
+        fileOptions_.clear();
+        for (const std::string& f : *host.files) fileOptions_.push_back(option(f, literal_text(f)));
+        filesRevision_ = host.filesRevision;
+    }
+    toolui::DropDownProps which;
+    which.name = "editor.table.open"_k;
+    which.options = fileOptions_;
+    which.revision = filesRevision_;
+    which.value = host.path;
+    which.tooltip = fileOptions_.empty() ? "editor.table.noTables"_k : "editor.table.openTip"_k;
+    which.layout.width = 220.0f;
+    const std::string openId = ui.child_id("open");
+    node("tbl:file", openId);
+    lists_.emplace_back("tbl:file:", openId + ".list");
+    const toolui::DropDownResult picked = toolui::drop_down(ui, "open", which);
+    if (picked.changed && picked.value != host.path && host.open)
+        later([&host, value = picked.value] { host.open(value); });
+
+    const bool ready = loaded && !host.reading;
+    const bool any = !selection_.keys.empty();
+    const Text waiting = loaded ? Text("editor.table.stillReading"_k) : Text("editor.table.help"_k);
+    const bool has = static_cast<bool>(host.hasCommand);
+    auto have = [&](const char* command) { return has && host.hasCommand(command); };
+    node("tbl:add", ui.child_id("add"));
+    if (button_of(ui, "add", "editor.table.addRow"_k, "editor.table.addRowTip"_k, ready && have("data.add"), waiting))
+        later([this, &ui, &host] { add_row(ui, host); });
+    node("tbl:remove", ui.child_id("remove"));
+    if (button_of(ui, "remove", "editor.table.remove"_k, "editor.table.removeTip"_k,
+                  ready && any && have("data.remove"), ready ? Text("editor.table.selectRows"_k) : waiting,
+                  toolui::ButtonStyle::Danger))
+        later([this, &host] { remove_rows(host); });
+    node("tbl:rename", ui.child_id("rename"));
+    if (button_of(ui, "rename", "editor.table.rename"_k, "editor.table.renameTip"_k,
+                  ready && any && have("data.rename_row"), ready ? Text("editor.table.selectRow"_k) : waiting)) {
+        const std::string anchor = ui.child_id("rename");
+        renameTo_ = selection_.cursor;
+        open(Pop::Rename, anchor, selection_.cursor);
+    }
+    node("tbl:bulk", ui.child_id("bulk"));
+    if (button_of(ui, "bulk", "editor.table.bulk"_k, "editor.table.bulkTip"_k, ready && any && have("data.set"),
+                  ready ? Text("editor.table.selectRows"_k) : waiting)) {
+        bulkSeen_.clear();
+        open(Pop::Bulk, ui.child_id("bulk"));
+    }
+    node("tbl:csv", ui.child_id("csv"));
+    if (button_of(ui, "csv", "editor.table.csv"_k, "editor.table.csvTip"_k, ready, waiting)) {
+        if (csvPath_.empty() && loaded) {
+            std::string file = host.path;
+            if (file.ends_with(kTableSuffix)) file.resize(file.size() - std::string_view(kTableSuffix).size());
+            csvPath_ = file + ".csv";
+        }
+        open(Pop::Csv, ui.child_id("csv"));
+    }
+    ui.close();
+}
+
+void TablePanel::declare_filters(Ui& ui, const TableHost& host) {
+    TableModel& m = *host.model;
+    ui.row("filters", wrapping_row());
+    toolui::TextFieldProps search;
+    search.name = "editor.table.filter"_k;
+    search.placeholder = "editor.table.filter"_k;
+    search.tooltip = "editor.table.filterTip"_k;
+    search.search = true;
+    search.value = filterText_;
+    search.layout.width = 200.0f;
+    node("tbl:filter", ui.child_id("filter"));
+    const toolui::TextFieldResult typed = toolui::text_field(ui, "filter", search);
+    if (typed.value != filterText_) {
+        filterText_ = typed.value;
+        later([&m, text = filterText_] {
+            TableFilter f = m.filter();
+            f.text = text;
+            m.set_filter(std::move(f));
         });
-    }
-    at_track("tbl:add");
-    ImGui::SetItemTooltip(
-        "data.add: a row with a new id after the selected row (or at the end), the required columns filled with "
-        "plausible values. "
-        "A column that needs a choice (an asset, a row of another table) may refuse: the message says which.");
-
-    const std::vector<int> targets = m.target_rows();
-    tb_flow(tb_button("Remove"));
-    ImGui::BeginDisabled(targets.empty());
-    if (ImGui::Button("Remove")) {
-        auto args = m.remove_args(false);
-        if (args.ok()) {
-            const std::size_t n = targets.size();
-            table_queue("tbl:remove:" + std::to_string(uiFrame_), "data.remove", *args,
-                        [this, n] { table_.note = "Removed " + std::to_string(n) + " row(s)."; });
-        } else {
-            u.error = args.error().to_string();
-        }
-    }
-    ImGui::EndDisabled();
-    at_track("tbl:remove", !targets.empty());
-    ImGui::SetItemTooltip(
-        "data.remove for the selected rows. A row that another row refers to is not removed: the refusal lists the "
-        "references and offers to remove anyway. Ctrl+Z brings the rows back.");
-
-    tb_flow(tb_button("Rename"));
-    ImGui::BeginDisabled(m.primary_row() < 0 || m.primary_row() >= m.rows());
-    if (ImGui::Button("Rename")) {
-        u.renameTo = doc.rows[std::size_t(m.primary_row())].id;
-        u.popupRequest = "rename";
-    }
-    ImGui::EndDisabled();
-    at_track("tbl:rename", m.primary_row() >= 0);
-    ImGui::SetItemTooltip(
-        "data.rename_row: changes the id of the selected row and every cell that refers to it, in every table.");
-
-    tb_flow(tb_button("Bulk set"));
-    ImGui::BeginDisabled(targets.empty());
-    if (ImGui::Button("Bulk set")) {
-        u.bulkSeen.clear();
-        u.popupRequest = "bulk";
-    }
-    ImGui::EndDisabled();
-    at_track("tbl:bulk", !targets.empty());
-    ImGui::SetItemTooltip("Give one column the same value in every selected row (or selected cell): one data.set with "
-                          "a batch, all or none.");
-
-    tb_flow(tb_button("CSV"));
-    if (ImGui::Button("CSV")) {
-        if (u.csvPath.empty()) u.csvPath = u.path.substr(0, u.path.size() - std::string(kTableSuffix).size()) + ".csv";
-        u.popupRequest = "csv";
-    }
-    at_track("tbl:csv");
-    ImGui::SetItemTooltip("Import a spreadsheet's CSV (data.import_csv) or write this table as one (data.export_csv).");
-
-    // The filter.
-    tb_flow(em * 14);
-    ImGui::SetNextItemWidth(em * 14);
-    if (ImGui::InputTextWithHint("##tbfilter", "filter rows", &u.filterText)) {
+    } else if (m.filter().text != filterText_) {
         TableFilter f = m.filter();
-        f.text = u.filterText;
-        m.set_filter(f);
+        f.text = filterText_;
+        m.set_filter(std::move(f));
     }
-    at_track("tbl:filter");
-    ImGui::SetItemTooltip("Shows only the rows where the id or any cell contains this text (case ignored).");
-    tb_flow(ImGui::GetFrameHeight() + em * 8);
-    bool problemsOnly = m.filter().problemsOnly;
-    if (ImGui::Checkbox("Problems only", &problemsOnly)) {
-        TableFilter f = m.filter();
-        f.problemsOnly = problemsOnly;
-        m.set_filter(f);
-    }
-    at_track("tbl:problems");
-    ImGui::SetItemTooltip("Shows only the rows that have a marked cell (an error or a warning from data.check).");
+    toolui::CheckboxProps problems;
+    problems.name = "editor.table.problemsOnly"_k;
+    problems.tooltip = "editor.table.problemsOnlyTip"_k;
+    problems.value = m.filter().problemsOnly ? toolui::CheckState::On : toolui::CheckState::Off;
+    node("tbl:problems", ui.child_id("problems"));
+    if (const toolui::CheckResult r = toolui::checkbox(ui, "problems", problems); r.changed)
+        later([&m, on = r.checked] {
+            TableFilter f = m.filter();
+            f.problemsOnly = on;
+            m.set_filter(std::move(f));
+        });
     if (!m.filter().empty() || !m.sort().empty()) {
-        tb_flow(tb_button("Reset view"));
-        if (ImGui::Button("Reset view")) {
-            m.set_filter(TableFilter{});
-            m.set_sort({});
-            u.filterText.clear();
-        }
-        at_track("tbl:resetview");
-        ImGui::SetItemTooltip("Clears the filters and the sort (the file is not changed).");
+        node("tbl:resetview", ui.child_id("reset"));
+        if (button_of(ui, "reset", "editor.table.resetView"_k, "editor.table.resetViewTip"_k))
+            later([this, &m] {
+                filterText_.clear();
+                m.set_filter({});
+                m.set_sort({});
+            });
     }
-    tb_flow(ImGui::GetFrameHeight() + em * 6);
-    ImGui::Checkbox("Details", &u.showSide);
-    ImGui::SetItemTooltip("The Problems and Used by tabs under the grid.");
+    toolui::CheckboxProps details;
+    details.name = "editor.table.details"_k;
+    details.tooltip = "editor.table.detailsTip"_k;
+    details.value = details_ ? toolui::CheckState::On : toolui::CheckState::Off;
+    node("tbl:details", ui.child_id("details"));
+    if (const toolui::CheckResult r = toolui::checkbox(ui, "details", details); r.changed) details_ = r.checked;
+    ui.close();
 
-    ImGui::TextDisabled("%s: %d rows, %d shown, %d selected, %d errors, %d warnings%s", doc.name.c_str(), m.rows(),
-                        int(m.view().size()), int(m.selected_rows().size()), m.error_count(), m.warning_count(),
-                        u.note.empty() ? "" : ("  |  " + u.note).c_str());
-    ImGui::SetItemTooltip(
-        "Click an id to select a row (Ctrl toggles, Shift extends). Alt+click a cell to pick it (Alt+Shift+click "
-        "extends the "
-        "rectangle). Escape puts back the value being typed. Ctrl+Z and Ctrl+Y undo and redo every edit.");
-    (void)table;
+    const Text status("editor.table.status"_k, Json{{"name", m.doc().name},
+                                                    {"rows", m.rows()},
+                                                    {"shown", m.view().size()},
+                                                    {"selected", selection_.size()},
+                                                    {"errors", m.error_count()},
+                                                    {"warnings", m.warning_count()}});
+    toolui::NodeDesc line;
+    line.kind = "label";
+    line.role = toolui::Role::Text;
+    line.name = status;
+    line.text = status;
+    line.tooltip = "editor.table.statusTip"_k;
+    line.input.hover = true;
+    line.look.tabular = true;
+    line.decor.ink = toolui::ColorRole::TextDim;
+    line.layout.shrink = 0.0f;
+    ui.leaf("status", line);
+    if (!note_.empty()) text_line(ui, "note", literal_text(note_));
 }
 
-// --------------------------------------------------------------------------------------------------------- popups --
-void Editor::draw_table_popups() {
-    TableUi& u = table_;
-    TableModel& m = u.model;
-    if (!m.loaded()) return;
+void TablePanel::declare_error(Ui& ui, const TableHost& host) {
+    if (error_.empty()) return;
+    node("tbl:error", ui.child_id("error"));
+    text_line(ui, "error", literal_text(clipped(error_, 2000)), true);
+    std::size_t listed = 0, total = 0;
+    for (const char* key : {"references", "uses", "cells", "issues"}) {
+        if (!errorData_.is_object()) break;
+        const auto list = errorData_.find(key);
+        if (list == errorData_.end() || !list->is_array()) continue;
+        for (const Json& e : *list) {
+            ++total;
+            if (listed >= kErrorLines) continue;
+            text_line(ui, "entry" + std::to_string(listed++), literal_text(clipped(describe_entry(e))));
+        }
+    }
+    if (total > listed) text_line(ui, "more", Text("editor.table.more"_k, Json{{"count", total - listed}}));
+    ui.row("error-actions", wrapping_row());
+    if (!forceCommand_.empty()) {
+        node("tbl:force", ui.child_id("force"));
+        if (button_of(ui, "force", "editor.table.force"_k, "editor.table.forceTip"_k, true, {},
+                      toolui::ButtonStyle::Danger))
+            later(
+                [this, &host, command = forceCommand_, args = forceArgs_] { run(host, once("force"), command, args); });
+    }
+    node("tbl:error:dismiss", ui.child_id("dismiss"));
+    if (button_of(ui, "dismiss", "editor.table.dismiss"_k)) {
+        error_.clear();
+        errorData_ = Json();
+        forceCommand_.clear();
+        ui.invalidate();
+    }
+    ui.close();
+}
+
+void TablePanel::declare_grid(Ui& ui, const TableHost& host) {
+    TableModel& m = *host.model;
     const TableDoc& doc = m.doc();
-    const std::string table = doc.file.empty() ? doc.name : doc.file;
-    const float em = table_em();
-    if (!u.closePopup.empty()) {  // an edit asked for by that popup worked in the last frame
-        if (ImGui::BeginPopup(u.closePopup.c_str())) {
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
-        u.closePopup.clear();
-    }
-    if (!u.popupRequest.empty()) {
-        const std::string& r = u.popupRequest;
-        const char* name = r == "rename"      ? "Rename row"
-                           : r == "bulk"      ? "Bulk set"
-                           : r == "csv"       ? "CSV"
-                           : r == "addcol"    ? "Add column"
-                           : r == "editcol"   ? "Edit column"
-                           : r == "renamecol" ? "Rename column"
-                           : r == "removecol" ? "Remove column"
-                                              : nullptr;
-        if (name) ImGui::OpenPopup(name);
-        u.popupRequest.clear();
-    }
+    ui.column("grid-side", filling());
 
-    if (ImGui::BeginPopup("Rename row")) {
-        const int row = m.primary_row();
-        if (row < 0 || row >= m.rows()) {
-            ImGui::TextDisabled("Select a row first.");
-        } else {
-            const std::string from = doc.rows[std::size_t(row)].id;
-            ImGui::Text("Rename '%s' (every cell that refers to it follows)", from.c_str());
-            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-            ImGui::SetNextItemWidth(em * 16);
-            const bool enter = ImGui::InputText("##to", &u.renameTo, ImGuiInputTextFlags_EnterReturnsTrue);
-            at_track("tbl:rename:to");
-            if ((ImGui::Button("Rename") || enter) && u.renameTo != from) {
-                const std::string to = u.renameTo;
-                table_queue(
-                    "tbl:rename:" + std::to_string(uiFrame_), "data.rename_row", m.rename_args(from, to),
-                    [this, from, to] {
-                        const int at = table_.model.doc().row_index(to);
-                        if (at >= 0) table_.model.select_row(at, TablePick::Replace);
-                        table_.note = "Renamed '" + from + "' to '" + to + "'.";
-                    },
-                    "Rename row");
+    std::string sorted;
+    for (const TableSortKey& k : m.sort()) sorted += k.column + (k.descending ? "<" : ">");
+    const std::uint64_t of = host.generation * 2 + 1;
+    if (of != columnsOf_ || sorted != columnsSort_) {
+        columnsOf_ = of;
+        columnsSort_ = sorted;
+        grid_.columns.clear();
+        for (const TableColumn& c : doc.columns) {
+            toolui::TableColumn col;
+            col.key = c.name;
+            col.name = literal_text(c.spec.type == TableColumnType::Computed ? "= " + c.name : c.name);
+            col.width = width_of(c.spec.type);
+            col.minWidth = 40.0f;
+            col.sortable = false;  // the model sorts, by several columns
+            for (std::size_t i = 0; i < m.sort().size(); ++i) {
+                if (m.sort()[i].column != c.name) continue;
+                col.sorted = m.sort()[i].descending ? -1 : 1;
+                if (m.sort().size() > 1) col.mark = std::to_string(i + 1);
             }
-            at_track("tbl:rename:apply");
+            std::string tip = ui.strings().resolve(
+                Text(c.required ? "editor.table.headerRequired"_k : "editor.table.headerType"_k,
+                     Json{{"name", c.name}, {"type", std::string(table_column_type_name(c.spec.type))}}));
+            if (!c.doc.empty()) tip += "\n" + c.doc;
+            if (!c.expr.empty()) tip += "\n= " + c.expr;
+            tip += "\n" + ui.strings().resolve("editor.table.headerHelp"_k);
+            col.tooltip = literal_text(std::move(tip));
+            grid_.columns.push_back(std::move(col));
         }
-        ImGui::EndPopup();
     }
+    grid_.name = "editor.table.grid"_k;
+    grid_.model = rows_.get();
+    grid_.state = &state_;
+    grid_.selection = &selection_;
+    grid_.frozen = 1;
+    grid_.cells = true;
+    grid_.edit = true;
+    grid_.renamable = host.canEdit;
+    grid_.panelKeys = true;
+    grid_.layout = filling();
+    grid_.cell = [this, &host](Ui& inCell, const toolui::CellInfo& cell) { declare_cell(inCell, host, cell); };
+    gridId_ = ui.child_id("grid");
+    if (!reveal_.empty() && rows_->index_of(reveal_)) {
+        ui.reveal(gridId_, reveal_);  // the table below takes it in this build
+        reveal_.clear();
+    }
+    const toolui::TableResult result = toolui::table(ui, "grid", grid_);
+    grid_input(ui, host, result);
+    if (m.rows() == 0) {
+        node("tbl:norows", ui.child_id("norows"));
+        text_line(ui, "norows", "editor.table.noRows"_k);
+    } else if (m.view().empty()) {
+        node("tbl:nomatch", ui.child_id("nomatch"));
+        text_line(ui, "nomatch", "editor.table.noMatch"_k);
+    }
+    // What the cell of the cursor has to say (a tooltip on a cell would take its clicks).
+    int row = -1, col = -1;
+    if (cell_of(m, selection_.cursor, selection_.column, row, col)) {
+        const TableColumn& c = doc.columns[std::size_t(col)];
+        const std::vector<TableMark> marks = m.marks(row, col);
+        for (std::size_t i = 0; i < marks.size() && i < 3; ++i)
+            text_line(ui, "mark" + std::to_string(i),
+                      literal_text(clipped(marks[i].message + " " + marks[i].hint, 400)), marks[i].error);
+        if (c.spec.type == TableColumnType::Computed)
+            text_line(ui, "computed", Text("editor.table.computed"_k, Json{{"expr", c.expr}}));
+        else if (c.localized)
+            text_line(ui, "localized", Text("editor.table.localized"_k, Json{{"key", m.localization_key(row, col)}}));
+    }
+    ui.close();
+}
 
-    if (ImGui::BeginPopup("Bulk set")) {
+void TablePanel::grid_input(Ui& ui, const TableHost& host, const toolui::TableResult& r) {
+    TableModel& m = *host.model;
+    if (r.headerClicked) {
+        const int c = m.column_index(r.headerClicked->column);
+        if (c >= 0 && !m.is_list(c))
+            later([&m, name = r.headerClicked->column, add = (r.headerClicked->modifiers & toolui::mods::kShift) != 0] {
+                m.toggle_sort(name, add);
+            });
+    }
+    if (r.headerContext && m.column_index(*r.headerContext) >= 0) {
+        const int c = m.column_index(*r.headerContext);
+        columnText_.clear();
+        open(Pop::Column, toolui::table_header_id(gridId_, *r.headerContext, c == 0), {}, *r.headerContext);
+        ui.invalidate();
+    }
+    if (r.layoutChanged && !state_.order.empty()) {
+        // A column dragged elsewhere is a move in the file; the id stays first.
         std::vector<std::string> names;
-        for (int c = 1; c < m.columns(); ++c)
-            if (!m.is_computed(c)) names.push_back(doc.columns[std::size_t(c)].name);
-        if (u.bulkColumn.empty() || m.column_index(u.bulkColumn) < 0)
-            u.bulkColumn = names.empty() ? std::string() : names.front();
-        ImGui::TextDisabled("One value for one column of every target row");
-        ImGui::SetNextItemWidth(em * 12);
-        if (ImGui::BeginCombo("column", u.bulkColumn.c_str())) {
-            for (const std::string& n : names)
-                if (ImGui::Selectable(n.c_str(), n == u.bulkColumn)) u.bulkColumn = n;
-            ImGui::EndCombo();
-        }
-        at_track("tbl:bulk:column");
-        const int ci = m.column_index(u.bulkColumn);
-        if (ci >= 0) {
-            const TableColumn& col = doc.columns[std::size_t(ci)];
-            if (u.bulkSeen != u.bulkColumn) {
-                u.bulkSeen = u.bulkColumn;
-                u.bulkValue = table_zero_value(col.spec);
-                u.bulkText = u.bulkValue.dump();
-                u.bulkClear = false;
+        for (const TableColumn& c : m.doc().columns) names.push_back(c.name);
+        std::vector<std::string> order = state_.order;
+        state_.order.clear();
+        for (std::size_t i = 1; i < order.size() && i < names.size(); ++i) {
+            if (order[i] == names[i]) continue;
+            // The column that moved is the one whose removal leaves both orders the same.
+            const std::string moved =
+                i + 1 < order.size() && i < names.size() && order[i + 1] == names[i] ? order[i] : names[i];
+            const auto to = std::find(order.begin(), order.end(), moved) - order.begin();
+            if (to > 0 && order[0] == names[0]) {
+                const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
+                later([this, &host, args = Json::object({{"table", table}, {"column", moved}, {"to", int(to)}})] {
+                    run(host, once("movecol"), "data.move_column", args);
+                });
             }
-            ImGui::BeginDisabled(u.bulkClear);
-            ImGui::PushID("bulkvalue");
-            if (col.spec.type == TableColumnType::List) {
-                ImGui::SetNextItemWidth(em * 16);
-                ImGui::InputText("##v", &u.bulkText);
-                ImGui::SetItemTooltip("The list as JSON, for example [\"a\", \"b\"]");
-            } else {
-                table_value_widget(col.spec, false, u.bulkValue, std::string(), em * 16);
-            }
-            ImGui::PopID();
-            at_track("tbl:bulk:value");
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            ImGui::Checkbox("clear", &u.bulkClear);
-            ImGui::SetItemTooltip("data.set with null: the cell takes the column's default again.");
+            break;
         }
-        const bool haveCells = !m.selected_cells().empty();
-        if (!haveCells) u.bulkCells = false;
-        if (ImGui::RadioButton("selected rows", !u.bulkCells)) u.bulkCells = false;
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!haveCells);
-        if (ImGui::RadioButton("selected cells", u.bulkCells)) u.bulkCells = true;
-        ImGui::EndDisabled();
-        if (ci >= 0) {
-            const int count = u.bulkCells ? int(m.selected_cells().size()) : int(m.target_rows().size());
-            if (ImGui::Button(std::format("Apply to {}", count).c_str())) {
-                Json value = u.bulkClear ? Json(nullptr) : u.bulkValue;
-                bool ok = true;
-                if (!u.bulkClear && doc.columns[std::size_t(ci)].spec.type == TableColumnType::List) {
-                    auto parsed = parse_json(u.bulkText, "bulk value");
-                    if (parsed.ok() && parsed->is_array()) {
-                        value = *parsed;
-                    } else {
-                        ok = false;
-                        u.error = "Bulk set: the list must be a JSON array, for example [\"a\", \"b\"].";
-                    }
-                }
-                if (ok) {
-                    auto args = u.bulkCells ? m.cells_set_args(value) : m.bulk_set_args(u.bulkColumn, value);
-                    if (!args.ok()) {
-                        u.error = "Bulk set: " + args.error().to_string();
-                    } else {
-                        table_queue(
-                            "tbl:bulk:" + std::to_string(uiFrame_), "data.set", *args,
-                            [this, count] { table_.note = "Set " + std::to_string(count) + " cell(s)."; }, "Bulk set");
-                    }
-                }
-            }
-            at_track("tbl:bulk:apply");
-        }
-        ImGui::EndPopup();
     }
-
-    if (ImGui::BeginPopup("CSV")) {
-        ImGui::TextDisabled("A spreadsheet's CSV file, a project path");
-        ImGui::SetNextItemWidth(em * 22);
-        ImGui::InputText("##csvpath", &u.csvPath);
-        at_track("tbl:csv:path");
-        ImGui::SameLine();
-        if (ImGui::Button("Browse...")) {
-            const std::string picked = pick_file("Pick a CSV file", projectDir_, "CSV", {"csv"});
-            if (!picked.empty()) {
-                std::string p = normal_path(picked);
-                const std::string root = normal_path(projectDir_) + "/";
-                if (p.rfind(root, 0) == 0) p.erase(0, root.size());
-                u.csvPath = p;
-            }
+    if (r.renamed) {
+        const std::string column = r.renamed->column.empty() ? m.doc().columns[0].name : r.renamed->column;
+        int row = -1, col = -1;
+        if (cell_of(m, r.renamed->key, column, row, col)) {
+            if (col == 0)
+                rename_ = [this, &host, from = r.renamed->key, to = r.renamed->value] { rename_row(host, from, to); };
+            else
+                later([this, &host, row, col, text = r.renamed->value] { type_cell(host, row, col, text); });
         }
-        ImGui::RadioButton("replace the rows", &u.csvMode, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton("merge by id", &u.csvMode, 1);
-        ImGui::SetItemTooltip("Replace: the CSV's rows become the table's rows. Merge: update the rows whose id is in "
-                              "the CSV, add the new ones, keep the others.");
-        if (ImGui::Button("Import")) {
-            const std::string file = u.csvPath;
-            table_queue(
-                "tbl:csv:import:" + std::to_string(uiFrame_), "data.import_csv",
-                Json::object({{"table", table}, {"file", file}, {"mode", u.csvMode == 0 ? "replace" : "merge"}}),
-                [this, file] { table_.note = "Imported " + file + "."; }, "CSV");
-        }
-        at_track("tbl:csv:import");
-        agent_replaces(u.csvMode == 0);
-        ImGui::SameLine();
-        if (ImGui::Button("Export")) {
-            const std::string file = u.csvPath;
-            table_queue(
-                "tbl:csv:export:" + std::to_string(uiFrame_), "data.export_csv",
-                Json::object({{"table", table}, {"file", file}}), [this, file] { table_.note = "Wrote " + file + "."; },
-                "CSV");
-        }
-        at_track("tbl:csv:export");
-        ImGui::SetItemTooltip(
-            "Writes the file (an existing one is replaced; Ctrl+Z puts it back). Computed columns are left out.");
-        ImGui::EndPopup();
     }
-
-    if (ImGui::BeginPopup("Rename column")) {
-        ImGui::Text("Rename column '%s' (rows, expressions and translations follow)", u.columnTarget.c_str());
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::SetNextItemWidth(em * 16);
-        const bool enter = ImGui::InputText("##colto", &u.renameTo, ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((ImGui::Button("Rename") || enter) && u.renameTo != u.columnTarget) {
-            table_queue("tbl:renamecol:" + std::to_string(uiFrame_), "data.rename_column",
-                        Json::object({{"table", table}, {"column", u.columnTarget}, {"to", u.renameTo}}), {},
-                        "Rename column");
+    if (r.pasted) later([this, &host, text = *r.pasted] { paste(host, text); });
+    if (!r.remove.empty()) later([this, &host] { clear_cells(host); });
+    if (r.scrub) later([this, &ui, &host, drag = *r.scrub] { scrub(ui, host, drag); });
+    if (r.activated) {
+        int row = -1, col = -1;
+        const std::string column = selection_.column;
+        if (!cell_of(m, *r.activated, column, row, col) || !host.canEdit) return;
+        const TableColumnType type = m.doc().columns[std::size_t(col)].spec.type;
+        const std::string cell = toolui::table_cell_id(gridId_, *r.activated, column, col == 0);
+        if (type == TableColumnType::Bool) {
+            const Json value = m.cell_value(row, col);
+            const bool on = value.is_boolean() && value.get<bool>();
+            later([this, &host, row, col, on] { set_cell(host, row, col, Json(!on)); });
+        } else if (type == TableColumnType::Enum || type == TableColumnType::Asset || type == TableColumnType::Row) {
+            open(Pop::Choice, cell, *r.activated, column);
+            ui.invalidate();
+        } else if (type == TableColumnType::List) {
+            open(Pop::List, cell, *r.activated, column);
+            listValue_ = listFrom_ = m.cell_value(row, col);
+            if (!listValue_.is_array()) listValue_ = Json::array();
+            ui.invalidate();
         }
-        at_track("tbl:renamecol:apply");
-        ImGui::EndPopup();
-    }
-
-    const bool adding = ImGui::BeginPopup("Add column");
-    const bool editing = !adding && ImGui::BeginPopup("Edit column");
-    if (adding || editing) {
-        ImGui::TextUnformatted(adding ? "New column, as it is written in the file"
-                                      : "Settings of the column, as written in the file");
-        ImGui::TextDisabled(adding ? "{name, type, min, max, values, assetType, table, of, expr, result, default, "
-                                     "required, unique, localized, doc}"
-                                   : "Change what you need; the name is changed with Rename column.");
-        ImGui::InputTextMultiline("##coljson", &u.columnText, ImVec2(em * 34, em * 9));
-        at_track("tbl:column:json");
-        if (editing) {
-            ImGui::Checkbox("convert the cells that convert without loss", &u.columnConvert);
-            ImGui::SetItemTooltip(
-                "data.set_column convert: a number to text, an int to a number, text to an enum when listed...");
-        }
-        if (ImGui::Button(adding ? "Add" : "Apply")) {
-            auto parsed = parse_json(u.columnText, "column");
-            if (!parsed.ok() || !parsed->is_object()) {
-                u.error = std::string(adding ? "Add column" : "Edit column") + ": the text is not a JSON object" +
-                          (parsed.ok() ? "." : ": " + parsed.error().to_string());
-            } else if (adding) {
-                Json args = Json::object({{"table", table}, {"column", *parsed}});
-                if (u.columnTarget != "" && m.column_index(u.columnTarget) >= 0) args["after"] = u.columnTarget;
-                table_queue("tbl:addcol:" + std::to_string(uiFrame_), "data.add_column", args, {}, "Add column");
-            } else {
-                const Json before = m.column_json(m.column_index(u.columnTarget));
-                Json after = *parsed;
-                after.erase("name");
-                Json beforeSpec = before;
-                if (beforeSpec.is_object()) beforeSpec.erase("name");
-                const Json diff = table_column_edit_spec(beforeSpec, after);
-                if (!diff.is_object() || diff.empty()) {
-                    u.error = "Edit column: nothing changed.";
-                } else {
-                    table_queue("tbl:editcol:" + std::to_string(uiFrame_), "data.set_column",
-                                Json::object({{"table", table},
-                                              {"column", u.columnTarget},
-                                              {"spec", diff},
-                                              {"convert", u.columnConvert}}),
-                                {}, "Edit column");
-                }
-            }
-        }
-        at_track("tbl:column:apply");
-        ImGui::EndPopup();
-    }
-
-    if (ImGui::BeginPopup("Remove column")) {
-        ImGui::Text("Remove column '%s' and its cell of every row?", u.columnTarget.c_str());
-        ImGui::TextDisabled("Ctrl+Z puts it back. A computed column that reads it makes the command refuse.");
-        if (ImGui::Button("Remove column")) {
-            table_queue("tbl:removecol:" + std::to_string(uiFrame_), "data.remove_column",
-                        Json::object({{"table", table}, {"column", u.columnTarget}}));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("tbl:removecol:confirm");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
     }
 }
 
-// ------------------------------------------------------------------------------------------------------------- side --
-void Editor::draw_table_side() {
-    TableUi& u = table_;
-    TableModel& m = u.model;
-    if (u.usedBy.ready()) {
-        const auto state = u.usedBy.state();
-        if (state->path == u.path) {
-            u.usedByLines = state->lines;
-            u.usedByOk = state->ok;
-            u.usedByFor = state->path;
+void TablePanel::declare_cell(Ui& ui, const TableHost& host, const toolui::CellInfo& cell) {
+    TableModel& m = *host.model;
+    const int row = rows_->doc_row(cell.row), col = m.column_index(cell.column);
+    if (row < 0 || col < 0) return;
+    const TableColumn& column = m.doc().columns[std::size_t(col)];
+    const TableMark* mark = m.first_mark(row, col);
+    if (mark) {
+        toolui::NodeDesc icon;
+        icon.kind = "mark";
+        icon.role = toolui::Role::Image;
+        icon.name = literal_text(clipped(mark->message, 400));
+        icon.decor.icon = mark->error ? toolui::Icon::Error : toolui::Icon::Warning;
+        icon.decor.ink = mark->error ? toolui::ColorRole::Danger : toolui::ColorRole::TextDim;
+        icon.layout.width = icon.layout.height = ui.theme().size(toolui::Size::Box);
+        icon.layout.shrink = 0.0f;
+        ui.leaf("mark", icon);
+    }
+    auto words = [&](std::string_view key, const std::string& text, toolui::ColorRole ink) {
+        toolui::NodeDesc desc;
+        desc.kind = "cellText";
+        desc.role = toolui::Role::Text;
+        desc.text = literal_text(clipped(text));
+        desc.look.tabular = true;
+        desc.decor.ink = ink;
+        desc.layout.grow = 1.0f;
+        desc.layout.minWidth = 0.0f;
+        ui.leaf(key, desc);
+    };
+    const toolui::ColorRole ink = mark && mark->error                             ? toolui::ColorRole::Danger
+                                  : column.spec.type == TableColumnType::Computed ? toolui::ColorRole::TextDim
+                                                                                  : toolui::ColorRole::Text;
+    auto pick = [this, &cell] {
+        selection_.select(cell.key);
+        selection_.column = selection_.anchorColumn = cell.column;
+    };
+    if (column.spec.type == TableColumnType::Bool) {
+        const Json value = m.cell_value(row, col);
+        toolui::CheckboxProps box;
+        box.name = literal_text(column.name);
+        box.hideName = true;
+        box.value = value.is_boolean() && value.get<bool>() ? toolui::CheckState::On : toolui::CheckState::Off;
+        box.enabled = host.canEdit;
+        if (const toolui::CheckResult r = toolui::checkbox(ui, "check", box); r.changed) {
+            pick();
+            later([this, &host, row, col, on = r.checked] { set_cell(host, row, col, Json(on)); });
         }
-        u.usedBy = TableUsedByHandle{};
+        return;
     }
-    if (u.problemStamp != u.marksStamp + u.version * 1000003ull) {
-        u.problemStamp = u.marksStamp + u.version * 1000003ull;
-        u.problemCache = m.problems();
+    if (column.spec.type == TableColumnType::Color) {
+        const Json value = m.cell_value(row, col);
+        toolui::ColorFieldProps field;
+        field.name = literal_text(column.name);
+        field.value = color_of(value);
+        field.enabled = host.canEdit;
+        field.reportsEdits = false;
+        field.dropper = host.dropper;
+        field.layout.grow = 1.0f;
+        field.layout.minWidth = 0.0f;
+        const toolui::ColorFieldResult r = toolui::color_field(ui, "color", field);
+        if (r.changed || r.committed) {
+            pick();
+            const float rgba[4] = {r.value.r, r.value.g, r.value.b, r.value.a};
+            const bool alpha = (value.is_string() && value.get<std::string>().size() > 7) || r.value.a < 1.0f;
+            const Json next = table_rgba_to_color(rgba, alpha);
+            if (r.committed)
+                later([this, &host, row, col, next] { set_cell(host, row, col, next); });
+            else
+                m.overlay_cell(row, col, next);
+        }
+        return;
     }
-    const std::string problemsLabel = std::format("Problems ({})###problems", u.problemCache.size());
-    const std::string usedLabel =
-        (u.usedByAsked && !u.usedBy.running() ? std::format("Used by ({})", u.usedByLines.size())
-                                              : std::string("Used by")) +
-        "###usedby";
-    if (!ImGui::BeginTabBar("##tbside")) return;
-    if (ImGui::BeginTabItem(problemsLabel.c_str())) {
-        if (u.checkNote.size()) ImGui::TextColored(kErrorText, "%s", u.checkNote.c_str());
-        if (u.problemCache.empty() && u.checkNote.empty())
-            ImGui::TextDisabled("data.check found no problem in this table.");
-        ImGui::BeginChild("##problems", ImVec2(0, 0), ImGuiChildFlags_None);
-        ImGuiListClipper clip;
-        clip.Begin(int(u.problemCache.size()));
-        while (clip.Step())
-            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
-                const TableModel::Problem& p = u.problemCache[std::size_t(i)];
+    if (column.spec.type == TableColumnType::Asset) {
+        // A file dragged from the Project panel.
+        const std::string id = toolui::table_cell_id(gridId_, cell.key, cell.column, false);
+        if (const toolui::DropHover over = ui.drop_target(id); over.data && over.data->kind == "asset") {
+            const std::string path = over.data->data.is_string() ? over.data->data.get<std::string>() : std::string();
+            if (host.canEdit && asset_file_matches(column.spec.assetType, path)) {
+                ui.drop_verdict(toolui::drop_accept());
+                if (over.dropped) {
+                    pick();
+                    later([this, &host, row, col, path] { set_cell(host, row, col, Json(path)); });
+                }
+            } else {
+                ui.drop_verdict(
+                    toolui::drop_refuse(Text("editor.table.takesFiles"_k, Json{{"type", column.spec.assetType}})));
+            }
+        }
+    }
+    words("text", cell.text, ink);
+    if (column.localized && !cell.text.empty()) {
+        toolui::NodeDesc tag;
+        tag.kind = "tag";
+        tag.role = toolui::Role::Text;
+        tag.text = literal_text("L");
+        tag.decor.ink = toolui::ColorRole::TextDim;
+        tag.layout.shrink = 0.0f;
+        ui.leaf("localized", tag);
+    }
+}
+
+void TablePanel::declare_side(Ui& ui, const TableHost& host) {
+    TableModel& m = *host.model;
+    ui.column("side", filling());
+    const std::size_t count = std::size_t(m.error_count() + m.warning_count());
+    static const std::string kProblems = "problems", kUsedBy = "usedby";
+    std::vector<toolui::TabItem> items(2);
+    items[0].key = kProblems;
+    items[0].name = Text("editor.table.problems"_k, Json{{"count", count}});
+    items[1].key = kUsedBy;
+    items[1].name = host.scan == TableHost::Scan::Done && host.usedBy
+                        ? Text("editor.table.usedByCount"_k, Json{{"count", host.usedBy->size()}})
+                        : Text("editor.table.usedBy"_k);
+    toolui::TabsProps tabs;
+    tabs.name = "editor.table.details"_k;
+    tabs.tabs = items;
+    tabs.value = tab_;
+    node("tbl:tabs", ui.child_id("tabs"));
+    const toolui::TabsResult picked = toolui::tabs(ui, "tabs", tabs);
+    if (!picked.value.empty() && picked.value != tab_) {
+        tab_ = picked.value;
+        ui.invalidate();
+    }
+    if (tab_ == kProblems) {
+        const std::uint64_t seen = (host.generation * 1000003u + host.marksRevision) * 1000003u + m.view_revision();
+        if (seen != problemsSeen_) {
+            problemsSeen_ = seen;
+            problems_ = m.problems();
+            problemRows_.items.clear();
+            for (std::size_t i = 0; i < problems_.size(); ++i) {
+                const TableModel::Problem& p = problems_[i];
                 std::string line;
-                if (p.row >= 0 && p.row < m.rows()) line += "row '" + m.doc().rows[std::size_t(p.row)].id + "'";
-                if (p.column >= 0 && p.column < m.columns())
-                    line += (line.empty() ? "" : ", ") + std::string("column '") +
-                            m.doc().columns[std::size_t(p.column)].name + "'";
-                line += (line.empty() ? "" : ": ") + p.mark.message;
-                if (!p.mark.hint.empty()) line += " " + p.mark.hint;
-                ImGui::PushID(i);
-                ImGui::PushStyleColor(ImGuiCol_Text, p.mark.error ? kErrorText : ImVec4(1.0f, 0.75f, 0.3f, 1.0f));
-                if (ImGui::Selectable(line.c_str(), false) && p.row >= 0) {
-                    m.select_row(p.row, TablePick::Replace);
-                    if (p.column >= 0) m.select_cell(p.row, p.column, false);
-                    u.scrollToRow = p.row;
+                if (p.row >= 0) {
+                    line += "row '" + m.doc().rows[std::size_t(p.row)].id + "'";
+                    if (p.column >= 0) line += ", column '" + m.doc().columns[std::size_t(p.column)].name + "'";
+                    line += ": ";
                 }
-                ImGui::PopStyleColor();
-                at_track("tbl:problem:" + std::to_string(i));
+                line += p.mark.message;
+                if (!p.mark.hint.empty()) line += " " + p.mark.hint;
                 if (p.row >= 0 && m.view_position(p.row) < 0)
-                    ImGui::SetItemTooltip("This row is hidden by the filter.");
-                ImGui::PopID();
+                    line += " (" + ui.strings().resolve("editor.table.hiddenRow"_k) + ")";
+                problemRows_.items.push_back({std::to_string(i), clipped(line, 500),
+                                              p.mark.error ? toolui::Icon::Error : toolui::Icon::Warning});
             }
-        ImGui::EndChild();
-        ImGui::EndTabItem();
+            problemRows_.changed();
+            problemSelection_.clear();
+        }
+        if (!host.checkNote.empty()) text_line(ui, "check", literal_text(host.checkNote), true);
+        if (problems_.empty()) {
+            text_line(ui, "none", "editor.table.noProblems"_k);
+        } else {
+            toolui::ListProps list;
+            list.name = "editor.table.problemList"_k;
+            list.model = &problemRows_;
+            list.selection = &problemSelection_;
+            list.multiple = false;
+            list.layout = filling();
+            const std::string listId = ui.child_id("list");
+            node("tbl:problem-list", listId);
+            const toolui::ListResult r = toolui::list(ui, "list", list);
+            if ((r.clicked || r.activated) && !problemSelection_.cursor.empty()) {
+                const std::size_t i = std::size_t(std::strtoul(problemSelection_.cursor.c_str(), nullptr, 10));
+                if (i < problems_.size() && problems_[i].row >= 0) {
+                    const TableModel::Problem& p = problems_[i];
+                    const std::string column = m.doc().columns[std::size_t(std::max(p.column, 0))].name;
+                    select_cell(ui, m.doc().rows[std::size_t(p.row)].id, column);
+                }
+            }
+        }
+    } else {
+        if (host.scan == TableHost::Scan::NotAsked && host.scanUsedBy) host.scanUsedBy(false);
+        node("tbl:usedby:refresh", ui.child_id("refresh"));
+        if (button_of(ui, "refresh", "editor.table.refresh"_k,
+                      Text("editor.table.refreshTip"_k, Json{{"path", host.path}}),
+                      host.scan != TableHost::Scan::Running, "editor.table.scanning"_k) &&
+            host.scanUsedBy)
+            later([&host] { host.scanUsedBy(true); });
+        if (host.scan == TableHost::Scan::Running || host.scan == TableHost::Scan::NotAsked) {
+            text_line(ui, "scanning", "editor.table.scanning"_k);
+        } else if (host.scan == TableHost::Scan::Failed) {
+            text_line(ui, "failed", "editor.table.scanFailed"_k, true);
+        } else if (!host.usedBy || host.usedBy->empty()) {
+            text_line(ui, "none", "editor.table.noUse"_k);
+        } else {
+            if (usedBySeen_ != host.usedByRevision) {
+                usedBySeen_ = host.usedByRevision;
+                usedByRows_.items.clear();
+                for (std::size_t i = 0; i < host.usedBy->size(); ++i)
+                    usedByRows_.items.push_back({std::to_string(i), (*host.usedBy)[i], std::nullopt});
+                usedByRows_.changed();
+                usedBySelection_.clear();
+            }
+            toolui::ListProps list;
+            list.name = "editor.table.usedByList"_k;
+            list.model = &usedByRows_;
+            list.selection = &usedBySelection_;
+            list.layout = filling();
+            toolui::list(ui, "used", list);
+        }
     }
-    if (ImGui::BeginTabItem(usedLabel.c_str())) {
-        if ((!u.usedByAsked || u.usedByFor != u.path) && u.pending.empty() && time_ >= u.usedByHoldUntil)
-            table_start_used_by();
-        if (ImGui::Button("Refresh")) table_start_used_by();
-        at_track("tbl:usedby:refresh");
-        ImGui::SetItemTooltip("Scans the project again (the same graph as project.graph {path}).");
-        ImGui::SameLine();
-        if (u.usedBy.running())
-            ImGui::TextDisabled("Scanning the project...");
-        else if (!u.usedByOk)
-            ImGui::TextDisabled("The project could not be scanned.");
-        else if (u.usedByLines.empty())
-            ImGui::TextDisabled("No scene, script or table refers to this file.");
-        ImGui::BeginChild("##usedby", ImVec2(0, 0), ImGuiChildFlags_None);
-        for (const std::string& line : u.usedByLines) ImGui::TextUnformatted(line.c_str());
-        ImGui::EndChild();
-        ImGui::EndTabItem();
-    }
-    ImGui::EndTabBar();
+    ui.close();
 }
 
-// ------------------------------------------------------------------------------------------------------------ panel --
-void Editor::draw_table_panel() {
-    // An edit queued in an earlier frame must not run in a later one that the panel was not drawn or could not edit: the state it
-    // was asked for is gone.
-    if (!begin_panel("table", "Table")) {
-        table_.pending.clear();
-        ImGui::End();
-        return;
-    }
-    TableUi& u = table_;
-    if (!engine_) {
-        u.pending.clear();
-        ImGui::TextDisabled("Open a project to edit its data tables.");
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        u.pending.clear();
-        ImGui::TextDisabled(
-            "The game is running. Stop it to edit data tables (the running game reads them as they were loaded).");
-        ImGui::End();
-        return;
-    }
-    if (!u.path.empty() && (u.reload || files_due(u.checkedAt, u.seen, 0.5))) table_reload(false);
-    if (u.model.loaded() && u.valuesVersion != u.version) table_read_values();
-    table_validate_edit_state();
-    // Ctrl+A selects every shown row while the panel has the keyboard and no text is being typed.
-    if (u.model.loaded() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !typing() &&
-        (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper) && ImGui::IsKeyPressed(ImGuiKey_A, false))
-        u.model.select_all_visible();
+// ----------------------------------------------------------------------------------------------------------- popups --
 
-    draw_table_toolbar();
-    if (!u.error.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kErrorText);
-        ImGui::TextWrapped("%s", u.error.c_str());
-        ImGui::PopStyleColor();
-        at_track("tbl:error");
-        // What the refusal lists (the cells that still point at the rows, the columns that read the one to remove).
-        for (const char* key : {"references", "uses", "cells", "issues"}) {
-            if (!u.errorData.is_object() || !u.errorData.contains(key) || !u.errorData[key].is_array()) continue;
-            int shown = 0;
-            for (const Json& e : u.errorData[key]) {
-                if (shown++ >= 6) break;
-                ImGui::TextDisabled("  %s", describe_entry(e).c_str());
-            }
-            if (int(u.errorData[key].size()) > 6)
-                ImGui::TextDisabled("  and %d more", int(u.errorData[key].size()) - 6);
-        }
-        if (!u.forceCommand.empty()) {
-            if (ImGui::Button("Do it anyway")) {
-                const std::string cmd = u.forceCommand;
-                const Json args = u.forceArgs;
-                table_queue("tbl:force:" + std::to_string(uiFrame_), cmd, args);
-            }
-            at_track("tbl:force");
-            ImGui::SetItemTooltip("Repeats the command with force: true. What still points at the removed part is then "
-                                  "listed by data.check. Ctrl+Z undoes it.");
-            ImGui::SameLine();
-        }
-        if (ImGui::Button("Dismiss")) {
-            u.error.clear();
-            u.errorData = Json();
-            u.forceCommand.clear();
-        }
-        at_track("tbl:error:dismiss");
+void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
+    TableModel* m = host.model.get();
+    if (pop_ == Pop::None) return;
+    // Taken before the popup is built: an entry of it may open another one, which is fresh in the next build.
+    fresh_ = std::exchange(popFresh_, false);
+    if (!m || !m->loaded() || (!popRow_.empty() && m->doc().row_index(popRow_) < 0) ||
+        (!popColumn_.empty() && m->column_index(popColumn_) < 0)) {
+        close_pop();  // what it was about is gone
+        return;
     }
-    if (u.model.loaded()) {
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float side =
-            u.showSide ? ImGui::GetTextLineHeightWithSpacing() * 7.0f + ImGui::GetFrameHeightWithSpacing() : 0.0f;
-        const float avail = ImGui::GetContentRegionAvail().y;
-        float sideH = std::min(side, avail * 0.45f);
-        const float gridH =
-            std::max(avail - sideH - (sideH > 0 ? style.ItemSpacing.y : 0.0f), ImGui::GetFrameHeight() * 4.0f);
-        draw_table_grid(gridH);
-        if (u.showSide && sideH > 0) {
-            ImGui::BeginChild("##tbside", ImVec2(0, 0), ImGuiChildFlags_None);
-            draw_table_side();
-            ImGui::EndChild();
+    const std::string table = m->doc().file.empty() ? m->doc().name : m->doc().file;
+    const int column = popColumn_.empty() ? -1 : m->column_index(popColumn_);
+    const int row = popRow_.empty() ? -1 : m->doc().row_index(popRow_);
+    // The file was read again and holds another value: applying what was typed over the one before would undo it.
+    if ((pop_ == Pop::List && m->cell_value(row, column) != listFrom_) ||
+        (pop_ == Pop::EditColumn && m->column_json(column) != columnFrom_)) {
+        close_pop();
+        note_ = "The file changed: open it again to edit what it holds now.";
+        ui.invalidate();
+        return;
+    }
+    auto done = [this] {
+        close_pop();
+        toGrid_ = true;
+    };
+    auto popover = [&](std::string_view key, const Text& name, float width, auto&& content) {
+        toolui::PopoverProps props;
+        props.name = name;
+        props.anchor = popAnchor_;
+        props.layout.width = width;
+        const toolui::PopoverResult result = toolui::popover_begin(ui, key, props);
+        if (result.node != toolui::kNoNode) content();
+        toolui::popover_end(ui, result);
+        if (result.closed) done();
+    };
+    // The keyboard goes to the first field of a popup that opens.
+    auto first_field = [&](std::string_view key) {
+        if (fresh_) ui.set_focus(ui.child_id(key));
+    };
+    switch (pop_) {
+        case Pop::None: break;
+        case Pop::Rename:
+            popover("rename-pop", "editor.table.rename"_k, 300.0f, [&] {
+                text_line(ui, "title", Text("editor.table.renameTitle"_k, Json{{"id", popRow_}}));
+                toolui::TextFieldProps field;
+                field.name = "editor.table.newId"_k;
+                field.value = renameTo_;
+                node("tbl:rename:to", ui.child_id("to"));
+                first_field("to");
+                const toolui::TextFieldResult r = toolui::text_field(ui, "to", field);
+                renameTo_ = r.value;
+                node("tbl:rename:apply", ui.child_id("apply"));
+                const bool apply =
+                    button_of(ui, "apply", "editor.table.renameApply"_k, {}, !renameTo_.empty() && renameTo_ != popRow_,
+                              "editor.table.newId"_k, toolui::ButtonStyle::Primary);
+                if (apply || (r.submitted && renameTo_ != popRow_)) {
+                    rename_ = [this, &host, from = popRow_, to = renameTo_] { rename_row(host, from, to); };
+                    done();
+                }
+            });
+            break;
+        case Pop::Bulk: popover("bulk-pop", "editor.table.bulk"_k, 300.0f, [&] { declare_bulk(ui, host); }); break;
+        case Pop::Csv: popover("csv-pop", "editor.table.csv"_k, 360.0f, [&] { declare_csv(ui, host); }); break;
+        case Pop::Column:
+            popover("column-pop", Text("editor.table.columnMenu"_k, Json{{"name", popColumn_}}), 240.0f,
+                    [&] { declare_column_menu(ui, host, column); });
+            break;
+        case Pop::RenameColumn:
+            popover("renamecol-pop", "editor.table.renameColumn"_k, 300.0f, [&] {
+                text_line(ui, "title", Text("editor.table.renameColumnTitle"_k, Json{{"name", popColumn_}}));
+                toolui::TextFieldProps field;
+                field.name = "editor.table.columnName"_k;
+                field.value = columnText_;
+                first_field("name");
+                const toolui::TextFieldResult r = toolui::text_field(ui, "name", field);
+                columnText_ = r.value;
+                node("tbl:renamecol:apply", ui.child_id("apply"));
+                const bool apply = button_of(ui, "apply", "editor.table.apply"_k, {},
+                                             !columnText_.empty() && columnText_ != popColumn_,
+                                             "editor.table.columnName"_k, toolui::ButtonStyle::Primary);
+                if (apply || (r.submitted && columnText_ != popColumn_ && !columnText_.empty())) {
+                    const Json args = Json::object({{"table", table}, {"column", popColumn_}, {"to", columnText_}});
+                    later([this, &host, args] { run(host, once("renamecol"), "data.rename_column", args); });
+                    done();
+                }
+            });
+            break;
+        case Pop::AddColumn:
+        case Pop::EditColumn: {
+            const bool adding = pop_ == Pop::AddColumn;
+            popover(
+                "column-json-pop", adding ? Text("editor.table.addColumn"_k) : Text("editor.table.editColumn"_k),
+                420.0f, [&] {
+                    text_line(ui, "title",
+                              adding ? Text("editor.table.newColumnTitle"_k) : Text("editor.table.editColumnTitle"_k));
+                    text_line(ui, "help",
+                              adding ? Text("editor.table.newColumnHelp"_k,
+                                            Json{{"keys",
+                                                  "{name, type, min, max, values, assetType, table, of, expr, result, "
+                                                  "default, required, unique, localized, doc}"}})
+                                     : Text("editor.table.editColumnHelp"_k));
+                    toolui::TextEditorProps json;
+                    json.name = "editor.table.columnJson"_k;
+                    json.lineNumbers = false;
+                    json.find = false;
+                    json.wrap = true;
+                    json.rows = 8;
+                    json.maxRows = 16;
+                    node("tbl:column:json", ui.child_id("json") + "/view");
+                    if (fresh_) ui.set_focus(ui.child_id("json") + "/view");
+                    toolui::text_editor(ui, "json", columnEditor_, json);
+                    if (!adding) {
+                        toolui::CheckboxProps box;
+                        box.name = "editor.table.convert"_k;
+                        box.tooltip = "editor.table.convertTip"_k;
+                        box.value = convert_ ? toolui::CheckState::On : toolui::CheckState::Off;
+                        if (const toolui::CheckResult r = toolui::checkbox(ui, "convert", box); r.changed)
+                            convert_ = r.checked;
+                    }
+                    node("tbl:column:apply", ui.child_id("apply"));
+                    if (!button_of(ui, "apply", adding ? Text("editor.table.add"_k) : Text("editor.table.apply"_k), {},
+                                   true, {}, toolui::ButtonStyle::Primary))
+                        return;
+                    const std::string what = adding ? "Add column" : "Edit column";
+                    const Json parsed = Json::parse(columnEditor_.text(), nullptr, false);
+                    if (parsed.is_discarded() || !parsed.is_object()) {
+                        error_ = what + ": the text is not a JSON object.";
+                        ui.invalidate();
+                        return;
+                    }
+                    if (adding) {
+                        Json args = Json::object({{"table", table}, {"column", parsed}});
+                        if (column >= 0) args["after"] = popColumn_;
+                        later([this, &host, args] {
+                            if (run(host, once("addcol"), "data.add_column", args)) {
+                                close_pop();
+                                toGrid_ = true;
+                            }
+                        });
+                        return;
+                    }
+                    Json after = parsed;
+                    after.erase("name");
+                    Json before = m->column_json(column);
+                    if (before.is_object()) before.erase("name");
+                    const Json diff = table_column_edit_spec(before, after);
+                    if (!diff.is_object() || diff.empty()) {
+                        error_ = "Edit column: nothing changed.";
+                        ui.invalidate();
+                        return;
+                    }
+                    const Json args =
+                        Json::object({{"table", table}, {"column", popColumn_}, {"spec", diff}, {"convert", convert_}});
+                    later([this, &host, args] {
+                        if (run(host, once("editcol"), "data.set_column", args)) {
+                            close_pop();
+                            toGrid_ = true;
+                        }
+                    });
+                });
+            break;
         }
-        draw_table_popups();
-    } else if (!u.path.empty()) {
-        ImGui::TextColored(kErrorText, "%s",
-                           u.loadError.empty() ? "The table could not be read." : u.loadError.c_str());
-        for (const TableIssue& issue : u.model.load_issues()) ImGui::TextWrapped("%s", table_issue_text(issue).c_str());
-        ImGui::TextDisabled(
-            "Fix the file in a text editor or with the data.* commands; the panel reads it again by itself.");
+        case Pop::RemoveColumn: {
+            toolui::DialogProps props;
+            props.title = Text("editor.table.removeColumnTitle"_k, Json{{"name", popColumn_}});
+            props.message = "editor.table.removeColumnBody"_k;
+            toolui::DialogButton remove;
+            remove.key = "remove";
+            remove.name = "editor.table.removeColumnOk"_k;
+            remove.danger = true;
+            toolui::DialogButton cancel;
+            cancel.key = "cancel";
+            cancel.name = "editor.table.cancel"_k;
+            cancel.cancel = true;
+            props.buttons = {remove, cancel};
+            const std::string id = ui.child_id("removecol");
+            node("tbl:removecol:confirm", id + "/buttons/remove");
+            const toolui::DialogResult r = toolui::dialog(ui, "removecol", props);
+            if (r.chosen == "remove") {
+                const Json args = Json::object({{"table", table}, {"column", popColumn_}});
+                later([this, &host, args] { run(host, once("removecol"), "data.remove_column", args); });
+                done();
+            } else if (!r.chosen.empty()) {
+                done();
+            }
+            break;
+        }
+        case Pop::Choice: declare_choice(ui, host, row, column); break;
+        case Pop::List:
+            popover("list-pop", "editor.table.apply"_k, 340.0f, [&] { declare_list(ui, host, row, column); });
+            break;
+    }
+}
+
+void TablePanel::declare_choice(Ui& ui, const TableHost& host, int row, int column) {
+    TableModel& m = *host.model;
+    if (row < 0 || column < 0) return close_pop();
+    const TableColumn& col = m.doc().columns[std::size_t(column)];
+    const std::string current = m.cell_text(row, column);
+    auto take = [this, &host, row, column](const Json& value) {
+        later([this, &host, row, column, value] { set_cell(host, row, column, value); });
+        close_pop();
+        toGrid_ = true;
+    };
+    if (col.spec.type == TableColumnType::Enum) {
+        toolui::PopupMenuProps menu;
+        menu.name = "editor.table.choose"_k;
+        for (const std::string& v : col.spec.values) {
+            toolui::menus::Item item = menu_item(v, v);
+            item.checked = v == current;
+            item.atName = "tbl:rowpick:" + v;
+            menu.items.push_back(std::move(item));
+        }
+        menu_ = menu.items;
+        menu.where.anchor = popAnchor_;
+        menu.keyboard = true;
+        const toolui::MenuResult r = toolui::popup_menu(ui, "choice", menu);
+        if (!r.chosen.empty()) {
+            take(Json(r.chosen));
+        } else if (r.closed) {
+            close_pop();
+            toGrid_ = true;
+        }
+        return;
+    }
+    const bool asset = col.spec.type == TableColumnType::Asset;
+    const std::string of = asset ? col.spec.assetType : col.spec.table;
+    std::uint64_t revision = 0;
+    std::span<const toolui::DropOption> files;
+    const std::vector<std::string>* ids = nullptr;
+    if (asset && host.assets) files = host.assets(of, true, revision);
+    if (!asset && host.rowIds) ids = &host.rowIds(of);
+    const std::size_t size = asset ? files.size() : ids ? ids->size() + 1 : 0;
+    const std::string stamp = popColumn_ + "|" + std::to_string(revision) + "|" + std::to_string(size);
+    if (stamp != choicesOf_) {
+        choicesOf_ = stamp;
+        ++choicesRevision_;
+        choices_.clear();
+        choices_.reserve(size);
+        auto entry = [&](const std::string& key, Text name) {
+            toolui::SearchEntry e;
+            e.key = key;
+            e.name = std::move(name);
+            choices_.push_back(std::move(e));
+        };
+        if (asset) {
+            for (const toolui::DropOption& o : files) entry(o.key, o.name);
+        } else {
+            entry(std::string(kInspectorNoFile), "editor.table.none"_k);
+            if (ids)
+                for (const std::string& id : *ids) entry(id, literal_text(id));
+        }
+    }
+    toolui::PopoverProps pop;
+    pop.name = asset ? Text("editor.table.chooseFile"_k) : Text("editor.table.chooseRow"_k);
+    pop.anchor = popAnchor_;
+    pop.layout.width = 320.0f;
+    const toolui::PopoverResult result = toolui::popover_begin(ui, "choice-pop", pop);
+    std::string chosen;
+    if (result.node != toolui::kNoNode) {
+        if (choices_.size() <= 1)
+            text_line(ui, "empty",
+                      asset ? Text("editor.table.noFiles"_k, Json{{"type", of}})
+                            : Text("editor.table.noRefRows"_k, Json{{"table", of}}));
+        toolui::SearchBoxProps search;
+        search.name = asset ? Text("editor.table.searchFiles"_k) : Text("editor.table.searchIds"_k);
+        search.placeholder = search.name;
+        search.entries = choices_;
+        search.revision = choicesRevision_;
+        search.inlineResults = true;
+        search.visibleRows = 10;
+        const std::string id = ui.child_id("search");
+        lists_.emplace_back("tbl:rowpick:", id + ".results");
+        node("tbl:rowsearch", id);
+        if (fresh_) ui.set_focus(id);
+        chosen = toolui::search_box(ui, "search", search).chosen;
+    }
+    toolui::popover_end(ui, result);
+    if (!chosen.empty()) {
+        take(chosen == kInspectorNoFile ? Json(nullptr) : Json(chosen));
+    } else if (result.closed) {
+        close_pop();
+        toGrid_ = true;
+    }
+}
+
+void TablePanel::declare_list(Ui& ui, const TableHost& host, int row, int column) {
+    TableModel& m = *host.model;
+    if (row < 0 || column < 0) return;
+    const TableColumn& col = m.doc().columns[std::size_t(column)];
+    if (!listValue_.is_array()) listValue_ = Json::array();
+    text_line(ui, "title",
+              Text("editor.table.listTitle"_k, Json{{"name", col.name},
+                                                    {"type", std::string(table_column_type_name(col.item.type))},
+                                                    {"count", listValue_.size()}}));
+    toolui::Layout area = column_of(toolui::Space::X4);
+    area.height = std::min(240.0f, 26.0f * float(listValue_.size()) + 4.0f);
+    toolui::ScrollAreaProps scroll;
+    scroll.name = "editor.table.apply"_k;
+    scroll.layout = area;
+    std::optional<std::size_t> remove;
+    toolui::scroll_area(ui, "entries", scroll, [&] {
+        for (std::size_t i = 0; i < listValue_.size(); ++i) {
+            toolui::Layout line = wrapping_row();
+            line.wrap = false;
+            ui.row("e" + std::to_string(i), line);
+            Json& value = listValue_[i];
+            const Text name("editor.table.entry"_k, Json{{"number", i + 1}});
+            switch (col.item.type) {
+                case TableColumnType::Int:
+                case TableColumnType::Number: {
+                    toolui::NumberFieldProps field;
+                    field.name = name;
+                    field.value = value.is_number() ? value.get<double>() : 0.0;
+                    if (col.item.min) field.min = *col.item.min;
+                    if (col.item.max) field.max = *col.item.max;
+                    field.decimals = col.item.type == TableColumnType::Int ? 0 : -1;
+                    field.layout.grow = 1.0f;
+                    field.reportsEdits = false;
+                    const toolui::NumberFieldResult r = toolui::number_field(ui, "value", field);
+                    if (r.changed || r.committed) {
+                        if (col.item.type == TableColumnType::Int)
+                            value = static_cast<std::int64_t>(std::llround(std::clamp(r.value, -9e15, 9e15)));
+                        else
+                            value = r.value;
+                    }
+                    break;
+                }
+                case TableColumnType::Bool: {
+                    toolui::CheckboxProps box;
+                    box.name = name;
+                    box.value =
+                        value.is_boolean() && value.get<bool>() ? toolui::CheckState::On : toolui::CheckState::Off;
+                    box.layout.grow = 1.0f;
+                    if (const toolui::CheckResult r = toolui::checkbox(ui, "value", box); r.changed) value = r.checked;
+                    break;
+                }
+                default: {
+                    toolui::TextFieldProps field;
+                    field.name = name;
+                    field.value = value.is_string() ? value.get<std::string>() : table_value_text(value);
+                    field.layout.grow = 1.0f;
+                    field.layout.minWidth = 0.0f;
+                    const toolui::TextFieldResult r = toolui::text_field(ui, "value", field);
+                    if (r.changed || r.committed) value = r.value;
+                    break;
+                }
+            }
+            if (button_of(ui, "x", "editor.table.removeEntry"_k, {}, true, {}, toolui::ButtonStyle::Plain, true,
+                          toolui::Icon::Close))
+                remove = i;
+            ui.close();
+        }
+    });
+    if (remove) {
+        listValue_.erase(listValue_.begin() + std::ptrdiff_t(*remove));
+        ui.invalidate();
+    }
+    if (button_of(ui, "add-entry", "editor.table.addEntry"_k, {}, listValue_.size() < kTableMaxListLength,
+                  "editor.table.listFull"_k)) {
+        listValue_.push_back(table_zero_value(col.item));
+        ui.invalidate();
+    }
+    ui.row("list-actions", wrapping_row());
+    node("tbl:list:apply", ui.child_id("apply"));
+    if (button_of(ui, "apply", "editor.table.apply"_k, {}, true, {}, toolui::ButtonStyle::Primary)) {
+        later([this, &host, row, column, value = listValue_] { set_cell(host, row, column, value); });
+        close_pop();
+        toGrid_ = true;
+    }
+    if (button_of(ui, "cancel", "editor.table.cancel"_k)) {
+        close_pop();
+        toGrid_ = true;
+    }
+    ui.close();
+}
+
+void TablePanel::declare_column_menu(Ui& ui, const TableHost& host, int column) {
+    TableModel& m = *host.model;
+    if (column < 0) return;
+    const std::string name = popColumn_;
+    const bool isId = column == 0;
+    const bool list = m.is_list(column);
+    const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
+    auto close = [this] {
+        close_pop();
+        toGrid_ = true;
+    };
+    auto sort_item = [&](const char* key, const Text& text, std::optional<bool> descending) {
+        if (!button_of(ui, key, text, {}, !list, {}, toolui::ButtonStyle::Plain, true)) return;
+        later([&m, name, descending] {
+            std::vector<TableSortKey> keys;
+            if (descending) keys.push_back({name, *descending});
+            m.set_sort(std::move(keys));
+        });
+        close();
+    };
+    sort_item("asc", "editor.table.sortAsc"_k, false);
+    sort_item("desc", "editor.table.sortDesc"_k, true);
+    sort_item("nosort", "editor.table.sortNone"_k, std::nullopt);
+    toolui::TextFieldProps only;
+    only.name = "editor.table.onlyValue"_k;
+    only.placeholder = "editor.table.onlyValue"_k;
+    only.tooltip = "editor.table.onlyValueTip"_k;
+    const auto held = m.filter().columns.find(name);
+    only.value = held == m.filter().columns.end() ? std::string() : held->second;
+    const std::string before = only.value;
+    node("tbl:colmenu:filter", ui.child_id("only"));
+    const toolui::TextFieldResult typed = toolui::text_field(ui, "only", only);
+    if (typed.value != before) {
+        TableFilter f = m.filter();
+        if (typed.value.empty())
+            f.columns.erase(name);
+        else
+            f.columns[name] = typed.value;
+        later([&m, f = std::move(f)] { m.set_filter(f); });
+    }
+    auto item = [&](const char* key, const Text& text, const char* command, bool allowed, toolui::ButtonStyle style) {
+        const bool have = host.hasCommand && host.hasCommand(command);
+        node(std::string("tbl:colmenu:") + key, ui.child_id(key));
+        return button_of(ui, key, text, {}, have && allowed && !host.reading,
+                         !have      ? Text("editor.table.notInBuild"_k, Json{{"command", command}})
+                         : !allowed ? Text("editor.table.notForId"_k)
+                                    : Text("editor.table.stillReading"_k),
+                         style, true);
+    };
+    auto move = [&](int to) {
+        const Json args = Json::object({{"table", table}, {"column", name}, {"to", to}});
+        later([this, &host, args] { run(host, once("movecol"), "data.move_column", args); });
+        close();
+    };
+    const std::string anchor = popAnchor_;
+    if (item("addcol", "editor.table.addColumn"_k, "data.add_column", true, toolui::ButtonStyle::Plain)) {
+        columnEditor_.set_text("{\n  \"name\": \"newColumn\",\n  \"type\": \"number\"\n}");
+        open(Pop::AddColumn, anchor, {}, name);
+        ui.invalidate();
+    }
+    if (item("renamecol", "editor.table.renameColumn"_k, "data.rename_column", true, toolui::ButtonStyle::Plain)) {
+        columnText_ = name;
+        open(Pop::RenameColumn, anchor, {}, name);
+        ui.invalidate();
+    }
+    if (item("editcol", "editor.table.editColumn"_k, "data.set_column", !isId, toolui::ButtonStyle::Plain)) {
+        Json spec = m.column_json(column);
+        if (spec.is_object()) spec.erase("name");
+        columnEditor_.set_text(spec.dump(2));
+        convert_ = true;
+        open(Pop::EditColumn, anchor, {}, name);
+        columnFrom_ = m.column_json(column);
+        ui.invalidate();
+    }
+    if (item("left", "editor.table.moveLeft"_k, "data.move_column", column > 1, toolui::ButtonStyle::Plain))
+        move(column - 1);
+    if (item("right", "editor.table.moveRight"_k, "data.move_column", !isId && column + 1 < m.columns(),
+             toolui::ButtonStyle::Plain))
+        move(column + 1);
+    if (item("removecol", "editor.table.removeColumn"_k, "data.remove_column", !isId, toolui::ButtonStyle::Danger)) {
+        open(Pop::RemoveColumn, anchor, {}, name);
+        ui.invalidate();
+    }
+}
+
+void TablePanel::declare_bulk(Ui& ui, const TableHost& host) {
+    TableModel& m = *host.model;
+    text_line(ui, "title", "editor.table.bulkTitle"_k);
+    std::vector<toolui::DropOption> columns;
+    bool held = false;
+    for (int c = 1; c < m.columns(); ++c) {
+        if (m.is_computed(c)) continue;
+        const std::string& name = m.doc().columns[std::size_t(c)].name;
+        held = held || name == bulkColumn_;
+        columns.push_back(option(name, literal_text(name)));
+    }
+    if (columns.empty()) {
+        text_line(ui, "none", "editor.table.bulkNone"_k);
+        return;
+    }
+    if (!held) bulkColumn_ = columns.front().key;
+    toolui::DropDownProps pick;
+    pick.name = "editor.table.bulkColumn"_k;
+    pick.options = columns;
+    pick.revision = std::uint64_t(columns.size());
+    pick.value = bulkColumn_;
+    const std::string pickId = ui.child_id("column");
+    node("tbl:bulk:column", pickId);
+    lists_.emplace_back("tbl:bulk:column:", pickId + ".list");
+    if (const toolui::DropDownResult r = toolui::drop_down(ui, "column", pick); r.changed) bulkColumn_ = r.value;
+    const int c = m.column_index(bulkColumn_);
+    const TableColumn& col = m.doc().columns[std::size_t(c)];
+    if (bulkSeen_ != bulkColumn_) {
+        bulkSeen_ = bulkColumn_;
+        bulkValue_ = table_zero_value(col.spec);
+        bulkText_ = col.spec.type == TableColumnType::List ? bulkValue_.dump() : table_value_text(bulkValue_);
+        bulkClear_ = false;
+    }
+    if (col.spec.type == TableColumnType::Bool) {
+        toolui::CheckboxProps box;
+        box.name = "editor.table.bulkValue"_k;
+        box.value =
+            bulkValue_.is_boolean() && bulkValue_.get<bool>() ? toolui::CheckState::On : toolui::CheckState::Off;
+        box.enabled = !bulkClear_;
+        node("tbl:bulk:value", ui.child_id("flag"));
+        if (const toolui::CheckResult r = toolui::checkbox(ui, "flag", box); r.changed) bulkValue_ = r.checked;
     } else {
-        ImGui::TextWrapped("Pick a table above, or double click a *.table.json in the Project panel.");
+        toolui::TextFieldProps field;
+        field.name = "editor.table.bulkValue"_k;
+        field.value = bulkText_;
+        field.enabled = !bulkClear_;
+        if (col.spec.type == TableColumnType::List) field.tooltip = "editor.table.bulkList"_k;
+        node("tbl:bulk:value", ui.child_id("value"));
+        const toolui::TextFieldResult r = toolui::text_field(ui, "value", field);
+        bulkText_ = r.value;
     }
-    table_run_pending();
-    ImGui::End();
+    toolui::CheckboxProps clear;
+    clear.name = "editor.table.bulkClear"_k;
+    clear.tooltip = "editor.table.bulkClearTip"_k;
+    clear.value = bulkClear_ ? toolui::CheckState::On : toolui::CheckState::Off;
+    if (const toolui::CheckResult r = toolui::checkbox(ui, "clear", clear); r.changed) bulkClear_ = r.checked;
+    toolui::ChoiceProps target;
+    target.name = "editor.table.bulkTarget"_k;
+    toolui::Choice rows, cells;
+    rows.key = "rows";
+    rows.name = "editor.table.bulkRows"_k;
+    cells.key = "cells";
+    cells.name = "editor.table.bulkCells"_k;
+    target.choices = {rows, cells};
+    target.value = bulkCells_ ? "cells" : "rows";
+    target.reportsEdits = false;
+    if (const toolui::ChoiceResult r = toolui::segmented(ui, "target", target); r.changed)
+        bulkCells_ = r.value == "cells";
+    const std::size_t count =
+        bulkCells_
+            ? selection_.size() *
+                  std::size_t(std::abs(m.column_index(selection_.column) - m.column_index(selection_.anchorColumn)) + 1)
+            : selection_.size();
+    node("tbl:bulk:apply", ui.child_id("apply"));
+    if (!button_of(ui, "apply", Text("editor.table.bulkApply"_k, Json{{"count", count}}), {}, count > 0,
+                   "editor.table.selectRows"_k, toolui::ButtonStyle::Primary))
+        return;
+    later([this, &host] {
+        TableModel& model = *host.model;
+        const int at = model.column_index(bulkColumn_);
+        if (at < 0) return;
+        const TableColumn& into = model.doc().columns[std::size_t(at)];
+        Json value = nullptr;
+        if (!bulkClear_) {
+            if (into.spec.type == TableColumnType::Bool) {
+                value = bulkValue_;
+            } else if (into.spec.type == TableColumnType::List) {
+                const Json parsed = Json::parse(bulkText_, nullptr, false);
+                if (parsed.is_discarded() || !parsed.is_array()) {
+                    error_ = "Bulk set: the list must be a JSON array, for example [\"a\", \"b\"].";
+                    return;
+                }
+                value = parsed;
+            } else {
+                auto parsed = table_parse_cell(into, bulkText_);
+                if (!parsed.ok()) {
+                    error_ = "Bulk set: " + parsed.error().to_string();
+                    return;
+                }
+                value = *parsed;
+            }
+        }
+        sync_picks(host);
+        auto args = bulkCells_ ? model.cells_set_args(value) : model.bulk_set_args(bulkColumn_, value);
+        if (!args.ok()) {
+            error_ = "Bulk set: " + args.error().to_string();
+            return;
+        }
+        const std::size_t cellCount = (*args)["cells"].size();
+        if (run(host, once("bulk"), "data.set", *args)) {
+            note_ = "Set " + std::to_string(cellCount) + " cell(s).";
+            close_pop();
+            toGrid_ = true;
+        }
+    });
+}
+
+void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
+    TableModel& m = *host.model;
+    toolui::TextFieldProps path;
+    path.name = "editor.table.csvPath"_k;
+    path.tooltip = "editor.table.csvPath"_k;
+    path.value = csvPath_;
+    node("tbl:csv:path", ui.child_id("path"));
+    if (fresh_) ui.set_focus(ui.child_id("path"));
+    csvPath_ = toolui::text_field(ui, "path", path).value;
+    if (button_of(ui, "browse", "editor.table.browse"_k) && host.pickCsv)
+        later([this, &host] {
+            if (std::string picked = host.pickCsv(); !picked.empty()) csvPath_ = std::move(picked);
+        });
+    toolui::ChoiceProps mode;
+    mode.name = "editor.table.importMode"_k;
+    mode.tooltip = "editor.table.importModeTip"_k;
+    toolui::Choice replace, merge;
+    replace.key = "replace";
+    replace.name = "editor.table.replace"_k;
+    merge.key = "merge";
+    merge.name = "editor.table.merge"_k;
+    mode.choices = {replace, merge};
+    mode.value = csvReplace_ ? "replace" : "merge";
+    mode.reportsEdits = false;
+    node("tbl:csv:mode", ui.child_id("mode"));
+    if (const toolui::ChoiceResult r = toolui::segmented(ui, "mode", mode); r.changed) {
+        csvReplace_ = r.value == "replace";
+        ui.invalidate();
+    }
+    const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
+    ui.row("csv-actions", wrapping_row());
+    // Another node for a replacing import: a person alone presses it (agent_ui_person.cpp).
+    const std::string_view import = csvReplace_ ? "import-replace" : "import";
+    node("tbl:csv:import", ui.child_id(import));
+    if (button_of(ui, import, "editor.table.import"_k, "editor.table.importModeTip"_k, !csvPath_.empty(),
+                  "editor.table.csvPath"_k, csvReplace_ ? toolui::ButtonStyle::Danger : toolui::ButtonStyle::Plain)) {
+        const Json args =
+            Json::object({{"table", table}, {"file", csvPath_}, {"mode", csvReplace_ ? "replace" : "merge"}});
+        later([this, &host, args, file = csvPath_] {
+            if (run(host, once("import"), "data.import_csv", args)) note_ = "Imported " + file + ".";
+        });
+        close_pop();
+        toGrid_ = true;
+    }
+    node("tbl:csv:export", ui.child_id("export"));
+    if (button_of(ui, "export", "editor.table.export"_k, "editor.table.exportTip"_k, !csvPath_.empty(),
+                  "editor.table.csvPath"_k)) {
+        const Json args = Json::object({{"table", table}, {"file", csvPath_}});
+        later([this, &host, args, file = csvPath_] {
+            if (run(host, once("export"), "data.export_csv", args)) note_ = "Wrote " + file + ".";
+        });
+        close_pop();
+        toGrid_ = true;
+    }
+    ui.close();
 }
 
 }  // namespace fa::editor
