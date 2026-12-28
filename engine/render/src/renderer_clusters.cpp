@@ -70,11 +70,13 @@ float span(const Vec3& a, const Vec3& b) {
 
 constexpr const char* kImportAgain = clusters::kImportAgain;
 // Whether this build of the engine can import a model (and so write its cluster file).
+bool can_import() {
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-constexpr bool kCanImport = false;
+    return false;
 #else
-constexpr bool kCanImport = true;
+    return true;
 #endif
+}
 
 ClusterWords no_clusters(std::string why, std::string fix) {
     ClusterWords out;
@@ -423,7 +425,7 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
         return nullptr;
     // A package holds the file beside its model or none at all, and a phone or a browser cannot rebuild one: the model is
     // drawn whole, without reading and analysing it for a message nobody can act on there.
-    if ((fs::pack_mounted() || !kCanImport) && !fs::exists(key + clusters::kClusterExtension)) return nullptr;
+    if ((fs::pack_mounted() || !can_import()) && !fs::exists(key + clusters::kClusterExtension)) return nullptr;
     e.file = clusters::cache_path(key);
     e.fileTime = fs::modified_time(e.file);
     e.state = Entry::State::Loading;
