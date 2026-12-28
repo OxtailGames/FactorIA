@@ -551,6 +551,10 @@ TEST_CASE("settings window: the memory page adds, edits, follows a link and dele
     press("mem:edit:mem-1");
     REQUIRE(w.node("mem:edit:text:mem-1"));
     CHECK(w.memory.editText == "The player is a small cat");
+    // The box has the keyboard: typing needs no click.
+    w.send(InputEvent::typed("!", w.time));
+    w.settle();
+    CHECK(w.memory.editText.find('!') != std::string::npos);
     press("mem:edit:cancel:mem-1");
     CHECK(w.memory.editId.empty());
 

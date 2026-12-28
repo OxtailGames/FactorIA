@@ -45,6 +45,7 @@ struct MemoryPageState {
     bool tidyModel = false;
     toolui::Selection selection;
     std::uint64_t addReset = 0, editReset = 0;
+    bool editFocus = false;     // an edit just started: its box takes the keyboard
     double checkedAt = -100.0;  // when the file was last looked at
     MemoryRows rows;
     std::string rowsFor;  // what `rows` was made from

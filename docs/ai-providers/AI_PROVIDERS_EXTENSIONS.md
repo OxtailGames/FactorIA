@@ -179,7 +179,7 @@ cannot be saved (the file is locked or cannot be written) the chat says so in an
 
 **In the editor.** AI > Memory... opens the Memory page of Settings for all of this: the entries by kind with their source, a search, edit in place,
 delete after a question, add, the recently removed with Restore, links as chips, and Tidy with a preview before Apply
-([the Memory window](../editor/EDITOR_ASSISTANT.md#memory-window)).
+([the Memory page of Settings](../editor/EDITOR_ASSISTANT.md#memory-window)).
 
 Commands: `ai.memory {kind?, query?, limit?, deleted?}` (read-only; `query` is a case-insensitive substring of the text),
 `ai.memory_set {id?, kind, text, links?, source?}` (adds, or edits the entry `id`; returns the id) or `ai.memory_set {restore}`,

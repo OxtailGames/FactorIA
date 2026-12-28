@@ -11,8 +11,8 @@ namespace {
 
 Text filled(Ui& ui, TextKey key, std::string_view first, std::string_view second = {}, std::string_view third = {},
             std::string_view fourth = {}) {
-    return literal_text(std::string(
-        ui.strings().resolve(Text(key, Json{{"0", first}, {"1", second}, {"2", third}, {"3", fourth}}))));
+    return literal_text(
+        std::string(ui.strings().resolve(Text(key, Json{{"0", first}, {"1", second}, {"2", third}, {"3", fourth}}))));
 }
 
 bool press(SettingsForm& form, std::string_view key, std::string mark, const Text& name, const Text& tooltip = {},
@@ -96,8 +96,8 @@ SharePageRequest declare_share_page(SettingsForm& form, const SharePageView& vie
     form.note("intro", "editor.settings.feedback.intro"_k);
     if (!available) {
         const std::string fix = view.status.is_object() ? string_of(view.status, "howToFix") : std::string();
-        form.note("unavailable",
-                  fix.empty() ? Text("editor.settings.feedback.unavailable"_k) : literal_text(fix), true);
+        form.note("unavailable", fix.empty() ? Text("editor.settings.feedback.unavailable"_k) : literal_text(fix),
+                  true);
         form.mark("share:settings:unavailable", "unavailable");
     }
     if (!settings.warning.empty()) form.warning("warning", literal_text(settings.warning));
@@ -125,10 +125,9 @@ SharePageRequest declare_share_page(SettingsForm& form, const SharePageView& vie
         form.note("projectNote", filled(ui, "editor.settings.feedback.projectNote"_k, view.projectName));
         form.mark("share:settings:project", "projectNote");
         const ShareMode applied = effective_share_mode(settings, view.projectDir);
-        form.note("effective",
-                  filled(ui, "editor.settings.feedback.applies"_k, ui.strings().resolve(name_of(applied)),
-                         ui.strings().resolve(own ? Text("editor.settings.feedback.ownChoice"_k)
-                                                  : Text("editor.settings.feedback.defaultChoice"_k))));
+        form.note("effective", filled(ui, "editor.settings.feedback.applies"_k, ui.strings().resolve(name_of(applied)),
+                                      ui.strings().resolve(own ? Text("editor.settings.feedback.ownChoice"_k)
+                                                               : Text("editor.settings.feedback.defaultChoice"_k))));
         form.mark("share:settings:project:effective", "effective");
     }
 
@@ -188,15 +187,15 @@ SharePageRequest declare_share_page(SettingsForm& form, const SharePageView& vie
     form.block("feedback.outbox", [&] {
         const Json none = Json::object();
         const auto found = view.status.is_object() ? view.status.find("outbox") : view.status.end();
-        const Json& outbox = view.status.is_object() && found != view.status.end() && found->is_object() ? *found : none;
+        const Json& outbox =
+            view.status.is_object() && found != view.status.end() && found->is_object() ? *found : none;
         const int queued = number_of(outbox, "queued"), waiting = number_of(outbox, "waitingForConfirmation");
         const int blocked = number_of(outbox, "blocked");
-        form.note("counts", filled(ui, "editor.settings.feedback.outbox"_k, std::to_string(queued),
-                                   std::to_string(waiting)));
+        form.note("counts",
+                  filled(ui, "editor.settings.feedback.outbox"_k, std::to_string(queued), std::to_string(waiting)));
         form.mark("share:settings:outbox", "counts");
         if (blocked > 0) {
-            form.warning("blocked",
-                         filled(ui, "editor.settings.feedback.blocked"_k, std::to_string(blocked)));
+            form.warning("blocked", filled(ui, "editor.settings.feedback.blocked"_k, std::to_string(blocked)));
             form.mark("share:settings:blocked", "blocked");
         }
         if (const auto failed = outbox.find("failed"); failed != outbox.end() && failed->is_array()) {
@@ -217,10 +216,10 @@ SharePageRequest declare_share_page(SettingsForm& form, const SharePageView& vie
         }
         const ShareMode applied = effective_share_mode(settings, view.projectDir);
         const bool sends = applied == ShareMode::Always || applied == ShareMode::Ask;
-        const Text why = view.sending    ? Text("editor.settings.feedback.sending"_k)
-                         : !available    ? Text("editor.settings.feedback.unavailable"_k)
-                         : !sends        ? Text("editor.settings.feedback.off"_k)
-                                         : Text("editor.settings.feedback.nothing"_k);
+        const Text why = view.sending ? Text("editor.settings.feedback.sending"_k)
+                         : !available ? Text("editor.settings.feedback.unavailable"_k)
+                         : !sends     ? Text("editor.settings.feedback.off"_k)
+                                      : Text("editor.settings.feedback.nothing"_k);
         buttons(ui, "outboxLine", [&] {
             if (waiting > 0 && press(form, "review", "share:settings:review", "editor.settings.feedback.review"_k))
                 asked.review = true;

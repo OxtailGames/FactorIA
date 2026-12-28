@@ -114,6 +114,7 @@ void start_edit(MemoryPageState& state, const ai::MemoryEntry& e) {
     state.editKind = e.kind;
     state.editText = state.editBase = e.text;
     ++state.editReset;
+    state.editFocus = true;
     state.confirmDelete.clear();
     state.selection.select("e:" + e.id);
 }
@@ -259,7 +260,12 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
         area.maxLength = ai::kMemoryMaxTextBytes;
         // A new edit is a new field: it starts from the text of its entry.
         const std::string areaKey = "editText" + std::to_string(state.editReset);
+        const std::string areaId = ui.child_id(areaKey);
         const TextAreaResult typed = text_area(ui, areaKey, area);
+        if (state.editFocus) {
+            ui.set_focus(areaId);
+            state.editFocus = false;
+        }
         form.mark("mem:edit:text:" + e.id, areaKey);
         state.editText = typed.value;
         const std::string problem = memory_text_problem(state.editText);

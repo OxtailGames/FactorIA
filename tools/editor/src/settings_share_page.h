@@ -26,7 +26,7 @@ struct SharePageView {
 };
 
 struct SharePageRequest {
-    std::optional<ShareMode> mode;                       // the default
+    std::optional<ShareMode> mode;                        // the default
     std::optional<std::optional<ShareMode>> projectMode;  // this project's own; an empty one: follow the default
     bool resetId = false, signIn = false, cancel = false, openBrowser = false, signOut = false, sendNow = false,
          review = false;
