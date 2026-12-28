@@ -139,11 +139,12 @@ bool Ui::can_focus(NodeIndex i, NodeIndex modal) const {
 // Where a press on `hit` puts the keyboard in a window whose presses take none: see Interaction::keepsKeyboard.
 NodeIndex Ui::panel_keys(NodeIndex hit, NodeIndex modal) const {
     NodeIndex canvas = kNoNode, panel = hit;
+    const auto holds = [](const Node& n) { return n.input.pan || n.input.panelKeys; };
     for (; panel != kNoNode && !nodes_[panel].input.keepsKeyboard; panel = nodes_[panel].parent)
-        if (canvas == kNoNode && nodes_[panel].input.pan && can_focus(panel, modal)) canvas = panel;
+        if (canvas == kNoNode && holds(nodes_[panel]) && can_focus(panel, modal)) canvas = panel;
     if (panel == kNoNode || canvas != kNoNode) return panel == kNoNode ? kNoNode : canvas;
     // A canvas of the panel that has the keyboard keeps it: Delete after "Fit" is still the canvas's.
-    if (const Node* held = focus_.empty() ? nullptr : find(focus_); held && held->input.pan) {
+    if (const Node* held = focus_.empty() ? nullptr : find(focus_); held && holds(*held)) {
         const NodeIndex at = NodeIndex(held - nodes_.data());
         NodeIndex up = at;
         while (up != kNoNode && up != panel) up = nodes_[up].parent;
@@ -151,7 +152,7 @@ NodeIndex Ui::panel_keys(NodeIndex hit, NodeIndex modal) const {
     }
     if (can_focus(panel, modal)) return panel;
     for (NodeIndex i = nodes_[panel].firstChild; i != kNoNode;) {
-        if (nodes_[i].input.pan && can_focus(i, modal)) return i;
+        if (holds(nodes_[i]) && can_focus(i, modal)) return i;
         if (nodes_[i].firstChild != kNoNode) {
             i = nodes_[i].firstChild;
             continue;

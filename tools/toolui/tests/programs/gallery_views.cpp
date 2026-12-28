@@ -146,7 +146,7 @@ void views_page(Ui& ui, std::uint32_t picture) {
           .layout = sized(220, 200)});
     ui.close();
 
-    titled(ui, "c", "Table: sorted, first column frozen, cells selected");
+    titled(ui, "c", "Spreadsheet: sorted, first column frozen, a cell being edited");
     table(ui, "table",
           {.name = literal_text("Assets"),
            .model = &assets,
@@ -157,6 +157,9 @@ void views_page(Ui& ui, std::uint32_t picture) {
            .selection = &cellsChosen,
            .frozen = 1,
            .cells = true,
+           .renamable = true,
+           .edit = true,
+           .rename = "level.json",
            .layout = sized(300, 200)});
     ui.close();
     ui.close();

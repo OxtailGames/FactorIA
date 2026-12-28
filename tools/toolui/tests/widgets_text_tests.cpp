@@ -504,6 +504,11 @@ TEST_CASE("toolui text area: Enter sends, Shift+Enter is a new line, Escape brin
     CHECK(chat.cancels == 1);
     CHECK(chat.commits == 1);
     CHECK(edits(s.ui) == "begin \"hi\\nthere\"\nchange \"hi\\nthere!\"\ncancel \"hi\\nthere\"\n");
+    CHECK(s.ui.focus() != "");
+    s.press(UiKey::Escape);  // nothing left to give up: the keyboard leaves the box
+    CHECK(s.ui.focus() == "");
+    CHECK(chat.cancels == 1);
+    s.focus("chat");
 
     // The caller empties it, as a chat does after sending.
     chat.value = "";

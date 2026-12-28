@@ -420,26 +420,31 @@ public:
         return near_.empty() ? std::nullopt : std::optional<std::uint32_t>(near_.back());
     }
 
-    std::optional<Port> socket_at(Vec2 px) const {
+    // The nearest socket in reach. With a link being dragged from a socket, one that could take it (or the socket itself)
+    // goes before one that never can: two nodes side by side have their sockets closer than the reach.
+    std::optional<Port> socket_at(Vec2 px, const Port* from = nullptr) const {
         const CanvasTransform t = transform();
         const float reach = kSocketReach * scale;
         std::vector<std::uint32_t> near_;
         graph->nodeBoxes.query(t.to_canvas(Rect{px.x - reach, px.y - reach, 2.0f * reach, 2.0f * reach}), near_);
+        std::optional<Port> best, other;
+        float away = reach, otherAway = reach;
         for (std::size_t n = near_.size(); n-- > 0;) {
             const std::uint32_t i = near_[n];
-            std::optional<Port> best;
-            float away = reach;
             for (const bool output : {false, true})
                 for (std::size_t k = 0; k < graph->sockets(i, output).size(); ++k) {
                     const Port port{i, std::uint32_t(k), output};
                     const Vec2 d = t.to_px(graph->at(port)) - px;
                     const float length = std::hypot(d.x, d.y);
-                    if (length <= away) away = length, best = port;
+                    const bool fits =
+                        !from || port == *from || (port.node != from->node && port.output != from->output);
+                    std::optional<Port>& kept = fits ? best : other;
+                    float& least = fits ? away : otherAway;
+                    if (length < least || (length == least && !kept)) least = length, kept = port;
                 }
-            if (best) return best;
-            if (graph->rects[i].contains(t.to_canvas(px))) return std::nullopt;  // it covers those under it
+            if (graph->rects[i].contains(t.to_canvas(px))) break;  // it covers those under it
         }
-        return std::nullopt;
+        return best ? best : other;
     }
 
     std::optional<std::uint32_t> wire_at(CanvasPoint p) const {
@@ -798,7 +803,7 @@ public:
         if (std::hypot(px.x - pending->pressed.x, px.y - pending->pressed.y) > 4.0f * scale) pending->moved = true;
         pending->over.reset();
         pending->why.clear();
-        const auto target = pending->moved ? socket_at(px) : std::nullopt;
+        const auto target = pending->moved ? socket_at(px, &*from) : std::nullopt;
         const bool back = target && pending->detached && !target->output &&
                           graph->nodes[target->node].key == pending->detached->toNode &&
                           graph->socket(*target).key == pending->detached->toSocket;

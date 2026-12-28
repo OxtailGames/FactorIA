@@ -149,21 +149,25 @@ void Editor::at_section_G3(AtScript& at) {
   },
   "graph": {
     "nodes": [
-      { "id": "out", "type": "output", "pos": [440, 60], "inputs": { "albedo": [0.6, 0.6, 0.65], "roughness": 0.7 } }
+      { "id": "out", "type": "output", "pos": [520, 60], "inputs": { "albedo": [0.6, 0.6, 0.65], "roughness": 0.7 } }
     ],
     "links": []
   }
 })";
             std::ofstream(stdfs::path(projectDir_) / rel, std::ios::binary) << material;
-            // a model of one quad, for the preview's Model shape
+            // a model of one quad, for the preview's Model shape; with texture coordinates, which the noise reads
             std::ofstream(stdfs::path(projectDir_) / quad, std::ios::binary)
                 << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
-                << R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"accessors":[)"
+                << R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":2},"indices":1}]}],"accessors":[)"
                 << R"({"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.5,-0.5,0],)"
-                << R"("max":[0.5,0.5,0]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}],)"
-                << R"("bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],)"
-                << R"("buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,)"
-                << "AAAAvwAAAL8AAAAAAAAAPwAAAL8AAAAAAAAAPwAAAD8AAAAAAAAAvwAAAD8AAAAAAAABAAIAAAACAAMA" << R"("}]})";
+                << R"("max":[0.5,0.5,0]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"},)"
+                << R"({"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"}],)"
+                << R"("bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12},)"
+                << R"({"buffer":0,"byteOffset":60,"byteLength":32}],)"
+                << R"("buffers":[{"byteLength":92,"uri":"data:application/octet-stream;base64,)"
+                << "AAAAvwAAAL8AAAAAAAAAPwAAAL8AAAAAAAAAPwAAAD8AAAAAAAAAvwAAAD8AAAAAAAABAAIAAAACAAMAAAAAAAAAgEAAAIBAAAC"
+                   "AQAAAgEAAAAAAAAAAAAAAAAA="
+                << R"("}]})";
             project_files_changed();
             gs->undo = undo_depth();
             open_graph_document(rel, false, true);
@@ -386,12 +390,16 @@ void Editor::at_section_G3(AtScript& at) {
         // ---- the shape Model: the material on a model of the project
         click_widget("gr:shape:Model");
         wait_until([this] { return at_visible("gr:model"); }, "the list of models under the preview");
-        step(3, [this, gs] { gs->serial = graph_preview()->image_serial(); });
+        step(3, [this, gs] {
+            graph_preview()->set_param("dissolve", 0.0);  // at the 0.8 of above there is next to nothing left of it
+            gs->serial = graph_preview()->image_serial();
+        });
         click_widget("gr:model");
         wait_until([this, quad] { return at_visible("gr:model:" + quad); }, "the project's model in the list");
         click_widget("gr:model:" + quad);
         wait_until([this, gs] { return gs->skip || graph_preview()->image_serial() != gs->serial; },
                    "the preview to draw the model");
+        snap("editor_graph_model.png");
         step(3, [this, gs, quad] {
             if (gs->skip) return;
             const GraphPreview& pv = *graph_preview();
@@ -401,6 +409,7 @@ void Editor::at_section_G3(AtScript& at) {
             at_check(pv.state() == PreviewState::Ready && covered > 2000 && graph_panel()->view().model == quad &&
                          !at_visible("gr:model:message"),
                      "the material is drawn on the chosen model (" + std::to_string(covered) + " pixels)");
+            graph_preview()->reset_params();
         });
         click_widget("gr:shape:Sphere");
 

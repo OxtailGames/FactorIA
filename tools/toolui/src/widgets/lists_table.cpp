@@ -5,9 +5,11 @@
 #include <cstdlib>
 #include <memory>
 #include <numeric>
+#include <unordered_map>
 #include <utility>
 
 #include "clip.h"
+#include "fa/core/strings.h"
 #include "fa/platform/clipboard.h"
 #include "widgets/lists_core.h"
 #include "widgets/widget.h"
@@ -269,12 +271,35 @@ struct TableMem {
     std::size_t movingTo = 0;
     float barGrab = 0.0f;
     bool barHeld = false;
+    std::vector<std::string> declared;  // the columns the last build declared: the others are out of sight
+    int stepRows = 0, stepColumns = 0;  // where the cursor goes after the cell that was edited
+    std::string scrubKey, scrubColumn;  // of the cell that is dragged
 };
 
 struct Column {
     const TableColumn* spec = nullptr;
     float width = 0.0f;
+    double offset = 0.0;  // from the left of the first column shown, as if nothing scrolled
 };
+
+// The view of an unmeasured table is taken to be this wide, logical units.
+constexpr double kUnmeasuredWidth = 2400.0;
+
+bool quoted(const std::string& text) { return text.find_first_of("\t\n\r\"") != std::string::npos; }
+
+// A cell as a spreadsheet writes it on the clipboard: in quotes, its quotes doubled, when it holds what separates.
+void append_cell(std::string& out, const std::string& text) {
+    if (!quoted(text)) {
+        out += text;
+        return;
+    }
+    out += '"';
+    for (char c : text) {
+        if (c == '"') out += '"';
+        out += c;
+    }
+    out += '"';
+}
 
 std::string one_line(std::string text) {
     for (char& c : text)
@@ -306,10 +331,16 @@ private:
     void lay_columns() {
         shown_.clear();
         frozenWidth_ = restWidth_ = 0.0f;
+        std::unordered_map<std::string_view, const TableColumn*> specs;
+        specs.reserve(props_.columns.size());
+        for (const TableColumn& c : props_.columns) specs.emplace(c.key, &c);
+        double offset = 0.0;
         for (const std::string& key : shown_columns(state_, props_.columns)) {
-            const auto it = std::find_if(props_.columns.begin(), props_.columns.end(),
-                                         [&](const TableColumn& c) { return c.key == key; });
-            if (it != props_.columns.end()) shown_.push_back({&*it, width_of(*it)});
+            const auto it = specs.find(key);
+            if (it == specs.end()) continue;
+            const float width = width_of(*it->second);
+            shown_.push_back({it->second, width, offset});
+            offset += double(width);
         }
         frozen_ = std::min<std::size_t>(std::size_t(std::max(0, props_.frozen)), shown_.size());
         for (std::size_t i = 0; i < shown_.size(); ++i) (i < frozen_ ? frozenWidth_ : restWidth_) += shown_[i].width;
@@ -322,6 +353,76 @@ private:
         for (std::size_t i = 0; i < shown_.size(); ++i)
             if (shown_[i].spec->key == key) return i;
         return std::nullopt;
+    }
+
+    // The columns that are declared: the frozen ones, the ones in sight and one more on each side, and the one being
+    // edited or dragged, which would be given up if it went away.
+    void choose_columns() {
+        seen_.clear();
+        const double from = table_.across;
+        const double to = from + (measured_ ? across_view() : kUnmeasuredWidth);
+        std::size_t first = frozen_;
+        while (first < shown_.size() && shown_[first].offset + shown_[first].width - frozenWidth_ <= from) ++first;
+        std::size_t last = first;
+        while (last < shown_.size() && shown_[last].offset - frozenWidth_ < to) ++last;
+        first = first > frozen_ ? first - 1 : first;
+        last = std::min(shown_.size(), last + 1);
+        const std::optional<std::size_t> edited = column_at(mem_.renameColumn), moved = column_at(table_.moving),
+                                         scrubbed = column_at(table_.scrubColumn);
+        for (std::size_t i = 0; i < shown_.size(); ++i)
+            if (i < frozen_ || (i >= first && i < last) || (!mem_.renaming.empty() && edited == i) || moved == i ||
+                scrubbed == i)
+                seen_.push_back(i);
+        table_.declared.clear();
+        for (std::size_t i : seen_) table_.declared.push_back(shown_[i].spec->key);
+    }
+
+    // A column asked for by key (the registry, through the header's ids) is brought into sight.
+    void reveal_columns() {
+        const std::string view = id_ + "/~columns";
+        std::vector<std::string> keys;
+        keys.reserve(shown_.size());
+        for (const Column& c : shown_) keys.push_back(c.spec->key);
+        ui_.set_virtual_rows(headerId_ + "/~scroll", view,
+                             [keys = std::move(keys)](std::string_view wanted) -> std::optional<NoRow> {
+                                 if (std::find(keys.begin(), keys.end(), wanted) != keys.end()) return std::nullopt;
+                                 return NoRow{"the table shows no column '" + std::string(wanted) + "'",
+                                              did_you_mean(std::string(wanted), keys)};
+                             });
+        if (const std::optional<std::string> asked = ui_.take_reveal(view))
+            if (const auto i = column_at(*asked)) show_column(*i);
+    }
+
+    // Where the columns of the last build are now.
+    std::vector<std::size_t> declared_columns() const {
+        std::vector<std::size_t> out;
+        out.reserve(table_.declared.size());
+        for (const std::string& key : table_.declared)
+            if (const auto i = column_at(key)) out.push_back(*i);
+        return out;
+    }
+
+    // The room of the columns that are not declared.
+    void gap(double width, int number) {
+        if (width <= 0.5) return;
+        NodeDesc room;
+        room.layout.width = room.layout.minWidth = float(width);
+        room.layout.shrink = 0.0f;
+        const char name[] = {'~', 'g', 'a', 'p', char('a' + number % 26)};
+        ui_.leaf(std::string_view(name, sizeof name), room);
+    }
+
+    template <class Fn>
+    void scrolled_columns(Fn&& declare) {
+        double at = frozenWidth_;
+        int gaps = 0;
+        for (std::size_t i : seen_) {
+            if (i < frozen_) continue;
+            gap(shown_[i].offset - at, gaps++);
+            declare(i);
+            at = shown_[i].offset + double(shown_[i].width);
+        }
+        gap(double(frozenWidth_) + double(restWidth_) - at, gaps);
     }
 
     // The id of the cell of a column under a row's (or under the header's).
@@ -371,6 +472,26 @@ private:
         if (used == width_of(column)) return;
         state_.width[column.key] = used;
         changed_layout();
+    }
+
+    // The cursor goes by so many rows and columns, one cell alone selected.
+    void step(int rows, int columns) {
+        const auto cursor = cursor_index();
+        if (!cursor || count() == 0 || shown_.empty()) return;
+        if (columns != 0) {
+            const std::size_t c = column_at(selection().column).value_or(0);
+            const std::size_t next = columns < 0 ? (c > 0 ? c - 1 : 0) : std::min(c + 1, shown_.size() - 1);
+            selection().column = selection().anchorColumn = shown_[next].spec->key;
+            select_only(selection().cursor);
+            out_.changed = true;
+            show_column(next);
+        }
+        if (rows != 0) {
+            const std::size_t to = rows < 0 ? (*cursor > 0 ? *cursor - 1 : 0) : std::min(*cursor + 1, count() - 1);
+            selection().anchorColumn = selection().column;
+            move(to, 0);
+        }
+        ui_.invalidate();
     }
 
     void sort_by(const TableColumn& column) {
@@ -444,7 +565,10 @@ private:
         const Response grip = ui_.response(cell + "/grip");
         if (r.focusGained) show_column(i);
         if (r.context) result_.headerContext = column.key;
-        if (r.clicked() && !r.dragEnded) sort_by(column);
+        if (r.clicked() && !r.dragEnded) {
+            result_.headerClicked = TableHeaderClick{column.key, r.modifiers};
+            sort_by(column);
+        }
         for (const FieldInput& input : r.input) {
             if (input.kind != FieldInput::Kind::Key) continue;
             const std::uint8_t primary = ui_.input_settings().mac ? mods::kSuper : mods::kCtrl;
@@ -463,12 +587,13 @@ private:
         // Its header dragged: the column goes where the pointer is.
         if (r.dragStarted) table_.moving = column.key;
         if (table_.moving == column.key && (r.dragging || r.dragEnded)) {
-            const float x = ui_.last_rect(cell).x + r.pointer.x * scale_;
+            // Where a column is in the header, logical: the ones out of sight have no node to ask.
+            const auto place = [&](std::size_t c) { return shown_[c].offset - (c >= frozen_ ? table_.across : 0.0); };
+            const double x = place(i) + double(r.pointer.x);
             std::size_t at = 0;
             for (std::size_t other = 0; other < shown_.size(); ++other) {
                 if (other == i) continue;
-                const Rect rect = ui_.last_rect(cell_id(headerId_, other));
-                if (x > rect.x + rect.w * 0.5f) ++at;
+                if (x > place(other) + double(shown_[other].width) * 0.5) ++at;
             }
             table_.movingTo = at;
             if (r.dragEnded) {
@@ -541,27 +666,52 @@ private:
     }
 
     void read_input() override {
-        for (std::size_t i = 0; i < shown_.size(); ++i) header_input(i);
+        if (table_.stepRows != 0 || table_.stepColumns != 0) {
+            if (mem_.renaming.empty()) step(table_.stepRows, table_.stepColumns);
+            table_.stepRows = table_.stepColumns = 0;
+        }
+        for (std::size_t i : declared_columns()) header_input(i);
         lay_columns();
         across_input();
     }
 
+    void scrub_input(const Response& r, const std::string& key, const std::string& column) {
+        if (table_.scrubKey != key || table_.scrubColumn != column) return;
+        if (!r.dragging && !r.dragEnded && !r.dragCancelled) return;
+        TableScrub scrub{key, column, r.dragTotal.x, (r.held & mods::kShift) != 0};
+        if (r.dragCancelled)
+            scrub.phase = TableScrub::Phase::Cancel;
+        else if (r.dragEnded)
+            scrub.phase = TableScrub::Phase::End;
+        if (scrub.phase != TableScrub::Phase::Move) table_.scrubKey.clear(), table_.scrubColumn.clear();
+        result_.scrub = std::move(scrub);
+    }
+
     void row_input(std::size_t i, const Declared& declared) override {
         if (!props_.cells) return;
-        for (std::size_t c = 0; c < shown_.size(); ++c) {
+        const std::uint8_t primary = ui_.input_settings().mac ? mods::kSuper : mods::kCtrl;
+        for (std::size_t c : declared_columns()) {
             const Response r = ui_.response(cell_id(declared.id, c));
             const std::string& column = shown_[c].spec->key;
             out_.hovered = out_.hovered || r.hovered;
-            if (r.clicked()) {
+            if (r.clicked() || r.dragStarted) {
                 out_.clicked = true;
                 const bool extend = props_.multiple && (r.modifiers & mods::kShift) != 0;
                 const bool same = selection().column == column;
                 if (!extend) selection().anchorColumn = column;
                 selection().column = column;
                 if (!same) out_.changed = true;
-                click(i, extend ? mods::kShift : std::uint8_t(0));
+                const std::uint8_t held = extend ? mods::kShift : std::uint8_t(0);
+                click(i, props_.edit ? std::uint8_t(held | (r.modifiers & primary)) : held);
             }
-            if (r.doubleClicked) out_.activated = declared.key;
+            if (r.dragStarted) table_.scrubKey = declared.key, table_.scrubColumn = column;
+            scrub_input(r, declared.key, column);
+            if (r.doubleClicked) {
+                if (props_.edit && can_edit(i, column))
+                    begin_rename(i);
+                else
+                    out_.activated = declared.key;
+            }
             if (r.context) {
                 if (!selection().contains(declared.key)) select_only(declared.key);
                 selection().cursor = declared.key;
@@ -593,7 +743,10 @@ private:
             any = true;
             for (std::size_t c = first; c <= last; ++c) {
                 if (c != first) text += '\t';
-                text += one_line(props_.model->cell(*row, shown_[c].spec->key));
+                if (props_.edit)
+                    append_cell(text, props_.model->cell(*row, shown_[c].spec->key));
+                else
+                    text += one_line(props_.model->cell(*row, shown_[c].spec->key));
                 if (text.size() > kMaxCopy) return;  // all of it or nothing
             }
         }
@@ -614,7 +767,26 @@ private:
             table_.across += (input.key == UiKey::Left ? -1.0 : 1.0) * double(ui_.input_settings().wheelStep);
             return true;
         }
+        if (props_.edit && input.key == UiKey::V && input.modifiers == primary) {
+            if (!input.repeat) result_.pasted = ui_.clipboard().get();
+            return true;
+        }
         if (count() == 0 || shown_.empty()) return true;
+        if (props_.edit) {
+            const bool enter = input.key == UiKey::Enter && input.modifiers == 0;
+            const bool f2 = input.key == UiKey::F2 && input.modifiers == 0;
+            const bool space = input.key == UiKey::Space && input.modifiers == 0;
+            if (enter || f2 || space) {
+                const auto at = cursor_index();
+                if (!at || input.repeat) return true;
+                if (can_edit(*at, selection().column)) {
+                    if (!space) begin_rename(*at);  // a space starts it as the text it types
+                } else {
+                    out_.activated = selection().cursor;
+                }
+                return true;
+            }
+        }
         const bool extend = props_.multiple && (input.modifiers & mods::kShift) != 0;
         const std::uint8_t modifiers = extend ? mods::kShift : std::uint8_t(0);
         const auto cursor = cursor_index();
@@ -659,6 +831,97 @@ private:
     }
 
     // ---- Renaming ---------------------------------------------------------------------------------------------------
+    bool can_edit(std::size_t row, const std::string& column) const {
+        return props_.model && props_.renamable && props_.model->can_edit(table_.rows.at(row), column);
+    }
+    bool can_rename(std::size_t row) const override {
+        return props_.edit ? can_edit(row, rename_column()) : View::can_rename(row);
+    }
+
+    bool text_input(const std::string& text) override {
+        if (!props_.edit || !props_.cells || text.empty() || static_cast<unsigned char>(text.front()) < 0x20)
+            return false;
+        const auto at = cursor_index();
+        if (!at || !can_edit(*at, selection().column)) return true;  // nothing to type into: no search either
+        begin_rename(*at, text);
+        justTyped_ = !mem_.renaming.empty();
+        return true;
+    }
+
+    // The rest of a burst of typing, before the field of the edit it started exists.
+    bool pending_input(const FieldInput& input) override {
+        if (!justTyped_ || !mem_.renameStart) return false;
+        if (input.kind != FieldInput::Kind::Key) {
+            *mem_.renameStart += input.text;
+            mem_.renameText = *mem_.renameStart;
+            return true;
+        }
+        const bool shift = (input.modifiers & mods::kShift) != 0;
+        int rows = 0, columns = 0;
+        switch (input.key) {
+            case UiKey::Backspace: {
+                std::string& typed = *mem_.renameStart;
+                while (!typed.empty() && (static_cast<unsigned char>(typed.back()) & 0xC0) == 0x80) typed.pop_back();
+                if (!typed.empty()) typed.pop_back();
+                mem_.renameText = typed;
+                return true;
+            }
+            case UiKey::Escape: cancel_rename(); return true;
+            case UiKey::Enter: rows = shift ? -1 : 1; break;
+            case UiKey::Tab: columns = shift ? -1 : 1; break;
+            case UiKey::Up: rows = -1; break;
+            case UiKey::Down: rows = 1; break;
+            case UiKey::Left: columns = -1; break;
+            case UiKey::Right: columns = 1; break;
+            default: return true;
+        }
+        const Rename made{mem_.renaming, mem_.renameText, mem_.renameColumn};
+        const bool right = rename_problem(made.key, made.column, mem_.renameValue, made.value).empty();
+        if (right && made.value != mem_.renameValue) out_.renamed = made;
+        ui_.set_focus(id_);
+        end_rename();
+        step(rows, columns);
+        return true;
+    }
+
+    void field_props(TextFieldProps& props) override {
+        if (!props_.edit) return;
+        props.name = "toolui.lists.cell"_k;
+        props.takesTab = props.takesBackTab = props.holdsEscape = true;
+    }
+
+    bool field_done(const std::string& fieldId, bool left, bool&) override {
+        if (!props_.edit) return false;
+        result_.editing = fieldId;
+        if (left) return false;
+        bool done = false;
+        for (const FieldInput& input : ui_.response(fieldId).input) {
+            if (input.kind != FieldInput::Kind::Key) continue;
+            const bool shift = (input.modifiers & mods::kShift) != 0;
+            const bool plain = input.modifiers == 0, typed = mem_.renameStart.has_value();
+            int rows = 0, columns = 0;
+            if (input.key == UiKey::Enter && (plain || input.modifiers == mods::kShift) && !input.repeat)
+                rows = shift ? -1 : 1;
+            else if (input.key == UiKey::Tab && (plain || input.modifiers == mods::kShift))
+                columns = shift ? -1 : 1;
+            else if (plain && input.key == UiKey::Up)
+                rows = -1;
+            else if (plain && input.key == UiKey::Down)
+                rows = 1;
+            else if (plain && typed && input.key == UiKey::Left)
+                columns = -1;
+            else if (plain && typed && input.key == UiKey::Right)
+                columns = 1;
+            else
+                continue;
+            table_.stepRows = rows;
+            table_.stepColumns = columns;
+            done = true;
+            ui_.invalidate();
+        }
+        return done;
+    }
+
     std::string rename_column() const override {
         if (props_.cells && column_at(selection().column)) return selection().column;
         return shown_.empty() ? std::string() : shown_.front().spec->key;
@@ -684,12 +947,14 @@ private:
 
     void header_cell(std::size_t i) {
         const TableColumn& column = *shown_[i].spec;
-        const bool sorted = state_.sort == column.key && column.sortable;
+        const bool own = state_.sort == column.key && column.sortable;
+        const int sorted = own ? (state_.descending ? -1 : 1) : column.sorted;
         NodeDesc d;
         d.kind = "columnHeader";
         d.role = Role::Button;
         d.name = column.name;
-        if (sorted) d.value = state_.descending ? "descending" : "ascending";
+        if (sorted != 0) d.value = sorted < 0 ? "descending" : "ascending";
+        d.tooltip = column.tooltip;
         d.input.click = true;
         d.input.focus = true;
         d.input.drag = true;
@@ -709,14 +974,22 @@ private:
         label.layout.minWidth = 0.0f;
         label.layout.paddingX = Space::X6;
         ui_.leaf("label", label);
-        if (sorted) {
+        if (sorted != 0) {
             NodeDesc arrow;
             arrow.kind = "icon";
             arrow.layout.width = arrow.layout.height = ui_.theme().iconSize;
             arrow.layout.shrink = 0.0f;
-            arrow.decor.icon = state_.descending ? Icon::ChevronDown : Icon::ChevronUp;
+            arrow.decor.icon = sorted < 0 ? Icon::ChevronDown : Icon::ChevronUp;
             arrow.decor.ink = ColorRole::TextDim;
             ui_.leaf("arrow", arrow);
+            if (!column.mark.empty()) {
+                NodeDesc mark;
+                mark.kind = "text";
+                mark.text = literal_text(column.mark);
+                mark.decor.ink = ColorRole::TextDim;
+                mark.layout.shrink = 0.0f;
+                ui_.leaf("mark", mark);
+            }
         }
         NodeDesc grip;
         grip.kind = "columnGrip";
@@ -751,6 +1024,8 @@ private:
         table_.across = std::max(0.0, table_.across);
         if (measured_) table_.across = std::min(table_.across, across_most());
         table_.given = float(table_.across);
+        reveal_columns();
+        choose_columns();
 
         NodeDesc head;
         head.kind = "header";
@@ -763,7 +1038,7 @@ private:
         ui_.open("header", head);
         for (std::size_t i = 0; i < frozen_; ++i) header_cell(i);
         ui_.open("~scroll", scrolled_box());
-        for (std::size_t i = frozen_; i < shown_.size(); ++i) header_cell(i);
+        scrolled_columns([this](std::size_t i) { header_cell(i); });
         ui_.close();
         ui_.set_scroll(headerId_ + "/~scroll", {table_.given, 0.0f});
         if (measured_ && total() - view_ > 0.5) {  // the room of the scroll bar of the rows
@@ -790,7 +1065,7 @@ private:
                 mark.input.passThrough = true;
                 mark.layout.width = 2.0f;
                 mark.layout.height = at.h / scale_;
-                ui_.leaf("~column", mark);
+                if (at.w > 0.0f) ui_.leaf("~column", mark);
             }
         }
         ui_.close();
@@ -817,7 +1092,8 @@ private:
             d.decor.cursor = info.cursor && column == selection().column && keys_shown();
             d.input.click = true;
             d.input.context = true;
-            d.input.dragUp = draggable();
+            d.input.drag = props_.edit && props_.model->scrubs(table_.rows.at(row), column);
+            d.input.dragUp = !d.input.drag && draggable();
         }
         ui_.open(row_node_key(column), d);
         if (!rename_field(info.key, column, text)) {
@@ -886,8 +1162,7 @@ private:
         // A cell's callback may change the model: then the row's place is not this one's any more.
         for (std::size_t c = 0; c < frozen_; ++c) changed() ? renamed_cell(info.key, c) : cell(row, info, c, range);
         ui_.open("~scroll", scrolled_box());
-        for (std::size_t c = frozen_; c < shown_.size(); ++c)
-            changed() ? renamed_cell(info.key, c) : cell(row, info, c, range);
+        scrolled_columns([&](std::size_t c) { changed() ? renamed_cell(info.key, c) : cell(row, info, c, range); });
         ui_.close();
         ui_.set_scroll(rowId + "/~scroll", {table_.given, 0.0f});
         ui_.close();
@@ -947,11 +1222,23 @@ private:
     std::vector<Column> shown_;
     std::size_t frozen_ = 0;
     float frozenWidth_ = 0.0f, restWidth_ = 0.0f;
-    bool stepped_ = false;  // this build has done its part of a long sort
+    std::vector<std::size_t> seen_;  // the columns this build declares, in their order
+    bool stepped_ = false;           // this build has done its part of a long sort
+    bool justTyped_ = false;         // typing started an edit in this build
 };
 
 }  // namespace
 }  // namespace lists
+
+std::string table_cell_id(std::string_view tableId, std::string_view rowKey, std::string_view column, bool frozen) {
+    const std::string row = lists::row_id(std::string(tableId) + "/view/rows", rowKey);
+    return lists::row_id(frozen ? row : row + "/~scroll", column);
+}
+
+std::string table_header_id(std::string_view tableId, std::string_view column, bool frozen) {
+    const std::string header = std::string(tableId) + "/header";
+    return lists::row_id(frozen ? header : header + "/~scroll", column);
+}
 
 TableResult table(Ui& ui, std::string_view key, const TableProps& props) {
     TableResult out;
@@ -963,6 +1250,10 @@ TableResult table(Ui& ui, std::string_view key, const TableProps& props) {
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
     spec.renameCheck = &props.renameCheck;
+    spec.sheet = props.edit && props.cells;
+    spec.typeToFind = !spec.sheet;
+    spec.panelKeys = props.panelKeys;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

@@ -744,6 +744,18 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     // The way out of a question is anybody's; saying no to a paid call, or closing a chat, is the person's.
     CHECK_FALSE(agent_node_access("editor/ask/buttons/cancel", {}, true, false).person);
     CHECK_FALSE(agent_node_access("editor/ask/close", {}, true, false).person);
+    // What the Table panel writes over, or deletes for good, is the person's; the rest of it and Particles is anybody's.
+    for (const char* id : {"error-actions/force", "removecol/buttons/remove", "csv-pop/csv-actions/import-replace",
+                           "csv-pop/csv-actions/export"}) {
+        CAPTURE(std::string(id));
+        CHECK(agent_node_access("editor/dock/panel/table/area/table/" + std::string(id), {}, true, false).person);
+    }
+    for (const char* id : {"editor/dock/panel/table/area/table/toolbar/add",
+                           "editor/dock/panel/table/area/table/csv-pop/csv-actions/import",
+                           "editor/dock/panel/particle/area/particles/toolbar/play"}) {
+        CAPTURE(std::string(id));
+        CHECK_FALSE(agent_node_access(id, {}, true, false).person);
+    }
     // What the Animation panel writes over is the person's to decide.
     for (const char* id : {"generate/body/overwrite", "generate/body/generate-replace", "autorig/body/overwrite",
                            "autorig/body/create-replace"}) {
@@ -810,8 +822,10 @@ TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") 
 TEST_CASE("editor.ui: every name a panel records is classified") {
     // The names written in the sources; one built from parts is there by its stem. A new one goes into
     // tools/editor/src/agent_ui_person.cpp, as an agent's or as the person's.
-    // at_track* names an ImGui widget, mark() a node of a panel the toolkit draws: porting a panel moves its names over.
-    const std::regex call(R"re(\b(at_track(_at|_number|_menu)?|at_track_node|mark)\(\s*"([^"]*)"\s*(\+)?)re");
+    // at_track* names an ImGui widget, mark() and track() a node of a panel the toolkit draws: porting a panel moves its
+    // names over.
+    const std::regex call(
+        R"re(\b(at_track(_at|_number|_menu)?|at_track_node|mark|track)\(\s*(?:std::string\()?"([^"]*)"\)?\s*(\+)?)re");
     const std::regex menu(R"re("((menu|viewport):[^"]*)")re");
     int seen = 0;
     for (const auto& entry :
