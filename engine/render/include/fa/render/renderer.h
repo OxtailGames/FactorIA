@@ -1142,6 +1142,12 @@ public:
     // drawn whole until then. A capture waits for the jobs and draws again until nothing is left.
     bool clusters_loading() const;
     void wait_clusters_loaded();
+    // The pages of the cluster files stream as the views ask for them. A capture calls begin_cluster_capture, then draws
+    // while complete_mesh_clusters loads what the last picture asked for (the pages it loaded; 0: the picture is whole),
+    // then end_cluster_capture. Outside frames.
+    void begin_cluster_capture();
+    int complete_mesh_clusters();
+    void end_cluster_capture();
     // The Foliage instances files (M75.6): they are read off the main thread, and a frame draws what is ready. A test or a capture that needs
     // them in the picture waits here, then renders once more (that frame adopts them).
     bool foliage_loading() const;

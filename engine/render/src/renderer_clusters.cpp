@@ -161,6 +161,28 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         draws += std::uint32_t(cut.model->parts.size()) * 5;
         ++index;
     }
+    // The wants of each model, after the counters: one word a page of its file, whatever view writes it.
+    wants_.clear();
+    std::uint32_t words = index * kCtrlWords;
+    for (ClusterCut& cut : cuts) {
+        const auto found = std::find_if(wants_.begin(), wants_.end(),
+                                        [&](const Wants& w) { return w.serial == cut.model->serial; });
+        if (found != wants_.end()) {
+            cut.wantBase = found->base;
+            continue;
+        }
+        cut.wantBase = words;
+        wants_.push_back({cut.model->serial, words, cut.model->pages});
+        words += cut.model->pages;
+    }
+    ctrlWords_ = words;
+    std::vector<std::uint64_t> layout;
+    layout.reserve(cuts.size() * 3);
+    for (const ClusterCut& cut : cuts) {
+        layout.push_back(cut.view);
+        layout.push_back(cut.model->serial);
+        layout.push_back(cut.model->parts.size());
+    }
     gpu::BufferUsage plain{};
     plain.storageBuffer = true;
     gpu::BufferUsage copied{};  // tests read the list back
@@ -174,15 +196,18 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     arguments.storageBuffer = true;
     arguments.indirect = true;
     gpu::Device& device = gpu.device();
-    const std::size_t ctrlBytes = std::size_t(index) * kCtrlWords * 4;
+    const std::size_t ctrlBytes = ctrlWords_ * 4;
     if (!fit(device, ctrl_, ctrlBytes, counted, "cluster-ctrl") ||
         !fit(device, runs_, std::size_t(runs) * 8, plain, "cluster-runs") ||
         !fit(device, list_, std::size_t(lists) * 8, copied, "cluster-list") ||
         !fit(device, draws_, std::size_t(draws) * 4, arguments, "cluster-draws") ||
         !fit(device, dispatch_, std::size_t(index) * 12, arguments, "cluster-dispatch"))
         return false;
-    zero_.assign(std::size_t(index) * kCtrlWords, 0);
-    return zero_.empty() || copy(zero_.data(), ctrlBytes, ctrl_.buffer, 0);
+    layout.push_back(ctrl_.buffer.id);
+    laidOut_ = std::move(layout);
+    zero_.assign(ctrlWords_, 0);
+    const ClusterSegment whole{0, 0, ctrlBytes};
+    return zero_.empty() || copy(zero_.data(), ctrlBytes, ctrl_.buffer, std::span<const ClusterSegment>(&whole, 1));
 }
 
 void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts, std::size_t first,
@@ -220,6 +245,7 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         u.mc_outputs_i[2] = int(cut.drawsBase);
         u.mc_outputs_i[3] = std::bit_cast<std::int32_t>(camera.nearDistance);
         u.mc_model_i[0] = int(cut.model->base);
+        u.mc_model_i[1] = int(cut.wantBase);
         u.pyramid[0] = in.pyramidSize[0];
         u.pyramid[1] = in.pyramidSize[1];
         u.pyramid[2] = in.pyramidSize[2];
@@ -282,7 +308,25 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
     gpu.note_work();
 }
 
-void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView) {
+void ClusterPasses::give(const std::vector<Wants>& layout, const std::vector<std::uint8_t>& bytes,
+                         const WantSink& sink) {
+    std::vector<std::uint32_t> words;
+    for (const Wants& w : layout) {
+        if ((std::size_t(w.base) + w.pages) * 4 > bytes.size()) continue;
+        words.resize(w.pages);
+        if (w.pages) std::memcpy(words.data(), bytes.data() + std::size_t(w.base) * 4, std::size_t(w.pages) * 4);
+        sink(w.serial, words);
+    }
+}
+
+void ClusterPasses::read_wants_now(Gpu& gpu, const WantSink& wants) const {
+    if (wants_.empty()) return;
+    std::vector<std::uint8_t> bytes;
+    if (gpu.device().read_buffer(ctrl_.buffer, 0, ctrlWords_ * 4, bytes).ok()) give(wants_, bytes, wants);
+}
+
+void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView,
+                              const WantSink& wants) {
     gpu::Device& device = gpu.device();
     std::vector<std::uint8_t> bytes;
     if (reading_ && device.poll_buffer_read(ticket_, bytes, false)) {
@@ -317,13 +361,17 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
         }
         counts_ = c;
         errorScale_ = next_error_scale(errorScale_, fills);
+        give(readWants_, bytes, wants);
     }
-    if (reading_ || cuts.empty() || !device.async_read_supported()) return;
-    auto ticket = device.request_buffer_read(ctrl_.buffer, 0, cuts.size() * kCtrlWords * 4);
+    const bool steady = laidOut_ == readAt_;
+    readAt_ = laidOut_;
+    if (reading_ || !steady || cuts.empty() || !device.async_read_supported()) return;
+    auto ticket = device.request_buffer_read(ctrl_.buffer, 0, ctrlWords_ * 4);
     if (!ticket) return;
     ticket_ = ticket.value();
     reading_ = true;
     readMainView_ = mainView;
+    readWants_ = wants_;
     read_.clear();
     for (const ClusterCut& cut : cuts) {
         Read r{};
@@ -342,6 +390,8 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
 void ClusterPasses::destroy(Gpu& gpu) {
     gpu::Device& device = gpu.device();
     if (reading_) device.release_buffer_read(ticket_);
+    laidOut_.clear();
+    readAt_.clear();
     reading_ = false;
     for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_}) {
         if (s->view.id) device.destroy_view(s->view);

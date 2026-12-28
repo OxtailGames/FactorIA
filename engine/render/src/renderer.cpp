@@ -1264,6 +1264,15 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
 }
 
 bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
+void Renderer::begin_cluster_capture() {
+    if (impl_) impl_->gpuScene.begin_cluster_capture();
+}
+int Renderer::complete_mesh_clusters() {
+    return impl_ && initialized() ? int(impl_->gpuScene.complete_clusters(impl_->gpu)) : 0;
+}
+void Renderer::end_cluster_capture() {
+    if (impl_) impl_->gpuScene.end_cluster_capture();
+}
 void Renderer::wait_clusters_loaded() {
     if (impl_) impl_->gpuScene.wait_clusters_loaded();
 }

@@ -217,7 +217,18 @@ Image frames(G& g, World& w, int n = 3) {
     return img;
 }
 
-// The picture with the clusters, once the models' are on the GPU (read and decoded on a job thread).
+// Draws until every page the last picture asked for is on the GPU, as a capture of a game does.
+template <class G>
+Image served(G& g, World& w) {
+    Image img = g.render(w);
+    g.renderer.begin_cluster_capture();
+    for (int round = 0; round < 64 && g.renderer.complete_mesh_clusters() > 0; ++round) img = g.render(w);
+    g.renderer.end_cluster_capture();
+    return img;
+}
+
+// The picture with the clusters, once the models' are on the GPU (read and decoded on a job thread) with the pages the
+// views ask for.
 template <class G>
 Image clustered(G& g, World& w, float pixelError = 1.0f) {
     g.renderer.set_gpu_driven(true);
@@ -225,7 +236,10 @@ Image clustered(G& g, World& w, float pixelError = 1.0f) {
     Image img;
     for (int i = 0; i < 3000; ++i) {
         img = g.render(w);
-        if (g.renderer.stats().clusterInstances > 0) return frames(g, w, 6);
+        if (g.renderer.stats().clusterInstances > 0) {
+            served(g, w);
+            return frames(g, w, 6);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     FAIL("the clusters never arrived");
@@ -520,6 +534,7 @@ TEST_CASE("mesh clusters: the GPU lists the clusters the CPU rule chooses, for t
         const Vec3 eye{distance * sy * cp, distance * -sp, distance * cy * cp};
         w.get<Transform>(cam)->position = eye;
         w.get<Transform>(cam)->rotation = {pitch, yaw, 0};
+        served(g, w);
         frames(g, w, 2);
         std::vector<std::vector<std::array<std::uint32_t, 2>>> parts;
         REQUIRE(
@@ -1052,6 +1067,7 @@ TEST_CASE("mesh clusters: an instance its parent shears loses no cluster that is
                                    : 0.0f,
                        8.0f};
         w.get<Transform>(cam)->position = eye;
+        served(g, w);
         frames(g, w, 2);
         std::vector<std::vector<std::array<std::uint32_t, 2>>> parts;
         REQUIRE(

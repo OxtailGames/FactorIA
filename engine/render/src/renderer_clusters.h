@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -61,7 +62,7 @@ struct ClusterCut {
     bool occlude = false;                      // test the depth pyramid
     // Set by ClusterPasses::lay_out.
     std::uint32_t ctrlBase = 0, runsBase = 0, runsCapacity = 0, listBase = 0, listCapacity = 0, drawsBase = 0,
-                  dispatchAt = 0;
+                  dispatchAt = 0, wantBase = 0;
     std::uint64_t listMost = 0, runsMost = 0;  // what the list and the runs could ever be asked to hold
 };
 
@@ -96,8 +97,12 @@ public:
     };
     void run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts, std::size_t first,
              std::size_t end, const ClusterCutCamera& camera, const Input& in);
-    // Asks for the counters of this frame (after the last run) and takes those of an earlier one.
-    void read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView);
+    // What the kernels wrote for one model: a priority a page of its cluster file (ClusterStore::take_wants).
+    using WantSink = std::function<void(std::uint64_t serial, std::span<const std::uint32_t> wants)>;
+    // Asks for the counters and the wants of this frame (after the last run) and takes those of an earlier one.
+    void read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView, const WantSink& wants);
+    // The wants of the last run, waiting for the GPU (a capture).
+    void read_wants_now(Gpu& gpu, const WantSink& wants) const;
     void destroy(Gpu& gpu);
 
     gpu::Buffer draws() const { return draws_.buffer; }
@@ -118,7 +123,20 @@ public:
     };
 
 private:
+    // Where each model's wants are in ctrl_, after the counters.
+    struct Wants {
+        std::uint64_t serial = 0;
+        std::uint32_t base = 0, pages = 0;
+    };
+    static void give(const std::vector<Wants>& layout, const std::vector<std::uint8_t>& bytes, const WantSink& sink);
+
     Store ctrl_, runs_, list_, draws_, dispatch_;
+    std::vector<Wants> wants_, readWants_;  // of the last lay_out, and of the read in flight
+    std::size_t ctrlWords_ = 0;
+    // What the counters are laid out for, at the last lay_out and at the last read_back. A read queued in a frame may
+    // see that frame's counters or the frame before's (or a new buffer's garbage), so it is asked for only when the two
+    // are the same.
+    std::vector<std::uint64_t> laidOut_, readAt_;
     std::vector<std::uint32_t> zero_;
     gpu::ReadTicket ticket_{};
     bool reading_ = false;

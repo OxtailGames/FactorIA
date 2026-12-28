@@ -18,6 +18,7 @@
 #include "fa/scene/world.h"
 #include "gpu/device.h"
 #include "mesh_batch.h"
+#include "renderer_clusters.h"
 
 namespace fa::render {
 
@@ -106,6 +107,13 @@ public:
     // uploaded, a piece a frame).
     bool clusters_loading() const;
     void wait_clusters_loaded() const;
+    // A capture: between these two the pages of the cluster files do not stream by themselves; complete_clusters() loads
+    // what the last picture asked for, waiting for the GPU and the disk, and returns how many pages that was (the picture
+    // is drawn again while it is not 0). Outside frames.
+    void begin_cluster_capture();
+    std::uint32_t complete_clusters(Gpu& gpu);
+    void end_cluster_capture();
+    ClusterStreamStats cluster_stream_stats() const;
     // The models on the GPU. Tests: a smaller budget for them (what happens when it is short).
     std::size_t cluster_model_bytes() const;
     std::uint32_t cluster_models() const;
@@ -239,6 +247,8 @@ private:
     std::uint64_t layoutVersion_ = 1;
     bool clustersOn_ = false, clustersFailed_ = false;
     bool clustered_ = false;  // some variant is drawn as clusters
+    std::uint64_t clusterFrame_ = 0;  // the frame of the last build with clusters: of the staging buffers of a capture
+    ClusterPasses::WantSink cluster_wants();
     float pixelError_ = 1.0f;
     ImportLimits limits_;
     std::uint32_t live_ = 0;

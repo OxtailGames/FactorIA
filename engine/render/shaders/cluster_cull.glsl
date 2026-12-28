@@ -6,6 +6,9 @@
 //   cluster_cull    one thread per cluster of each run: the rule of clusters::choose_clusters, then cone, frustum, light
 //                   range and depth pyramid; appends (instance, cluster) to the list of the cluster's part
 //   cluster_finish  (mode 1) writes one indirect draw per part
+// Only some pages of a cluster file are resident (M129.4a; cluster_store.h). A group whose finer clusters are not says an
+// error of 0 in its record, so the rule stops above it; cluster_cull also asks for the pages the view would use: for each
+// cluster of a group whose real error is too large, the page it is in, with how many times too large as its priority.
 // A list that does not hold what was chosen draws every instance with its coarsest clusters instead: no holes.
 // No GLES3 / WebGL2 version (compute shaders).
 @module cluster_cull
@@ -28,7 +31,7 @@ layout(binding=0) uniform mc_cut {
     ivec4 mc_outputs_i;    // x = mode of cluster_finish, y = the draw's dispatch arguments, z = its draw arguments, w = camera near, as float bits
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels
     vec4 depth_size;  // xy = the depth image in pixels
-    ivec4 mc_model_i;      // x = the word the model's tables start at, in the pool that holds every model's
+    ivec4 mc_model_i;      // x = the word the model's tables start at, in the pool that holds every model's, y = its wants in mc_ctrl
 };
 // Uniform blocks hold float and int only.
 #define slot uvec4(mc_slot_i)
@@ -136,6 +139,27 @@ bool mc_small(int g, mc_row row, float scale) {
                        mc_reach(cam_eye, centre, radius, uintBitsToFloat(outputs.w)));
 }
 
+// Asks for the page that holds the clusters group `g` replaces, when the real error of `g` is too large on screen and the
+// sphere of the cluster is in view: whether the page is resident or not, so that what is in use is not evicted.
+void mc_want(int g, mc_row row, float scale, vec3 centre, float radius) {
+    uint at = MODEL + mc_data.w[MODEL + 7u].v + uint(g) * 7u;
+    vec3 group = mc_to_world(row, vec3(uintBitsToFloat(mc_data.w[at].v), uintBitsToFloat(mc_data.w[at + 1u].v),
+                                       uintBitsToFloat(mc_data.w[at + 2u].v)));
+    float reach = uintBitsToFloat(mc_data.w[at + 3u].v) * scale;
+    float error = uintBitsToFloat(mc_data.w[at + 5u].v) * scale;
+    float ratio = error * lod.x / (lod.y * mc_reach(eye, group, reach, lod.z));
+    if (flags.z != 0u)
+        ratio = max(ratio, error * lod.w / (lod.y * mc_reach(cam_eye, group, reach, uintBitsToFloat(outputs.w))));
+    if (!(ratio > 1.0)) return;
+    for (int p = 0; p < 6; ++p)
+        if (dot(planes[p].xyz, centre) + planes[p].w < -radius) return;
+    if (sphere.w >= 0.0 && length(centre - sphere.xyz) > sphere.w + radius) return;
+    float priority = clamp(log2(ratio) * 1024.0 + 32768.0, 2049.0, 65535.0);
+    // A shadow map's want counts as a quarter of the camera's.
+    uint value = uint(priority) - (flags.z != 0u ? 2048u : 0u);
+    atomicMax(mc_ctrl.w[uint(mc_model_i.y) + mc_data.w[at + 6u].v].v, value);
+}
+
 // Is the sphere behind what the pyramid holds everywhere its box covers? The test of gpu_cull.glsl.
 bool mc_hidden(vec3 centre, float radius) {
     vec2 lo = vec2(1.0e30);
@@ -188,13 +212,14 @@ void main() {
     vec3 s = vec3(length(row.c0.xyz), length(row.c1.xyz), length(row.c2.xyz));
     bool skewed;
     float scale = mc_scale(row, skewed);
-    if (!mc_small(int(mc_data.w[at].v), row, scale)) return;
-    int parent = int(mc_data.w[at + 1u].v);
-    if (parent >= 0 && mc_small(parent, row, scale)) return;
-
     vec3 centre = mc_to_world(row, vec3(uintBitsToFloat(mc_data.w[at + 2u].v), uintBitsToFloat(mc_data.w[at + 3u].v),
                                         uintBitsToFloat(mc_data.w[at + 4u].v)));
     float radius = uintBitsToFloat(mc_data.w[at + 5u].v) * scale;
+    int parent = int(mc_data.w[at + 1u].v);
+    if (parent >= 0) mc_want(parent, row, scale, centre, radius);
+    if (!mc_small(int(mc_data.w[at].v), row, scale)) return;
+    if (parent >= 0 && mc_small(parent, row, scale)) return;
+
     uint part = mc_data.w[at + 10u].v;
     uint cone = mc_data.w[at + 6u].v;
     float cutoff = float(int(cone) >> 24) / 127.0;

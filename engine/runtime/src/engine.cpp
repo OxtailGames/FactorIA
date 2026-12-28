@@ -2921,6 +2921,16 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderer->wait_clusters_loaded();
         I.draw(0.0);
     }
+    // Their finer pages: the picture asked for has every page its views use, or as many as the budget holds (the same
+    // ones whatever was resident). A level of the hierarchy a round at most.
+    if (canDraw) {
+        struct Capture {
+            Renderer& r;
+            explicit Capture(Renderer& renderer) : r(renderer) { r.begin_cluster_capture(); }
+            ~Capture() { r.end_cluster_capture(); }
+        } clusters{*I.renderer};
+        for (int round = 0; round < 64 && I.renderer->complete_mesh_clusters() > 0; ++round) I.draw(0.0);
+    }
     // Probe volumes: the picture asked for has every chunk of the loaded cells and every block its view reads.
     if (canDraw && I.renderer->complete_probe_volumes() > 0) I.draw(0.0);
     // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.
