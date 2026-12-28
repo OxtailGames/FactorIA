@@ -117,7 +117,8 @@ The person's controls are listed with `needsPerson` and its reason, and a call o
 The way out of those questions (Cancel, Close) is open to agents.
 
 Some buttons that take something away are an agent's all the same, because what they change is the scene alone and one
-Undo step gives it back: the Inspector's **Reset to defaults** and **Paste values** of a component, and Remove.
+Undo step gives it back: the Inspector's **Reset to defaults** and **Paste values** of a component, and Remove, and in
+the Graph panel the deleting of a node, a parameter or a texture.
 
 `type` checks before each step (select all, delete, the text, Enter) that the keyboard is still on the field and that
 no dialog opened or closed; otherwise it stops and says how much was typed.

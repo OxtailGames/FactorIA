@@ -794,8 +794,7 @@ bool Editor::boot(const std::string& dirIn) {
         scenePaint_ = ScenePaintUi{};
         modeler_.outline = {};
         modeler_.model.reset();    // (its evaluation worker is joined here)
-        graph_release_textures();  // the Graph panel: its picture belongs to this context
-        graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
+        graph_release_textures();  // (the preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
         reset_review_state();  // the review sheets' reader and its sheet of seeds stop; its pictures are freed
@@ -1560,6 +1559,8 @@ void Editor::save_focused_document() {
         image_save();  // the Image panel has the keyboard: it saves its document, not the scene
     else if (vector_focused())
         vector_save();
+    else if (graph_focused())
+        graph_save();
     else if (showSound_ && sound_.panel->focused() && shell_ && shell_->shown("sound"))
         sound_save();
     else if (showMusic_ && music_.panel->focused() && shell_ && shell_->shown("music"))
@@ -1617,8 +1618,7 @@ const char* Editor::running_job() {
         {browserJob_.running(), "project browser"},
         {files_busy(), "project files"},
         {voxelBakeJob_.running(), "voxel bake"},
-        {showGraph_ && graph_.preview && graph_.model && graph_.model->is_open() && graph_.preview->busy(),
-         "material preview"},
+        {graph_preview_busy(), "material preview"},
         {deviceConsole_.running() > 0, "device console"},
     };
     for (const auto& [running, name] : jobs)
@@ -1861,6 +1861,7 @@ void Editor::on_frame(double dt) {
         update_ai_panel();
         update_image_panel();
         update_vector_panel();
+        update_graph_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -1904,7 +1905,6 @@ void Editor::on_frame(double dt) {
     }
     timebarDragging_ = false;  // the UI below says again if the bar is still held
 
-    graph_pre_frame();  // the Graph panel's preview compiles and draws here, outside the UI build (a capture commits the GPU frame)
     const int fbW = sapp_width(), fbH = sapp_height();
     ui::new_frame(fbW, fbH, step.ui, dpi_, shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt);
     ++uiFrame_;
@@ -2748,7 +2748,7 @@ void Editor::step_history(bool forward) {
         {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
         {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
         {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
-        {"$graph", &Editor::graph_apply_undo},             // graph_panel.cpp
+        {"$graph", &Editor::graph_apply_undo},             // material_graph_editor.cpp
         {"$music", &Editor::music_apply_undo},             // music_editor.cpp
         {"$modeler", &Editor::modeler_apply_undo},         // modeler_panel.cpp
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
@@ -2957,6 +2957,7 @@ void Editor::build_ui() {
         answer_review();
         track_image();
         track_vector();
+        track_graph();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2986,10 +2987,8 @@ void Editor::build_ui() {
         if (showPostFx_) draw_postfx_panel();
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
-        if (showAnimation_) draw_animation_bridge();
         if (showTable_) draw_table_panel();
         if (showParticle_) draw_particle_panel();
-        if (showGraph_) draw_graph_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
         if (showGraphics_) draw_graphics_settings_panel();
         if (showLightmap_) draw_lightmap_panel();

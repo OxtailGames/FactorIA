@@ -38,6 +38,7 @@ PopoverResult open_panel(Ui& ui, std::string_view key, const std::string& anchor
 PopoverResult popover_begin(Ui& ui, std::string_view key, const PopoverProps& props) {
     Overlay where;
     where.anchor = props.anchor;
+    where.rect = props.at;
     where.side = props.side;
     where.align = props.align;
     where.offset = Space::X4;

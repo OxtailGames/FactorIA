@@ -353,7 +353,6 @@ void Editor::at_build_tools_script() {
             showParticle_ = false;
             graph_close_document();  // section G3: the Graph panel, its material and its preview are not carried over
             graph_release_textures();
-            graph_ = GraphUi{};
             showGraph_ = false;
             showSceneSettings_ = false;  // section Q3: the Scene settings panel is not carried over
             showGraphics_ = false;       // section Q4: the Graphics settings window is not carried over

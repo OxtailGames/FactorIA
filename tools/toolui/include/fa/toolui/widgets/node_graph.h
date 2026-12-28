@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
@@ -22,11 +23,19 @@ inline constexpr std::size_t kMaxGraphSockets = 64;  // of one side of a node
 inline constexpr double kGraphHeader = 24.0;         // canvas units: the title of a node or a group
 inline constexpr double kGraphRow = 20.0;            // a row of sockets
 inline constexpr double kGraphPadding = 8.0;         // around the widgets of a node
+inline constexpr double kGraphFieldAt = 72.0;        // from a node's left edge: where a socket's widget starts
 
 struct GraphSocket {
     std::string key, name;
     std::string type;   // an output feeds an input of the same type; empty takes or gives any
     bool many = false;  // an input that takes several links (an output always feeds as many as are asked)
+    // The colour of its dot and of the wires that leave it (a colour that is data: the host's kind of value), none: the
+    // theme's.
+    std::optional<Color> color;
+    // Of an input: room in its row for a widget of the host's (GraphViewProps::field), this many canvas units wide,
+    // from kGraphFieldAt; its label is cut before it. 0: none. The row's output label is drawn from the right edge,
+    // so leave it room.
+    double field = 0.0;
 };
 
 struct GraphNode {
@@ -35,6 +44,7 @@ struct GraphNode {
     CanvasPoint at;  // top left, canvas units (y downwards)
     double width = 180.0;
     double body = 0.0;  // height of the widgets inside, canvas units (GraphViewProps::body), 0: none
+    double row = 0.0;   // height of its socket rows, canvas units (16 to 64), 0: kGraphRow
     std::vector<GraphSocket> inputs, outputs;
     bool movable = true;
     // What the host says about a node besides its title: a word at the right of its header and the colour of its edge
@@ -162,6 +172,14 @@ std::vector<std::pair<std::string, CanvasPoint>> graph_auto_layout(const GraphMo
 
 // ---- The widget ------------------------------------------------------------------------------------------------------
 
+// What the pointer is over, for GraphViewProps::hoverTooltip: a socket, a link or a node (at most one of them is set,
+// `node` also being the node of the socket).
+struct GraphHover {
+    std::string node;
+    std::optional<GraphPort> socket;
+    std::optional<GraphLink> link;
+};
+
 struct GraphViewProps {
     Text name;
     const GraphModel* model = nullptr;
@@ -170,12 +188,19 @@ struct GraphViewProps {
     bool grid = true;
     bool snapGrid = false;
     bool minimap = true;
+    CanvasLimits limits;  // how far in and out the view goes
     // The widgets of one node, declared inside a box of its width and `body` high. Only for the nodes on screen, and only
     // at a zoom of 60 % or more: below it they cannot be read.
     std::function<void(Ui&, std::string_view node)> body;
+    // The widget of one input that has room for it (GraphSocket::field), declared inside a box of that width and the
+    // row's height; with the same limits as `body`.
+    std::function<void(Ui&, std::string_view node, std::string_view socket)> field;
     std::function<DropVerdict(const DragData&, CanvasPoint)> accept;
     Text placeholder;
     Text tooltip;
+    // The tooltip of what the pointer is over, in place of `tooltip` when it is not empty. Asked only while the pointer
+    // is over something of the graph.
+    std::function<Text(const GraphHover&)> hoverTooltip;
     bool enabled = true;
     Text reason;
     bool shown = true;
@@ -212,6 +237,7 @@ struct GraphViewResult : WidgetResult {  // `changed`: what is selected is anoth
     bool viewChanged = false;
     std::size_t visible = 0;  // the nodes and groups this build drew
     std::size_t bodies = 0;   // and the nodes whose widgets it declared
+    std::size_t fields = 0;   // and the sockets whose widget it declared
 };
 
 // The pointer: a drag from a socket makes a link (from a linked input, it takes the link off it), a press on a link

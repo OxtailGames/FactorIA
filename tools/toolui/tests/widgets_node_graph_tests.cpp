@@ -1,5 +1,6 @@
 // The node graph: what a drag from a socket does, what is refused and why, the keyboard, the groups, the widgets of the
 // nodes, a graph that changes in the middle of a drag, and the automatic layout.
+#include <cmath>
 #include <map>
 #include <optional>
 #include <string>
@@ -151,6 +152,27 @@ TEST_CASE("node graph: a drag from a socket to another one makes a link") {
     board.pull(board.socket("b", false, 1), board.socket("a", true, 0));
     REQUIRE(board.linked.size() == 2);
     CHECK(board.linked[1] == board.linked[0]);
+}
+
+TEST_CASE("node graph: with two nodes side by side a drag goes to the socket that can take it") {
+    VectorGraphModel g;
+    g.nodes.push_back(node("a", 20, 20, {}, {{"value", "Value", "number"}, {"other", "Other", "number"}}));
+    g.nodes.push_back(node("b", 144, 20, {{"x", "X", "number"}, {"y", "Y", "number"}}, {}));
+    Board board(std::move(g));
+    board.start();
+    const Vec2 other = board.socket("a", true, 1), y = board.socket("b", false, 1);
+    REQUIRE(y.x - other.x < 6.0f);
+    board.pull(board.socket("a", true, 0), y);
+    REQUIRE(board.linked.size() == 1);
+    CHECK(board.linked[0] == GraphLink{"a", "value", "b", "y"});
+    board.pull(board.socket("a", true, 0), other);  // on the other output of the same node: the input is in reach
+    REQUIRE(board.linked.size() == 2);
+    CHECK(board.linked[1] == board.linked[0]);
+    // The node on top does not take a press nearer to a socket of the one beside it.
+    board.pull(other, board.socket("b", false, 0));
+    REQUIRE(board.linked.size() == 3);
+    CHECK(board.linked[2] == GraphLink{"a", "other", "b", "x"});
+    CHECK(board.refused.empty());
 }
 
 TEST_CASE("node graph: a link that cannot be is refused with its reason, shown while it is held") {
@@ -372,6 +394,42 @@ TEST_CASE("node graph: widgets inside the visible nodes, at a zoom that can be r
     CHECK(board.last.bodies == 0);
 }
 
+TEST_CASE("node graph: a socket can hold a widget of the host in its row, in rows as tall as the node says") {
+    VectorGraphModel model = three();
+    model.nodes[1].inputs[1].field = 40;
+    model.nodes[1].row = 24;
+    model.nodes.push_back(node("far", 5000, 5000, {{"x", "X", "number"}}, {}));
+    model.nodes.back().inputs[0].field = 40;
+    Board board(model);
+    int presses = 0;
+    board.props.field = [&](Ui& ui, std::string_view key, std::string_view socket) {
+        ButtonProps button_;
+        button_.name = literal_text(std::string(key) + " " + std::string(socket));
+        button_.layout.width = 40;
+        if (button(ui, "go", button_).clicked) ++presses;
+    };
+    Stage& s = board.start();
+    CHECK(board.last.fields == 1);                    // one socket in sight asks for one
+    const std::string go = "graph/field-b%252Fy/go";  // the node key and the socket, escaped twice
+    REQUIRE(s.has(go));
+    s.click_on(go);
+    CHECK(presses == 1);
+    CHECK(board.moves.empty());
+    CHECK(board.linked.empty());
+    // It sits in the row of its socket, and the socket under it is where the taller rows put it.
+    const Rect field = s.at(go).rect;
+    const Vec2 second = board.socket("b", false, 1);
+    CHECK(field.x > second.x);
+    CHECK(std::fabs(field.y + field.h * 0.5f - second.y) < 4.0f);
+    CHECK(board.socket("b", false, 1).y - board.socket("b", false, 0).y == doctest::Approx(24.0));
+    CHECK(graph_node_height(board.of("b")) ==
+          doctest::Approx(graph_node_height(board.of("a")) + 24.0 + 4.0).epsilon(0.2));
+    // Too small to read, none is declared.
+    board.view.zoomX = board.view.zoomY = 0.5;
+    s.frame();
+    CHECK(board.last.fields == 0);
+}
+
 TEST_CASE("node graph: the registry names nodes and sockets, and a still graph asks for no frame") {
     Board board(three());
     board.props.minimap = true;
@@ -464,6 +522,52 @@ TEST_CASE("graph layout: columns from left to right, the same every time, cycles
     REQUIRE(placed.size() == 3);
     CHECK(placed[0].first == "a");
     CHECK(placed[1].second.x > placed[0].second.x);
+}
+
+TEST_CASE("node graph: the host says what the pointer is over, and colours and badges are drawn without harm") {
+    VectorGraphModel g = three();
+    g.nodes[1].badge = "!";
+    g.nodes[1].outline = ColorRole::Danger;
+    g.nodes[2].badge = "!";
+    g.nodes[0].outputs[0].color = Color{0.4f, 0.8f, 0.5f, 1.0f};
+    Board b(g);
+    std::vector<GraphHover> asked;
+    b.props.hoverTooltip = [&](const GraphHover& hover) {
+        asked.push_back(hover);
+        return literal_text(hover.socket ? "socket " + hover.socket->socket
+                            : hover.link ? std::string("link")
+                                         : "node " + hover.node);
+    };
+    b.start();
+    const auto point = [&](Vec2 at) {
+        asked.clear();
+        b.feed(InputEvent::move(at.x, at.y));
+        b.stage->frame();
+        b.stage->frame();
+        REQUIRE_FALSE(asked.empty());
+        return asked.back();
+    };
+    const GraphHover socket = point(b.socket("b", false, 1));
+    REQUIRE(socket.socket);
+    CHECK(socket.node == "b");
+    CHECK(socket.socket->socket == "y");
+    CHECK_FALSE(socket.socket->output);
+    const GraphHover title = point(b.title("c"));
+    CHECK(title.node == "c");
+    CHECK_FALSE(title.socket);
+    const Vec2 from = b.socket("a", true, 0), to = b.socket("b", false, 0);
+    const GraphHover link = point({(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f});
+    REQUIRE(link.link);
+    CHECK(link.link->toSocket == "x");
+    // Over the empty canvas nothing is asked, and a wire held from the coloured output draws.
+    asked.clear();
+    b.feed(InputEvent::move(b.px({500, 300}).x, b.px({500, 300}).y));
+    b.stage->frame();
+    b.stage->frame();
+    CHECK(asked.empty());
+    b.hold(from, b.px({400, 300}));
+    b.release(b.px({400, 300}));
+    CHECK(b.stage->ui.errors().empty());
 }
 
 TEST_CASE("node graph: a hostile graph is drawn without harm") {

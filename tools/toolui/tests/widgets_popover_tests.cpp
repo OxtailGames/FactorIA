@@ -300,3 +300,23 @@ TEST_CASE("popover: what does not fit scrolls, and it keeps a height over an anc
         CHECK(button.rect.y + button.rect.h <= stage.at("options").rect.y + stage.at("options").rect.h + 0.5f);
     }
 }
+
+TEST_CASE("popover: it opens at a point of the screen when it is given one") {
+    Rect at{300.0f, 200.0f, 1.0f, 1.0f};
+    Stage stage{[&](Ui& ui) {
+        ui.leaf("anchor", box(40, 20));
+        PopoverProps props;
+        props.name = literal_text("Add");
+        props.anchor = "test/anchor";
+        props.side = Side::Below;
+        props.at = at;
+        popover(ui, "options", props, [&] { ui.leaf("row", box(80, 20)); });
+    }};
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("options"));
+    const Rect panel = stage.at("options").rect;
+    CHECK(panel.x == doctest::Approx(at.x).epsilon(0.02));
+    CHECK(panel.y >= at.y);
+    CHECK(panel.y < at.y + 20.0f);
+}

@@ -810,7 +810,10 @@ TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") 
 TEST_CASE("editor.ui: every name a panel records is classified") {
     // The names written in the sources; one built from parts is there by its stem. A new one goes into
     // tools/editor/src/agent_ui_person.cpp, as an agent's or as the person's.
-    const std::regex call(R"re(\b(at_track(_at|_number|_menu)?|at_track_node)\(\s*"([^"]*)"\s*(\+)?)re");
+    // at_track* names an ImGui widget, mark() and track() a node of a panel the toolkit draws: porting a panel moves its
+    // names over.
+    const std::regex call(
+        R"re(\b(at_track(_at|_number|_menu)?|at_track_node|mark|track)\(\s*(?:std::string\()?"([^"]*)"\)?\s*(\+)?)re");
     const std::regex menu(R"re("((menu|viewport):[^"]*)")re");
     int seen = 0;
     for (const auto& entry :

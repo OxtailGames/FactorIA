@@ -56,7 +56,7 @@ struct TextEditorProps {
     bool monospace = true;       // Ui::mono_font
     bool find = true;            // Mod+F, replace (Cmd+Alt+F, Ctrl+H) and Ctrl+G (go to line): a bar above the text
     bool tabIndents = true;      // Tab indents; Escape and then Tab leaves. Off: Tab moves the keyboard on
-    bool submitOnEnter = false;  // Enter submits, Shift+Enter is a new line
+    bool submitOnEnter = false;  // Enter submits, Shift+Enter is a new line, Escape leaves (a chat)
     std::size_t rows = 3;        // the least height, in rows
     std::size_t maxRows = 0;     // it grows with its text up to so many rows; 0, or a layout height: the layout says
     std::shared_ptr<const TextTokenizer> tokenizer;  // colours; keep the same one from build to build
@@ -90,7 +90,7 @@ struct TextAreaProps {
     std::string value;  // what it holds; while it is being typed in, it keeps its own text
     Text placeholder;
     bool readOnly = false;
-    bool submitOnEnter = false;  // Enter submits, Shift+Enter is a new line (a chat); else Mod+Enter submits
+    bool submitOnEnter = false;  // Enter submits, Shift+Enter is a new line, Escape leaves (a chat); else Mod+Enter
     std::size_t maxLength = 0;   // in characters; 0: kMaxAreaText
     std::size_t rows = 3;        // the least height, in rows
     std::size_t maxRows = 8;     // it grows with its text up to so many rows, then scrolls; 0: the layout says

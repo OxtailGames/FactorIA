@@ -306,139 +306,82 @@ The rules (`fa/tooling/graphics_settings.h`, shared with the command `project.gr
 
 Panels > Graph opens the Graph panel, which edits the node graph of ONE `*.material.json` ([SHADERS.md](../SHADERS.md),
 "Node graphs"). Open a material in it by double-clicking a `.material.json` that has a `graph` in the Project panel, by
-**Edit graph** under a material field of the Inspector, or with the file menu in its toolbar. **New graph material**
-writes `assets/materials/graph.material.json` (or the next free `graphN`) with an empty graph (just the output node),
-and a material with no graph offers **Start a graph in this material**. The panel reads and writes the same JSON an AI
-writes, and **Save** runs the command an AI would call (`material.graph.generate`: it writes the graph and the shader
-snippet, with `graphHash`), so a person and an AI can take turns on one file. Nothing is written before Save; the
-toolbar's status line says when there are unsaved edits and what state the snippet is in (in sync, the graph changed,
-edited by hand, unreadable with the reason as its tooltip, ...). Switching to another material with unsaved edits asks
-first ("Discard the graph changes?"). A file that someone else changed on disk (an AI, a script, another editor) is
-looked at again when you press Save: the panel does not replace it but asks "The file changed on disk" with
-**Overwrite** (the graph as edited replaces the file), **Reload** (the file as it is, your edits gone) and **Cancel**
-(nothing is written, the unsaved graph stays). **New graph material** makes the material file whole or not at all: it is
-written under a temporary name and published only if the name is still free, and when the snippet cannot be written the
-material file it made is removed again, so a failed New leaves nothing behind and never replaces a file made meanwhile
-(on a volume with hard links; on one without, a look and a rename leave a very small window). If the name of the snippet
-the material would get (`shaders/<name>.surface.glsl`) is already taken by a hand-written file, the next free name is
-used for both. Closing the material (or opening another) clears the Params and Textures forms and their messages. The
-combo next to **New graph material** picks the kind: `mesh` (the default), `sprite` (a 2D item:
-`assets/materials/sprite_graph.material.json`, `"kind": "sprite"`, the snippet `shaders/sprite_graph.fragment.glsl`; the
-output has `color`, `rgb`, `alpha` and `vertexOffset` and starts with a colour) or `post` (a full-screen pass:
-`assets/materials/post_graph.material.json`, `"kind": "post"`, the snippet `shaders/post_graph.post.glsl`; the output
-has `color` and `rgb`, and the graph starts as `post.scene` linked into `rgb`, the picture unchanged). The kind of an
-open material is the file's `kind`: a sprite or post graph's palette leaves out the nodes of the other kinds (a sprite
-lacks `fresnel`, `triplanar`, `parallax`, `texture.normal`, `normal.world`, `view.dir`, `position.view`, `vertex.color`,
-`position.world`; a post pass has the `post.*` nodes instead), and a search that matches a node of another kind (by
-name, category or description) says what to use instead.
+**Edit graph** under a material field of the Inspector, or with the **Material** list at the top of the panel. **New graph
+material** writes `assets/materials/graph.material.json` (or the next free `graphN`) with an empty graph (just the
+output node); the list beside it picks the kind (mesh, sprite or post). A material with no graph offers **Start a graph
+in this material**. The panel reads and writes the same JSON an AI writes, and **Save** (Ctrl/Cmd+S) runs the command
+an AI would call (`material.graph.generate`: it writes the graph and the shader snippet, with `graphHash`), so a person
+and an AI can take turns on one file. Nothing is written before Save. The status line counts nodes and links and says
+when there are unsaved edits and what state the snippet is in (in sync, not saved yet, edited by hand, unreadable).
 
-- **Canvas.** Nodes are boxes with their input ports on the left and output ports on the right, coloured by type (float,
-  vec2, vec3, vec4). Drag a node to move it (all the selected ones move together; the position is saved as the node's
-  `pos`). Press on a port and drag to another port to link them; dragging from an input that is already linked picks
-  that link up and moves it, and dropping on empty canvas removes it. A link that would add a problem
-  `material.graph.validate` reports (a cycle, a type that does not fit) is not made and the checker's sentence is shown.
-  Click a link to select it (Delete removes it). Drag on empty canvas to select with a rectangle, Shift or Ctrl/Cmd
-  click to add to the selection. The mouse wheel zooms around the pointer (30 % to 250 %); right-drag or middle-drag
-  pans. **Fit** (or F) frames the graph.
-- **Add nodes.** A right click on empty canvas opens the **palette**: every node of the library (`material.graph.nodes`)
-  with a search box (it has the keyboard when it opens; type and press Enter) and each node's doc as a tooltip. The node
-  appears where you clicked. **Add node** in the toolbar does the same at the centre of the view.
-- **Keys** (while the canvas is hovered): Delete or Backspace removes the selection (the output node cannot be removed),
-  Ctrl/Cmd+A selects all, C, X and V copy, cut and paste nodes with the links between them (the text goes on the system
-  clipboard, so it pastes into another material), D duplicates, S saves.
-- **Inspector** (the right side, under the preview). For the selected node: its type and doc, a combo for `param` and
-  `texture` nodes that lists the material's own params and textures (a new one made in the Params or Textures list below
-  is offered at once), the constant of each unlinked input (a number, a vector or a colour), shown dimmed with the
-  default when the node does not set it, **Cut** for a linked input, and **Delete node** and **Duplicate**. A selected
-  link shows its ends and **Cut link**. A drag on a number is one undo step.
-- **Problems.** The list `material.graph.validate` gives for the document as it is now, each with its JSON pointer and
-  the fix; a click selects the node or link it names.
-- **Preview.** A lit sphere, cube or quad drawn with the material the graph would generate (what is being edited, not
-  what is saved), using the engine's renderer. After an edit it waits a fraction of a second, then compiles on a worker
-  thread and shows the picture, so dragging a slider never freezes the editor. **Animate** turns the shape so the
-  lighting and `time` change. The preview compiles through sokol-shdc ([SHADERS.md](../SHADERS.md), "Compiler"): without
-  it the panel says so and the rest still works. The files it writes (the material and snippet it compiles and the
-  copies the renderer loads) are in `.factoria/material-preview/`, which a new project's `.gitignore` leaves out with
-  the rest of `.factoria/`; deleting the folder is safe, the next edit makes it again. Each preview (the one on the
-  canvas and the saved copy for Compare) stages its compile in files of its own (`stage-<id>.*`), and changing project
-  or quitting the editor waits at most two seconds for a compile in flight before it lets the worker finish alone
-  (closing the panel does not destroy the preview). Files a worker left behind when the editor quit (`stage-*`,
-  `saved-stage-*`) are deleted by the next preview once they are a few minutes old, and the errors of a compile name the
-  material or the snippet, not the stage file. The shader compile is cached in `.factoria/shader-cache`; when that
-  result cannot be saved (a full disk, a read-only folder) the preview shows an error and does not compile on the
-  editor's thread.
-  - **Params.** Each param of the material (`params`; the ones the generator adds itself are left out) has a slider, a
-    drag box or a colour editor under the preview. Moving one changes the PREVIEW only (`MeshRenderer.materialParams` of
-    the scratch entity): the file is not touched, nothing compiles again, the name turns amber with "(preview only)",
-    and **Reset** puts that one back. **Reset values** resets all. The values go away when another material is opened or
-    the param is removed. **Set as default** writes the value as the param's `default` in the material file
-    (`material.param.set_default`, one set of code with the Console and an AI) at once, without saving the graph's other
-    unsaved edits, and is one undo step (Undo writes the old default back; it refuses when the file's default is not the
-    one the step expects).
-  - **Making, renaming and deleting params and textures.** **+ Param** and **+ Texture** open a small form (name; type,
-    default and optional range, or the sampler; a doc line) and **Create** writes the entry into the material file at
-    once through `material.param.create` / `material.texture.create`, the commands an AI calls, so the same checks apply
-    (a name the material already has, a GLSL word, `fa_` or the `gn_` prefix of the graph's helper functions, a default
-    outside the range: the sentence appears in the form and nothing is written). Every row has **Rename** and
-    **Delete**. Rename (`material.param.rename`, `material.texture.rename`) writes the new name into the file and points
-    the nodes that read the old name at the new one, saved or not; scenes and prefabs that set a param by name in
-    `MeshRenderer.materialParams` are NOT changed. Delete (`material.param.delete`, `material.texture.delete`) is
-    refused while a node of the graph as it is now reads the entry: the message names the nodes and the panel selects
-    them, so you point them at another entry or delete them first. The commands themselves can also remove those nodes
-    (`force: true`, for an AI that means it); the panel never does, because a click that deletes nodes nobody chose is
-    not what the button says. A file whose shader snippet is the one the graph generated (state "in sync") gets its
-    snippet generated again, so it never names a param that is gone; a hand-edited snippet is left alone (the toolbar
-    keeps saying so). Each of the three is ONE undo step, in order with the graph's own edits (Undo and Redo run the
-    inverse command: they write the file again, and refuse with the command's sentence when it cannot run, e.g. the name
-    was taken or removed by an AI meanwhile). The preview compiles again once the edits stop, because a new or removed
-    param changes the material's uniforms. When the command says something the panel would otherwise hide (the snippet
-    was not written again and why, or a hand-written snippet that still uses the old name), the sentence is shown in
-    amber under the list instead of being dropped. Undo of a delete puts the entry back at the place it had (the `index`
-    the command returned), not at the end.
-  - **Kinds.** The preview draws the three kinds a graph can be made for, each its own way. A `mesh` material is drawn
-    on the sphere, cube or quad. A `sprite` material is drawn on a flat 2D quad (a `Sprite` with the material and its
-    params, on the material's first default texture or a grey checker), and the shape buttons are replaced by a note. A
-    `post` material is drawn as the only entry of `PostProcess.customPasses` of a camera over a small scene (a floor and
-    four lit shapes at different depths, over a sky), four frames in a row so `post.history` has a frame before it; the
-    project's own post effects are not applied. Its shape buttons are replaced by a note and the **Try on scene camera**
-    button (enabled once the material is saved), which adds the material to the `customPasses` of the camera that draws
-    the scene as one undo step. A `sky` or `compute` material is not drawn, and the panel says why (a sky needs the
-    scene around it, a compute material draws nothing) instead of drawing something wrong. The autotest section G3 draws
-    the mesh, the sprite and the post preview (a post graph with a node added must change the picture) and tries the
-    material on the scene camera.
-  - **Compare.** The **Compare** check box draws the last SAVED version of the graph (the file as it was read or saved)
-    next to the current one, with the same shape and the same param values, so you see what the edits changed. The saved
-    version compiles on its own worker. A graph that was never saved (a draft) says so. A save, a reload and a new
-    default make a new saved version.
-  - **Errors.** A graph with problems, or a compiler error, keeps the last picture and shows the message. The generator
-    keeps a map from every line of the snippet to the node that wrote it, so when the compiler complains about such a
-    line (its message names the line of the generated snippet) that node is painted red on the canvas with the message
-    under it (and in its tooltip); a line no node wrote (a helper, a brace) or an error of the material file stays only
-    in the panel, whole.
-- **Save and the hand-edit rule.** If the snippet on disk is not what the graph last wrote (edited by hand, or never
-  generated), Save asks "Overwrite the shader snippet?": **Overwrite** passes `force`, **Cancel** changes nothing. If
-  the file changed on disk after the panel read it, Save says so before it overwrites it.
-- **Undo.** Every edit that is kept (a node added, moved or removed, a link, a constant, a paste) is ONE step of the
-  editor's Undo and Redo, in order with the other panels' edits. Undo changes the open graph, not the file: Save writes
-  it. (The params and textures steps and "Set as default" are the exception: they are written to the file at once, and
-  so are their undo and redo.) A link dropped on the input it already feeds, a drag that ends where it began, and a
-  rename to the same name make no step. While a node or link is being dragged the checker does not run again for every
-  mouse move: the problems list and the red marks are those of the graph as it was when the drag began, and update when
-  the mouse is released.
-- **The file changed behind the panel.** The panel looks at the file every few frames. A change with nothing unsaved is
-  read again ("The file changed on disk and was read again"); with unsaved edits the toolbar says so and **Reload**
-  takes the file. A file that lost its `graph` (its shader became hand-written) is said ONCE, and the panel keeps its
-  graph as a draft (Save writes it back into the file) instead of reading the file again at every look.
+- **Never replacing someone's work unasked.** Opening another material with unsaved edits asks first. A file that
+  someone else changed on disk (an AI, a script, another editor) shows a banner with **Reload**, and Save asks "The file
+  changed on disk" with **Overwrite** (the graph as edited replaces the file), **Reload** (the file as it is, your edits
+  gone) and **Cancel**. A snippet that is not what the graph last wrote (edited by hand, or never generated) asks
+  "Overwrite the shader snippet?" first. New graph material makes the material file whole or not at all: a failed New
+  leaves nothing behind and never replaces a file made meanwhile. These buttons are a person's: an agent cannot press
+  them ([The interface for agents](EDITOR_AGENT_INTERFACE.md)).
+- **Kinds.** The kind of an open material is the file's `kind`: a sprite or post graph's node list leaves out the nodes
+  of the other kinds, and a search that matches one says what to use instead.
 
-**Autotest.** Section G3 of `fa_editor_autotest` (at 1024x642 too) writes a dissolve material with a one-node graph,
-opens it, adds three nodes from the palette (a right click and the search box), drags four links with the mouse, sets
-two constants, waits for the preview and checks that it drew pixels (a skip when there is no renderer or no sokol-shdc,
-unless `FA_REQUIRE_SHDC=1`), checks that a sky material is not drawn (the reason is shown), that a param override
-redraws the preview without touching the file or compiling again, that **Set as default** writes the file as one undo
-step (and Undo and Redo write it back and forth) and that **Compare** draws the saved version beside the current one,
-checks that a link the checker refuses gives its sentence, saves (the material and the snippet exist), edits the snippet
-by hand and checks that Save asks, that Cancel changes nothing and that Overwrite writes it, then undoes and redoes
-every step. The model (`graph_model.*`) has its own unit tests (`graph_tests.cpp`).
+**Canvas.** Nodes are boxes with their inputs on the left and outputs on the right, coloured by type (float, vec2, vec3,
+vec4). The value of an unlinked input is typed, ticked or picked in the node itself, and `param` and `texture` nodes
+choose their entry there.
+
+- Drag a title to move the node (all the selected ones move together, one undo step; the place is saved as the node's
+  `pos`). Drag from a port to another one to link them; dragging from a linked input picks that link up, and dropping it
+  on empty canvas removes it. A link that would add a problem `material.graph.validate` reports (a cycle, a type that
+  does not fit) is not made and the checker's sentence is shown.
+- Click a node or a link to select it; drag on empty canvas to select with a rectangle. Escape, or a window that loses
+  the focus, puts back what a drag was changing.
+- The wheel zooms around the pointer (30 % to 250 %); a middle drag, or Space and a drag, pans. **Fit** (or F) frames
+  the graph, never closer than 100 %; Shift+F frames the selection.
+- **Node pictures** (on by default) draws under each node in sight a small picture of what it gives, made one per frame
+  and only when what feeds it changes.
+- **Add node**, a right click on empty canvas, or a wire dropped on empty canvas opens the **node list**: every node of
+  the library (`material.graph.nodes`) by category, with a search box that has the keyboard when it opens (Enter adds the
+  first match) and each node's doc as a tooltip. A node made from a dropped wire comes already linked.
+- The buttons over the canvas, the right click menu of a node and the keys do the same things: **Duplicate**
+  (Ctrl/Cmd+D), **Copy**, **Cut**, **Paste** (Ctrl/Cmd+C, X, V, with the links between the nodes; the text goes on the
+  system clipboard, so it pastes into another material), **Group** (Ctrl/Cmd+G, a titled frame), **Comment** (a note on
+  one node), **Align** (left, centres, right, top, middles, bottom, or spaced evenly) and **Delete** (Delete or
+  Backspace; the output node cannot be removed). Ctrl/Cmd+A selects all. Groups and comments are kept in the graph's
+  `editor` object, which the generator never reads.
+
+**Side panel** (the **Side panel** button shows and hides it).
+
+- **Preview.** A lit sphere, cube, plane or **Model** (any `.gltf` or `.glb` of the project) drawn with the material the
+  graph would generate (what is being edited, not what is saved), using the engine's renderer. After an edit it waits a
+  fraction of a second, then compiles on a worker thread. **Animate** turns the shape and draws again every few frames,
+  so lighting and `time` move; it stops when the panel is not shown. A `sprite` material is drawn on a flat square (with
+  its first default texture or a grey checker), a `post` material as the only pass of a camera over a small 3D scene,
+  and **Try on the scene's camera** (once saved) adds it to the `customPasses` of the camera of the open scene as one
+  undo step. A `sky` or `compute` material has no preview, and the panel says why. **Compare** draws the last saved
+  version beside the current one with the same shape and values. The preview compiles through sokol-shdc
+  ([SHADERS.md](../SHADERS.md), "Compiler"): without it the panel says so and the rest still works. Its files are in
+  `.factoria/material-preview/` (safe to delete) and its compiles are cached in `.factoria/shader-cache`.
+- **Selection.** The selected node's type, doc and problems, its inputs with their values (**Reset** puts the node's
+  default back) or what feeds them (**Cut link**), and **Duplicate** and **Delete**. A selected link shows its ends and
+  **Cut link**.
+- **Parameters.** Each param of the material (`params`; the generator's own are left out) with a value you can change.
+  Changing it changes the PREVIEW only: the file is not touched and nothing compiles again; the name says "(preview
+  only)", **Reset** puts that one back and **Reset values** all of them. **Set as default** writes the value as the
+  param's `default` in the file (`material.param.set_default`) at once, without saving the graph's other edits, as one
+  undo step.
+- **New parameter** and **New texture** open a form (name; type, default and optional range, or the sampling; a
+  description) and **Create** writes the entry through `material.param.create` / `material.texture.create`, so the same
+  checks apply and the refusal is shown in the form. **Rename** (`material.param.rename`, `material.texture.rename`)
+  writes the new name and points the nodes that read the old one at it; scenes and prefabs that set a param by name in
+  `MeshRenderer.materialParams` are NOT changed. **Delete** is refused while a node reads the entry: the message names
+  the nodes and the panel selects them (the commands take `force: true`; the panel never does). A snippet that was in
+  sync is generated again, so it never names a param that is gone; a hand-edited one is left alone. Each is ONE undo
+  step, in order with the graph's own edits, and when a command has something to say (the snippet was not written and
+  why) it is shown under the list.
+- **Problems.** What `material.graph.validate` gives for the document as it is now, each with its fix as a tooltip; a
+  click selects the node or link it names. The nodes with problems are marked on the canvas. The generator keeps which
+  node wrote each line of the snippet, so a compiler error marks that node too; an error on a line no node wrote stays
+  in the preview's message.
+- **Generated code.** The snippet as Save would write it, read only.
 
 ## Billboards in the viewport
 

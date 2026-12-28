@@ -117,7 +117,6 @@ void Editor::at_section_UW(AtScript& at) {
             showDialogue_ = false;
             graph_close_document();
             graph_release_textures();
-            graph_ = GraphUi{};
             showGraph_ = false;
             platformSettings_.clear();
             showPlatformSettings_ = platformCloseAsk_ = false;
@@ -257,9 +256,9 @@ void Editor::at_section_UW(AtScript& at) {
         focus_window("Graph");
     });
     step(4, [this, w] {
-        if (!graph_.model || !graph_.model->is_open()) return at_check(false, "the Graph panel has the material");
-        graph_edited(graph_.model->set_input("out", "roughness", Json(0.2)));
-        at_check(graph_.model->dirty() && !has_unsaved_scene(), "precondition: only the material has edits");
+        if (!graph_ || !graph_->is_open()) return at_check(false, "the Graph panel has the material");
+        graph_edited(graph_->set_input("out", "roughness", Json(0.2)));
+        at_check(graph_->dirty() && !has_unsaved_scene(), "precondition: only the material has edits");
         at_check(has_unsaved_work(), "an edited Graph material counts as unsaved work (quit asks about it)");
         open_project(w->b);
     });
