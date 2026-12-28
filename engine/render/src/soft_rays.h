@@ -70,6 +70,7 @@ struct SoftApply {
     float lean[4] = {};
     int width = 0, height = 0;
     int debug = 0;
+    bool blocks = false;  // `signal` holds one value per 2x2 block, at its first pixel: the apply spreads it
 };
 
 using SoftStats = SoftwareRaysStats;
@@ -138,8 +139,9 @@ private:
     // The probes of one camera: what this frame writes and the frame before wrote, in turns.
     struct ProbeSet {
         int across = 0, down = 0, rays = 0;
-        gpu::Buffer meta[2]{}, atlas[2]{}, ray{}, sh{};
-        gpu::View metaView[2]{}, atlasView[2]{}, rayView{}, shView{};
+        gpu::Buffer meta[2]{}, atlas[2]{}, ray{}, sh{}, past[2]{};  // past: the resolve's blocks of the frame before
+        int width = 0, height = 0;
+        gpu::View metaView[2]{}, atlasView[2]{}, rayView{}, shView{}, pastView[2]{};
         std::uint64_t bytes = 0;
         int last = 0;  // which of the pairs the frame before wrote
         std::uint64_t frame = 0, sceneKey = 0, originShifts = 0;
@@ -170,7 +172,7 @@ private:
     void destroy(CamImage& img);
     void destroy(ProbeSet& set);
     bool make_probe_shaders(Gpu& gpu);
-    bool make_probes(ProbeSet& set, int across, int down, int rays);
+    bool make_probes(ProbeSet& set, int across, int down, int rays, int width, int height);
 
     struct Copy {  // of the staging buffer
         gpu::Buffer to;

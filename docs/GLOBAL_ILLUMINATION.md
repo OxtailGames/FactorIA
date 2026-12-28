@@ -51,8 +51,9 @@ is in no distance field), then walks the distance fields of the meshes (so what 
 the rays see"), and takes the sky where it leaves the world. Each pixel blends the probes round it that
 lie on its surface, plus a small occlusion from the depth image for the corners the probes are too far apart for.
 
-The result is filtered over a few frames, so a change takes a moment to settle. Where DLSS Ray Reconstruction takes the frame (with
-ray tracing on), it gets the raw signal instead.
+The result is worked out for each 2 x 2 block of pixels, spread over the screen following depth and normals, and averaged over up
+to 32 frames (only over frames that saw the same surface), so a change takes a moment to settle. Where DLSS Ray Reconstruction takes
+the frame (with ray tracing on), it gets one unaveraged value for every pixel instead.
 
 ## What it costs
 
@@ -63,15 +64,16 @@ same distance fields (16 rays for every pixel): the mean difference out of 255, 
 | | GPU ms added | GPU ms added while every lit point is updated | Ray memory MiB | Error: mean | pixels off |
 |---|---|---|---|---|---|
 | `"none"`, `"probes"` (no probes baked) | 0 | | 0 | 9.3 | 59 % |
-| `"screen"` | 7.1 | | 0 | 9.4 | 55 % |
-| `"gather"`, preset `medium` | 7.4 | 8.4 | 89 | 2.0 | 3.5 % |
-| `"gather"`, preset `high` | 9.1 | 10.2 | 100 | 1.9 | 2.6 % |
-| `"gather"`, preset `ultra` | 11.3 | 12.7 | 101 | 1.8 | 2.5 % |
+| `"screen"` | 7.9 | | 0 | 9.4 | 55 % |
+| `"gather"`, preset `medium` | 5.0 | 5.5 | 105 | 2.0 | 4.4 % |
+| `"gather"`, preset `high` | 6.9 | 7.5 | 116 | 1.7 | 2.4 % |
+| `"gather"`, preset `ultra` | 9.5 | 9.8 | 117 | 1.6 | 2.3 % |
 | `softwareRays: "on"`, for comparison | 10.5 | 11.2 | 80 | 1.2 | 1.3 % |
 | `softwareRays: "high"` | 19.4 | 21.6 | 80 | 1.2 | 1.2 % |
 
-The CPU time of a frame stayed between 1.5 and 3 ms in all of them. At presets `medium` and `high` `"gather"` costs a little less than `softwareRays`
-`"on"`; at every preset it is less exact on a still picture.
+The CPU time of a frame stayed between 1.5 and 3 ms in all of them. The GPU times moved by about 0.3 ms from run to run at preset
+`medium`, and more under load. At every preset `"gather"` costs less than `softwareRays` `"on"`, and it is less exact on a still
+picture.
 
 ## Limits
 

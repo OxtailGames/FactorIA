@@ -36,7 +36,8 @@ layout(binding=1) uniform soft_params {
     vec4 to_world0;      // rows of the rotation from view space to the world
     vec4 to_world1;
     vec4 to_world2;
-    vec4 misc;           // x = frame, y = debug view (0 none, 1 fields, 2 clipmap, 3 cache), z = intensity, w = sign of the draw
+    vec4 misc;           // x = frame (apply_fs: 1 = one value per 2x2 block, spread it), y = debug view (0 none,
+                         // 1 fields, 2 clipmap, 3 cache), z = intensity, w = sign of the draw
     vec4 trace;          // x = pixels each way for one ray of the gather: 4 ("on") or 2 ("high")
 };
 @end
@@ -1084,8 +1085,14 @@ layout(binding=5) readonly buffer soft_meta_buf { soft_meta data[]; } soft_metas
 struct soft_coef { vec4 v; };
 layout(binding=6) readonly buffer soft_sh_buf { soft_coef data[]; } soft_sh;
 layout(binding=8, rgba16f) uniform writeonly image2D soft_out_img;
+// What each block showed, for the frame after: its light, the frames it averages and its view depth (<= 0: nothing).
+struct soft_past { uint rg; uint bn; float depth; float pad; };
+layout(binding=4) readonly buffer soft_prev_past_buf { soft_past data[]; } soft_prev_past;
+layout(binding=7) writeonly buffer soft_past_out_buf { soft_past data[]; } soft_pasts;
 
-// One value for each block of 2x2 pixels (the denoiser works at half size), of one of its pixels after another.
+// One value for each block of 2x2 pixels, worked out at its first pixel and written there (apply_fs spreads them over
+// the screen), and averaged over frames (`soft_pasts`: the point is found on the frame before, and only its own surface
+// is taken). For an upscaler that denoises (output_.x), one for every pixel and no average.
 void main() {
     ivec2 full = ivec2(size.xy);
     int block = output_.x > 0.5 ? 1 : 2;
@@ -1093,17 +1100,17 @@ void main() {
     if (corner.x >= full.x || corner.y >= full.y) {
         return;
     }
-    int f = int(probe.x) & 3;
-    ivec2 px = block == 1 ? corner : min(corner + ivec2(((f + 1) >> 1) & 1, f & 1), full - 1);
+    ivec2 px = corner;
     vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
     for (int k = 0; pre.a < 0.5 && block == 2 && k < 4; ++k) {
         px = min(corner + ivec2(k & 1, k >> 1), full - 1);
         pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
     }
     vec3 result = vec3(0.0);
+    vec3 p = vec3(0.0);
     if (pre.a >= 0.5) {
         vec3 view = soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r);
-        vec3 p = eye.xyz + soft_to_world(view);
+        p = eye.xyz + soft_to_world(view);
         vec3 n = normalize(soft_to_world(soft_oct_decode(pre.gb)));
         ivec2 across = ivec2(grid.xy + 0.5);
         vec2 at = (vec2(px) + 0.5) / grid.z - 0.5;
@@ -1156,7 +1163,10 @@ void main() {
         float radius = 0.35;
         float footprint = cam.z > 0.5 ? radius / cam.y : radius / max(cam.y * pre.r, 0.001);
         float pixels = clamp(footprint * 0.5 * size.y, 3.0, 48.0);
-        uint seed = (uint(px.x) * 2654435761u + uint(px.y) * 40503u + uint(probe.x) * 1566083941u) * 2u;
+        // The samples turn the same way every frame (the average over frames below then settles on one picture); an
+        // upscaler that denoises gets a new turn every frame.
+        uint frame = uint(output_.x > 0.5 ? probe.x : 0.0);
+        uint seed = (uint(px.x) * 2654435761u + uint(px.y) * 40503u + frame * 1566083941u) * 2u;
         float turn = soft_random(seed) * 2.0 * SOFT_PI;
         float covered = 0.0;
         for (int k = 0; k < 6; ++k) {
@@ -1176,12 +1186,43 @@ void main() {
         }
         result *= 1.0 - clamp(covered / 3.0, 0.0, 0.6);
     }
-    for (int k = 0; k < block * block; ++k) {
-        ivec2 q = corner + ivec2(k & 1, k >> 1);
-        if (q.x < full.x && q.y < full.y) {
-            imageStore(soft_out_img, q, vec4(result, 1.0));
+    if (block == 2) {
+        ivec2 blocks = (full + 1) / 2;
+        float frames = 1.0;
+        float depth = pre.a >= 0.5 ? pre.r : 0.0;
+        if (depth > 0.0 && probe.z > 0.5) {
+            vec3 v = vec3(dot(prev0.xyz, p) + prev0.w, dot(prev1.xyz, p) + prev1.w, dot(prev2.xyz, p) + prev2.w);
+            // Where the point was on the frame before, in blocks (a block's value is its first pixel's).
+            vec2 was = (soft_tex(soft_project(v, prev_cam, cam.z)) * size.xy - 0.5) * 0.5;
+            ivec2 b = ivec2(floor(was));
+            vec2 fr = was - vec2(b);
+            vec4 sum = vec4(0.0);
+            float total = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                ivec2 o = ivec2(k & 1, k >> 1);
+                ivec2 q = b + o;
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, blocks))) {
+                    continue;
+                }
+                soft_past past = soft_prev_past.data[q.y * blocks.x + q.x];
+                // Another surface was there: what it showed says nothing about this one.
+                if (past.depth <= 0.0 || abs(past.depth + v.z) > 0.03 * -v.z + 0.02) {
+                    continue;
+                }
+                vec2 w = mix(vec2(1.0) - fr, fr, vec2(o));
+                sum += (w.x * w.y + 0.001) * vec4(unpackHalf2x16(past.rg), unpackHalf2x16(past.bn));
+                total += w.x * w.y + 0.001;
+            }
+            if (total > 0.01) {
+                sum /= total;
+                frames = min(sum.a + 1.0, 32.0);
+                result = mix(sum.rgb, result, 1.0 / frames);
+            }
         }
+        soft_pasts.data[corner.y / 2 * blocks.x + corner.x / 2] =
+            soft_past(packHalf2x16(result.rg), packHalf2x16(vec2(result.b, frames)), depth, 0.0);
     }
+    imageStore(soft_out_img, corner, vec4(result, block == 1 || pre.a >= 0.5 ? 1.0 : 0.0));
 }
 @end
 
@@ -1216,10 +1257,44 @@ layout(binding=12) uniform texture2D soft_mat_tex;
 layout(location=0) in vec2 uv;
 out vec4 frag_color;
 
+// The signal of "gather" at a pixel, from the four blocks of 2x2 round it (a value at each one's first pixel): by
+// distance, and only from those that lie on the pixel's own surface.
+vec3 soft_spread(ivec2 px) {
+    ivec2 full = ivec2(size.xy);
+    ivec2 base = (px / 2) * 2;
+    vec4 own = texelFetch(sampler2D(soft_signal_tex, soft_smp), base, 0);
+    vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
+    vec3 n = soft_oct_decode(pre.gb);
+    vec3 at = soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r);
+    vec2 f = vec2(px - base) * 0.5;
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        ivec2 q = base + o * 2;
+        if (q.x >= full.x || q.y >= full.y) {
+            continue;
+        }
+        vec4 other = texelFetch(sampler2D(soft_pre_tex, soft_smp), q, 0);
+        vec4 value = texelFetch(sampler2D(soft_signal_tex, soft_smp), q, 0);
+        if (other.a < 0.5 || value.a < 0.5) {
+            continue;
+        }
+        vec2 b = mix(vec2(1.0) - f, f, vec2(o));
+        float off = abs(dot(soft_view_pos(soft_tex((vec2(q) + 0.5) / size.xy), other.r) - at, n));
+        float c = max(dot(n, soft_oct_decode(other.gb)), 0.0);
+        float w = (b.x * b.y + 0.001) * exp(-off / max(0.005 * pre.r, 0.005)) * c * c * c * c;
+        sum += w * value.rgb;
+        total += w;
+    }
+    return total > 1e-5 ? sum / total : own.rgb;
+}
+
 void main() {
     vec2 pix = floor(soft_tex(uv) * size.xy);
     vec2 puv = (pix + 0.5) / size.xy;
-    vec3 signal = textureLod(sampler2D(soft_signal_tex, soft_smp), soft_tex(puv), 0.0).rgb;
+    vec3 signal = misc.x > 0.5 ? soft_spread(ivec2(floor(soft_tex(puv) * size.xy)))
+                               : textureLod(sampler2D(soft_signal_tex, soft_smp), soft_tex(puv), 0.0).rgb;
     if (misc.y > 0.5) {
         frag_color = vec4(signal, 1.0);
         return;

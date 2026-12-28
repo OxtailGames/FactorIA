@@ -11,7 +11,7 @@ user side is docs/GLOBAL_ILLUMINATION.md.
 | `engine/render/shaders/softrays.glsl` | the programs `place`, `trace`, `update`, `project`, `resolve` |
 
 The gather is a consumer of the traced world of the software rays (ARCHITECTURE_SOFTWARE_RAYS.md): the same distance fields,
-clipmaps and lit points, the same denoiser and the same apply pass. It replaces the one-ray gather, nothing else.
+clipmaps and lit points, and the same apply pass. It replaces the one-ray gather, nothing else.
 
 ## A frame
 
@@ -23,9 +23,14 @@ clipmaps and lit points, the same denoiser and the same apply pass. It replaces 
 | `softrays-trace` | a ray (8, at high 16) | picks a texel of the probe's 8 x 8 octahedral map by cosine, solid angle and last frame's light; a short walk of the depth image, then `soft_march`; the hit's light is `soft_cached`, a miss is the sky |
 | `softrays-update` | a probe | blends the rays into the map, over 10 to 12 frames, taking the history of the probe of the frame before |
 | `softrays-project` | 64 probes | the map as L2 spherical harmonics of irradiance; texels not traced yet and the half under the surface take the mean of the traced ones |
-| `softrays-resolve` | a pixel of each 2 x 2 block | the 8 probes round it, weighted by distance from its plane and by its normal; a contact term of 6 depth samples |
+| `softrays-resolve` | the first pixel of each 2 x 2 block | the 8 probes round it, weighted by distance from its plane and by its normal; a contact term of 6 depth samples; a running mean of up to 32 frames with what the same surface showed on the frame before (`soft_past`, 16 B a block) |
 
-Then the diffuse denoiser (ARCHITECTURE_DENOISE.md) at half size and `softrays-apply`, as for the one-ray gather.
+Then `softrays-apply`, which spreads the blocks' values over the pixels by distance, plane and normal (`soft_spread`). The
+denoiser (ARCHITECTURE_DENOISE.md) is not run on them and the gather asks for no velocity: the resolve finds a point on the frame
+before with that frame's camera, and drops a history whose depth does not match. A moved object is therefore not followed.
+
+For an upscaler that denoises, the resolve writes one value for every pixel with no mean, and the samples of the contact term turn
+every frame.
 
 The depth walk only adds hits. It covers a tenth of the screen's height (0.1 to 2 m), for contact and for what stands in no field (a
 skinned mesh); where it finds nothing, the march still starts at the probe, with the meshes' own fields deciding near it, so a wall
@@ -37,10 +42,10 @@ different surfaces and measured worse (see "What was measured").
 
 ## What was measured
 
-The scene and the error of GLOBAL_ILLUMINATION.md, "What it costs". Of the gather at medium quality (+10.2 ms with every lit point
-updated): the rays about 2.3, the denoiser 2.4, the resolve 0.9, the lit points 0.6; the other 4 are the prepass, the placing,
-blending and projecting of the probes and the apply pass, not timed one by one. Numbers are wall-clock frame times of synchronous
-frames, not GPU counters.
+The scene and the error of GLOBAL_ILLUMINATION.md, "What it costs". Of the gather at preset medium (5.0 ms), found by leaving passes
+out one at a time: the prepass and G-buffer about 1.2, the resolve 1.2, the apply pass 0.9, the lit points 0.8, the rays 0.55; placing,
+blending and projecting the probes are too small to see, so skipping them for a probe that is still valid would save nothing. Numbers
+are wall-clock frame times of synchronous frames, not GPU counters.
 
 | Choice | Error: mean, pixels off | Decision |
 |---|---|---|
@@ -52,10 +57,14 @@ frames, not GPU counters.
 | a probe for each 16 x 16 / 24 x 24 pixels (8 rays) | 1.89, 2.6 % / 2.03, 3.3 %, 1.5 ms less | 24 at low |
 | second probe at edges, without / with | 1.96, 2.8 % / 1.89, 2.6 %, 0.5 ms more | with, not at low |
 | importance from last frame, without / with | 1.77 / 1.83 (no gain in this scene) | kept |
-| denoiser, without / with | 1.66, 2.5 % / 1.91, 2.6 %, 2.4 ms more | kept, see below |
+| the denoiser of M79 / the resolve's own mean, still | 2.09, 3.6 % / 2.04, 4.3 %, 2.4 ms less | own mean |
+| the same while the camera turns and a figure walks | 3.17, 9.8 % / 3.06, 10.0 % | own mean |
+| no average over frames at all, in that motion | 4.05, 15.3 % | the mean stays |
 
-On a still picture the denoiser adds nothing to probes that already average over frames. It stays because it also covers motion,
-which these measures do not see.
+The motion rows compare each of 9 consecutive frames with a converged picture of that frame; the change from a frame to the next
+that the converged pictures do not have was 2.43 with the denoiser and 2.46 with the mean. After a lamp is switched off the mean
+follows as the denoiser did (32 frames later 94 and 91 of the 147 levels were left). A shorter history where this frame's value is
+far from it followed faster (71) and raised the error in motion (3.26, 10.9 %), so there is none.
 
 ## Settling
 

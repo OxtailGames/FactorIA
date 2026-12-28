@@ -496,16 +496,18 @@ void SoftRays::upload(gpu::CommandList& list) {
 
 void SoftRays::destroy(ProbeSet& set) {
     if (!device_) return;
-    for (gpu::View* v :
-         {&set.metaView[0], &set.metaView[1], &set.atlasView[0], &set.atlasView[1], &set.rayView, &set.shView})
+    for (gpu::View* v : {&set.metaView[0], &set.metaView[1], &set.atlasView[0], &set.atlasView[1], &set.rayView,
+                         &set.shView, &set.pastView[0], &set.pastView[1]})
         if (v->id) device_->destroy_view(*v);
-    for (gpu::Buffer* b : {&set.meta[0], &set.meta[1], &set.atlas[0], &set.atlas[1], &set.ray, &set.sh})
+    for (gpu::Buffer* b :
+         {&set.meta[0], &set.meta[1], &set.atlas[0], &set.atlas[1], &set.ray, &set.sh, &set.past[0], &set.past[1]})
         if (b->id) device_->destroy_buffer(*b);
     set = {};
 }
 
-bool SoftRays::make_probes(ProbeSet& set, int across, int down, int rays) {
-    if (set.across == across && set.down == down && set.rays == rays) return true;
+bool SoftRays::make_probes(ProbeSet& set, int across, int down, int rays, int width, int height) {
+    if (set.across == across && set.down == down && set.rays == rays && set.width == width && set.height == height)
+        return true;
     destroy(set);
     if (refuseProbes_) return false;
     // Two slots a tile (the second one where an edge cuts it): meta 32 B, 64 directions of 8 B, a ray 8 B, nine
@@ -529,6 +531,8 @@ bool SoftRays::make_probes(ProbeSet& set, int across, int down, int rays) {
     for (int i = 0; i < 2; ++i) {
         make(slots * 32, set.meta[i], set.metaView[i], "softrays probes");
         make(slots * 64 * 8, set.atlas[i], set.atlasView[i], "softrays probe light");
+        make(std::size_t((width + 1) / 2) * std::size_t((height + 1) / 2) * 16, set.past[i], set.pastView[i],
+             "softrays past blocks");
     }
     make(slots * std::size_t(rays) * 8, set.ray, set.rayView, "softrays probe rays");
     make(slots * 9 * 16, set.sh, set.shView, "softrays probe harmonics");
@@ -539,6 +543,8 @@ bool SoftRays::make_probes(ProbeSet& set, int across, int down, int rays) {
     set.across = across;
     set.down = down;
     set.rays = rays;
+    set.width = width;
+    set.height = height;
     return true;
 }
 
@@ -757,7 +763,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         across = (f.width + tile - 1) / tile;
         down = (f.height + tile - 1) / tile;
         rays = f.gather >= 3 ? 16 : 8;
-        if (!make_probe_shaders(gpu) || !make_probes(img->probes, across, down, rays)) {
+        if (!make_probe_shaders(gpu) || !make_probes(img->probes, across, down, rays, f.width, f.height)) {
             if (!warned_)
                 FA_WARN("render",
                         "globalIllumination gather: no probes of {}x{} could be made; from the next frame the "
@@ -820,12 +826,12 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         if (lights) pass.after = {prefix + "soft-update"};
         const gpu::View storage = img->storage, meta = set.metaView[now], prevMeta = set.metaView[1 - now],
                         atlas = set.atlasView[now], prevAtlas = set.atlasView[1 - now], ray = set.rayView,
-                        sh = set.shView;
+                        sh = set.shView, past = set.pastView[now], prevPast = set.pastView[1 - now];
         const PrepassRef prepass = f.prepass;
         const int w = f.width, h = f.height, block = f.raw ? 1 : 2;
         const int slots = across * down * 2;
-        pass.execute = [this, u, p, ambient, prepare, storage, meta, prevMeta, atlas, prevAtlas, ray, sh, prepass, w, h,
-                        block, across, down, rays, slots, drawCalls](const PassContext& pc) {
+        pass.execute = [this, u, p, ambient, prepare, storage, meta, prevMeta, atlas, prevAtlas, ray, sh, past,
+                        prevPast, prepass, w, h, block, across, down, rays, slots, drawCalls](const PassContext& pc) {
             const Target* pre = prepass.target(pc);
             if (!pre) return;
             if (prepare) prepare();
@@ -893,6 +899,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                 gpu::Bindings b;
                 b.views[VIEW_softrays_soft_meta_buf] = meta;
                 b.views[VIEW_softrays_soft_sh_buf] = sh;
+                b.views[VIEW_softrays_soft_prev_past_buf] = prevPast;
+                b.views[VIEW_softrays_soft_past_out_buf] = past;
                 b.views[VIEW_softrays_soft_out_img] = storage;
                 b.views[VIEW_softrays_soft_pre_tex] = pre->texView;
                 b.views[VIEW_softrays_soft_sky_tex] = skyView;
@@ -958,7 +966,9 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     out->width = f.width;
     out->height = f.height;
     out->debug = f.debug;
-    if (f.debug != 0 || (probes && f.raw)) {
+    out->blocks = probes && !f.raw;
+    // The resolve of the probes averages over frames by itself (`soft_pasts`): the denoiser of M79 is not run on them.
+    if (f.debug != 0 || probes) {
         out->signal = noisy;
         out->view = img->texture;
         out->valid = true;
@@ -1017,6 +1027,7 @@ void SoftRays::draw_apply(gpu::CommandList& list, Gpu& gpu, const SoftApply& app
     std::memcpy(u.to_world2, apply.to_world[2], sizeof(u.to_world2));
     u.size[0] = float(apply.width);
     u.size[1] = float(apply.height);
+    u.misc[0] = apply.blocks ? 1.0f : 0.0f;
     u.misc[1] = float(apply.debug);
     u.misc[2] = 1.0f;
     const softrays_soft_vs_params_t vs{{gpu.is_gl() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};

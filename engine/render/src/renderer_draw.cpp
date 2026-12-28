@@ -8170,7 +8170,8 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
     PostPlan& pp = ctx.postPlan;
     pp.needsDepth = pp.needsNormals = true;
     pp.request_gbuffer();
-    pp.request_velocity();  // the denoiser finds a moved surface's history with it
+    // The marched gather's denoiser finds a moved surface's history with it; the probes of "gather" are not denoised.
+    if (gather == 0 && view == 0) pp.request_velocity();
 }
 
 void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads,

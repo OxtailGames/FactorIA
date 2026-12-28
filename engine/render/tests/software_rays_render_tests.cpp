@@ -768,3 +768,21 @@ TEST_CASE("global illumination gather: probes the GPU refuses leave the screen t
     own.draw(room.w, 4);
     CHECK(own.passes("soft-probes") == 1);
 }
+
+TEST_CASE("global illumination gather: each pixel takes the light of where it is on the screen") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    // A glowing strip on the floor at the near side of an open, dim scene: the floor is lit low in the picture, not high in it.
+    GatherRoom room(0.1f, 0.8f, 0.0f, false);
+    const Entity strip = add_box(room.w, "strip", {1.5f, 0.1f, 1.6f}, {2.0f, 0.2f, 0.2f}, 0.0f, 1.0f);
+    room.w.get<MeshRenderer>(strip)->emissiveStrength = 16.0f;
+    own.settle(room.w);
+    const Image lit = own.draw(room.w);
+    const double low = level(lit, 128, 70),
+                 high = level(lit, 128, 20);  // beside the strip, and as far above the middle
+    MESSAGE("floor low in the picture " << low << ", high " << high);
+    CHECK(low > high + 15.0);
+}
