@@ -136,6 +136,7 @@ ImageHost Editor::image_host() {
         return d.revision;
     };
     h.provider = image_dock().provider.get();
+    h.dropper = color_dropper();
     return h;
 }
 

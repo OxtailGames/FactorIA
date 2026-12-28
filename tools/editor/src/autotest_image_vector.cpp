@@ -677,6 +677,25 @@ void Editor::at_section_L3(AtScript& at) {
             shell_->layout().restore();
             showImage_ = false;
         });
+
+        // ---- the eyedropper of the colour pickers reads the scene's picture between two frames
+        struct Picked {
+            std::optional<Color> color;
+            bool answered = false;
+        };
+        auto picked = std::make_shared<Picked>();
+        step(2, [this] { focus_window("###Viewport"); });
+        step(4, [this, picked] {
+            const float x = (vpImageMin_.x + vpImageSize_.x * 0.5f) * dpi_;
+            const float y = (vpImageMin_.y + vpImageSize_.y * 0.5f) * dpi_;
+            color_dropper()(Vec2{x, y}, [picked](std::optional<Color> color) {
+                picked->color = color;
+                picked->answered = true;
+            });
+        });
+        step(4, [this, picked] {
+            at_check(picked->answered && picked->color.has_value(), "the eyedropper reads the scene's picture");
+        });
     }
 }
 

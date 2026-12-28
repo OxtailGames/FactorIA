@@ -114,6 +114,7 @@
 #include "joint_gizmo_model.h"
 #include "image_model.h"
 #include "image_provider.h"
+#include "eyedropper.h"
 #include "vector_ui.h"
 #include "sound_ui.h"
 #include "graph_ui.h"
@@ -1006,6 +1007,11 @@ public:
     void image_apply_undo(const Json& entry, bool forward);
     void image_collect_steps();  // drops the undo steps no stack entry points to
     void image_release_textures();
+    // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
+    toolui::ColorAt color_dropper();
+    void answer_eyedropper();  // between two frames
+    Eyedropper eyedropper_;
+    std::uint64_t vpImageFrame_ = 0;  // the uiFrame_ that last drew the viewport's picture
     void image_save();
     Vec2 image_screen_pos(float x, float y) const;        // of a pixel of the picture; the autotest drives the canvas
     void open_art_check(const std::string& picture);      // shows the panel and checks `picture` (project-relative)

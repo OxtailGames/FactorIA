@@ -146,6 +146,7 @@ InspectorChange draw_color(InspectorField& f) {
     p.name = literal_text(f.field.name);
     p.value = color;
     p.hdr = f.field.doc.find("HDR") != std::string::npos || color.r > 1.0f || color.g > 1.0f || color.b > 1.0f;
+    p.dropper = f.host.dropper();
     p.tooltip = literal_text(f.tip);
     p.enabled = f.enabled;
     p.reason = literal_text(f.reason);

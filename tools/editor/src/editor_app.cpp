@@ -1808,6 +1808,7 @@ void Editor::on_frame(double dt) {
         coverPending_ = false;
         if (play_ == PlayState::Edit) write_project_cover(false);
     }
+    answer_eyedropper();  // reading the scene's picture commits the GPU frame too
     if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();

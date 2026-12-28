@@ -749,6 +749,7 @@ InspectorChange draw_material_params_field(InspectorField& f) {
                 p.name = literal_text(s.name);
                 p.value = color;
                 p.hdr = color.r > 1.0f || color.g > 1.0f || color.b > 1.0f;
+                p.dropper = f.host.dropper();
                 p.enabled = f.enabled;
                 p.reason = literal_text(f.reason);
                 p.layout = grow();
@@ -818,6 +819,7 @@ void add_builtin_drawers(InspectorDrawers& drawers) {
             toolui::GradientEditorProps p;
             p.name = literal_text(f.field.name);
             p.value = std::move(gradient);
+            p.dropper = f.host.dropper();
             p.tooltip = literal_text(f.tip);
             p.enabled = f.enabled;
             p.reason = literal_text(f.reason);

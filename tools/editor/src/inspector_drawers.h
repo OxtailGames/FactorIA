@@ -16,6 +16,7 @@
 #include "fa/core/types.h"
 #include "fa/toolui/tree.h"
 #include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/pickers.h"
 #include "inspector_model.h"
 #include "project_browser_model.h"
 
@@ -50,6 +51,8 @@ struct InspectorChange {
 class InspectorHost {
 public:
     virtual ~InspectorHost() = default;
+    // The editor's eyedropper for the colours; none: they have no button for it.
+    virtual toolui::ColorAt dropper() { return {}; }
     // The files a field of this asset type can take, as choices with "(none)" first, and a number that moves when they
     // do. Asked at every build of a file field, so that the host keeps its list of files fresh; `looked`: somebody is at
     // the list (open, pointed at, or a key or a tool has something for it). Without that nothing is listed and the span

@@ -10,6 +10,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "eyedropper.h"
 #include "fa/tooling/asset_import.h"
 #include "image_panel.h"
 #include "shell.h"
@@ -119,11 +120,19 @@ struct Window {
     void click_on(const std::string& name) {
         const toolui::Node* found = node(name);
         REQUIRE_MESSAGE(found, name);
-        const float x = found->rect.x + found->rect.w * 0.5f, y = found->rect.y + found->rect.h * 0.5f;
+        click(found->rect.x + found->rect.w * 0.5f, found->rect.y + found->rect.h * 0.5f);
+    }
+    void click(float x, float y) {
         time += 1.0;
         send(InputEvent::move(x, y, time));
         send(InputEvent::down(x, y, time));
         send(InputEvent::up(x, y, time));
+    }
+    // A button of a widget's own, by the end of its id.
+    const toolui::Node* part(std::string_view tail) {
+        for (const toolui::Node& n : shell.ui().nodes())
+            if (n.id.ends_with(tail) && n.shown) return &n;
+        return nullptr;
     }
     // A point of the picture in the window.
     Vec2 at(float x, float y) { return panel->image_to_window(shell.ui(), x, y); }
@@ -247,4 +256,60 @@ TEST_CASE("the Image panel: Check art opens its section in the side column, with
     window.click_on("art:close");
     CHECK_FALSE(window.panel->art().open);
     CHECK_FALSE(window.node("art:verdict"));
+}
+
+TEST_CASE("eyedropper: the pixel of a picture drawn into a rectangle; none outside it") {
+    Image picture;
+    picture.width = 4;
+    picture.height = 2;
+    picture.rgba.assign(4 * 2 * 4, 0);
+    picture.set_pixel(3, 1, Color{1, 0, 0, 0.5f});
+    const auto hit = eyedrop_picture(picture, {100, 50}, {40, 20}, {139.9f, 69.9f});
+    REQUIRE(hit);
+    CHECK(hit->r == doctest::Approx(1.0f));
+    CHECK(hit->a == 1.0f);  // what is on screen is opaque
+    CHECK(eyedrop_picture(picture, {100, 50}, {40, 20}, {100, 50})->r == doctest::Approx(0.0f));
+    CHECK_FALSE(eyedrop_picture(picture, {100, 50}, {40, 20}, {140, 60}));
+    CHECK_FALSE(eyedrop_picture(picture, {100, 50}, {40, 20}, {99.9f, 60}));
+    CHECK_FALSE(eyedrop_picture(Image{}, {100, 50}, {40, 20}, {110, 60}));
+}
+
+TEST_CASE("the Image panel: the colour's dropper reads the canvas between two frames; Escape gives it up") {
+    Window window("fa_image_panel_dropper");
+    Eyedropper dropper;
+    int asked = 0;
+    window.host.dropper = dropper.host([&asked] { ++asked; });
+    window.click_on("img:tool:brush");
+    ImageBrushSettings& brush = window.panel->view().brush;
+    brush.size = 8;
+    brush.color = Color{1, 0, 0, 1};
+    window.drag(20, 20, 40, 20);
+    brush.color = Color{0, 1, 0, 1};
+
+    const auto arm = [&window] {
+        window.click_on("img:color");
+        const toolui::Node* button = window.part("/dropper");
+        REQUIRE(button);
+        window.click(button->rect.x + button->rect.w * 0.5f, button->rect.y + button->rect.h * 0.5f);
+    };
+    arm();
+    REQUIRE(window.part("/catcher"));
+    window.send(InputEvent::key_down(UiKey::Escape, 0, window.time += 1.0));
+    window.send(InputEvent::key_up(UiKey::Escape, 0, window.time += 1.0));
+    CHECK_FALSE(window.part("/catcher"));  // given up: the picker stays, nothing was asked
+    CHECK(asked == 0);
+    const toolui::Node* button = window.part("/dropper");
+    REQUIRE(button);
+    window.click(button->rect.x + button->rect.w * 0.5f, button->rect.y + button->rect.h * 0.5f);
+    const Vec2 on = window.at(30, 20);
+    window.click(on.x, on.y);
+    REQUIRE(dropper.waiting());
+    CHECK(asked == 1);
+    CHECK(window.alpha(30, 20) == 255);
+    dropper.answer([&window](Vec2 pixel) { return window.panel->sample(window.shell.ui(), *window.model, pixel); });
+    window.settle();
+    CHECK_FALSE(dropper.waiting());
+    CHECK(window.edits.size() == 1);  // the press that picked painted nothing
+    CHECK(window.panel->view().brush.color.r > 0.9f);
+    CHECK(window.panel->view().brush.color.g < 0.1f);
 }
