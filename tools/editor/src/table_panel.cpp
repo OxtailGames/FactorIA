@@ -253,7 +253,7 @@ void TablePanel::give_up() {
     errorData_ = Json();
     forceCommand_.clear();
     forceArgs_ = Json();
-    scrubFrom_ = Json();
+    drag_ = {};
 }
 
 void TablePanel::open(Pop pop, std::string anchor, const std::string& row, const std::string& column) {
@@ -268,7 +268,7 @@ void TablePanel::close_pop() {
     pop_ = Pop::None;
     popRow_.clear();
     popColumn_.clear();
-    listValue_ = Json();
+    listValue_ = listFrom_ = columnFrom_ = Json();
     choicesOf_.clear();
 }
 
@@ -311,6 +311,7 @@ std::vector<std::string> TablePanel::selected_ids(const TableModel& model) const
 }
 
 bool TablePanel::run(const TableHost& host, const std::string& key, const std::string& command, const Json& args) {
+    ran_ = true;
     error_.clear();
     note_.clear();
     errorData_ = Json();
@@ -453,23 +454,51 @@ void TablePanel::add_row(Ui& ui, const TableHost& host) {
 void TablePanel::scrub(Ui& ui, const TableHost& host, const toolui::TableScrub& drag) {
     TableModel& m = *host.model;
     int row = -1, col = -1;
-    if (!cell_of(m, drag.key, drag.column, row, col) || !host.canEdit) return;
-    if (scrubFrom_.is_null()) {
-        scrubFrom_ = m.cell_value(row, col);
-        if (scrubFrom_.is_null()) scrubFrom_ = 0;
-    }
+    if (!host.canEdit || !cell_of(m, drag.key, drag.column, row, col)) return;
+    if (drag_.on && (drag_.row != drag.key || drag_.column != drag.column || drag_.generation != host.generation))
+        end_drag(host);  // another cell, or the file was read again
+    if (!drag_.on)
+        drag_ = {.on = true,
+                 .told = true,
+                 .row = drag.key,
+                 .column = drag.column,
+                 .generation = host.generation,
+                 .from = m.cell_value(row, col)};
+    drag_.told = true;
     const TableValueSpec& spec = m.doc().columns[std::size_t(col)].spec;
-    const Json value = dragged_number(spec, scrubFrom_, drag.distance, drag.fine);
+    const Json value = dragged_number(spec, drag_.from.is_null() ? Json(0) : drag_.from, drag.distance, drag.fine);
     if (drag.phase == toolui::TableScrub::Phase::Move) {
         m.overlay_cell(row, col, value);
         ui.invalidate();
         return;
     }
-    const Json from = scrubFrom_;
-    scrubFrom_ = Json();
-    m.overlay_cell(row, col, from);
-    if (drag.phase == toolui::TableScrub::Phase::End && table_value_text(value) != table_value_text(from))
-        set_cell(host, row, col, value);
+    const bool write =
+        drag.phase == toolui::TableScrub::Phase::End && table_value_text(value) != table_value_text(drag_.from);
+    end_drag(host);
+    if (write) set_cell(host, row, col, value);
+    ui.invalidate();
+}
+
+void TablePanel::end_drag(const TableHost& host) {
+    const Drag drag = std::exchange(drag_, {});
+    int row = -1, col = -1;
+    // After a reading the model shows the file already.
+    if (drag.on && host.model && host.model->loaded() && drag.generation == host.generation &&
+        cell_of(*host.model, drag.row, drag.column, row, col))
+        host.model->overlay_cell(row, col, drag.from);
+}
+
+void TablePanel::run_later(Ui& ui) {
+    const std::vector<std::function<void()>> acts = std::exchange(later_, {});
+    const std::function<void()> rename = std::exchange(rename_, nullptr);
+    if (acts.empty() && !rename) return;
+    // An edit that fails is the last one: the next would take its message away.
+    const std::string before = std::exchange(error_, {});
+    ran_ = false;
+    for (const std::function<void()>& act : acts)
+        if (error_.empty()) act();
+    if (rename && error_.empty()) rename();
+    if (!ran_ && error_.empty()) error_ = before;  // nothing was tried: the message stays
     ui.invalidate();
 }
 
@@ -479,12 +508,17 @@ void TablePanel::declare(Ui& ui, const TableHost& host) {
     nodes_.clear();
     lists_.clear();
     menu_.clear();
-    later_ = nullptr;
+    later_.clear();
+    rename_ = nullptr;
+    drag_.told = false;
     rootId_ = ui.child_id("table");
     if (host.path != path_) {
         path_ = host.path;
         opened();
     }
+    // What is being typed in a cell belongs to this file: another one drops it.
+    const std::string outer(ui.edit_target());
+    ui.edit_target(host.path);
     rows_->show(host.model, host.generation, host.marksRevision);
     rows_->set_editable(host.canEdit);
 
@@ -557,12 +591,13 @@ void TablePanel::declare(Ui& ui, const TableHost& host) {
         }
         declare_popups(ui, host);
     }
-    if (later_) {
-        later_();
-        later_ = nullptr;
+    run_later(ui);
+    if (drag_.on && !drag_.told) {  // its row left the screen, or the game runs
+        end_drag(host);
         ui.invalidate();
     }
     ui.close();
+    ui.edit_target(outer);
 }
 
 void TablePanel::declare_toolbar(Ui& ui, const TableHost& host) {
@@ -586,7 +621,7 @@ void TablePanel::declare_toolbar(Ui& ui, const TableHost& host) {
     lists_.emplace_back("tbl:file:", openId + ".list");
     const toolui::DropDownResult picked = toolui::drop_down(ui, "open", which);
     if (picked.changed && picked.value != host.path && host.open)
-        later_ = [&host, value = picked.value] { host.open(value); };
+        later([&host, value = picked.value] { host.open(value); });
 
     const bool ready = loaded && !host.reading;
     const bool any = !selection_.keys.empty();
@@ -595,12 +630,12 @@ void TablePanel::declare_toolbar(Ui& ui, const TableHost& host) {
     auto have = [&](const char* command) { return has && host.hasCommand(command); };
     node("tbl:add", ui.child_id("add"));
     if (button_of(ui, "add", "editor.table.addRow"_k, "editor.table.addRowTip"_k, ready && have("data.add"), waiting))
-        later_ = [this, &ui, &host] { add_row(ui, host); };
+        later([this, &ui, &host] { add_row(ui, host); });
     node("tbl:remove", ui.child_id("remove"));
     if (button_of(ui, "remove", "editor.table.remove"_k, "editor.table.removeTip"_k,
                   ready && any && have("data.remove"), ready ? Text("editor.table.selectRows"_k) : waiting,
                   toolui::ButtonStyle::Danger))
-        later_ = [this, &host] { remove_rows(host); };
+        later([this, &host] { remove_rows(host); });
     node("tbl:rename", ui.child_id("rename"));
     if (button_of(ui, "rename", "editor.table.rename"_k, "editor.table.renameTip"_k,
                   ready && any && have("data.rename_row"), ready ? Text("editor.table.selectRow"_k) : waiting)) {
@@ -640,11 +675,11 @@ void TablePanel::declare_filters(Ui& ui, const TableHost& host) {
     const toolui::TextFieldResult typed = toolui::text_field(ui, "filter", search);
     if (typed.value != filterText_) {
         filterText_ = typed.value;
-        later_ = [&m, text = filterText_] {
+        later([&m, text = filterText_] {
             TableFilter f = m.filter();
             f.text = text;
             m.set_filter(std::move(f));
-        };
+        });
     } else if (m.filter().text != filterText_) {
         TableFilter f = m.filter();
         f.text = filterText_;
@@ -656,19 +691,19 @@ void TablePanel::declare_filters(Ui& ui, const TableHost& host) {
     problems.value = m.filter().problemsOnly ? toolui::CheckState::On : toolui::CheckState::Off;
     node("tbl:problems", ui.child_id("problems"));
     if (const toolui::CheckResult r = toolui::checkbox(ui, "problems", problems); r.changed)
-        later_ = [&m, on = r.checked] {
+        later([&m, on = r.checked] {
             TableFilter f = m.filter();
             f.problemsOnly = on;
             m.set_filter(std::move(f));
-        };
+        });
     if (!m.filter().empty() || !m.sort().empty()) {
         node("tbl:resetview", ui.child_id("reset"));
         if (button_of(ui, "reset", "editor.table.resetView"_k, "editor.table.resetViewTip"_k))
-            later_ = [this, &m] {
+            later([this, &m] {
                 filterText_.clear();
                 m.set_filter({});
                 m.set_sort({});
-            };
+            });
     }
     toolui::CheckboxProps details;
     details.name = "editor.table.details"_k;
@@ -719,9 +754,8 @@ void TablePanel::declare_error(Ui& ui, const TableHost& host) {
         node("tbl:force", ui.child_id("force"));
         if (button_of(ui, "force", "editor.table.force"_k, "editor.table.forceTip"_k, true, {},
                       toolui::ButtonStyle::Danger))
-            later_ = [this, &host, command = forceCommand_, args = forceArgs_] {
-                run(host, once("force"), command, args);
-            };
+            later(
+                [this, &host, command = forceCommand_, args = forceArgs_] { run(host, once("force"), command, args); });
     }
     node("tbl:error:dismiss", ui.child_id("dismiss"));
     if (button_of(ui, "dismiss", "editor.table.dismiss"_k)) {
@@ -813,8 +847,9 @@ void TablePanel::grid_input(Ui& ui, const TableHost& host, const toolui::TableRe
     if (r.headerClicked) {
         const int c = m.column_index(r.headerClicked->column);
         if (c >= 0 && !m.is_list(c))
-            later_ = [&m, name = r.headerClicked->column,
-                      add = (r.headerClicked->modifiers & toolui::mods::kShift) != 0] { m.toggle_sort(name, add); };
+            later([&m, name = r.headerClicked->column, add = (r.headerClicked->modifiers & toolui::mods::kShift) != 0] {
+                m.toggle_sort(name, add);
+            });
     }
     if (r.headerContext && m.column_index(*r.headerContext) >= 0) {
         const int c = m.column_index(*r.headerContext);
@@ -836,9 +871,9 @@ void TablePanel::grid_input(Ui& ui, const TableHost& host, const toolui::TableRe
             const auto to = std::find(order.begin(), order.end(), moved) - order.begin();
             if (to > 0 && order[0] == names[0]) {
                 const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
-                later_ = [this, &host, args = Json::object({{"table", table}, {"column", moved}, {"to", int(to)}})] {
+                later([this, &host, args = Json::object({{"table", table}, {"column", moved}, {"to", int(to)}})] {
                     run(host, once("movecol"), "data.move_column", args);
-                };
+                });
             }
             break;
         }
@@ -848,14 +883,14 @@ void TablePanel::grid_input(Ui& ui, const TableHost& host, const toolui::TableRe
         int row = -1, col = -1;
         if (cell_of(m, r.renamed->key, column, row, col)) {
             if (col == 0)
-                later_ = [this, &host, from = r.renamed->key, to = r.renamed->value] { rename_row(host, from, to); };
+                rename_ = [this, &host, from = r.renamed->key, to = r.renamed->value] { rename_row(host, from, to); };
             else
-                later_ = [this, &host, row, col, text = r.renamed->value] { type_cell(host, row, col, text); };
+                later([this, &host, row, col, text = r.renamed->value] { type_cell(host, row, col, text); });
         }
     }
-    if (r.pasted) later_ = [this, &host, text = *r.pasted] { paste(host, text); };
-    if (!r.remove.empty()) later_ = [this, &host] { clear_cells(host); };
-    if (r.scrub) later_ = [this, &ui, &host, drag = *r.scrub] { scrub(ui, host, drag); };
+    if (r.pasted) later([this, &host, text = *r.pasted] { paste(host, text); });
+    if (!r.remove.empty()) later([this, &host] { clear_cells(host); });
+    if (r.scrub) later([this, &ui, &host, drag = *r.scrub] { scrub(ui, host, drag); });
     if (r.activated) {
         int row = -1, col = -1;
         const std::string column = selection_.column;
@@ -865,13 +900,13 @@ void TablePanel::grid_input(Ui& ui, const TableHost& host, const toolui::TableRe
         if (type == TableColumnType::Bool) {
             const Json value = m.cell_value(row, col);
             const bool on = value.is_boolean() && value.get<bool>();
-            later_ = [this, &host, row, col, on] { set_cell(host, row, col, Json(!on)); };
+            later([this, &host, row, col, on] { set_cell(host, row, col, Json(!on)); });
         } else if (type == TableColumnType::Enum || type == TableColumnType::Asset || type == TableColumnType::Row) {
             open(Pop::Choice, cell, *r.activated, column);
             ui.invalidate();
         } else if (type == TableColumnType::List) {
             open(Pop::List, cell, *r.activated, column);
-            listValue_ = m.cell_value(row, col);
+            listValue_ = listFrom_ = m.cell_value(row, col);
             if (!listValue_.is_array()) listValue_ = Json::array();
             ui.invalidate();
         }
@@ -922,7 +957,7 @@ void TablePanel::declare_cell(Ui& ui, const TableHost& host, const toolui::CellI
         box.enabled = host.canEdit;
         if (const toolui::CheckResult r = toolui::checkbox(ui, "check", box); r.changed) {
             pick();
-            later_ = [this, &host, row, col, on = r.checked] { set_cell(host, row, col, Json(on)); };
+            later([this, &host, row, col, on = r.checked] { set_cell(host, row, col, Json(on)); });
         }
         return;
     }
@@ -943,7 +978,7 @@ void TablePanel::declare_cell(Ui& ui, const TableHost& host, const toolui::CellI
             const bool alpha = (value.is_string() && value.get<std::string>().size() > 7) || r.value.a < 1.0f;
             const Json next = table_rgba_to_color(rgba, alpha);
             if (r.committed)
-                later_ = [this, &host, row, col, next] { set_cell(host, row, col, next); };
+                later([this, &host, row, col, next] { set_cell(host, row, col, next); });
             else
                 m.overlay_cell(row, col, next);
         }
@@ -958,7 +993,7 @@ void TablePanel::declare_cell(Ui& ui, const TableHost& host, const toolui::CellI
                 ui.drop_verdict(toolui::drop_accept());
                 if (over.dropped) {
                     pick();
-                    later_ = [this, &host, row, col, path] { set_cell(host, row, col, Json(path)); };
+                    later([this, &host, row, col, path] { set_cell(host, row, col, Json(path)); });
                 }
             } else {
                 ui.drop_verdict(
@@ -1053,7 +1088,7 @@ void TablePanel::declare_side(Ui& ui, const TableHost& host) {
                       Text("editor.table.refreshTip"_k, Json{{"path", host.path}}),
                       host.scan != TableHost::Scan::Running, "editor.table.scanning"_k) &&
             host.scanUsedBy)
-            later_ = [&host] { host.scanUsedBy(true); };
+            later([&host] { host.scanUsedBy(true); });
         if (host.scan == TableHost::Scan::Running || host.scan == TableHost::Scan::NotAsked) {
             text_line(ui, "scanning", "editor.table.scanning"_k);
         } else if (host.scan == TableHost::Scan::Failed) {
@@ -1095,6 +1130,14 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
     const std::string table = m->doc().file.empty() ? m->doc().name : m->doc().file;
     const int column = popColumn_.empty() ? -1 : m->column_index(popColumn_);
     const int row = popRow_.empty() ? -1 : m->doc().row_index(popRow_);
+    // The file was read again and holds another value: applying what was typed over the one before would undo it.
+    if ((pop_ == Pop::List && m->cell_value(row, column) != listFrom_) ||
+        (pop_ == Pop::EditColumn && m->column_json(column) != columnFrom_)) {
+        close_pop();
+        note_ = "The file changed: open it again to edit what it holds now.";
+        ui.invalidate();
+        return;
+    }
     auto done = [this] {
         close_pop();
         toGrid_ = true;
@@ -1130,7 +1173,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                     button_of(ui, "apply", "editor.table.renameApply"_k, {}, !renameTo_.empty() && renameTo_ != popRow_,
                               "editor.table.newId"_k, toolui::ButtonStyle::Primary);
                 if (apply || (r.submitted && renameTo_ != popRow_)) {
-                    later_ = [this, &host, from = popRow_, to = renameTo_] { rename_row(host, from, to); };
+                    rename_ = [this, &host, from = popRow_, to = renameTo_] { rename_row(host, from, to); };
                     done();
                 }
             });
@@ -1156,7 +1199,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                                              "editor.table.columnName"_k, toolui::ButtonStyle::Primary);
                 if (apply || (r.submitted && columnText_ != popColumn_ && !columnText_.empty())) {
                     const Json args = Json::object({{"table", table}, {"column", popColumn_}, {"to", columnText_}});
-                    later_ = [this, &host, args] { run(host, once("renamecol"), "data.rename_column", args); };
+                    later([this, &host, args] { run(host, once("renamecol"), "data.rename_column", args); });
                     done();
                 }
             });
@@ -1207,12 +1250,12 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                     if (adding) {
                         Json args = Json::object({{"table", table}, {"column", parsed}});
                         if (column >= 0) args["after"] = popColumn_;
-                        later_ = [this, &host, args] {
+                        later([this, &host, args] {
                             if (run(host, once("addcol"), "data.add_column", args)) {
                                 close_pop();
                                 toGrid_ = true;
                             }
-                        };
+                        });
                         return;
                     }
                     Json after = parsed;
@@ -1227,12 +1270,12 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                     }
                     const Json args =
                         Json::object({{"table", table}, {"column", popColumn_}, {"spec", diff}, {"convert", convert_}});
-                    later_ = [this, &host, args] {
+                    later([this, &host, args] {
                         if (run(host, once("editcol"), "data.set_column", args)) {
                             close_pop();
                             toGrid_ = true;
                         }
-                    };
+                    });
                 });
             break;
         }
@@ -1254,7 +1297,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
             const toolui::DialogResult r = toolui::dialog(ui, "removecol", props);
             if (r.chosen == "remove") {
                 const Json args = Json::object({{"table", table}, {"column", popColumn_}});
-                later_ = [this, &host, args] { run(host, once("removecol"), "data.remove_column", args); };
+                later([this, &host, args] { run(host, once("removecol"), "data.remove_column", args); });
                 done();
             } else if (!r.chosen.empty()) {
                 done();
@@ -1274,7 +1317,7 @@ void TablePanel::declare_choice(Ui& ui, const TableHost& host, int row, int colu
     const TableColumn& col = m.doc().columns[std::size_t(column)];
     const std::string current = m.cell_text(row, column);
     auto take = [this, &host, row, column](const Json& value) {
-        later_ = [this, &host, row, column, value] { set_cell(host, row, column, value); };
+        later([this, &host, row, column, value] { set_cell(host, row, column, value); });
         close_pop();
         toGrid_ = true;
     };
@@ -1440,7 +1483,7 @@ void TablePanel::declare_list(Ui& ui, const TableHost& host, int row, int column
     ui.row("list-actions", wrapping_row());
     node("tbl:list:apply", ui.child_id("apply"));
     if (button_of(ui, "apply", "editor.table.apply"_k, {}, true, {}, toolui::ButtonStyle::Primary)) {
-        later_ = [this, &host, row, column, value = listValue_] { set_cell(host, row, column, value); };
+        later([this, &host, row, column, value = listValue_] { set_cell(host, row, column, value); });
         close_pop();
         toGrid_ = true;
     }
@@ -1464,11 +1507,11 @@ void TablePanel::declare_column_menu(Ui& ui, const TableHost& host, int column) 
     };
     auto sort_item = [&](const char* key, const Text& text, std::optional<bool> descending) {
         if (!button_of(ui, key, text, {}, !list, {}, toolui::ButtonStyle::Plain, true)) return;
-        later_ = [&m, name, descending] {
+        later([&m, name, descending] {
             std::vector<TableSortKey> keys;
             if (descending) keys.push_back({name, *descending});
             m.set_sort(std::move(keys));
-        };
+        });
         close();
     };
     sort_item("asc", "editor.table.sortAsc"_k, false);
@@ -1489,7 +1532,7 @@ void TablePanel::declare_column_menu(Ui& ui, const TableHost& host, int column) 
             f.columns.erase(name);
         else
             f.columns[name] = typed.value;
-        later_ = [&m, f = std::move(f)] { m.set_filter(f); };
+        later([&m, f = std::move(f)] { m.set_filter(f); });
     }
     auto item = [&](const char* key, const Text& text, const char* command, bool allowed, toolui::ButtonStyle style) {
         const bool have = host.hasCommand && host.hasCommand(command);
@@ -1502,7 +1545,7 @@ void TablePanel::declare_column_menu(Ui& ui, const TableHost& host, int column) 
     };
     auto move = [&](int to) {
         const Json args = Json::object({{"table", table}, {"column", name}, {"to", to}});
-        later_ = [this, &host, args] { run(host, once("movecol"), "data.move_column", args); };
+        later([this, &host, args] { run(host, once("movecol"), "data.move_column", args); });
         close();
     };
     const std::string anchor = popAnchor_;
@@ -1522,6 +1565,7 @@ void TablePanel::declare_column_menu(Ui& ui, const TableHost& host, int column) 
         columnEditor_.set_text(spec.dump(2));
         convert_ = true;
         open(Pop::EditColumn, anchor, {}, name);
+        columnFrom_ = m.column_json(column);
         ui.invalidate();
     }
     if (item("left", "editor.table.moveLeft"_k, "data.move_column", column > 1, toolui::ButtonStyle::Plain))
@@ -1612,7 +1656,7 @@ void TablePanel::declare_bulk(Ui& ui, const TableHost& host) {
     if (!button_of(ui, "apply", Text("editor.table.bulkApply"_k, Json{{"count", count}}), {}, count > 0,
                    "editor.table.selectRows"_k, toolui::ButtonStyle::Primary))
         return;
-    later_ = [this, &host] {
+    later([this, &host] {
         TableModel& model = *host.model;
         const int at = model.column_index(bulkColumn_);
         if (at < 0) return;
@@ -1649,7 +1693,7 @@ void TablePanel::declare_bulk(Ui& ui, const TableHost& host) {
             close_pop();
             toGrid_ = true;
         }
-    };
+    });
 }
 
 void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
@@ -1662,9 +1706,9 @@ void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
     if (fresh_) ui.set_focus(ui.child_id("path"));
     csvPath_ = toolui::text_field(ui, "path", path).value;
     if (button_of(ui, "browse", "editor.table.browse"_k) && host.pickCsv)
-        later_ = [this, &host] {
+        later([this, &host] {
             if (std::string picked = host.pickCsv(); !picked.empty()) csvPath_ = std::move(picked);
-        };
+        });
     toolui::ChoiceProps mode;
     mode.name = "editor.table.importMode"_k;
     mode.tooltip = "editor.table.importModeTip"_k;
@@ -1690,9 +1734,9 @@ void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
                   "editor.table.csvPath"_k, csvReplace_ ? toolui::ButtonStyle::Danger : toolui::ButtonStyle::Plain)) {
         const Json args =
             Json::object({{"table", table}, {"file", csvPath_}, {"mode", csvReplace_ ? "replace" : "merge"}});
-        later_ = [this, &host, args, file = csvPath_] {
+        later([this, &host, args, file = csvPath_] {
             if (run(host, once("import"), "data.import_csv", args)) note_ = "Imported " + file + ".";
-        };
+        });
         close_pop();
         toGrid_ = true;
     }
@@ -1700,9 +1744,9 @@ void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
     if (button_of(ui, "export", "editor.table.export"_k, "editor.table.exportTip"_k, !csvPath_.empty(),
                   "editor.table.csvPath"_k)) {
         const Json args = Json::object({{"table", table}, {"file", csvPath_}});
-        later_ = [this, &host, args, file = csvPath_] {
+        later([this, &host, args, file = csvPath_] {
             if (run(host, once("export"), "data.export_csv", args)) note_ = "Wrote " + file + ".";
-        };
+        });
         close_pop();
         toGrid_ = true;
     }

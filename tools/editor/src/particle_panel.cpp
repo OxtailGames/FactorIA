@@ -228,6 +228,7 @@ void ParticlePanel::remove_parts(const ParticleHost& host, const std::vector<int
 
 void ParticlePanel::declare(toolui::Ui& ui, const ParticleHost& host) {
     nodes_.clear();
+    after_.clear();
     rootId_ = ui.child_id("particles");
     const Rect last = ui.last_rect(rootId_);
     toolui::NodeDesc root;
@@ -286,6 +287,12 @@ void ParticlePanel::declare(toolui::Ui& ui, const ParticleHost& host) {
         toolui::splitter(
             ui, stacked ? "stack" : "split", split, [&] { declare_preview(ui, host); },
             [&] { declare_side(ui, host); });
+    }
+    // The fields of the part shown are declared by now: what was typed in one is written, in that part.
+    if (!after_.empty()) {
+        for (const std::function<void()>& act : after_) act();
+        after_.clear();
+        ui.invalidate();
     }
     ui.close();
 }
@@ -477,15 +484,16 @@ void ParticlePanel::declare_timeline(toolui::Ui& ui, const ParticleHost& host) {
     if (r.changed) {
         const int i = index_of_key(clipSelection_.cursor);
         if (i >= 0 && clipSelection_.contains(clipSelection_.cursor)) {
-            s.selectedPart = synced_ = i;
-            partSelection_.select(std::to_string(i));
+            after_.push_back([this, &s, i] {
+                s.selectedPart = synced_ = i;
+                partSelection_.select(std::to_string(i));
+            });
         }
     }
     if (!r.remove.empty()) {
         std::vector<int> gone;
         for (const std::string& key : r.remove) gone.push_back(index_of_key(key));
-        remove_parts(host, gone);
-        ui.invalidate();
+        after_.push_back([this, &host, gone = std::move(gone)] { remove_parts(host, gone); });
     }
 }
 
@@ -661,15 +669,13 @@ void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
     if (picked.changed) {
         const int i = index_of_key(partSelection_.cursor);
         if (i >= 0 && partSelection_.contains(partSelection_.cursor)) {
-            s.selectedPart = i;
-            ui.invalidate();
+            after_.push_back([&s, i] { s.selectedPart = i; });
         }
     }
     if (!picked.remove.empty()) {
         std::vector<int> gone;
         for (const std::string& key : picked.remove) gone.push_back(index_of_key(key));
-        remove_parts(host, gone);
-        ui.invalidate();
+        after_.push_back([this, &host, gone = std::move(gone)] { remove_parts(host, gone); });
     }
 
     ui.row("part-actions", row_layout());
@@ -687,11 +693,12 @@ void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
     };
     const Text why = !editable ? Text("editor.particle.stopFirst"_k) : Text("editor.particle.full"_k);
     const auto add = [&](const char* type, const std::string& what) {
-        const ParticleEditOutcome out =
-            m.add_item("/parts", ParticleModel::starter_part(type, what), -1, std::string("Add ") + type);
-        host.edited(out);
-        if (out.ok) s.selectedPart = int(m.parts().size()) - 1;
-        ui.invalidate();
+        after_.push_back([&m, &s, &host, type, what] {
+            const ParticleEditOutcome out =
+                m.add_item("/parts", ParticleModel::starter_part(type, what), -1, std::string("Add ") + type);
+            host.edited(out);
+            if (out.ok) s.selectedPart = int(m.parts().size()) - 1;
+        });
     };
     const bool room = editable && !full;
     const auto plus = toolui::Icon::Add;
@@ -715,10 +722,11 @@ void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
     const bool some = sel >= 0 && sel < int(parts.size());
     const Text notNow = editable ? Text("editor.particle.pickPart"_k) : Text("editor.particle.stopFirst"_k);
     const auto move = [&](int to, const char* label) {
-        const ParticleEditOutcome out = m.move_item("/parts", sel, to, label);
-        host.edited(out);
-        if (out.ok) s.selectedPart = to;
-        ui.invalidate();
+        after_.push_back([&m, &s, &host, sel, to, label] {
+            const ParticleEditOutcome out = m.move_item("/parts", sel, to, label);
+            host.edited(out);
+            if (out.ok) s.selectedPart = to;
+        });
     };
     if (button("up", "pt:part_up", "editor.particle.up"_k, std::nullopt, "editor.particle.upTip"_k,
                editable && some && sel > 0, notNow))
@@ -728,8 +736,7 @@ void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
         move(sel + 1, "Move part down");
     if (button("remove", "pt:part_remove", "editor.particle.remove"_k, toolui::Icon::Remove,
                "editor.particle.removeTip"_k, editable && some, notNow)) {
-        remove_parts(host, {sel});
-        ui.invalidate();
+        after_.push_back([this, &host, sel] { remove_parts(host, {sel}); });
     }
     ui.close();
 }

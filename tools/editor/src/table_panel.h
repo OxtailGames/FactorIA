@@ -143,6 +143,9 @@ private:
     void paste(const TableHost& host, const std::string& text);
     void clear_cells(const TableHost& host);
     void scrub(toolui::Ui& ui, const TableHost& host, const toolui::TableScrub& drag);
+    void end_drag(const TableHost& host);  // the cell shows what it held
+    void later(std::function<void()> act) { later_.push_back(std::move(act)); }
+    void run_later(toolui::Ui& ui);
     void open(Pop pop, std::string anchor, const std::string& row = {}, const std::string& column = {});
     void close_pop();
     // The document rows of the selected keys, in view order, and the range of selected columns.
@@ -165,7 +168,11 @@ private:
     std::string rootId_, gridId_;
     bool focused_ = false, wantsFocus_ = false, toGrid_ = false;
     std::uint64_t presses_ = 0;
-    std::function<void()> later_;  // what changes the model: after everything was declared
+    // What changes the model, after everything was declared, in the order it was asked for; a rename of a row is last:
+    // the others name the row as it was.
+    std::vector<std::function<void()>> later_;
+    std::function<void()> rename_;
+    bool ran_ = false;  // a command ran since run_later() began
 
     // Messages.
     std::string error_, note_;
@@ -191,8 +198,15 @@ private:
     bool bulkClear_ = false, bulkCells_ = false;
     std::string csvPath_;
     bool csvReplace_ = false;
-    Json listValue_;
-    Json scrubFrom_;  // the number a drag started at
+    Json listValue_, listFrom_;  // the entries being edited, and the cell when the popup opened
+    Json columnFrom_;            // the definition the text of the edit column popup was made of
+    // The number being dragged. Told of again in every build of the drag: one that is not, is over.
+    struct Drag {
+        bool on = false, told = false;
+        std::string row, column;
+        std::uint64_t generation = 0;
+        Json from;  // what the cell held, null when nothing
+    } drag_;
 
     // The lists of the popups and of the toolbar.
     std::vector<toolui::DropOption> fileOptions_;

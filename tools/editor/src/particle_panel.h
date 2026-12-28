@@ -113,6 +113,8 @@ private:
     int synced_ = -2;            // the part the two selections were last given
     std::string fieldFilter_, rootId_, canvasId_, timelineId_, filesListId_, scrollId_;
     bool wantsFocus_ = false;
+    // What was pressed that changes the parts or picks another: done once the fields of the part shown were declared.
+    std::vector<std::function<void()>> after_;
 };
 
 }  // namespace fa::editor

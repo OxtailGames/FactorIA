@@ -305,3 +305,144 @@ TEST_CASE("the Table panel: the field of a popup opened from the column menu tak
     CHECK(w.edits[0].command == "data.rename_column");
     CHECK(w.edits[0].args["to"] == "cost");
 }
+
+// Presses the cell and moves the pointer `by` across it, still down.
+static void hold_drag(Window& w, const std::string& row, const std::string& column, float by) {
+    const toolui::Node* n = w.cell(row, column);
+    REQUIRE(n);
+    const float x = n->rect.x + 20.0f, y = n->rect.y + n->rect.h * 0.5f;
+    w.time += 2.0;
+    w.send(InputEvent::move(x, y, w.time));
+    w.send(InputEvent::down(x, y, w.time));
+    for (int i = 1; i <= 4; ++i) w.send(InputEvent::move(x + by * float(i) / 4.0f, y, w.time + 0.05 * i));
+}
+
+TEST_CASE("the Table panel: a cell being typed in is dropped when another file is shown") {
+    Window w;
+    w.open(4, 3);
+    w.click_cell("r1", "n0");
+    w.type("42");
+    CHECK(w.edits.empty());
+    const auto second = std::make_shared<TableModel>();
+    REQUIRE(second->load_text(table_text(4, 3), "assets/data/b.table.json").ok());
+    w.model = second;
+    w.host.model = second;
+    w.host.path = "assets/data/b.table.json";
+    ++w.host.generation;
+    w.settle();
+    w.press(UiKey::Enter);
+    w.click_cell("r2", "n1");
+    CHECK(w.edits.empty());
+}
+
+TEST_CASE("the Table panel: a number drag that ends early leaves the cell as it was") {
+    Window w;
+    w.open(200, 3);
+    TableModel& m = *w.model;
+    const int column = 2;  // n0, after id and kind
+    REQUIRE(m.cell_value(1, column) == 1);
+
+    hold_drag(w, "r1", "n0", 100.0f);
+    REQUIRE(m.cell_value(1, column) != 1);
+
+    SUBCASE("released: one edit with the value shown") {
+        const Json shown = m.cell_value(1, column);
+        const toolui::Node* n = w.cell("r1", "n0");
+        w.send(InputEvent::up(n->rect.x + 120.0f, n->rect.y + n->rect.h * 0.5f, w.time + 1.0));
+        w.settle();
+        REQUIRE(w.edits.size() == 1);
+        CHECK(w.edits[0].args["value"] == shown);
+    }
+    SUBCASE("the game starts") {
+        w.host.canEdit = false;
+        w.settle();
+        CHECK(m.cell_value(1, column) == 1);
+        CHECK(w.edits.empty());
+    }
+    SUBCASE("its row leaves the screen") {
+        w.host.canEdit = true;
+        m.set_filter([] {
+            fa::editor::TableFilter f;
+            f.text = "r150";
+            return f;
+        }());
+        w.settle();
+        CHECK(m.cell_value(1, column) == 1);
+        CHECK(w.edits.empty());
+    }
+    SUBCASE("the file is read again: the drag goes on from what the file holds now") {
+        std::string text = table_text(200, 3);
+        const std::size_t at = text.find(R"({"id":"r1","n0":1,)");
+        REQUIRE(at != std::string::npos);
+        text.replace(at, 18, R"({"id":"r1","n0":50,)");
+        REQUIRE(m.load_text(text, kPath).ok());
+        ++w.host.generation;
+        w.settle();
+        w.press(UiKey::Escape);
+        CHECK(m.cell_value(1, column) == 50);
+        CHECK(w.edits.empty());
+    }
+}
+
+TEST_CASE("the Table panel: a cancelled drag over an empty cell leaves it empty") {
+    Window w;
+    std::string text = table_text(4, 3);
+    const std::size_t at = text.find(R"({"id":"r1","n0":1,)");
+    REQUIRE(at != std::string::npos);
+    text.replace(at, 18, R"({"id":"r1",)");
+    REQUIRE(w.model->load_text(text, kPath).ok());
+    w.host.model = w.model;
+    w.host.generation = 1;
+    w.panel.opened();
+    w.settle();
+    const Json before = w.model->cell_value(1, 2);
+    hold_drag(w, "r1", "n0", 100.0f);
+    REQUIRE(w.model->cell_value(1, 2) != before);
+    w.press(UiKey::Escape);
+    CHECK(w.model->cell_value(1, 2) == before);
+    CHECK(w.edits.empty());
+}
+
+TEST_CASE("the Table panel: the text of a column's definition closes when the file holds another one") {
+    Window w;
+    w.open(4, 3);
+    const toolui::Node* head = w.shell->ui().find(w.panel.grid_id() + "/header/~scroll/n0");
+    REQUIRE(head);
+    const float x = head->rect.x + head->rect.w * 0.5f, y = head->rect.y + head->rect.h * 0.5f;
+    w.time += 2.0;
+    w.send(InputEvent::move(x, y, w.time));
+    w.send(InputEvent::down(x, y, w.time, toolui::PointerButton::Secondary));
+    w.send(InputEvent::up(x, y, w.time + 0.05, toolui::PointerButton::Secondary));
+    w.settle();
+    w.click("tbl:colmenu:editcol");
+    REQUIRE(w.panel.pop() == TablePanel::Pop::EditColumn);
+
+    // Read again with the same column: what was typed stays.
+    REQUIRE(w.model->load_text(table_text(6, 3), kPath).ok());
+    ++w.host.generation;
+    w.settle();
+    CHECK(w.panel.pop() == TablePanel::Pop::EditColumn);
+
+    std::string text = table_text(6, 3);
+    const std::string was = R"({"name":"n0","type":"int"})";
+    const std::size_t at = text.find(was);
+    REQUIRE(at != std::string::npos);
+    text.replace(at, was.size(), R"({"name":"n0","type":"int","max":500})");
+    REQUIRE(w.model->load_text(text, kPath).ok());
+    ++w.host.generation;
+    w.settle();
+    CHECK(w.panel.pop() == TablePanel::Pop::None);
+    CHECK(w.edits.empty());
+}
+
+TEST_CASE("the Table panel: typing in a cell and pressing a button do both, in that order") {
+    Window w;
+    w.open(4, 3);
+    w.click_cell("r1", "n0");
+    w.type("42");
+    w.click("tbl:add");
+    REQUIRE(w.edits.size() == 2);
+    CHECK(w.edits[0].command == "data.set");
+    CHECK(w.edits[0].args["value"] == 42);
+    CHECK(w.edits[1].command == "data.add");
+}

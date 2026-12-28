@@ -286,4 +286,34 @@ TEST_CASE("the Particles panel: a number typed in a field and its reset button a
     CHECK(r.file()["parts"][0]["emitter"].contains("speed"));
 }
 
+TEST_CASE("the Particles panel: what is being typed is written in its part when another one is picked") {
+    Rig r;
+    r.make();
+    r.pause();
+    r.click("pt:add_light");
+    r.click("pt:part:1");
+    r.click("pt:part:0");
+    REQUIRE(r.fx().play.selectedPart == 0);
+    const std::size_t parts = r.file()["parts"].size();
+    const std::size_t undos = r.ed->undo_depth();
+    r.click("pt:/parts/0/emitter/speed");
+    r.clock += 0.5;
+    r.send(InputEvent::key_down(toolui::UiKey::A,
+                                r.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl, r.clock));
+    r.send(InputEvent::typed("7", r.clock + 0.1));
+
+    std::size_t steps = 1;
+    int shown = 1;
+    SUBCASE("on the timeline") { r.click_clip(1); }
+    SUBCASE("in the list of parts") { r.click("pt:part:1"); }
+    SUBCASE("a new part") {
+        r.click("pt:add_sound");
+        steps = 2;
+        shown = int(parts);
+    }
+    CHECK(r.fx().play.selectedPart == shown);
+    CHECK(r.file()["parts"][0]["emitter"]["speed"] == Json(7));
+    CHECK(r.ed->undo_depth() == undos + steps);
+}
+
 }  // namespace fa::editor
