@@ -273,7 +273,7 @@ void open_curves(Rig& r) {
     for (const double t : {1.0, 2.0, 3.0}) u.selection.insert(make_key_id(0, t));
     r.settle();
     REQUIRE(r.node("anim:curvearea"));
-    r.ed->shell_->ui().set_focus(r.node("anim:curvearea")->id + "/view");
+    r.ed->shell_->ui().set_focus(std::string(r.node("anim:curvearea")->id) + "/view");
     r.settle();
 }
 
@@ -323,7 +323,7 @@ TEST_CASE("the Animation panel: the curves plan nothing while still, add a key a
     CHECK(r.panel().curve_selections() == named);
     CHECK(r.still());
 
-    r.ed->shell_->ui().set_focus(r.node("anim:curvearea")->id + "/view");
+    r.ed->shell_->ui().set_focus(std::string(r.node("anim:curvearea")->id) + "/view");
     r.ed->anim_set_playhead(2.5);
     r.settle();
     const std::size_t depth = r.ed->undo_depth();
