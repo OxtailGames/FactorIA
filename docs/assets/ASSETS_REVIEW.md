@@ -240,7 +240,7 @@ Show the sheet, ask the person for ONE number, then `assets.pick {"slot":"assets
   that have one as suggestions.
 - Until the pick the candidates are files under `assets/`, so an export would ship them: pick (or delete them) before exporting.
 
-Never pick for the person. The editor's Review window answers these sheets with the same call, `assets.pick {"sheet":..., "n":..., "slot":...}`,
+Never pick for the person. The editor (AI > Review...) answers these sheets with the same call, `assets.pick {"sheet":..., "n":..., "slot":...}`,
 for every sheet whose `meta.kind` is `"assetCandidates"`.
 
 ### Checking art: assets.check_art

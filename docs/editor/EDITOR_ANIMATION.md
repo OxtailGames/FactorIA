@@ -52,7 +52,7 @@ again by itself when it changes on disk and no gesture is running; the undo step
   number knobs. It runs `model.edit bind` (one undo step).
 - **Variants.** **Variants...** opens a form: how many (1 to 24), the seed, which knobs vary (a number knob is drawn in its range, a text knob among its choices, a switch only when ticked)
   and whether to replace the files of an earlier run. **Make variants** runs `model.variants` on the document as it is on disk (every edit is already written), then `review.sheet` on the
-  result, each in a child `factoria` process so the editor never waits (the project switch and Cancel stop it), and opens the sheet in the Review window; picking a variant there bakes it.
+  result, each in a child `factoria` process so the editor never waits (the project switch and Cancel stop it), and opens the sheet in the assistant's panel (EDITOR_REVIEW.md, "Review sheets"); picking a variant there bakes it.
   Without a `factoria` executable next to the editor (or `FA_FACTORIA_EXE`) the form says so instead of running.
 - **Compare with reference.** **Compare with reference...** (above the picture of the model) measures the model against a picture of the project
   (`model.compare_reference`, [MODELING_GAME.md](../modeling/MODELING_GAME.md), "Compare with a reference picture"). Pick the picture (type its path, drop a file from the Project panel, or use the
@@ -96,7 +96,7 @@ pictures, and both panes stay made for the same state of the view. It is in the 
 
 Section M6 covers the knobs and variants: a kit document with a `width` knob, its slider dragged (the view follows, one undo step when it is let go, Undo and Redo), a bound
 parameter shown with the knob and Unbind as one undo step, a knob added with the form and removed (refused while a node uses it), and Make variants running in a child
-`factoria` into the Review window (without a `factoria` executable it checks the form's message).
+`factoria` into the review sheets of the assistant's panel (without a `factoria` executable it checks the form's message).
 
 ## Particles panel
 
