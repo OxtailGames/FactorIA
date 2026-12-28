@@ -1,5 +1,5 @@
-// The Set Up This Computer window's logic (File > Set Up This Computer..., the "Set up" buttons of the Export and Platform
-// settings windows): which setup fixes which export row, one install on a worker thread with its progress, the license
+// The logic of the Set up this computer page (File > Set Up This Computer..., the "Set up" buttons of the Export window and the
+// platform pages): which setup fixes which export row, one install on a worker thread with its progress, the license
 // text of the Android SDK, and the cached status the UI shows.
 //
 // Everything here is plain logic over fa/tooling/setup.h: no ImGui, no Editor, no window. setup_panel.cpp only draws it, and
@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <future>
 #include <mutex>
@@ -113,6 +114,7 @@ public:
     double fraction() const;            // 0..1 from the latest line's percentage; -1 = this step has none (a marquee)
     std::vector<std::string> recent_lines() const;  // the last lines (at most kMaxLines), oldest first
     static constexpr size_t kMaxLines = 200;
+    std::uint64_t line_count() const;           // every line kept so far, also the ones that have left recent_lines()
     SetupInstallOptions options() const;        // of the running or last install
     std::optional<SetupOutcome> take_result();  // the finished install's outcome, once; nullopt while it runs
     void wait();                                // blocks until the running install is done
@@ -124,6 +126,7 @@ private:
     mutable std::mutex mu_;
     std::optional<SetupOutcome> result_;
     std::deque<std::string> lines_;
+    std::uint64_t lineCount_ = 0;
     int percent_ = -1;
     SetupInstallOptions options_;
 };

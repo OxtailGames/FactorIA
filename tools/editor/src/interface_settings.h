@@ -1,7 +1,8 @@
 // The switches of the editor's interface: the theme, the scale, whether buttons keep their names, motion, Play in the
 // whole window and drawing on demand. The theme and the scale are the person's, kept in the user's folder; the others
 // are the project's, kept with the frame's layout (toolui::LayoutStore::settings). A value out of range in either file
-// goes to its default. The dialog that changes them is declared here, with the toolkit.
+// goes to its default. The Interface page of the Settings window
+// changes them (settings_interface_page.h).
 #pragma once
 
 #include <cstdint>
@@ -11,7 +12,6 @@
 
 #include "fa/core/json.h"
 #include "fa/core/types.h"
-#include "fa/toolui/tree.h"
 
 namespace fa::editor {
 
@@ -27,7 +27,7 @@ struct InterfaceSettings {
     bool reduceMotion = false;  // besides the system's own setting
     bool playFullWindow = true;
     bool drawOnDemand = true;
-    // What the Log keeps of what was logged, the oldest dropped first (a person's, no control of their own: the file).
+    // What the Log keeps of what was logged, the oldest dropped first (a person's: kept in their file).
     int logLines = 200'000;
     int logMemoryMb = 64;
     bool operator==(const InterfaceSettings&) const = default;
@@ -46,16 +46,9 @@ inline constexpr const char* kPersonSettingsFile = "editor_interface.json";
 // `settings` had and adds a sentence to `warnings`.
 void read_person_settings(const std::filesystem::path& file, InterfaceSettings& settings,
                           std::vector<std::string>& warnings);
-// Writes the two; what else the file holds stays.
+// Writes the theme and the scale, and the log's two when they are not what they were; what else the file holds stays.
 // `before`: writes only what differs from it, so two editors open at once do not undo each other's choice.
 Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings,
                                    const InterfaceSettings* before = nullptr);
-
-struct InterfaceDialogResult {
-    bool changed = false;  // `settings` has another value
-    bool closed = false;   // Done or Escape: declare it no more
-};
-// The dialog, while it is open: declared last of the window. What is chosen is in `settings` at once.
-InterfaceDialogResult declare_interface_settings(toolui::Ui& ui, InterfaceSettings& settings);
 
 }  // namespace fa::editor

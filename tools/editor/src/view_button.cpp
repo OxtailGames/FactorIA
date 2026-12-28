@@ -110,8 +110,8 @@ const std::vector<menus::Item>& Editor::view_items() {
     toggle("overlay", say("editor.view.overlay"_k), showOverlay_, "menu:overlay");
     toggle("effects", say("editor.view.effects"_k), animateFx_, "menu:animate-fx")->tooltip =
         say("editor.view.effectsTip"_k);
-    toggle("onDemand", say("editor.settings.onDemand"_k), drawOnDemand_, "menu:draw-on-demand")->tooltip =
-        say("editor.settings.onDemandTip"_k);
+    toggle("onDemand", say("editor.settings.row.interface.onDemand"_k), drawOnDemand_, "menu:draw-on-demand")->tooltip =
+        say("editor.settings.doc.interface.onDemand"_k);
     {
         // One radio item per view of the renderer's own list (the names render.debug_view takes), Lit first.
         menus::Item views;

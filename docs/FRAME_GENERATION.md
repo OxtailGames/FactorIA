@@ -121,12 +121,12 @@ only); a row is false with the provider's reason while no provider is there or t
 
 ## In the editor and the menu kit
 
-- **Editor.** Panels > Graphics has a **Frame generation** group: the **Mode** combo (off, auto, dlss, fsr, xess; a mode whose
+- **Editor.** File > Graphics Settings... (the Graphics page of the Settings window) has a **Frame generation** group: the **Mode** combo (off, auto, dlss, fsr, xess; a mode whose
   `render.supports` row is false is greyed out and its reason is the tooltip), the **Minimum base fps** slider (greyed out while the
   mode is off) and Save / Revert of `render.frameGeneration` in `factoria.json`. Under them it says what the mode does here, advises
   a low-latency mode when generation is on and `render.latency` is off (for `dlss` it says that DLSS-G turns Reflex on itself), and
   shows the profiler's state of the editor ("Now, in the editor"). The editor's own viewport never generates, so that line reads off
-  or refused there; a run of the game is what generates ([the editor page](editor/EDITOR_PANELS_WORLD.md#graphics-settings-window)).
+  or refused there; a run of the game is what generates ([the editor page](editor/EDITOR_PANELS_WORLD.md#graphics-settings-page)).
 - **Menu kit.** The Graphics tab of the options page has a fourth page, **Frame generation** (opened from the low-latency page): a
   button per mode, the minimum base fps slider and a note with the unsupported modes and their reasons, the state the engine reports
   (refused, measuring, paused below the minimum, active) and the latency advice. The choice is applied with `render.frame_generation`,

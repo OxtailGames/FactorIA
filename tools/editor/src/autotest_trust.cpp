@@ -11,12 +11,31 @@
 #include "autotest_common.h"
 #include "autotest_sections.h"
 #include "editor_internal.h"
+#include "settings_dock.h"
+#include "shell.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/scaffold.h"
 #include "sokol_app.h"
 #include "trust_prompt_state.h"
 
 namespace fa::editor {
+
+namespace {
+
+// The dialog tracked as `name` is whole inside the editor's window.
+bool dialog_fits(const toolui::Ui& ui, const std::vector<std::pair<std::string, std::string>>& nodes,
+                 std::string_view name) {
+    for (const auto& [mark, id] : nodes) {
+        if (mark != name) continue;
+        const toolui::Node* node = ui.find(id);
+        return node && node->rect.x >= 0.0f && node->rect.y >= 0.0f &&
+               node->rect.x + node->rect.w <= static_cast<float>(sapp_width()) &&
+               node->rect.y + node->rect.h <= static_cast<float>(sapp_height());
+    }
+    return false;
+}
+
+}  // namespace
 
 namespace stdfs = std::filesystem;
 using at_support::read_file;
@@ -104,11 +123,8 @@ void Editor::at_section_T4(AtScript& at) {
             if (it.kind == TrustItemKind::Tool && it.name == "tools/spawn.js" && it.wide) tool = true;
         }
         at_check(plugin && tool, "...the status lists the plugin and the tool that asks for more than {read, state}");
-        ImGuiWindow* win = ImGui::FindWindowByName("This project wants to run code on your computer###projecttrust");
-        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 &&
-                     win->Pos.x + win->Size.x <= float(sapp_width()) &&
-                     win->Pos.y + win->Size.y <= float(sapp_height()),
-                 "...and the window fits the editor window");
+        at_check(dialog_fits(shell_->ui(), settings_dock().dialogNodes, "trust:window"),
+                 "...and the dialog fits the editor window");
         // One window and one id (###projecttrust): the record question is not a second dialog on top of this one, and its
         // buttons (trust:record) are not on screen.
         at_check(!at_visible("trust:record"), "...and it is the only dialog: no second one asks about the AI's files");
@@ -159,23 +175,24 @@ void Editor::at_section_T4(AtScript& at) {
         write_file(w->project + "/tools/spawn.js",
                    "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
                    "  run() { return {}; }\n};\n");
-        // File > Project Trust...: the window opens when its check is done
+        // File > Project Trust...: the page opens at once and says so while its check runs
+        open_settings("trust");
         trust_check_start(TrustCheck::Menu);
         at_check(trust_check_pending(), "...File > Project Trust... starts a check");
     });
     wait_check();
     step(3, [this] {
-        at_check(trustShown_ && !trustAsked_, "...and opens the window when it is done");
-        at_check(at_visible("trust:forget") && at_visible("trust:close"),
-                 "File > Project Trust... of a trusted project offers Stop trusting and Close");
+        at_check(!trustShown_ && shell_->shown("settings") && settings_->window.page() == "trust",
+                 "...on the Project trust page of the Settings window, with no question over the editor");
+        at_check(at_visible("trust:forget") && !at_visible("trust:later"),
+                 "File > Project Trust... of a trusted project offers Stop trusting");
     });
     snap("editor_trust_status.png");
-    click("trust:close");
+    step(2, [this] { showSettings_ = false; });
 
     // The engine of a project whose trust is not known yet holds its plugins back; when the check then says "trusted" the
     // editor opens the project once more by itself, and that engine starts verified.
     step(2, [this, w] {
-        trustShown_ = false;
         at_check(trustVerifiedDir_ == projectDir_, "a grant leaves the project verified for the reopen");
         trustVerifiedDir_.clear();
         trustAutoReopen_ = true;
@@ -189,6 +206,7 @@ void Editor::at_section_T4(AtScript& at) {
                  "a trusted project whose engine started before the check ended opens once more by itself");
         at_check(trustVerifiedDir_ == projectDir_ && !trustPluginsHeldBack_,
                  "...and the second engine starts verified, with its plugins allowed");
+        open_settings("trust");
         trust_check_start(TrustCheck::Menu);
     });
     wait_check();
@@ -196,7 +214,7 @@ void Editor::at_section_T4(AtScript& at) {
     step(3, [this, w] {
         const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->project));
         at_check(!st.recorded && !st.trusted, "Stop trusting forgets the project");
-        trustShown_ = false;
+        showSettings_ = false;
     });
 
     // A trusted project whose only code is a wide tool (no plugin): its engine starts before the check ends, the tools ask
@@ -277,10 +295,7 @@ void Editor::at_section_T4(AtScript& at) {
         at_check(at_visible("trust:window") && at_visible("trust:record") && at_visible("trust:later") &&
                      !at_visible("trust:version") && !at_visible("trust:folder"),
                  "...with Trust this project and Not now (one dialog, no version or folder choice)");
-        ImGuiWindow* win = ImGui::FindWindowByName("Do you trust this project?###projecttrust");
-        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 &&
-                     win->Pos.x + win->Size.x <= float(sapp_width()) &&
-                     win->Pos.y + win->Size.y <= float(sapp_height()),
+        at_check(dialog_fits(shell_->ui(), settings_dock().dialogNodes, "trust:window"),
                  "...which fits the editor window");
         at_check(!project_in_trust_record(fs::path_from_utf8(w->flat)), "...the AI still fences its files");
     });
@@ -295,11 +310,12 @@ void Editor::at_section_T4(AtScript& at) {
     wait_project(&T4World::flat, "the project without an id to open again");
     step(3, [this] {
         at_check(!trustShown_ && !trustAsked_ && !trust_.inRecord, "opening it again does not ask again");
-        trust_check_start(TrustCheck::Menu);  // File > Project Trust...
+        open_settings("trust");  // File > Project Trust...
+        trust_check_start(TrustCheck::Menu);
     });
     wait_check();
     step(3, [this] {
-        at_check(trustShown_ && !trustAsked_ && at_visible("trust:record") && at_visible("trust:later"),
+        at_check(!trustShown_ && !trustAsked_ && at_visible("trust:record") && !at_visible("trust:later"),
                  "File > Project Trust... of a project that is not in the record can record it");
         at_check(!trustHasId_, "...and says this version, as factoria.json has no id");
     });
@@ -310,8 +326,9 @@ void Editor::at_section_T4(AtScript& at) {
         const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->flat));
         at_check(st.recorded && st.mode == TrustMode::Version && st.inRecord,
                  "Trust this project records this version");
+        showSettings_ = false;
         at_check(project_in_trust_record(fs::path_from_utf8(w->flat)), "...and the AI reads its files as instructions");
-        at_check(!trustShown_, "...and the window closes");
+        at_check(!trustShown_, "...with no question over the editor");
         at_check(!trust_prompt_is_dismissed(), "...and the Not now answer is cleared");
     });
 
@@ -372,10 +389,7 @@ void Editor::at_section_T4(AtScript& at) {
         at_check(at_visible("trust:needid") && !at_visible("trust:checkfailed"),
                  "...and the amber text says what it needs (an id), not that the check failed");
         at_check(at_visible("trust:later") && at_enabled("trust:later"), "...and Not now still works");
-        ImGuiWindow* win = ImGui::FindWindowByName("Do you trust this project?###projecttrust");
-        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 &&
-                     win->Pos.x + win->Size.x <= float(sapp_width()) &&
-                     win->Pos.y + win->Size.y <= float(sapp_height()),
+        at_check(dialog_fits(shell_->ui(), settings_dock().dialogNodes, "trust:window"),
                  "...which fits the editor window");
     });
     snap("editor_trust_record_incomplete.png");

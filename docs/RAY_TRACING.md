@@ -68,8 +68,8 @@ change nothing there, because there is nothing to cap. The cap is applied by the
 `presetCap` of the same command says what is drawn: `{preset, capped, effective}`, `effective` being the setting after the caps;
 `active` and `reason` follow `effective`. Picking `ultra` or `custom` again lifts the cap.
 
-The editor's **Graphics settings** window (Panels > Graphics; [editor/EDITOR_PANELS_WORLD.md](editor/EDITOR_PANELS_WORLD.md), "Graphics
-settings window") has a **Ray tracing** group (the switch, `shadows`, `ao`, `reflections`, `translucency`, `gi`, `raysPerPixel`) and a **Path
+The editor's **Graphics** settings page (File > Graphics Settings...; [editor/EDITOR_PANELS_WORLD.md](editor/EDITOR_PANELS_WORLD.md), "Graphics
+settings page") has a **Ray tracing** group (the switch, `shadows`, `ao`, `reflections`, `translucency`, `gi`, `raysPerPixel`) and a **Path
 tracer** group (the switch, `samplesPerFrame`, `maxSamples`) that write `render.rayTracing` and `render.pathTracer` of `factoria.json`. A
 line at the top of the group says whether this machine can trace; where it cannot, it gives the reason, a hint to choose a backend that
 traces with `graphics.backend` and a note that the window cannot show the effect, and the controls stay editable, because a project is

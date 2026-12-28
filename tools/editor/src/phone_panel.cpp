@@ -145,7 +145,7 @@ void Editor::draw_phone_window() {
         ImGui::TextColored(kStatusFailed, "%s", phoneError_.c_str());
         if (!phoneHint_.empty()) ImGui::TextUnformatted(phoneHint_.c_str());
         if (phoneHint_.find("setup players") !=
-            std::string::npos) {  // the web player is not installed: the Set Up window installs it
+            std::string::npos) {  // the web player is not installed: the Set up this computer page installs it
             if (ImGui::Button("Open Set Up This Computer...")) open_setup_window();
             at_track("phone:setup");
             ImGui::SetItemTooltip(

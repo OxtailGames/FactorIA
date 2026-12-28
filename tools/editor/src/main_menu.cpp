@@ -98,6 +98,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                         "menu:platform-settings",
                         "The game icon and what each platform's export needs: Android version and signing key, macOS "
                         "category, iOS team..."));
+    file.push_back(with(menu::action(
+                            "Graphics Settings...", [this] { open_settings("graphics"); }, have),
+                        "menu:graphics",
+                        "The project's graphics: quality preset, upscaler, latency, frame generation, ray tracing, "
+                        "render resolution and display screen"));
     file.push_back(with(menu::action("Feedback Settings...", [this] { open_share_settings(); }),
                         "menu:feedback-settings",
                         "Share what the engine lacked with its developers: the mode (Always, Ask me each time, Never), "
@@ -106,7 +111,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     file.push_back(
         with(menu::action(
                  "Project Trust...",
-                 [this] { trust_check_start(TrustCheck::Menu); },  // the window opens when the check is done
+                 [this] {
+                     open_settings("trust");  // the page says "checking" until the check is done
+                     trust_check_start(TrustCheck::Menu);
+                 },
                  have),
              "menu:project-trust",
              "Whether this project may run code on this computer (its native plugins, tools and tests): what it "

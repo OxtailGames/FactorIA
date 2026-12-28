@@ -5,17 +5,21 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <random>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "ai_panel_view.h"
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/tooling/checkpoint.h"
+#include "settings_dock.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -496,6 +500,100 @@ TEST_CASE("ai change apply: unsaved graphics settings hold factoria.json") {
     r.ed->graphicsWork_.sharpness = 0.9;
     CHECK(r.ed->ai_has_unsaved_file("factoria.json"));
     CHECK_FALSE(r.ed->ai_has_unsaved_file("scripts/a.js"));
+}
+
+TEST_CASE("settings graphics: factoria.json written outside is taken, or said when there are edits") {
+    Rig r;
+    r.ed->graphicsDir_ = r.ed->projectDir_;
+    r.ed->graphics_settings_reload();
+
+    GraphicsSettings outside = r.ed->graphicsSaved_;
+    outside.sharpness = 0.25;
+    REQUIRE(write_graphics_settings(r.ed->projectDir_, outside).ok());
+    r.ed->graphics_settings_check_disk();
+    CHECK(r.ed->graphicsWork_.sharpness == doctest::Approx(0.25));
+    CHECK(r.ed->graphicsMessage_.empty());
+
+    r.ed->graphicsWork_.sharpness = 0.9;  // the person's, not saved yet
+    outside.sharpness = 0.75;
+    REQUIRE(write_graphics_settings(r.ed->projectDir_, outside).ok());
+    r.ed->graphics_settings_check_disk();
+    CHECK(r.ed->graphicsWork_.sharpness == doctest::Approx(0.9));
+    CHECK(contains(r.ed->graphicsMessage_, "changed on disk"));
+}
+
+TEST_CASE("settings window: an editor closing with an icon on screen lets go of it in time") {
+    std::vector<std::uint32_t> dropped;  // before the editor: its destructor still adds to it
+    Rig r;
+    // The panels hand their textures to these as they are destroyed: declared before every panel, so destroyed after.
+    const std::less<const void*> before;
+    CHECK(before(&r.ed->retiredTextures_, &r.ed->settings_));
+    CHECK(before(&r.ed->retiredTextures_, &r.ed->imageDock_));
+    CHECK(before(&r.ed->retiredTextures_, &r.ed->graphDock_));
+    CHECK(before(&r.ed->uiFrame_, &r.ed->settings_));
+
+    Image picture;
+    picture.width = picture.height = 32;
+    picture.rgba.assign(32 * 32 * 4, 200);
+    REQUIRE(save_png(picture, (r.dir / "icon.png").generic_string()).ok());
+    r.ed->settings_dock();
+    IconViews& icons = r.ed->settings_->icons;
+    Editor* const ed = r.ed.get();  // r.ed is already null while the editor's destructor runs
+    icons.set_textures(
+        [](const Image&, std::uint32_t& image, std::uint32_t& view) { return image = 7, view = 8, true; },
+        [&dropped, ed](std::uint32_t image, std::uint32_t view) {
+            dropped.push_back(image);
+            ed->retiredTextures_.push_back({ed->uiFrame_, image, view});
+        });
+    const auto see = [&] {
+        for (int i = 0; i < 2000; ++i) {
+            if (icons.get(r.ed->projectDir_, "icon.png", 64, 1).view == 8) return true;
+            icons.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    REQUIRE(see());
+    r.ed->release_held_textures();  // what on_cleanup does before the GPU shuts down
+    CHECK(dropped == std::vector<std::uint32_t>{7});
+    CHECK(r.ed->retiredTextures_.empty());
+    REQUIRE(see());  // and one still held when the editor is destroyed is safe too
+}
+
+TEST_CASE("settings window: the rows are made again after an install ends and after factoria.json is read again") {
+    Rig r;
+    SetupContext fake;  // looks at nothing of this computer, runs and downloads nothing
+    fake.env = [](const std::string&) { return std::string(); };
+    fake.home = (r.dir / "home").generic_string();
+    fake.machineConfigPath = (r.dir / "export.json").generic_string();
+    fake.executableDir = (r.dir / "no-exe").generic_string();
+    fake.applicationsDir = (r.dir / "no-apps").generic_string();
+    fake.run = [](const ProcessOptions&) -> Result<ProcessResult> { return make_error("no programs in a test"); };
+    fake.download = [](const DownloadRequest&) {
+        DownloadResult refused;
+        refused.error = make_error("no downloads in a test");
+        return refused;
+    };
+    fake.toolchainSearch = AndroidToolchainSearch{};
+    fake.toolchainSearch->env = fake.env;
+    r.ed->setupTestContext_ = fake;
+    SettingsDock& d = r.ed->settings_dock();
+
+    d.rowsStale = false;
+    SetupInstallOptions nothing;
+    nothing.component = "nope";  // an install that ends at once
+    REQUIRE(r.ed->setupJob_.start(nothing, r.ed->make_setup_context()));
+    r.ed->setupJob_.wait();
+    r.ed->poll_setup();
+    CHECK(d.rowsStale);
+
+    d.rowsStale = false;
+    r.ed->platformSettings_.env = fake.env;
+    r.ed->platformSettings_.toolchainSearch = fake.toolchainSearch;
+    r.ed->platformSettings_.load(r.ed->projectDir_, fake.machineConfigPath);
+    d.act = PlatformAct::Reload;  // the button of "factoria.json changed on disk"
+    r.ed->run_platform_acts();
+    CHECK(d.rowsStale);
 }
 
 TEST_CASE("ai change apply: restoring the scene file keeps the undo history") {

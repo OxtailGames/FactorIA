@@ -1,0 +1,263 @@
+// The Settings window inside an Editor and its shell (headless, no GPU): what only the two together do.
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <random>
+#include <string>
+#include <thread>
+
+#include "doctest.h"
+#include "editor_internal.h"
+#include "fa/runtime/engine.h"
+#include "imgui.h"
+#include "settings_dock.h"
+
+namespace fa::editor {
+
+namespace {
+
+namespace stdfs = std::filesystem;
+
+struct SettingsRig {
+    stdfs::path dir;
+    std::unique_ptr<Editor> ed;
+    ImGuiContext* imgui = nullptr;
+    std::shared_ptr<std::atomic<bool>> release = std::make_shared<std::atomic<bool>>(false);  // lets a download end
+
+    SettingsRig() {
+        dir = stdfs::temp_directory_path() / ("fa_settings_editor_" + std::to_string(std::random_device{}()));
+        stdfs::create_directories(dir / "scenes");
+        write("factoria.json", R"({"format":"factoria.project/1","name":"S","id":"com.example.s",)"
+                               R"("mainScene":"scenes/main.scene.json"})");
+        write("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
+        ed = std::make_unique<Editor>(EditorOptions{});
+        ed->engine_ = std::make_unique<Engine>();
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.graphics = false;
+        c.hotReload = false;
+        c.editorMode = true;
+        std::string err;
+        REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
+        ed->projectDir_ = dir.generic_string();
+        ed->install_command_overrides();
+        REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
+        ed->sync_scene_path();
+
+        SetupContext fake;  // looks at nothing of this computer, runs nothing, and a download waits for `release`
+        fake.env = [](const std::string&) { return std::string(); };
+        fake.home = (dir / "home").generic_string();
+        fake.machineConfigPath = (dir / "export.json").generic_string();
+        fake.executableDir = (dir / "no-exe").generic_string();
+        fake.applicationsDir = (dir / "no-apps").generic_string();
+        fake.run = [](const ProcessOptions&) -> Result<ProcessResult> { return make_error("no programs in a test"); };
+        fake.download = [open = release](const DownloadRequest&) {
+            while (!open->load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            DownloadResult refused;
+            refused.error = make_error("no downloads in a test");
+            return refused;
+        };
+        fake.toolchainSearch = AndroidToolchainSearch{};
+        fake.toolchainSearch->env = fake.env;
+        ed->setupTestContext_ = fake;
+
+        imgui = ImGui::CreateContext();
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+                                             [](std::size_t) {});
+        ed->shell_->set_panel_body("settings", [this] { ed->declare_settings_panel(); }, true);
+        ed->shell_->layout().reset(ed->shell_->panels());
+    }
+    ~SettingsRig() {
+        release->store(true);
+        ed->setupJob_.wait();
+        ed->shell_.reset();
+        ed->engine_->shutdown();
+        ed.reset();
+        ImGui::DestroyContext(imgui);
+        std::error_code ignored;
+        stdfs::remove_all(dir, ignored);
+    }
+
+    void write(const char* path, const std::string& text) const { std::ofstream(dir / path, std::ios::binary) << text; }
+    toolui::Ui& ui() const { return ed->shell_->ui(); }
+    SettingsDock& dock() const { return ed->settings_dock(); }
+
+    void frame() {
+        ed->uiFrame_ += 1;
+        ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        auto flags = ed->panel_flags();
+        ed->shell_->sync(flags);
+        ed->shell_->begin(1600, 1000, 1.0f, 0.0f);
+        ed->shell_->declare_dock();
+        ed->declare_settings_dialogs();
+        ed->shell_->end(flags);
+        ed->update_settings_panel();
+        ed->poll_platform_settings();
+        if (ed->pendingFocus_) {
+            ed->shell_->show_window(ed->pendingFocus_);
+            ed->pendingFocus_ = nullptr;
+        }
+    }
+    void settle() {
+        for (int i = 0; i < 4; ++i) frame();
+    }
+    // The node of the last build that the window knows as `mark`, "" when it is not there.
+    std::string node(const std::string& mark) const {
+        for (const auto& [name, id] : dock().window.nodes())
+            if (name == mark) return id;
+        return {};
+    }
+    void click(const std::string& id) {
+        const toolui::Node* at = ui().find(id);
+        REQUIRE_MESSAGE(at, id);
+        const auto r = at->rect;
+        ui().feed(toolui::InputEvent::down(r.x + r.w / 2, r.y + r.h / 2));
+        ui().feed(toolui::InputEvent::up(r.x + r.w / 2, r.y + r.h / 2));
+        settle();
+    }
+
+    // Holds every reading of the settings made aside at its first look at the environment, until it is opened.
+    std::shared_ptr<std::atomic<bool>> hold_reading() const {
+        auto open = std::make_shared<std::atomic<bool>>(false);
+        ed->platformSettings_.env = [open, ui = std::this_thread::get_id()](const std::string&) {
+            while (std::this_thread::get_id() != ui && !open->load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return std::string();
+        };
+        return open;
+    }
+    bool says(const std::string& words) const {
+        for (const toolui::Node& n : ui().nodes())
+            if (std::string(n.text) == words) return true;
+        return false;
+    }
+    // Frames until `done`, at most some seconds.
+    template <class Done>
+    bool wait(Done&& done) {
+        for (int i = 0; i < 3000 && !done(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            frame();
+        }
+        return done();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("settings window: a platform page reads its files aside, says so only when slow, and keeps the row asked") {
+    SettingsRig r;
+    const auto open = r.hold_reading();
+    r.ed->open_settings("android");
+    r.settle();
+    r.dock().window.go_to("android.minSdk");
+    r.settle();
+    CHECK_FALSE(r.ed->platformSettings_.loaded());  // nothing was read on this thread
+    CHECK(r.node("platform:field:android.minSdk").empty());
+    CHECK(r.node("platform:save").empty());
+    const std::string words = "Reading the settings...";
+    r.dock().platformReadSince = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    r.frame();
+    CHECK_FALSE(r.says(words));  // a quick reading shows no word
+    r.dock().platformReadSince = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    r.settle();
+    r.settle();
+    CHECK(r.says(words));
+    open->store(true);
+    REQUIRE(r.wait([&] { return r.ed->platformSettings_.loaded(); }));
+    r.settle();
+    CHECK_FALSE(r.says(words));
+    const std::string row = r.dock().window.row_node("android.minSdk");
+    REQUIRE_FALSE(row.empty());
+    CHECK(r.ui().focus().rfind(row + "/", 0) == 0);  // the search still got there
+}
+
+TEST_CASE("settings window: a late reading is dropped, and the settings are checked once per change") {
+    SettingsRig r;
+    const auto open = r.hold_reading();
+    r.ed->open_settings("android");
+    r.settle();
+    REQUIRE(r.dock().platformRead.valid());
+    r.ed->platformSettings_.load(r.ed->projectDir_);  // read meanwhile, and edited
+    r.ed->platformSettings_.project.android.versionCode = 12;
+    open->store(true);
+    REQUIRE(r.wait([&] { return !r.dock().platformRead.valid(); }));
+    CHECK(r.ed->platformSettings_.project.android.versionCode == 12);
+    r.settle();
+    REQUIRE_FALSE(r.node("platform:save").empty());
+    const std::size_t checked = r.ed->platformSettings_.checks();
+    r.settle();
+    r.settle();
+    CHECK(r.ed->platformSettings_.checks() == checked);
+    r.ed->platformSettings_.project.android.versionCode = 13;
+    r.settle();
+    CHECK(r.ed->platformSettings_.checks() == checked + 1);
+}
+
+TEST_CASE("settings window: the setup log follows the newest line after its list is full") {
+    SettingsRig r;
+    SetupInstallOptions cmake;
+    cmake.component = "cmake";
+    REQUIRE(r.ed->setupJob_.start(cmake, r.ed->make_setup_context()));  // stays in its download until the test ends
+    r.ed->open_settings("setup");
+    r.settle();
+    const std::string log = r.node("setup:log");
+    REQUIRE_FALSE(log.empty());
+    r.click(log + "/header");
+
+    std::string area;
+    for (const toolui::Node& n : r.ui().nodes()) {
+        const std::string id(n.id);
+        if (id.rfind(log + "/", 0) == 0 && id.size() > 6 && id.compare(id.size() - 6, 6, "/lines") == 0) area = id;
+    }
+    REQUIRE_FALSE(area.empty());
+    // How far the newest line is below what is shown, in pixels.
+    const auto below = [&] {
+        const toolui::Node* content = r.ui().find(area + "/content");
+        const toolui::Node* outer = r.ui().find(area);
+        REQUIRE(content);
+        REQUIRE(outer);
+        return content->rect.h - outer->rect.h - r.ui().scroll_offset(area).y;
+    };
+    for (std::size_t i = 0; i < SetupJob::kMaxLines + 10; ++i) r.ed->setupJob_.add_line("line " + std::to_string(i));
+    r.settle();
+    CHECK(below() <= 4.0f);
+    for (int i = 0; i < 8; ++i) {  // the list stays at its limit; these take several rows each
+        std::string words;
+        for (int k = 0; k < 60; ++k) words += "unpacking ";
+        r.ed->setupJob_.add_line(words);
+        r.settle();
+    }
+    CHECK(r.ed->setupJob_.recent_lines().size() == SetupJob::kMaxLines);
+    CHECK(below() <= 4.0f);
+}
+
+TEST_CASE("settings window: the license dialog lays out only the lines in sight, and Escape still declines") {
+    SettingsRig r;
+    std::string text;
+    for (int i = 1; i <= 2000; ++i) text += "clause " + std::to_string(i) + "\r\n";
+    r.ed->setupPending_.component = "android";
+    r.ed->setupLicenseOpen_ = true;
+    r.ed->setupLicense_.set(SetupLicenseLoad::State::Ready, {{"license", "The license", text}});
+    r.ed->open_settings("setup");
+    r.settle();
+    const std::string shown = [&] {
+        for (const auto& [name, id] : r.dock().dialogNodes)
+            if (name == "setup:license-text") return id;
+        return std::string();
+    }();
+    REQUIRE(r.ui().find(shown));
+    CHECK(r.ui().nodes().size() < 200);  // not one for each line of the text
+    CHECK(r.dock().license.buffer().line_count() == 2001);
+    r.click(shown);
+    CHECK(r.ed->setupLicenseOpen_);
+    r.ui().feed(toolui::InputEvent::key_down(toolui::UiKey::Escape));
+    r.ui().feed(toolui::InputEvent::key_up(toolui::UiKey::Escape));
+    r.settle();
+    CHECK_FALSE(r.ed->setupLicenseOpen_);
+}
+
+}  // namespace fa::editor
