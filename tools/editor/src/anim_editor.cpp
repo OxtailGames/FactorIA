@@ -118,7 +118,7 @@ void Editor::track_animation() {
     for (const auto& [name, node] : panel.nodes())
         if (ui.find(node)) at_track_node(name, node);
     for (const auto& [prefix, list] : panel.lists()) {
-        const toolui::Node* rows = ui.find(list + "/rows");
+        const toolui::Node* rows = ui.find(list + ".list/rows");  // drop_down's list
         if (!rows) continue;
         std::vector<std::pair<std::string, std::string>> found;
         for (toolui::NodeIndex i = rows->firstChild; i != toolui::kNoNode; i = ui.nodes()[i].nextSibling) {

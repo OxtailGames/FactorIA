@@ -362,7 +362,7 @@ void AnimClipsPanel::declare_toolbar(toolui::Ui& ui) {
         if (button("new", "anim:newclip", make)) {
             u.newClipName = unique_name(names, "clip");
             u.error.clear();
-            newOpen_ = !newOpen_;
+            newOpen_ = newFocus_ = !newOpen_;
             ui.invalidate();
         }
         if (clip_) {
@@ -1096,6 +1096,10 @@ void AnimClipsPanel::declare_new_clip(toolui::Ui& ui) {
         name.value = u.newClipName;
         const auto n = toolui::text_field(ui, "name", name);
         mark(nodes_, ui, "anim:newclip:name", n.node);
+        if (newFocus_ && n.node != toolui::kNoNode) {
+            ui.set_focus(ui.node(n.node).id);
+            newFocus_ = false;
+        }
         u.newClipName = n.value;
         toolui::NumberFieldProps seconds;
         seconds.name = "editor.anim.seconds"_k;
@@ -1150,7 +1154,7 @@ void AnimClipsPanel::open_event(int event, double at) {
         u.eventName = e.name;
         u.eventFeel = e.feel.empty() ? std::string() : Json(e.feel).dump(2);
     }
-    eventOpen_ = true;
+    eventOpen_ = eventFocus_ = true;
     sheet_.changed();
 }
 
@@ -1200,6 +1204,10 @@ void AnimClipsPanel::declare_event(toolui::Ui& ui) {
         name.tooltip = "editor.anim.eventNameTip"_k;
         const auto n = toolui::text_field(ui, "name", name);
         mark(nodes_, ui, "anim:event:name", n.node);
+        if (eventFocus_ && n.node != toolui::kNoNode) {
+            ui.set_focus(ui.node(n.node).id);
+            eventFocus_ = false;
+        }
         u.eventName = n.value;
         if (u.eventEditing < 0) {
             toolui::NumberFieldProps at;

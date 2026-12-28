@@ -115,6 +115,7 @@ private:
     bool curveFit_ = true;
     // ---- popups and forms
     bool newOpen_ = false, eventOpen_ = false;
+    bool newFocus_ = false, eventFocus_ = false;  // the name box takes the keyboard when its popup opens
     std::string newAnchor_, eventAnchor_;
     std::vector<menus::Item> menu_;
     Rect menuAt_;
