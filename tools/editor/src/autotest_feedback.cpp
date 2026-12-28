@@ -788,6 +788,8 @@ void Editor::at_section_E2(AtScript& at) {
                      "the project's Never dropped the item that waited and marked its entry skipped; nothing was sent");
         });
         wait_until([this] { return at_visible("share:settings:project:default"); });
+        // The toasts of the choices before stand over the page's first rows: a click there would be theirs.
+        step(1, [this] { toasts_.clear(); });
         click("share:settings:project:default");
         step(3, [this, grow_panel_row] {
             const ShareSettings st = load_share_settings(share_env());

@@ -179,8 +179,10 @@ void Editor::at_section_M7(AtScript& at) {
                "the full list after the search is cleared");
 
     // ---- another program writes the file: the page asks for its own frames, as no watcher sees that folder
-    step(2, [this] {
-        at_check(wakes_.asked("memory") == in_view(), "the Memory page in sight asks to be woken to look at its file");
+    // Waited for: a frame that starts on the wake's own time has dropped it and not yet asked again.
+    wait_until([this] { return wakes_.asked("memory") == in_view(); },
+               "the Memory page in sight to ask to be woken to look at its file");
+    step(1, [this] {
         ai::MemoryEntry e;
         e.kind = "preference";
         e.text = "Written by another program";
