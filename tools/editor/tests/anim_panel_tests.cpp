@@ -260,7 +260,7 @@ namespace {
 // The hero's second clip, a bezier track of three channels, open in the panel with its curves and all its keys selected.
 void open_curves(Rig& r) {
     r.write("anim/arm.anim.json", R"({"format":"factoria.anim/1","duration":4,"loop":true,"tracks":[
-        {"path":"b0","field":"position","keys":[
+        {"path":".","field":"position","keys":[
             {"t":1,"value":[1,2,3],"interp":"bezier","in":[1,1,1],"out":[2,2,2]},
             {"t":2,"value":[4,5,6],"interp":"bezier","in":[3,3,3],"out":[4,4,4]},
             {"t":3,"value":[7,8,9],"interp":"bezier","in":[5,5,5],"out":[6,6,6]}]}]})");
