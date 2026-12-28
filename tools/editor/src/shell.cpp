@@ -175,7 +175,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"splineTool", "Spline tool", "Spline tool", "editor.panel.splineTool"_k, Icon::Link, kLower, 340, 520},
         {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
-        {"level", "Blockout", "Level", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
+        {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
         {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
         {"softTool", "Soft body tool", "Soft body tool", "editor.panel.softTool"_k, Icon::Entity, kLower, 340, 320},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},

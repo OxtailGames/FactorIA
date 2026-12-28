@@ -1,6 +1,6 @@
 // Autotest sections L1, L2 and L5. L2 and L5 follow L1 in this file.
 //
-// Autotest section L1: the Level panel (Panels > Level, level_panel.cpp) and its undo. A document made by level.create is opened in the
+// Autotest section L1: the Blockout panel (Panels > Blockout, level_panel.cpp) and its undo. A document made by level.create is opened in the
 // panel, a LevelGeometry entity shows it, and a box is added the way the panel's Add brush button adds one (Editor::level_run with
 // level_brush_args). The box must be listed by the panel, written to the file and built in the live LevelGeometry; it is ONE undo
 // step: Undo takes it away from all three, Redo puts it back. Every wait is on state (the panel's document, the file, the live
@@ -150,7 +150,7 @@ void Editor::at_section_L1(AtScript& at) {
     step(1, [this, m, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 1 && file_brushes() == 1, "Redo puts the box back in the panel and the file");
         at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0, "...as one undo step again");
-        at_check(at_panel_rect("Level").has_value(), "the Level panel is still drawn");
+        at_check(at_panel_rect("Level").has_value(), "the Blockout panel is still drawn");
     });
 
     // ---- the panel's other edits are ONE step each; a command that fails is no step; kit_fit is an edit of the scene only with apply "scene"

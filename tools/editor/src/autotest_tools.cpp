@@ -343,7 +343,7 @@ void Editor::at_build_tools_script() {
             showWorldMap_ = false;
             voxel_forget_panel();  // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
-            level_ = LevelUi{};  // the Level panel's document is not carried over
+            level_ = LevelUi{};  // the Blockout panel's document is not carried over
             showLevel_ = false;
             showVehicle_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =

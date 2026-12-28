@@ -443,12 +443,12 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
                                           hi, std::clamp(r.value, lo, hi)));
                 run_from(host, level_set_guide(doc, which, given));
             }
+            panel_note(ui, "source", literal_text(level_body_source_text(body, from)));
             if (optional && from == LevelBodySource::Document &&
                 button(ui, "clear", (std::string("lev:clear-") + which).c_str(), "editor.level.clear"_k,
                        "editor.level.clearTip"_k, host.editable, "editor.level.gameRuns"_k))
                 run_from(host, level_set_guide(doc, which, std::nullopt));
             ui.close();
-            panel_note(ui, std::string(which) + "-source", literal_text(level_body_source_text(body, from)));
         };
         row("height", "lev:height", "editor.level.height"_k, "editor.level.heightTip"_k, body.height, body.heightFrom,
             true, "m", 0.01, 100.0);
@@ -473,7 +473,7 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
         ui.close();
         track("lev:capsule", ui.child_id("capsule"));
         check_box(ui, "capsule", "editor.level.capsule"_k, "editor.level.capsuleTip"_k, u.guideCapsule);
-        check_box(ui, "step", "editor.level.step"_k, "editor.level.stepTip"_k, u.guideStep);
+        check_box(ui, "step", "editor.level.stepMark"_k, "editor.level.stepMarkTip"_k, u.guideStep);
         check_box(ui, "jump", "editor.level.jump"_k, "editor.level.jumpTip"_k, u.guideJump);
         check_box(ui, "reach-circle", "editor.level.reachCircle"_k, "editor.level.reachCircleTip"_k, u.guideReach);
         check_box(ui, "slope", "editor.level.slope"_k, "editor.level.slopeTip"_k, u.guideSlope);
@@ -672,11 +672,11 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
         table.selection = &brushSelection_;
         table.state = &brushState_;
         table.columns = {{"name", "editor.level.columnName"_k, 140.0f, 60.0f, false},
-                         {"lock", "editor.level.columnLock"_k, 44.0f, 40.0f, false},
+                         {"lock", "editor.level.columnLock"_k, 52.0f, 40.0f, false},
                          {"kind", "editor.level.columnKind"_k, 64.0f, 40.0f, false},
                          {"op", "editor.level.columnOp"_k, 60.0f, 40.0f, false},
                          {"group", "editor.level.columnGroup"_k, 72.0f, 40.0f, false},
-                         {"hidden", "editor.level.columnHidden"_k, 52.0f, 40.0f, false}};
+                         {"hidden", "editor.level.columnHidden"_k, 68.0f, 40.0f, false}};
         table.placeholder = "editor.level.noBrushes"_k;
         table.tooltip = "editor.level.selectHint"_k;
         table.layout.height =
@@ -1038,7 +1038,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
         axis.layout.gap = toolui::Space::X6;
         for (const char* a : kAxes) axis.choices.push_back({a, literal_text(a), std::nullopt, true, Text{}, Text{}});
         axis.value = kAxes[std::clamp(u.mirrorAxis, 0, 2)];
-        const toolui::ChoiceResult chosen = toolui::radio_group(ui, "axis", axis);
+        const toolui::ChoiceResult chosen = toolui::segmented(ui, "axis", axis);
         if (chosen.changed)
             for (int i = 0; i < 3; ++i)
                 if (chosen.value == kAxes[i]) u.mirrorAxis = i;
@@ -1094,7 +1094,7 @@ void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
         for (int i = 0; i < 3; ++i)
             keep.choices.push_back({kKeeps[i], kKeepNames[i], std::nullopt, true, Text{}, Text{}});
         keep.value = kKeeps[std::clamp(u.clipKeep, 0, 2)];
-        const toolui::ChoiceResult kept = toolui::radio_group(ui, "keep", keep);
+        const toolui::ChoiceResult kept = toolui::segmented(ui, "keep", keep);
         if (kept.changed)
             for (int i = 0; i < 3; ++i)
                 if (kept.value == kKeeps[i]) u.clipKeep = i;

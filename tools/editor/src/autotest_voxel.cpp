@@ -4,7 +4,7 @@
 // ONE command; the file is read again after each and compared with the cells the rays aim at. Undo and Redo give the same file back.
 // An open stroke that is cancelled sends nothing, nothing starts while the game plays, and a ray that points at nothing says why. The
 // ghost of the slice (the neighbouring layers) follows the document: a layer that is hidden leaves it (the 4a fix). Every mode is
-// drawn for a few frames, panel and viewport overlay, and the panel window is alive after them (an ImGui error aborts a Debug build).
+// drawn for a few frames, panel and viewport overlay, and the panel is still there after them.
 // The mouse itself is not injected: the rays are the ones the viewport would cast for those pixels.
 #include <algorithm>
 #include <memory>
