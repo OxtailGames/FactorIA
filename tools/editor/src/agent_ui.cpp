@@ -131,6 +131,13 @@ bool sends_a_message(std::string_view name) {
     return name == "ai:input" || name == "ask:field" || name.starts_with("editor/status/ask");
 }
 
+// The same of a node of the toolkit, which such a name may stand for.
+bool sends_from(const std::map<std::string, std::string>& aliases, std::string_view node) {
+    for (const auto& [legacy, id] : aliases)
+        if (id == node && sends_a_message(legacy)) return true;
+    return sends_a_message(node);
+}
+
 bool pressable(toolui::Role role) {
     using enum toolui::Role;
     return role == Button || role == MenuItem || role == Link || role == Canvas;
@@ -805,7 +812,8 @@ bool AgentUi::advance_action(Job& job) {
                  "Leave \"\\n\" out and press the button you mean.");
             return true;
         }
-        if (enter && (sends_a_message(id) || sends_a_message(target->name))) {
+        if (enter && (sends_a_message(id) || sends_a_message(target->name) ||
+                      sends_from(host_.node_aliases(), target->nodeId))) {
             fail(job, "needs_person", head + "Enter would send a message to an AI: the person sends it",
                  "Leave \"\\n\" out.");
             return true;
@@ -838,7 +846,7 @@ bool AgentUi::advance_action(Job& job) {
             fail(job, "blocked", head + "the dialog '" + modal + "' is open", "Answer it or close it first.");
             return true;
         }
-        if (sends_a_message(target->nodeId)) {
+        if (sends_from(host_.node_aliases(), target->nodeId)) {
             fail(job, "invalid_argument", head + "it is typed into, not set", "Use editor.ui.type.");
             return true;
         }

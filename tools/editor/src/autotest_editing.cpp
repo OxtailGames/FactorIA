@@ -2326,8 +2326,8 @@ void Editor::at_section_M5(AtScript& at) {
 #endif
             });
         };
-        // Ctrl+C and Ctrl+X arrive as key events; sokol_app turns Ctrl+V into CLIPBOARD_PASTED, which imgui_backend.cpp
-        // presses for ImGui.
+        // Ctrl+C and Ctrl+X arrive as key events; Ctrl+V too, and after it a CLIPBOARD_PASTED, on which imgui_backend.cpp
+        // presses it for ImGui.
         auto chord = [this, &step, hold_ctrl](int keyCode) {
             hold_ctrl(true);
             step(3, [this, keyCode] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, keyCode); });
@@ -2388,11 +2388,16 @@ void Editor::at_section_M5(AtScript& at) {
             step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V); });
             hold_ctrl(false);
         };
+        // The text holds "factoria.entities" once: more means that the two events of a Ctrl+V pasted twice.
+        const auto pasted_once = [](const std::string& text) {
+            const std::size_t at = text.find("factoria.entities");
+            return at != std::string::npos && text.find("factoria.entities", at + 1) == std::string::npos;
+        };
         click("tree:filter");
         system_paste();
-        step(4, [this, m] {
-            at_check(hierarchy_search_text().find("factoria.entities") != std::string::npos,
-                     "Ctrl+V in the search of the Hierarchy puts the text in the field");
+        step(4, [this, m, pasted_once] {
+            at_check(pasted_once(hierarchy_search_text()),
+                     "Ctrl+V in the search of the Hierarchy puts the text in the field, once");
             at_check(world().entities().size() == m->entities && undo_depth() == m->undo, "...and pastes no entity");
         });
         chord(SAPP_KEYCODE_A);
@@ -2410,9 +2415,9 @@ void Editor::at_section_M5(AtScript& at) {
                      "Ctrl+V while a name is typed pastes no entity");
         });
         press_enter();
-        step(4, [this, m] {
-            at_check(world().info(world().find_by_id("coin_1")).name.find("factoria.entities") != std::string::npos,
-                     "...and the text arrives in the name");
+        step(4, [this, m, pasted_once] {
+            at_check(pasted_once(world().info(world().find_by_id("coin_1")).name),
+                     "...and the text arrives in the name, once");
             undo();
             at_check(undo_depth() == m->undo, "Undo takes the name back");
         });

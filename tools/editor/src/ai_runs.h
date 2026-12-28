@@ -58,6 +58,9 @@ struct AiProc {  // a CLI agent process of the run
 class AiRun {
 public:
     explicit AiRun(std::string chat) : chatId(std::move(chat)) {}
+    // Text that streams is read on this clock; a run is streaming while something came in the last three of its ticks.
+    static constexpr long long kStreamMs = 100;
+    bool streaming(long long nowMs) const;
     AiRun(const AiRun&) = delete;
     AiRun& operator=(const AiRun&) = delete;
 
@@ -101,6 +104,7 @@ public:
     // ---- under mu
     std::mutex mu;
     std::vector<ai::AgentEvent> pending;      // events for the main thread (the chat's transcript)
+    long long streamWokeMs = 0;               // when streamed text last woke the editor's loop
     std::optional<ai::SessionResult> result;  // the orchestrator's turn ended with this
     std::vector<AiDelegate> delegates;
     std::vector<AiTool> tools;

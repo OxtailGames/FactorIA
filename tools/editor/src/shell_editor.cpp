@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <utility>
 
+#include "ai_editor.h"
 #include "editor_internal.h"
 #include "log_panel.h"
 #include "log_views.h"
@@ -107,6 +108,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     shell_->set_panel_body("console", [this] { declare_log_panel(); });
+    shell_->set_panel_body("ai", [this] { declare_ai_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -181,6 +183,7 @@ void Editor::drop_shell() {
     save_shell();
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();
+    aiDock_.reset();  // its pictures and what it remembers go with the frame
     toolbar_ = {};
     viewItems_.clear();  // its words and actions are the dropped frame's
     viewItemsKey_ = 0;
@@ -577,6 +580,8 @@ bool Editor::route_event(const sapp_event& e) {
         ui::handle_event(&e);
         return true;
     }
+    // Ctrl/Cmd+V comes from sokol_app as the key and then as CLIPBOARD_PASTED: a text box of the toolkit pastes on the
+    // key, ImGui's side on the second one.
     const std::optional<toolui::InputEvent> event = to_toolkit(e, clock_now());
     if (!event) {
         ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before

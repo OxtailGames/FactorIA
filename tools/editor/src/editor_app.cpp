@@ -344,8 +344,8 @@ int Editor::run() {
         app_note_window_event(e->type);  // the editor takes the events itself: the loop still has to know about them
         g_editor->on_event(e);
     };
-    // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (it swallows
-    // the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
+    // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (which
+    // comes after the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
     s.enable_clipboard = true;
     s.clipboard_size = int(kClipboardBytes);
     sapp_run(&s);  // macOS: does not return, the platform layer exits with d.exit_code()
@@ -1689,7 +1689,8 @@ FrameRequest Editor::needs_frame() {
         a.wakeOwner = owner;
     };
     if (interfaceIn >= 0.0) sooner(interfaceIn, "interface");  // a tooltip to show, a value to commit
-    if (ai_running()) sooner(0.5, "ai");  // its text and its commands wake the loop; this is the run's clock
+    // Its text and its commands wake the loop; this is the run's clock, and the one streamed text is read on.
+    if (ai_running()) sooner(ai_streaming() ? 0.001 * AiRun::kStreamMs : 0.5, "ai");
     if (!playAfterOpen_.empty()) sooner(0.05, "play after open");
     if (echoAt_ >= 0.0) sooner(std::max(0.0, echoAt_ - now), "files");
     for (const Toast& t : toasts_) {
@@ -1842,6 +1843,7 @@ void Editor::on_frame(double dt) {
         ai_drain_events();
         console_poll_device();
         update_log_panel();
+        update_ai_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2924,6 +2926,7 @@ void Editor::build_ui() {
         track_files();
         track_inspector();
         track_log();
+        track_ai();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2943,7 +2946,6 @@ void Editor::build_ui() {
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
-        if (showAi_) draw_ai_panel();
         if (showFeedback_) {
             draw_feedback_panel();
             draw_feedback_windows();

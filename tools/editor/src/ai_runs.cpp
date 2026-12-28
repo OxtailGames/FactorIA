@@ -37,8 +37,12 @@ bool agent_process_gone(long long pid, bool treeEmpty, double idleSeconds, bool 
 void AiRun::note_event(const ai::AgentEvent& ev, long long nowMs) {
     using T = ai::AgentEvent::Type;
     const std::string what = ai::describe_agent_event(ev);
-    const AppWakeOnExit wake("ai");  // after the lock is released: the frame reads what this leaves
-    std::lock_guard<std::mutex> lock(mu);
+    // What streams (a delta at a time) wakes the loop ten times a second at most: the editor reads it on that clock while
+    // it streams (streaming()). Anything else wakes it at once.
+    const bool stream = ev.type == T::TextDelta || ev.type == T::ThinkingDelta || ev.type == T::Usage;
+    std::unique_lock<std::mutex> lock(mu);
+    const bool wake = !stream || nowMs - streamWokeMs >= kStreamMs;
+    if (stream && wake) streamWokeMs = nowMs;
     pending.push_back(ev);
     lastActivityMs = nowMs;
     if (!what.empty())
@@ -53,7 +57,11 @@ void AiRun::note_event(const ai::AgentEvent& ev, long long nowMs) {
             }
         }
     }
+    lock.unlock();
+    if (wake) app_wake("ai");  // after the lock is released: the frame reads what this leaves
 }
+
+bool AiRun::streaming(long long nowMs) const { return nowMs - lastActivityMs.load() < 3 * kStreamMs; }
 
 void AiRun::delegate_started(const ai::AiRunInfo& info, long long nowMs) {
     const AppWakeOnExit wake("ai");

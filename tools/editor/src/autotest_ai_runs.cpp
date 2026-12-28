@@ -13,7 +13,10 @@
 #include <mutex>
 #include <thread>
 
+#include "fa/editor/agent_ui.h"
+#include "ai_editor.h"
 #include "ai_project_edit.h"
+#include "ai_runs.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
@@ -877,6 +880,24 @@ void Editor::at_section_V(AtScript& at) {
     step(3, [this] {
         at_check(at_visible("ai:review:start") && !aiReview_.active && !ai_busy() && chat().empty(),
                  "a review button asks first: nothing runs until Start is pressed");
+        // By the ids they have in the window: the rules of agent_ui_person.cpp name paths.
+        int counts = 0, focuses = 0, chats = 0, open = 0;
+        for (const toolui::Node& node : shell_->ui().nodes()) {
+            const std::string_view id = node.id;
+            const bool review = id.find("/aireview/") != std::string_view::npos;
+            const bool chat = id.starts_with("editor/dock/panel/ai/") && node.role == toolui::Role::Tab;
+            const bool count = review && id.ends_with("/count"), focus = review && id.ends_with("/focus");
+            if (!chat && !count && !focus) continue;
+            counts += count;
+            focuses += focus;
+            chats += chat;
+            if (!agent_node_access(id, {}, false, false).person) {
+                ++open;
+                std::printf("autotest: open to an agent: %s\n", std::string(id).c_str());
+            }
+        }
+        at_check(counts > 0 && focuses > 0 && chats > 0 && open == 0,
+                 "what a review is asked with and the chats' tabs are the person's, not an agent's");
     });
     click("ai:review:start");
     step(2, [this] {
@@ -918,6 +939,7 @@ void Editor::at_section_V(AtScript& at) {
             sent = sent ||
                    (c.kind == ChatItem::Kind::User && c.role != "review" && c.text.find("7.5") != std::string::npos);
         at_check(sent, "Send to orchestrator posts the report as a user message into an orchestrator chat");
+        at_check(!aiReviewsShown_, "...and shows that conversation, not the reports");
         at_check(chat_.tabs.size() >= 2, "...in a new tab, because the active one was the review's own");
         std::error_code ec;
         stdfs::remove_all(projectDir_ + "/.factoria/ai/reviews", ec);
@@ -952,7 +974,6 @@ void Editor::at_section_W(AtScript& at) {
                 chat_.clear();
             }
             while (chat_.tabs.size() > 1) chat_.close(static_cast<int>(chat_.tabs.size()) - 1);
-            aiTabForce_ = 2;
         };
         auto info_warnings = [](const AiChat* c) {
             int n = 0;
@@ -1000,7 +1021,6 @@ void Editor::at_section_W(AtScript& at) {
             chat_.add(static_cast<i64>(std::time(nullptr)));
             ai_start("Probe C [A]");  // the third: no slot
             v->c = chat_.current().id;
-            aiTabForce_ = 2;
         });
         step(3, [this, v] {
             at_check(ai_run_count() == 2 && ai_chat_running(v->a) && ai_chat_running(v->b),
@@ -1062,7 +1082,6 @@ void Editor::at_section_W(AtScript& at) {
                          !read_file(project_file("scripts/u_b.js")).empty(),
                      "both runs' files are on disk");
             chat_.select(chat_.index_of(v->a));
-            aiTabForce_ = 2;
         });
         step(3, [] {});
         scroll_to("ai:revert", "AI Assistant");  // A's warnings push it below the fold of a small display
@@ -1096,11 +1115,25 @@ void Editor::at_section_W(AtScript& at) {
             ai_start("Probe L [L]");
             v->b = chat_.current().id;
             chat_.select(chat_.index_of(v->a));
-            aiTabForce_ = 2;
             atWaitCount_ = 0;
             atWaitUntil_ = [this, v] { return ai_chat_running(v->a) && ai_chat_running(v->b); };
         });
-        step(3, [] {});
+        step(3, [this, v] {
+            // More of the reply the panel already shows: nothing it counts changes but the text.
+            ai::AgentEvent more;
+            more.type = ai::AgentEvent::Type::TextDelta;
+            more.text = "Still here.";
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            if (AiRun* run = ai_run_of(v->a))
+                run->note_event(more, std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+        });
+        const auto grown = [this] {
+            const AiConversation& c = aiDock_->panel.conversation();
+            for (std::size_t i = 0; i < c.size(); ++i)
+                if (c.block(i).text.find("Still here.") != std::string::npos) return true;
+            return false;
+        };
+        step(5, [this, grown] { at_check(grown(), "text added to a reply already on screen is shown"); });
         click("ai:stop");
         step(2, [this, v] {
             atWaitCount_ = 0;
@@ -1208,7 +1241,6 @@ void Editor::at_section_W(AtScript& at) {
             aiLocks_.release_run(b);
             stand_in(chat_.current().id);
             ai_folder_lock_check(chat_.current().id, "fs.write", Json::object({{"path", "assets/lock_probe.png"}}));
-            aiTabForce_ = 2;
         });
         step(3, [this] {
             at_check(at_visible("ai:lock:release:assets"), "the status line has a Release button for each held folder");
