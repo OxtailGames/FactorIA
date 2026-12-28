@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -188,6 +189,13 @@ struct Window {
         send(InputEvent::move(a.x + (b.x - a.x) * 0.5f, a.y + (b.y - a.y) * 0.5f, time));
         send(InputEvent::move(b.x, b.y, time));
         if (release) send(InputEvent::up(b.x, b.y, time));
+    }
+    void drag_with(toolui::PointerButton button, Vec2 a, Vec2 b) {
+        time += 1.0;
+        send(InputEvent::move(a.x, a.y, time));
+        send(InputEvent::down(a.x, a.y, time, button));
+        send(InputEvent::move(b.x, b.y, time));
+        send(InputEvent::up(b.x, b.y, time, button));
     }
     void press(UiKey key, std::uint8_t modifiers = 0) {
         time += 1.0;
@@ -684,4 +692,106 @@ TEST_CASE("the Graph panel in the dock: what drops or replaces work is a person'
     window.click_on("gr:new");
     person("gr:discard");
     anybody("gr:discard:keep");
+}
+
+namespace {
+
+// `nodes` nodes in a grid: a constant, a chain of additions that also reads seven back, and the output.
+std::string grid_material(int nodes) {
+    Json list = Json::array(), links = Json::array();
+    const auto at = [](int i) { return Json::array({(i % 25) * 240, (i / 25) * 220}); };
+    const auto from = [](int i) { return "n" + std::to_string(i) + (i == 0 ? ".value" : ".result"); };
+    list.push_back(Json{{"id", "n0"}, {"type", "const.float"}, {"pos", at(0)}, {"inputs", {{"value", 0.001}}}});
+    for (int i = 1; i <= nodes - 2; ++i) {
+        const std::string id = "n" + std::to_string(i);
+        list.push_back(Json{{"id", id}, {"type", "math.add"}, {"pos", at(i)}});
+        links.push_back(Json{{"from", from(i - 1)}, {"to", id + ".a"}});
+        if (i <= 401) links.push_back(Json{{"from", from(std::max(0, i - 7))}, {"to", id + ".b"}});
+    }
+    list.push_back(Json{{"id", "out"}, {"type", "output"}, {"pos", at(nodes - 1)}});
+    links.push_back(Json{{"from", from(nodes - 2)}, {"to", "out.roughness"}});
+    return Json{{"format", "factoria.material/1"},
+                {"shader", "shaders/grid.surface.glsl"},
+                {"graph", {{"nodes", list}, {"links", links}}}}
+        .dump();
+}
+
+// How many sockets' fields and pictures the last build declared: what a frame costs beyond the canvas itself.
+int declared_on_nodes(Window& window) {
+    int found = 0;
+    for (const auto& [name, id] : window.panel->nodes())
+        if ((name.starts_with("gr:in:") || name.starts_with("gr:picture:")) && window.shell.ui().find(id)) ++found;
+    return found;
+}
+
+}  // namespace
+
+TEST_CASE("the Graph panel: 500 nodes and 900 wires are declared for what is in sight and read once per change") {
+    Window window("fa_graph_ui_big", false);
+    const auto open = [&window](int nodes) {
+        window.panel->close(window.host);
+        window.write(kMat, grid_material(nodes));
+        ++window.files;
+        REQUIRE_MESSAGE(window.panel->open(window.host, kMat, false, false), window.model->error());
+        window.settle();
+        MaterialGraphViewState& view = window.panel->view();
+        view.canvas.zoomX = view.canvas.zoomY = 1.0;
+        view.canvas.x = view.canvas.y = -40.0;
+        view.fitNext = false;
+        window.shell.ui().invalidate();
+        window.settle();
+        window.pictures();
+    };
+    open(100);
+    const int small = declared_on_nodes(window);
+    CHECK(small > 0);
+    open(500);
+    REQUIRE(window.model->node_count() == 500);
+    REQUIRE(window.model->link_count() == 900);
+    CHECK(declared_on_nodes(window) == small);
+    CHECK(window.panel->thumbs().made() < 80);
+
+    // Still: no frame asked for, and a frame that is drawn anyway reads and allocates nothing.
+    const toolui::FrameNeed still = window.need();
+    CHECK_FALSE(still.build);
+    CHECK_FALSE(still.draw);
+    CHECK(still.wakeIn < 0.0);
+    int builds = window.panel->canvas_builds();
+    window.shell.ui().invalidate();
+    window.settle();
+    CHECK(window.panel->canvas_builds() == builds);
+    if constexpr (fa::editor::testing::kCountsAllocations) {
+        const std::size_t before = fa::editor::testing::allocations();
+        for (int i = 0; i < 20; ++i) (void)window.panel->update(window.shell.ui(), window.host);
+        CHECK(fa::editor::testing::allocations() == before);
+    }
+
+    // Looking around reads nothing again.
+    const Vec2 middle = window.panel->canvas_to_window(window.shell.ui(), 200.0, 190.0);
+    window.drag_with(toolui::PointerButton::Middle, middle, {middle.x - 120.0f, middle.y - 80.0f});
+    window.send(InputEvent::wheel(middle.x, middle.y, 0.0f, -1.0f, window.time += 1.0));
+    window.pictures();
+    CHECK(window.panel->canvas_builds() == builds);
+    CHECK(window.edits.empty());
+
+    // A drag of one node and of a hundred: one step each, and one reading of the graph.
+    MaterialGraphViewState& view = window.panel->view();
+    view.canvas.zoomX = view.canvas.zoomY = 1.0;
+    view.canvas.x = view.canvas.y = -40.0;
+    window.shell.ui().invalidate();
+    window.settle();
+    Vec2 at = window.title("n1");
+    window.drag(at, {at.x + 30.0f, at.y + 20.0f});
+    CHECK(window.edits.size() == 1);
+    CHECK(window.panel->canvas_builds() <= builds + 1);
+    std::set<std::string> hundred;
+    for (int i = 0; i < 100; ++i) hundred.insert("n" + std::to_string(i));
+    window.model->select_only(hundred);
+    window.shell.ui().invalidate();
+    window.settle();
+    builds = window.panel->canvas_builds();
+    at = window.title("n1");
+    window.drag(at, {at.x + 30.0f, at.y + 20.0f});
+    CHECK(window.edits.size() == 2);
+    CHECK(window.panel->canvas_builds() <= builds + 1);
 }

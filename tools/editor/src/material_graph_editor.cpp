@@ -18,7 +18,7 @@ struct GraphDock {
     PainterPictures pictures;  // before the panel: it lets go of its textures when it is destroyed
     std::unique_ptr<GraphPreview> preview;
     std::unique_ptr<MaterialGraphPanel> panel;
-    std::string projectDir;  // the project the model, the preview and the lists belong to
+    std::string projectDir;   // the project the model, the preview and the lists belong to
     double filesAt = -100.0;  // files_due
     std::uint64_t filesSeen = 0, revision = 1;
     bool front = false;
