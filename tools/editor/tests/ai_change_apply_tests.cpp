@@ -1,0 +1,317 @@
+// Keep, Undo and Put back of what a run changed, through the editor (ai_changes_editor.cpp): a real project, its real
+// checkpoint and the scene's commands. No window: the editor's frames are driven by hand.
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+
+#include "ai_panel_view.h"
+#include "doctest.h"
+#include "editor_internal.h"
+#include "fa/runtime/engine.h"
+#include "fa/tooling/checkpoint.h"
+
+using namespace fa;
+using namespace fa::editor;
+
+namespace {
+
+namespace stdfs = std::filesystem;
+
+struct Rig {
+    stdfs::path dir;
+    std::unique_ptr<Editor> ed;
+    std::size_t item = 0;
+    std::string checkpoint;
+
+    Rig() {
+        dir = stdfs::temp_directory_path() / ("fa_change_apply_" + std::to_string(std::random_device{}()));
+        stdfs::create_directories(dir / "scenes");
+        stdfs::create_directories(dir / "scripts");
+        write("factoria.json", R"({"format":"factoria.project/1","name":"Ai","id":"com.example.ai",)"
+                               R"("mainScene":"scenes/main.scene.json"})");
+        write("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[)"
+                                        R"({"id":"player","name":"Player","components":{"Transform":)"
+                                        R"({"position":[1,2,0]}}},{"id":"bin","name":"Bin"}]})");
+        write("scripts/a.js", "let a = 1;\n");
+
+        ed = std::make_unique<Editor>(EditorOptions{});
+        ed->engine_ = std::make_unique<Engine>();
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.graphics = false;
+        c.hotReload = false;
+        c.editorMode = true;
+        std::string err;
+        REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
+        ed->projectDir_ = dir.generic_string();
+        ed->install_command_overrides();
+        REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
+        ed->sync_scene_path();
+    }
+    ~Rig() {
+        ed->aiChanges_.reset();  // its threads read the project
+        ed->engine_->shutdown();
+        ed.reset();
+        std::error_code ignored;
+        stdfs::remove_all(dir, ignored);
+    }
+
+    void write(const char* path, const std::string& text) { std::ofstream(dir / path, std::ios::binary) << text; }
+    std::string read(const char* path) const {
+        std::ifstream in(dir / path, std::ios::binary);
+        std::ostringstream out;
+        out << in.rdbuf();
+        return out.str();
+    }
+    bool exists(const char* path) const { return stdfs::exists(dir / path); }
+
+    void call(const char* command, const Json& args) {
+        const CommandResult r = ed->engine_->commands().call(command, args);
+        INFO(command);
+        REQUIRE(r.ok);
+    }
+    void move(const char* id, double x) {
+        call("scene.set_component",
+             Json{{"id", id}, {"component", "Transform"}, {"fields", {{"position", {x, 2, 0}}}}});
+    }
+    double x(const char* id) const {
+        const Entity e = ed->world().find_by_id(id);
+        return ed->world().get<Transform>(e)->position.x;
+    }
+    bool has(const char* id) const { return !ed->world().find_by_id(id).is_null(); }
+
+    // One run of the assistant: the player moves, a script changes and another appears.
+    void run(i64 startedAt = 100) {
+        const auto made = checkpoint_create(dir.generic_string(), "before");
+        REQUIRE(made.ok());
+        checkpoint = made.value().info.id;
+        auto before = std::make_shared<const Json>(ed->snapshot_state());
+        move("player", 5);
+        write("scripts/a.js", "let a = 2;\n// run\n");
+        write("scripts/new.js", "let n = 1;\n");
+        auto diff = checkpoint_diff(dir.generic_string(), checkpoint);
+        REQUIRE(diff.ok());
+        ed->ai_build_changes(checkpoint, before, std::make_shared<const Json>(ed->snapshot_state()), diff.value());
+        ChatItem it;
+        it.kind = ChatItem::Kind::Run;
+        it.checkpointId = checkpoint;
+        it.modified = diff.value().modified;
+        it.added = diff.value().added;
+        it.sceneChanged = true;
+        it.startedAt = startedAt;
+        it.endedAt = startedAt + 10;
+        item = ed->chat_.current().items.size();
+        ed->chat_.current().items.push_back(std::move(it));
+        REQUIRE(until([this] { return view().model != nullptr; }));
+    }
+
+    AiChanges view() {
+        AiPanelHost host;
+        ed->ai_changes_host(host);
+        return host.changes(ed->chat_.current().items[item]);
+    }
+    bool until(const std::function<bool()>& done) {
+        for (int i = 0; i < 20000; ++i) {
+            ed->ai_changes_poll();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
+    // The job that prepares the files, then what it wrote of the marks.
+    void settle() { REQUIRE(until([this] { return !ed->ai_changes_busy(); })); }
+
+    // The entry of a field of an entity, or of a file.
+    std::size_t entry(const std::string& group) {
+        const AiChanges c = view();
+        for (std::size_t i = 0; i < c.model->changes.size(); ++i) {
+            const ChangeGroup& g = c.model->groups[c.model->changes[i].group];
+            if ((g.isFile ? g.path : g.entity) == group) return i;
+        }
+        FAIL("no entry of " << group);
+        return 0;
+    }
+    ChangeMark mark(const std::string& group) { return view().marks->of(entry(group)); }
+    void act(const std::string& group, const std::string& what) {
+        ed->ai_change_act(item, entry(group), 1, what);
+        settle();
+    }
+    // Every entry at once, as "Undo all" of a heading would.
+    void act_all(const std::string& what) {
+        ed->ai_change_act(item, 0, view().model->changes.size(), what);
+        settle();
+    }
+    std::string said() const { return ed->toasts_.empty() ? std::string() : ed->toasts_.back().text; }
+};
+
+bool contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+}  // namespace
+
+TEST_CASE("ai change apply: keep marks, undo writes the file and the scene, put back writes them again") {
+    Rig r;
+    r.run();
+    r.act("scripts/new.js", "keep");
+    CHECK(r.mark("scripts/new.js") == ChangeMark::Kept);
+    CHECK(r.exists("scripts/new.js"));
+
+    r.act_all("undo");
+    CHECK(r.view().question.empty());
+    CHECK(r.x("player") == doctest::Approx(1.0));
+    CHECK(r.read("scripts/a.js") == "let a = 1;\n");
+    CHECK_FALSE(r.exists("scripts/new.js"));
+    CHECK(r.mark("player") == ChangeMark::Undone);
+    CHECK(r.mark("scripts/a.js") == ChangeMark::Undone);
+    CHECK(stdfs::is_empty(r.dir / ".factoria" / "checkpoints" / "staging"));
+
+    r.act_all("redo");
+    CHECK(r.view().question.empty());
+    CHECK(r.x("player") == doctest::Approx(5.0));
+    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");
+    CHECK(r.read("scripts/new.js") == "let n = 1;\n");
+    CHECK(r.mark("player") == ChangeMark::None);
+    CHECK(r.mark("scripts/a.js") == ChangeMark::None);
+}
+
+TEST_CASE("ai change apply: undoing files is prepared off the editor's thread and asks for frames meanwhile") {
+    Rig r;
+    r.run();
+    r.ed->ai_change_act(r.item, r.entry("scripts/a.js"), 1, "undo");
+    CHECK(r.ed->ai_change_pending());
+    CHECK(r.ed->ai_changes_busy());                        // update_ai_panel asks for the next frame
+    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");  // nothing is written before that frame
+    r.ed->ai_change_act(r.item, r.entry("scripts/new.js"), 1, "undo");  // one at a time
+    CHECK(contains(r.said(), "still being prepared"));
+    r.settle();
+    CHECK(r.read("scripts/a.js") == "let a = 1;\n");
+    CHECK(r.exists("scripts/new.js"));
+}
+
+TEST_CASE("ai change apply: what changed since the run is asked about, and both answers") {
+    Rig r;
+    r.run();
+    r.move("player", 9);
+    r.write("scripts/a.js", "// mine\n");
+
+    r.act_all("undo");
+    CHECK(contains(r.view().question, "scripts/a.js"));
+    CHECK(contains(r.view().question, "player"));
+    CHECK(r.x("player") == doctest::Approx(9.0));
+    CHECK(r.read("scripts/a.js") == "// mine\n");
+    CHECK(r.exists("scripts/new.js"));
+
+    r.act_all("cancel");
+    CHECK(r.view().question.empty());
+
+    SUBCASE("leaving them") {
+        r.act_all("undo");
+        r.act_all("skip");
+        CHECK(r.x("player") == doctest::Approx(9.0));
+        CHECK(r.read("scripts/a.js") == "// mine\n");
+        CHECK_FALSE(r.exists("scripts/new.js"));  // what did not change goes back
+        CHECK(r.mark("player") == ChangeMark::None);
+        CHECK(r.mark("scripts/a.js") == ChangeMark::None);
+        CHECK(r.mark("scripts/new.js") == ChangeMark::Undone);
+    }
+    SUBCASE("writing over them") {
+        r.act_all("undo");
+        r.act_all("overwrite");
+        CHECK(r.x("player") == doctest::Approx(1.0));
+        CHECK(r.read("scripts/a.js") == "let a = 1;\n");
+        CHECK(r.mark("player") == ChangeMark::Undone);
+        CHECK(r.mark("scripts/a.js") == ChangeMark::Undone);
+    }
+}
+
+TEST_CASE("ai change apply: an entity or a file that is gone") {
+    Rig r;
+    r.run();
+    r.call("scene.destroy", Json{{"id", "player"}});
+    r.act("player", "undo");
+    CHECK_FALSE(r.has("player"));
+    CHECK(r.mark("player") == ChangeMark::None);
+    CHECK(contains(r.said(), "not there any more"));
+
+    stdfs::remove(r.dir / "scripts" / "a.js");
+    r.act("scripts/a.js", "undo");
+    CHECK(contains(r.view().question, "scripts/a.js"));  // deleted since: asked, not written
+    CHECK_FALSE(r.exists("scripts/a.js"));
+    r.act("scripts/a.js", "overwrite");
+    CHECK(r.read("scripts/a.js") == "let a = 1;\n");
+    CHECK(r.mark("scripts/a.js") == ChangeMark::Undone);
+}
+
+TEST_CASE("ai change apply: the scene's entries wait for their scene, the files do not") {
+    Rig r;
+    r.run();
+    r.write("scenes/other.scene.json", R"({"format":"factoria.scene/1","entities":[{"id":"player"}]})");
+    r.call("scene.load", Json{{"path", "scenes/other.scene.json"}});
+    r.ed->sync_scene_path();
+    const double was = r.x("player");
+    r.act_all("undo");
+    CHECK(r.x("player") == doctest::Approx(was));
+    CHECK(r.mark("player") == ChangeMark::None);
+    CHECK(r.read("scripts/a.js") == "let a = 1;\n");
+    CHECK(r.mark("scripts/a.js") == ChangeMark::Undone);
+    bool told = false;
+    for (const auto& t : r.ed->toasts_) told = told || contains(t.text, "Open scenes/main.scene.json");
+    CHECK(told);
+}
+
+TEST_CASE("ai change apply: what another run is working in is left, what it also changed is asked about") {
+    Rig r;
+    r.run();
+    REQUIRE_FALSE(r.ed->aiLocks_.acquire("other chat", {"scripts/b.js"}).has_value());
+    r.act_all("undo");
+    CHECK(r.x("player") == doctest::Approx(1.0));  // the scene is not in that folder
+    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");
+    CHECK(r.exists("scripts/new.js"));
+    CHECK(r.mark("scripts/a.js") == ChangeMark::None);
+    CHECK(contains(r.said(), "is working in its folder"));
+    r.ed->aiLocks_.release_run("other chat");
+
+    // Another chat's run changed one of the files after this one.
+    const std::string mine = r.ed->chat_.current().id;
+    AiChat& other = r.ed->chat_.add(200);
+    other.title = "Second";
+    ChatItem it;
+    it.kind = ChatItem::Kind::Run;
+    it.checkpointId = "later";
+    it.modified = {"scripts/a.js"};
+    it.startedAt = 200;
+    it.endedAt = 210;
+    other.items.push_back(std::move(it));
+    r.ed->chat_.select(r.ed->chat_.index_of(mine));
+    r.act("scripts/a.js", "undo");
+    CHECK(contains(r.view().question, "Second"));
+    CHECK(r.read("scripts/a.js") == "let a = 2;\n// run\n");
+}
+
+TEST_CASE("ai change apply: a row's mark follows Ctrl+Z and Ctrl+Y") {
+    Rig r;
+    r.run();
+    r.act("player", "undo");
+    CHECK(r.mark("player") == ChangeMark::Undone);
+    r.ed->undo();
+    r.settle();
+    CHECK(r.x("player") == doctest::Approx(5.0));
+    CHECK(r.mark("player") == ChangeMark::None);
+    r.ed->redo();
+    r.settle();
+    CHECK(r.x("player") == doctest::Approx(1.0));
+    CHECK(r.mark("player") == ChangeMark::Undone);
+
+    r.act("player", "redo");  // Put back is a step too
+    CHECK(r.mark("player") == ChangeMark::None);
+    r.ed->undo();
+    r.settle();
+    CHECK(r.x("player") == doctest::Approx(1.0));
+    CHECK(r.mark("player") == ChangeMark::Undone);
+}

@@ -2780,7 +2780,9 @@ void Editor::step_history(bool forward) {
     }
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
+    to.back().aiMarks = s.aiMarks;
     restore_scene(s.data);
+    if (s.aiMarks) ai_change_marks_follow(*s.aiMarks, forward);
     if (play_ == PlayState::Edit && engine_)
         engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
     note_scene_edit();

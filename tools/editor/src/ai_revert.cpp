@@ -332,6 +332,7 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
     if (!chat || item < 0 || static_cast<std::size_t>(item) >= chat->items.size() || !engine_) return;
     if (ai_chat_busy(chatId) || play_ != PlayState::Edit)
         return;  // the other chats may be running: the dialog says what that means
+    if (ai_change_pending()) return notify("An undo is still being prepared: try again in a moment.", 1);
     const ChatItem& c = chat->items[static_cast<std::size_t>(item)];
     AiRevertRequest req;
     req.chatId = chatId;

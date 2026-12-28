@@ -2014,6 +2014,18 @@ public:
     enum class AiChangeAnswer { Ask, Overwrite, Skip };  // what to do with what changed since the run
     void ai_change_apply(const std::string& chatId, std::size_t item, std::vector<std::size_t> entries, bool redo,
                          AiChangeAnswer answer);
+    void ai_changes_poll();          // once a frame: the files of an Undo that were read are put in place
+    bool ai_change_pending() const;  // an Undo of files is being prepared
+    void ai_change_finish(const std::string& chatId, std::size_t item, std::vector<std::size_t> scene,
+                          std::map<std::size_t, std::string> files, bool redo, AiChangeAnswer answer,
+                          const struct AiUndoRead& read);
+    std::string ai_change_held(const std::string& rel);
+    std::string ai_change_question(const struct ChangeModel& model, const std::set<std::size_t>& changed,
+                                   const std::map<std::size_t, std::string>& who);
+    std::map<std::size_t, std::string> ai_change_shared(const std::string& chatId, i64 startedAt,
+                                                        const std::map<std::size_t, std::string>& files);
+    void ai_change_refused(const std::vector<std::string>& refused);
+    void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
     void ai_on_files_dropped();  // sokol file drop: images become pending attachments of the active chat

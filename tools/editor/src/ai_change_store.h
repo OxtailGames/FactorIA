@@ -13,6 +13,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "ai_changes.h"
 
@@ -41,6 +43,8 @@ public:
     void build(const std::string& checkpoint, Source source);
     ChangeView get(const std::string& checkpoint);  // asks the worker for it the first time
     void set_marks(const std::string& checkpoint, ChangeMarks marks);
+    // Some entries' marks, whether or not the model is held: an undo step can outlive it.
+    void patch_marks(const std::string& checkpoint, std::vector<std::pair<std::size_t, ChangeMark>> marks);
     std::uint64_t revision() const;  // goes up when a model arrives or marks change
     bool busy() const;               // a job waits or runs
     void wait();                     // until none does (tests)

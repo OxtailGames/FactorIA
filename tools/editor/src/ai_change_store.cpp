@@ -162,6 +162,39 @@ void ChangeStore::set_marks(const std::string& checkpoint, ChangeMarks marks) {
     post([file = marks_file(dir_, checkpoint), kept] { write_file(file, change_marks_json(*kept)); }, true);
 }
 
+void ChangeStore::patch_marks(const std::string& checkpoint, std::vector<std::pair<std::size_t, ChangeMark>> marks) {
+    if (!usable(checkpoint) || marks.empty()) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (dir_.empty()) return;
+    const auto it = entries_.find(checkpoint);
+    if (it != entries_.end() && it->second.view.model) {
+        ChangeMarks now = *it->second.view.marks;
+        for (const auto& [entry, mark] : marks) now.set(entry, mark);
+        auto kept = std::make_shared<const ChangeMarks>(std::move(now));
+        it->second.view.marks = kept;
+        ++revision_;
+        post([file = marks_file(dir_, checkpoint), kept] { write_file(file, change_marks_json(*kept)); }, true);
+        return;
+    }
+    // Not held: the file is rewritten, and a load that was waiting before this one is corrected.
+    post(
+        [this, checkpoint, marks = std::move(marks), file = marks_file(dir_, checkpoint), generation = generation_] {
+            std::size_t most = 0;
+            for (const auto& m : marks) most = std::max(most, m.first + 1);
+            const Json j = read_file(file);
+            ChangeMarks now = change_marks_from_json(j, std::max<std::size_t>(most, 1u << 20));
+            for (const auto& [entry, mark] : marks) now.set(entry, mark);
+            write_file(file, change_marks_json(now));
+            std::lock_guard<std::mutex> inner(mutex_);
+            const auto held = entries_.find(checkpoint);
+            if (generation == generation_ && held != entries_.end() && held->second.view.model) {
+                held->second.view.marks = std::make_shared<const ChangeMarks>(std::move(now));
+                ++revision_;
+            }
+        },
+        true);
+}
+
 std::uint64_t ChangeStore::revision() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return revision_;

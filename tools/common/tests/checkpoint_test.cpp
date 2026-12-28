@@ -144,6 +144,42 @@ TEST_CASE("checkpoint: restore with `only` touches just those files") {
     CHECK(stdfs::exists(p.dir.path / "scripts/a_new.js"));
 }
 
+TEST_CASE("checkpoint: a restore can be read first and put in place later") {
+    Project p;
+    auto cp = p.make();
+    REQUIRE(cp.ok());
+    write_all(p.dir.path / "scripts/player.js", "let a = 2;\n");
+    write_all(p.dir.path / "scripts/new/added.js", "x\n");
+    const std::vector<std::string> only{"scripts/player.js", "scripts/new/added.js"};
+    {
+        auto dropped = checkpoint_stage_restore(p.dir.str(), cp.value().info.id, only, true);
+        REQUIRE(dropped.ok());
+        CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 2;\n");  // nothing changed yet
+    }
+    const stdfs::path staging = p.dir.path / ".factoria/checkpoints/staging";
+    CHECK(stdfs::is_empty(staging));  // what was not put in place is gone
+
+    {
+        auto late = checkpoint_stage_restore(p.dir.str(), cp.value().info.id, only, true);
+        REQUIRE(late.ok());
+        write_all(p.dir.path / "scripts/player.js", "let a = 33;\n");
+        CHECK_FALSE(checkpoint_commit_restore(late.value()).ok());  // changed since: nothing is written
+        CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 33;\n");
+        CHECK(stdfs::exists(p.dir.path / "scripts/new/added.js"));
+    }
+
+    auto staged = checkpoint_stage_restore(p.dir.str(), cp.value().info.id, only, true);
+    REQUIRE(staged.ok());
+    auto done = checkpoint_commit_restore(staged.value());
+    REQUIRE(done.ok());
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 1;\n");
+    CHECK_FALSE(stdfs::exists(p.dir.path / "scripts/new"));
+    CHECK(stdfs::is_empty(staging));
+    CHECK(checkpoint_diff(p.dir.str(), cp.value().info.id).value().empty());
+    REQUIRE(checkpoint_restore(p.dir.str(), done.value().safetyId, only, true).ok());
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 33;\n");
+}
+
 TEST_CASE("checkpoint: unchanged content is stored once") {
     Project p;
     auto a = p.make();

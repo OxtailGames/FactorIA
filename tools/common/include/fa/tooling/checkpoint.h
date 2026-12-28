@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -71,6 +72,28 @@ Result<std::vector<std::string>> checkpoint_files(const std::string& projectDir,
 Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, const std::string& id,
                                               const std::optional<std::vector<std::string>>& only = std::nullopt,
                                               bool includeAiConfig = false);
+
+// A restore in two steps, for a caller that must not wait for the disk on its own thread. The first does everything that
+// reads (the scan, the safety checkpoint) and copies what will be written into .factoria/checkpoints/staging; the
+// second only renames those files into place, so it takes the same time whatever their size.
+struct CheckpointStaged {
+    struct File {
+        std::filesystem::path target, staged;  // staged empty: the target is removed
+        bool existed = false;                  // and what the target was when this was made
+        std::uint64_t size = 0;
+        std::int64_t modified = 0;
+    };
+    std::filesystem::path root;
+    std::vector<File> files;
+    CheckpointRestored restored;  // what putting it in place does
+    std::shared_ptr<void> hold;   // removes what was not put in place when the last copy goes
+};
+// Changes no file of the project. The arguments are those of checkpoint_restore.
+Result<CheckpointStaged> checkpoint_stage_restore(const std::string& projectDir, const std::string& id,
+                                                  const std::optional<std::vector<std::string>>& only = std::nullopt,
+                                                  bool includeAiConfig = false);
+// Puts a staged restore in place. Fails, having changed nothing, when a file is no longer as it was when staged.
+Result<CheckpointRestored> checkpoint_commit_restore(CheckpointStaged& staged);
 
 // checkpoint.{create,list,diff,read,restore}
 void register_checkpoint_commands(CommandRegistry& registry, const std::string& projectDir);

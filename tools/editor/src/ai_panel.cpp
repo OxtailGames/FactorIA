@@ -471,6 +471,10 @@ void Editor::ai_start(const std::string& task) {
         notify("Stop the game first (F5): changes made while it runs are thrown away at Stop.", 1);
         return;
     }
+    if (ai_change_pending()) {  // its checkpoint would wait on this thread for the files being read
+        notify("An undo is still being prepared: try again in a moment.", 1);
+        return;
+    }
     ai_sync_chats();
     ai_drain_events();  // the result of the previous run may still be waiting
     // One run per chat; several chats run at the same time, up to limits.maxConcurrentRuns. Each run has its own agent

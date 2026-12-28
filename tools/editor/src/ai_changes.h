@@ -85,6 +85,16 @@ struct ChangeMarks {
     }
 };
 
+// The marks an Undo or a Put back of the scene moved, carried by its undo step so that Ctrl+Z and Ctrl+Y move them too.
+struct ChangeMarkStep {
+    struct One {
+        std::size_t entry = 0;
+        ChangeMark before = ChangeMark::None, after = ChangeMark::None;
+    };
+    std::string checkpoint;
+    std::vector<One> entries;
+};
+
 struct ChangeLimits {
     std::size_t entries = 10000;
     std::size_t valueBytes = 4u << 20;   // of before and after values kept in all
