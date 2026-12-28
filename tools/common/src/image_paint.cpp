@@ -56,36 +56,54 @@ void image_over_pixel(std::uint8_t* p, double r, double g, double b, double a) {
     if (p[3] == 0) p[0] = p[1] = p[2] = 0;
 }
 
-std::size_t paint_image_stroke(Image& img, int originX, int originY, const std::vector<std::pair<double, double>>& pts,
-                               const ImageBrush& brush, const ImageSelection* selection, const TileGrid* tiles) {
-    if (pts.empty() || img.width <= 0 || img.height <= 0) return 0;
-    const double size = brush.size, hardness = brush.hardness, opacity = brush.opacity;
-    const double spacing = std::max(0.25, brush.spacing > 0 ? brush.spacing : std::max(1.0, size * 0.2));
-    // the stroke's coverage: the largest value any stamp gives a pixel, so a stroke does not darken where it overlaps itself
-    std::vector<float> cov(std::size_t(img.width) * img.height, 0.0f);
-    const double r = size / 2, inner = r * hardness;
-    std::size_t stamped = 0;
-    int minX = img.width, minY = img.height, maxX = -1, maxY = -1;  // the box the stamps touched: only it is blended
-    const bool wrap = tiles && tiles->on;
-    // tile mode: the stroke wraps inside the tile that holds its first point, so a stamp is drawn once per copy of the tile that reaches it
-    const int cellX = wrap ? tiles->cell_x(int(std::floor(pts[0].first))) : 0,
-              cellY = wrap ? tiles->cell_y(int(std::floor(pts[0].second))) : 0;
-    auto stamp_one = [&](double cx, double cy, int clipX0, int clipY0, int clipX1,
-                         int clipY1) {  // clip: buffer pixels [x0, x1] x [y0, y1]
-        const int x0 = std::max(clipX0, int(std::floor(cx - r - 1 - originX))),
-                  x1 = std::min(clipX1, int(std::ceil(cx + r + 1 - originX)));
-        const int y0 = std::max(clipY0, int(std::floor(cy - r - 1 - originY))),
-                  y1 = std::min(clipY1, int(std::ceil(cy + r + 1 - originY)));
-        if (x0 <= x1 && y0 <= y1) {
-            minX = std::min(minX, x0);
-            maxX = std::max(maxX, x1);
-            minY = std::min(minY, y0);
-            maxY = std::max(maxY, y1);
-        }
-        for (int y = y0; y <= y1; ++y)
-            for (int x = x0; x <= x1; ++x) {
-                const double dist = std::hypot(originX + x + 0.5 - cx, originY + y + 0.5 - cy);
-                double c;
+void ImagePixelRect::unite(const ImagePixelRect& o) {
+    if (o.empty()) return;
+    if (empty()) {
+        *this = o;
+        return;
+    }
+    const int x1 = std::max(x + w, o.x + o.w), y1 = std::max(y + h, o.y + o.h);
+    x = std::min(x, o.x);
+    y = std::min(y, o.y);
+    w = x1 - x;
+    h = y1 - y;
+}
+
+ImagePixelRect ImagePixelRect::clipped(int width, int height) const {
+    const int x0 = std::max(0, x), y0 = std::max(0, y);
+    const int x1 = std::min(width, x + w), y1 = std::min(height, y + h);
+    return x1 > x0 && y1 > y0 ? ImagePixelRect{x0, y0, x1 - x0, y1 - y0} : ImagePixelRect{};
+}
+
+ImageStrokeRaster::ImageStrokeRaster(const Image& base, int originX, int originY, const ImageBrush& brush,
+                                     const ImageSelection* selection, const TileGrid* tiles)
+    : base_(base), originX_(originX), originY_(originY), brush_(brush), selection_(selection),
+      tiles_(tiles && tiles->on ? tiles : nullptr) {
+    spacing_ = std::max(0.25, brush.spacing > 0 ? brush.spacing : std::max(1.0, brush.size * 0.2));
+    if (base.width > 0 && base.height > 0) cov_.assign(std::size_t(base.width) * base.height, 0.0f);
+}
+
+void ImageStrokeRaster::stamp_one(double cx, double cy, int clipX0, int clipY0, int clipX1, int clipY1, bool end) {
+    const double r = brush_.size / 2, hardness = brush_.hardness, inner = r * hardness;
+    const int x0 = std::max(clipX0, int(std::floor(cx - r - 1 - originX_))),
+              x1 = std::min(clipX1, int(std::ceil(cx + r + 1 - originX_)));
+    const int y0 = std::max(clipY0, int(std::floor(cy - r - 1 - originY_))),
+              y1 = std::min(clipY1, int(std::ceil(cy + r + 1 - originY_)));
+    if (x0 > x1 || y0 > y1) return;
+    const ImagePixelRect box{x0, y0, x1 - x0 + 1, y1 - y0 + 1};
+    dirty_.unite(box);
+    if (end) endRect_.unite(box);
+    // Well inside or well outside needs no square root: only the pixels near an edge are measured.
+    const double full = std::max(0.0, inner - 1e-6) * std::max(0.0, inner - 1e-6);
+    const double none = (r + 0.5 + 1e-6) * (r + 0.5 + 1e-6);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+            const double dx = originX_ + x + 0.5 - cx, dy = originY_ + y + 0.5 - cy;
+            const double square = dx * dx + dy * dy;
+            if (square > none) continue;
+            double c = 1;
+            if (square >= full) {
+                const double dist = std::hypot(dx, dy);
                 if (dist <= inner)
                     c = 1;
                 else if (r + 0.5 - inner <= 1e-9)
@@ -93,51 +111,98 @@ std::size_t paint_image_stroke(Image& img, int originX, int originY, const std::
                 else
                     c = std::clamp((r + 0.5 - dist) / (r + 0.5 - inner), 0.0, 1.0);
                 if (hardness >= 1 && dist > r + 0.5) c = 0;
-                float& slot = cov[std::size_t(y) * img.width + x];
-                if (c > slot) slot = float(c);
             }
-    };
-    auto stamp = [&](double cx, double cy) {
-        ++stamped;
-        if (!wrap) return stamp_one(cx, cy, 0, 0, img.width - 1, img.height - 1);
-        // the centre moves into the cell, then every copy of the cell around it is tried: a brush wider than a tile touches several
-        const double fx = std::fmod(cx - cellX, double(tiles->tw)), fy = std::fmod(cy - cellY, double(tiles->th));
-        cx = cellX + (fx < 0 ? fx + tiles->tw : fx);
-        cy = cellY + (fy < 0 ? fy + tiles->th : fy);
-        const int clipX0 = std::max(0, cellX - originX), clipY0 = std::max(0, cellY - originY);
-        const int clipX1 = std::min(img.width - 1, cellX + tiles->tw - 1 - originX),
-                  clipY1 = std::min(img.height - 1, cellY + tiles->th - 1 - originY);
-        const int nx = int(std::ceil((r + 1) / tiles->tw)), ny = int(std::ceil((r + 1) / tiles->th));
-        for (int j = -ny; j <= ny; ++j)
-            for (int i = -nx; i <= nx; ++i)
-                stamp_one(cx + i * tiles->tw, cy + j * tiles->th, clipX0, clipY0, clipX1, clipY1);
-    };
-    stamp(pts[0].first, pts[0].second);
-    double carry = 0;
-    for (std::size_t k = 1; k < pts.size(); ++k) {
-        const double sx = pts[k - 1].first, sy = pts[k - 1].second, ex = pts[k].first, ey = pts[k].second;
-        const double len = std::hypot(ex - sx, ey - sy);
-        double pos = spacing - carry;
-        for (; pos <= len + 1e-9; pos += spacing) stamp(sx + (ex - sx) * pos / len, sy + (ey - sy) * pos / len);
-        carry = len - (pos - spacing);
+            const std::size_t i = std::size_t(y) * base_.width + x;
+            if (c > cov_[i]) {
+                if (end) endUndo_.push_back({i, cov_[i]});
+                cov_[i] = float(c);
+            }
+        }
+}
+
+void ImageStrokeRaster::stamp(double cx, double cy, bool end) {
+    if (!tiles_) return stamp_one(cx, cy, 0, 0, base_.width - 1, base_.height - 1, end);
+    // the centre moves into the cell, then every copy of the cell around it is tried: a brush wider than a tile touches several
+    const double r = brush_.size / 2;
+    const double fx = std::fmod(cx - cellX_, double(tiles_->tw)), fy = std::fmod(cy - cellY_, double(tiles_->th));
+    cx = cellX_ + (fx < 0 ? fx + tiles_->tw : fx);
+    cy = cellY_ + (fy < 0 ? fy + tiles_->th : fy);
+    const int clipX0 = std::max(0, cellX_ - originX_), clipY0 = std::max(0, cellY_ - originY_);
+    const int clipX1 = std::min(base_.width - 1, cellX_ + tiles_->tw - 1 - originX_),
+              clipY1 = std::min(base_.height - 1, cellY_ + tiles_->th - 1 - originY_);
+    const int nx = int(std::ceil((r + 1) / tiles_->tw)), ny = int(std::ceil((r + 1) / tiles_->th));
+    for (int j = -ny; j <= ny; ++j)
+        for (int i = -nx; i <= nx; ++i)
+            stamp_one(cx + i * tiles_->tw, cy + j * tiles_->th, clipX0, clipY0, clipX1, clipY1, end);
+}
+
+ImagePixelRect ImageStrokeRaster::add(const std::pair<double, double>* points, std::size_t count, Image& work) {
+    if (count == 0 || cov_.empty() || work.width != base_.width || work.height != base_.height) return {};
+    dirty_ = {};
+    // the stamp at the old last point goes: the polyline does not end there any more
+    if (ended_) {
+        for (auto it = endUndo_.rbegin(); it != endUndo_.rend(); ++it) cov_[it->first] = it->second;
+        dirty_ = endRect_;
+        endUndo_.clear();
+        endRect_ = {};
+        ended_ = false;
     }
-    if (pts.size() > 1) stamp(pts.back().first, pts.back().second);
-    for (int y = minY; y <= maxY; ++y)
-        for (int x = minX; x <= maxX; ++x) {
-            float c = cov[std::size_t(y) * img.width + x];
+    std::size_t k = 0;
+    if (count_ == 0) {
+        first_ = last_ = points[0];
+        // tile mode: the stroke wraps inside the tile that holds its first point
+        if (tiles_) {
+            cellX_ = tiles_->cell_x(int(std::floor(first_.first)));
+            cellY_ = tiles_->cell_y(int(std::floor(first_.second)));
+        }
+        stamp(first_.first, first_.second, false);
+        ++regular_;
+        count_ = 1;
+        k = 1;
+    }
+    for (; k < count; ++k) {
+        const double sx = last_.first, sy = last_.second, ex = points[k].first, ey = points[k].second;
+        const double len = std::hypot(ex - sx, ey - sy);
+        double pos = spacing_ - carry_;
+        for (; pos <= len + 1e-9; pos += spacing_) {
+            stamp(sx + (ex - sx) * pos / len, sy + (ey - sy) * pos / len, false);
+            ++regular_;
+        }
+        carry_ = len - (pos - spacing_);
+        last_ = points[k];
+        ++count_;
+    }
+    if (count_ > 1) {
+        stamp(last_.first, last_.second, true);
+        ended_ = true;
+    }
+    const double opacity = brush_.opacity;
+    for (int y = dirty_.y; y < dirty_.y + dirty_.h; ++y)
+        for (int x = dirty_.x; x < dirty_.x + dirty_.w; ++x) {
+            const std::size_t i = std::size_t(y) * base_.width + x;
+            float c = cov_[i];
+            std::uint8_t* p = &work.rgba[i * 4];
+            if (&work != &base_) std::copy_n(&base_.rgba[i * 4], 4, p);
             if (c <= 0) continue;
-            if (selection) c *= selection->at(originX + x, originY + y) / 255.0f;
+            if (selection_) c *= selection_->at(originX_ + x, originY_ + y) / 255.0f;
             if (c <= 0) continue;
-            std::uint8_t* p = &img.rgba[(std::size_t(y) * img.width + x) * 4];
-            if (brush.erase) {
+            if (brush_.erase) {
                 p[3] = to_byte(p[3] * (1 - c * opacity));
                 if (!p[3]) p[0] = p[1] = p[2] = 0;
             } else {
-                image_over_pixel(p, brush.color.r * 255.0, brush.color.g * 255.0, brush.color.b * 255.0,
-                                 c * opacity * brush.color.a);
+                image_over_pixel(p, brush_.color.r * 255.0, brush_.color.g * 255.0, brush_.color.b * 255.0,
+                                 c * opacity * brush_.color.a);
             }
         }
-    return stamped;
+    return dirty_;
+}
+
+std::size_t paint_image_stroke(Image& img, int originX, int originY, const std::vector<std::pair<double, double>>& pts,
+                               const ImageBrush& brush, const ImageSelection* selection, const TileGrid* tiles) {
+    if (pts.empty() || img.width <= 0 || img.height <= 0) return 0;
+    ImageStrokeRaster raster(img, originX, originY, brush, selection, tiles);
+    raster.add(pts.data(), pts.size(), img);
+    return raster.stamps();
 }
 
 std::size_t image_patch_draw_wrapped(Image& img, int originX, int originY, const ImagePatch& p, int fromX, int fromY,

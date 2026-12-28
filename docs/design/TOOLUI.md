@@ -238,6 +238,9 @@ the id before the node is declared. After an action the window is built once mor
   [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
 - The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key, Shift+F10 and a finger held
   still for half a second (`InputSettings::longPressSeconds`); its release then presses nothing.
+- A node with `Interaction::secondary` takes the secondary button (and Ctrl+click on a Mac) as a button of its own
+  instead: it gets the press (`FieldInput::secondary`) and the drag (`Response::secondaryDrag`), and asks for no
+  context menu then. A paint surface uses it for the second colour.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
   `wheelAtStart` or `wheelAtEnd`. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
@@ -267,10 +270,16 @@ declare. Under a modal every key counts as used (`InputResult::used`), so a host
 
 A key is taken, in this order, by: an input method that is composing (but for Tab, which leaves the field); a foreign
 owner (below); Tab (a `tabs` node keeps it); Escape (cancels a drag, else goes to the focused node if it has an edit
-open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to the focused
-node); the menu key; Enter or Space on a focused
+open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to a `confirms`
+node, else to the focused node); Enter for a `confirms` node; the menu key; Enter or Space on a focused
 `click` node (held down they press once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the
 focused node.
+
+A `confirms` node (`Interaction::confirms`, a canvas with a gesture open) gets Escape and Enter while the pointer is over
+it or the focus is inside its `shortcutScope` (with no focus anywhere, while the pointer's last press was inside it), so
+the buttons of its panel need not give the keyboard back first. Not
+while a text is being typed, not from a list or a menu of that panel, and Enter not from a control the focus was walked
+to with the keyboard: it presses that control.
 
 A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
 Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only
@@ -462,7 +471,7 @@ panel that is ported, comes or goes changes both.
 | Profiler | ImGui panel | try and publish |
 | Animation | ImGui panel | opens with its file or the selection |
 | Bone tools | ImGui panel | right panel, with the selection |
-| Image | ImGui panel | opens with its file or the selection |
+| Image | toolkit panel | opens with its file or the selection |
 | Vector | ImGui panel | opens with its file or the selection |
 | Sound | toolkit panel | opens with its file or the selection |
 | Music | toolkit panel | opens with its file or the selection |
@@ -505,8 +514,8 @@ panel that is ported, comes or goes changes both.
 | Validation report | toolkit view | Log |
 | AI reviews | toolkit view | AI Assistant |
 | Play on phone | ImGui window | Devices |
-| Art check | ImGui window | Image |
+| Art check | toolkit view | Image |
 | Animation sheets | ImGui window | Animation |
 | Review | ImGui window | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 11 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 13 of the 56.

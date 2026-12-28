@@ -88,7 +88,8 @@ and the count line says so when a project has more.
 ## Image panel
 
 Panels > Image opens the Image panel; double-clicking a `*.image.json` in the Project panel opens that document in it
-([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time.
+([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time. Tools are on the left, the
+canvas in the middle and layers, art tools, inspector and art check in a column on the right.
 Every edit runs the same `image.*` command an AI would call (`image.layer.*`, `image.paint`, `image.select`, `image.edit`) and the
 brush, fill and transform use the code of `fa/tooling/image_paint.h`, so a stroke, a fill or a selection made with the mouse is the
 same pixels the command writes. The picture on the canvas is drawn by the one compositor (`composite_image_document`), never a second
@@ -134,8 +135,8 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
   lamp is, **Strength** how strongly the normals change the colour and **Flip green** reads a DirectX map. It is a look
   only: it writes nothing, adds no undo step and stays on while you paint on the normal layer (a stroke in progress on
   the normal layer, or an operation you are still previewing there, shows in the lit picture once it is applied; the
-  rest of the picture is live). The lit picture is made on the CPU from at most 640 pixels on the long side, so a big
-  document lights as fast as a small one; the preview says why when there is no picture to light (no layer picked, a
+  rest of the picture is live). The lit picture is made on the CPU from at most 640 pixels on the long side, on a thread
+  of its own, so it trails a stroke by a little and a big document lights as fast as a small one; the preview says why when there is no picture to light (no layer picked, a
   layer with no pixels...).
 - **Provider pictures.** Under the layer list, **Inpaint selection...** and **Generate layer...** ask for a prompt and make what
   `image.inpaint` and `image.generate_layer` make ([IMAGES.md](../IMAGES.md), "Pictures from a provider"): the plan (provider, selection,
@@ -149,9 +150,10 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
 - **Transform** shows a box with eight handles around the selected pixels (or the whole layer without a selection): drag a handle to
   scale, inside the box to move, outside it to rotate; Shift keeps the aspect ratio or snaps the angle to 15 degrees. The numeric
   fields of the options bar do the same by value, and the **Nearest** box chooses hard pixel edges (on by default in a document with a
-  palette) or smooth ones. **Apply** (or Enter) runs `image.edit` once, **Cancel** (Esc) drops it. It works on the pixels of a
+  palette) or smooth ones. **Apply** (or Enter) runs `image.edit` once, **Cancel** (Esc) drops it. Enter and Esc, here and for
+  a polygon, work with the keyboard anywhere in the panel or the pointer over the canvas. It works on the pixels of a
   `pixels` layer only; for another kind the status line says to convert the layer first.
-- **Layers** (right column, top layer first): a kind badge, an eye (visible), a padlock (locked), the name (double-click to rename),
+- **Layers** (right column, top layer first): a small picture of the layer (made again when that layer changes), a kind badge, an eye (visible), a padlock (locked), the name (double-click to rename),
   a triangle that opens or closes a group; drag a row to reorder it or to drop it into a group; **+ Add** (pixels, indexed, fill,
   gradient, text, group, adjustment), **Duplicate** and **Remove**. The lock and the open/closed state of a group are kept for this
   editor session only, by layer name: they are not in the document. Procedural, svg and provider layers are added with the Console
@@ -172,10 +174,14 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
   transform is one step, and one slider drag is one step. An undo puts back the files the edit changed (the document, the PNGs of
   the layers, the stored selection) from a table the panel keeps in memory; a step of another document opens that document first. The
   editor's stacks hold only a pointer to the step, so the files are not part of a scene's undo history on disk.
-- **Speed.** While a stroke, a slider or a transform is live, the shared compositor draws the document with the changing layer taken
-  from memory instead of its PNG on disk, and nothing is written until the gesture ends. The layers under the one being edited are
-  composited once and reused for every frame of the gesture (the layers above it, and the whole picture when the edited layer is
-  clipped or the onion skin is on, are drawn each time). The status line shows the last composite time in ms.
+- **Speed.** A live stroke, slider or transform writes nothing until it ends, and a thread of its own composes the document.
+  A stroke on a `pixels` or `indexed` layer is blended over the rectangles it touched only, between flattened copies of what is
+  under and above that layer, made when the layer is selected. That needs a layer without effects, adjustments, masks or clip,
+  inside plain unmoved groups if any, nothing above it but `normal` layers and no onion skin. The stroke shown is within one
+  level of the composed picture (on a canvas so large that the copies would take over 512 MB at 16 bits a channel they are kept
+  at 8, and it can differ by a few levels) and the composed one replaces it when the gesture ends. Anything else shows whole
+  pictures, the latest state first, so on a big document the canvas trails the mouse. The status line shows the last composite
+  time in ms.
 - **Art tools.** The **Art tools** header in the side column (folded until opened) holds the actions that turn a rough picture into clean art;
   every one acts on the selected layer, runs the command an AI would call and is ONE undo step:
   - **Detect pixel grid** runs `image.detect_pixel_grid` and shows the cell size, the offset, the number of art pixels and the confidence, or
@@ -188,12 +194,15 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
     selected one (named "<layer> clean" / "<layer> keyed", its PNG in the document's `.layers` folder) and hide the layer they came from. They
     are for a one-time fix of a finished picture; for a change that stays editable and follows every frame, add the `cleanEdges` or
     `removeBackground` effect to the layer instead (the tooltips say so). They refuse a group, an adjustment and a document with frames.
-  - **Check art** bakes the document and opens the **Art check** window.
-- **Art check window.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
+  - **Check art** bakes the document and opens the **Art check** section of the column.
+- **Art check.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
   rule that does not pass, its hint. A rule that carries a fix has a button named by the fix (for example "Remove the light halo"); a click
   runs the fix's own command with its own arguments (`image.clean_edges` writes `<name>.clean.png` next to the picture and leaves the
-  original alone), the window moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
-  the picture. The window also opens from **Check art** in the right-click menu of a texture in the Project panel.
+  original alone), the section moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
+  the picture. It also opens from **Check art** in the right-click menu of a texture in the Project panel.
+- **Eyedropper.** The colour pickers here and in the Inspector have a dropper button: the next press picks the colour
+  under it, from the image canvas where the press is on it, else from the scene's picture (what the game drew, without the gizmos); a press
+  on neither picks nothing. The arrows move the cursor (Shift: by 10) and Enter picks; Esc gives the dropper up.
 - **Field help.** The inspector's `cleanEdges` and `removeBackground` effect fields show their doc string (the one of the command's property) as
   a tooltip.
 

@@ -791,8 +791,7 @@ bool Editor::boot(const std::string& dirIn) {
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
-        reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
-        artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
+        reset_review_state();  // the Review window's reader and its sheet of seeds stop; its pictures are freed
         music_release();
         drop_shell();  // its pictures belong to the painter that goes
         if (uiUp_) {
@@ -1546,7 +1545,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
 
 // Ctrl+S and File > Save: the document panel that has the keyboard saves its own file, any other focus saves the scene.
 void Editor::save_focused_document() {
-    if (showImage_ && image_.focused)
+    if (image_focused())
         image_save();  // the Image panel has the keyboard: it saves its document, not the scene
     else if (showVector_ && vector_.focused)
         vector_save();
@@ -1809,6 +1808,7 @@ void Editor::on_frame(double dt) {
         coverPending_ = false;
         if (play_ == PlayState::Edit) write_project_cover(false);
     }
+    answer_eyedropper();  // reading the scene's picture commits the GPU frame too
     if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();
@@ -1846,6 +1846,7 @@ void Editor::on_frame(double dt) {
         update_sound_panel();
         update_music_panel();
         update_ai_panel();
+        update_image_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2729,7 +2730,7 @@ void Editor::step_history(bool forward) {
         {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_panel.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
         {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
-        {"$image", &Editor::image_apply_undo},             // image_panel.cpp
+        {"$image", &Editor::image_apply_undo},             // image_editor.cpp
         {"$vector", &Editor::vector_apply_undo},           // vector_panel.cpp
         {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
         {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
@@ -2931,6 +2932,7 @@ void Editor::build_ui() {
         track_sound();
         track_music();
         track_ai();
+        track_image();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2965,8 +2967,6 @@ void Editor::build_ui() {
         if (showTimeline_) draw_timeline_panel();
         if (showTable_) draw_table_panel();
         if (showDialogue_) draw_dialogue_panel();
-        if (showImage_) draw_image_panel();
-        if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
         if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();

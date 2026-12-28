@@ -655,10 +655,13 @@ TEST_CASE("the terrain preview paints a map with the tileset's autotile tiles") 
          Json::object({{"path", kDoc}, {"mode", "blob47"}, {"tileWidth", 8}, {"tileHeight", 8}, {"parts", parts}}));
     REQUIRE(p.model->open(kDoc));
     REQUIRE(p.model->tileset_layer() != nullptr);
-    const Image img = p.model->terrain_preview({"###", "###", "###"});
-    CHECK(img.width > 0);
-    CHECK(img.height > 0);
-    CHECK(p.model->terrain_preview({}).width == 0);
+    const auto task = p.model->terrain_task({"###", "###", "###"}, p.model->picture());
+    REQUIRE(task);
+    const Image img = task();
+    CHECK(img.width == 24);
+    CHECK(img.height == 24);
+    CHECK(img.rgba[(12 * 24 + 12) * 4 + 3] == 255);  // the middle of the terrain is painted
+    CHECK_FALSE(p.model->terrain_task({}, p.model->picture()));
 }
 
 TEST_CASE("quantize: built-in palette names and maxColors are offered, and each one replaces the other") {

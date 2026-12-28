@@ -202,6 +202,8 @@ struct InspectorPanel final : InspectorViewHost {
         if (ed.world().find_by_id(id)) ed.select_id(id);
     }
 
+    toolui::ColorAt dropper() override { return ed.color_dropper(); }
+
     void show_asset(const std::string& path) override {
         ProjectBrowser& pb = ed.projBrowser_;
         pb.selected = path;

@@ -2,6 +2,24 @@
 #include <string>
 #include <vector>
 
+#include "fa/toolui/dock_layout.h"
+#include "fa/toolui/registry.h"
+#include "fa/toolui/text_editor.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/canvas.h"
+#include "fa/toolui/widgets/curves.h"
+#include "fa/toolui/widgets/dock.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/lists.h"
+#include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/node_graph.h"
+#include "fa/toolui/widgets/pickers.h"
+#include "fa/toolui/widgets/plot.h"
+#include "fa/toolui/widgets/tabs.h"
+#include "fa/toolui/widgets/text.h"
+#include "fa/toolui/widgets/timeline.h"
 #include "toolui_test_support.h"
 
 using namespace fa;
@@ -51,6 +69,60 @@ TEST_CASE("toolui tree: a duplicate id is an error shown on the spot that names 
     CHECK(w.at("list/after").text == "still here");
     CHECK(w.ui.find("test/list/save/inside") == nullptr);
     CHECK(w.ui.find("test/list/inside") == nullptr);
+}
+
+TEST_CASE("toolui tree: widgets declared in a refused container are dropped, never a crash") {
+    Window w;
+    TextEditor editor;
+    DockLayout layout;
+    PanelRegistry panels;
+    const auto declare = [&](Ui& ui) {
+        ui.column("twice");
+        ui.close();
+        ui.column("twice");  // a duplicate id: what it holds has no node around it
+        CHECK(ui.scale() == 1.0f);
+        CHECK(ui.child_id("x").empty());
+        button(ui, "button", {});
+        checkbox(ui, "checkbox", {});
+        segmented(ui, "segmented", {});
+        text_field(ui, "field", {});
+        number_field(ui, "number", {});
+        slider(ui, "slider", {});  // it measures its track at the scale of the container it is in
+        vector_field(ui, "vector", {});
+        section(ui, "section", {}, [] {});
+        scroll_area(ui, "scroll", {}, [] {});
+        splitter(ui, "splitter", {}, [] {}, [] {});
+        list(ui, "list", {});
+        tree(ui, "tree", {});
+        table(ui, "table", {});
+        grid(ui, "grid", {});
+        menu_button(ui, "menu", {});
+        context_menu(ui, "context", {});
+        drop_down(ui, "drop", {});
+        search_box(ui, "search", {});
+        color_field(ui, "color", {});
+        gradient_editor(ui, "gradient", {});
+        tabs(ui, "tabs", {});
+        text_area(ui, "area", {});
+        text_editor(ui, "editor", editor, {});
+        plot(ui, "plot", {});
+        canvas_view(ui, "canvas", {});
+        node_graph(ui, "graph", {});
+        timeline_view(ui, "timeline", {});
+        curve_editor(ui, "curves", {});
+        dock(ui, "dock", layout, panels, {});
+        dialog(ui, "dialog", {});
+        popover(ui, "popover", {}, [] {});
+        sheet(ui, "sheet", {}, [] {});
+        toast(ui, "toast", {});
+        tooltip_layer(ui, "tooltip");
+        ui.close();
+        ui.text("after", literal_text("still here"));
+    };
+    w.build(declare);
+    w.build(declare);
+    CHECK(w.ui.errors().size() == 1);
+    CHECK(w.at("after").text == "still here");
 }
 
 TEST_CASE("toolui tree: kept state lasts while its id is declared, then a few builds more") {

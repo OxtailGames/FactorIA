@@ -666,6 +666,39 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     CHECK(s.has("t/view/rows/a99.999"));
 }
 
+TEST_CASE("tree: a row that takes nothing into it is dropped beside, by the half under the pointer") {
+    Treed t([](TreeProps& p) {
+        p.drag = [](const std::vector<std::string>& keys) {
+            DragData data;
+            data.kind = "item";
+            data.data = keys;
+            return std::optional<DragData>(std::move(data));
+        };
+        p.accept = [](const DragData&, const DropPlace&) { return drop_accept(); };
+        p.dropsInto = [](const std::string& key) { return key == "art"; };
+    });
+    const auto take = [&](const std::string& from, const std::string& onto, float part) {
+        const fa::Rect a = t.stage.at(Treed::row(from)).rect, b = t.stage.at(Treed::row(onto)).rect;
+        const float x = a.x + a.w * 0.5f, y = a.y + a.h * 0.5f, to = b.y + b.h * part;
+        t.stage.ui.feed(InputEvent::move(x, y));
+        t.stage.ui.feed(InputEvent::down(x, y, 1.0));
+        t.build();
+        t.stage.ui.feed(InputEvent::move(x, to, 1.0));
+        t.build();
+        t.stage.ui.feed(InputEvent::up(x, to, 1.0));
+        t.build();
+    };
+    take("readme", "code", 0.4f);  // the middle of a row that takes nothing
+    REQUIRE(t.last.dropped);
+    CHECK(t.last.dropped->place.key == "code");
+    CHECK(t.last.dropped->place.side == DropSide::Before);
+    t.last = {};
+    take("readme", "art", 0.5f);
+    REQUIRE(t.last.dropped);
+    CHECK(t.last.dropped->place.key == "art");
+    CHECK(t.last.dropped->place.side == DropSide::Into);
+}
+
 TEST_CASE("tree: the tail of a row has its own buttons") {
     int pressed = 0;
     Treed t([&](TreeProps& p) {

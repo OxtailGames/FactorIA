@@ -393,6 +393,7 @@ void Editor::draw_viewport() {
                                ImGuiButtonFlags_MouseButtonMiddle);
     vpImageMin_ = imgMin;
     vpImageSize_ = sz;
+    vpImageFrame_ = uiFrame_;
     const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
     if (stage) {
