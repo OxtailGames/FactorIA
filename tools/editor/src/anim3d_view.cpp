@@ -791,10 +791,11 @@ void Anim3DView::declare_shapes(toolui::Ui& ui) {
                 slider.max = 1.0;
                 slider.step = 0.01;
                 slider.decimals = 2;
+                slider.limitsTyped = false;  // a weight past 0..1 is typed, as MorphWeights allows
                 const auto r = toolui::slider(ui, "w:" + id, slider);
                 mark(nodes_, ui, "a3:shapeval:" + shape.target, r.node);
-                if (r.changed) {
-                    const float value = static_cast<float>(std::clamp(r.value, 0.0, 1.0));
+                if (r.changed && std::isfinite(r.value)) {
+                    const float value = static_cast<float>(std::clamp(r.value, -1e6, 1e6));
                     m.set_shape_preview(shape.target, value);
                     ed_.anim3d_preview_shape(shape.target, value);
                     ui.invalidate();
