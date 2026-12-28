@@ -21,7 +21,7 @@
       "cpuMsAvg": 25.984,
       "cpuMsP95": 27.477,
       "cpuMsMax": 34.214,
-      "peakMemoryMB": 148.2,
+      "peakMemoryMB": 229.1,
       "drawCalls": 7,
       "entities": 20,
       "graphics": "EGL surfaceless / llvmpipe (LLVM 20.1.2, 256 bits) (GL 4.3 core, 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.4)"

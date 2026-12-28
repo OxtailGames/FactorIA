@@ -1028,8 +1028,8 @@ void Engine::Impl::draw(double dt, bool settled) {
         xr::EyeImages eyes;
         (void)renderer->eye_images(eyes);  // without two eyes the frame still ends, and nothing is shown
         xrPlay->submit_eyes(eyes);
-    } else if (!gpu && windowed && !cfg.editorMode &&
-               !renderer->capturing_view()) {  // a window never shows a capture's own view
+    } else if (!gpu && windowed && !cfg.editorMode && !renderer->capturing_view()) {
+        // a window never shows a capture's own view
         renderer->present(app_gfx_swapchain(), app_framebuffer_width(), app_framebuffer_height(), project.scaleMode);
     }
     renderStale = false;

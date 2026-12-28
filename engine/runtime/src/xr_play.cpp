@@ -684,10 +684,10 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
                 if (hand.source == xr::HandSource::None)
                     read_hand(Json::object(), hand, "", static_cast<int>(h), s.position, s.rotation);
                 const Vec2 moved = input.mouse_delta();
-                const Vec3 step = orientation.rotate(
+                const Vec3 push = orientation.rotate(
                     Vec3{moved.x * kHandSpeed, -moved.y * kHandSpeed, -input.mouse_wheel() * kHandWheel});
-                hand.position = hand.position + step;
-                if (hand.aim) hand.aim->first = hand.aim->first + step;
+                hand.position = hand.position + push;
+                if (hand.aim) hand.aim->first = hand.aim->first + push;
                 if (hand.source == xr::HandSource::Controller) {
                     hand.trigger = input.mouse_down(MouseButton::Left) ? 1.0f : 0.0f;
                     hand.grip = input.mouse_down(MouseButton::Right) ? 1.0f : 0.0f;

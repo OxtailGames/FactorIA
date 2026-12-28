@@ -321,8 +321,9 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # Instrumented code runs 2-3x slower than the Debug build of the linux job, and a cold ccache adds the whole build: 134 min
-    # on a slow runner (2026-12-05, main's cache evicted), then over 165 (2026-12-23), and a shard's tests come after it.
-    timeout-minutes: 320
+    # on a slow runner (2026-12-05, main's cache evicted), then over 165 (2026-12-23), and a shard's tests come after it:
+    # 0.82.0 and 0.83.0 passed the old limit of 320 or came within minutes of it. GitHub's own limit for a job is 360.
+    timeout-minutes: 355
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (shard 1)
@@ -337,6 +338,11 @@ jobs:
         run: |
           ./scripts/bootstrap-linux.sh
           sudo apt-get install -y clang llvm  # llvm: llvm-symbolizer, for readable sanitizer stack traces
+
+      # Before the build: a failed download then costs a minute, not the four hours of a cold build (main, 2026-12-27). The
+      # step after the build finds this copy and only checks it.
+      - name: Fetch the shader compiler
+        run: tools/shaders/compile_shaders.sh --fetch
 
       - name: Restore ccache
         id: ccache-restore
@@ -356,13 +362,14 @@ jobs:
           cmake --build --preset linux-asan -- -k 0
           ccache --show-stats --verbose
 
-      # Trim, save and prune: see the linux job. The shards build the same objects, so only shard 1 does it.
+      # Trim, save and prune: see the linux job. The shards build the same objects, so only shard 1 prunes; both save, since a
+      # rerun may hold only shard 2 (when the other one has saved first, the action says so and goes on).
       - name: Trim ccache to what this build used
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ccache --evict-older-than 18000s
 
       - name: Save ccache
-        if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
@@ -512,7 +519,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 200  # a cold-ccache build: cancelled at 90 in 0.81.0
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -2352,6 +2359,8 @@ jobs:
       actions: write  # "Delete this ref's older ccaches"
     env:
       FA_FUZZ_SECONDS: '60'
+      # One per core: one after another, the targets no longer fitted in the job's time limit after a cold build (0.81).
+      FA_FUZZ_JOBS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 

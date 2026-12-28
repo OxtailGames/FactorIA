@@ -39,6 +39,10 @@ struct World {
     std::unique_ptr<lan::Browser> browser;
     u64 now = 1'000'000;
 
+    World() = default;
+    // The transports say goodbye as they go, and by then what a test's filter looks at (its locals) is gone.
+    ~World() { net.set_intercept({}); }
+
     lan::Host& host(const char* where, const lan::Advert& a, const char* game = kGame) {
         std::vector<std::unique_ptr<DatagramSocket>> sockets;
         sockets.push_back(net.open(at(where)));

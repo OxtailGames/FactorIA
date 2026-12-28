@@ -720,7 +720,9 @@ Api binding_api(const void* next) {
     const XrStructureType type = *static_cast<const XrStructureType*>(next);
     const auto enabled = [](const char* name) { return g.enabled.count(name) != 0; };
     if (type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR && enabled(XR_KHR_D3D11_ENABLE_EXTENSION_NAME))
-        return static_cast<const XrGraphicsBindingD3D11KHR*>(next)->device ? Api::D3d11 : Api::None;
+        // "bareDevice": the test draws with OpenGL, which has no device object to put here.
+        return static_cast<const XrGraphicsBindingD3D11KHR*>(next)->device || option("bareDevice", 0) != 0 ? Api::D3d11
+                                                                                                           : Api::None;
     if (type == XR_TYPE_GRAPHICS_BINDING_D3D12_KHR && enabled(XR_KHR_D3D12_ENABLE_EXTENSION_NAME)) {
         const auto* binding = static_cast<const XrGraphicsBindingD3D12KHR*>(next);
         return binding->device && binding->queue ? Api::D3d12 : Api::None;

@@ -97,7 +97,7 @@ function(fa_add_tests name)
     if(NOT FA_BUILD_TESTS)
         return()
     endif()
-    cmake_parse_arguments(ARG "" "" "DEPS;LABELS;ARGS" ${ARGN})
+    cmake_parse_arguments(ARG "" "PARTS" "DEPS;LABELS;ARGS" ${ARGN})
     file(GLOB_RECURSE tsrcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
     list(FILTER tsrcs EXCLUDE REGEX "/tests/programs/")  # programs the tests run (their own main()), built by the module
     if(NOT tsrcs)
@@ -107,6 +107,26 @@ function(fa_add_tests name)
     add_executable(fa_test_${name} ${tsrcs} ${FA_ROOT}/cmake/doctest_main.cpp)
     target_link_libraries(fa_test_${name} PRIVATE fa_${name} ${ARG_DEPS} fa_ext_doctest fa_warnings)
     target_include_directories(fa_test_${name} PRIVATE ${FA_GENERATED_DIR})  # fa_test_paths.h: FA_REPO_ROOT...
+    # PARTS <n>: the test files, by name, over the entries <name>_1 ... <name>_<n>, which `ctest -j` runs at the same time, each
+    # in its own process (docs/design/ARCHITECTURE.md, "Testing"). The label <name> runs them all, and <name>_split_check
+    # fails unless together they run every test case once. A new test file needs no edit.
+    if(ARG_PARTS)
+        set(entries "")
+        set(part_labels ${name} ${ARG_LABELS})
+        foreach(part RANGE 1 ${ARG_PARTS})
+            add_test(NAME ${name}_${part} COMMAND fa_test_${name} ${ARG_ARGS} "--fa-part=${part}/${ARG_PARTS}"
+                WORKING_DIRECTORY ${FA_ROOT})
+            set_tests_properties(${name}_${part} PROPERTIES LABELS "${part_labels}")
+            list(APPEND entries "--fa-part=${part}/${ARG_PARTS}")
+        endforeach()
+        string(REPLACE ";" "|" entries "${entries}")
+        add_test(NAME ${name}_split_check
+            COMMAND ${CMAKE_COMMAND} -DFA_TEST_EXE=$<TARGET_FILE:fa_test_${name}> "-DFA_SPLIT_ENTRIES=${entries}"
+                -P ${FA_ROOT}/cmake/fa_doctest_split_check.cmake
+            WORKING_DIRECTORY ${FA_ROOT})
+        set_tests_properties(${name}_split_check PROPERTIES LABELS "${name}")
+        return()
+    endif()
     add_test(NAME ${name} COMMAND fa_test_${name} ${ARG_ARGS} WORKING_DIRECTORY ${FA_ROOT})
     if(ARG_LABELS)
         set_tests_properties(${name} PROPERTIES LABELS "${ARG_LABELS}")
@@ -127,12 +147,17 @@ function(fa_embed_files target ns header_name)
     set(out_cpp ${out_dir}/${header_name}.cpp)
     set(out_h   ${out_dir}/${header_name}.h)
     file(MAKE_DIRECTORY ${out_dir})
+    # The list goes through a file: Windows refuses a command line over 32,767 characters, and the docs and templates of
+    # fa_tooling passed that. CONFIGURE writes it only when it changes, so a file added or removed runs the step again.
+    set(out_list ${out_dir}/${header_name}.files.cmake)
+    set(list_text "set(FILES [==[${ARG_FILES}]==])\n")
+    file(CONFIGURE OUTPUT ${out_list} CONTENT "@list_text@" @ONLY)
     add_custom_command(
         OUTPUT ${out_cpp} ${out_h}
         COMMAND ${CMAKE_COMMAND} -DNS=${ns} -DOUT_CPP=${out_cpp} -DOUT_H=${out_h}
-                -DBASE=${ARG_BASE} "-DFILES=${ARG_FILES}"
+                -DBASE=${ARG_BASE} -DLIST=${out_list}
                 -P ${FA_ROOT}/cmake/EmbedFiles.cmake
-        DEPENDS ${ARG_FILES} ${FA_ROOT}/cmake/EmbedFiles.cmake
+        DEPENDS ${ARG_FILES} ${out_list} ${FA_ROOT}/cmake/EmbedFiles.cmake
         COMMENT "Embedding ${header_name}"
         VERBATIM)
     # A custom command whose output is a source of <target> becomes a step of <target>: Ninja then orders it after

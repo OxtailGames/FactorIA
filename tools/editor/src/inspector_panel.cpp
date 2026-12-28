@@ -1041,12 +1041,21 @@ void Editor::track_inspector() {
     if (!inspScrollTo_.empty()) {  // the autotest asks for a row low in a long list
         const bool field = inspScrollTo_.find('.') != std::string::npos;
         const std::string wanted = (field ? "insp:label:" : "insp:hdr:") + inspScrollTo_;
-        for (const auto& [name, node, enabled] : p.names)
-            if (name == wanted && ui.scroll_into_view(field ? node.substr(0, node.rfind('/')) : node)) {  // the row
+        for (const auto& [name, node, enabled] : p.names) {
+            if (name != wanted) continue;
+            // The row, and until it is in sight: the rows above it grow as they near the screen (a row far from the screen is
+            // lower than with its control), which pushes it away again.
+            const std::string row = field ? node.substr(0, node.rfind('/')) : node;
+            const toolui::Node* at = ui.find(row);
+            const bool seen = at && at->rect.y >= at->clip.y &&
+                              at->rect.y + std::min(at->rect.h, at->clip.h) <= at->clip.y + at->clip.h + 0.5f;
+            toolui::NodeIndex clipped = toolui::kNoNode;
+            if (seen && at->shown && at->clip.h > 0.0f)
                 inspScrollTo_.clear();
+            else if (ui.scroll_into_view(row, &clipped) && clipped == toolui::kNoNode)
                 ui.invalidate();
-                break;
-            }
+            break;
+        }
     }
     if (!at_recording()) return;
     if (inspApplyAsk_)

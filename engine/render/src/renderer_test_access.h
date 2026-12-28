@@ -272,6 +272,9 @@ struct RendererTestAccess {
     static int taa_images(Renderer& r);
     // M124: whether the image of both eyes side by side (one pass) is held now.
     static bool stereo_wide(Renderer& r);
+    // One pass draws each mesh once over each half (true), as Direct3D does, or twice the instances (false).
+    static void set_eyes_by_half(Renderer& r, bool on);
+    static bool eyes_by_half(Renderer& r);
     static bool taa_used_history(Renderer& r, Entity camera);
     static int taa_resets(Renderer& r);
     static int taa_format(Renderer& r);

@@ -294,11 +294,12 @@ the file again by itself when it changes on disk and no gesture is running.
 - **Toolbar.** The sound (a menu of the project's patches, documents and recordings), **Save + bake**, **Replace foreign file** (bake
   over a WAV the engine did not make; off by default), **Reload**.
 - **Waveform.** Drag to select a range, Shift-drag or middle-drag to pan, the wheel to zoom (Shift + wheel scrolls), click to place the play cursor.
-  **-**, **+**, **Fit** and **To selection** zoom too. The playhead moves while it plays. A **Spectrogram** (frequency against time) can
-  be shown under it, and the measurements (length, LUFS, peak, true peak, centroid, dominant band) are listed from the rendered samples.
-- **Transport.** Play / Stop (Space while the panel has focus), **Loop** and **Selection** (play only the selected range). Playback goes
+  **Zoom out**, **Zoom in**, **Fit** and **To selection** zoom too. The playhead moves while it plays. A **Spectrogram** (frequency against time)
+  can be shown under it, and the measurements (LUFS, peak, true peak, length, centroid, rise, clipped samples, loop seam) are listed from the
+  rendered samples.
+- **Transport.** Play / Stop (Space while the panel has the keyboard; over the waveform Space held pans with the pointer, and plays when let go), **Loop** and **Selection** (play only the selected range). Playback goes
   through the engine's audio mixer; on a machine with no audio device the null device is advanced by the panel so the playhead still runs.
-- **Macros.** One knob per macro of the patch (`brightness`, `tail`, ...) with the macro's doc as tooltip; drag up and down (Shift for fine steps, double click for 0); the
+- **Macros.** One slider per macro of the patch (`brightness`, `tail`, ...) with the macro's doc as tooltip; drag it (double click for 0); the
   edit is debounced and kept as one `sfx.tweak` undo step.
 - **Inspector.** Every field of the patch, taken from `schemas/sfx.schema.json`, so a new field of the format appears with its
   description, minimum, maximum and default as the tooltip. Lists (layers, oscillators, effects, modulators, variations) can be
@@ -308,7 +309,7 @@ the file again by itself when it changes on disk and no gesture is running.
   heard in turn. **Same loudness** matches their levels by the measured LUFS so the louder one does not win. **Swap** exchanges the slots.
 - **Audio documents.** The chain of steps is a list: add a step of any type, move it up or down, switch it off, hear the chain up to
   it, remove it, and edit its fields. A `loop` step shows two draggable markers on the waveform, the loop start and the loop end.
-  The source and the output are shown with the recipe's freshness.
+  The source file, the output format and the channel count stand above the steps.
 
 **Autotest.** Section K3 of `fa_editor_autotest` opens a patch, drags a macro knob (one undo step, a brighter centroid), plays and stops,
 selects and zooms the waveform, adds variations and compares A and B with and without level matching, undoes and redoes, saves
@@ -329,24 +330,24 @@ the song is rendered again on a worker thread (the last request wins) and the ne
 changes on disk (an AI's edit, another editor) and no gesture is running; the undo steps stay.
 
 - **Toolbar.** The song (a menu of the project's `*.song.json`), **Save + bake** (Ctrl+S while the panel has the keyboard), **Replace foreign file**
-  (bake over a WAV the engine did not make; off by default), **Reload**, and the last edit's name ("Undo: Mute arp").
-- **Transport.** Play / Stop (Space), the **section** menu, **Play section** (starts at the first pass of that section: a section is the granularity of
+  (bake over a WAV the engine did not make; off by default), **Reload**, and the panel's status line (the last edit's name, "Undo: Mute arp").
+- **Transport.** Play / Stop (Space while the panel has the keyboard), the **section** menu, **Play section** (starts at the first pass of that section: a section is the granularity of
   play-from-here), **Loop** (the section plays again and again), the **intensity** slider with **Calm** (0), **Tense** (0.5) and **Intense** (1) buttons, and the
   gain of each layer as a row of bars. The position reads `bar 3 beat 2  00:05.4  loop`; a playhead runs through the roll and the grid while it plays. On a
-  machine with no audio device the null device is advanced by the panel so the playhead still runs. Edits wait while it plays: Stop first.
+  machine with no audio device the null device is advanced by the panel so the playhead still runs. While the game runs the song cannot be edited: stop it first.
 - **Piano roll.** The tracks' patterns as notes on a keyboard. Click and drag on empty space to **draw** a note (it takes the snap length and stretches as you drag),
-  drag a note to **move** it (with the other selected notes), drag its right edge to **resize** it, right click or Delete to **delete**, Shift-click to add to the
-  selection. **Snap** (1/4 to 1/32 and triplets) and the **velocity** a new note gets are in the roll's toolbar, **Scale** shades the rows outside the song's key and mode,
-  **-/+** zoom and **Up/Down** an octave. A **velocity lane** under the roll sets a note's velocity by dragging its bar. A drag is a working copy: letting go makes ONE `music.edit set_pattern`
+  drag a note to **move** it (with the other selected notes), drag its right edge to **resize** it, right click, **Delete** or the Delete key to **delete**,
+  Shift-click to add to the selection. **Snap** (1/4 to 1/32 and triplets) and the **velocity** a new note gets are in the roll's toolbar, **Scale** shades the rows outside the song's key and mode,
+  **-/+** zoom and **Up/Down** an octave. Only the notes in sight are drawn. A **velocity lane** under the roll sets a note's velocity by dragging its bar. A drag is a working copy: letting go makes ONE `music.edit set_pattern`
   with the notes as a list, so it is ONE undo step. The playhead of the pattern shows when the track plays it. The pattern menu, **New pattern**, **Remove pattern** and the bars
-  **-/+** change the pattern; **Insert chord** (a name such as `Am7`) adds the chord's notes at the yellow cursor, **Arpeggio** and **Bass line** replace the pattern with a
+  **-/+** change the pattern; **Insert chord** (a name such as `Am7`) adds the chord's notes at the cursor (where the roll was last clicked), **Arpeggio** and **Bass line** replace the pattern with a
   generated one over a progression.
 - **Drums.** A kit track's patterns as a grid: one row per lane, one cell per step. A click on a cell steps it through hit, accent, ghost note and empty, a right click clears it; the step value
   (`4` to `32` and triplets) and the bars are set above it, **Add lane** / **Remove last lane**, **Clear**, and **Generate** a groove in a style (`music.drums`, with a tom fill).
-- **Arrangement.** The sections in order with their kind, the **repeat** count (**-** / **+**), **up** / **down**, **remove**, **play**, and **Add section**; under each, what every
+- **Arrangement.** A timeline with a row per track and a clip for each pattern that plays, then the sections in order with their kind, the **repeat** count (**-** / **+**), **up** / **down**, **remove**, **play**, and **Add section**; under each, what every
   track plays there (the pattern names, `a a b*2`, or `rest`) and a **muted** box that silences the track in that section only. **Layers** lists the song's layers with the intensity each fades in at
   and the tracks in it; **Add layer** makes one.
-- **Mixer.** One strip per track: volume, pan, **M**ute, **S**olo, its sends to the buses, its effects chain (add and remove any effect the engine has, with every field
+- **Mixer.** Level meters of each rendered stem and of the mix (read ten times a second while the song plays), then one strip per track: volume, pan, **Mute**, **Solo**, its sends to the buses, its effects chain (add and remove any effect the engine has, with every field
   and its range from `audio_step_types()`), and the instrument. **Buses** with volume, mute and effects; the **master** with the song volume, the limiter and its ceiling, the
   loudness target (`style`, `off` or a LUFS number) and **Measure loudness** (`music.mix`: LUFS and peak of the whole mix).
 

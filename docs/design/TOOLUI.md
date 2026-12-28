@@ -473,8 +473,8 @@ panel that is ported, comes or goes changes both.
 | Bone tools | ImGui panel | right panel, with the selection |
 | Image | toolkit panel | opens with its file or the selection |
 | Vector | ImGui panel | opens with its file or the selection |
-| Sound | ImGui panel | opens with its file or the selection |
-| Music | ImGui panel | opens with its file or the selection |
+| Sound | toolkit panel | opens with its file or the selection |
+| Music | toolkit panel | opens with its file or the selection |
 | Model | ImGui panel | opens with its file or the selection |
 | Particles | ImGui panel | opens with its file or the selection |
 | Level generator | ImGui panel | right panel, with the selection |

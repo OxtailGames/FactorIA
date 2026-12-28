@@ -2487,9 +2487,11 @@ NATIVE(renderCapture) {  // (width, height, stretch) -> [id, width, height, plac
     if (Renderer* r = I->host->renderer(); r && r->initialized()) {
         std::string err;
         Image full;
-        const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
-        const bool captured = I->host->capture_frame(full, &err);
-        I->credit_engine_cpu(ScriptSystem::Impl::thread_cpu_seconds() - cpu0);  // the frame it drew is not the script's
+        bool captured = false;
+        {
+            const ScriptSystem::Impl::EngineWork work(*I);  // the frame it draws is not the script's
+            captured = I->host->capture_frame(full, &err);
+        }
         if (!captured) return throw_err(ctx, "render.captureTexture: " + err);
         img = arg_bool(ctx, argc, argv, 2) ? resize_image(full, w, h) : cover_image(full, w, h);
     } else {  // no graphics (headless run, test without a GPU): a flat picture of the size asked, so the game's code runs on
@@ -7033,10 +7035,11 @@ NATIVE(testScreenshot) {
                          std::string::npos) {  // no code writes what decides what an AI tool may run
         return JS_NewString(ctx, ("game.screenshot(): " + w.error().message + ". " + w.error().hint).c_str());
     }
-    const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
-    const bool shot =
-        I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err);
-    I->credit_engine_cpu(ScriptSystem::Impl::thread_cpu_seconds() - cpu0);  // the frame it drew is not the script's
+    bool shot = false;
+    {
+        const ScriptSystem::Impl::EngineWork work(*I);  // the frame it draws is not the script's
+        shot = I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err);
+    }
     if (!shot) return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
     return JS_NewString(ctx, "");
 }

@@ -608,7 +608,9 @@ public:
     // The hard cap on the clock for a callback blocked for good is this many times the limit (8 by default; never below 1).
     // The CPU limit is what stops a busy loop; a test of it makes the cap huge so that a machine too loaded to give the
     // script its CPU time (a CI VM) still gets the CPU message, not the clock one.
-    void set_wall_cap_factor(double factor);
+    // Work the engine does for the script (the frame of a capture) moves that cap too, by `maxEngineSeconds` at most in one
+    // callback, so a script that captures for ever is still stopped.
+    void set_wall_cap_factor(double factor, double maxEngineSeconds = 60.0);
     // The scripts run in an exported player (`factoria_player`, the mobile and web players): call before init(). Development
     // runs (`factoria test` / `run` / `mcp`, the editor) are the default. The difference: a development run gives `Entity`,
     // the namespaces of "factoria" (`input`, `world`, ...) and the `expect` matchers a read check (reading a member they do

@@ -107,6 +107,8 @@ struct World {
     int homes = 0;
 
     World() { start(); }
+    // The transports say goodbye as they go, and by then what a test's filter looks at (its locals) is gone.
+    ~World() { net.set_intercept({}); }
 
     void start(RelayConfig relayConfig = {}) {
         relay.reset();
