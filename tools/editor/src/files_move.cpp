@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "background_job.h"
+#include "anim_graph_panel.h"
 #include "editor_internal.h"
 #include "image_panel.h"
 #include "fa/scene/components_world.h"

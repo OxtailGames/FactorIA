@@ -1,8 +1,8 @@
-// The Animation panel inside the editor: the switch between its three kinds, what runs once a frame, the room the node
-// graph (still drawn with ImGui) takes, and the names the autotest and the registry know its controls by.
+// The Animation panel inside the editor: the switch between its three kinds, what runs once a frame, and the names the
+// autotest and the registry know its controls by.
 #include "anim3d_view.h"
 #include "anim_clips_panel.h"
-#include "anim_graph_ui.h"
+#include "anim_graph_panel.h"
 #include "editor_internal.h"
 #include "fa/toolui/menu_model.h"
 #include "fa/toolui/widgets/basic.h"
@@ -52,25 +52,12 @@ void Editor::declare_animation_panel() {
         ui.invalidate();
     }
 
-    animImGui_ = graph.shown;
-    if (animImGui_) {
-        // The graph draws with ImGui, in the room below the switch.
-        toolui::NodeDesc room;
-        room.kind = "panelArea";
-        room.name = "editor.anim.mode"_k;
-        room.layout.grow = 1.0f;
-        room.input.foreign = true;
-        room.input.focus = true;
-        const std::string id = ui.child_id("views");
-        ui.open("views", room);
-        ui.close();
-        shell_->set_panel_room("animation", id);
-        if (keys && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) ImGui::SetWindowFocus("Animation");
-        return;
-    }
-    shell_->set_panel_room("animation", {});
+    animGraphDeclared_ = graph.shown;
     const bool away = keys && !ui.focus().starts_with(ui.child_id(""));
-    if (u.mode3d) {
+    if (graph.shown) {
+        if (away) graph.focus();
+        graph.declare(ui);
+    } else if (u.mode3d) {
         Anim3DView& view = anim_view3d();
         if (away) view.focus();
         view.declare(ui);
@@ -92,7 +79,21 @@ void Editor::anim_show_autorig() {
 // Once a frame.
 void Editor::update_animation_panel() {
     anim3d_prepare_window();  // the first time the 3D mode shows, the panel leaves its dock and grows
-    const bool shown = showAnimation_ && shell_ && shell_->shown("animation") && !anim_graph_panel().shown;
+    AnimGraphPanel& graph = anim_graph_panel();
+    const bool visible = showAnimation_ && shell_ && shell_->shown("animation");
+    if (showAnimation_ && shell_) {
+        graph.prepare_window();
+        // Something but the switch changed the kind (a file opened): the toolkit declares the panel again.
+        if (graph.shown != animGraphDeclared_) {
+            shell_->ui().invalidate();
+            wake_in(0.0, "anim mode");
+        }
+    }
+    if (visible && graph.shown)
+        graph.update(time_);
+    else
+        graph.cancel();
+    const bool shown = visible && !graph.shown;
     if (anim3dView_ && (!shown || !anim3d_.mode3d)) anim3dView_->cancel();
     if (!shown) return;
     if (anim3d_.mode3d) {
@@ -100,19 +101,6 @@ void Editor::update_animation_panel() {
     } else if (animClips_) {
         animClips_->update(time_);
     }
-}
-
-void Editor::draw_animation_bridge() {
-    AnimGraphPanel& graph = anim_graph_panel();
-    // Something but the switch changed the kind (a file opened): the toolkit declares the panel again.
-    if (graph.shown != animImGui_) {
-        shell_->ui().invalidate();
-        wake_in(0.0, "anim mode");
-    }
-    if (!graph.shown) return;
-    graph.prepare_window();
-    if (begin_panel("animation", "Animation")) graph.draw();
-    ImGui::End();
 }
 
 // The named widgets of a view, and the rows of its drop downs while their lists are open. `plainKeys`: the keys of
@@ -149,7 +137,10 @@ void Editor::track_animation() {
     for (const auto& [name, choice] :
          {std::pair<const char*, const char*>{"a3:mode2d", "/2d"}, {"a3:mode3d", "/3d"}, {"a3:modegraph", "/graph"}})
         if (ui.find(animModesId_ + choice)) at_track_node(name, animModesId_ + choice);
-    if (animImGui_) return;
+    if (animGraph_ && animGraph_->shown) {
+        animGraph_->track();
+        return;
+    }
     AnimSheet* shown = nullptr;  // the key sheet of the view, when it is on screen
     if (anim3d_.mode3d) {
         if (!anim3dView_) return;

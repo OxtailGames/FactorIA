@@ -6,6 +6,7 @@
 #include <memory>
 #include <system_error>
 
+#include "anim_graph_panel.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/core/fs.h"

@@ -2982,7 +2982,6 @@ void Editor::build_ui() {
         if (showPostFx_) draw_postfx_panel();
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
-        if (showAnimation_) draw_animation_bridge();
         if (showTimeline_) draw_timeline_panel();
         if (showTable_) draw_table_panel();
         if (showDialogue_) draw_dialogue_panel();
