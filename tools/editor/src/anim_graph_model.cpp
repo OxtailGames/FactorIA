@@ -790,7 +790,15 @@ AnimGraphEdit AnimGraphModel::move_nodes(const std::map<std::string, Vec2>& posi
     Json out = Json::object();
     for (const auto& [key, at] : all)
         out[key] = Json::array({std::round(double(at.x) * 100.0) / 100.0, std::round(double(at.y) * 100.0) / 100.0});
-    return one("animator.set_layout", Json::object({{"positions", out}}), true, false);
+    // A move changes nothing the graph is judged by, and reading it all again (animator.get) costs what judging it does,
+    // a tenth of a second for a few hundred states: what was written is put into what is held instead.
+    Batch b(*this);
+    if (!b.call("animator.set_layout", Json::object({{"positions", out}}))) return b.finish();
+    Json& layout = doc_["layout"];
+    if (!layout.is_object()) layout = Json::object();
+    for (auto it = out.begin(); it != out.end(); ++it) layout[it.key()] = it.value();
+    touched();
+    return b.out;
 }
 
 AnimGraphEdit AnimGraphModel::add_state(AnimNodeKind kind, const std::string& name, const std::string& clip, Vec2 at) {
