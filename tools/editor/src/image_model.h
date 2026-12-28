@@ -30,7 +30,9 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/image_normal.h"
 #include "fa/tooling/image_paint.h"
+#include "fa/tooling/image_tile.h"
 #include "fa/tooling/pixel_art.h"
+#include "image_compose.h"
 
 namespace fa::editor {
 
@@ -145,6 +147,25 @@ public:
     // What the canvas shows: the composite of the current frame, with the stroke / transform / slider being dragged. Recomposited on
     // demand: call it once per frame.
     const Image& picture();
+    // The same picture made elsewhere (image_compose.h): the panel never calls picture() in a frame, a worker composes
+    // picture_job() and adopt_picture() takes it. picture_serial() moves with every change of what picture() would show.
+    std::uint64_t picture_serial() const { return serial_; }
+    bool picture_dirty() const { return pictureDirty_; }
+    ImagePictureJob picture_job();
+    void adopt_picture(std::uint64_t serial, Image picture);
+    // The buffer shown: what picture() or adopt_picture() last put there; the panel writes the live rectangles into it.
+    Image& shown_picture() { return picture_; }
+    // While a gesture paints into a layer only its changed rectangle is composed: stack_key() names the layer's surroundings
+    // ("" when the selected layer cannot be composed that way), stack_plan() the documents under and over it.
+    std::string stack_key();
+    std::optional<ImageStackPlan> stack_plan();
+    // Brings the gesture's pixels up to date and returns the canvas rectangles that changed since the last call.
+    std::vector<ImagePixelRect> advance_live();
+    struct LiveSource {
+        const Image* pixels = nullptr;
+        int x = 0, y = 0;  // canvas position of its top-left pixel
+    };
+    std::optional<LiveSource> live_source() const;
     std::uint64_t revision() const { return pictureRev_; }
     // The picture lit by a layer used as its normal map (the panel's "Light" preview; nothing is written): the layer `normalLayer` (an
     // index path) is drawn alone, as a Sprite.normalMap would be, and `light` shines on `picture()` through it with the formula of the
@@ -379,6 +400,11 @@ private:
         bool wholeLayer = false;  // Move without a selection: the layer's x, y change
         bool stale = true;        // `work` / `grid` must be made again from the points / offsets
         TransformState tf;
+        // what advance_live() has drawn so far
+        std::unique_ptr<ImageStrokeRaster> raster;
+        TileGrid tiles;
+        std::size_t painted = 0;  // points of the stroke already painted
+        ImagePixelRect drawn;     // canvas rectangle where the moved or transformed pixels are drawn
     };
 
     // ---- internals
@@ -394,13 +420,19 @@ private:
     ImageEditOutcome cut_out_layer(const char* command, const char* suffix, const char* label);
     void update_live();
     bool apply_preview_json(ImageDocument& out) const;
+    void apply_live(ImageDocument& doc) const;  // the gesture's pixels or offset put into a copy of the document
+    ImageRenderOptions render_options(const ImageDocument& doc) const;
+    std::uint64_t files_stamp(const std::set<std::string>& paths) const;
     CommandResult call_image(const std::string& name, Json args, bool frameAware);
     ImageFileSet capture(const std::set<std::string>& paths);
     std::set<std::string> tracked_paths(const Json& doc) const;
     ImageBlob blob_of(const std::string& rel);
     bool restore(const ImageFileSet& files);
     void note_error(const std::string& m);
-    void mark_dirty() { pictureDirty_ = true; }
+    void mark_dirty() {
+        pictureDirty_ = true;
+        ++serial_;
+    }
     void refresh_selection();
     std::string unique_layer_name(const std::string& base) const;
     std::string find_path_by_name(const std::string& name) const;
@@ -424,6 +456,8 @@ private:
 
     Image picture_;
     bool pictureDirty_ = true;
+    std::uint64_t serial_ = 1;
+    std::string stackKey_, stackKeyFor_;  // stack_key() and what it was worked out for
     std::uint64_t pictureRev_ = 0;
     double compositeMs_ = 0;
     std::uint64_t composites_ = 0;

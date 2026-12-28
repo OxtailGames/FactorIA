@@ -47,6 +47,7 @@ struct Ctx {
     int frame = 0;                         // the frame being drawn: pixels and indexed layers show their cel of it
     std::optional<ImportLimits>
         limits;  // the project's importLimits, read from factoria.json the first time a picture is read
+    const std::atomic<bool>* cancel = nullptr;  // ImageRenderOptions::cancel
 
     const StyleGuide& style() {
         if (!styleGuide) styleGuide = projectDir.empty() ? StyleGuide{} : load_style_guide(projectDir).guide;
@@ -401,6 +402,7 @@ void composite_layers(Ctx& ctx, const std::vector<ImageLayer>& layers, Raster& c
     ClipBase base;
     for (std::size_t li = 0; li < layers.size(); ++li) {
         const ImageLayer& layer = layers[li];
+        if (ctx.cancel && ctx.cancel->load()) throw RenderFailure{"The composite was given up.", {}};
         const bool nextClips = li + 1 < layers.size() && layers[li + 1].clip;
         if (!layer.visible) {
             if (!layer.clip) base.valid = false;  // a hidden base hides the layers clipped to it
@@ -572,13 +574,19 @@ Result<ImageRender> composite_image_document(const ImageDocument& doc, const Ima
                           frames == 1 ? "Add frames with image.frame.add, or draw frame 0."
                                       : "Use a frame from 0 to " + std::to_string(frames - 1) + ".");
     Ctx ctx{doc, options.projectDir, {}, options.pictures, {}, {}};
-    assets_detail::ProjectRootGuard root(options.projectDir);  // fonts are read through the VFS
+    ctx.cancel = options.cancel;
+    std::optional<assets_detail::ProjectRootGuard> root;  // fonts are read through the VFS
+    if (!options.keepProjectRoot) root.emplace(options.projectDir);
     try {
         if (options.onion && frames > 1) return finish(ctx, draw_with_onion(ctx, options.frame, *options.onion));
         return finish(ctx, draw_frame(ctx, options.frame, true));
     } catch (const RenderFailure& f) {
         return make_error(f.message, f.hint);
     }
+}
+
+void composite_image_pixel(ImageBlend mode, const float* b, const float* s, float* out) {
+    composite_pixel(mode, b, s, out);
 }
 
 Result<ImageRender> composite_image_sheet(const ImageDocument& doc, const ImageSheetPlan& plan,
