@@ -1,6 +1,8 @@
 #include "image_feed.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 #include "image_model.h"
 
@@ -182,6 +184,7 @@ bool ImageFeed::update(ImageModel& model) {
     if (!key.empty() && key != stackAsked_ && !gesture) {
         if (auto plan = model.stack_plan()) {
             stackAsked_ = key;
+            plan->spent = std::make_shared<ImageStack>(std::exchange(stack_, {}));  // of no use with another key
             composer_.submit(std::move(*plan));
         }
     }

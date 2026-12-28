@@ -869,4 +869,14 @@ TEST_CASE("a layer thumbnail composed small shows what the layer composed whole 
     write(noise(16, 16, 9));  // the file the layer names: another size, whatever the file clock says
     CHECK(image_layer_stamp(layer, dir, 1) != stamp);
     CHECK(image_layer_stamp(*p.model->layer_json("0"), dir, 1) != stamp);
+
+    ImageDocument doc = p.model->doc();  // the background is painted behind every thumbnail
+    doc.background.reset();
+    const std::uint64_t plain = image_layer_seed(doc, 0);
+    doc.background = Color(1, 0, 0);
+    const std::uint64_t red = image_layer_seed(doc, 0);
+    CHECK(red != plain);
+    doc.background = Color(0, 0, 1);
+    CHECK(image_layer_seed(doc, 0) != red);
+    CHECK(image_layer_seed(doc, 1) != image_layer_seed(doc, 0));
 }

@@ -310,10 +310,7 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
         shell->layers.clear();
         ImageRenderOptions options = m.render_options(*doc);
         options.onion.reset();
-        std::uint64_t seed = static_cast<std::uint64_t>(options.frame) * 1000003u +
-                             static_cast<std::uint64_t>(doc->width) * 65537u + static_cast<std::uint64_t>(doc->height);
-        for (const auto& entry : doc->palette.entries)
-            for (const std::uint8_t c : entry.rgb) seed = seed * 31u + c;
+        const std::uint64_t seed = image_layer_seed(*doc, options.frame);
         thumbStamps_.clear();
         for (const ImageLayerRow& r : m.layer_rows())
             if (const Json* json = m.layer_json(r.path))

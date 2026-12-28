@@ -1942,7 +1942,7 @@ std::function<Image()> ImageModel::terrain_task(std::vector<std::string> pattern
     Image sheet;
     const TilesetLayout lay = tileset_layout(l->tileset);
     sheet.width = std::clamp(lay.columns * lay.tileWidth, 0, kImageDocMaxSide);
-    sheet.height = std::clamp(shown.height - oy, 0, kImageDocMaxSide);
+    sheet.height = std::clamp(std::min(shown.height - oy, lay.height()), 0, kImageDocMaxSide);
     if (sheet.width == 0 || sheet.height == 0) return nullptr;
     sheet.rgba.assign(std::size_t(sheet.width) * sheet.height * 4, 0);
     const int x0 = std::max(0, -ox), x1 = std::min(sheet.width, shown.width - ox);

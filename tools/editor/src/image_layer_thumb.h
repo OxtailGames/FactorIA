@@ -20,8 +20,11 @@ inline constexpr int kLayerThumbSide = 128;  // the long side of the canvas in a
 Image image_layer_thumb(const ImageDocument& shell, const ImageLayer& layer, const ImageRenderOptions& options,
                         int maxSide = kLayerThumbSide);
 
+// What the whole document gives every thumbnail (canvas size, frame, palette, background), for image_layer_stamp().
+std::uint64_t image_layer_seed(const ImageDocument& doc, int frame);
+
 // Changes when the thumbnail of the layer whose JSON is `layer` may look different: its JSON, the project files the
-// JSON names (their time and size) and `seed` (what the whole document gives every layer: canvas, palette, frame).
+// JSON names (their time and size) and `seed` (image_layer_seed()).
 std::uint64_t image_layer_stamp(const Json& layer, const std::string& projectDir, std::uint64_t seed);
 
 }  // namespace fa::editor

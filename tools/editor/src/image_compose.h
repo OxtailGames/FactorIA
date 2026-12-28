@@ -24,6 +24,8 @@
 
 namespace fa::editor {
 
+struct ImageStack;
+
 // What a worker needs to draw the picture as ImageModel::picture() would now.
 struct ImagePictureJob {
     std::uint64_t serial = 0;  // ImageModel::picture_serial() when it was made
@@ -43,6 +45,8 @@ struct ImageStackPlan {
     std::string key;  // names the document, the layer and the frame it was made for
     std::vector<Level> levels;
     ImageRenderOptions options;
+    // The stack this one replaces: the worker frees it before it makes the new one, so the two never share the memory.
+    std::shared_ptr<ImageStack> spent;
 };
 
 // One flattened side of a level: 16 bits a channel, or 8 on a canvas whose 16-bit copies would be too large.

@@ -147,6 +147,7 @@ ImageComposed ImageComposer::run(ImagePictureJob& job) {
 }
 
 ImageComposed ImageComposer::run(ImageStackPlan& plan) {
+    plan.spent.reset();
     ImageComposed out;
     out.isStack = true;
     out.stackKey = plan.key;

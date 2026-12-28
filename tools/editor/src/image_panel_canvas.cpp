@@ -557,7 +557,10 @@ bool ImagePanel::upload_overlays(const ImageHost& host) {
     light.intensity = static_cast<double>(view_.litIntensity);
     light.flipGreen = view_.litFlipGreen;
     light_.update(m, view_.litLayer, light, kLitMaxSide, feed_.painted());
-    view_.litWhy = light_.why();
+    if (view_.litWhy != light_.why()) {
+        view_.litWhy = light_.why();
+        overlaysFresh_ = true;  // the reason shows without waiting for the pointer
+    }
     const Image& lit = light_.picture();
     if (lit.empty()) {
         if (litPicture_.width() > 0) litPicture_.clear();

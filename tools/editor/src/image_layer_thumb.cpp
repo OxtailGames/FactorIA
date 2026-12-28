@@ -1,6 +1,7 @@
 #include "image_layer_thumb.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -214,6 +215,17 @@ Image image_layer_thumb(const ImageDocument& shell, const ImageLayer& layer, con
     doc.layers = {alone(layer)};
     Result<ImageRender> made = composite_image_document(doc, o);
     return made ? std::move(made.value().image) : Image{};
+}
+
+std::uint64_t image_layer_seed(const ImageDocument& doc, int frame) {
+    std::uint64_t seed = static_cast<std::uint64_t>(frame) * 1000003u + static_cast<std::uint64_t>(doc.width) * 65537u +
+                         static_cast<std::uint64_t>(doc.height);
+    for (const auto& entry : doc.palette.entries)
+        for (const std::uint8_t c : entry.rgb) seed = seed * 31u + c;
+    if (doc.background)
+        for (const float c : {doc.background->r, doc.background->g, doc.background->b, doc.background->a})
+            seed = seed * 31u + 1u + std::bit_cast<std::uint32_t>(c);
+    return seed;
 }
 
 std::uint64_t image_layer_stamp(const Json& layer, const std::string& projectDir, std::uint64_t seed) {
