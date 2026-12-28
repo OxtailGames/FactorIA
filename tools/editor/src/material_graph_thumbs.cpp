@@ -27,6 +27,8 @@ std::string text_of(const Json& object, const char* key) {
     return v && v->is_string() ? v->get<std::string>() : std::string();
 }
 
+constexpr const char* kNoRoom = "No picture: too many nodes are in sight. Zoom in.";
+
 }  // namespace
 
 std::map<std::string, std::uint64_t> GraphThumbs::node_hashes(const Json& document, std::uint64_t salt) {
@@ -177,8 +179,7 @@ void GraphThumbs::start(std::unique_ptr<Job> job) {
 }
 
 int GraphThumbs::take_slot() {
-    const std::size_t all = std::size_t(kGraphThumbColumns) * std::size_t(kGraphThumbColumns);
-    if (slots_.size() < all) {
+    if (slots_.size() < std::size_t(kGraphThumbSlots)) {
         slots_.emplace_back();
         return int(slots_.size()) - 1;
     }
@@ -192,6 +193,7 @@ int GraphThumbs::take_slot() {
             oldest = i;
         }
     }
+    if (age >= tick_) return -1;
     if (const auto it = entries_.find(slots_[oldest]); it != entries_.end() && it->second.slot == int(oldest))
         entries_.erase(it);
     return int(oldest);
@@ -210,6 +212,10 @@ void GraphThumbs::put(const std::string& node, std::uint64_t hash, const Image& 
     }
     if (e.slot < 0) {
         const int slot = take_slot();
+        if (slot < 0) {
+            entries_.erase(node);  // update() says why, and asks again when there is room
+            return;
+        }
         entries_[node].slot = slot;  // take_slot may have erased another entry: not this one, it had no slot
         slots_[std::size_t(slot)] = node;
     }
@@ -239,10 +245,12 @@ bool GraphThumbs::finish() {
 
 bool GraphThumbs::update(const std::vector<std::string>& wanted) {
     ++tick_;
+    // Marked before a finished picture looks for a slot: it must not take one that is on screen.
+    const std::size_t room = std::min(wanted.size(), std::size_t(kGraphThumbSlots));
+    for (std::size_t i = 0; i < room; ++i)
+        if (const auto it = entries_.find(wanted[i]); it != entries_.end()) it->second.used = tick_;
     bool changed = finish();
     stale_ = false;
-    for (const std::string& id : wanted)
-        if (const auto it = entries_.find(id); it != entries_.end()) it->second.used = tick_;
     if (running_) {
         stale_ = !wanted.empty();
         return changed;
@@ -260,7 +268,16 @@ bool GraphThumbs::update(const std::vector<std::string>& wanted) {
         start(std::move(job));
         return changed;
     }
-    for (const std::string& id : wanted) {
+    // Those past the room there is keep the picture they have, or say why there is none.
+    for (std::size_t i = room; i < wanted.size(); ++i) {
+        const auto [it, added] = entries_.try_emplace(wanted[i]);
+        if (!added) continue;
+        it->second.why = kNoRoom;
+        it->second.used = tick_;
+        changed = true;
+    }
+    for (std::size_t i = 0; i < room; ++i) {
+        const std::string& id = wanted[i];
         const auto hash = program_->hashes.find(id);
         if (hash == program_->hashes.end()) continue;
         const auto have = entries_.find(id);

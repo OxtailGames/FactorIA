@@ -20,6 +20,7 @@ namespace fa::editor {
 
 inline constexpr int kGraphThumbSide = 96;     // pixels
 inline constexpr int kGraphThumbColumns = 10;  // of the atlas, which is square: 100 pictures, the least used one goes
+inline constexpr int kGraphThumbSlots = kGraphThumbColumns * kGraphThumbColumns;
 
 class GraphThumbs {
 public:
@@ -34,7 +35,8 @@ public:
     void set_document(const std::string& projectDir, const std::string& material, const Json* document,
                       std::uint64_t revision, std::uint64_t salt);
     // Once a frame: takes what the worker finished and starts at most one job for `wanted` (nodes on screen).
-    // True: a picture or a reason changed.
+    // True: a picture or a reason changed. Of more nodes than the atlas has room for, the first ones get a picture and
+    // the rest a reason.
     bool update(const std::vector<std::string>& wanted);
     // A job is running, or a node of the last `wanted` has no current picture yet.
     bool busy() const { return running_ || stale_; }
@@ -81,7 +83,7 @@ private:
     void start(std::unique_ptr<Job> job);
     bool finish();
     void join();
-    int take_slot();
+    int take_slot();  // -1: every slot holds a picture the panel shows now
     void put(const std::string& node, std::uint64_t hash, const Image& image);
 
     PictureStore& store_;

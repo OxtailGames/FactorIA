@@ -165,7 +165,7 @@ double MaterialGraphPanel::preview_wait(const MaterialGraphHost& host) const {
     if (pv.debouncing()) return 0.0;
     const bool saved =
         pv.compare() && (pv.saved_state() == PreviewState::Waiting || pv.saved_state() == PreviewState::Compiling);
-    if (pv.busy() || saved) return kCompileWait;
+    if (pv.busy() || pv.reading_model() || saved) return kCompileWait;
     return pv.animated() && state == PreviewState::Ready ? 1.0 / 30.0 : -1.0;
 }
 
@@ -307,10 +307,11 @@ void MaterialGraphPanel::preview_section(Ui& ui, const MaterialGraphHost& host) 
         ui.close();
         if (view_.shape == PreviewShape::Model) {
             // Asked only while the model shape is chosen, and again when files changed.
-            if (host.models && (!modelsListed_ || modelsSeen_ != filesSeen_)) {
+            const std::uint64_t files = host.picturesRevision ? host.picturesRevision() : filesSeen_;
+            if (host.models && (!modelsListed_ || modelsSeen_ != files)) {
                 models_ = host.models();
                 modelsListed_ = true;
-                modelsSeen_ = filesSeen_;
+                modelsSeen_ = files;
             }
             std::vector<toolui::DropOption> options;
             options.reserve(models_.size());

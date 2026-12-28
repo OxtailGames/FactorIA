@@ -90,8 +90,10 @@ void Editor::at_section_G3(AtScript& at) {
                 const toolui::CanvasView& view = graph_panel()->view().canvas;
                 const float height = canvas_size().y;
                 *y = std::min(wantedY, float(view.y + (height - 30.0f) / view.zoomY));
-                at_check(*y > 200.0f, "the canvas is tall enough for an empty point below the noise node (canvas " +
-                                          std::to_string(int(height)) + " px high)");
+                const double bottom = graph_panel()->node_bottom("noise_fbm").value_or(1.0e9);
+                at_check(double(*y) > bottom + 4.0,
+                         "the canvas is tall enough for an empty point below the noise node (canvas " +
+                             std::to_string(int(height)) + " px high)");
                 inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_graph(gx, *y));
             });
             step(2, [this, gx, y, at_graph] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_graph(gx, *y), 1); });

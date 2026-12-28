@@ -649,6 +649,13 @@ std::optional<Vec2> MaterialGraphPanel::graph_to_window(const Ui& ui, const std:
     return std::nullopt;
 }
 
+std::optional<double> MaterialGraphPanel::node_bottom(const std::string& node) const {
+    const auto found = canvas_->byId.find(node);
+    if (found == canvas_->byId.end()) return std::nullopt;
+    const toolui::GraphNode& n = canvas_->nodes[found->second];
+    return n.at.y + toolui::graph_node_height(n);
+}
+
 toolui::CanvasPoint MaterialGraphPanel::view_centre() const {
     const double zoom = view_.canvas.zoomX > 0.0 ? view_.canvas.zoomX : 1.0;
     return {view_.canvas.x + canvasSize_.x * 0.5 / zoom, view_.canvas.y + canvasSize_.y * 0.5 / zoom};

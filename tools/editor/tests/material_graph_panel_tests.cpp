@@ -19,6 +19,7 @@
 #include "fa/tooling/material_graph.h"
 #include "graph_preview.h"
 #include "material_graph_panel.h"
+#include "material_graph_thumbs.h"
 #include "shell.h"
 
 namespace stdfs = std::filesystem;
@@ -77,7 +78,7 @@ struct Window {
     std::array<bool*, kShellPanels> flags{};
     std::vector<GraphEditOutcome> edits;
     std::vector<std::string> notices;
-    std::uint64_t files = 1;
+    std::uint64_t files = 1, pictureFiles = 1;
     double time = 0.0;
     bool docked = false;  // the panel in the dock of the editor, at its real ids
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
@@ -102,6 +103,7 @@ struct Window {
         host.edited = [this](const GraphEditOutcome& out) { edits.push_back(out); };
         host.filesChanged = [this] { ++files; };
         host.filesRevision = [this] { return files; };
+        host.picturesRevision = [this] { return pictureFiles; };
         if (open) REQUIRE_MESSAGE(panel->open(host, kMat, false, false), model->error());
         settle();
     }
@@ -269,6 +271,49 @@ TEST_CASE("the Graph panel: pictures come one a frame for the nodes in sight, an
         for (int i = 0; i < 100; ++i) (void)window.panel->update(window.shell.ui(), window.host);
         CHECK(fa::editor::testing::allocations() == before);
     }
+}
+
+TEST_CASE("the Graph panel: looking at the files again makes no picture again, a file that changed does") {
+    Window window("fa_graph_ui_files");
+    window.pictures();
+    const int done = window.panel->thumbs().made(), jobs = window.panel->thumbs().jobs();
+    REQUIRE(done >= 3);
+    // Time goes by: the panel looks at its file now and then, and nothing changed.
+    for (int i = 0; i < 40; ++i) {
+        window.time += 0.33;
+        ++window.files;
+        (void)window.shell.ui().next_frame(window.time, {1280, 800, 1.0f});
+        CHECK_FALSE(window.panel->update(window.shell.ui(), window.host));
+        window.frame();
+    }
+    CHECK(window.panel->thumbs().jobs() == jobs);
+    CHECK(window.panel->thumbs().made() == done);
+    CHECK(window.need().wakeIn < 0.0);
+    // An image may have been painted: what the nodes show is made again, once.
+    ++window.pictureFiles;
+    window.shell.ui().invalidate();
+    window.frame();
+    window.pictures();
+    CHECK(window.panel->thumbs().made() == 2 * done);
+    CHECK(window.need().wakeIn < 0.0);
+}
+
+TEST_CASE("the Graph panel: the keys follow a press on a node, a button or a field of a node") {
+    Window window("fa_graph_ui_keys");
+    toolui::InputSettings input = window.shell.ui().input_settings();
+    input.pressTakesKeyboard = false;  // as in the editor's window
+    window.shell.ui().set_input_settings(input);
+    window.click(window.title("noise").x, window.title("noise").y);
+    CHECK(window.panel->focused(window.shell.ui()));
+    window.press(UiKey::Delete);
+    REQUIRE(window.edits.size() == 1);
+    CHECK(window.model->node_index("noise") < 0);
+    window.click(window.title("burn").x, window.title("burn").y);
+    window.click_on("gr:side");
+    CHECK(window.panel->focused(window.shell.ui()));
+    window.press(UiKey::Delete);
+    REQUIRE(window.edits.size() == 2);
+    CHECK(window.model->node_index("burn") < 0);
 }
 
 TEST_CASE("the Graph panel: every control has a role and a name, and the ids last") {
@@ -725,6 +770,47 @@ int declared_on_nodes(Window& window) {
 }
 
 }  // namespace
+
+TEST_CASE("node pictures: with more nodes in sight than the atlas holds, the first have one and it settles") {
+    Textures textures;
+    {
+        const std::size_t extra = 20, total = std::size_t(kGraphThumbSlots) + extra;
+        const Json document = Json::parse(grid_material(int(total) + 1));  // and its output
+        const stdfs::path dir = stdfs::temp_directory_path() / "fa_graph_thumbs_many";
+        GraphThumbs thumbs(textures, false);
+        std::vector<std::string> all;
+        for (std::size_t i = 0; i < total; ++i) all.push_back("n" + std::to_string(i));
+        const auto settle = [&](const std::vector<std::string>& wanted) {
+            int turns = 0;
+            do {
+                thumbs.set_document(dir.generic_string(), kMat, &document, 1, 1);
+                (void)thumbs.update(wanted);
+            } while (thumbs.busy() && ++turns < 1000);
+            return turns;
+        };
+        const auto shown = [&](const std::vector<std::string>& wanted) {
+            int views = 0;
+            for (const std::string& id : wanted) {
+                const GraphThumbs::Picture p = thumbs.picture(id);
+                CHECK_MESSAGE((p.view != 0) == p.why.empty(), id, " ", p.why);
+                views += p.view != 0;
+            }
+            return views;
+        };
+        REQUIRE(settle(all) < 1000);
+        CHECK(shown(all) == kGraphThumbSlots);
+        const int made = thumbs.made();
+        CHECK(made == kGraphThumbSlots);
+        settle(all);
+        CHECK(thumbs.made() == made);
+        // Looking at the last ones: they take the places of those out of sight.
+        const std::vector<std::string> last(all.end() - std::ptrdiff_t(extra), all.end());
+        REQUIRE(settle(last) < 1000);
+        CHECK(shown(last) == int(extra));
+        CHECK(thumbs.made() == made + int(extra));
+    }
+    CHECK(textures.live == 0);
+}
 
 TEST_CASE("the Graph panel: 500 nodes and 900 wires are declared for what is in sight and read once per change") {
     Window window("fa_graph_ui_big", false);

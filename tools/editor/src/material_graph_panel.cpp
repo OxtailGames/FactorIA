@@ -134,7 +134,10 @@ void MaterialGraphPanel::look_at_files(const MaterialGraphHost& host) {
     filesLooked_ = true;
     filesSeen_ = now;
     polledAt_ = -1;  // the open file too
-    documents_ = host.documents ? host.documents() : std::vector<std::string>{};
+    std::vector<std::string> documents = host.documents ? host.documents() : std::vector<std::string>{};
+    if (documents == documents_) return;
+    documents_ = std::move(documents);
+    ++documentsRevision_;
 }
 
 // ---- Documents -------------------------------------------------------------------------------------------------------
@@ -234,9 +237,9 @@ bool MaterialGraphPanel::update(Ui& ui, const MaterialGraphHost& host) {
     if (!host.model) return false;
     GraphModel& m = *host.model;
     bool changed = false;
-    const std::uint64_t files = filesSeen_;
+    const std::uint64_t listed = documentsRevision_;
     look_at_files(host);
-    changed = changed || files != filesSeen_;
+    changed = changed || listed != documentsRevision_;
     if (m.path() != shownPath_) return true;
     if (!m.is_open()) return changed;
     if (!m.gesture_open() && !dragging() &&
@@ -247,7 +250,8 @@ bool MaterialGraphPanel::update(Ui& ui, const MaterialGraphHost& host) {
         if (m.poll_external()) changed = true;
     }
     if (view_.pictures) {
-        thumbs_.set_document(m.project_dir(), m.path(), &m.material_json(), m.content_revision(), filesSeen_);
+        thumbs_.set_document(m.project_dir(), m.path(), &m.material_json(), m.content_revision(),
+                             host.picturesRevision ? host.picturesRevision() : 0);
         if (thumbs_.update(wanted_)) changed = true;
     }
     if (update_preview(host)) changed = true;
@@ -271,6 +275,7 @@ void MaterialGraphPanel::declare(Ui& ui, const MaterialGraphHost& host) {
     root.layout.minHeight = 0.0f;
     root.layout.minWidth = 0.0f;
     root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;  // a press on a node, a field or a button leaves the keys on the canvas
     root_ = ui.child_id("graph");
     ui.open("graph", root);
     if (!host.model) {

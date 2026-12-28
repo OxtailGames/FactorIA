@@ -37,6 +37,9 @@ struct MaterialGraphHost {
     std::function<void()> filesChanged;                   // the panel wrote files of the project
     // Another number when files of the project changed: the open material is looked at again. None: at every update.
     std::function<std::uint64_t()> filesRevision;
+    // Another number only when files of the project really changed (never because time went by): the pictures in the
+    // nodes, which may read an image, are made again. None: only when the graph changes.
+    std::function<std::uint64_t()> picturesRevision;
     toolui::ColorAt dropper;       // the editor's eyedropper; none: the colours have no button for it
     Renderer* renderer = nullptr;  // draws the material's preview; none: the preview says so
     std::function<std::vector<std::string>()> models;  // the .gltf and .glb of the project, for the preview's shape
@@ -112,6 +115,8 @@ public:
     const std::vector<std::pair<std::string, std::string>>& nodes() const { return nodes_; }
     std::string node(const std::string& name) const;  // "": not declared
     // Where a socket of a node (or, with no port, the middle of its title) is on screen, logical units of the window.
+    // Graph y where a node ends (the autotest right clicks below one).
+    std::optional<double> node_bottom(const std::string& node) const;
     std::optional<Vec2> graph_to_window(const toolui::Ui& ui, const std::string& node, const std::string& port,
                                         bool output) const;
     Vec2 canvas_to_window(const toolui::Ui& ui, double x, double y) const;
@@ -242,6 +247,7 @@ private:
     std::uint64_t serial_ = 1;  // another for every document: what a widget holds for one is not put into the next
     std::string shownPath_;     // the document the state above belongs to
     std::vector<std::string> documents_;
+    std::uint64_t documentsRevision_ = 0;  // goes up when `documents_` changes
     std::uint64_t filesSeen_ = 0;
     bool filesLooked_ = false;
     double polledAt_ = -1;

@@ -1066,6 +1066,31 @@ TEST_CASE("graph preview: a kind it never draws says why even with no GPU render
     CHECK(pv.message().find("PostProcess.customPasses") == std::string::npos);
 }
 
+TEST_CASE("graph preview: a model is read on another thread, and one that cannot be read says why") {
+    GraphProject project;
+    GraphPreview preview(project.dir.generic_string());
+    preview.set_document(Json{{"format", "factoria.material/1"}, {"kind", "surface"}}, 1, "m.material.json");
+    preview.set_shape(PreviewShape::Model);
+    CHECK_FALSE(preview.reading_model());  // none is chosen yet
+    const auto read = [&] {
+        for (int i = 0; i < 5000 && preview.reading_model(); ++i) {
+            preview.tick(nullptr);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return !preview.reading_model();
+    };
+    preview.set_model("cube");
+    CHECK(preview.reading_model());
+    REQUIRE(read());
+    CHECK(preview.model_message() == "");
+    preview.set_model("models/missing_for_preview.glb");
+    CHECK(preview.reading_model());
+    REQUIRE(read());
+    CHECK(preview.model_message().find("models/missing_for_preview.glb") != std::string::npos);
+    preview.set_model("cube");  // chosen again while nothing is in flight: the message goes
+    CHECK(preview.model_message() == "");
+}
+
 TEST_CASE("graph preview: every instance stages its compile in files of its own") {
     GraphProject p;
     GraphPreview a(p.dir.generic_string());

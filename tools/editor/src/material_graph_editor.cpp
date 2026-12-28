@@ -91,6 +91,7 @@ MaterialGraphHost Editor::graph_host() {
         if (files_due(d.filesAt, d.filesSeen, 0.33)) ++d.revision;
         return d.revision + projBrowser_.revision;  // the file on disk, and the list of files
     };
+    h.picturesRevision = [this] { return files_revision() + projBrowser_.revision; };
     h.dropper = color_dropper();
     h.renderer = engine_->renderer();
     h.tryOnCamera = [this](const std::string& material) { graph_try_on_camera(material); };

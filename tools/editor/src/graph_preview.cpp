@@ -348,6 +348,41 @@ void GraphPreview::set_model(const std::string& rel) {
     modelMessage_.clear();
     boundsOf_.clear();
     modelScale_ = 0.0f;
+    modelJob_.cancel();
+    cur_.redraw = saved_.redraw = true;
+}
+
+GraphPreview::ModelBox GraphPreview::read_model(const std::string& model) {
+    ModelBox box;
+    box.model = model;
+    const auto geometry = load_mesh_geometry(model);
+    if (!geometry) {
+        box.message = clip("The preview cannot read " + model + ": " + geometry.error().message);
+        return box;
+    }
+    const Vec3 lo = geometry.value()->bmin, hi = geometry.value()->bmax;
+    const float extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+    if (extent > 0.0f && std::isfinite(extent)) {
+        box.centre = (lo + hi) * 0.5f;
+        box.scale = 170.0f / extent;
+    } else {
+        box.message = clip("The model " + model + " has nothing to draw.");
+    }
+    return box;
+}
+
+// Once for every model chosen. A big one takes long to read, so never on the UI's thread.
+void GraphPreview::measure_model() {
+    if (!reading_model()) return;
+    if (!immediate_ && !modelJob_.valid())
+        modelJob_.start("graph-preview-model",
+                        [model = model_](const std::atomic<bool>&) { return read_model(model); });
+    if (!immediate_ && !modelJob_.ready()) return;
+    const ModelBox box = immediate_ ? read_model(model_) : modelJob_.take();
+    boundsOf_ = model_;
+    modelMessage_ = box.message;
+    modelCentre_ = box.centre;
+    modelScale_ = box.scale;
     cur_.redraw = saved_.redraw = true;
 }
 
@@ -459,6 +494,7 @@ void GraphPreview::build_post_scene() {
 
 void GraphPreview::tick(Renderer* renderer) {
     if (!cur_.haveDoc) return;
+    measure_model();
     if (!renderer || !renderer->initialized() || renderer->shader_dialect().empty()) {
         for (Slot* s : {&cur_, &saved_}) {
             if (!s->haveDoc) continue;
@@ -501,6 +537,7 @@ void GraphPreview::tick_slot(Slot& s, Renderer* renderer) {
         return;
     }
     if (s.redraw) {
+        if (reading_model()) return;  // drawn once its size is known
         s.redraw = false;
         // The last good picture again with the new shape or values: the state (an error that is still true) is not
         // touched.
@@ -757,24 +794,6 @@ void GraphPreview::draw(Slot& s, Renderer* renderer, bool markReady) {
         mr->material = s.liveMaterial;
         mr->materialParams = params;
         t->position = Vec3{0, 0, 0};
-        if (shape_ == PreviewShape::Model && !model_.empty() && boundsOf_ != model_) {  // once for every model chosen
-            boundsOf_ = model_;
-            modelScale_ = 0.0f;
-            modelMessage_.clear();
-            const auto geometry = load_mesh_geometry(model_);
-            if (!geometry) {
-                modelMessage_ = clip("The preview cannot read " + model_ + ": " + geometry.error().message);
-            } else {
-                const Vec3 lo = geometry.value()->bmin, hi = geometry.value()->bmax;
-                const float extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
-                if (extent > 0.0f && std::isfinite(extent)) {
-                    modelCentre_ = (lo + hi) * 0.5f;
-                    modelScale_ = 170.0f / extent;
-                } else {
-                    modelMessage_ = clip("The model " + model_ + " has nothing to draw.");
-                }
-            }
-        }
         const PreviewShape drawn = shape_ == PreviewShape::Model && modelScale_ <= 0.0f ? PreviewShape::Sphere : shape_;
         switch (drawn) {
             case PreviewShape::Model:
