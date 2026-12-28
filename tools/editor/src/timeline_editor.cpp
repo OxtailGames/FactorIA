@@ -88,7 +88,7 @@ void Editor::timeline_refresh_file() {
     }
 }
 
-void Editor::timeline_reload() {
+void Editor::timeline_reload(bool now) {
     TimelineUi& u = timeline_;
     u.reload = false;
     u.checkedAt = time_;
@@ -96,7 +96,7 @@ void Editor::timeline_reload() {
     if (u.model.path.empty()) return;
     // The document on screen, when there is nothing left to read about it: an unchanged file is then only looked at.
     const std::shared_ptr<const TimelineDoc> known = u.model.raw().is_null() ? nullptr : u.model.shared();
-    if (fs::file_size(u.model.path) > kReadAsideBytes) {
+    if (!now && fs::file_size(u.model.path) > kReadAsideBytes) {
         u.loadingPath = u.model.path;
         u.loading.start("timeline",
                         [path = u.model.path, known](const std::atomic<bool>&) { return read_cutscene(path, known); });
@@ -175,7 +175,7 @@ bool Editor::timeline_edit(const std::string& key, const std::vector<ModelCall>&
         lastEditTime_ = time_;
         lastEditKind_ = UndoEntry::Kind::Special;  // neither a snapshot nor a command edit merges into it
         u.preview.dirty = u.preview.posed;
-        timeline_reload();
+        timeline_reload(true);  // the next edit is made of what this one wrote
     }
     if (!problem.empty()) return fail(problem);
     u.model.error.clear();
@@ -199,7 +199,7 @@ void Editor::timeline_apply_undo(const Json& entry, bool forward) {
     const std::string path = args.value("path", std::string());
     if (!path.empty() && normal_path(path) != timeline_.model.path) timeline_switch(path, true);  // show what changed
     timeline_.preview.dirty = timeline_.preview.posed;
-    timeline_reload();
+    timeline_reload(true);
     project_files_changed();
 }
 

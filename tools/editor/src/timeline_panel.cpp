@@ -374,8 +374,8 @@ void TimelinePanel::declare(toolui::Ui& ui, const CutsceneHost& host) {
     root.layout = filling();
     root.layout.gap = toolui::Space::X4;
     root.layout.padding(toolui::Space::X6);
-    root.input.focus = true;
     root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;  // it takes none itself: a press on a button leaves the keys on the tracks
     if (wantsFocus_ && !tracksId_.empty() && ui.find(tracksId_)) {
         ui.set_focus(tracksId_);
         wantsFocus_ = false;

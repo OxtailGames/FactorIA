@@ -840,7 +840,7 @@ public:
     bool open_timeline_document(const std::string& rel);  // *.timeline.json; false and a toast on failure
     void timeline_switch(const std::string& rel, bool pinned);
     void timeline_refresh_file();
-    void timeline_reload();
+    void timeline_reload(bool now = false);  // `now`: a big file is read here too, not aside
     void timeline_take(CutsceneFile file);
     void timeline_create(const std::string& rel, double seconds);
     Entity timeline_root();  // the entity whose Timeline plays the open file ("" entities of its tracks are this one)

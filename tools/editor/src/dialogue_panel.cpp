@@ -193,6 +193,7 @@ void DialoguePanel::follow(const DialoguePanelHost& host) {
     const DialogueModel& m = *host.model;
     const std::string path = m.is_open() ? m.path() : std::string();
     if (path != path_) {
+        if (!voice_.empty() && host.playVoice) host.playVoice("");  // its line's clip stops with the file
         forget_file();
         path_ = path;
         replaced_ = m.replaced();
@@ -295,6 +296,7 @@ void DialoguePanel::declare(toolui::Ui& ui, const DialoguePanelHost& host) {
     root.layout.padding(toolui::Space::X6);
     root.input.focus = true;
     root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;
     ui.open("dialogue", root);
     const std::string& focus = ui.focus();
     focused_ = focus == rootId_ || focus.starts_with(rootId_ + "/");

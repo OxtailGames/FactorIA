@@ -358,3 +358,104 @@ TEST_CASE("the Dialogue panel: the question about unsaved edits answers once, an
     REQUIRE(w.answers.size() >= 1);
     CHECK(w.answers.front() == "cancel");
 }
+
+TEST_CASE("the Dialogue panel: in Graph the keys answer after a press on a box, and after one on a control") {
+    Window w;
+    w.open(kElder);
+    w.click("dlg:view:graph");
+    w.click("dlg:graph:fit");
+    const std::optional<fa::Vec2> at = w.panel.box_px(w.shell->ui(), "who");
+    REQUIRE(at);
+    w.time += 2.0;
+    w.send(InputEvent::move(at->x, at->y, w.time));
+    w.send(InputEvent::down(at->x, at->y, w.time));
+    w.send(InputEvent::up(at->x, at->y, w.time + 0.05));
+    w.settle();
+    REQUIRE(w.panel.graph_selected() == 1);
+    const std::string graph = w.shell->ui().focus();
+    CHECK_FALSE(graph.empty());
+    const auto position = [&] { return w.panel.layout().position(1).x; };
+    const float x0 = position();
+    w.send(InputEvent::key_down(UiKey::Right, 0, w.time + 1.0));
+    w.send(InputEvent::key_up(UiKey::Right, 0, w.time + 1.1));
+    w.settle();
+    const float x1 = position();
+    CHECK(x1 > x0);
+    w.click("dlg:tab:issues");
+    CHECK(w.shell->ui().focus() == graph);
+    w.send(InputEvent::key_down(UiKey::Right, 0, w.time + 1.0));
+    w.send(InputEvent::key_up(UiKey::Right, 0, w.time + 1.1));
+    w.settle();
+    CHECK(position() > x1);
+}
+
+TEST_CASE("the Dialogue panel: Mod+S saves after a press on a control") {
+    Window w;
+    w.open(kElder);
+#if defined(__APPLE__)
+    const std::uint8_t mod = fa::toolui::mods::kSuper;
+#else
+    const std::uint8_t mod = fa::toolui::mods::kCtrl;
+#endif
+    int saves = 0;
+    for (const char* view : {"dlg:view:text", "dlg:view:graph"}) {
+        w.click(view);
+        w.click("dlg:tab:issues");
+        w.time += 2.0;
+        w.send(InputEvent::key_down(UiKey::S, mod, w.time));
+        w.send(InputEvent::key_up(UiKey::S, mod, w.time + 0.1));
+        CHECK_MESSAGE(w.saves == ++saves, view);
+    }
+}
+
+TEST_CASE("the Dialogue panel: a press in the text puts the cursor on its line and column") {
+    Window w;
+    w.open(kElder);
+    toolui::Ui& ui = w.shell->ui();
+    fa::render::UiTextStyle style;
+    style.font = ui.mono_font();
+    style.size = ui.theme().font(toolui::FontStep::Body) * ui.scale();
+    const auto digits = ui.shape("0000000000", style);
+    REQUIRE(digits);
+    const float advance = digits->width() / 10.0f;
+    const auto area = ui.last_rect(w.panel.text_id());
+    REQUIRE(area.w > 100.0f);
+    const auto press = [&](float x, float y) {
+        w.time += 2.0;
+        w.send(InputEvent::move(x, y, w.time));
+        w.send(InputEvent::down(x, y, w.time));
+        w.send(InputEvent::up(x, y, w.time + 0.05));
+        w.settle();
+        return std::pair{w.panel.cursor_line(), w.panel.cursor_column()};
+    };
+    const float top = area.y + 6.0f;
+    CHECK(press(area.x + area.w - 30.0f, top) == std::pair{1, 16});  // past the end of "@speakers elder"
+    // Down until the cursor is on line 9, then along it.
+    float y = top;
+    while (y < area.y + area.h && press(area.x + area.w - 30.0f, y).first < 9) y += 4.0f;
+    REQUIRE(w.panel.cursor_line() == 9);
+    CHECK(w.panel.cursor_column() == 11);  // the end of "    -> end"
+    float x = area.x + area.w * 0.5f;
+    while (x > area.x && press(x, y).second > 8) x -= 2.0f;
+    CHECK(w.panel.cursor_column() == 8);
+    CHECK(press(x + advance, y) == std::pair{9, 9});
+    CHECK(press(x - 3.0f * advance, y) == std::pair{9, 5});
+}
+
+TEST_CASE("the Dialogue panel: opening another file stops the voice of the line the preview was on") {
+    Window w;
+    std::vector<std::string> played;
+    w.host.fileExists = [](const std::string&) { return true; };
+    w.host.playVoice = [&](const std::string& path) { played.push_back(path); };
+    w.open("@speakers elder\n\n== start\nelder: Hello. #voice:assets/voice/hello.ogg\n-> end\n");
+    w.click("dlg:play");
+    REQUIRE(w.node("dlg:pv:voice"));
+    played.clear();
+    w.model.open("assets/dialogue/other.dialogue", kElder);
+    w.settle();
+    REQUIRE(played.size() == 1);
+    CHECK(played[0].empty());
+    w.model.open(kPath, kElder);  // no voice is sounding: nothing to stop
+    w.settle();
+    CHECK(played.size() == 1);
+}

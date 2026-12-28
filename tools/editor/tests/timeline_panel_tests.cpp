@@ -62,6 +62,7 @@ std::shared_ptr<const fa::TimelineDoc> cutscene(int tracks, int keys) {
 }
 
 struct Window {
+    double time = 10.0;
     stdfs::path dir;
     CutsceneModel model;
     std::unique_ptr<fa::editor::Shell> shell;
@@ -139,6 +140,24 @@ struct Window {
         for (const auto& [at, id] : panel.nodes())
             if (at == name) return shell->ui().find(id);
         return nullptr;
+    }
+    void click(fa::Vec2 p) {
+        time += 2.0;
+        send(InputEvent::move(p.x, p.y, time));
+        send(InputEvent::down(p.x, p.y, time));
+        send(InputEvent::up(p.x, p.y, time + 0.05));
+        settle();
+    }
+    void click(const std::string& name) {
+        const toolui::Node* n = node(name);
+        REQUIRE_MESSAGE(n, name);
+        click({n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f});
+    }
+    void press(UiKey key) {
+        time += 0.5;
+        send(InputEvent::key_down(key, 0, time));
+        send(InputEvent::key_up(key, 0, time + 0.05));
+        settle();
     }
     fa::Vec2 at(double seconds, int row) {
         const auto p = panel.time_px(shell->ui(), seconds, row);
@@ -218,4 +237,27 @@ TEST_CASE("the Timeline panel: while the game runs a drag edits nothing") {
     w.send(InputEvent::move(to.x, to.y, 1.1));
     w.send(InputEvent::up(to.x, to.y, 1.2));
     CHECK(w.edits.empty());
+}
+
+TEST_CASE("the Timeline panel: the keys answer after a press on the tracks, and after one on a control") {
+    Window w;
+    w.open(cutscene(2, 3));
+    w.click(w.at(1.0, 0));
+    REQUIRE(w.model.selection.keys.size() == 1);
+    // Nobody gave the panel the keyboard: the press did.
+    w.press(UiKey::Space);
+    CHECK(w.plays == 1);
+    const std::size_t seeks = w.seeks.size();
+    w.press(UiKey::Period);
+    CHECK(w.seeks.size() == seeks + 1);
+    // A press on a control of the panel leaves the keyboard on the tracks.
+    w.click("tl:snap");
+    w.press(UiKey::Space);
+    CHECK(w.plays == 2);
+    w.click("tl:tab:curve");
+    w.press(UiKey::Period);
+    CHECK(w.seeks.size() == seeks + 2);
+    CHECK(w.edits.empty());
+    w.press(UiKey::Delete);
+    CHECK(w.edits.size() == 1);
 }
