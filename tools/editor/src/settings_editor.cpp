@@ -45,6 +45,9 @@ SettingsDock& Editor::settings_dock() {
     window.set_page("trust", [this](SettingsForm& form) { settings_trust_page(form); });
     window.set_page("agents", [this](SettingsForm& form) { settings_agents_page(form); });
     window.set_page("memory", [this](SettingsForm& form) { settings_memory_page(form); });
+    window.set_page(
+        "tools", [this](SettingsForm& form) { settings_tools_page(form, false); },
+        [this](SettingsForm& form) { settings_tools_page(form, true); });
     for (const char* id : {"general", "windows", "macos", "linux", "android", "ios"})
         window.set_page(
             id, [this, id](SettingsForm& form) { settings_platform_page(form, id, false); },

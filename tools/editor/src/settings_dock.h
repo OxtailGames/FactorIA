@@ -17,6 +17,7 @@
 #include "settings_icons.h"
 #include "settings_platform_dialogs.h"
 #include "settings_platform_page.h"
+#include "settings_tools_page.h"
 #include "settings_trust_page.h"
 #include "settings_window.h"
 
@@ -69,6 +70,7 @@ struct SettingsDock {
 
     // ---- The AI pages ----
     MemoryPageState memory;
+    ToolsState tools;
     AgentsState agents;
     std::vector<AgentProvider> agentProviders;
     std::uint64_t agentsRevision = ~std::uint64_t{0};  // the ai.json they were read from

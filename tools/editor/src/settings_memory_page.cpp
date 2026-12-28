@@ -27,12 +27,9 @@ constexpr double kLookAtFileEvery = 1.0;    // seconds, while the page is built 
 
 std::string word(Ui& ui, const Text& text) { return std::string(ui.strings().resolve(text)); }
 
-// "{0}" of the words becomes `with`.
-std::string filled(Ui& ui, const Text& text, std::string_view with) {
-    std::string out = word(ui, text);
-    const std::size_t at = out.find("{0}");
-    if (at != std::string::npos) out.replace(at, 3, with);
-    return out;
+// The words of `key` with `with` as their {0}.
+std::string filled(Ui& ui, TextKey key, std::string_view with) {
+    return std::string(ui.strings().resolve(Text(key, Json{{"0", std::string(with)}})));
 }
 
 // The text on one line, cut at a whole UTF-8 sequence: what a row has room for.

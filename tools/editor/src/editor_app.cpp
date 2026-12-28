@@ -261,7 +261,7 @@ Editor::~Editor() {
     trust_check_join();  // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
-    if (aiSettings_.tools.tests) aiSettings_.tools.tests->cancel = true;
+    if (aiToolTestCancel_) aiToolTestCancel_->store(true);
     if (aiToolTestThread_.joinable()) aiToolTestThread_.join();
     aiPluginJob_->cancel = true;
     if (aiPluginThread_.joinable()) aiPluginThread_.join();

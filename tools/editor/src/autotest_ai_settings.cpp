@@ -783,39 +783,41 @@ void Editor::at_section_D2(AtScript& at) {
         step(4, [this, x] {
             at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
                      "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 3;  // External tools
+            aiSettingsTab_ = 3;  // External tools: the old tab leads to the page
         });
         step(3, [this] {
-            at_check(aiSettings_.tools.servers.empty(), "no tool server yet");
+            at_check(settings_dock().window.page() == "tools", "External tools opens Settings > Tool servers");
+            showAiSettings_ = false;  // the old window lies over the panel; its draft stays
+        });
+        step(4, [this] {
+            at_check(settings_dock().tools.servers.empty(), "no tool server yet");
             at_check(at_visible("aiset:tools:add") && at_visible("aiset:tools:paste"),
-                     "the External tools tab shows Add server and Paste JSON");
+                     "the page shows Add server and Paste JSON");
         });
         click("aiset:tools:add");
         step(3, [this] {
-            at_check(aiSettings_.tools.editing >= 0 && aiSettings_.tools.adding && at_visible("aiset:tools:apply"),
-                     "Add server opens the form");
-            auto& e = aiSettings_.tools.edit;
+            ToolsState& t = settings_dock().tools;
+            at_check(t.editing >= 0 && t.adding, "Add server opens the form");
+            auto& e = t.edit;
             e.name = "factoria";  // reserved
             e.type = "http";
             e.url = "https://mcp.example.test/mcp";
             e.apiKey = "autotest-tool-key-987";
             e.note = "Makes pixel-art sprites; costs credits per image.";
             e.roles = {"worker", "artist"};
-            aiSettings_.tools.editHeaders = "Authorization: Basic {key}";
+            t.headers = {{"Authorization", "Basic {key}", ++t.pairs}};
         });
-        scroll_to("aiset:tools:apply", "AI settings###AiSettings");
         click("aiset:tools:apply");
         step(3, [this] {
-            at_check(aiSettings_.tools.servers.empty() && aiSettings_.tools.editing >= 0 &&
-                         aiSettings_.tools.editError.find("factoria") != std::string::npos,
-                     "a reserved name stops Apply and says why (" + aiSettings_.tools.editError + ")");
-            aiSettings_.tools.edit.name = "scenario";
+            ToolsState& t = settings_dock().tools;
+            at_check(t.servers.empty() && t.editing >= 0 && t.editError.find("factoria") != std::string::npos,
+                     "a reserved name stops Apply and says why (" + t.editError + ")");
+            t.edit.name = "scenario";
         });
-        scroll_to("aiset:tools:apply", "AI settings###AiSettings");
         click("aiset:tools:apply");
         step(3, [this] {
-            const auto& s = aiSettings_.tools.servers;
-            at_check(s.size() == 1 && s[0].name == "scenario" && aiSettings_.tools.editing < 0,
+            const auto& s = settings_dock().tools.servers;
+            at_check(s.size() == 1 && s[0].name == "scenario" && settings_dock().tools.editing < 0,
                      "Apply adds the server and closes the form");
             at_check(s.size() == 1 && s[0].headers.size() == 1 && s[0].headers[0].first == "Authorization" &&
                          s[0].headers[0].second == "Basic {key}" && s[0].roles.size() == 2,
@@ -823,7 +825,6 @@ void Editor::at_section_D2(AtScript& at) {
             at_check(s.size() == 1 && s[0].inheritEnvGlobal == std::vector<std::string>{"FA_AUTOTEST_*"},
                      "...and ai.json's global inheritEnv, so its Test inherits it like a saved server");
         });
-        scroll_to("aiset:tools:test:scenario", "AI settings###AiSettings");
         click("aiset:tools:test:scenario");
         step(1, [this] {
             atWaitCount_ = 0;
@@ -832,8 +833,8 @@ void Editor::at_section_D2(AtScript& at) {
         step(3, [this, x] {
             std::string text;
             {
-                std::lock_guard<std::mutex> lock(aiSettings_.tools.tests->mu);
-                text = aiSettings_.tools.tests->text["scenario"];
+                std::lock_guard<std::mutex> lock(settings_dock().tools.tests->mu);
+                text = settings_dock().tools.tests->text["scenario"];
             }
             at_check(text.find("Connected to FakeArt") != std::string::npos &&
                          text.find("2 tools") != std::string::npos && text.find("generate_image") != std::string::npos,
@@ -843,17 +844,18 @@ void Editor::at_section_D2(AtScript& at) {
         // A Claude Code style JSON.
         click("aiset:tools:paste");
         step(3, [this] {
-            at_check(aiSettings_.tools.showPaste && at_visible("aiset:tools:import"), "Paste JSON opens the paste box");
-            aiSettings_.tools.pasteText =
+            at_check(settings_dock().tools.showPaste, "Paste JSON opens the paste box");
+            settings_dock().tools.paste =
                 R"({"mcpServers":{"fs":{"command":"npx","args":["-y","some-mcp","--root","/tmp/my dir"],"env":{"MODE":"fast"},"disabled":true}}})";
         });
         click("aiset:tools:import");
         step(3, [this] {
-            const auto& s = aiSettings_.tools.servers;
+            const ToolsState& t = settings_dock().tools;
+            const auto& s = t.servers;
             at_check(s.size() == 2 && s[1].name == "fs" && s[1].is_stdio() && s[1].command == "npx" &&
                          s[1].args.size() == 4 && s[1].args[3] == "/tmp/my dir" && s[1].env.count("MODE"),
-                     "Import adds the pasted stdio server (" + aiSettings_.tools.pasteMessage + ")");
-            at_check(aiSettings_.tools.pasteMessage.find("disabled") != std::string::npos,
+                     "Import adds the pasted stdio server (" + t.pasteMessage + ")");
+            at_check(t.pasteMessage.find("disabled") != std::string::npos,
                      "...and says which keys FactorIA does not use");
             at_check(s.size() == 2 && s[1].inheritEnvGlobal == std::vector<std::string>{"FA_AUTOTEST_*"},
                      "...with ai.json's global inheritEnv too");
@@ -862,8 +864,8 @@ void Editor::at_section_D2(AtScript& at) {
         click("aiset:tools:save");
         step(6, [this, x] {
             Json j = Json::parse(read_file(x->path), nullptr, false);
-            at_check(j.is_object() && aiSettings_.tools.saveError.empty(),
-                     "Save wrote a JSON object (" + aiSettings_.tools.saveError + ")");
+            at_check(j.is_object() && settings_dock().tools.saveError.empty(),
+                     "Save wrote a JSON object (" + settings_dock().tools.saveError + ")");
             if (!j.is_object()) return;
             at_check(j["limits"]["maxConcurrentRuns"] == 3 && j["roles"]["worker"]["model"] == "sonnet",
                      "the other keys of the file stayed");
@@ -907,10 +909,7 @@ void Editor::at_section_D2(AtScript& at) {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        step(2, [this] {
-            showAiSettings_ = false;  // the old window lies over the panel; its draft stays
-            open_settings("agents");
-        });
+        step(2, [this] { open_settings("agents"); });
         step(4, [this] {
             at_check(at_visible("aiset:agents:combo:claude-code") && at_visible("aiset:agents:combo:codex"),
                      "the page has a permission mode combo for Claude Code and for Codex");
@@ -948,8 +947,9 @@ void Editor::at_section_D2(AtScript& at) {
                 at_check(it != aiConfig_.providers.end() && it->second.permissionMode == "bypassPermissions",
                          "the editor's config was reloaded with the mode");
             }
-            at_check(settings_dock().agents.picked.empty() && aiSettings_.tools.servers.size() == 1,
-                     "the draft shows the saved mode and kept the other tab");
+            std::lock_guard<std::mutex> lock(aiMu_);
+            at_check(settings_dock().agents.picked.empty() && aiConfig_.toolServers.size() == 1,
+                     "the page shows the saved mode and the tool server stayed");
         });
         step(1, [this] {
             atWaitCount_ = 0;
@@ -982,8 +982,12 @@ void Editor::at_section_D2(AtScript& at) {
             const auto it = aiConfig_.providers.find("claude-code");
             at_check(it != aiConfig_.providers.end() && it->second.permissionMode.empty(),
                      "...and the editor's config follows (Use the default reloads it like a save)");
-            at_check(aiSettings_.tools.inheritEnvGlobal == aiConfig_.inheritEnv,
-                     "...and the tools draft has ai.json's global inheritEnv again");
+        });
+        step(2, [this] { open_settings("tools"); });
+        step(4, [this] {
+            std::lock_guard<std::mutex> lock(aiMu_);
+            at_check(settings_dock().tools.inheritEnvGlobal == aiConfig_.inheritEnv,
+                     "the tool servers page has ai.json's global inheritEnv");
         });
         step(1, [this] {
             atWaitCount_ = 0;

@@ -17,11 +17,11 @@ void Editor::ai_config_saved(const std::string& notice) {
     // The window that still holds the other tabs keeps what was typed in them.
     if (aiSettings_.loaded) {
         const ai::AiConfig cfg = ai_user_config();
-        ai_settings_load(cfg, true, true);
-        aiSettings_.tools.inheritEnvGlobal = cfg.inheritEnv;  // not typed there: follows the file
+        ai_settings_load(cfg, true);
     }
     notify(notice);
     if (!aiDetecting_.load()) ai_refresh_providers();
+    if (shell_) shell_->ui().invalidate();
     wake_in(0.0, "panels");
 }
 
@@ -31,6 +31,7 @@ void Editor::settings_agents_page(SettingsForm& form) {
         if (!aiDetecting_.load()) ai_refresh_providers();
         form.row("agents.mode", [&] { form.note("reading", toolui::literal_text("Reading ai.json...")); });
         form.window.still_reading();
+        form.ui.wake_in(0.1);
         return;
     }
     std::uint64_t revision = 0;

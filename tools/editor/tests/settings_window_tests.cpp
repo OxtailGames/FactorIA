@@ -23,6 +23,7 @@
 #include "settings_trust_page.h"
 #include "settings_ai_pages.h"
 #include "settings_memory_page.h"
+#include "settings_tools_page.h"
 #include "settings_window.h"
 #include "shell.h"
 
@@ -51,6 +52,9 @@ struct Window {
     fa::editor::AgentsState agents;
     fa::editor::MemoryPageState memory;
     std::unique_ptr<fa::editor::AiMemoryModel> memoryModel;  // none: no project
+    fa::editor::ToolsState tools;
+    fa::editor::ToolsView toolsView{"/home/someone/.factoria/ai.json", "", false};
+    fa::editor::ToolsRequest toolsAsked;  // what the tool servers page asked for since a test cleared it
     fa::ProjectTrustStatus trust;
     fa::GraphicsSettings graphics, saved;
     fa::editor::GraphicsPageLines lines;
@@ -99,6 +103,16 @@ struct Window {
         window.set_page("memory", [this](SettingsForm& form) {
             fa::editor::declare_memory_page(form, memoryModel.get(), memory, 1'800'000'000);
         });
+        const auto asked = [this](const fa::editor::ToolsRequest& r) {
+            toolsAsked.save = toolsAsked.save || r.save;
+            toolsAsked.cancelTest = toolsAsked.cancelTest || r.cancelTest;
+            if (r.test) toolsAsked.server = r.server;
+            toolsAsked.test = toolsAsked.test || r.test;
+        };
+        window.set_page(
+            "tools",
+            [this, asked](SettingsForm& form) { asked(fa::editor::declare_tools_page(form, tools, toolsView)); },
+            [this, asked](SettingsForm& form) { asked(fa::editor::declare_tools_footer(form, tools, toolsView)); });
         window.set_page("agents", [this](SettingsForm& form) {
             (void)fa::editor::declare_agents_page(form, agentProviders, agents, std::string());
         });
@@ -553,5 +567,166 @@ TEST_CASE("settings window: the memory page adds, edits, follows a link and dele
                              "mem:delete:confirm:mem-1", "mem:undo", "mem:tidy", "mem:tidy:apply", "mem:restore:mem-1"}) {
         CAPTURE(std::string(name));
         CHECK(fa::editor::agent_node_access("editor/settings", name, true, false).person);
+    }
+}
+
+TEST_CASE("settings window: what of a tool server could be a key") {
+    using namespace fa::editor;
+    for (const char* shown : {"", "{key}", "Basic {key}", "Bearer ${MY_TOKEN}", "${A}${B}"}) {
+        CAPTURE(std::string(shown));
+        CHECK(only_placeholders(shown));
+    }
+    for (const char* kept : {"abc", "Basic dXNlcjpwYXNz", "Bearer {key}x", "${not closed", "sk-123"}) {
+        CAPTURE(std::string(kept));
+        CHECK_FALSE(only_placeholders(kept));
+    }
+    CHECK(args_hold_secret("-y some-mcp --api-key abc123"));
+    CHECK(args_hold_secret("--token=abc123"));
+    CHECK(args_hold_secret("run sk-proj-abcdef"));
+    CHECK_FALSE(args_hold_secret("-y @scope/server --api-key {key} --root /tmp/some/folder"));
+    CHECK(url_holds_secret("https://user:pw@example.test/mcp"));
+    CHECK(url_holds_secret("https://example.test/mcp?api_key=abc123"));
+    CHECK_FALSE(url_holds_secret("https://mcp.example.test/mcp?version=2"));
+    CHECK_FALSE(url_holds_secret("https://example.test/mcp?key={key}"));
+
+    fa::ai::ToolServer server;
+    server.apiKey = "key-one-1234";
+    server.headers = {{"Authorization", "Bearer head-two-5678"}};
+    server.env["TOKEN"] = "env-three-9012";
+    const std::vector<std::string> secrets = tool_server_secrets(server);
+    const std::string said =
+        scrubbed("bad key-one-1234, head-two-5678 and env-three-9012 (Bearer head-two-5678)", secrets);
+    for (const char* part : {"key-one", "head-two", "env-three"}) CHECK(said.find(part) == std::string::npos);
+    CHECK(said.find("bad ***") != std::string::npos);
+}
+
+TEST_CASE("settings window: a tool server is added, saved, pasted and tested, and no key of it is listed or logged") {
+    using namespace fa::editor;
+    const std::string key = "made-up-key-41Qz", header = "made-up-header-52Rw", pasted = "made-up-paste-63Sx";
+    Window w;
+    const stdfs::path file = w.root / "home" / "ai.json";
+    w.toolsView.path = fa::fs::path_to_utf8(file);
+    read_tool_servers(w.tools, fa::ai::AiConfig{}, 1);
+    w.shell.ui().clipboard().set("untouched");
+    const std::uint64_t logged = fa::log_last_seq();
+    const auto clean = [&] {
+        const std::string seen = w.registry();
+        for (const std::string& secret : {key, header, pasted}) {
+            CHECK(seen.find(secret) == std::string::npos);
+            for (const fa::LogEntry& entry : fa::recent_logs(4096))
+                if (entry.seq > logged) CHECK(entry.message.find(secret) == std::string::npos);
+        }
+    };
+    const auto press = [&](const std::string& name) {
+        CAPTURE(name);
+        w.window.go_to(name.starts_with("aiset:tools:paste") || name == "aiset:tools:import" ? "tools.paste"
+                                                                                             : "tools.servers");
+        w.settle();
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        if (!n->shown || n->rect.y < n->clip.y || n->rect.y + n->rect.h > n->clip.y + n->clip.h) {
+            (void)w.shell.ui().scroll_into_view(n->id);
+            w.settle();
+            n = w.node(name);
+            REQUIRE(n);
+        }
+        w.click(*n);
+    };
+    const std::uint8_t command = w.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    const auto type_secret = [&](const std::string& name, const std::string& text) {
+        press(name);
+        w.time += 0.1;
+        w.send(InputEvent::typed(text, w.time));
+        clean();  // while it is typed
+        w.key(toolui::UiKey::A, command);
+        w.key(toolui::UiKey::C, command);
+        CHECK(w.shell.ui().clipboard().get() == "untouched");
+    };
+    w.window.show("tools");
+    w.settle();
+
+    press("aiset:tools:add");
+    REQUIRE(w.tools.editing == 0);
+    w.tools.edit.name = "scenario";
+    w.tools.edit.url = "https://mcp.example.test/mcp";
+    press("aiset:tools:header:add");
+    REQUIRE(w.tools.headers.size() == 1);
+    w.tools.headers[0].name = "X-Token";
+    type_secret("aiset:tools:header:0:value", header);
+    CHECK(w.tools.headers[0].value == header);
+    type_secret("aiset:tools:key", key);
+    CHECK(w.tools.newKey == key);
+    press("aiset:tools:apply");
+    REQUIRE(w.tools.servers.size() == 1);
+    CHECK(w.tools.servers[0].apiKey == key);
+    CHECK(w.tools.newKey.empty());
+    CHECK(tool_servers_changed(w.tools));
+    clean();
+
+    // Saved, opened again: the values are kept and not written in their fields.
+    press("aiset:tools:save");
+    CHECK(w.toolsAsked.save);
+    REQUIRE(fa::ai::save_tool_servers(w.tools.servers, w.toolsView.path).ok());
+    w.tools.saved = w.tools.servers;
+    CHECK(fa::fs::read_text(w.toolsView.path).value().find(key) != std::string::npos);
+    press("aiset:tools:edit:scenario");
+    REQUIRE(w.node("aiset:tools:header:0:value"));
+    clean();
+    press("aiset:tools:test:scenario");
+    CHECK(w.toolsAsked.test);
+    CHECK(w.toolsAsked.server.apiKey == key);
+    press("aiset:tools:cancel");
+
+    // A key written where the form shows text is masked there.
+    press("aiset:tools:edit:scenario");
+    w.tools.edit.url = "https://mcp.example.test/mcp?api_key=" + pasted;
+    w.tools.edit.apiKeyEnv = "sk-" + pasted;
+    w.settle();
+    clean();
+    w.tools.edit.type = "stdio";
+    w.tools.args = "--api-key " + pasted;
+    w.settle();
+    clean();
+    press("aiset:tools:cancel");
+
+    // A pasted document is not shown, and neither is it quoted when it is wrong.
+    press("aiset:tools:paste");
+    w.tools.paste = R"({"mcpServers":{"bad name!":{"url":")" + pasted + R"("}}})";
+    w.settle();
+    clean();
+    press("aiset:tools:import");
+    CHECK(w.tools.pasteFailed);
+    clean();
+    w.tools.paste = R"({"mcpServers":{"fs":{"command":"npx","args":["--token",")" + pasted + R"("]}}})";
+    w.settle();
+    press("aiset:tools:import");
+    REQUIRE(w.tools.servers.size() == 2);
+    CHECK_FALSE(w.tools.pasteFailed);
+    CHECK(w.tools.paste.empty());
+    clean();
+
+    // Revert takes what the file has; a change outside does not take what is here.
+    press("aiset:tools:remove:fs");
+    CHECK_FALSE(tool_servers_changed(w.tools));
+    press("aiset:tools:remove:scenario");
+    fa::ai::AiConfig other;
+    other.toolServers = w.tools.saved;
+    other.toolServers[0].note = "written by another program";
+    read_tool_servers(w.tools, other, 2);
+    CHECK(w.tools.servers.empty());
+    CHECK(w.tools.changedOutside);
+    w.settle();
+    CHECK(w.node("aiset:tools:reread"));
+    press("aiset:tools:revert");
+    CHECK(w.tools.servers.size() == 1);
+
+    // An agent reads; adding a server (a program that is run, a key) is the person's.
+    for (const char* name : {"aiset:tools:add", "aiset:tools:paste", "aiset:tools:paste-text", "aiset:tools:import",
+                             "aiset:tools:name", "aiset:tools:url", "aiset:tools:command", "aiset:tools:args",
+                             "aiset:tools:env:0:value", "aiset:tools:header:0:value", "aiset:tools:key",
+                             "aiset:tools:apply", "aiset:tools:save", "aiset:tools:test:scenario",
+                             "aiset:tools:form-test", "aiset:tools:enabled:scenario", "aiset:tools:remove:scenario"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/settings", name, false, false).person);
     }
 }

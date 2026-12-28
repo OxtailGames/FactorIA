@@ -24,7 +24,8 @@ namespace {
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface") \
     X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents") \
-    X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")
+    X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                      \
+    X("tools", Ai, "Tool servers", "AI Settings External tools MCP servers Scenario", "aiset:tab:tools")
 
 // Setting: id (its page first), name, what it does, its key in the file that keeps it.
 #define FA_ROWS(X)                                                                                                     \
@@ -413,7 +414,13 @@ namespace {
     X("memory.tidy", "Tidy the memory", "Merge duplicates and drop stale entries: a preview first, then Apply.", "")   \
     X("memory.add", "Add an entry", "A fact, a decision or a preference the assistant keeps about this project.", "")  \
     X("memory.entries", "What is remembered",                                                                          \
-      "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.", "")
+      "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.", "")           \
+    X("tools.servers", "Servers",                                                                                      \
+      "The MCP servers the AI may use: address or program, headers, environment variables, API key, note, the roles " \
+      "that get each one, timeout. Add, edit, test, switch off, remove.",                                              \
+      "mcpServers")                                                                                                    \
+    X("tools.paste", "Paste JSON", "Add what a service's documentation gives for Claude Code or another AI tool.",    \
+      "mcpServers")
 
 struct PageWords {
     std::string_view id;
@@ -447,6 +454,7 @@ const std::vector<SettingsRow>& rows_with_pages() {
 // The words of the window itself, which the pages' code asks for.
 void add_words(Json& words) {
     words["ai"] = {{"unreadable", "ai.json could not be read:"},
+                   {"reading", "Looking at ai.json..."},
                    {"fixFile",
                     "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
 words["memory"] = {
@@ -515,6 +523,106 @@ words["memory"] = {
         {"dismiss", "Dismiss"},
         {"backup", "The old file: {0}"},
 };
+    words["tools"] = {
+        {"intro",
+         "External tools let the AI do things FactorIA cannot: generate art with a service such as Scenario, or use a "
+         "tool of your own. Its tools are offered to the roles you choose next to the engine's own, and their results "
+         "go into the model's context. They can cost money on their own service and they run outside the project: add "
+         "only servers you trust. The AI cannot switch this on by itself."},
+        {"where",
+         "Saved in {0}, your own file outside any project, the same in every project (a project's file can only "
+         "switch a server on or off by name). Only the tool servers are rewritten; the rest of that file is not "
+         "touched."},
+        {"outside",
+         "ai.json changed outside while you had changes here. Save writes your list over the file's; read the file "
+         "again to drop your changes."},
+        {"reread", "Read the file again"},
+        {"none", "No tool server yet."},
+        {"add", "Add server"},
+        {"addTip", "A server you connect to: a web address, or a program that runs on this computer."},
+        {"paste", "Paste JSON..."},
+        {"pasteTip", "Paste what a service's documentation gives for Claude Code or other AI tools."},
+        {"json", "JSON"},
+        {"jsonHint", "Paste {\"mcpServers\": {{...}}}}, or one server such as {\"url\": \"https://...\"}"},
+        {"jsonHeld", "A document is in the box (not shown): Import reads it"},
+        {"jsonTip", "It may hold keys, so it is never shown. It is dropped once imported."},
+        {"pasteFirst", "Paste the JSON first."},
+        {"import", "Import"},
+        {"singleName", "only for a single server"},
+        {"singleNameTip",
+         "A block with \"mcpServers\" brings its own names. For a single server, the name it is saved under (empty: "
+         "taken from its address)."},
+        {"newServer", "New server"},
+        {"editing", "Edit {0}"},
+        {"name", "Name"},
+        {"nameTip", "What the AI sees: its tools are called <name>_<tool>. Letters, digits, '_' or '-'."},
+        {"kind", "Kind"},
+        {"web", "Web address"},
+        {"program", "Program on this computer"},
+        {"kindWeb", "web"},
+        {"kindProgram", "program"},
+        {"address", "Address"},
+        {"addressTip", "The https address the service's documentation gives for its MCP server."},
+        {"headers", "Headers"},
+        {"addHeader", "Add header"},
+        {"programName", "Program"},
+        {"programTip", "The program to run, found on PATH or given as a full path, e.g. npx."},
+        {"args", "Arguments"},
+        {"argsTip",
+         "Separated by spaces; use quotes around one that has spaces. {{key}} is replaced by the key below, but what is "
+         "on a command line can be seen in the list of processes: prefer an environment variable."},
+        {"env", "Environment"},
+        {"addVariable", "Add variable"},
+        {"value", "Value"},
+        {"kept", "Saved. Type to replace it"},
+        {"valueTip",
+         "A value is never shown once typed, except {{key}} and ${{NAME}}, which stand for the key below and for a "
+         "variable of this computer."},
+        {"remove", "Remove"},
+        {"removeTip", "Takes it out of this list; the file changes when you press Save."},
+        {"key", "API key"},
+        {"keyHint", "Paste a key here (optional)"},
+        {"forgetKey", "Remove key"},
+        {"keyTip",
+         "Written to {0}, readable only by you (mode 600 on Linux and macOS). It fills {{key}} in the headers, arguments "
+         "and variables."},
+        {"keyEnv", "Or from the variable"},
+        {"keyEnvTip",
+         "The name of an environment variable that holds the key, so the key itself is never written to a file."},
+        {"betterEnv",
+         "Better than typing the key: set the environment variable {0} on your computer and put its name above."},
+        {"note", "Note"},
+        {"noteTip",
+         "Told to the roles that get these tools: what they are for, e.g. \"sprites in the style of the game\"."},
+        {"roles", "Which roles get it"},
+        {"reviewTip",
+         "A review role only reads the project, but this server's tools run outside the sandbox and may spend money or "
+         "change things there."},
+        {"rolesWord", "roles"},
+        {"defaultRoles", "default roles"},
+        {"timeout", "Answer within"},
+        {"timeoutTip", "Longest wait for one of its tool calls (image generation can take minutes)."},
+        {"apply", "Apply"},
+        {"applyTip", "Keeps it in the list; the file changes when you press Save."},
+        {"cancel", "Cancel"},
+        {"test", "Test"},
+        {"testThese", "Test these settings"},
+        {"testTip",
+         "Connects now and lists its tools: a web address is asked over the network, a program is started. No tool is "
+         "called."},
+        {"testing", "A test is running."},
+        {"cancelTest", "Stop the test"},
+        {"edit", "Edit"},
+        {"whoGets", "Given to: {0}"},
+        {"offTip", "Off: saved, but not connected and not given to any role."},
+        {"off", "Off"},
+        {"ready", "Ready"},
+        {"keyFrom", "key: {0}"},
+        {"unsaved", "Unsaved changes"},
+        {"saved", "Nothing to save: the next message to the AI uses these servers."},
+        {"save", "Save"},
+        {"revert", "Revert"},
+        {"revertTip", "Drops the changes here and reads the file again."}};
     words["agents"] = {
         {"intro",
          "How much each command-line agent may do without asking you. It applies to the roles that run on that "

@@ -717,10 +717,10 @@ public:
     void settings_memory_page(SettingsForm& form);  // settings_memory_editor.cpp
     void
     reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the page's state
-    // Fills the draft from `cfg`. keepAssets / keepTools: carry that tab's unsaved edits over (a Save on the other tab).
-    // `cfg` is the user's config (ai.json as loaded): the tool servers, extensions and providers come from it; the asset routes and
+    // Fills the draft from `cfg`. keepAssets: carry the unsaved edits of the Assets tab over (a Save on another tab).
+    // `cfg` is the user's config (ai.json as loaded): the extensions and providers come from it; the asset routes and
     // sites come from the open project's resolved config when a project is open (ai_window_config).
-    void ai_settings_load(const ai::AiConfig& cfg, bool keepAssets = false, bool keepTools = false);
+    void ai_settings_load(const ai::AiConfig& cfg, bool keepAssets = false);
     Result<ai::AssetSettings> ai_settings_build(const ai::AiConfig& cfg) const;
     bool ai_settings_dirty(const ai::AiConfig& cfg) const;
     // The AI settings of the open project (ai_project_ui.cpp; docs/ai-providers/AI_PROVIDERS_AGENT.md "The AI settings window", docs/AI_PROVIDERS.md "Per project"): with a
@@ -2794,28 +2794,6 @@ public:
         double limRun = 0, limDay = 0, limAsk = 0.5;
         std::string limError, limMessage;
         std::vector<ai::ProviderStatus> status;  // key / program checks, taken when the window loaded the file
-        // The "External tools" tab: the user's tool servers (ai.json "mcpServers") being edited.
-        struct ToolTests {  // what the Test buttons found; shared with the thread that runs them
-            std::mutex mu;
-            std::map<std::string, std::string> text;  // by server name: "Connected: 3 tools..." / the error
-            std::map<std::string, bool> ok;
-            CancelFlag cancel{false};  // set when the window closes: a running test stops waiting
-        };
-        struct ToolsDraft {
-            std::vector<ai::ToolServer> servers;         // the working copy, in the order of the file
-            int editing = -1;                            // index of the server in the form; -1 = form closed
-            bool adding = false;                         // the form makes a new server
-            ai::ToolServer edit;                         // the form
-            std::string editHeaders, editArgs, editEnv;  // the form's multi-line / one-line text fields
-            std::string editError;                       // why Apply refused
-            bool showPaste = false;
-            std::string pasteText, pasteName, pasteMessage;
-            bool pasteFailed = false;
-            std::string saveError;
-            std::shared_ptr<ToolTests> tests = std::make_shared<ToolTests>();
-            std::vector<std::string>
-                inheritEnvGlobal;  // ai.json's top-level inheritEnv: a server made in the form or pasted gets it too (its Test inherits it)
-        } tools;
         // The "Extensions" tab: plugins, skill folders and hooks (ai.json "extensions" and the project's .factoria/extensions.json).
         struct ExtensionsDraft {
             std::vector<ai::Extension> user;  // the user's entries, the working copy
@@ -2857,12 +2835,11 @@ public:
     } aiSettings_;
     ai::ProviderFactory aiFactory_;  // test hook: replaces the real providers (autotest mock)
     ai::HttpTransport
-        aiToolTransport_;  // test hook: the HTTP the External tools tab's Test button uses (empty = the network)
+        aiToolTransport_;  // test hook: the HTTP the Test button of a tool server uses (empty = the network)
     std::thread aiToolTestThread_;  // the running Test of a tool server (one at a time)
     std::atomic<bool> aiToolTestRunning_{false};
-    void draw_ai_tools_tab(const ai::AiConfig& cfg, bool configReadable);
-    void ai_tool_form_open(int index);                  // opens the form on server `index` (-1: a new one)
-    Result<ai::ToolServer> ai_tool_form_build() const;  // the form as a server, validated like ai.json would
+    std::shared_ptr<CancelFlag> aiToolTestCancel_;  // of the running Test: closing the panel stops its wait
+    void settings_tools_page(SettingsForm& form, bool footer);
     void ai_tool_test(
         const ai::ToolServer& server);  // Test button: connects off the main thread, writes the draft's ToolTests
     void ai_settings_discard();         // closes the draft (stops a running Test)

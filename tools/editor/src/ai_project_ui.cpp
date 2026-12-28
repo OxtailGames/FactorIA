@@ -181,7 +181,7 @@ void Editor::ai_project_delete_file() {
     ai_project_invalidate();
     aiRolesOpen_ = true;
     aiRolesKeepEdits_ = false;  // deleting the file is a way back to the defaults: the roles start from them again
-    if (!ec && aiSettings_.loaded) ai_settings_load(ai_user_config(), false, true);
+    if (!ec && aiSettings_.loaded) ai_settings_load(ai_user_config());
 }
 
 Result<void> Editor::ai_project_reset(const std::string& pointer) {
@@ -232,6 +232,7 @@ void Editor::ai_settings_changed_elsewhere() {
         ai_refresh_providers();
     }
     ai_project_invalidate();
+    if (shell_) shell_->ui().invalidate();  // a page of Settings that shows these values
     // The window shows what the files say now; what the person had typed and not saved stays, on top of it.
     if (ai_settings_reload_keeping_edits(user)) {
         notify("The AI settings changed on disk (an AI agent, an MCP client or another program). The AI settings "

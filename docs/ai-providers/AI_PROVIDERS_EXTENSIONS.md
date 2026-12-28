@@ -10,7 +10,7 @@ AI calls their tools when it sees fit, next to the engine's own tools. FactorIA 
 is an address (or a program) plus the key it wants, so Scenario is one entry among whatever you add.
 
 The shape is the one Claude Code's `.mcp.json` uses, so the JSON a service's documentation gives for Claude Code can be pasted
-(the editor has a button for it, [below](AI_PROVIDERS_AGENT.md#the-ai-settings-window)):
+(**Paste JSON...** in Settings > Tool servers, [below](AI_PROVIDERS_AGENT.md#the-ai-settings-window)):
 
 ```json
 {

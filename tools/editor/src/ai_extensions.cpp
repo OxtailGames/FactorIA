@@ -1023,7 +1023,7 @@ void Editor::draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable
             }
             ai_project_invalidate();
             if (loaded) {
-                ai_settings_load(*loaded, true, true);  // the other tabs keep what they had typed
+                ai_settings_load(*loaded, true);  // the other tabs keep what they had typed
                 ai_extensions_load(*loaded);
                 notify("Extensions and token savers saved. The next message to the AI uses them.");
             } else {

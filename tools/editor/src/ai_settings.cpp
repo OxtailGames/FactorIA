@@ -1,5 +1,5 @@
 // AI settings window: where each kind of asset is made (provider, model, voice, API key) and which websites the AI should
-// look at when it searches for assets (the Assets tab; the External tools tab lives in ai_tool_servers.cpp). Save writes "assets", "assetSources" and the few provider fields these need into the
+// look at when it searches for assets (the Assets tab; the tool servers are a page of the Settings window, settings_tools_page.cpp). Save writes "assets", "assetSources" and the few provider fields these need into the
 // user's ai.json (ai::save_asset_settings: every other section of the file stays) and reloads it. docs/EDITOR.md
 // ("AI settings"), docs/AI_PROVIDERS.md ("The AI settings window", "Asset sources").
 #include <algorithm>
@@ -65,27 +65,23 @@ void Editor::open_ai_settings(bool rolesTab) {
 
 // Fills the draft from the loaded config (and the status of the providers from this machine).
 void Editor::ai_settings_discard() {
-    if (aiSettings_.tools.tests) aiSettings_.tools.tests->cancel = true;  // a running Test stops waiting
     aiSettings_ = AiSettingsDraft{};
     aiRolesKeepEdits_ = false;
     aiRolesBase_.reset();
 }
 
-void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets, bool keepTools) {
+void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
     AiSettingsDraft& d = aiSettings_;
     AiSettingsDraft old = std::move(d);
-    if (!keepTools && old.tools.tests) old.tools.tests->cancel = true;
     d = AiSettingsDraft{};
     d.loaded = true;
     d.project = projectDir_;
-    d.tools.servers = cfg.toolServers;
-    d.tools.inheritEnvGlobal = cfg.inheritEnv;
     d.limRun = cfg.limits.maxAssetCostPerRunUsd;
     d.limDay = cfg.limits.maxAssetCostPerDayUsd;
     d.limAsk = cfg.limits.askAboveUsd;
     ai_extensions_load(cfg);
     d.path = cfg.sourcePath.empty() ? ai::default_config_path() : cfg.sourcePath;
-    // The asset routes and sites are the open project's (its resolved config); the providers, servers and extensions are the user's.
+    // The asset routes and sites are the open project's (its resolved config); the providers and extensions are the user's.
     const ai::AiConfig effective = ai_window_config();
     d.base = effective;
     for (ai::MediaKind k : ai::kMediaKinds) {
@@ -114,9 +110,6 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets, bool kee
         d.siteError = std::move(old.siteError);
         d.saveError = std::move(old.saveError);
     }
-    if (keepTools) {
-        d.tools = std::move(old.tools);
-    }
 }
 
 bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
@@ -138,7 +131,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     const auto newNote = d.newNote;
     const std::string siteError = d.siteError;
     // ai.json unchanged: the draft's own parts (typed keys, programs, the Extensions tab) stay as they are. ai.json changed: they load again.
-    ai_settings_load(ai_user_config(), !userChanged, !userChanged);
+    ai_settings_load(ai_user_config(), !userChanged);
     const ai::AiConfig now = d.base;
     d.routes = ai_routes_keep_edits(routes, shown, now);
     d.sources = ai_sources_keep_edits(sources, shown, now);
@@ -307,7 +300,7 @@ void Editor::ai_settings_save_assets(bool asDefaults) {
             return;
         }
     }
-    ai_settings_load(ai_user_config(), false, true);  // also forgets the typed keys
+    ai_settings_load(ai_user_config());  // also forgets the typed keys
     notify(project && !asDefaults ? "AI settings saved for this project. The next asset the AI makes uses them."
                                   : "AI settings saved. The next asset the AI makes uses them.");
     if (!aiDetecting_.load()) ai_refresh_providers();  // the Roles window and the panel see the new providers too
@@ -316,7 +309,7 @@ void Editor::ai_settings_save_assets(bool asDefaults) {
 void Editor::draw_ai_settings_window() {
     if (!showAiSettings_) return;
     AiSettingsDraft& d = aiSettings_;
-    ai::AiConfig user;  // ai.json as loaded: the providers, tool servers and extensions the tabs define
+    ai::AiConfig user;  // ai.json as loaded: the providers and extensions the tabs define
     {
         std::lock_guard<std::mutex> lock(aiMu_);
         user = aiConfig_;
@@ -401,18 +394,12 @@ void Editor::draw_ai_settings_window() {
         draw_ai_roles_tab(cfg, liveStatus);
         ImGui::EndTabItem();
     }
-    const bool toolsShown = ImGui::BeginTabItem("External tools", nullptr,
-                                                wantTab == 3 ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+    // The tool servers are a page of the Settings window.
+    const bool toTools = ImGui::TabItemButton("External tools");
     at_track("aiset:tab:tools");
-    ImGui::SetItemTooltip("Services and programs the AI may use when they help: image generators such as Scenario, or "
-                          "tools of your own (MCP servers).");
-    if (toolsShown) {
-        if (projectMode)
-            ImGui::TextDisabled("These are your own tool servers (ai.json), the same in every project: a project's "
-                                "file can only switch one on or off by name.");
-        draw_ai_tools_tab(user, cfgErr.empty());
-        ImGui::EndTabItem();
-    }
+    ImGui::SetItemTooltip("Opens Settings > Tool servers: the services and programs the AI may use when they help "
+                          "(MCP servers).");
+    if (toTools || wantTab == 3) open_settings("tools");
     const bool extShown = ImGui::BeginTabItem("Extensions", nullptr,
                                               wantTab == 4 ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
     at_track("aiset:tab:extensions");

@@ -837,6 +837,9 @@ TEST_CASE("editor.ui: every name a panel records is classified") {
     const std::regex call(
         R"re(\b(at_track(_at|_number|_menu)?|at_track_node|mark|track)\(\s*(?:std::string\()?"([^"]*)"\)?\s*(\+)?)re");
     const std::regex menu(R"re("((menu|viewport):[^"]*)")re");
+    // What the pages of Settings give their own helpers: form.button("key", "name", ...) and the like.
+    const std::regex helper(
+        R"re(\b(?:form\.button|form\.secret|press|typed_secret|labelled)\(\s*(?:form,\s*)?(?:"[^"]*"|[A-Za-z_]+),\s*(?:std::string\()?"([^"]*)"\)?\s*(\+)?)re");
     int seen = 0;
     for (const auto& entry :
          std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
@@ -850,6 +853,8 @@ TEST_CASE("editor.ui: every name a panel records is classified") {
         std::vector<std::string> names;
         for (std::sregex_iterator it(source.begin(), source.end(), call), end; it != end; ++it)
             names.push_back((*it)[3].str() + ((*it)[4].matched ? "x" : ""));
+        for (std::sregex_iterator it(source.begin(), source.end(), helper), end; it != end; ++it)
+            names.push_back((*it)[1].str() + ((*it)[2].matched ? "x" : ""));
         for (std::sregex_iterator it(source.begin(), source.end(), menu), end; it != end; ++it) {
             std::string name = (*it)[1].str();
             if (name.ends_with(':')) name += "x";

@@ -47,10 +47,10 @@ follow the text again. The height is kept with the layout.
   less. It works with Claude Code and the Anthropic API.
 - **AI > AI Settings...** (the **AI** menu of the menu bar, next to File, Edit, View and Help; on macOS also **FactorIA > Settings...**, Cmd+,; there is no button for it in
   the panel) opens a window with four tabs. **Roles** (the first) is the role table above, and **AI > Roles...** opens
-  the window on it. The **External tools** tab lists the MCP servers the AI may use (a service such as Scenario): a form
-  to add one (name, address or program, key), a **Test** button that connects and lists its tools, **Paste JSON** for a
-  `.mcp.json` snippet from Claude Code, and **Remove**; **Save** keeps every other key of `ai.json` (see `docs/AI_PROVIDERS.md`,
-  "External tools (MCP servers)"). The **Extensions** tab lists the plugins, skill folders and hooks the AI agents load, with
+  the window on it. The MCP servers the AI may use (a service such as Scenario) are on **Settings > Tool servers** (the
+  window's **External tools** tab opens it): a form to add one (name, address or program, key), a **Test** button that
+  connects and lists its tools, **Paste JSON** for a `.mcp.json` snippet from Claude Code, and **Remove**; **Save** keeps
+  every other key of `ai.json`; a saved key is never shown (see `docs/AI_PROVIDERS.md`, "External tools (MCP servers)"). The **Extensions** tab lists the plugins, skill folders and hooks the AI agents load, with
   on/off per role, **Trust this project** for a project's programs, and a **Hooks** section at its end: every saved hook
   handler (entry, event, matcher, type, command or module) with where it runs (every provider, the engine's own events for every caller,
   or Claude Code only), and the **Recent runs** of this editor (time, event, what it matched, handler, result `ok` / `block` /
@@ -76,7 +76,7 @@ follow the text again. The height is kept with the layout.
   of the window: what it would change, **Accept**, **Ignore** (work with your settings; **Review it** brings the box back) and
   **Delete the file** (it asks first and forgets the acceptance); Save and Reset wait while the box is shown, and a Save after Ignore asks
   before it replaces the file and keeps it as `.factoria/ai/settings.replaced.json`. A file that cannot be accepted shows its error and no Accept. The
-  External tools, Extensions and Token savers parts stay your own (`ai.json`) and say so. Switching project reloads what the window
+  Extensions and Token savers parts of the window, and the tool servers of Settings, stay your own (`ai.json`) and say so. Switching project reloads what the window
   shows. On a small window the rows scroll sideways and the buttons wrap onto the next line, and the orange box scrolls inside the window
   instead of pushing the tabs off it. When `ai.json` or the project's file changes behind the window (an AI's `ai.settings.set`, another
   program) or after Accept, the window shows the new values and keeps the rows you had changed and not saved.

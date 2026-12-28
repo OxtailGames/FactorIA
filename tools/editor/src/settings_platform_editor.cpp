@@ -76,6 +76,9 @@ void Editor::settings_panel_closed() {
     d.platformPage.clear();
     d.window.drop_secrets(shell_->ui());
     d.agents = {};
+    // Edits of the tool servers that were not saved go with the panel, and the keys typed in them.
+    if (aiToolTestCancel_) aiToolTestCancel_->store(true);
+    d.tools = {};
     if (!platformSettings_.loaded()) return;
     if (platformSettings_.dirty())
         platformCloseAsk_ = true;

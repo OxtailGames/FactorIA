@@ -269,7 +269,7 @@ of asset is assigned to.
 
 FactorIA starts Claude Code and Codex without a terminal, so nothing can answer "may I edit this file?". The **permission mode** of
 a provider says how much its agent may do on its own. It is the `permissionMode` key of the provider in your `ai.json`, in the
-**Agents** tab of the AI settings window (a combo per agent, with one line under it for what each value allows), or through the
+**Agent permissions** page of the Settings window (a choice per agent, with one line under it for what it allows), or through the
 commands `ai.settings.get` (the `permissionModes` field lists every value with what it allows) and `ai.settings.set` with the
 pointer `/providers/claude-code/permissionMode` (scope `user`; value `null` goes back to the default):
 
@@ -315,7 +315,7 @@ sandbox behaviour of your version is worth a look at `codex exec --help`).
 ## The AI settings window
 
 **AI > AI Settings...** (the AI menu of the menu bar) is where the roles and the asset side of `ai.json` are set up. Its
-**Roles** tab (also **AI > Roles...**) has the role table and its own **Save**; the **Agents** tab sets the [permission mode](#permission-mode) of Claude Code and Codex; the **Assets** tab has three sections; the first two share one
+**Roles** tab (also **AI > Roles...**) has the role table and its own **Save**; the [permission mode](#permission-mode) of Claude Code and Codex is on the **Agent permissions** page of **Settings**; the **Assets** tab has three sections; the first two share one
 **Save** button:
 
 * **Asset generation.** One row per kind of asset (Image, Sound, Music, Voice, 3D model): the provider that makes it (only
@@ -382,25 +382,33 @@ With a project open the window (and the Roles window) is titled **AI settings - 
   can switch them on and off by name, which the window does not edit (write them in the file, [Per project](AI_PROVIDERS_CONFIG.md#per-project)). The `limits` of the file have no window either.
   An asset kind a project sets to **None** while your defaults have a route is refused with a hint, since a project file cannot remove a route.
 
-The **External tools** tab (between Roles and Assets) sets up the `mcpServers` of [External tools](AI_PROVIDERS_EXTENSIONS.md#external-tools-mcp-servers):
+**Settings > Tool servers** (a page of the Settings window; the window's **External tools** tab opens it) sets up the
+`mcpServers` of [External tools](AI_PROVIDERS_EXTENSIONS.md#external-tools-mcp-servers):
 
-* **Servers.** One row per server: a checkbox to turn it on or off, its name, where it lives (a web address or a program), which
-  roles get it (`default`, or how many were chosen), and a status. **Test** connects to that server in the background (the editor
-  stays usable) and shows what it said: `Connected to <server>: N tools (the first twelve names)`, or the error with its hint. It only
-  asks for the tool list; no tool is called and nothing is spent. **Edit** opens the form, **Remove** drops the row (until Save).
-* **Add server** / **Edit.** Name; Kind (Web service (HTTP) or Program on this computer); the Address and Headers (one
-  `Name: value` per line), or the Program, Arguments (one line, quote what has spaces) and Environment (`NAME=value` per line);
-  the Key (a masked box, stored as `apiKey`) or the name of the environment variable that holds it (the window suggests
-  `<NAME>_API_KEY` and says an environment variable is the better place); a Note for the AI; checkboxes for who may use the server
-  (the review roles are off unless ticked); and how long to wait per call. **Test these settings** tries the form before it is
-  applied; **Apply** checks it the way the loader does and puts it in the table; **Cancel** drops it.
+* **Servers.** One block per server: a switch to turn it on or off, its name, where it lives (a web address or a program), which
+  roles get it (`default roles`, or how many were chosen), and a status. **Test** connects to that server in the background (the
+  editor stays usable; **Stop the test** ends the wait) and shows what it said: `Connected to <server>: N tools (the first twelve
+  names)`, or the error with its hint. It only asks for the tool list; no tool is called and nothing is spent. **Edit** opens the
+  form, **Remove** drops the server (until Save).
+* **Add server** / **Edit.** Name; Kind (Web address or Program on this computer); the Address and Headers, or the Program,
+  Arguments (one line, quote what has spaces) and Environment (headers and variables are a name and a value each); the API key
+  (a masked box, stored as `apiKey`) or the name of the environment variable that holds it (the page suggests `<NAME>_API_KEY`
+  and says an environment variable is the better place); a Note for the AI; the roles that may use the server (the review roles
+  are off unless ticked); and how long to wait per call. **Test these settings** tries the form before it is applied; **Apply**
+  checks it the way the loader does and puts it in the list; **Cancel** drops it.
+* **Keys are never shown.** A saved value of a header or a variable and a saved key are not written back into their fields
+  (typing replaces them); only values made of `{key}`, `${NAME}` and the word of an authorization scheme are shown. An address
+  or a list of arguments that holds a key is masked, and no status or error message repeats one.
 * **Paste JSON...** takes what a service's documentation shows for Claude Code: a whole `{"mcpServers": {...}}` or one server
-  (then a name is taken from the address or program unless you type one). Keys FactorIA does not use (such as `disabled`) are
-  listed and skipped. A server with a name already in the table replaces it.
+  (then a name is taken from the address or program unless you type one). The box is masked, as the document may hold keys.
+  Keys FactorIA does not use (such as `disabled`) are listed and skipped. A server with a name already in the list replaces it.
 * **Save** rewrites only `mcpServers` (the file is made private first when it holds a key) and reloads the file; every other key
-  stays and a file that is not valid JSON is left alone. The next message uses the servers. **Close** drops what was not saved.
+  stays and a file that is not valid JSON is left alone. The next message uses the servers. **Revert** drops what was not saved,
+  and so does closing the Settings window. When `ai.json` changes outside while there are unsaved changes, the page says so.
+* Adding, editing, testing and saving servers is for the person: an agent driving the editor reads the page and cannot press
+  those.
 
-The **Extensions** tab (after External tools) sets up the `extensions` of [Extensions](AI_PROVIDERS_EXTENSIONS.md#extensions):
+The **Extensions** tab (of the AI settings window) sets up the `extensions` of [Extensions](AI_PROVIDERS_EXTENSIONS.md#extensions):
 
 * **Extensions.** One row per entry, yours and the open project's: On, its kind (plugin, skill, hooks), name, where it comes from
   (`you` = `ai.json`, `project` = the project's file), where it points, one checkbox per role (the same defaults as the tool
