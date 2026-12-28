@@ -874,7 +874,8 @@ TEST_CASE("editor.ui: every name a panel records is classified") {
                                << "tools/editor/src/agent_ui_person.cpp (an agent's, or why it is the person's)");
         }
     }
-    CHECK(seen > 800);
+    // The expression still finds the names. They go down as ImGui panels, which named a widget at each call, are ported.
+    CHECK(seen > 500);
 }
 
 TEST_CASE("editor.ui.press: refused by the classification, the capabilities and what is under the pointer") {
