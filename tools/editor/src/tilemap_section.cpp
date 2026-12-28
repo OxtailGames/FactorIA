@@ -9,8 +9,8 @@
 
 namespace fa::editor {
 
-using toolui::Text;
 using toolui::literal_text;
+using toolui::Text;
 using toolui::operator""_k;
 
 namespace {
@@ -61,8 +61,8 @@ void TilemapSection::declare(toolui::Ui& ui, const TilemapHost& host) {
                 terrains_.clear();
                 const int n = static_cast<int>(std::min<std::size_t>(t.paletteMarks.terrains.size(), kTerrainRows));
                 for (int i = 0; i < n; ++i)
-                    terrains_.push_back({std::to_string(i),
-                                         literal_text(t.paletteMarks.terrains[static_cast<std::size_t>(i)].name)});
+                    terrains_.push_back(
+                        {std::to_string(i), literal_text(t.paletteMarks.terrains[static_cast<std::size_t>(i)].name)});
             }
             declare_layers(ui, host);
             if (t.editLogic && !has_logic(tm)) t.editLogic = false;
@@ -115,8 +115,8 @@ void TilemapSection::declare_layers(toolui::Ui& ui, const TilemapHost& host) {
         }
         const bool locked = t.locked.count(layer.id) != 0;
         if (host.named) host.named("tm:lock:" + key, ui.child_id("lock"));
-        if (icon_toggle(ui, "lock", "editor.tilemap.lock"_k, locked ? toolui::Icon::Lock : toolui::Icon::Unlock,
-                        locked, "editor.tilemap.lockTip"_k))
+        if (icon_toggle(ui, "lock", "editor.tilemap.lock"_k, locked ? toolui::Icon::Lock : toolui::Icon::Unlock, locked,
+                        "editor.tilemap.lockTip"_k))
             host.setLocked(layer.id, !locked);
         if (host.named) host.named("tm:layer:" + key, ui.child_id("layer"));
         toolui::ButtonProps pick;
@@ -134,9 +134,12 @@ void TilemapSection::declare_layers(toolui::Ui& ui, const TilemapHost& host) {
     toolui::ChoiceProps edit;
     edit.name = "editor.tilemap.edit"_k;
     edit.choices.push_back({"tiles", "editor.tilemap.tiles"_k, {}, true, {}});
-    edit.choices.push_back(
-        {"logic", "editor.tilemap.logic"_k, {}, logicThere, "editor.tilemap.noLogic"_k,
-         logicThere ? Text("editor.tilemap.logicTip"_k) : Text("editor.tilemap.noLogic"_k)});
+    edit.choices.push_back({"logic",
+                            "editor.tilemap.logic"_k,
+                            {},
+                            logicThere,
+                            "editor.tilemap.noLogic"_k,
+                            logicThere ? Text("editor.tilemap.logicTip"_k) : Text("editor.tilemap.noLogic"_k)});
     edit.value = t.editLogic && logicThere ? "logic" : "tiles";
     edit.reportsEdits = false;
     const toolui::ChoiceResult r = toolui::segmented(ui, "edit", edit);
@@ -164,8 +167,8 @@ void TilemapSection::declare_modes(toolui::Ui& ui, const TilemapHost& host, bool
     mode("picker", "tm:mode:picker", TilemapMode::Picker, "editor.tilemap.picker"_k, "editor.tilemap.pickerTip"_k);
     mode("stamp", "tm:mode:stamp", TilemapMode::Stamp, "editor.tilemap.stamp"_k, "editor.tilemap.stampTip"_k);
     mode("select", "tm:mode:select", TilemapMode::Select, "editor.tilemap.select"_k, "editor.tilemap.selectTip"_k);
-    mode("terrain", "tm:mode:terrain", TilemapMode::Terrain, "editor.tilemap.terrain"_k,
-         "editor.tilemap.terrainTip"_k, hasTerrains && !t.editLogic);
+    mode("terrain", "tm:mode:terrain", TilemapMode::Terrain, "editor.tilemap.terrain"_k, "editor.tilemap.terrainTip"_k,
+         hasTerrains && !t.editLogic);
     ui.close();
 }
 
@@ -222,13 +225,14 @@ void TilemapSection::declare_tile(toolui::Ui& ui, const TilemapHost& host) {
         else if (tileset->loading)
             panel_note(ui, "no-tileset", "editor.tilemap.loading"_k);
         else
-            panel_note(ui, "no-tileset",
-                       Text("editor.tilemap.badTileset"_k,
-                            Json{{"path", host.map->tileset},
-                                 {"why", tileset->problem.empty()
-                                             ? std::string("tileSize cuts it into no tiles, or into more than 16,777,216")
-                                             : tileset->problem}}),
-                       true);
+            panel_note(
+                ui, "no-tileset",
+                Text("editor.tilemap.badTileset"_k,
+                     Json{{"path", host.map->tileset},
+                          {"why", tileset->problem.empty()
+                                      ? std::string("tileSize cuts it into no tiles, or into more than 16,777,216")
+                                      : tileset->problem}}),
+                true);
         // no picture to click on: the index by hand
         tool_row(ui, "tile-row", "editor.tilemap.tileIndex"_k);
         tool_mark(ui, host.named, "tm:tile", "tile");
@@ -319,8 +323,8 @@ void TilemapSection::declare_logic(toolui::Ui& ui, const TilemapHost& host) {
         toolui::CanvasOp box;
         box.kind = value == 0 ? toolui::CanvasOp::Kind::Border : toolui::CanvasOp::Kind::Box;
         box.width = std::max(1.0f, ui.scale());
-        box.color = value == 0 ? ui.theme().color(toolui::ColorRole::TextDim)
-                               : tool_color(tilemap_logic_colour(value, 255));
+        box.color =
+            value == 0 ? ui.theme().color(toolui::ColorRole::TextDim) : tool_color(tilemap_logic_colour(value, 255));
         box.p[0] = {0.0f, 0.0f};
         box.p[1] = {last.w, last.h};
         picture->ops.push_back(box);

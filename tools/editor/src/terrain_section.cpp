@@ -5,8 +5,8 @@
 
 namespace fa::editor {
 
-using toolui::Text;
 using toolui::literal_text;
+using toolui::Text;
 using toolui::operator""_k;
 
 std::string terrain_layer_name(const Json& layer, int index) {
@@ -51,17 +51,16 @@ void TerrainSection::declare(toolui::Ui& ui, const TerrainHost& host) {
             terrain.tooltip = "editor.terrain.terrainTip"_k;
             toolui::label(ui, "terrain", terrain);
             ui.row("modes", panel_wrapping_row());
-            const auto mode = [&](const char* key, const char* name, TerrainMode m, const Text& label, const Text& tip) {
+            const auto mode = [&](const char* key, const char* name, TerrainMode m, const Text& label,
+                                  const Text& tip) {
                 tool_mark(ui, host.named, name, key);
                 const bool on = t.mode == m;
                 if (tool_toggle(ui, key, label, on, tip)) host.setMode(on ? TerrainMode::Off : m);
             };
             mode("sculpt", "ter:mode:sculpt", TerrainMode::Sculpt, "editor.terrain.sculpt"_k,
                  "editor.terrain.sculptTip"_k);
-            mode("paint", "ter:mode:paint", TerrainMode::Paint, "editor.terrain.paint"_k,
-                 "editor.terrain.paintTip"_k);
-            mode("holes", "ter:mode:holes", TerrainMode::Holes, "editor.terrain.holes"_k,
-                 "editor.terrain.holesTip"_k);
+            mode("paint", "ter:mode:paint", TerrainMode::Paint, "editor.terrain.paint"_k, "editor.terrain.paintTip"_k);
+            mode("holes", "ter:mode:holes", TerrainMode::Holes, "editor.terrain.holes"_k, "editor.terrain.holesTip"_k);
             ui.close();
             if (t.mode == TerrainMode::Off) {
                 panel_note(ui, "off", "editor.terrain.offHint"_k);
@@ -122,8 +121,7 @@ void TerrainSection::declare_sculpt(toolui::Ui& ui, const TerrainHost& host) {
     if (t.sculpt == SculptTool::Raise || t.sculpt == SculptTool::Lower) {
         tool_row(ui, "amount-row", "editor.terrain.amount"_k);
         tool_mark(ui, host.named, "ter:amount", "amount");
-        tool_number(ui, "amount", "editor.terrain.amount"_k, t.amount, 0.001f, 100.0f, 3,
-                    "editor.terrain.amountTip"_k);
+        tool_number(ui, "amount", "editor.terrain.amount"_k, t.amount, 0.001f, 100.0f, 3, "editor.terrain.amountTip"_k);
         ui.close();
     }
     if (t.sculpt != SculptTool::Flatten) return;
@@ -135,8 +133,8 @@ void TerrainSection::declare_sculpt(toolui::Ui& ui, const TerrainHost& host) {
                 "editor.terrain.heightTip"_k, !t.flattenAuto);
     ui.close();
     tool_mark(ui, host.named, "ter:flatten:pick", "pick");
-    if (tool_toggle(ui, "pick", t.pickingHeight ? "editor.terrain.picking"_k : "editor.terrain.pick"_k,
-                    t.pickingHeight, "editor.terrain.pickTip"_k))
+    if (tool_toggle(ui, "pick", t.pickingHeight ? "editor.terrain.picking"_k : "editor.terrain.pick"_k, t.pickingHeight,
+                    "editor.terrain.pickTip"_k))
         t.pickingHeight = !t.pickingHeight;
 }
 

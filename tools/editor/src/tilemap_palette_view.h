@@ -51,7 +51,7 @@ private:
     void declare_under(toolui::Ui& ui, const TilemapHost& host, const TilesetCut& cut);
 
     std::string canvasId_, shownFor_;
-    Vec2 scroll_{};  // logical units of the picture left of and above the view
+    Vec2 scroll_{};                       // logical units of the picture left of and above the view
     float width_ = 0.0f, height_ = 0.0f;  // of the canvas, logical units, from the last layout
     float dragHeight_ = 0.0f;
 };

@@ -308,7 +308,8 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     t.ringSegments = 0;
     if (!engine_ || r.target_width() <= 0 || !foliage_tool_active()) return;
     draw_tool_status(dl, imgMin, size,
-                     std::string("Foliage tool - ") + (t.mode == FoliageMode::Add ? "add" : "remove") + " (Esc leaves it)");
+                     std::string("Foliage tool - ") + (t.mode == FoliageMode::Add ? "add" : "remove") +
+                         " (Esc leaves it)");
     if (!t.hasHit) return;
     World& w = world();
     const Entity ground = foliage_ground(w, selected());

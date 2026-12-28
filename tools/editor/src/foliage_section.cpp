@@ -7,8 +7,8 @@
 
 namespace fa::editor {
 
-using toolui::Text;
 using toolui::literal_text;
+using toolui::Text;
 using toolui::operator""_k;
 
 void FoliageSection::declare(toolui::Ui& ui, const FoliageHost& host) {
@@ -93,7 +93,7 @@ void FoliageSection::declare_brush(toolui::Ui& ui, const FoliageHost& host) {
             tool_mark(ui, host.named, "fol:densitylimit", "density-limit");
             panel_note(ui, "density-limit",
                        Text("editor.foliage.densityLimit"_k, Json{{"radius", std::format("{:.0f}", t.brush.radius)},
-                                                                   {"density", std::format("{:.2f}", sliderMax)}}));
+                                                                  {"density", std::format("{:.2f}", sliderMax)}}));
         }
         if (t.ruleDensity && host.ruleDensity > foliage_max_density(t.brush.radius)) {
             tool_mark(ui, host.named, "fol:ruledensitylimit", "rule-limit");

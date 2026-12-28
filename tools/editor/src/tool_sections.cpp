@@ -160,7 +160,8 @@ void draw_tool_status(ImDrawList* dl, ImVec2 imgMin, ImVec2 size, const std::str
     const float wrap = std::max(120.0f, size.x - 16.0f);
     const ImVec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
     const ImVec2 hs = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
-    dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140), 3.0f);
+    dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140),
+                      3.0f);
     dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, IM_COL32(255, 235, 170, 255), text.c_str(), nullptr, wrap);
 }
 
@@ -243,9 +244,8 @@ void Editor::update_tool_sections() {
     mix(shown, static_cast<std::size_t>(m.brushSize));
     mix(shown, static_cast<std::size_t>(m.terrain));
     mix(shown, static_cast<std::size_t>((m.editLogic ? 1 : 0) | (m.roundBrush ? 2 : 0) | (m.rectFilled ? 4 : 0) |
-                                        (m.fillDiagonal ? 8 : 0) | (m.stampFlipX ? 16 : 0) |
-                                        (m.stampFlipY ? 32 : 0) | (m.stampIsLogic ? 64 : 0) | (m.hasCell ? 128 : 0) |
-                                        (m.cellInside ? 256 : 0)));
+                                        (m.fillDiagonal ? 8 : 0) | (m.stampFlipX ? 16 : 0) | (m.stampFlipY ? 32 : 0) |
+                                        (m.stampIsLogic ? 64 : 0) | (m.hasCell ? 128 : 0) | (m.cellInside ? 256 : 0)));
     if (m.hasCell) mix(shown, static_cast<std::size_t>(m.cell.col) * 1000003u + static_cast<std::size_t>(m.cell.row));
     mix(shown, static_cast<std::size_t>(m.stampTurns));
     mix(shown, static_cast<std::size_t>(m.stamp.w) * 1000003u + static_cast<std::size_t>(m.stamp.h));
@@ -273,7 +273,8 @@ void Editor::update_tool_sections() {
 
 // The count the last foliage result reported stays with its entity; another one has none to show yet.
 void Editor::note_foliage_instances() {
-    if (foliage_.instances >= 0 && !foliage_.instancesOf.empty() && world().find_by_id(foliage_.instancesOf).is_null()) {
+    if (foliage_.instances >= 0 && !foliage_.instancesOf.empty() &&
+        world().find_by_id(foliage_.instancesOf).is_null()) {
         foliage_.instances = -1;
         foliage_.instancesOf.clear();
     }
@@ -285,9 +286,8 @@ void Editor::note_foliage_instances() {
 // in sight and its last mode armed.
 bool Editor::open_tool_section(std::string_view id) {
     const auto& entries = tool_section_entries();
-    const auto found = std::find_if(entries.begin(), entries.end(), [&](const ToolSectionEntry& entry) {
-        return id == entry.id;
-    });
+    const auto found =
+        std::find_if(entries.begin(), entries.end(), [&](const ToolSectionEntry& entry) { return id == entry.id; });
     if (found == entries.end()) return false;
     const auto kind = static_cast<ToolKind>(found - entries.begin());
     if (!engine_ || !toolSections_) return true;
@@ -351,8 +351,8 @@ void Editor::reveal_tool_section(const std::string& bodyId) {
     const std::string node = bodyId + "/section-" + s.reveal;
     bool done = false;
     if (const toolui::Node* at = ui.find(node); at && at->rect.h > 0.0f) {
-        const bool seen = at->shown && at->clip.h > 0.0f && at->rect.y >= at->clip.y - 0.5f &&
-                          at->rect.y < at->clip.y + at->clip.h;
+        const bool seen =
+            at->shown && at->clip.h > 0.0f && at->rect.y >= at->clip.y - 0.5f && at->rect.y < at->clip.y + at->clip.h;
         toolui::NodeIndex clipped = toolui::kNoNode;
         done = seen || (ui.scroll_into_view(node, &clipped) && clipped != toolui::kNoNode);
     }
@@ -378,7 +378,8 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
         section.id = id;
         section.order = -1;
         section.applies = [this, kind](const InspectorSelection& selection) {
-            return selection.ids.size() == 1 && engine_ && tool_applies(kind, world().find_by_id(selection.ids.front()));
+            return selection.ids.size() == 1 && engine_ &&
+                   tool_applies(kind, world().find_by_id(selection.ids.front()));
         };
         section.draw = [draw = std::move(draw)](toolui::Ui& ui, InspectorHost& host,
                                                 const InspectorSelection& selection) {
@@ -476,8 +477,8 @@ void Editor::foliage_whole(const std::string& command, const std::string& id) {
     t.clearArmed = false;
     if (play_ != PlayState::Edit) return;
     std::string error;
-    const CommandResult res = edit_command(command + ":" + std::to_string(uiFrame_), command,
-                                           Json::object({{"entity", id}}), &error);
+    const CommandResult res =
+        edit_command(command + ":" + std::to_string(uiFrame_), command, Json::object({{"entity", id}}), &error);
     if (!res.ok) {
         t.error = command + ": " + error;
         notify(t.error, 2);
@@ -544,7 +545,8 @@ void Editor::declare_tilemap_section(toolui::Ui& ui, InspectorHost& host, const 
         tilemap_stroke_end();
         const bool armed = tool_armed(ToolKind::Tilemap);
         select_id(layer);
-        if (armed && toolSections_) toolSections_->armedFor[index_of(ToolKind::Tilemap)] = layer;  // the tool goes along
+        if (armed && toolSections_)
+            toolSections_->armedFor[index_of(ToolKind::Tilemap)] = layer;  // the tool goes along
         shell_->ui().invalidate();
     };
     h.setLocked = [this](const std::string& layer, bool locked) {

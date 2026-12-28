@@ -1530,7 +1530,7 @@ public:
     // The three tools' sections of the Inspector (tool_sections.cpp): the entries that open one, and when an armed tool is
     // given up (another selection or tool, Escape, Play).
     void add_tool_sections(InspectorDrawers& drawers);
-    void update_tool_sections();  // every frame
+    void update_tool_sections();                  // every frame
     bool open_tool_section(std::string_view id);  // "terrainTool", "foliageTool", "tilemapTool": false for another id
     void reveal_tool_section(const std::string& bodyId);
     void declare_terrain_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
@@ -2295,9 +2295,8 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false,
-         showSplineTool_ = false, showWorldMap_ = false,
-         showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false, showSplineTool_ = false,
+         showWorldMap_ = false, showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showVehicle_ = false;
     VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;

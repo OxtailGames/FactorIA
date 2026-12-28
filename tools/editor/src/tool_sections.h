@@ -79,7 +79,7 @@ private:
     std::uint64_t atlasSerial_ = 0;
     int previewValue_ = -2;
     bool atlasRestarted_ = false;  // it filled up and began again: the rows built before that ask anew
-    Vec2 cutSize_;  // tileSize, margin and spacing the cells were composed with
+    Vec2 cutSize_;                 // tileSize, margin and spacing the cells were composed with
     int cutGap_ = 0, cutColumns_ = 0;
 };
 
@@ -93,7 +93,7 @@ struct ToolSections {
     bool strokeSeen = false;  // a stroke was going at the last frame: its Escape gives up the stroke, not the tool
     std::string reveal;       // the section to bring into sight
     int revealTries = 0;
-    std::size_t shown = 0;    // of what the sections say: another value builds them again
+    std::size_t shown = 0;  // of what the sections say: another value builds them again
     std::vector<TilemapLayerRow> layers;
     ToolPictures pictures;
 };

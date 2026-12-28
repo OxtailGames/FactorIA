@@ -20,13 +20,13 @@ namespace fa::editor {
 struct FoliageHost {
     FoliageUi* state = nullptr;  // the mode and brush, shared with the viewport tool
     bool playing = false;
-    std::string_view id, name;            // of the selected entity
-    const Foliage* foliage = nullptr;     // its component
-    std::uint64_t revision = 0;           // of the entity: its meshes are listed again when it moves
-    bool hasGround = false;               // a Terrain3D it grows on
-    float maxRadius = kBrushMaxRadius;    // half the shorter side of that terrain
-    bool hasRule = false;                 // a ScatterRule
-    double ruleDensity = 0.1;             // ... and its density (0.1 without one)
+    std::string_view id, name;                 // of the selected entity
+    const Foliage* foliage = nullptr;          // its component
+    std::uint64_t revision = 0;                // of the entity: its meshes are listed again when it moves
+    bool hasGround = false;                    // a Terrain3D it grows on
+    float maxRadius = kBrushMaxRadius;         // half the shorter side of that terrain
+    bool hasRule = false;                      // a ScatterRule
+    double ruleDensity = 0.1;                  // ... and its density (0.1 without one)
     std::function<void(FoliageMode)> setMode;  // arms a mode, or gives the tool up (Off)
     std::function<void()> scatter, clear;      // foliage.scatter and foliage.clear, one undo step each
     ToolNamed named;

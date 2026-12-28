@@ -79,8 +79,8 @@ inline toolui::Layout tool_field_layout() {
 }
 
 // A number dragged (the finer the smaller it is) or typed, kept between `lo` and `hi`. True: it changed.
-inline bool tool_number(toolui::Ui& ui, std::string_view key, const toolui::Text& name, float& value, float lo, float hi,
-                        int decimals, const toolui::Text& tooltip, bool enabled = true) {
+inline bool tool_number(toolui::Ui& ui, std::string_view key, const toolui::Text& name, float& value, float lo,
+                        float hi, int decimals, const toolui::Text& tooltip, bool enabled = true) {
     toolui::NumberFieldProps props;
     props.name = name;
     props.value = static_cast<double>(value);
@@ -94,8 +94,8 @@ inline bool tool_number(toolui::Ui& ui, std::string_view key, const toolui::Text
     return true;
 }
 
-inline bool tool_slider(toolui::Ui& ui, std::string_view key, const toolui::Text& name, float& value, float lo, float hi,
-                        double step, int decimals, const toolui::Text& tooltip, bool enabled = true) {
+inline bool tool_slider(toolui::Ui& ui, std::string_view key, const toolui::Text& name, float& value, float lo,
+                        float hi, double step, int decimals, const toolui::Text& tooltip, bool enabled = true) {
     toolui::SliderProps props;
     props.name = name;
     props.value = static_cast<double>(value);

@@ -10,8 +10,8 @@
 
 namespace fa::editor {
 
-using toolui::Text;
 using toolui::literal_text;
+using toolui::Text;
 using toolui::operator""_k;
 
 namespace {
@@ -28,9 +28,9 @@ void add_picture(toolui::Canvas& canvas, const ImagePicture& picture, const Rect
     if (src.w <= 0.0f || src.h <= 0.0f) return;
     const int x0 = static_cast<int>(std::floor(src.x)), y0 = static_cast<int>(std::floor(src.y));
     pieces.clear();
-    picture.pieces({x0, y0, static_cast<int>(std::ceil(src.x + src.w)) - x0,
-                    static_cast<int>(std::ceil(src.y + src.h)) - y0},
-                   pieces);
+    picture.pieces(
+        {x0, y0, static_cast<int>(std::ceil(src.x + src.w)) - x0, static_cast<int>(std::ceil(src.y + src.h)) - y0},
+        pieces);
     const float sx = dst.w / src.w, sy = dst.h / src.h;
     for (const ImagePicture::Piece& p : pieces) {
         const float px = static_cast<float>(p.rect.x), py = static_cast<float>(p.rect.y);
@@ -243,7 +243,8 @@ std::shared_ptr<const toolui::Canvas> TilemapPaletteView::paint(toolui::Ui& ui, 
     const auto at = [&](float x, float y, float w, float h) {
         return Rect{(x * z - scroll_.x) * scale, (y * z - scroll_.y) * scale, w * z * scale, h * z * scale};
     };
-    const float margin = static_cast<float>(std::max(0, tm.margin)), spacing = static_cast<float>(std::max(0, tm.spacing));
+    const float margin = static_cast<float>(std::max(0, tm.margin)),
+                spacing = static_cast<float>(std::max(0, tm.spacing));
     const Vec2 pitch{tm.tileSize.x + spacing, tm.tileSize.y + spacing};
     const float x0 = scroll_.x / z, y0 = scroll_.y / z;
     const float x1 = std::min((scroll_.x + width_) / z, static_cast<float>(set.width));
@@ -356,7 +357,9 @@ void TilemapPaletteView::declare(toolui::Ui& ui, const TilemapHost& host) {
     node.kind = "canvas";
     node.role = toolui::Role::Canvas;
     node.name = "editor.tilemap.palette"_k;
-    node.value = Json{{"tiles", cut.count}, {"columns", cut.columns}, {"rows", cut.rows},
+    node.value = Json{{"tiles", cut.count},
+                      {"columns", cut.columns},
+                      {"rows", cut.rows},
                       {"tile", t.tile < 0 ? -1 : tile_index(t.tile)}};
     node.layout.height = height;
     node.layout.shrink = 0.0f;
@@ -401,7 +404,8 @@ void TilemapPaletteView::declare_grip(toolui::Ui& ui, const TilemapHost& host) {
     if (r.dragStarted) dragHeight_ = std::clamp(host.paletteHeight, kMinHeight, kMaxHeight);
     if ((r.dragging || r.dragEnded) && r.dragTotal.y != 0.0f) wanted = dragHeight_ + r.dragTotal.y;
     for (const toolui::FieldInput& in : r.input) {
-        if (in.kind != toolui::FieldInput::Kind::Key || (in.key != toolui::UiKey::Up && in.key != toolui::UiKey::Down)) continue;
+        if (in.kind != toolui::FieldInput::Kind::Key || (in.key != toolui::UiKey::Up && in.key != toolui::UiKey::Down))
+            continue;
         wanted += in.key == toolui::UiKey::Down ? 20.0f : -20.0f;
     }
     if (r.doubleClicked) wanted = kDefaultHeight;
@@ -460,17 +464,16 @@ void TilemapPaletteView::declare_under(toolui::Ui& ui, const TilemapHost& host, 
                 if (!tilemap_tileset_tile_origin(*host.map, cut, host.tileset->width, host.tileset->height,
                                                  animation->frames[static_cast<std::size_t>(i)].tile, fx, fy))
                     continue;
-                add_picture(*picture, *host.tileset->picture,
-                            {fx, fy, host.map->tileSize.x, host.map->tileSize.y},
+                add_picture(*picture, *host.tileset->picture, {fx, fy, host.map->tileSize.x, host.map->tileSize.y},
                             {static_cast<float>(i) * 34.0f * scale, 0.0f, 32.0f * scale, 32.0f * scale}, view, pieces);
             }
         }
         frames.canvas = std::move(picture);
         ui.leaf("frames", frames);
     }
-    panel_note(ui, "legend",
-               Text("editor.tilemap.legend"_k,
-                    Json{{"count", cut.count}, {"columns", cut.columns}, {"rows", cut.rows}}));
+    panel_note(
+        ui, "legend",
+        Text("editor.tilemap.legend"_k, Json{{"count", cut.count}, {"columns", cut.columns}, {"rows", cut.rows}}));
 }
 
 }  // namespace fa::editor

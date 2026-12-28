@@ -12,9 +12,7 @@ namespace {
 constexpr int kWhole = 1 << 30;
 }  // namespace
 
-ToolPictures::ToolPictures() {
-    atlas_.width = atlas_.height = kTileCells * kThumbnailSide;
-}
+ToolPictures::ToolPictures() { atlas_.width = atlas_.height = kTileCells * kThumbnailSide; }
 
 const ToolTileset* ToolPictures::tileset(const std::string& projectDir, const std::string& path, std::uint64_t stamp) {
     if (path.empty()) return nullptr;
@@ -47,8 +45,8 @@ std::optional<ToolThumbnail> ToolPictures::albedo(const std::string& projectDir,
     std::vector<ImagePicture::Piece> pieces;
     t.picture->pieces({0, 0, t.pixels.width, t.pixels.height}, pieces);
     if (pieces.empty()) return std::nullopt;
-    return ToolThumbnail{pieces.front().view, {pieces.front().u0, pieces.front().v0},
-                         {pieces.front().u1, pieces.front().v1}};
+    return ToolThumbnail{
+        pieces.front().view, {pieces.front().u0, pieces.front().v0}, {pieces.front().u1, pieces.front().v1}};
 }
 
 // The tile of `value` into cell `cell` of the atlas, turned and mirrored as it is drawn in the scene.

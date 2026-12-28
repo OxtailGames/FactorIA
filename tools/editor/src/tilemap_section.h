@@ -26,14 +26,14 @@ struct TilemapLayerRow {
 struct TilemapHost {
     TilemapUi* state = nullptr;  // what the user picked, shared with the viewport tool
     bool playing = false;
-    bool flat = true;                     // the view looks at the 2D plane
-    std::string_view id, name;            // of the selected entity (the layer the tool paints)
-    const Tilemap* map = nullptr;         // its component
-    std::uint64_t revision = 0;           // of the entity
+    bool flat = true;              // the view looks at the 2D plane
+    std::string_view id, name;     // of the selected entity (the layer the tool paints)
+    const Tilemap* map = nullptr;  // its component
+    std::uint64_t revision = 0;    // of the entity
     const std::vector<TilemapLayerRow>* layers = nullptr;
-    const ToolTileset* tileset = nullptr;  // the picture of Tilemap.tileset; null: there is no path
-    double nowMs = 0.0;                    // the clock the animated tiles play by
-    float paletteHeight = 250.0f;          // logical units
+    const ToolTileset* tileset = nullptr;      // the picture of Tilemap.tileset; null: there is no path
+    double nowMs = 0.0;                        // the clock the animated tiles play by
+    float paletteHeight = 250.0f;              // logical units
     std::function<void(TilemapMode)> setMode;  // arms a mode, or gives the tool up (Off)
     std::function<void(bool logic)> setLogic;  // paint the logic layer or the tiles
     std::function<void(const std::string& id)> selectLayer;

@@ -669,7 +669,8 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
         }
         if (t.mode != TilemapMode::Select &&
             t.locked.count(w.id_of(e))) {  // copying only reads: a locked layer can be copied
-            t.error = "Layer '" + w.info(e).name + "' is locked: unlock it in the Tilemap section of the Inspector to paint on it.";
+            t.error = "Layer '" + w.info(e).name +
+                      "' is locked: unlock it in the Tilemap section of the Inspector to paint on it.";
             return true;
         }
         if (t.mode == TilemapMode::Stamp && t.stamp.tiles.empty()) {

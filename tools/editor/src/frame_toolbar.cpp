@@ -77,7 +77,8 @@ void declare_panels_list(toolui::Ui& ui, const ToolbarModel& model, ToolbarState
                          const toolui::PanelRegistry& panels, const toolui::DockLayout& layout, ToolbarResult& out) {
     if (state.entries.empty()) {
         state.entries = toolui::dock_panel_entries(panels);
-        for (const ToolSectionEntry& tool : tool_section_entries()) {  // sections of the Inspector, opened as panels are
+        for (const ToolSectionEntry& tool :
+             tool_section_entries()) {  // sections of the Inspector, opened as panels are
             toolui::SearchEntry entry;
             entry.key = tool.id;
             entry.name = tool.name;

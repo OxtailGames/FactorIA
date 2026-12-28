@@ -225,16 +225,16 @@ void Editor::at_section_TM(AtScript& at) {
         reload_scene_from_disk();
         select_id("tm_ground");
         tilemap_ = TilemapUi{};
-        open_panel("inspector");                       // the tool is a section of it
+        open_panel("inspector");                               // the tool is a section of it
         shell_->store().set_setting("tilePaletteHeight", 80);  // the whole picture stays in a low window
         dirty_ = false;
     });
     step(4, [] {});
     step(3, [this] { at_check(at_visible("tm:section"), "the Inspector shows the Tilemap tool section"); });
     step(3, [this] {
-        at_check(at_visible("tm:mode:brush") && at_visible("tm:mode:line") &&
-                     at_visible("tm:mode:fill") && at_visible("tm:layer:0") &&
-                     at_visible("tm:layer:2") && at_visible("tm:lock:0") && at_visible("tm:eye:0"),
+        at_check(at_visible("tm:mode:brush") && at_visible("tm:mode:line") && at_visible("tm:mode:fill") &&
+                     at_visible("tm:layer:0") && at_visible("tm:layer:2") && at_visible("tm:lock:0") &&
+                     at_visible("tm:eye:0"),
                  "the section lists the modes and the three layers with their eyes and locks");
         at_check(!tilemap_tool_active() && tilemap_.mode == TilemapMode::Off,
                  "no mode is on yet: the viewport keeps the gizmo");
@@ -278,7 +278,8 @@ void Editor::at_section_TM(AtScript& at) {
     });
     key(SAPP_KEYCODE_X);
     step(2, [this] {
-        at_check(tilemap_.tile != 5 && tile_index(tilemap_.tile) == 5, "X after a press on the palette mirrors the tile");
+        at_check(tilemap_.tile != 5 && tile_index(tilemap_.tile) == 5,
+                 "X after a press on the palette mirrors the tile");
     });
     key(SAPP_KEYCODE_X);
     step(2, [this] { at_check(tilemap_.tile == 5, "...and X again mirrors it back"); });

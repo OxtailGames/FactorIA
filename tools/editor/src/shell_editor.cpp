@@ -30,14 +30,13 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_,   &showHierarchy_,    &showInspector_,   &showConsole_,     &showProject_,
-            &showAi_,         &showFeedback_,     &showProfiler_,    &showAnimation_,   &showBoneTools_,
-            &showImage_,      &showVector_,       &showSound_,       &showMusic_,       &showModeler_,
-            &showParticle_,   &showLevelGen_,     &showPostFx_,      &showGraph_,       &showSceneSettings_,
-            &showLightmap_,   &showCells_,        &showGraphics_,    &showTimeline_,    &showModelCompare_,
-            &showDialogue_,   &showTable_,        &showDressup_,     &showSplineTool_,  &showWorldMap_,
-            &showVoxel_,      &showLevel_,        &showScenePaint_,  &showSoftTool_,    &showDevices_,
-            &showVehicle_};
+    return {
+        &showViewport_,     &showHierarchy_,     &showInspector_,  &showConsole_,   &showProject_,    &showAi_,
+        &showFeedback_,     &showProfiler_,      &showAnimation_,  &showBoneTools_, &showImage_,      &showVector_,
+        &showSound_,        &showMusic_,         &showModeler_,    &showParticle_,  &showLevelGen_,   &showPostFx_,
+        &showGraph_,        &showSceneSettings_, &showLightmap_,   &showCells_,     &showGraphics_,   &showTimeline_,
+        &showModelCompare_, &showDialogue_,      &showTable_,      &showDressup_,   &showSplineTool_, &showWorldMap_,
+        &showVoxel_,        &showLevel_,         &showScenePaint_, &showSoftTool_,  &showDevices_,    &showVehicle_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
