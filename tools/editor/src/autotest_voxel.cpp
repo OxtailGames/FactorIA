@@ -304,6 +304,12 @@ void Editor::at_section_V1(AtScript& at) {
         });
     }
     step(3, [this] {
+        voxel_.toolMode = VoxelToolMode::Add;
+        voxel_.toolStatus.clear();
+        pendingFocus_ = "Voxel";
+    });
+    snap("editor_voxel_panel.png");
+    step(3, [this] {
         const VoxelPanel* panel = voxel_panel();
         at_check(panel != nullptr && !panel->nodes().empty(), "the Voxel panel drew every mode");
         at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 ||

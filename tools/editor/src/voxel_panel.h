@@ -70,7 +70,8 @@ private:
     void declare_layers(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);
     void declare_frames(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);
     void declare_tool(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);
-    void declare_slice(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);
+    // `height`: of the canvas in logical units, 0 to take what is left.
+    void declare_slice(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc, float height);
     void slice_input(const VoxelHost& host, const VoxelDoc& doc, const toolui::Response& r);
     void update_slice(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc);
     void update_swatches(const VoxelUi& u, const VoxelDoc& doc);
@@ -101,6 +102,7 @@ private:
     float cell_ = 12.0f;
     Vec2 origin_{};
     bool fitNext_ = true;
+    bool moved_ = false;  // the user zoomed or panned: the view is no longer fitted to the canvas
     float canvasW_ = 0.0f, canvasH_ = 0.0f;
     std::uint64_t strokeLosses_ = 0;
 

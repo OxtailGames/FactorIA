@@ -22,7 +22,7 @@ using toolui::Text;
 namespace {
 
 constexpr float kSide = 264.0f;       // the column of palette, layers, frames and the viewport tool
-constexpr float kStacked = 540.0f;    // narrower than this the column goes over the slice
+constexpr float kStacked = 540.0f;    // narrower than this the column goes under the slice and all of it scrolls
 constexpr float kSwatch = 24.0f;      // the side of a palette entry
 constexpr float kSwatches = 172.0f;   // the height of the palette
 constexpr float kRow = 26.0f;         // of a row of the layer and frame lists
@@ -92,6 +92,7 @@ void VoxelPanel::forget() {
     shownColour_ = -1;
     nameLayer_ = 0;
     fitNext_ = true;
+    moved_ = false;
     draggingY_ = false;
     later_.clear();
 }
@@ -138,6 +139,7 @@ void VoxelPanel::declare(toolui::Ui& ui, const VoxelHost& host) {
     if (u.openPath != shownPath_) {
         shownPath_ = u.openPath;
         fitNext_ = true;
+        moved_ = false;
         editingMaterial_ = 0;
         shownColour_ = -1;
         nameLayer_ = u.sel.layer;
@@ -150,32 +152,42 @@ void VoxelPanel::declare(toolui::Ui& ui, const VoxelHost& host) {
     } else {
         const VoxelDoc& doc = *held;
         u.sel.clamp(doc);
-        declare_info(ui, host, doc);
         const float width = last.w > 0.0f ? last.w / ui.scale() : 800.0f;
-        const float height = last.h > 0.0f ? last.h / ui.scale() : 600.0f;
         const bool stacked = width < kStacked;
-        toolui::Layout body = panel_filling();
-        body.direction = stacked ? toolui::Direction::Column : toolui::Direction::Row;
-        body.gap = toolui::Space::X8;
-        ui.open("body", toolui::NodeDesc{.layout = body});
         toolui::ScrollAreaProps side;
         side.name = "editor.voxel.tools"_k;
         side.layout.direction = toolui::Direction::Column;
         side.layout.gap = toolui::Space::X4;
-        side.layout.shrink = 0.0f;
-        if (stacked)
-            side.layout.height = std::max(120.0f, height * 0.4f);
-        else
-            side.layout.width = kSide;
+        const auto sections = [&] {
+            declare_palette(ui, host, doc);
+            declare_layers(ui, host, doc);
+            declare_frames(ui, host, doc);
+            declare_tool(ui, host, doc);
+        };
         ui.edit_target(u.openPath);
-        toolui::scroll_area_begin(ui, "side", side);
-        declare_palette(ui, host, doc);
-        declare_layers(ui, host, doc);
-        declare_frames(ui, host, doc);
-        declare_tool(ui, host, doc);
-        toolui::scroll_area_end(ui);
-        declare_slice(ui, host, doc);
-        ui.close();
+        if (stacked) {
+            // Narrow: all of it scrolls, the slice first with a height of its own.
+            side.layout.grow = 1.0f;
+            side.layout.minHeight = 0.0f;
+            toolui::scroll_area_begin(ui, "stack", side);
+            declare_info(ui, host, doc);
+            declare_slice(ui, host, doc, std::clamp(width - 24.0f, 160.0f, 360.0f));
+            sections();
+            toolui::scroll_area_end(ui);
+        } else {
+            declare_info(ui, host, doc);
+            toolui::Layout body = panel_filling();
+            body.direction = toolui::Direction::Row;
+            body.gap = toolui::Space::X8;
+            ui.open("body", toolui::NodeDesc{.layout = body});
+            side.layout.width = kSide;
+            side.layout.shrink = 0.0f;
+            toolui::scroll_area_begin(ui, "side", side);
+            sections();
+            toolui::scroll_area_end(ui);
+            declare_slice(ui, host, doc, 0.0f);
+            ui.close();
+        }
     }
     ui.close();
     if (!later_.empty()) {
@@ -204,6 +216,7 @@ void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
     open.name = "editor.voxel.open"_k;
     open.enabled = !u.path.empty();
     open.reason = "editor.voxel.typePath"_k;
+    open.layout.shrink = 0.0f;
     const bool pressed = toolui::button(ui, "open", open).clicked;
     if ((pressed || typed.submitted) && !u.path.empty())
         later_.push_back([&host, p = u.path] {
@@ -214,6 +227,7 @@ void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
     reload.name = "editor.voxel.reload"_k;
     reload.enabled = !u.openPath.empty();
     reload.reason = "editor.voxel.nothingOpen"_k;
+    reload.layout.shrink = 0.0f;
     if (toolui::button(ui, "reload", reload).clicked)
         later_.push_back([&host] {
             if (host.reload) host.reload();
@@ -324,7 +338,11 @@ void VoxelPanel::declare_palette(toolui::Ui& ui, const VoxelHost& host, const Vo
         grid.dropInto = false;
         grid.enabled = host.editable;
         grid.reason = "editor.voxel.gameRuns"_k;
-        grid.layout.height = kSwatches;
+        // As tall as its rows, up to kSwatches.
+        const float wide = ui.last_rect(gridId).w / std::max(ui.scale(), 0.01f);
+        const int columns = std::max(1, static_cast<int>(wide / (kSwatch + 10.0f)));
+        const int rows = (count + columns - 1) / columns;
+        grid.layout.height = std::min(kSwatches, static_cast<float>(std::max(rows, 1)) * (kSwatch + 34.0f) + 4.0f);
         grid.layout.shrink = 0.0f;
         const toolui::ListResult picked = toolui::grid(ui, "colours", grid);
         if (picked.changed) {
@@ -637,16 +655,19 @@ void VoxelPanel::declare_tool(toolui::Ui& ui, const VoxelHost& host, const Voxel
 
 // ------------------------------------------------------------------------------------------------------------- the slice --
 
-void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc) {
+void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc, float height) {
     VoxelUi& u = *host.state;
     toolui::Layout main = panel_filling();
+    if (height > 0.0f) {
+        main = toolui::Layout{};
+        main.shrink = 0.0f;
+    }
     main.direction = toolui::Direction::Column;
     main.gap = toolui::Space::X4;
     ui.open("slice", toolui::NodeDesc{.layout = main});
 
-    ui.row("slice-bar", panel_wrapping_row());
     const auto slider = [&](const char* key, const char* node, const Text& name, double value, double min, double max) {
-        panel_label(ui, name, key);
+        panel_label(ui, name, "label", 56.0f);
         track(node, ui.child_id(std::string(key) + "-value"));
         toolui::SliderProps s;
         s.name = name;
@@ -655,26 +676,34 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
         s.max = max;
         s.step = 1.0;
         s.decimals = 0;
-        s.layout.width = 150.0f;
-        s.layout.shrink = 1.0f;
+        s.layout.grow = 1.0f;
+        s.layout.minWidth = 0.0f;
         return toolui::slider(ui, std::string(key) + "-value", s);
     };
+    ui.row("y-row", panel_line());
     const toolui::NumberFieldResult y =
         slider("y", "vox:y", "editor.voxel.sliceY"_k, u.sel.sliceY, 0, std::max(0, doc.size.y - 1));
+    ui.close();
     if (y.changed) u.sel.sliceY = static_cast<int>(std::clamp(y.value, 0.0, double(std::max(0, doc.size.y - 1))));
     draggingY_ = y.changed ? !y.committed : draggingY_ && !y.committed && !y.cancelled;
+    ui.row("zoom-row", panel_line());
     const toolui::NumberFieldResult zoom = slider("zoom", "vox:zoom", "editor.voxel.zoom"_k, cell_, kMinCell, kMaxCell);
     if (zoom.changed) {
         const float next = static_cast<float>(std::clamp(zoom.value, double(kMinCell), double(kMaxCell)));
         const Vec2 middle{canvasW_ * 0.5f, canvasH_ * 0.5f};
         origin_ = middle - (middle - origin_) * (next / cell_);
         cell_ = next;
+        moved_ = true;
     }
     track("vox:fit", ui.child_id("fit"));
     toolui::ButtonProps fit;
     fit.name = "editor.voxel.fit"_k;
     fit.tooltip = "editor.voxel.fitTip"_k;
-    if (toolui::button(ui, "fit", fit).clicked) fitNext_ = true;
+    fit.layout.shrink = 0.0f;
+    if (toolui::button(ui, "fit", fit).clicked) {
+        fitNext_ = true;
+        moved_ = false;
+    }
     ui.close();
     note(ui, "hint", Text("editor.voxel.hint"_k, Json{{"color", u.sel.color}}));
 
@@ -682,6 +711,8 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
     track("vox:canvas", canvasId_);
     const Rect last = ui.last_rect(canvasId_);
     const float scale = std::max(ui.scale(), 0.01f);
+    // While the user has not moved the view, it keeps showing the whole slice.
+    if (!moved_ && (std::abs(last.w / scale - canvasW_) >= 1.0f || std::abs(last.h / scale - canvasH_) >= 1.0f)) fitNext_ = true;
     canvasW_ = last.w / scale;
     canvasH_ = last.h / scale;
     if (fitNext_ && canvasW_ >= 8.0f && canvasH_ >= 8.0f) {
@@ -700,8 +731,13 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
     node.role = toolui::Role::Canvas;
     node.name = "editor.voxel.slice"_k;
     node.value = Json{{"y", u.sel.sliceY}, {"cell", static_cast<double>(std::round(cell_ * 100.0f)) / 100.0}};
-    node.layout.grow = 1.0f;
-    node.layout.minHeight = 120.0f;
+    if (height > 0.0f) {
+        node.layout.height = height;
+        node.layout.shrink = 0.0f;
+    } else {
+        node.layout.grow = 1.0f;
+        node.layout.minHeight = 120.0f;
+    }
     node.layout.minWidth = 0.0f;
     node.input.drag = true;
     node.input.presses = true;
@@ -782,6 +818,7 @@ void VoxelPanel::declare_slice(toolui::Ui& ui, const VoxelHost& host, const Voxe
 void VoxelPanel::slice_input(const VoxelHost& host, const VoxelDoc& doc, const toolui::Response& r) {
     VoxelUi& u = *host.state;
     // ---- the view
+    if (r.wheel.x != 0.0f || r.wheel.y != 0.0f || r.pinch != 1.0f || (r.panDrag && r.dragging)) moved_ = true;
     if (r.wheel.x != 0.0f || r.wheel.y != 0.0f) {
         const bool mod = (r.wheelModifiers & (toolui::mods::kCtrl | toolui::mods::kSuper)) != 0;
         const float step = r.preciseWheel ? 1.0f : kWheelPan;
