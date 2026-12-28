@@ -1,7 +1,7 @@
-// The non-UI half of the Memory window (AI > Memory...; docs/editor/EDITOR_ASSISTANT.md, "Memory window"): the project memory
+// The non-UI half of the Memory page of Settings (AI > Memory...; docs/editor/EDITOR_ASSISTANT.md, "Memory window"): the project memory
 // (fa/ai/memory.h) read and changed through the ai.memory, ai.memory_set, ai.memory_delete and ai.memory_consolidate commands, the
 // grouping and the search the window draws, the undo of the window's own edits, and the Tidy dry run that is shown before it is
-// applied. The window itself is in ai_memory_panel.cpp; the tests are in tests/ai_memory_tests.cpp.
+// applied. The page is in settings_memory_page.cpp; the tests are in tests/ai_memory_tests.cpp.
 //
 // Every change is a command call made as the user (no CommandCallerScope), so an entry the window saves has the source "user".
 // Tidy can ask a text model: that is a network call, so it runs on a worker thread of the model (poll_tidy() takes its answer on the
@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -97,6 +98,8 @@ public:
 
     // Reads the entries and the recently removed ones. A file that cannot be read leaves both empty and sets error().
     void refresh();
+    // Counts the reads: what is made from the entries is made again when it changes.
+    std::uint64_t revision() const { return revision_; }
     // The memory file's size or time differs from the last refresh (an agent wrote it, or Tidy ran): one stat call.
     bool changed_on_disk() const;
     const std::vector<ai::MemoryEntry>& entries() const { return entries_; }
@@ -154,6 +157,7 @@ private:
     std::string projectDir_;
     CommandRegistry registry_;
     std::atomic<bool> cancel_{false};
+    std::uint64_t revision_ = 0;
     std::vector<ai::MemoryEntry> entries_;
     std::vector<ai::MemoryDeleted> removed_;
     std::string error_, readError_, notice_;

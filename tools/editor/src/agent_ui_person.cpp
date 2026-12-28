@@ -176,6 +176,7 @@ constexpr Rule kRules[] = {
     {"mem:delete:confirm:**", kMemory},
     {"mem:group:**", nullptr},
     {"mem:row:**", nullptr},
+    {"mem:list", nullptr},
     {"mem:refresh", nullptr},
     {"mem:search", nullptr},
 

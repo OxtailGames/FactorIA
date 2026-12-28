@@ -87,7 +87,7 @@ const Loose kLoose[] = {
     {"Interface settings", "settings_interface_page.cpp", "toolkit page", kSettings},
     {"Platform settings", "settings_platform_page.cpp", "toolkit pages", kSettings},
     {"AI Settings", "ai_settings.cpp", "ImGui window", kSettings},
-    {"Memory", "ai_memory_panel.cpp", "ImGui window", kSettings},
+    {"Memory", "settings_memory_page.cpp", "toolkit page", kSettings},
     {"Feedback Settings", "feedback_share_ui.cpp", "ImGui window", kSettings},
     {"Set Up This Computer", "setup_panel.cpp", "toolkit page", kSettings},
     {"Project Trust", "trust_dialog.cpp", "toolkit page, and a dialog on opening", kSettings},
@@ -107,7 +107,6 @@ const Loose kLoose[] = {
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,
 // the time bar, the shell's panels. A new call is a window to put in the list.
 const std::map<std::string, int> kBegins = {
-    {"ai_memory_panel.cpp", 1},
     {"ai_settings.cpp", 1},
     {"dialogs.cpp", 4},  // the project dialog, Documentation, toasts, the update notice
     {"export_panel.cpp", 1},

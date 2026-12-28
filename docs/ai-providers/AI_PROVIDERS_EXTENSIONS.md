@@ -145,7 +145,7 @@ is gitignored: the memory belongs to this computer). An entry is `{id, kind, tex
 * `links`: ids of related entries (an unknown id is an error with a "did you mean"). An edit that leaves `links` out keeps the
   entry's links; `links: []` clears them.
 * `source`: `user`, `ai` or `savers`. When an AI calls `ai.memory_set` (an agent session, the editor's MCP endpoint, a CLI agent)
-  the stored source is always `ai`, whatever it passes: `user` comes only from the user's own call (the editor's Memory window,
+  the stored source is always `ai`, whatever it passes: `user` comes only from the user's own call (the editor's Memory page,
   `factoria call`). Each line of the system prompt shows the source, `(user)`, `(ai)` or `(savers)`, so an AI's note is not read as
   the user's word.
 * `lastSeen`: when the entry was last written by `ai.memory_set`; reading the memory never changes it.
@@ -177,7 +177,7 @@ cannot be saved (the file is locked or cannot be written) the chat says so in an
 `deleted` list, the last 200, newest last (a merge puts there both the entry that went away and the old text of the one that stayed; when the list is full the automatic ones go first and a deletion a person made last). `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
 `ai.memory_set {restore: id}` brings one back with the same id (links to entries that are gone are left out).
 
-**In the editor.** AI > Memory... is a window for all of this: the entries by kind with their source, a search, edit in place,
+**In the editor.** AI > Memory... opens the Memory page of Settings for all of this: the entries by kind with their source, a search, edit in place,
 delete after a question, add, the recently removed with Restore, links as chips, and Tidy with a preview before Apply
 ([the Memory window](../editor/EDITOR_ASSISTANT.md#memory-window)).
 

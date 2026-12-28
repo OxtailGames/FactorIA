@@ -612,7 +612,7 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             "(an agent "
             "session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; "
             "`user` "
-            "is only kept when the user's own call (the editor's Memory window, `factoria call`) passes it. "
+            "is only kept when the user's own call (the editor's Memory page, `factoria call`) passes it. "
             "`restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with "
             "deleted:true lists them); it needs no other field and the links other entries had to it do not come back. "
             "Returns {stored, id, created, privateRemoved, entry, note}. Example: "

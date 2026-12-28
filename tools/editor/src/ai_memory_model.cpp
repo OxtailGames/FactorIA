@@ -237,6 +237,7 @@ void AiMemoryModel::record_after(MemoryUndoStep& step) const {
 }
 
 void AiMemoryModel::refresh() {
+    ++revision_;
     stamp_ = stamp_of_file(true);
     entries_.clear();
     removed_.clear();

@@ -11,6 +11,7 @@
 #include "background_job.h"
 #include "platform_settings.h"
 #include "settings_ai_pages.h"
+#include "settings_memory_page.h"
 #include "export_job.h"
 #include "fa/toolui/text_editor.h"
 #include "settings_icons.h"
@@ -67,6 +68,7 @@ struct SettingsDock {
     int setupAnswer = 0;             // the license dialog: 1 accepted, -1 declined
 
     // ---- The AI pages ----
+    MemoryPageState memory;
     AgentsState agents;
     std::vector<AgentProvider> agentProviders;
     std::uint64_t agentsRevision = ~std::uint64_t{0};  // the ai.json they were read from

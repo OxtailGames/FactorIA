@@ -3028,7 +3028,6 @@ void Editor::build_ui() {
     draw_phone_window();
     draw_play_sessions_window();
     draw_ai_settings_window();
-    draw_ai_memory_window();
     draw_docs_window();
     draw_toasts();
     draw_mark_popup();

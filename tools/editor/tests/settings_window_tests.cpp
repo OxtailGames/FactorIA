@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/ai/memory.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/editor/agent_ui.h"
@@ -21,6 +22,7 @@
 #include "settings_platform_page.h"
 #include "settings_trust_page.h"
 #include "settings_ai_pages.h"
+#include "settings_memory_page.h"
 #include "settings_window.h"
 #include "shell.h"
 
@@ -47,6 +49,8 @@ struct Window {
     fa::editor::InterfacePage look;
     std::vector<fa::editor::AgentProvider> agentProviders = fa::editor::agent_providers(fa::ai::default_config());
     fa::editor::AgentsState agents;
+    fa::editor::MemoryPageState memory;
+    std::unique_ptr<fa::editor::AiMemoryModel> memoryModel;  // none: no project
     fa::ProjectTrustStatus trust;
     fa::GraphicsSettings graphics, saved;
     fa::editor::GraphicsPageLines lines;
@@ -92,6 +96,9 @@ struct Window {
             fa::editor::declare_graphics_page(form, page);
         });
         window.set_page("interface", [this](SettingsForm& form) { fa::editor::declare_interface_page(form, look); });
+        window.set_page("memory", [this](SettingsForm& form) {
+            fa::editor::declare_memory_page(form, memoryModel.get(), memory, 1'800'000'000);
+        });
         window.set_page("agents", [this](SettingsForm& form) {
             (void)fa::editor::declare_agents_page(form, agentProviders, agents, std::string());
         });
@@ -476,4 +483,75 @@ TEST_CASE("settings window: every pointer the export settings report has a row t
     CHECK(std::string(settings_row_of("/export/ios/teamId")) == "ios.teamId");
     CHECK(settings_row_of("/export/steam/appId").empty());
     CHECK(settings_row_of("/name").empty());
+}
+
+TEST_CASE("settings window: the memory page adds, edits, follows a link and deletes after a question") {
+    Window w;
+    const std::string project = fa::fs::path_to_utf8(w.dir);
+    auto put = [&](const char* kind, const char* text, std::vector<std::string> links = {}) {
+        fa::ai::MemoryEntry e;
+        e.kind = kind;
+        e.text = text;
+        e.source = "ai";
+        e.links = std::move(links);
+        REQUIRE(fa::ai::memory_upsert(project, std::move(e)).ok());
+    };
+    put("fact", "The player is a small cat");
+    put("decision", "Levels use a 16 px grid", {"mem-1"});
+    w.memoryModel = std::make_unique<fa::editor::AiMemoryModel>(project, fa::ai::AiCommandOptions{});
+    w.memoryModel->refresh();
+    w.window.show("memory");
+    w.settle();
+    auto press = [&](const std::string& name) {
+        CAPTURE(name);
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        w.click(*n);
+    };
+    REQUIRE(w.node("mem:row:mem-1"));
+    REQUIRE(w.node("mem:row:mem-2"));
+    CHECK(w.node("mem:group:fact"));
+    CHECK_FALSE(w.node("mem:group:preference"));
+
+    w.memory.addText = "Menus use the pixel font";
+    ++w.memory.addReset;
+    w.settle();
+    press("mem:add");
+    CHECK(w.memoryModel->entries().size() == 3);
+    CHECK(w.memory.addText.empty());
+
+    press("mem:edit:mem-1");
+    REQUIRE(w.node("mem:edit:text:mem-1"));
+    CHECK(w.memory.editText == "The player is a small cat");
+    press("mem:edit:cancel:mem-1");
+    CHECK(w.memory.editId.empty());
+
+    // A folded group hides its rows; a link opens it and picks what it names.
+    press("mem:group:fact");
+    CHECK_FALSE(w.node("mem:row:mem-1"));
+    press("mem:row:mem-2");
+    press("mem:link:mem-2:mem-1");
+    CHECK(w.node("mem:row:mem-1"));
+    CHECK(w.memory.selection.cursor == "e:mem-1");
+
+    press("mem:delete:mem-2");
+    CHECK(w.memoryModel->find("mem-2"));
+    press("mem:delete:cancel:mem-2");
+    CHECK(w.memoryModel->find("mem-2"));
+    press("mem:delete:mem-2");
+    press("mem:delete:confirm:mem-2");
+    CHECK_FALSE(w.memoryModel->find("mem-2"));
+    press("mem:undo");
+    CHECK(w.memoryModel->find("mem-2"));
+
+    // An agent reads and searches; what changes the memory is the person's.
+    for (const char* name : {"mem:search", "mem:refresh", "mem:list", "mem:row:mem-1", "mem:group:fact"}) {
+        CAPTURE(std::string(name));
+        CHECK_FALSE(fa::editor::agent_node_access("editor/settings", name, true, false).person);
+    }
+    for (const char* name : {"mem:add", "mem:add:text", "mem:edit:save:mem-1", "mem:delete:mem-1",
+                             "mem:delete:confirm:mem-1", "mem:undo", "mem:tidy", "mem:tidy:apply", "mem:restore:mem-1"}) {
+        CAPTURE(std::string(name));
+        CHECK(fa::editor::agent_node_access("editor/settings", name, true, false).person);
+    }
 }

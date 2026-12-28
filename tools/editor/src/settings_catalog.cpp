@@ -23,7 +23,8 @@ namespace {
     X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                                            \
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface") \
-    X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")
+    X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents") \
+    X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")
 
 // Setting: id (its page first), name, what it does, its key in the file that keeps it.
 #define FA_ROWS(X)                                                                                                     \
@@ -408,7 +409,11 @@ namespace {
     X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.", "logMemoryMb")                  \
     X("agents.mode", "Permission mode",                                                                               \
       "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.", \
-      "permissionMode")
+      "permissionMode")                                                                                                \
+    X("memory.tidy", "Tidy the memory", "Merge duplicates and drop stale entries: a preview first, then Apply.", "")   \
+    X("memory.add", "Add an entry", "A fact, a decision or a preference the assistant keeps about this project.", "")  \
+    X("memory.entries", "What is remembered",                                                                          \
+      "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.", "")
 
 struct PageWords {
     std::string_view id;
@@ -444,6 +449,72 @@ void add_words(Json& words) {
     words["ai"] = {{"unreadable", "ai.json could not be read:"},
                    {"fixFile",
                     "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
+words["memory"] = {
+        {"intro", "What the assistant remembers about this project, kept in .factoria/ai/memory.json. It goes into its prompt; text between <private> and </private> is cut out before it is stored."},
+        {"noProject", "Open a project: the memory belongs to a project."},
+        {"busy", "A Tidy is running."},
+        {"fact", "Fact"},
+        {"decision", "Decision"},
+        {"preference", "Preference"},
+        {"facts", "Facts"},
+        {"decisions", "Decisions"},
+        {"preferences", "Preferences"},
+        {"factTip", "Something true about the project."},
+        {"decisionTip", "Something you chose."},
+        {"preferenceTip", "How you like things done."},
+        {"kind", "Kind"},
+        {"text", "Text of the entry"},
+        {"addText", "Something to remember"},
+        {"add", "Add"},
+        {"typeFirst", "Type something first."},
+        {"private", "The <private> part is cut out; the rest is stored."},
+        {"search", "Search the memory"},
+        {"refresh", "Refresh"},
+        {"undo", "Undo"},
+        {"undoTip", "Undo the {0}"},
+        {"nothingUndo", "Nothing to undo here yet."},
+        {"entries", "Entries"},
+        {"empty", "Nothing is remembered yet. Add something above, or ask the assistant to remember it."},
+        {"noMatch", "No entry has that text."},
+        {"unreadable", "The memory file cannot be read (the message is above), so no entry is shown. The first change moves the file aside as memory.json.broken (and says so), then the memory starts empty."},
+        {"sourceUser", "user: you wrote it (here or through a command you ran)."},
+        {"sourceSavers", "savers: a project fact the token savers found and you accepted."},
+        {"sourceAi", "ai: the assistant kept it. Check it: an AI can be wrong. Edit it and it becomes yours."},
+        {"created", "Created {0}."},
+        {"lastSeen", "Last seen {0}."},
+        {"seen", "seen {0}"},
+        {"linkCount", "links: {0}"},
+        {"edit", "Edit"},
+        {"delete", "Delete"},
+        {"save", "Save"},
+        {"cancel", "Cancel"},
+        {"restore", "Restore"},
+        {"editOwn", "Saving makes the entry yours (source \"user\")."},
+        {"editChanged", "This entry was changed by the assistant or another program while you were editing it. It now says: {0} -- Save replaces that."},
+        {"editGone", "The entry you were editing was removed by another program. What you typed is in the box to add it again."},
+        {"confirm", "Delete {0}? It stays under Recently removed."},
+        {"confirmLinks", "{0} entries link to it."},
+        {"deleteIt", "Delete it"},
+        {"keepIt", "Keep it"},
+        {"removed", "Recently removed"},
+        {"removedNote", "Deleted or merged entries, kept so they can be restored."},
+        {"tidy", "Tidy"},
+        {"tidyTip", "Look for duplicates and stale entries. It shows what it would do; nothing changes until you press Apply."},
+        {"askModel", "Ask the AI model too"},
+        {"askModelTip", "A text model also proposes merges: it costs tokens."},
+        {"tidying", "Tidying..."},
+        {"tidyFailed", "Tidy failed: {0}"},
+        {"preview", "Tidy preview (nothing is changed yet):"},
+        {"tidied", "Tidied:"},
+        {"more", "... and {0} more."},
+        {"stale", "The memory changed since this preview (the assistant or another program wrote it). Press Tidy again to see what it would do now."},
+        {"nothing", "Nothing to tidy."},
+        {"answerDiffers", "A model can answer differently now."},
+        {"apply", "Apply"},
+        {"applyTip", "Make these changes. The old file is kept as memory.json.bak; what a merge replaces is under Recently removed."},
+        {"dismiss", "Dismiss"},
+        {"backup", "The old file: {0}"},
+};
     words["agents"] = {
         {"intro",
          "How much each command-line agent may do without asking you. It applies to the roles that run on that "
