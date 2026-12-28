@@ -10,9 +10,13 @@ The **Graph** tab of the Animation panel shows an animation graph as a diagram a
 
 - **Open graph**, the button under the `graph` field of an Animator in the Inspector. With the field empty it opens the entity's inline fields.
 - A double click on a `*.animgraph.json` in the Project panel.
-- The **Graph** choice of the Animation panel, next to 2D and 3D, then the combo of the project's graph files or **Open the graph of** the selected entity.
+- The **Graph** choice of the Animation panel, next to 2D and 3D, then **Open graph** (a list of the project's graph files, found by typing) or
+  **Open the graph of** the selected entity.
 
-The window floats and grows when a graph is opened.
+The panel grows when a graph is opened.
+
+The toolbar above the diagram has the graph that is open (press it to open another), the breadcrumb, **Add state**, **Fit**, **Align**, **Check** and
+**Find state**, which finds a state of any layer or machine by name, shows its level and selects it.
 
 ## The diagram
 
@@ -28,7 +32,8 @@ Double click a machine (or Enter) to look inside; the breadcrumb on the toolbar 
 | Pan / zoom | drag with the middle or right button / wheel; **F** or **Fit** shows the whole level |
 | Select | click; Ctrl or Shift click adds; drag on the background selects a box; Ctrl+A all states |
 | Move | drag, or the arrow keys (Shift: bigger steps) |
-| Add a state | **Add state**, a right click on the background (or a double click), or **N** for a clip state |
+| Line up | **Align**: left edges or top edges of two or more states, spread across or down with three or more |
+| Add a state | **Add state** or a double click on the background (a list to type in: each kind, and a clip state per clip), a right click, or **N** for a clip state |
 | Make a transition | drag from the dot at the right of a node, or **T** and click the target; from **entry** it sets the start state |
 | Rename | **F2** |
 | Delete | **Del** or Backspace (a state goes with its transitions) |
@@ -36,13 +41,15 @@ Double click a machine (or Enter) to look inside; the breadcrumb on the toolbar 
 
 ## The side panel
 
+Beside the diagram, in the tabs **Edit**, **Params**, **Layers**, **Check** and **Live**. It scrolls when the panel is short.
+
 **Edit** shows what is selected.
 
 - A state: name, what it plays (clip, blend space or machine), clip, loop, speed (a number, a parameter or a scaled parameter), `onEnter` / `onExit`
   events, **Set as start**, **New transition to...**.
 - A transition: its place in the order (**Try earlier** / **Try later**: the first one that holds is taken), target, `when`, on finish, exit time, and the
   fade with its seconds, curve, frozen pose, sync, offset and which transitions may cut it. The condition shows its error under the text (the column and
-  what was expected) and is written only once it parses; Tab completes a parameter name, and the buttons below the box put one in.
+  what was expected) and is written only once it parses; Tab completes a parameter name that is partly typed, and the buttons below the box put one in.
 - Nothing selected: the start state of the level; for a machine its conditional entry choices and history; on an Animator's inline fields, **Move to a
   graph file** (`animator.extract`).
 
@@ -58,6 +65,9 @@ bone next to its name; feather, children, the name patterns and the morph target
 **Check** lists what `anim.check` finds; the same findings mark the nodes and arrows. **Show** selects what a finding is about and **Fix** runs the
 command it offers. Graphs of up to 64 states (all layers together) are checked when opened and after an edit; bigger ones when you press
 **Check now**, and a change drops their findings until you check again.
+
+Every edit made in these forms, a dragged number or blend point included, is one step of Undo; Escape, or the window losing the keyboard,
+gives up a drag or a value that is being typed.
 
 **Live** shows the running machine of one entity that uses the graph (the selected one, when it does): the state and its path, outlined on the diagram,
 the fade's progress, the clips and weights, the layers and the last transitions with the reason of each. While the game runs, **Params** holds the live
