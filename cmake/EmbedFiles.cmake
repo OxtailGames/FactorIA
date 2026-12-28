@@ -1,5 +1,6 @@
-# Script mode: -DNS -DOUT_CPP -DOUT_H -DBASE -DFILES=<;-list>
+# Script mode: -DNS -DOUT_CPP -DOUT_H -DBASE -DLIST=<file that sets FILES, a ;-list>
 # Emits each file as a raw byte array so any content (quotes, binary) is safe.
+include(${LIST})
 set(h "#pragma once\n#include <span>\n#include <string_view>\nnamespace ${NS} {\nstruct EmbeddedFile { std::string_view path; std::string_view data; };\nstd::span<const EmbeddedFile> files();\n}\n")
 file(WRITE ${OUT_H} "${h}")
 set(cpp "#include \"${OUT_H}\"\nnamespace ${NS} {\nnamespace {\n")

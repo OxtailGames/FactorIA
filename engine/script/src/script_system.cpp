@@ -220,13 +220,18 @@ size_t ScriptSystem::Impl::push_guard(const std::string& label, double seconds) 
     const double cpu = thread_cpu_seconds();
     guards.push_back({label, seconds, cpu, cpu + seconds,
                       std::chrono::steady_clock::now() +
-                          std::chrono::microseconds(static_cast<long long>(seconds * wallCapFactor * 1e6))});
+                          std::chrono::microseconds(static_cast<long long>(seconds * wallCapFactor * 1e6)),
+                      0.0});
     return depth;
 }
 
-void ScriptSystem::Impl::credit_engine_cpu(double seconds) {
-    if (seconds <= 0) return;
-    for (GuardFrame& g : guards) g.cpuDeadline += seconds;
+void ScriptSystem::Impl::credit_engine_work(double cpuSeconds, double wallSeconds) {
+    for (GuardFrame& g : guards) {
+        g.cpuDeadline += std::max(0.0, cpuSeconds);
+        const double wall = std::max(0.0, std::min(wallSeconds, maxWallCredit - g.wallCredit));
+        g.wallCredit += wall;
+        g.wallDeadline += std::chrono::microseconds(static_cast<long long>(wall * 1e6));
+    }
 }
 
 void ScriptSystem::Impl::pop_guard(size_t depth) {
@@ -1561,7 +1566,10 @@ void ScriptSystem::set_clock_fixed(bool fixed) { impl_->clockFixed = fixed; }
 void ScriptSystem::set_game_role(GameRole role) { impl_->set_game_role(role); }
 CapabilitySet ScriptSystem::game_capabilities() const { return impl_->gameCaps; }
 void ScriptSystem::set_callback_limit(double seconds) { impl_->callbackLimit = seconds; }
-void ScriptSystem::set_wall_cap_factor(double factor) { impl_->wallCapFactor = std::max(1.0, factor); }
+void ScriptSystem::set_wall_cap_factor(double factor, double maxEngineSeconds) {
+    impl_->wallCapFactor = std::max(1.0, factor);
+    impl_->maxWallCredit = std::max(0.0, maxEngineSeconds);
+}
 double ScriptSystem::memory_limit_mb() const { return impl_->memoryLimitMB; }
 double ScriptSystem::frame_budget_ms() const { return impl_->frameBudgetMs; }
 void ScriptSystem::begin_frame() { impl_->frameOpen = true; }

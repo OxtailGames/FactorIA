@@ -220,9 +220,10 @@ bool decode(std::span<const u8> bytes, Message& m) {
 }
 
 std::array<u8, 32> create_proof(std::string_view token, const Id& cookie, const Id& nonce) {
-    std::vector<u8> bytes(kProof.begin(), kProof.end());
-    bytes.insert(bytes.end(), cookie.begin(), cookie.end());
-    bytes.insert(bytes.end(), nonce.begin(), nonce.end());
+    std::array<u8, kProof.size() + 2 * std::tuple_size_v<Id>> bytes{};
+    auto at = std::copy(kProof.begin(), kProof.end(), bytes.begin());
+    at = std::copy(cookie.begin(), cookie.end(), at);
+    std::copy(nonce.begin(), nonce.end(), at);
     return crypto::hmac_sha256(crypto::as_bytes(token), bytes);
 }
 

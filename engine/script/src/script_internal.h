@@ -280,8 +280,10 @@ struct ScriptSystem::Impl {
         double cpuStart = 0;     // thread_cpu_seconds() when the guard was pushed (the frame budget times from it)
         double cpuDeadline = 0;  // thread_cpu_seconds() value at which the CPU limit runs out
         std::chrono::steady_clock::time_point wallDeadline;
+        double wallCredit = 0;  // seconds of engine work the wall clock's deadline has already been moved by
     };
     static constexpr double kWallCapFactor = 8.0;
+    double maxWallCredit = 60.0;            // set_wall_cap_factor's maxEngineSeconds
     double wallCapFactor = kWallCapFactor;  // ScriptSystem::set_wall_cap_factor (tests)
     bool timedOutWall = false;  // the frame that ran out hit the wall-clock cap (the CPU limit was not reached)
     std::vector<GuardFrame> guards;
@@ -336,9 +338,24 @@ struct ScriptSystem::Impl {
     static double thread_cpu_seconds();
     // The engine did `seconds` of CPU work on a script's behalf (drawing the frame render.captureTexture or a screenshot
     // reads, which loads the scene's assets and, on a software renderer, compiles its shaders on this thread): every open
-    // guard's CPU limit moves by that much, so the script is charged for its own work only. The wall-clock cap is not
-    // moved, so a script that captures in an endless loop is still stopped.
-    void credit_engine_cpu(double seconds);
+    // guard's CPU limit moves by that much, so the script is charged for its own work only. The wall-clock cap moves by the
+    // `wallSeconds` the work took (a software renderer draws on threads of its own while this one waits), up to
+    // maxWallCredit for a guard, so a script that captures in an endless loop is still stopped.
+    void credit_engine_work(double cpuSeconds, double wallSeconds);
+    // Credits what the engine does on a script's behalf from its construction to its destruction.
+    struct EngineWork {
+        explicit EngineWork(Impl& impl)
+            : owner(impl), cpu(thread_cpu_seconds()), wall(std::chrono::steady_clock::now()) {}
+        ~EngineWork() {
+            owner.credit_engine_work(thread_cpu_seconds() - cpu,
+                                     std::chrono::duration<double>(std::chrono::steady_clock::now() - wall).count());
+        }
+        EngineWork(const EngineWork&) = delete;
+        EngineWork& operator=(const EngineWork&) = delete;
+        Impl& owner;
+        double cpu;
+        std::chrono::steady_clock::time_point wall;
+    };
 
     // ---- modules
     std::map<std::string, int> versions;                     // project path -> reload counter (0 = pristine)
