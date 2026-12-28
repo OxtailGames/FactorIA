@@ -10,13 +10,24 @@ attachments; a message in a tab continues that tab's conversation (see `docs/AI_
 same time, up to `limits.maxConcurrentRuns` (default 3, `ai.json`; `docs/AI_COSTS.md`): each has its own agent, live progress,
 usage, **Stop** and Revert point (see "Several chats at once" below). A tab with a run shows a `*` before its title. Run is
 disabled in a chat that is already running, and in the others once the limit is reached (hover it to see why). **History**
-lists the saved chats, newest first; click one to reopen it as a tab (the next message resumes it) or Delete it from the list.
+lists the saved chats, newest first, with a box to search them by title; pick one to reopen it as a tab (the next message
+resumes it). **Delete** asks in place: the same button turns into the confirmation and a second press deletes.
 
 The transcript follows new output only while it is scrolled to the bottom: scroll up to read and it stays where you are
 while the agent keeps working, with a **Jump to latest** button in its corner that goes back to the bottom (and following
-starts again, as it does when you scroll down yourself or send a message). The message box is three lines high; drag the
-grip just above it to make it taller (it grows upwards) or shorter, and double-click the grip to go back to three lines.
-The height is kept with the layout.
+starts again, as it does when you scroll down yourself or send a message). Text can be selected across messages; the
+right-click menu copies it as text or **as Markdown**, and each code block has its own **Copy** button. Your own messages
+are shown and copied exactly as you wrote them; the assistant's are drawn as Markdown.
+
+**Links** in a reply open only what they can safely open: a web address (`http`, `https`) in the browser, an entity of the
+scene by selecting it, a scene file of the project in the editor, and any other file of the project by showing it where it
+is (it is never run). Everything else (`file:`, `javascript:`, other schemes, a path outside the project) stays plain
+text. Pictures a reply names are shown only when they are inside the project.
+
+The message box grows with what you write, from three lines up to twelve. **Enter** sends, **Shift+Enter** or
+**Ctrl+Enter** (Cmd on macOS) starts a new line, and **Up** / **Down** in an empty box go through your earlier messages.
+Drag the grip just above the box (or focus it and use the arrow keys) to fix its height; double-click the grip to let it
+follow the text again. The height is kept with the layout.
 
 - **Roles:** your messages always go to the orchestrator role, which answers, plans and hands implementation work to
   the worker role, small mechanical edits to the fast role, the art to the artist role and the sound to the audio role
@@ -83,15 +94,15 @@ The height is kept with the layout.
   you see what it does. They cost tokens, so nothing starts them but you: the orchestrator cannot. A reviewer is one more run: it counts
   toward the limit of chats at once (`limits.maxConcurrentRuns`), and the orchestrator's chats keep working while it does. The
   buttons are disabled while the game runs (the reviewers start it themselves) or that limit is reached. Stop in the review's
-  tab ends the review and the reviewers after it. When a review is ready, the **AI
-  reviews** window opens (also from **Reviews...**) with every saved review of the project, newest first, with its score,
-  persona and game version, and the text of the selected one. **Send to orchestrator** posts that report as your message
+  tab ends the review and the reviewers after it. When a review is ready, the panel shows
+  the **reviews** (also from **Reviews...**): every saved review of the project, newest first, with its score,
+  persona and game version, and the text of the selected one; **Back** returns to the chat. **Send to orchestrator** posts that report as your message
   into the active orchestrator chat (a new one when the active tab is a review's own) so it plans the fixes and delegates
   them; **Copy** puts the text on the clipboard. Nothing is sent unless you press it. The reviews are files in
   `.factoria/ai/reviews/` (`docs/AI_PROVIDERS.md`, Reviews).
-- **Pictures:** drop image files (png, jpg, jpeg, gif, webp) on the window, press Ctrl+V in the input with a picture on the
-  clipboard, or press **Attach image...**. Pending pictures show above the input (remove one with its x); sent ones show
-  in the transcript. Copies live in `.factoria/ai/attachments/`; other file types are refused with a message saying why.
+- **Pictures:** drop image files (png, jpg, jpeg, gif, webp) on the window, press Ctrl+V (Cmd+V) in the message box with
+  a picture on the clipboard, or press **Attach image...**. Pending pictures show above the box (remove one with its x);
+  sent ones show in the transcript, and pressing one shows it large. Copies live in `.factoria/ai/attachments/`; other file types are refused with a message saying why.
   A big picture (a 4K screenshot) is scaled down to 1568 px on its long side, what the model looks at anyway, so it costs
   fewer tokens and stays under the API's 5 MB limit.
 - **Usage:** the plan limits (Session (5h) and Week, with the reset time) belong to the provider, not to a chat, so they
@@ -148,8 +159,9 @@ The height is kept with the layout.
   waits; the chat's tab shows `?` and a card in a chat that is not in front raises a toast; the "may be stuck" warning does
   not appear while a card waits, and the run's **Stop** ends the wait (the assistant is told the run was stopped, not that you said
   no). Small calls that were not asked about count together: the card of the call that takes them over the limit says how much came
-  before it, and **Approve** starts that count again. The buttons are at the top of the card so that they stay visible in a
-  narrow panel; the text under them scrolls. The assistant's own `approved` argument is ignored here. The card is only for runs this editor started (its chats, the
+  before it, and **Approve** starts that count again. No button is the default one and no shortcut answers: a card takes your
+  click, or Space / Enter on a button you have moved the focus to, and an agent working through `editor.ui.*` cannot press
+  any of them. The assistant's own `approved` argument is ignored here. The card is only for runs this editor started (its chats, the
   CLI agents it launches, the Image panel's popup); a terminal command or an MCP client with its own `factoria mcp` gets a
   `needsApproval` answer instead. A refund of a failed call that could not be written is a warning in the Console and in the
   result of the next paid call that goes ahead (AI_COSTS.md, "The day total"). What you answered is written into the chat. While a run

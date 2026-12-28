@@ -97,7 +97,7 @@ A test fails when a panel records a name the table does not classify.
 The person's controls are listed with `needsPerson` and its reason, and a call on them is refused:
 
 - Project trust, and everything that approves, grants or configures what the AIs may do: the AI settings and roles,
-  releasing a lock, approving an asset.
+  releasing a lock, approving or declining an asset, reverting a run.
 - Money: paying a review or a retrospective, an image provider's generation.
 - What leaves the computer: publishing and uploading an export, the consent and settings of feedback sharing, sending
   a report.
