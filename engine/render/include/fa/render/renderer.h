@@ -847,6 +847,13 @@ public:
     render::VirtualTextureStats virtual_texture_stats() const;
     // What the software rays (SceneSettings.softwareRays) did.
     render::SoftwareRaysStats software_rays_stats() const;
+    // The distance fields the software rays trace are made on jobs. `exact` (the default: a replay, a headless run) waits
+    // for them in the frame that asks, so the same calls give the same pictures on every machine; false, what the runtime
+    // sets for a game in a window, never waits. A capture asks software_rays_loading(), then finish_software_rays() and
+    // draws again until nothing is left.
+    void set_software_rays_exact(bool exact);
+    bool software_rays_loading() const;
+    void finish_software_rays();
     // Reads ahead the pages of the part `uv` = {u0, v0, u1, v1} of the virtual texture at `path`, at mip `level` (below 0:
     // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual. False
     // when its page file is not made yet (the area waits for it).

@@ -83,6 +83,14 @@ public:
     // `sceneKey` changing empties it.
     void update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
                       std::uint64_t frame);
+    // Where the fields of the meshes are made: jobs, in any case. `exact` (a replay, a headless run) waits for them in the
+    // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
+    // and reads the geometry of one mesh at most.
+    void set_exact(bool exact) { exact_ = exact; }
+    // Some mesh of the last world has no field yet, or one that is not on the GPU. finish() makes the next update_world
+    // wait for every field, also those of runtime meshes that keep changing (a capture calls it, then draws).
+    bool loading() const { return loading_ > 0; }
+    void finish() { finish_ = true; }
     bool world_current(std::uint64_t frame) const { return worldFrame_ == frame; }
     // Declares the passes of one camera. False: nothing is drawn (the shaders or images could not be made; logged once).
     bool add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, RtDenoiser& denoiser, const SoftFrame& f,
@@ -98,11 +106,15 @@ public:
     void release();
 
     SoftStats stats() const;
-    const soft::ClipWorld& world() const { return clip_; }  // tests
+    const soft::ClipWorld* world() const { return clip_.get(); }  // tests; null while nothing is traced
 
 private:
     struct Field {
-        std::uint64_t version = 0;  // MeshAsset::geometryVersion it was made from
+        std::string name;           // the mesh's key: the entry is of this mesh only while that is its key
+        std::uint64_t nameHash = 0;
+        std::uint64_t version = 0;  // MeshAsset::geometryVersion + 1 it was made from (0: not made)
+        std::uint64_t wanted = 0;   // the same, as last seen
+        std::uint64_t changed = 0;  // the frame `wanted` last changed (0: it never has)
         std::uint64_t used = 0;     // the last frame the mesh was in the scene
         sdf::Mode mode = sdf::Mode::Auto;
         bool box = false;     // the mesh is its own box (cube, plane, quad)
@@ -118,16 +130,39 @@ private:
         int width = 0, height = 0;
     };
 
-    const Field* field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads);
+    // The entry of a mesh, brought up to date: a build launched, a finished one taken.
+    Field& field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads, bool hurry);
+    void take(Field& f);
+    void drop(Field& f);  // forgets the build in flight, keeping it until its job ends
+    void add_meshes(const RenderScene& scene, bool linear, std::uint64_t frame);
+    void add_lights(World& world, bool linear);
     bool make_shaders(Gpu& gpu);
     bool make_buffers(gpu::Device& device);
     void upload(gpu::CommandList& list);
     CamImage* image_of(const SoftFrame& f);
     void destroy(CamImage& img);
 
-    soft::ClipWorld clip_;
-    std::vector<std::unique_ptr<TerrainSampler>> samplers_;
-    std::unordered_map<std::string, Field> fields_;
+    struct Copy {  // of the staging buffer
+        gpu::Buffer to;
+        std::size_t at, from, size;
+    };
+    struct Terrain {
+        std::uint64_t id = 0;
+        soft::Ground ground;
+    };
+
+    std::unique_ptr<soft::ClipWorld> clip_;  // made by the first update_world: nothing is held while the setting is off
+    std::vector<TerrainSampler> samplers_;
+    std::vector<Terrain> terrains_;    // of this frame, for samplers_
+    std::vector<soft::Light> sunless_;  // the local lights of this frame
+    std::unordered_map<const MeshAsset*, Field> fields_;
+    std::vector<Field*> resolved_;                    // per mesh of the scene this frame (null: not part of the world)
+    std::vector<std::shared_ptr<struct Build>> orphans_;  // builds whose mesh is gone, until their jobs end
+    std::vector<Copy> copies_;
+    std::vector<float> packedLights_;
+    bool exact_ = true, finish_ = false;
+    int loading_ = 0;
+    std::uint64_t skyKey_ = 0;
     std::vector<std::uint32_t> fieldUpload_;  // words of the fields to copy this frame
     std::uint32_t fieldUploadAt_ = 0;         // where in the field buffer they go
     std::uint32_t fieldUsed_ = 0;             // words handed out

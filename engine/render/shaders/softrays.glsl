@@ -222,12 +222,17 @@ float soft_field_sample(int o, vec3 p) {
 // The distance from p to instance `who`; `voxel` = the world size of its field's voxel, 0 for a box (exact).
 float soft_instance(int who, vec3 p, out float voxel) {
     int b = who * 32;
+    uint kind = soft_inst.data[b + 29].v;
+    if (kind == 2u) {  // away (soft_world.h): a field that is not uploaded now, or a row no mesh owns; nothing is read
+        voxel = -1.0;
+        return 1e9;
+    }
     vec4 p4 = vec4(p, 1.0);
     vec3 q = vec3(
         dot(vec4(soft_inst_float(b), soft_inst_float(b + 1), soft_inst_float(b + 2), soft_inst_float(b + 3)), p4),
         dot(vec4(soft_inst_float(b + 4), soft_inst_float(b + 5), soft_inst_float(b + 6), soft_inst_float(b + 7)), p4),
         dot(vec4(soft_inst_float(b + 8), soft_inst_float(b + 9), soft_inst_float(b + 10), soft_inst_float(b + 11)), p4));
-    if (soft_inst.data[b + 29].v == 0u) {
+    if (kind == 0u) {
         voxel = 0.0;
         vec3 centre = vec3(soft_inst_float(b + 14), soft_inst_float(b + 15), soft_inst_float(b + 16));
         vec3 extent = vec3(soft_inst_float(b + 17), soft_inst_float(b + 18), soft_inst_float(b + 19));
@@ -283,12 +288,14 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, out float t, 
         float v = soft_value(slot, (rel - vec3(page)) * 8.0, grad, who) * h;
         uint head = soft_pool.data[slot * SOFT_PAGE_WORDS].v;
         // Past eight metres a hit is a clipmap voxel wide anyway (the threshold below), so the pages alone are enough.
+        bool pages = true;
         if (near_fields && level == 0 && v < 1.5 * h && (head & 0x80000000u) != 0u && t < 8.0) {
             // The meshes nearest at the corners of this voxel: a mesh that is the nearest at none of them is smaller
             // than the voxel and not nearer than what the pages hold.
             float best = 2.0 * h;
             int nearest = -1;
             float voxel = 0.0;
+            bool away = false;
             vec3 c = (rel - vec3(page)) * 8.0;
             ivec3 i = clamp(ivec3(c), ivec3(0), ivec3(7));
             int at = slot * SOFT_PAGE_WORDS + SOFT_HEADER_WORDS + i.x + i.y * 9 + i.z * 81;
@@ -305,24 +312,29 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, out float t, 
                 done0 = candidate;
                 float own;
                 float d = soft_instance(int(candidate), p, own);
+                away = away || own < 0.0;  // the pages still hold its surface: they decide this step
                 if (d < best) {
                     best = d;
                     nearest = int(candidate);
                     voxel = own;
                 }
             }
-            float threshold = voxel > 0.0 ? min(voxel, 0.1 * voxel + 0.15 * t) : 0.01 + 0.002 * t;
-            if (nearest >= 0 && best <= threshold) {
-                id = uint(nearest);
-                vec3 g = soft_instance_normal(nearest, p, max(voxel * 0.5, 0.005));
-                n = length(g) > 1e-6 ? normalize(g) : -dir;
-                if (dot(n, dir) > 0.0) {
-                    n = -n;
+            if (!away) {
+                pages = false;
+                float threshold = voxel > 0.0 ? min(voxel, 0.1 * voxel + 0.15 * t) : 0.01 + 0.002 * t;
+                if (nearest >= 0 && best <= threshold) {
+                    id = uint(nearest);
+                    vec3 g = soft_instance_normal(nearest, p, max(voxel * 0.5, 0.005));
+                    n = length(g) > 1e-6 ? normalize(g) : -dir;
+                    if (dot(n, dir) > 0.0) {
+                        n = -n;
+                    }
+                    return true;
                 }
-                return true;
+                t += max(best - 0.87 * voxel, voxel > 0.0 ? 0.13 * voxel : 0.01);
             }
-            t += max(best - 0.87 * voxel, voxel > 0.0 ? 0.13 * voxel : 0.01);
-        } else {
+        }
+        if (pages) {
             // A ray that leaves a surface starts near it: the threshold grows with the distance marched.
             if (v <= min(h, 0.1 * h + 0.15 * t)) {
                 id = who;

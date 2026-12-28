@@ -48,9 +48,32 @@ float decode_distance(std::uint32_t word) {
     return float(word & 0xffffu) / 65535.0f * (2.0f * kRangeVoxels) - kRangeVoxels;
 }
 
+bool same_light(const Light& a, const Light& b) {
+    return a.id == b.id && a.type == b.type && a.range == b.range && same(a.position, b.position, 1e-4f) &&
+           same(a.color, b.color, 1e-4f) && same(a.direction, b.direction, 1e-4f) && a.cosOuter == b.cosOuter &&
+           a.cosInner == b.cosInner;
+}
+
+// Whether the ray from `from` along `dir` (unit) meets the box before `reach`.
+bool ray_meets(const DVec3& from, Vec3 dir, double reach, const DVec3& lo, const DVec3& hi) {
+    const double o[3] = {from.x, from.y, from.z}, d[3] = {dir.x, dir.y, dir.z}, a[3] = {lo.x, lo.y, lo.z},
+                 b[3] = {hi.x, hi.y, hi.z};
+    double near0 = 0.0, far0 = reach;
+    for (int i = 0; i < 3; ++i) {
+        if (std::fabs(d[i]) < 1e-6) {
+            if (o[i] < a[i] || o[i] > b[i]) return false;
+            continue;
+        }
+        const double t0 = (a[i] - o[i]) / d[i], t1 = (b[i] - o[i]) / d[i];
+        near0 = std::max(near0, std::min(t0, t1));
+        far0 = std::min(far0, std::max(t0, t1));
+    }
+    return near0 <= far0;
+}
+
 }  // namespace
 
-ClipWorld::ClipWorld() {
+ClipWorld::ClipWorld(int maxPages) : maxPages_(std::clamp(maxPages, 1, kMaxPages)) {
     order_.resize(kLevelEntries);
     for (int i = 0; i < kLevelEntries; ++i) order_[std::size_t(i)] = std::uint16_t(i);
     const auto middle = [](std::uint16_t i) {  // twice the offset from the middle, squared
@@ -62,6 +85,7 @@ ClipWorld::ClipWorld() {
                      [&](std::uint16_t a, std::uint16_t b) { return middle(a) < middle(b); });
     table_.assign(kTableEntries, -1);
     dirty_.assign(kTableEntries, 0);
+    dirtyAt_.assign(kTableEntries, 0);
 }
 
 void ClipWorld::clear() {
@@ -75,7 +99,10 @@ void ClipWorld::clear() {
     sunColor_ = Vec3{0, 0, 0};
     std::fill(table_.begin(), table_.end(), -1);
     std::fill(dirty_.begin(), dirty_.end(), std::uint8_t(0));
-    dirtyCount_ = 0;
+    dirtyCount_ = waiting_ = 0;
+    boxes_.clear();
+    spheres_.clear();
+    relightAll_ = false;
     for (bool& set : windowSet_) set = false;
     pool_.clear();
     pages_.clear();
@@ -85,7 +112,6 @@ void ClipWorld::clear() {
     fresh_.clear();
     lightList_.clear();
     tableChanged_ = instancesChanged_ = lightsChanged_ = true;
-    sceneChanged_ = false;
     unsettled_ = 0;
 }
 
@@ -97,7 +123,7 @@ void ClipWorld::begin(const DVec3& origin, Vec3 eye) {
     headers_.clear();
     fresh_.clear();
     tableChanged_ = instancesChanged_ = lightsChanged_ = false;
-    updated_ = dropped_ = lost_ = 0;
+    updated_ = lost_ = 0;
     for (int level = 0; level < kLevels; ++level) move_window(level);
 }
 
@@ -126,8 +152,8 @@ void ClipWorld::move_window(int level) {
                 const int entry = entry_of(level, x, y, z);
                 release(level, entry);
                 if (dirty_[std::size_t(entry)]) {
+                    --(dirty_[std::size_t(entry)] == 1 ? dirtyCount_ : waiting_);
                     dirty_[std::size_t(entry)] = 0;
-                    --dirtyCount_;
                 }
             }
     // The pages that came in are composed where a box reaches them.
@@ -145,6 +171,7 @@ void ClipWorld::move_window(int level) {
                     const int entry = entry_of(level, x, y, z);
                     if (was_inside(x, y, z) || dirty_[std::size_t(entry)]) continue;
                     dirty_[std::size_t(entry)] = 1;
+                    dirtyAt_[std::size_t(entry)] = std::uint32_t(frame_);
                     ++dirtyCount_;
                 }
     };
@@ -168,8 +195,10 @@ void ClipWorld::dirty_box(const DVec3& lo, const DVec3& hi) {
             for (std::int64_t y = y0; y <= y1; ++y)
                 for (std::int64_t x = x0; x <= x1; ++x) {
                     const int entry = entry_of(level, x, y, z);
-                    if (dirty_[std::size_t(entry)]) continue;
+                    if (dirty_[std::size_t(entry)] == 1) continue;
+                    if (dirty_[std::size_t(entry)] == 2) --waiting_;
                     dirty_[std::size_t(entry)] = 1;
+                    dirtyAt_[std::size_t(entry)] = std::uint32_t(frame_);
                     ++dirtyCount_;
                 }
     }
@@ -190,7 +219,7 @@ void ClipWorld::write_instance(std::size_t index) {
                             half.z,     r.axisScale.x, r.axisScale.y, r.axisScale.z, r.albedo.x,
                             r.albedo.y, r.albedo.z,    r.emissive.x,  r.emissive.y,  r.emissive.z};
     for (int i = 0; i < 15; ++i) w[14 + i] = float_bits(tail[i]);
-    w[29] = r.field ? 1u : 0u;
+    w[29] = !r.field ? kInstanceBox : r.fieldOffset == kNoField ? kInstanceAway : kInstanceField;
     w[30] = w[31] = 0;
     instancesChanged_ = true;
 }
@@ -241,7 +270,10 @@ void ClipWorld::add(const Source& s) {
     const bool shifted = !shaped && !same(r.model.transform_point(Vec3{0, 0, 0}), t, 1e-4f);
     r.field = s.field;
     if (!shaped && !repainted && !shifted) return;
-    if (shaped && !added) dirty_box(r.lo, r.hi);
+    if (shaped && !added) {
+        dirty_box(r.lo, r.hi);
+        changed(r.lo, r.hi);
+    }
     r.used = true;
     r.id = s.id;
     r.shape = s.shape;
@@ -265,7 +297,7 @@ void ClipWorld::add(const Source& s) {
         r.hi = origin_ + DVec3{double(hi.x), double(hi.y), double(hi.z)};
         dirty_box(r.lo, r.hi);
     }
-    if (shaped || repainted) sceneChanged_ = true;
+    if (shaped || repainted) changed(r.lo, r.hi);
     write_instance(index);
 }
 
@@ -276,21 +308,24 @@ void ClipWorld::add_ground(const Ground& g, Vec3 albedo) {
         if (r.g.id == g.id) found = &r;
     const DVec3 lo = origin_ + DVec3{double(g.bmin.x), double(g.bmin.y), double(g.bmin.z)},
                 hi = origin_ + DVec3{double(g.bmax.x), double(g.bmax.y), double(g.bmax.z)};
-    bool changed = !found;
+    bool moved = !found;
     if (found)
-        changed = found->g.version != g.version || std::fabs(found->lo.x - lo.x) > 0.01 ||
+        moved = found->g.version != g.version || std::fabs(found->lo.x - lo.x) > 0.01 ||
                   std::fabs(found->lo.y - lo.y) > 0.01 || std::fabs(found->lo.z - lo.z) > 0.01 ||
                   std::fabs(found->hi.x - hi.x) > 0.01 || std::fabs(found->hi.y - hi.y) > 0.01 ||
                   std::fabs(found->hi.z - hi.z) > 0.01;
     if (!found) found = &grounds_.emplace_back();
     found->seen = frame_;
     found->g = g;  // the sampler is this frame's
-    if (!changed) return;
-    if (found->hi.x > found->lo.x) dirty_box(found->lo, found->hi);
+    if (!moved) return;
+    if (found->hi.x > found->lo.x) {
+        dirty_box(found->lo, found->hi);
+        changed(found->lo, found->hi);
+    }
     found->lo = lo;
     found->hi = hi;
     dirty_box(lo, hi);
-    sceneChanged_ = true;
+    changed(lo, hi);
 }
 
 void ClipWorld::page_lights(const Page& p, std::uint32_t* header) const {
@@ -322,37 +357,154 @@ void ClipWorld::page_lights(const Page& p, std::uint32_t* header) const {
     for (int k = 0; k < 4; ++k) header[10 + k] = std::uint32_t(ids[2 * k]) | (std::uint32_t(ids[2 * k + 1]) << 16);
 }
 
+// The lights of this frame: all of them up to kMaxLights, else those whose range looks largest from the camera (one that
+// is already in keeps its place against a slightly better one, so two equal lights do not swap every frame).
+void ClipWorld::choose_lights(std::span<const Light> lights) {
+    chosen_.clear();
+    if (lights.size() <= std::size_t(kMaxLights)) {
+        chosen_.assign(lights.begin(), lights.end());
+    } else {
+        const Vec3 eye{float(eye_.x - origin_.x), float(eye_.y - origin_.y), float(eye_.z - origin_.z)};
+        scores_.clear();
+        for (std::size_t i = 0; i < lights.size(); ++i) {
+            const Light& l = lights[i];
+            const Vec3 to = l.position - eye;
+            float score = (l.color.x + l.color.y + l.color.z) * std::min(1.0f, l.range * l.range / (dot(to, to) + 1e-4f));
+            for (const Light& had : lights_)
+                if (had.id == l.id) {
+                    score *= 1.25f;
+                    break;
+                }
+            if (!std::isfinite(score)) score = 0.0f;
+            scores_.emplace_back(-score, int(i));
+        }
+        std::partial_sort(scores_.begin(), scores_.begin() + kMaxLights, scores_.end(),
+                          [&](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+                              if (a.first != b.first) return a.first < b.first;
+                              return lights[std::size_t(a.second)].id < lights[std::size_t(b.second)].id;
+                          });
+        for (int k = 0; k < kMaxLights; ++k) chosen_.push_back(lights[std::size_t(scores_[std::size_t(k)].second)]);
+    }
+    std::sort(chosen_.begin(), chosen_.end(), [](const Light& a, const Light& b) { return a.id < b.id; });
+}
+
 void ClipWorld::set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec3 sunColor) {
-    const std::size_t n = std::min(lights.size(), std::size_t(kMaxLights));
+    choose_lights(lights);
     const bool sunSame = same(sunDirection, sunDirection_, 1e-4f) && same(sunColor, sunColor_, 1e-4f);
-    const bool same_list =
-        n == lights_.size() && (n == 0 || std::memcmp(lights.data(), lights_.data(), n * sizeof(Light)) == 0);
+    const bool same_list = chosen_.size() == lights_.size() &&
+                           std::equal(chosen_.begin(), chosen_.end(), lights_.begin(), same_light);
     if (sunSame && same_list) return;
     sunDirection_ = sunDirection;
     sunColor_ = sunColor;
     lightsChanged_ = true;
-    if (!same_list) {
-        lights_.assign(lights.begin(), lights.begin() + std::ptrdiff_t(n));
-        for (std::size_t slot = 0; slot < pages_.size(); ++slot) {
-            if (!pages_[slot].used) continue;
-            std::uint32_t* header = &pool_[slot * kPageWords];
-            std::uint32_t next[kHeaderWords];
-            std::memcpy(next, header, sizeof next);
-            page_lights(pages_[slot], next);
-            if (std::memcmp(next, header, sizeof next) == 0) continue;
-            std::memcpy(header, next, sizeof next);
-            headers_.push_back(int(slot));
+    if (!sunSame) relightAll_ = true;  // the sun reaches everything
+    if (same_list) return;
+    // What a light that changed, came or went reached and reaches. Both lists are in the order of the ids.
+    std::size_t a = 0, b = 0;
+    while (a < lights_.size() || b < chosen_.size()) {
+        if (b >= chosen_.size() || (a < lights_.size() && lights_[a].id < chosen_[b].id)) {
+            changed_light(lights_[a++]);
+        } else if (a >= lights_.size() || chosen_[b].id < lights_[a].id) {
+            changed_light(chosen_[b++]);
+        } else {
+            if (!same_light(lights_[a], chosen_[b])) {
+                changed_light(lights_[a]);
+                changed_light(chosen_[b]);
+            }
+            ++a;
+            ++b;
         }
     }
-    relight();
+    lights_.assign(chosen_.begin(), chosen_.end());
+    for (std::size_t slot = 0; slot < pages_.size(); ++slot) {
+        if (!pages_[slot].used) continue;
+        std::uint32_t* header = &pool_[slot * kPageWords];
+        std::uint32_t next[kHeaderWords];
+        std::memcpy(next, header, sizeof next);
+        page_lights(pages_[slot], next);
+        if (std::memcmp(next, header, sizeof next) == 0) continue;
+        std::memcpy(header, next, sizeof next);
+        headers_.push_back(int(slot));
+    }
 }
 
+void ClipWorld::set_sky(std::uint64_t key) {
+    if (key == skyKey_) return;
+    skyKey_ = key;
+    relightAll_ = true;
+}
+
+void ClipWorld::changed_light(const Light& l) {
+    if (spheres_.size() >= std::size_t(2 * kMaxLights)) {
+        relightAll_ = true;
+        return;
+    }
+    spheres_.emplace_back(origin_ + DVec3{double(l.position.x), double(l.position.y), double(l.position.z)}, l.range);
+}
+
+void ClipWorld::changed(const DVec3& lo, const DVec3& hi) {
+    if (boxes_.size() < std::size_t(kChangedBoxes)) {
+        boxes_.emplace_back(lo, hi);
+        return;
+    }
+    // Too many to keep apart: into the one whose centre is nearest.
+    std::size_t best = 0;
+    double least = 1e300;
+    for (std::size_t i = 0; i < boxes_.size(); ++i) {
+        const DVec3 &a = boxes_[i].first, &b = boxes_[i].second;
+        const double dx = a.x + b.x - lo.x - hi.x, dy = a.y + b.y - lo.y - hi.y, dz = a.z + b.z - lo.z - hi.z;
+        const double d = dx * dx + dy * dy + dz * dz;
+        if (d < least) {
+            least = d;
+            best = i;
+        }
+    }
+    DVec3 &a = boxes_[best].first, &b = boxes_[best].second;
+    a = DVec3{std::min(a.x, lo.x), std::min(a.y, lo.y), std::min(a.z, lo.z)};
+    b = DVec3{std::max(b.x, hi.x), std::max(b.y, hi.y), std::max(b.z, hi.z)};
+}
+
+// Lights again the pages a change can reach: those near a changed box (light bounces), those a light reaches that the box
+// is in (it may shadow it), those in the sun's shadow of the box, and those a changed light reached or reaches.
 void ClipWorld::relight() {
+    if (!relightAll_ && boxes_.empty() && spheres_.empty()) return;
+    if (!relightAll_) {
+        bool in[kMaxLights] = {};
+        for (const auto& [lo, hi] : boxes_)
+            for (std::size_t i = 0; i < lights_.size(); ++i) {
+                const Vec3& at = lights_[i].position;
+                const DVec3 p = origin_ + DVec3{double(at.x), double(at.y), double(at.z)};
+                if (!in[i] && box_distance(p, p, lo, hi) < lights_[i].range) {
+                    in[i] = true;
+                    spheres_.emplace_back(p, lights_[i].range);
+                }
+            }
+    }
+    const bool sun = sunColor_.x + sunColor_.y + sunColor_.z > 0.0f;
     for (Page& p : pages_) {
         if (!p.used) continue;
+        bool reached = relightAll_;
+        const double size = page_size(p.level), half = size * 0.5;
+        const DVec3 lo{double(p.x) * size, double(p.y) * size, double(p.z) * size}, hi = lo + DVec3{size, size, size};
+        for (std::size_t i = 0; i < boxes_.size() && !reached; ++i) {
+            const DVec3 &blo = boxes_[i].first, &bhi = boxes_[i].second;
+            const double largest = std::max({bhi.x - blo.x, bhi.y - blo.y, bhi.z - blo.z});
+            reached = double(box_distance(lo, hi, blo, bhi)) <= std::clamp(3.0 * largest, 8.0, 48.0);
+            if (!reached && sun) {
+                const DVec3 grow{half, half, half};
+                reached = ray_meets(lo + grow, sunDirection_, double(kSunReach),
+                                    DVec3{blo.x - half, blo.y - half, blo.z - half}, bhi + grow);
+            }
+        }
+        for (std::size_t i = 0; i < spheres_.size() && !reached; ++i)
+            reached = box_distance(spheres_[i].first, spheres_[i].first, lo, hi) < spheres_[i].second;
+        if (!reached) continue;
         p.todo = kCacheUpdates;
         p.age = std::min(p.age, 1);  // the next update takes half: what is there may be out of date
     }
+    boxes_.clear();
+    spheres_.clear();
+    relightAll_ = false;
 }
 
 void ClipWorld::release(int level, int entry) {
@@ -382,10 +534,15 @@ void ClipWorld::compose(int maxPages) {
         Record& r = records_[i];
         if (!r.used || r.seen == frame_) continue;
         dirty_box(r.lo, r.hi);
+        changed(r.lo, r.hi);
         byId_.erase(r.id);
         r = Record{};
         freeRecords_.push_back(std::uint32_t(i));
-        sceneChanged_ = true;
+        // Pages composed with it still name its row until they are composed again: nothing is read through it.
+        std::uint32_t* w = &instanceWords_[i * kInstanceWords];
+        w[12] = kNoField;
+        w[29] = kInstanceAway;
+        instancesChanged_ = true;
     }
     for (std::size_t i = 0; i < grounds_.size();) {
         if (grounds_[i].seen == frame_) {
@@ -393,11 +550,11 @@ void ClipWorld::compose(int maxPages) {
             continue;
         }
         dirty_box(grounds_[i].lo, grounds_[i].hi);
+        changed(grounds_[i].lo, grounds_[i].hi);
         grounds_.erase(grounds_.begin() + std::ptrdiff_t(i));
-        sceneChanged_ = true;
     }
-    if (sceneChanged_) relight();  // a wall that moved lights pages that did not
-    sceneChanged_ = false;
+    relight();  // a wall that moved lights pages that did not
+    retry_waiting();
     if (dirtyCount_ == 0) return;
 
     struct Job {
@@ -407,19 +564,41 @@ void ClipWorld::compose(int maxPages) {
         float nearest;  // the smallest |value|, in voxels
     };
     std::vector<Job> jobsList;
+    jobsList.reserve(std::size_t(std::clamp(maxPages, 0, kTableEntries)));
     candidates_.clear();
-    for (int level = 0; level < kLevels && int(jobsList.size()) < maxPages && dirtyCount_ > 0; ++level) {
-        const double size = page_size(level);
-        const float h = voxel_of(level);
-        for (const std::uint16_t offset : order_) {
-            if (int(jobsList.size()) >= maxPages || dirtyCount_ == 0) break;
+    // What each level has to compose: the longest waiting first, then the nearest the middle of its window.
+    for (int level = 0; level < kLevels; ++level) {
+        auto& list = levelOrder_[level];
+        list.clear();
+        for (std::size_t k = 0; k < order_.size(); ++k) {
+            const int offset = order_[k];
             const std::int64_t x = windowPage_[level][0] + offset % kGrid,
                                y = windowPage_[level][1] + offset / kGrid % kGrid,
                                z = windowPage_[level][2] + offset / (kGrid * kGrid);
-            const int entry = entry_of(level, x, y, z);
-            if (!dirty_[std::size_t(entry)]) continue;
-            dirty_[std::size_t(entry)] = 0;
-            --dirtyCount_;
+            const std::size_t entry = std::size_t(entry_of(level, x, y, z));
+            if (dirty_[entry] == 1)
+                list.emplace_back((std::uint64_t(dirtyAt_[entry]) << 32) | std::uint64_t(k), offset);
+        }
+        std::sort(list.begin(), list.end());
+    }
+    // A share of the frame's pages for every level, so things that never stop moving near the camera do not starve the
+    // coarse ones; what a level does not use goes to the others.
+    std::size_t next[kLevels] = {};
+    const int share = std::max(maxPages / kLevels, 1);
+    for (int turn = 0; turn < 2; ++turn)
+        for (int level = 0; level < kLevels; ++level) {
+            const double size = page_size(level);
+            const float h = voxel_of(level);
+            const std::size_t before = jobsList.size();
+            while (next[level] < levelOrder_[level].size() && int(jobsList.size()) < maxPages &&
+                   (turn > 0 || int(jobsList.size() - before) < share)) {
+                const int offset = levelOrder_[level][next[level]++].second;
+                const std::int64_t x = windowPage_[level][0] + offset % kGrid,
+                                   y = windowPage_[level][1] + offset / kGrid % kGrid,
+                                   z = windowPage_[level][2] + offset / (kGrid * kGrid);
+                const int entry = entry_of(level, x, y, z);
+                dirty_[std::size_t(entry)] = 0;
+                --dirtyCount_;
             const DVec3 lo{double(x) * size, double(y) * size, double(z) * size}, hi = lo + DVec3{size, size, size};
             const std::size_t first = candidates_.size();
             bool reached = false;
@@ -458,13 +637,14 @@ void ClipWorld::compose(int maxPages) {
                 if (!freePages_.empty()) {
                     slot = freePages_.back();
                     freePages_.pop_back();
-                } else if (pages_.size() < std::size_t(kMaxPages)) {
+                } else if (pages_.size() < std::size_t(maxPages_)) {
                     slot = int(pages_.size());
                     pages_.emplace_back();
                     pool_.resize(pages_.size() * kPageWords, 0);
                 } else {
                     candidates_.resize(first);
-                    ++dropped_;
+                    dirty_[std::size_t(entry)] = 2;  // kept for when there is room
+                    ++waiting_;
                     continue;
                 }
                 Page& p = pages_[std::size_t(slot)];
@@ -476,7 +656,10 @@ void ClipWorld::compose(int maxPages) {
                                 had < 0, ground, 0.0f});
         }
     }
-    if (jobsList.empty()) return;
+    if (jobsList.empty()) {
+        retry_waiting();  // the empty ones above may have given slots back
+        return;
+    }
 
     const auto fill = [&](std::size_t index) {
         Job& job = jobsList[index];
@@ -547,13 +730,11 @@ void ClipWorld::compose(int maxPages) {
         Page& p = pages_[std::size_t(job.slot)];
         p.todo = kCacheUpdates;
         p.age = std::min(p.age, 1);
-        const double size = page_size(job.level), reachNear = double(voxel_of(job.level)) * kNearVoxels;
-        const DVec3 lo{double(p.x) * size, double(p.y) * size, double(p.z) * size}, hi = lo + DVec3{size, size, size};
-        // The march samples the meshes' own fields next to this page's surfaces only when every one of them has its field.
+        // The march samples the meshes' own fields next to this page's surfaces only when every mesh composed into it has
+        // its field (the corners it reads can name any of them).
         bool complete = !job.ground;
         for (std::uint32_t c = 0; c < job.count && complete; ++c) {
             const Record& r = records_[std::size_t(candidates_[job.first + c])];
-            if (double(box_distance(lo, hi, r.lo, r.hi)) > reachNear) continue;
             complete = !r.field || r.fieldOffset != kNoField;
         }
         write_header(job.slot, complete);
@@ -561,6 +742,7 @@ void ClipWorld::compose(int maxPages) {
         if (job.isNew) fresh_.push_back(job.slot);
         ++updated_;
     }
+    retry_waiting();  // what gave its slot back here makes room for those waiting: they count as pending again
 }
 
 void ClipWorld::write_header(int slot, bool complete) {
@@ -570,13 +752,37 @@ void ClipWorld::write_header(int slot, bool complete) {
     page_lights(pages_[std::size_t(slot)], header);
 }
 
+void ClipWorld::retry_waiting() {
+    int room = int(freePages_.size()) + maxPages_ - int(pages_.size());
+    for (int level = 0; level < kLevels && waiting_ > 0 && room > 0; ++level)
+        for (const std::uint16_t offset : order_) {
+            if (waiting_ == 0 || room <= 0) break;
+            const std::size_t entry = std::size_t(entry_of(level, windowPage_[level][0] + offset % kGrid,
+                                                           windowPage_[level][1] + offset / kGrid % kGrid,
+                                                           windowPage_[level][2] + offset / (kGrid * kGrid)));
+            if (dirty_[entry] != 2) continue;
+            dirty_[entry] = 1;
+            dirtyAt_[entry] = std::uint32_t(frame_);
+            ++dirtyCount_;
+            --waiting_;
+            --room;
+        }
+}
+
 std::span<const CacheEntry> ClipWorld::light_pages(int maxPages) {
-    // Never lit first, then the longest without an update (so a world that keeps changing lights every page in turn),
-    // nearest level first.
+    // Never lit first, then the longest without an update (so a world that keeps changing lights every page in turn); a
+    // page far from the camera counts as lit more recently, two turns per doubling of its distance.
     litOrder_.clear();
     for (std::size_t slot = 0; slot < pages_.size(); ++slot) {
         const Page& p = pages_[slot];
-        if (p.used && p.todo > 0) litOrder_.emplace_back(p.lit * kLevels + std::uint64_t(p.level), int(slot));
+        if (!p.used || p.todo <= 0) continue;
+        const double size = page_size(p.level);
+        const DVec3 lo{double(p.x) * size, double(p.y) * size, double(p.z) * size}, hi = lo + DVec3{size, size, size};
+        const float d = box_distance(eye_, eye_, lo, hi);
+        const std::uint64_t band = std::uint64_t(std::clamp(std::log2(1.0f + d / 4.0f), 0.0f, 7.0f));
+        const std::uint64_t turn = p.lit == 0 ? band : 16 + p.lit + 2 * band;
+        const std::uint64_t distance = std::uint64_t(std::min(d * 16.0f, 16777215.0f));
+        litOrder_.emplace_back((turn << 24) | distance, int(slot));
     }
     lightList_.clear();
     unsettled_ = int(litOrder_.size());
@@ -668,7 +874,7 @@ Counts ClipWorld::counts() const {
     c.pages = int(pages_.size() - freePages_.size());
     c.updated = updated_;
     c.pending = dirtyCount_;
-    c.dropped = dropped_;
+    c.dropped = waiting_;
     c.unsettled = unsettled_;
     c.instancesLost = lost_;
     return c;
@@ -676,7 +882,7 @@ Counts ClipWorld::counts() const {
 
 std::size_t ClipWorld::bytes() const {
     return pool_.capacity() * 4 + instanceWords_.capacity() * 4 + records_.capacity() * sizeof(Record) +
-           table_.capacity() * 4 + dirty_.capacity() + pages_.capacity() * sizeof(Page) +
+           table_.capacity() * 4 + dirty_.capacity() + dirtyAt_.capacity() * 4 + pages_.capacity() * sizeof(Page) +
            candidates_.capacity() * sizeof(int);
 }
 

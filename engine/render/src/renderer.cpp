@@ -2367,6 +2367,16 @@ render::SoftwareRaysStats Renderer::software_rays_stats() const {
     return impl_ ? impl_->softRays.stats() : render::SoftwareRaysStats{};
 }
 
+void Renderer::set_software_rays_exact(bool exact) {
+    if (impl_) impl_->softRays.set_exact(exact);
+}
+
+bool Renderer::software_rays_loading() const { return impl_ && impl_->softRays.loading(); }
+
+void Renderer::finish_software_rays() {
+    if (impl_) impl_->softRays.finish();
+}
+
 render::VirtualTextureStats Renderer::virtual_texture_stats() const {
     render::VirtualTextureStats out;
     if (impl_ && impl_->assets) {

@@ -1,9 +1,11 @@
 // The CPU side of the software rays' world (soft_world.h): no GPU device is opened here.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 
+#include "fa/scene/mesh_geometry.h"
 #include "soft_world.h"
 
 using namespace fa;
@@ -35,7 +37,157 @@ int settle(ClipWorld& world, const List& list, Vec3 eye = Vec3{0, 0, 0}, const D
     return -1;
 }
 
+// The field of the unit cube.
+sdf::MeshSdf cube_field() {
+    MeshGeometry mesh;
+    for (int c = 0; c < 8; ++c)
+        mesh.positions.push_back(Vec3{c & 1 ? 0.5f : -0.5f, c & 2 ? 0.5f : -0.5f, c & 4 ? 0.5f : -0.5f});
+    const int faces[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    for (const auto& f : faces)
+        for (const int i : {0, 1, 2, 0, 2, 3}) mesh.indices.push_back(std::uint32_t(f[i]));
+    auto built = sdf::build(mesh);
+    REQUIRE(built);
+    return std::move(*built);
+}
+
+const std::uint32_t* row(const ClipWorld& world, int index) {
+    return world.instance_words().data() + std::size_t(index) * kInstanceWords;
+}
+
+// The distance from the camera (at the origin) to the page of a lit point entry.
+float distance_of(const CacheEntry& e) {
+    const Vec3 lo{e.origin[0], e.origin[1], e.origin[2]};
+    const Vec3 hi = lo + Vec3{1, 1, 1} * (e.voxel * float(kPageCells));
+    return length(fa::max(lo, fa::min(Vec3{0, 0, 0}, hi)));
+}
+
 }  // namespace
+
+TEST_CASE("soft world: a mesh whose field is not uploaded, or that is gone, is marked so that nothing reads it") {
+    const sdf::MeshSdf field = cube_field();
+    ClipWorld world;
+    Source s = box(1, {0, 0, -3}, {2, 2, 2});
+    s.field = &field;  // still waiting for its upload
+    std::vector<Source> scene{s, box(2, {4, 0, -3}, {1, 1, 1})};
+    REQUIRE(settle(world, scene) > 0);
+    CHECK(row(world, 0)[29] == kInstanceAway);
+    CHECK(row(world, 0)[12] == kNoField);
+    CHECK(row(world, 1)[29] == kInstanceBox);
+    const auto frame = [&] {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        for (const Source& one : scene) world.add(one);
+        world.compose();
+    };
+    scene[0].fieldOffset = 64;
+    frame();
+    CHECK(world.instances_changed());
+    CHECK(row(world, 0)[29] == kInstanceField);
+    CHECK(row(world, 0)[12] == 64);
+    scene[0].fieldOffset = kNoField;  // the field buffer is being packed again
+    frame();
+    CHECK(world.instances_changed());
+    CHECK(row(world, 0)[29] == kInstanceAway);
+    CHECK(row(world, 0)[12] == kNoField);
+    scene[0].fieldOffset = 128;
+    frame();
+    scene.erase(scene.begin());
+    frame();
+    CHECK(world.instances_changed());
+    CHECK(row(world, 0)[29] == kInstanceAway);
+    CHECK(row(world, 0)[12] == kNoField);
+    CHECK(row(world, 1)[29] == kInstanceBox);
+}
+
+TEST_CASE("soft world: a page that does not fit waits for room, and costs nothing meanwhile") {
+    ClipWorld world(80);
+    std::vector<Source> scene{box(1, {0, -1, 0}, {24, 0.5f, 24}), box(2, {0, 6, -30}, {4, 4, 0.5f})};
+    REQUIRE(settle(world, scene) > 0);
+    CHECK(world.counts().pages == 80);
+    const int waiting = world.counts().dropped;
+    REQUIRE(waiting > 0);
+    for (int i = 0; i < 3; ++i) {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        for (const Source& s : scene) world.add(s);
+        world.compose();
+        CHECK(world.counts().updated == 0);
+        CHECK(world.counts().pending == 0);
+        CHECK(world.counts().dropped == waiting);
+    }
+    scene.erase(scene.begin());  // the floor goes: the wall's pages all fit
+    REQUIRE(settle(world, scene) > 0);
+    CHECK(world.counts().dropped == 0);
+    CHECK(world.counts().pages > 0);
+    CHECK(world.counts().pages < 80);
+    float t = 0.0f;
+    CHECK(world.trace(Vec3{0, 6, -20}, Vec3{0, 0, -1}, 30.0f, t));
+}
+
+TEST_CASE("soft world: something that never stops moving does not starve the coarse levels") {
+    ClipWorld world;
+    std::vector<Source> scene{box(1, {0, 0, -3}, {6, 6, 6})};
+    REQUIRE(settle(world, scene) > 0);
+    scene.push_back(box(2, {0, 0, -50}, {4, 4, 4}));  // beyond level 0 and 1
+    for (int frame = 0; frame < 200; ++frame) {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        scene[0] = box(1, {0.02f * float(frame % 50), 0, -3}, {6, 6, 6});
+        for (const Source& s : scene) world.add(s);
+        world.compose(8);
+    }
+    float distance = 0.0f;
+    int level = 0;
+    REQUIRE(world.sample(Vec3{0, 0, -47.8f}, distance, level));
+    CHECK(level >= 2);
+    CHECK(std::fabs(distance) < 1.0f);
+}
+
+TEST_CASE("soft world: something moving far away leaves the lit points by the camera at rest") {
+    ClipWorld world;
+    std::vector<Source> scene{box(1, {0, -1, 0}, {8, 0.5f, 8}), box(2, {70, 0, 0}, {1, 1, 1})};
+    const Light lamp{9, Vec3{0, 1, 0}, 6.0f, Vec3{1, 1, 1}};
+    const Vec3 sun = normalize(Vec3{0.2f, 1.0f, 0.1f});
+    int near_lit = 0, far_lit = 0;
+    for (int frame = 0; frame < 600; ++frame) {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        scene[1] = box(2, {70, 0.05f * float(frame % 40), 0}, {1, 1, 1});
+        for (const Source& s : scene) world.add(s);
+        world.set_lights({&lamp, 1}, sun, Vec3{1, 1, 1});
+        world.compose();
+        const auto list = world.light_pages();
+        if (frame < 400) continue;
+        for (const CacheEntry& e : list) ++(distance_of(e) < 6.0f ? near_lit : far_lit);
+    }
+    CHECK(near_lit == 0);
+    CHECK(far_lit > 0);  // those round what moves do change
+    // The same thing moving by the camera lights the pages there again.
+    for (int frame = 0; frame < 3; ++frame) {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        scene[1] = box(2, {2, 0.05f * float(frame), 0}, {1, 1, 1});
+        for (const Source& s : scene) world.add(s);
+        world.set_lights({&lamp, 1}, sun, Vec3{1, 1, 1});
+        world.compose();
+        for (const CacheEntry& e : world.light_pages()) near_lit += distance_of(e) < 6.0f ? 1 : 0;
+    }
+    CHECK(near_lit > 0);
+}
+
+TEST_CASE("soft world: of more lights than fit, those by the camera stay, whatever order they come in") {
+    ClipWorld world;
+    std::vector<Light> lights;
+    for (int i = 0; i < 100; ++i)  // the first ones are the farthest
+        lights.push_back(Light{std::uint64_t(i + 1), Vec3{float(100 - i) * 3.0f, 1, 0}, 4.0f, Vec3{1, 1, 1}});
+    const auto frame = [&] {
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        world.set_lights(lights, Vec3{0, 1, 0}, Vec3{0, 0, 0});
+        world.compose();
+    };
+    frame();
+    REQUIRE(int(world.lights().size()) == kMaxLights);
+    CHECK(world.lights().front().id == 37);
+    CHECK(world.lights().back().id == 100);
+    std::reverse(lights.begin(), lights.end());
+    frame();
+    CHECK_FALSE(world.lights_changed());
+}
 
 TEST_CASE("soft world: pages only where there is surface, and a still scene does no work") {
     ClipWorld world;
@@ -138,7 +290,7 @@ TEST_CASE("soft world: lit points are computed a bounded number of pages per fra
     CHECK(total == pages * kCacheUpdates);
     CHECK(world.counts().unsettled == 0);
     // A light that appears lights them again.
-    const Light lamp{Vec3{0, 1, 0}, 5.0f, Vec3{1, 1, 1}};
+    const Light lamp{1, Vec3{0, 1, 0}, 5.0f, Vec3{1, 1, 1}};
     world.begin(DVec3{}, Vec3{0, 0, 0});
     world.add(scene[0]);
     world.set_lights({&lamp, 1}, Vec3{0, 1, 0}, Vec3{0, 0, 0});
@@ -157,7 +309,7 @@ TEST_CASE("soft world: a world that keeps changing lights every page in turn") {
     std::set<std::uint32_t> lit;
     const int round = (pages + kCachePagesPerFrame - 1) / kCachePagesPerFrame;
     for (int frame = 0; frame < round; ++frame) {
-        const Light lamp{Vec3{0.01f * float(frame), 1, 0}, 100.0f, Vec3{1, 1, 1}};  // moves every frame
+        const Light lamp{1, Vec3{0.01f * float(frame), 1, 0}, 100.0f, Vec3{1, 1, 1}};  // moves every frame
         world.begin(DVec3{}, Vec3{0, 0, 0});
         world.add(scene[0]);
         world.set_lights({&lamp, 1}, Vec3{0, 1, 0}, Vec3{0, 0, 0});

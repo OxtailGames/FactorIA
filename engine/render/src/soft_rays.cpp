@@ -45,7 +45,7 @@ constexpr std::size_t kLightBytes = std::size_t(soft::kMaxLights) * 64;
 constexpr std::size_t kListBytes = std::size_t(soft::kCachePagesPerFrame) * sizeof(soft::CacheEntry);
 constexpr std::size_t kTableBytes = std::size_t(soft::kTableEntries) * 4;
 constexpr std::uint32_t kSignalId = 40;      // DenoiseSignal::id of the gathered light
-constexpr std::size_t kNowTriangles = 2000;  // a mesh up to this size gets its field in the frame that first asks
+constexpr std::uint64_t kQuietFrames = 8;    // a runtime mesh that changed waits this long without another change
 constexpr std::uint64_t kForgetFrames = 600;
 
 std::uint64_t mix_hash(std::uint64_t a, std::uint64_t b) { return (a ^ b) * 1099511628211ull; }
@@ -137,91 +137,88 @@ bool SoftRays::supported(const gpu::Device& device, std::string* why) {
     return !missing;
 }
 
-const SoftRays::Field* SoftRays::field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads) {
-    Field& f = fields_[mesh.key];
-    if (f.used == frame + 1) return &f;
+void SoftRays::drop(Field& f) {
+    if (!f.build) return;
+    f.build->cancel = true;
+    orphans_.push_back(std::move(f.build));
+    f.build.reset();
+}
+
+void SoftRays::take(Field& f) {
+    (void)jobs::wait(f.build->handle);
+    f.field = f.build->field;
+    f.failed = !f.field;
+    f.offset = soft::kNoField;
+    f.words = 0;
+    f.build.reset();
+}
+
+SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads, bool hurry) {
+    Field& f = fields_[&mesh];
+    if (f.name != mesh.key) {  // new, or another mesh where one that is gone was
+        drop(f);
+        f = Field{};
+        f.name = mesh.key;
+        f.nameHash = std::hash<std::string>{}(mesh.key);
+    }
+    if (f.used == frame + 1) return f;
     f.used = frame + 1;
-    if (f.build && f.build->handle.done()) {
-        f.field = f.build->field;
-        f.failed = !f.field;
-        f.offset = soft::kNoField;
-        f.words = 0;
-        f.build.reset();
+    const std::uint64_t version = mesh.geometryVersion + 1;
+    if (f.wanted != version) {
+        f.changed = f.wanted == 0 ? 0 : frame;
+        f.wanted = version;
     }
-    if (f.version == mesh.geometryVersion + 1 || f.build) return &f;
-    const std::string& name = mesh.origin ? mesh.origin->key : mesh.key;
-    if (name == "cube" || name == "plane" || name == "quad") {
-        f.version = mesh.geometryVersion + 1;
+    if (f.build && f.build->handle.done()) take(f);
+    if (f.version == version || f.build) return f;
+    const std::string& key = mesh.origin ? mesh.origin->key : mesh.key;
+    if (key == "cube" || key == "plane" || key == "quad") {
+        f.version = version;
         f.box = true;
-        return &f;
+        return f;
     }
-    if (loads > 0) return &f;  // one mesh's geometry a frame: the others stay as they were until theirs
+    const bool runtime = MeshStore::is_id(key);
+    // A mesh a script builds that changes again and again gets no field until it rests: nothing stands for it meanwhile.
+    if (runtime && f.changed != 0 && !hurry && frame < f.changed + kQuietFrames) {
+        f.field.reset();
+        f.offset = soft::kNoField;
+        return f;
+    }
+    if (loads > 0 && !exact_ && !hurry) return f;  // one mesh's geometry a frame
     ++loads;
-    f.version = mesh.geometryVersion + 1;
-    const Json entry = assets::entry(name.substr(0, name.find('#')));
+    f.version = version;
+    const Json entry = assets::entry(key.substr(0, key.find('#')));
     std::string warning;
     f.mode = entry.is_object() && entry.contains("import") ? sdf::mode_of(entry["import"], &warning) : sdf::Mode::Auto;
-    if (!warning.empty()) FA_WARN("render", "{}: {}", name, warning);
-    if (f.mode == sdf::Mode::Off) return &f;
+    if (!warning.empty()) FA_WARN("render", "{}: {}", key, warning);
+    if (f.mode == sdf::Mode::Off) return f;
     std::string error;
-    auto geometry = mesh_geometry_for(world.meshes(), name, &error, world.import_limits());
+    auto geometry = mesh_geometry_for(world.meshes(), key, &error, world.import_limits());
     if (!geometry) {
         f.failed = true;
         f.field.reset();
         f.offset = soft::kNoField;
-        return &f;
+        return f;
     }
     auto build = std::make_shared<Build>();
     build->geometry = std::move(geometry);
-    const bool cache = !MeshStore::is_id(name);
-    if (build->geometry->indices.size() / 3 <= kNowTriangles) {
-        f.field = sdf::load_or_build(*build->geometry, {}, nullptr, cache);
-        f.failed = !f.field;
-        f.offset = soft::kNoField;
-        f.words = 0;
-    } else {
-        build->handle = jobs::submit("softrays.field", [build, cache] {
-            build->field = sdf::load_or_build(*build->geometry, {}, &build->cancel, cache);
-        });
-        f.build = std::move(build);
-    }
-    return &f;
+    const bool cache = !runtime;
+    build->handle = jobs::submit("softrays.field", [build, cache] {
+        if (build->cancel) return;
+        build->field = sdf::load_or_build(*build->geometry, {}, &build->cancel, cache);
+    });
+    f.build = std::move(build);
+    return f;
 }
 
-void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                            std::uint64_t frame) {
-    if (worldFrame_ == frame) return;
-    worldFrame_ = frame;
-    if (sceneKey != sceneKey_) {
-        clip_.clear();
-        sceneKey_ = sceneKey;
-        everything_ = true;
-    }
-    // The field buffer only grows; when the fields that are gone hold a quarter of it, everything is placed again.
-    if (fieldsFull_) {
-        std::uint64_t live = 0;
-        for (const auto& [name, f] : fields_) live += f.offset == soft::kNoField ? 0 : f.words;
-        if (fieldUsed_ > live + kFieldWords / 4) {
-            fieldUsed_ = 0;
-            fieldUpload_.clear();
-            for (auto& [name, f] : fields_) f.offset = soft::kNoField;
-        }
-        fieldsFull_ = false;
-    }
-    std::erase_if(fields_, [frame](const auto& e) {
-        const bool gone = !e.second.build && e.second.used + kForgetFrames < frame + 1;
-        return gone;
-    });
-    fieldsBuilding_ = fieldsLeft_ = 0;
-
-    clip_.begin(world.origin(), eye);
-    int loads = 0;
-    for (const SceneMesh& sm : scene.meshes()) {
-        if (!in_world(sm, scene.lod_chains())) continue;
-        const Field* found = field_of(world, *sm.mesh, frame, loads);
-        Field& f = fields_[sm.mesh->key];
+void SoftRays::add_meshes(const RenderScene& scene, bool linear, std::uint64_t frame) {
+    const auto& meshes = scene.meshes();
+    for (std::size_t i = 0; i < meshes.size(); ++i) {
+        const SceneMesh& sm = meshes[i];
+        if (!resolved_[i]) continue;
+        Field& f = *resolved_[i];
+        if (f.mode == sdf::Mode::Off || f.failed) continue;
+        if (f.build || (f.version != f.wanted && !f.box)) ++loading_;
         if (f.build) ++fieldsBuilding_;
-        if (!found || f.mode == sdf::Mode::Off || f.failed) continue;
         if (!f.box && !f.field) continue;
         const Vec3 size = sm.mesh->bmax - sm.mesh->bmin;
         const float largest = std::max({length(sm.model.transform_dir(Vec3{size.x, 0, 0})),
@@ -239,46 +236,25 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
                 f.offset = fieldUsed_;
                 f.words = words;
                 fieldUsed_ += words;
+            } else {
+                ++loading_;  // the next frames take it
             }
         }
         soft::Source s;
         s.id = sm.entity.bits();
-        s.shape = mix_hash(std::hash<std::string>{}(sm.mesh->key),
-                           mix_hash(f.version, reinterpret_cast<std::uintptr_t>(f.field.get())));
+        s.shape = mix_hash(f.nameHash, mix_hash(f.version, reinterpret_cast<std::uintptr_t>(f.field.get())));
         s.model = sm.model;
         s.bmin = sm.mesh->bmin;
         s.bmax = sm.mesh->bmax;
         s.field = f.box ? nullptr : f.field.get();
         s.fieldOffset = f.box ? soft::kNoField : f.offset;
         surface_of(sm, linear, s.albedo, s.emissive);
-        clip_.add(s);
+        clip_->add(s);
     }
+}
 
-    samplers_.clear();
-    world.each<Terrain3D>([&](Entity e, Terrain3D& t) {
-        if (!entity_active(world, e)) return;
-        auto sampler = std::make_unique<TerrainSampler>(world, e);
-        const auto heights = world.terrain().find(e);
-        if (!sampler->valid() || !heights) return;
-        const Mat4 m = world.world_matrix(e);
-        soft::Ground g;
-        g.id = e.bits();
-        g.version = mix_hash(heights->id, mix_hash(heights->version, heights->holesVersion));
-        g.sampler = sampler.get();
-        g.bmin = Vec3{1e30f, 1e30f, 1e30f};
-        g.bmax = Vec3{-1e30f, -1e30f, -1e30f};
-        for (int c = 0; c < 8; ++c) {
-            const Vec3 p = m.transform_point(Vec3{(c & 1 ? 0.5f : -0.5f) * t.size.x,
-                                                  t.heightOffset + (c & 2 ? t.heightScale : 0.0f),
-                                                  (c & 4 ? 0.5f : -0.5f) * t.size.y});
-            g.bmin = fa::min(g.bmin, p);
-            g.bmax = fa::max(g.bmax, p);
-        }
-        samplers_.push_back(std::move(sampler));
-        clip_.add_ground(g, Vec3{0.25f, 0.22f, 0.17f});
-    });
-
-    std::vector<soft::Light> lights;
+void SoftRays::add_lights(World& world, bool linear) {
+    sunless_.clear();
     Vec3 sunDirection{0, 1, 0}, sunColor{0, 0, 0};
     bool sun = false;
     world.each<Light>([&](Entity e, Light& l) {
@@ -295,6 +271,7 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
             return;
         }
         soft::Light out;
+        out.id = e.bits();
         out.position = m.translation();
         out.range = l.range;
         out.color = color;
@@ -305,11 +282,87 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
             out.cosInner =
                 l.innerAngle > 0.0f ? std::cos(radians(l.innerAngle)) : out.cosOuter + (1.0f - out.cosOuter) * 0.25f;
         }
-        lights.push_back(out);
+        sunless_.push_back(out);
     });
-    clip_.set_lights(lights, sunDirection, sunColor);
-    clip_.compose();
-    const std::span<const soft::CacheEntry> list = clip_.light_pages();
+    clip_->set_lights(sunless_, sunDirection, sunColor);
+}
+
+void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
+                            std::uint64_t frame) {
+    if (worldFrame_ == frame) return;
+    worldFrame_ = frame;
+    if (!clip_) clip_ = std::make_unique<soft::ClipWorld>();
+    if (sceneKey != sceneKey_) {
+        clip_->clear();
+        sceneKey_ = sceneKey;
+        everything_ = true;
+    }
+    // The field buffer only grows; when the fields that are gone hold a quarter of it, everything is placed again.
+    if (fieldsFull_) {
+        std::uint64_t live = 0;
+        for (const auto& [mesh, f] : fields_) live += f.offset == soft::kNoField ? 0 : f.words;
+        if (fieldUsed_ > live + kFieldWords / 4) {
+            fieldUsed_ = 0;
+            fieldUpload_.clear();
+            for (auto& [mesh, f] : fields_) f.offset = soft::kNoField;
+        }
+        fieldsFull_ = false;
+    }
+    std::erase_if(fields_, [frame](const auto& e) {
+        return (!e.second.build || e.second.build->handle.done()) && e.second.used + kForgetFrames < frame + 1;
+    });
+    std::erase_if(orphans_, [](const auto& b) { return b->handle.done(); });
+    fieldsBuilding_ = fieldsLeft_ = loading_ = 0;
+
+    // The fields first: all the builds of the frame run side by side before an exact frame waits for them.
+    const bool hurry = finish_;
+    finish_ = false;
+    int loads = 0;
+    resolved_.clear();
+    for (const SceneMesh& sm : scene.meshes())
+        resolved_.push_back(in_world(sm, scene.lod_chains()) ? &field_of(world, *sm.mesh, frame, loads, hurry)
+                                                             : nullptr);
+    if (exact_ || hurry)
+        for (Field* f : resolved_)
+            if (f && f->build) take(*f);
+
+    clip_->begin(world.origin(), eye);
+    add_meshes(scene, linear, frame);
+
+    // The terrains: the samplers first, so that none moves once a ground points at it.
+    samplers_.clear();
+    terrains_.clear();
+    world.each<Terrain3D>([&](Entity e, Terrain3D& t) {
+        if (!entity_active(world, e)) return;
+        TerrainSampler sampler(world, e);
+        const auto heights = world.terrain().find(e);
+        if (!sampler.valid() || !heights) return;
+        const Mat4 m = world.world_matrix(e);
+        Terrain out;
+        soft::Ground& g = out.ground;
+        g.id = e.bits();
+        g.version = mix_hash(heights->id, mix_hash(heights->version, heights->holesVersion));
+        g.bmin = Vec3{1e30f, 1e30f, 1e30f};
+        g.bmax = Vec3{-1e30f, -1e30f, -1e30f};
+        for (int c = 0; c < 8; ++c) {
+            const Vec3 p = m.transform_point(Vec3{(c & 1 ? 0.5f : -0.5f) * t.size.x,
+                                                  t.heightOffset + (c & 2 ? t.heightScale : 0.0f),
+                                                  (c & 4 ? 0.5f : -0.5f) * t.size.y});
+            g.bmin = fa::min(g.bmin, p);
+            g.bmax = fa::max(g.bmax, p);
+        }
+        samplers_.push_back(std::move(sampler));
+        terrains_.push_back(out);
+    });
+    for (std::size_t i = 0; i < terrains_.size(); ++i) {
+        terrains_[i].ground.sampler = &samplers_[i];
+        clip_->add_ground(terrains_[i].ground, Vec3{0.25f, 0.22f, 0.17f});
+    }
+
+    add_lights(world, linear);
+    clip_->set_sky(skyKey_);
+    clip_->compose();
+    const std::span<const soft::CacheEntry> list = clip_->light_pages();
     lightList_.assign(list.begin(), list.end());
     lightPages_ = int(lightList_.size());
     pendingUpload_ = true;
@@ -376,12 +429,8 @@ bool SoftRays::make_buffers(gpu::Device& device) {
 }
 
 void SoftRays::upload(gpu::CommandList& list) {
-    struct Copy {
-        gpu::Buffer to;
-        std::size_t at, from, size;
-    };
-    std::vector<Copy> copies;
     bytes_.clear();
+    copies_.clear();
     const auto put = [&](const void* data, std::size_t size) {
         const std::size_t from = bytes_.size();
         bytes_.resize(from + size);
@@ -390,27 +439,28 @@ void SoftRays::upload(gpu::CommandList& list) {
     };
     const auto copy = [&](gpu::Buffer to, std::size_t at, const void* data, std::size_t size) {
         if (size == 0 || bytes_.size() + size > kStagingBytes) return;
-        copies.push_back({to, at, put(data, size), size});
+        copies_.push_back({to, at, put(data, size), size});
     };
-    for (const int slot : clip_.rewritten())
-        copy(pool_, std::size_t(slot) * soft::kPageWords * 4, clip_.page_words(slot),
+    for (const int slot : clip_->rewritten())
+        copy(pool_, std::size_t(slot) * soft::kPageWords * 4, clip_->page_words(slot),
              std::size_t(soft::kPageWords) * 4);
-    for (const int slot : clip_.headers())
-        copy(pool_, std::size_t(slot) * soft::kPageWords * 4, clip_.page_words(slot),
+    for (const int slot : clip_->headers())
+        copy(pool_, std::size_t(slot) * soft::kPageWords * 4, clip_->page_words(slot),
              std::size_t(soft::kHeaderWords) * 4);
-    if (!clip_.fresh().empty()) {
+    if (!clip_->fresh().empty()) {
         static const std::uint32_t zero[kCachePageBytes / 4] = {};
         const std::size_t from = put(zero, kCachePageBytes);
-        for (const int slot : clip_.fresh())
-            copies.push_back({cache_, std::size_t(slot) * kCachePageBytes, from, kCachePageBytes});
+        for (const int slot : clip_->fresh())
+            copies_.push_back({cache_, std::size_t(slot) * kCachePageBytes, from, kCachePageBytes});
     }
-    if (everything_ || clip_.table_changed()) copy(table_, 0, clip_.table().data(), clip_.table().size_bytes());
-    if (everything_ || clip_.instances_changed())
-        copy(inst_, 0, clip_.instance_words().data(), clip_.instance_words().size_bytes());
-    if (everything_ || clip_.lights_changed()) {
-        std::vector<float> packed(std::size_t(soft::kMaxLights) * 16, 0.0f);
+    if (everything_ || clip_->table_changed()) copy(table_, 0, clip_->table().data(), clip_->table().size_bytes());
+    if (everything_ || clip_->instances_changed())
+        copy(inst_, 0, clip_->instance_words().data(), clip_->instance_words().size_bytes());
+    if (everything_ || clip_->lights_changed()) {
+        std::vector<float>& packed = packedLights_;
+        packed.assign(std::size_t(soft::kMaxLights) * 16, 0.0f);
         std::size_t i = 0;
-        for (const soft::Light& l : clip_.lights()) {
+        for (const soft::Light& l : clip_->lights()) {
             if (i + 16 > packed.size()) break;
             const float one[16] = {l.position.x, l.position.y,  l.position.z,  l.range,       l.color.x,     l.color.y,
                                    l.color.z,    float(l.type), l.direction.x, l.direction.y, l.direction.z, l.cosOuter,
@@ -432,7 +482,7 @@ void SoftRays::upload(gpu::CommandList& list) {
     w.data = gpu::Range{bytes_.data(), bytes_.size()};
     w.buffer = staging_;
     list.write_buffer(w);
-    for (const Copy& c : copies) {
+    for (const Copy& c : copies_) {
         gpu::BufferCopy bc;
         bc.src = staging_;
         bc.srcOffset = c.from;
@@ -522,8 +572,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
 
     softrays_soft_params_t u{};
     for (int l = 0; l < soft::kLevels; ++l) {
-        const Vec3 corner = clip_.window_min(l);
-        const int* base = clip_.window_base(l);
+        const Vec3 corner = clip_->window_min(l);
+        const int* base = clip_->window_base(l);
         u.level_min[l][0] = corner.x;
         u.level_min[l][1] = corner.y;
         u.level_min[l][2] = corner.z;
@@ -550,7 +600,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     const bool lights = pendingUpload_;
     pendingUpload_ = false;
     const std::size_t listed = lights ? lightList_.size() : 0;
-    const Vec3 sunDirection = clip_.sun_direction(), sunColor = clip_.sun_color(), groundColor = clip_.terrain_albedo();
+    const Vec3 sunDirection = clip_->sun_direction(), sunColor = clip_->sun_color(), groundColor = clip_->terrain_albedo();
     u.sun_dir[0] = sunDirection.x;
     u.sun_dir[1] = sunDirection.y;
     u.sun_dir[2] = sunDirection.z;
@@ -564,17 +614,30 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
 
     const SsgiAmbient* ambient = f.ambient;
     const std::function<void()> prepare = f.prepare;
+    // What the lit points take from the sky, for the next update_world (set_sky).
+    const auto sky_key = [this, ambient] {
+        if (!ambient) return;
+        std::uint64_t key = mix_hash(14695981039346656037ull, std::uint64_t(ambient->sky) * 2 + ambient->atlas.id * 4);
+        for (const float v : {ambient->color[0], ambient->color[1], ambient->color[2], ambient->skyTileX,
+                              ambient->skyTileY, ambient->flash}) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &v, 4);
+            key = mix_hash(key, bits);
+        }
+        skyKey_ = key;
+    };
     if (lights) {
         GraphPass pass;
         pass.name = prefix + "soft-update";
         pass.sideEffect = true;
         pass.reads = f.reads;
         const gpu::View noSky = img->texture;
-        pass.execute = [this, u, ambient, prepare, listed, noSky, drawCalls](const PassContext&) {
+        pass.execute = [this, u, ambient, prepare, sky_key, listed, noSky, drawCalls](const PassContext&) {
             gpu::CommandList& list = gpu_->commands();
             upload(list);
-            if (listed == 0) return;
             if (prepare) prepare();
+            sky_key();
+            if (listed == 0) return;
             softrays_soft_params_t params = u;
             set_ambient(params, ambient);
             const gpu::Pipeline pipeline = gpu_->compute_pipeline(lightShader_);
@@ -792,15 +855,29 @@ void SoftRays::sweep(std::uint64_t frame) {
 }
 
 void SoftRays::release() {
-    for (auto& [name, f] : fields_)
+    // A build in flight is waited for, so no job writes into a project's cache after this returns.
+    for (auto& [mesh, f] : fields_)
         if (f.build) f.build->cancel = true;
+    for (const auto& build : orphans_) build->cancel = true;
+    for (auto& [mesh, f] : fields_)
+        if (f.build) (void)jobs::wait(f.build->handle);
+    for (const auto& build : orphans_) (void)jobs::wait(build->handle);
+    orphans_.clear();
     fields_.clear();
+    resolved_ = {};
+    loading_ = 0;
+    finish_ = false;
+    skyKey_ = 0;
+    terrains_ = {};
+    sunless_ = {};
+    copies_ = {};
+    packedLights_ = {};
     fieldUpload_ = {};
     fieldUsed_ = 0;
     fieldsFull_ = false;
     fieldsBuilding_ = fieldsLeft_ = 0;
-    clip_ = soft::ClipWorld{};
-    samplers_.clear();
+    clip_.reset();
+    samplers_ = {};
     lightList_ = {};
     lightPages_ = 0;
     bytes_ = {};
@@ -836,7 +913,7 @@ SoftStats SoftRays::stats() const {
     SoftStats s;
     s.on = table_.id != 0;
     if (!s.on) return s;
-    const soft::Counts c = clip_.counts();
+    const soft::Counts c = clip_->counts();
     s.instances = c.instances;
     s.pages = c.pages;
     s.updated = c.updated;
@@ -845,15 +922,15 @@ SoftStats SoftRays::stats() const {
     s.instancesLost = c.instancesLost;
     s.unsettled = c.unsettled;
     s.lightPages = lightPages_;
-    for (const auto& [name, f] : fields_) s.fields += f.field ? 1 : 0;
+    for (const auto& [mesh, f] : fields_) s.fields += f.field ? 1 : 0;
     s.fieldsBuilding = fieldsBuilding_;
     s.fieldsLeft = fieldsLeft_;
     s.fieldBytes = std::uint64_t(fieldUsed_) * 4;
     s.gpuBytes = kTableBytes + kPoolBytes + kInstanceBytes + kLightBytes + std::uint64_t(kFieldWords) * 4 +
                  2 * kCacheBytes + kListBytes + kStagingBytes;
     for (const CamImage& img : images_) s.gpuBytes += std::uint64_t(img.width) * std::uint64_t(img.height) * 8;
-    s.cpuBytes = clip_.bytes();
-    for (const auto& [name, f] : fields_) s.cpuBytes += f.field ? f.field->bytes() : 0;
+    s.cpuBytes = clip_->bytes();
+    for (const auto& [mesh, f] : fields_) s.cpuBytes += f.field ? f.field->bytes() : 0;
     return s;
 }
 

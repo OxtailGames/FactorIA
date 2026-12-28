@@ -36,11 +36,17 @@ inline constexpr int kCacheUpdates = 48;        // updates after which a page re
 inline constexpr float kVoxel = 0.25f;          // level 0; each level doubles it (windows of 32, 64, 128 and 256 m)
 inline constexpr float kRangeVoxels = 4.0f;     // the values of a page hold -4..4 voxels of its level
 inline constexpr float kBandVoxels = 4.0f;      // instances this close to a page are composed into it
-inline constexpr float kNearVoxels = 2.0f;      // a mesh this close to a page needs its field for near tracing there
 inline constexpr float kReachVoxels = 1.0f;     // a page exists when a surface can be this close to it
 inline constexpr std::uint32_t kNoField = 0xffffffffu;
 inline constexpr std::uint32_t kTerrainId = 0xffffu;
 inline constexpr std::uint32_t kNoId = 0xfffeu;
+// Word 29 of an instance's row: what stands for its shape. Away: a mesh whose field is not in the field buffer now, or a
+// row no mesh owns; the march does not read it (and never the field buffer), it steps by the pages there.
+inline constexpr std::uint32_t kInstanceBox = 0;
+inline constexpr std::uint32_t kInstanceField = 1;
+inline constexpr std::uint32_t kInstanceAway = 2;
+inline constexpr int kChangedBoxes = 32;       // boxes of one frame's changes kept apart for relighting
+inline constexpr float kSunReach = 64.0f;      // how far a change's shadow from the sun is followed
 
 // One mesh of the scene, handed over every frame it is part of the world.
 struct Source {
@@ -61,6 +67,7 @@ struct Ground {  // one terrain
 };
 
 struct Light {  // a point, spot or area light (an area light is a point at its centre)
+    std::uint64_t id = 0;  // the entity
     Vec3 position{0, 0, 0};
     float range = 1.0f;
     Vec3 color{0, 0, 0};  // linear, intensity included
@@ -81,20 +88,25 @@ struct Counts {
     int pages = 0;          // pages of the pool in use
     int updated = 0;        // pages composed this frame
     int pending = 0;        // table entries still waiting to be composed
-    int dropped = 0;        // surface pages left out this frame because the pool is full
+    int dropped = 0;        // surface pages waiting for room because the pool is full
     int unsettled = 0;      // pages whose lit points still change
     int instancesLost = 0;  // meshes over kMaxInstances
 };
 
 class ClipWorld {
 public:
-    ClipWorld();
+    // `maxPages`: the size of the pool (tests take a small one).
+    explicit ClipWorld(int maxPages = kMaxPages);
 
     // A frame: begin, add_* for everything that is there (what is not added again is taken out), set_lights, compose.
     void begin(const DVec3& origin, Vec3 eye);
     void add(const Source& s);
     void add_ground(const Ground& g, Vec3 albedo);
+    // Takes any number of lights: over kMaxLights those that matter most where the camera is stay, in the order of their
+    // ids whatever order they came in.
     void set_lights(std::span<const Light> lights, Vec3 sunDirection, Vec3 sunColor);
+    // What the lit points take from the sky: another value lights every page again.
+    void set_sky(std::uint64_t key);
     void compose(int maxPages = kPagesPerFrame);
     // Forgets everything (another scene).
     void clear();
@@ -117,7 +129,8 @@ public:
     Vec3 sun_direction() const { return sunDirection_; }  // toward the sun
     Vec3 sun_color() const { return sunColor_; }          // black: no sun
 
-    // The pages to light again this frame, at most `maxPages`: never lit first, then near levels. Each one counts as lit.
+    // The pages to light again this frame, at most `maxPages`: never lit first, then the longest without an update, a page
+    // far from the camera counting as more recently lit than a near one. Each one counts as lit.
     std::span<const CacheEntry> light_pages(int maxPages = kCachePagesPerFrame);
 
     Counts counts() const;
@@ -165,7 +178,11 @@ private:
     void write_header(int slot, bool complete);
     void page_lights(const Page& p, std::uint32_t* header) const;
     void release(int level, int entry);
+    void changed(const DVec3& lo, const DVec3& hi);  // a box whose content changed, for relight
+    void changed_light(const Light& l);
     void relight();
+    void retry_waiting();
+    void choose_lights(std::span<const Light> lights);
     float instance_distance(const Record& r, Vec3 local) const;
 
     DVec3 origin_;
@@ -180,9 +197,12 @@ private:
     std::vector<Light> lights_;
     Vec3 sunDirection_{0, 1, 0}, sunColor_{0, 0, 0};
 
-    std::vector<std::int32_t> table_;  // per entry: the pool slot, or -1
-    std::vector<std::uint8_t> dirty_;  // per entry
-    int dirtyCount_ = 0;
+    std::vector<std::int32_t> table_;       // per entry: the pool slot, or -1
+    std::vector<std::uint8_t> dirty_;       // per entry: 0 clean, 1 to compose, 2 waiting for room in the pool
+    std::vector<std::uint32_t> dirtyAt_;    // per entry: the frame it was first marked
+    int dirtyCount_ = 0, waiting_ = 0;
+    int maxPages_ = kMaxPages;
+    std::vector<std::pair<std::uint64_t, int>> levelOrder_[kLevels];  // scratch of compose: (turn, offset)
     std::int64_t windowPage_[kLevels][3] = {};
     bool windowSet_[kLevels] = {};
     Vec3 windowMin_[kLevels] = {};
@@ -197,9 +217,15 @@ private:
     std::vector<int> candidates_;                          // scratch of compose_page
     std::vector<std::pair<std::uint64_t, int>> litOrder_;  // scratch of light_pages: (turn, slot)
     std::uint64_t litClock_ = 0;
+    // What changed since the last relight: boxes (absolute) and the spheres of lights.
+    std::vector<std::pair<DVec3, DVec3>> boxes_;
+    std::vector<std::pair<DVec3, float>> spheres_;
+    bool relightAll_ = false;
+    std::uint64_t skyKey_ = 0;
+    std::vector<Light> chosen_;  // scratch of set_lights
+    std::vector<std::pair<float, int>> scores_;
     bool tableChanged_ = false, instancesChanged_ = false, lightsChanged_ = false;
-    bool sceneChanged_ = false;
-    int updated_ = 0, dropped_ = 0, lost_ = 0, unsettled_ = 0;
+    int updated_ = 0, lost_ = 0, unsettled_ = 0;
 };
 
 }  // namespace fa::render::soft
