@@ -154,7 +154,7 @@ void Editor::follow_moved_documents(const AssetMove& move) {
         if (const std::string now = to(model->path()); !now.empty()) model->open(now);
     };
     reopen(image_);
-    reopen(vector_.model);
+    reopen(vector_);
     reopen(music_.model);
     reopen(sound_.model);
     reopen(particle_.model);

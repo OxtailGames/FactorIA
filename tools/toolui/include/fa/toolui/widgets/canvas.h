@@ -308,6 +308,9 @@ public:
     virtual ~CanvasTool() = default;
     // A press of the main button at `at`. True: it is the tool's, and selects, moves and boxes nothing.
     virtual bool press(CanvasPoint at, std::uint8_t modifiers, int presses) = 0;
+    // Told before each drag(): the mods:: bits held at the last movement of the press (Shift keeps an axis, Alt draws
+    // from the centre...).
+    virtual void holding(std::uint8_t) {}
     // While a press it took goes on, and once when it is over (`ended`, or `cancelled` with nothing done).
     virtual void drag(CanvasPoint at, bool ended, bool cancelled) = 0;
     // A key; true: it is the tool's.

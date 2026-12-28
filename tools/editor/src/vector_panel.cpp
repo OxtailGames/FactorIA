@@ -1,1372 +1,816 @@
-// The Vector panel (Panels > Vector): an SVG as a canvas with a pen, node editing, shape tools and boolean buttons (the canvas is in
-// vector_canvas.cpp), a layer list of the groups and elements of the drawing, and an inspector. Everything it changes goes through
-// vector.* commands (vector_model.cpp), so the Console and an AI make the same edit, and each edit is ONE entry of the editor's undo stack.
+// The Vector panel: its tool bar, tools, action rows and status. The canvas is vector_panel_canvas.cpp; the layers and
+// the inspector are vector_panel_side.cpp.
+#include "vector_panel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <format>
-#include <functional>
-#include <set>
 
-#include "editor_internal.h"
-#include "inspector_model.h"
-#include "fa/core/fs.h"
-#include "fa/core/strings.h"
-#include "imgui_internal.h"
-#include "ui_backend.h"
+#include "fa/toolui/widgets/menus.h"
+#include "image_panel_parts.h"
 
 namespace fa::editor {
 
+using image_parts::button_of;
+using image_parts::note;
+using image_parts::push;
+using image_parts::row_of;
+using image_parts::sized;
+using image_parts::tick;
+using toolui::literal_text;
+using toolui::Text;
+using toolui::Ui;
+using toolui::operator""_k;
+
 namespace {
 
-constexpr float kToolsW = 112.0f;
-constexpr float kSideW = 320.0f;
-const char* kItemPayload = "FA_VECTOR_ITEM";
+constexpr std::size_t kMaxGuides = 64;  // the Snap popup lists them all
+constexpr float kToolsWidth = 112.0f;
 
-bool toggle_button(const char* label, bool on, ImVec2 size = ImVec2(0, 0)) {
-    if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-    const bool clicked = ImGui::Button(label, size);
-    if (on) ImGui::PopStyleColor();
-    return clicked;
+toolui::Layout column_of(float width = 0.0f) {
+    toolui::Layout l;
+    l.gap = toolui::Space::X2;
+    l.paddingX = toolui::Space::X4;
+    l.paddingY = toolui::Space::X4;
+    l.minHeight = 0.0f;
+    l.shrink = 0.0f;
+    if (width > 0.0f) l.width = width;
+    return l;
 }
 
-void eye_icon(ImDrawList* dl, ImVec2 c, bool on, bool hot) {
-    const ImU32 col =
-        on ? (hot ? IM_COL32(255, 255, 255, 255) : IM_COL32(210, 210, 215, 255)) : IM_COL32(110, 110, 118, 255);
-    dl->AddEllipse(c, ImVec2(6.5f, 4.0f), col, 0.0f, 16, 1.4f);
-    if (on)
-        dl->AddCircleFilled(c, 2.2f, col);
-    else
-        dl->AddLine(ImVec2(c.x - 6, c.y + 5), ImVec2(c.x + 6, c.y - 5), col, 1.4f);
+toolui::DropOption option_of(std::string key, Text name) {
+    toolui::DropOption o;
+    o.key = std::move(key);
+    o.name = std::move(name);
+    return o;
 }
 
-void lock_icon(ImDrawList* dl, ImVec2 c, bool on, bool hot) {
-    const ImU32 col =
-        on ? IM_COL32(240, 190, 90, 255) : (hot ? IM_COL32(190, 190, 195, 255) : IM_COL32(95, 95, 103, 255));
-    dl->AddRectFilled(ImVec2(c.x - 4.5f, c.y - 1), ImVec2(c.x + 4.5f, c.y + 5), col, 1.0f);
-    if (on)
-        dl->AddRect(ImVec2(c.x - 3, c.y - 6), ImVec2(c.x + 3, c.y + 0.5f), col, 3.0f, 0, 1.4f);
-    else
-        dl->AddLine(ImVec2(c.x + 3, c.y - 1), ImVec2(c.x + 3, c.y - 4), col, 1.4f);
+void dim_label(Ui& ui, std::string_view key, const Text& text) {
+    toolui::LabelProps p;
+    p.text = text;
+    p.dim = true;
+    toolui::label(ui, key, p);
 }
 
-std::string hex_of(const float c[4]) {
-    auto q = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "#%02x%02x%02x", q(c[0]), q(c[1]), q(c[2]));
-    return buf;
+toolui::NumberFieldResult field(Ui& ui, std::string_view key, Text name, double value, double min, double max,
+                                int decimals, float width = 90.0f, Text tip = {}, std::string unit = {}) {
+    toolui::NumberFieldProps p;
+    p.name = std::move(name);
+    p.value = value;
+    p.min = min;
+    p.max = max;
+    p.step = decimals == 0 ? 1.0 : 0.0;
+    p.decimals = decimals;
+    p.unit = std::move(unit);
+    p.tooltip = std::move(tip);
+    p.layout = sized(width);
+    return toolui::number_field(ui, key, p);
 }
 
-// "#rgb" or "#rrggbb" (any case) into 0..1 floats; false for a name, a url(#...) or "none".
-bool colour_of(const std::string& s, float out[4]) {
-    if (s.size() < 4 || s[0] != '#') return false;
-    auto hv = [](char c) {
-        return c >= '0' && c <= '9'
-                   ? c - '0'
-                   : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1));
-    };
-    int v[3] = {0, 0, 0};
-    if (s.size() == 4) {
-        for (int i = 0; i < 3; ++i) {
-            const int h = hv(s[std::size_t(i) + 1]);
-            if (h < 0) return false;
-            v[i] = h * 17;
-        }
-    } else if (s.size() == 7) {
-        for (int i = 0; i < 3; ++i) {
-            const int a = hv(s[std::size_t(i) * 2 + 1]), b = hv(s[std::size_t(i) * 2 + 2]);
-            if (a < 0 || b < 0) return false;
-            v[i] = a * 16 + b;
-        }
-    } else {
-        return false;
-    }
-    out[0] = float(v[0]) / 255.0f;
-    out[1] = float(v[1]) / 255.0f;
-    out[2] = float(v[2]) / 255.0f;
-    out[3] = 1.0f;
-    return true;
+// A label and its number field in a row of a popup.
+double row_field(Ui& ui, std::vector<std::pair<std::string, std::string>>& nodes, std::string_view key, std::string test,
+                 Text name, double value, double min, double max, int decimals, Text tip = {}) {
+    ui.row(std::string(key) + "-row", row_of());
+    dim_label(ui, "label", name);
+    if (!test.empty()) nodes.emplace_back(std::move(test), ui.child_id(key));
+    const toolui::NumberFieldResult r = field(ui, key, name, value, min, max, decimals, 90.0f, std::move(tip));
+    ui.close();
+    return r.changed ? r.value : value;
 }
 
-ImU32 colour_u32(const std::string& s, ImU32 fallback) {
-    float c[4];
-    if (!colour_of(s, c)) return fallback;
-    return IM_COL32(int(c[0] * 255 + 0.5f), int(c[1] * 255 + 0.5f), int(c[2] * 255 + 0.5f), 255);
-}
-
-Json refs_to_json(const std::vector<std::string>& refs) {
-    Json out = Json::array();
-    for (const std::string& r : refs) out.push_back(r);
-    return out;
-}
-
-std::string label_of(const VecItem& it) {
-    if (!it.id.empty()) return it.id;
-    return "<" + it.tag + ">";
-}
-
-struct ShapeParam {
-    const char* key;
-    const char* label;
-    double lo, hi, def;
-    bool integer;
-    const char* tip;
-};
-
-const std::vector<ShapeParam>& shape_params(const std::string& kind) {
-    static const std::vector<ShapeParam> star = {
-        {"radius", "Radius", 0.1, 5000, 30, false, "Distance from the centre to the tips."},
-        {"points", "Points", 3, 128, 5, true, "How many tips."},
-        {"innerRatio", "Inner ratio", 0.02, 0.98, 0.5, false, "The valleys' radius over the tips' radius."},
-        {"roundness", "Roundness", 0, 1, 0, false, "0 sharp corners, 1 fully rounded."},
-        {"rotation", "Rotation", -360, 360, -90, false, "Degrees; -90 points a tip up."}};
-    static const std::vector<ShapeParam> gear = {
-        {"radius", "Radius", 0.1, 5000, 30, false, "Distance from the centre to the tooth tips."},
-        {"teeth", "Teeth", 3, 128, 8, true, "How many teeth."},
-        {"depth", "Depth", 0, 2000, 6, false, "How tall a tooth is, in drawing units (default 0.2 of the radius)."},
-        {"toothWidth", "Tooth width", 0, 2000, 4, false,
-         "The width of a tooth at its tip, in drawing units (default 0.5 of the pitch)."},
-        {"hole", "Hole", 0, 5000, 9, false, "Radius of the centre hole; 0 for none (default 0.3 of the radius)."},
-        {"rotation", "Rotation", -360, 360, 0, false, "Degrees."}};
-    static const std::vector<ShapeParam> polygon = {
-        {"radius", "Radius", 0.1, 5000, 30, false, "Distance from the centre to the corners."},
-        {"sides", "Sides", 3, 128, 6, true, "How many sides."},
-        {"cornerRadius", "Corner radius", 0, 2000, 0, false, "A true circular fillet at the corners."},
-        {"rotation", "Rotation", -360, 360, 0, false, "Degrees."}};
-    static const std::vector<ShapeParam> arrow = {
-        {"shaftWidth", "Shaft width", 0.1, 2000, 6, false, "Width of the shaft."},
-        {"headLength", "Head length", 0.1, 2000, 14, false, "Length of the head."},
-        {"headWidth", "Head width", 0.1, 2000, 16, false, "Width of the head."},
-        {"curve", "Curve", -0.5, 0.5, 0, false,
-         "Bend as a fraction of the length; positive to the right of from -> to."}};
-    static const std::vector<ShapeParam> bubble = {
-        {"width", "Width", 1, 5000, 50, false, "Width of the box."},
-        {"height", "Height", 1, 5000, 30, false, "Height of the box."},
-        {"cornerRadius", "Corner radius", 0, 2000, 8, false, "Rounding of the box."},
-        {"tailWidth", "Tail width", 0.1, 2000, 10, false, "Width of the tail where it leaves the box."},
-        {"tailRoundness", "Tail roundness", 0, 1, 0.5, false, "0 a sharp tail, 1 a round tip."}};
-    static const std::vector<ShapeParam> none;
-    if (kind == "star") return star;
-    if (kind == "gear") return gear;
-    if (kind == "polygon") return polygon;
-    if (kind == "arrow") return arrow;
-    if (kind == "bubble") return bubble;
-    return none;
+// The selected nodes when they are all of one shape, else empty.
+std::vector<VectorNodeRef> nodes_of_one_shape(const VectorModel& m) {
+    const std::vector<VectorNodeRef>& sel = m.selected_nodes();
+    for (const VectorNodeRef& n : sel)
+        if (n.shape != sel[0].shape) return {};
+    return sel;
 }
 
 }  // namespace
 
-// ----------------------------------------------------------------------------------------------------------- document --
-VectorModel& Editor::vector_ensure_model() {
-    if (!vector_.model) {
-        vector_.model = std::make_unique<VectorModel>(projectDir_, [this](const std::string& name, const Json& args) {
-            CommandResult r = engine_->commands().call(name, args);
-            // a preview on text in memory (dryRun) writes nothing; the others change files the Project panel lists
-            if (!args.is_object() || !args.value("dryRun", false)) after_command(name, args, r);
-            return r;
-        });
-    }
-    return *vector_.model;
+std::string VectorPanel::node(const std::string& name) const {
+    for (const auto& [n, id] : nodes_)
+        if (n == name) return id;
+    return {};
 }
 
-bool Editor::open_vector_document(const std::string& rel) {
-    if (!engine_) return false;
-    vector_ensure_model();
-    VectorUi& u = vector_;
-    u.drag = VectorUi::Drag::None;
-    u.renaming.clear();
-    u.collapsed.clear();
-    const bool ok = u.model->open(rel);
-    u.openError = ok ? std::string() : u.model->error();
-    u.fitNext = true;
-    showVector_ = true;
-    focus_window("Vector");
-    if (!ok) notify("Cannot open " + rel + " in the Vector panel: " + u.model->error(), 2);
-    return ok;
-}
+bool VectorPanel::focused(const Ui& ui) const { return !root_.empty() && ui.focus().starts_with(root_); }
 
-bool Editor::open_vector_layer(const std::string& documentRel, const std::string& layer) {
-    if (!engine_) return false;
-    vector_ensure_model();
-    VectorUi& u = vector_;
-    u.drag = VectorUi::Drag::None;
-    u.renaming.clear();
-    u.collapsed.clear();
-    const bool ok = u.model->open_layer(documentRel, layer);
-    u.openError = ok ? std::string() : u.model->error();
-    u.fitNext = true;
-    showVector_ = true;
-    focus_window("Vector");
-    if (!ok) notify("Cannot open the svg layer in the Vector panel: " + u.model->error(), 2);
-    return ok;
-}
+void VectorPanel::declare(Ui& ui, const VectorHost& host) {
+    nodes_.clear();
+    if (!host.model) return;
+    VectorModel& m = *host.model;
+    model_ = &m;
+    host_ = &host;
+    pictures_[0].collect();
+    pictures_[1].collect();
+    root_ = ui.child_id("vector");
 
-void Editor::vector_close_document() {
-    if (vector_.model) vector_.model->close();
-    vector_.drag = VectorUi::Drag::None;
-}
-
-void Editor::vector_release_textures() {
-    VectorUi& u = vector_;
-    if (u.picture.image || u.picture.view) ui::destroy_texture(u.picture.image, u.picture.view);
-    for (const VectorUi::Dead& d : u.graveyard) ui::destroy_texture(d.image, d.view);
-    u.picture = VectorTexture{};
-    u.graveyard.clear();
-}
-
-void Editor::vector_save() {
-    VectorUi& u = vector_;
-    if (!u.model || !u.model->is_open()) return;
-    if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving the drawing.", 1);
-        return;
-    }
-    const VectorEditOutcome out = u.model->save();
-    if (!out.ok)
-        notify(out.error, 2);
-    else
-        project_files_changed();
-}
-
-void Editor::vector_edited(const VectorEditOutcome& out) {
-    VectorUi& u = vector_;
-    if (!out.ok) {
-        notify(out.error, 1);
-        return;
-    }
-    if (out.step <= 0 || !u.model) return;
-    undo_.push_back(Json::object({{"$vector", Json::object({{"step", out.step}})}}));
-    redo_.clear();
-    lastEditKey_.clear();
-    vector_collect_steps();
-}
-
-void Editor::vector_collect_steps() {
-    if (!vector_.model) return;
-    std::set<int> keep;
-    for (const auto* stack : {&undo_, &redo_})
-        for (const Json& e : *stack)
-            if (e.is_object() && e.contains("$vector") && e["$vector"].is_object() && e["$vector"].value("step", 0) > 0)
-                keep.insert(e["$vector"]["step"].get<int>());
-    vector_.model->retain_steps(keep);
-}
-
-void Editor::vector_apply_undo(const Json& entry, bool forward) {
-    VectorUi& u = vector_;
-    const int id = entry["$vector"].value("step", 0);
-    if (!u.model || !u.model->step(id)) {
-        notify("That vector edit is no longer remembered.", 1);
-        return;
-    }
-    const std::string doc = u.model->step_document(id);
-    const std::string layer = u.model->step_layer(id);
-    if (!doc.empty() && (doc != u.model->path() || layer != u.model->layer())) {
-        if (layer.empty())
-            open_vector_document(doc);
-        else
-            open_vector_layer(doc, layer);
-    }
-    if (!u.model->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the vector edit: " + u.model->status(), 2);
-        return;
-    }
-    (forward ? undo_ : redo_).push_back(entry);
-    project_files_changed();
-}
-
-// ---------------------------------------------------------------------------------------------------------- the panel --
-void Editor::draw_vector_panel() {
-    VectorUi& u = vector_;
-    ImGui::SetNextWindowPos(ImVec2(180, 80), ImGuiCond_FirstUseEver);
-    if (!begin_panel("vector", "Vector")) {
-        u.focused = false;
-        ImGui::End();
-        return;
-    }
-    u.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    for (std::size_t i = 0; i < u.graveyard.size();) {
-        if (u.graveyard[i].frame + 4 < uiFrame_) {
-            ui::destroy_texture(u.graveyard[i].image, u.graveyard[i].view);
-            u.graveyard.erase(u.graveyard.begin() + long(i));
+    toolui::NodeDesc root;
+    root.role = toolui::Role::Group;
+    root.name = "editor.vector.title"_k;
+    root.layout.grow = 1.0f;
+    root.layout.minHeight = 0.0f;
+    root.layout.minWidth = 0.0f;
+    root.input.shortcutScope = true;
+    ui.open("vector", root);
+    toolbar(ui, host);
+    if (!m.is_open() || !m.valid()) {
+        cancel_gesture(m);
+        toolui::Layout column = column_of();
+        column.grow = 1.0f;
+        column.shrink = 1.0f;
+        column.gap = toolui::Space::X6;
+        ui.scroll("closed", column);
+        if (!m.is_open()) {
+            note(ui, "empty", "editor.vector.empty"_k);
+            note(ui, "layer", "editor.vector.emptyLayer"_k);
+            if (!view_.openError.empty()) note(ui, "error", literal_text(view_.openError), false);
         } else {
-            ++i;
+            note(ui, "invalid", "editor.vector.invalid"_k, false);
+            note(ui, "error", literal_text(m.error()), false);
+            note(ui, "fix", "editor.vector.invalidFix"_k);
+        }
+        ui.close();
+        canvasId_.clear();
+        schedule_picture(ui, host);
+    } else {
+        if (!host.editable) {
+            ui.row("playing", row_of(true));
+            note(ui, "text", "editor.vector.playing"_k);
+            ui.close();
+        }
+        toolui::Layout body;
+        body.direction = toolui::Direction::Row;
+        body.grow = 1.0f;
+        body.minHeight = 0.0f;
+        ui.row("body", body);
+        tools(ui, host);
+        toolui::Layout middle;
+        middle.grow = 1.0f;
+        middle.minWidth = 0.0f;
+        middle.minHeight = 0.0f;
+        ui.column("middle", middle);
+        actions(ui, host);
+        if (view_.tool == VectorTool::Node) node_actions(ui, host);
+        canvas(ui, host);
+        status(ui, host);
+        ui.close();
+        side(ui, host);
+        ui.close();
+    }
+    ui.close();
+    if (wantsCanvas_ && !canvasId_.empty()) {
+        wantsCanvas_ = false;
+        ui.set_focus(canvasId_);
+        ui.invalidate();
+    }
+    host_ = nullptr;
+}
+
+bool VectorPanel::update(Ui& ui, const VectorHost& host) {
+    static_cast<void>(ui);
+    if (!host.model) return false;
+    VectorModel& m = *host.model;
+    model_ = &m;
+    bool changed = take_picture();
+    if (!m.is_open()) return changed;
+    // the files on disk: the drawing may have been written by the Console, an AI or the Image panel
+    const std::uint64_t files = host.filesRevision ? host.filesRevision() : 0;
+    const bool look = !host.filesRevision || !filesLooked_ || files != filesSeen_;
+    if (look && !drag_busy() && !m.previewing() && !m.pen().active) {
+        filesSeen_ = files;
+        filesLooked_ = true;
+        if (m.poll_external()) {
+            m.set_status("The file changed on disk and was read again.");
+            changed = true;
         }
     }
-    VectorModel& m = vector_ensure_model();
-    if (!m.is_open()) {
-        draw_vector_toolbar(m);
-        ImGui::Spacing();
-        ImGui::TextDisabled("Open a drawing (*.svg) from the list above, or double click one in the Project panel.");
-        ImGui::TextDisabled(
-            "An svg layer of an image document opens here from the Image panel (Edit in Vector panel).");
-        if (!u.openError.empty()) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", u.openError.c_str());
-        ImGui::End();
-        return;
-    }
-    // The files may have changed behind our back (the Console, an AI, the Image panel): look a few times a second.
-    if (u.drag == VectorUi::Drag::None && !m.previewing() && !m.pen().active && files_due(u.lastPoll, u.seen, 0.33)) {
-        if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
-    }
-    draw_vector_toolbar(m);
-    if (!m.valid()) {
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "This drawing does not load:");
-        ImGui::TextWrapped("%s", m.error().c_str());
-        ImGui::TextDisabled("Fix it with the Console (fs.edit, vector.set_path) or an editor, then Reload.");
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit)
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1), "The game is running: stop it to edit the drawing.");
+    return changed;
+}
 
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float sideW = std::min(kSideW, std::max(230.0f, avail.x * 0.32f));
-    const float centerW = std::max(100.0f, avail.x - kToolsW - sideW - ImGui::GetStyle().ItemSpacing.x * 2);
-    ImGui::BeginChild("##vectools", ImVec2(kToolsW, avail.y), false);
-    draw_vector_tools(m);
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##vecc", ImVec2(centerW, avail.y), false, ImGuiWindowFlags_NoScrollbar);
-    draw_vector_actions(m);
+void VectorPanel::idle(const VectorHost& host) {
+    if (!host.model) return;
+    cancel_gesture(*host.model);
+    if (!previewing_.empty()) {
+        host.model->cancel_preview();
+        previewing_.clear();
+    }
+}
+
+void VectorPanel::opened(VectorModel& model, bool ok) {
+    reset_drag();
+    newOpen_.clear();
+    snapOpen_.clear();
+    actionOpen_.clear();
+    paintOpen_.clear();
+    previewing_.clear();
+    layerSelection_.clear();
+    layerSelectionSeen_ = 0;
+    openGroups_ = {};
+    hoverRef_.clear();
+    hot_.clear();
+    svgCopy_.reset();
+    renderer_.reset();
+    uploading_ = {};
+    pictures_[0].clear();
+    pictures_[1].clear();
+    asked_ = false;
+    viewChangedAt_ = -1;
+    seenRevision_ = seenSelection_ = 0;
+    filesLooked_ = false;
+    view_.fitNext = true;
+    view_.openError = ok ? std::string() : model.error();
+    model_ = &model;
+    changed();
+}
+
+void VectorPanel::forget_project() {
+    if (model_) opened(*model_, true);
+    model_ = nullptr;
+    reset_shapes();
+    view_ = VectorViewState{};
+    nodes_.clear();
+    canvasId_.clear();
+    root_.clear();
+}
+
+// ------------------------------------------------------------------------------------------------------------ tool bar
+void VectorPanel::toolbar(Ui& ui, const VectorHost& host) {
+    VectorModel& m = *host.model;
+    ui.row("toolbar", row_of(true));
+    const std::string area = ui.child_id("");
     {
-        const float statusH = ImGui::GetTextLineHeightWithSpacing() + 6;
-        ImVec2 canvas = ImGui::GetContentRegionAvail();
-        canvas.y = std::max(60.0f, canvas.y - statusH - ImGui::GetStyle().ItemSpacing.y);
-        draw_vector_canvas(m, canvas);
-        std::string line = m.status();
-        if (u.mouseInside)
-            line += (line.empty() ? "" : "   |   ") + std::format("x {:.1f} y {:.1f}", u.mouse.x, u.mouse.y);
-        VecRect b;
-        if (m.selection_bounds(b, false))
-            line += std::format("   |   {} selected, {:.1f} x {:.1f}", m.selection().size(), b.width(), b.height());
-        line += std::format("   |   {}%   |   read {:.1f} ms, draw {:.1f} ms", int(std::lround(u.zoom * 100)),
-                            m.last_scene_ms(), m.last_raster_ms());
-        ImGui::TextDisabled("%s", line.c_str());
+        const std::vector<std::string> docs = host.documents ? host.documents() : std::vector<std::string>{};
+        std::vector<toolui::DropOption> items;
+        items.reserve(docs.size() + 1);
+        if (!m.is_open()) items.push_back(option_of("", "editor.vector.bar.openNone"_k));
+        for (const std::string& d : docs) items.push_back(option_of(d, literal_text(d)));
+        toolui::DropDownProps open;
+        open.name = "editor.vector.bar.open"_k;
+        open.options = items;
+        open.value = m.is_open() ? m.path() : std::string();
+        open.tooltip = docs.empty() ? Text("editor.vector.bar.openNoFiles"_k) : Text("editor.vector.bar.openTip"_k);
+        open.layout = sized(220.0f);
+        open.layout.shrink = 1.0f;
+        track("vec:open", area + "open");
+        const toolui::DropDownResult r = toolui::drop_down(ui, "open", open);
+        if (r.value != open.value && !r.value.empty() && host.open) {
+            host.open(r.value);
+            ui.invalidate();
+        }
     }
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##vecside", ImVec2(sideW, avail.y), false);
-    draw_vector_side(m);
-    ImGui::EndChild();
-    ImGui::End();
+    if (push(ui, nodes_, "new", "vec:new",
+             button_of("editor.vector.bar.new"_k, "editor.vector.bar.newTip"_k, host.editable,
+                       "editor.vector.playingShort"_k))) {
+        newOpen_ = newOpen_.empty() ? area + "new" : std::string();
+        ui.invalidate();
+    }
+    new_drawing(ui, host, area + "new");
+    if (m.is_open()) {
+        const bool can = host.editable && m.valid();
+        const Text why = host.editable ? Text("editor.vector.invalidShort"_k) : Text("editor.vector.playingShort"_k);
+        const Text save = m.is_layer() ? Text("editor.vector.bar.saveBake"_k) : Text("editor.vector.bar.save"_k);
+        if (push(ui, nodes_, "save", "vec:save", button_of(save, "editor.vector.bar.saveTip"_k, can, why)) &&
+            host.save)
+            host.save();
+        if (push(ui, nodes_, "reload", "vec:reload",
+                 button_of("editor.vector.bar.reload"_k, "editor.vector.bar.reloadTip"_k))) {
+            cancel_gesture(m);
+            m.reload();
+            changed();
+            ui.invalidate();
+        }
+        if (m.is_layer() && push(ui, nodes_, "to-image", "vec:to_image",
+                                 button_of("editor.vector.bar.toImage"_k, "editor.vector.bar.toImageTip"_k)) &&
+            host.openImage)
+            host.openImage(m.path(), m.layer());
+    }
+    if (m.is_open() && m.valid()) {
+        if (push(ui, nodes_, "fit", "vec:fit", button_of("editor.vector.bar.fit"_k, "editor.vector.bar.fitTip"_k))) {
+            view_.canvas.request = toolui::CanvasRequest::Fit;
+            view_.fitNext = true;
+            wantsCanvas_ = true;
+            changed();
+            ui.invalidate();
+        }
+        if (push(ui, nodes_, "actual", "vec:zoom100",
+                 button_of("editor.vector.bar.actual"_k, "editor.vector.bar.actualTip"_k))) {
+            zoom_to(1.0);
+            wantsCanvas_ = true;
+            ui.invalidate();
+        }
+        track("vec:zoom", area + "zoom");
+        const toolui::NumberFieldResult z =
+            field(ui, "zoom", "editor.vector.bar.zoom"_k, std::round(view_.canvas.zoomX * 100.0),
+                  kVectorMinZoom * 100.0, kVectorMaxZoom * 100.0, 0, 76.0f, "editor.vector.bar.zoomTip"_k, "%");
+        if (z.changed) {
+            zoom_to(z.value / 100.0);
+            ui.invalidate();
+        }
+        const auto option = [&](std::string_view key, const char* test, Text name, Text tip, bool& value) {
+            track(test, area + std::string(key));
+            const bool now = tick(ui, key, std::move(name), std::move(tip), value);
+            if (now != value) {
+                value = now;
+                changed();
+                ui.invalidate();
+            }
+        };
+        option("checker", "vec:checker", "editor.vector.bar.checker"_k, "editor.vector.bar.checkerTip"_k,
+               view_.checker);
+        option("grid", "vec:snap:grid", "editor.vector.snap.grid"_k, "editor.vector.snap.gridTip"_k, m.snapping.grid);
+        option("points", "vec:snap:points", "editor.vector.snap.points"_k, "editor.vector.snap.pointsTip"_k,
+               m.snapping.points);
+        option("guides", "vec:snap:guides", "editor.vector.snap.guides"_k, "editor.vector.snap.guidesTip"_k,
+               m.snapping.guides);
+        if (push(ui, nodes_, "snap", "vec:snap",
+                 button_of("editor.vector.snap.snap"_k, "editor.vector.snap.snapTip"_k))) {
+            snapOpen_ = snapOpen_.empty() ? area + "snap" : std::string();
+            ui.invalidate();
+        }
+        snap_popup(ui, host, area + "snap");
+    }
+    ui.close();
 }
 
-// -------------------------------------------------------------------------------------------------------------- toolbar --
-void Editor::draw_vector_toolbar(VectorModel& m) {
-    VectorUi& u = vector_;
-    const bool editable = play_ == PlayState::Edit;
-    std::vector<std::string> files;
-    for (const BrowserFile& f : projBrowser_.listing.files)
-        if (ends_with(f.path, ".svg")) files.push_back(f.path);
-    std::sort(files.begin(), files.end());
-    const std::string current = m.is_open() ? m.title() : std::string();
-    ImGui::SetNextItemWidth(280);
-    if (ImGui::BeginCombo("##vecdoc", current.empty() ? "Open a drawing..." : current.c_str())) {
-        for (const std::string& f : files) {
-            if (ImGui::Selectable(f.c_str(), !m.is_layer() && f == m.path())) open_vector_document(f);
-            at_track("vec:doc:" + f);
+void VectorPanel::new_drawing(Ui& ui, const VectorHost& host, const std::string& anchor) {
+    if (newOpen_.empty()) return;
+    toolui::PopoverProps p;
+    p.name = "editor.vector.bar.newTitle"_k;
+    p.anchor = anchor;
+    const toolui::PopoverResult r = toolui::popover(ui, "new-pop", p, [&] {
+        note(ui, "title", "editor.vector.bar.newTitle"_k, false);
+        toolui::TextFieldProps name;
+        name.name = "editor.vector.bar.newName"_k;
+        name.value = view_.newDocName;
+        name.layout = sized(200.0f);
+        name.reportsEdits = false;
+        track("vec:new:name", ui.child_id("name"));
+        const toolui::TextFieldResult typed = toolui::text_field(ui, "name", name);
+        view_.newDocName = typed.value;
+        view_.newDocSize = static_cast<int>(std::clamp(
+            row_field(ui, nodes_, "size", "vec:new:size", "editor.vector.bar.newSize"_k, view_.newDocSize, 1, 8192, 0),
+            1.0, 8192.0));
+        note(ui, "path",
+             Text("editor.vector.bar.newPath"_k, Json{{"name", view_.newDocName}, {"size", view_.newDocSize}}));
+        const bool create = push(ui, nodes_, "create", "vec:new:create",
+                                 button_of("editor.vector.bar.create"_k, {}, host.editable && !view_.newDocName.empty(),
+                                           "editor.vector.playingShort"_k));
+        if ((create || typed.submitted) && host.editable && !view_.newDocName.empty() && host.create) {
+            host.create(view_.newDocName, view_.newDocSize);
+            newOpen_.clear();
+            ui.invalidate();
         }
-        if (files.empty()) ImGui::TextDisabled("No *.svg in the project yet. Use New.");
-        ImGui::EndCombo();
-    }
-    at_track("vec:open");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The drawings (*.svg) of the project. A double click in the Project panel opens one too.");
-    ImGui::SameLine();
-    if (ImGui::Button("New...")) ImGui::OpenPopup("##vecnew");
-    at_track("vec:new");
-    if (ImGui::BeginPopup("##vecnew")) {
-        ImGui::TextUnformatted("New drawing (an empty SVG)");
-        ImGui::SetNextItemWidth(220);
-        ImGui::InputText("Name", &u.newDocName);
-        ImGui::SetNextItemWidth(120);
-        ImGui::InputInt("Size", &u.newDocSize);
-        u.newDocSize = std::clamp(u.newDocSize, 1, 8192);
-        ImGui::TextDisabled("assets/%s.svg, viewBox 0 0 %d %d", u.newDocName.c_str(), u.newDocSize, u.newDocSize);
-        if (ImGui::Button("Create") && editable && !u.newDocName.empty()) {
-            const std::string path = "assets/" + u.newDocName + ".svg";
-            const std::string size = std::to_string(u.newDocSize);
-            const std::string text = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + size + " " + size +
-                                     "\" width=\"" + size + "\" height=\"" + size + "\">\n</svg>\n";
-            const Json args = Json::object({{"path", path}, {"content", text}});
-            const CommandResult r = engine_->commands().call("fs.write", args);
-            after_command("fs.write", args, r);
-            if (r.ok) {
-                open_vector_document(path);
-                ImGui::CloseCurrentPopup();
-            } else {
-                notify("fs.write: " + command_error_text(r.error), 2);
-            }
-        }
-        at_track("vec:new:create");
-        if (agent_listening())  // fs.write replaces a file that is there
-            agent_replaces(fs::exists(projectDir_ + "/assets/" + u.newDocName + ".svg"));
-        ImGui::EndPopup();
-    }
-    if (!m.is_open()) return;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!editable || !m.valid());
-    if (ImGui::Button(m.is_layer() ? "Save + bake" : "Save")) vector_save();
-    at_track("vec:save");
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(m.is_layer() ? "Bakes the image document's PNG from this layer (image.save), like the "
-                                         "command. Ctrl+S while this panel has the keyboard.\n"
-                                         "Every edit is already written to the layer."
-                                       : "Every edit is written to the file as you make it, like the vector.* commands "
-                                         "do; there is nothing left to save.");
-    ImGui::SameLine();
-    if (ImGui::Button("Reload")) {
-        m.reload();
-        u.drag = VectorUi::Drag::None;
-    }
-    at_track("vec:reload");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reads the file again; the undo steps stay.");
-    if (m.is_layer()) {
-        ImGui::SameLine();
-        if (ImGui::Button("Image panel")) open_image_document(m.path());
-        at_track("vec:to_image");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the image document this layer belongs to.");
-    }
-    ImGui::SameLine(0, 24);
-    if (ImGui::Button("Fit")) u.fitNext = true;
-    at_track("vec:fit");
-    ImGui::SameLine();
-    if (ImGui::Button("1:1")) {
-        const ImVec2 mid(u.canvasX + u.canvasW * 0.5f, u.canvasY + u.canvasH * 0.5f);
-        const VecPoint at = vector_from_screen(mid);
-        const VecRect cv = m.scene().canvas;
-        u.zoom = 1.0f;
-        u.panX = (mid.x - u.canvasX) - float(at.x - cv.x0) * u.zoom;
-        u.panY = (mid.y - u.canvasY) - float(at.y - cv.y0) * u.zoom;
-        u.fitNext = false;
-    }
-    at_track("vec:zoom100");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(60);
-    int pct = int(std::lround(u.zoom * 100));
-    if (ImGui::InputInt("##veczoom", &pct, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
-        const ImVec2 mid(u.canvasX + u.canvasW * 0.5f, u.canvasY + u.canvasH * 0.5f);
-        const VecPoint at = vector_from_screen(mid);
-        const VecRect cv = m.scene().canvas;
-        u.zoom = std::clamp(float(pct) / 100.0f, 0.02f, 256.0f);
-        u.panX = (mid.x - u.canvasX) - float(at.x - cv.x0) * u.zoom;
-        u.panY = (mid.y - u.canvasY) - float(at.y - cv.y0) * u.zoom;
-        u.fitNext = false;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Zoom in percent (1 drawing unit = 1 pixel at 100%%). The wheel zooms around the pointer; "
-                          "the middle button, Space + drag or Shift + wheel pans.");
-    ImGui::SameLine(0, 2);
-    ImGui::TextDisabled("%%");
-    ImGui::SameLine(0, 16);
-    ImGui::Checkbox("Grid", &m.snapping.grid);
-    at_track("vec:snap:grid");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Snap to a grid of the size set in Snap...; the grid lines show while this is on.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Points", &m.snapping.points);
-    at_track("vec:snap:points");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Snap to the nodes, bounding-box corners and centres of the other shapes and to the canvas "
-                          "corners and centre. A point wins over the grid and the guides.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Guides", &m.snapping.guides);
-    at_track("vec:snap:guides");
-    ImGui::SameLine();
-    if (ImGui::Button("Snap...")) ImGui::OpenPopup("##vecsnap");
-    at_track("vec:snap");
-    if (ImGui::BeginPopup("##vecsnap")) {
-        float gs = float(m.snapping.gridSize);
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::InputFloat("Grid size", &gs, 1.0f, 10.0f, "%.2f")) m.snapping.gridSize = std::max(0.01, double(gs));
-        at_track("vec:snap:size");
-        ImGui::TextDisabled("in drawing units");
-        ImGui::Separator();
-        ImGui::TextUnformatted("Guides");
-        double g = u.newGuide;
-        ImGui::SetNextItemWidth(100);
-        if (ImGui::InputDouble("##guidepos", &g, 0, 0, "%.2f")) u.newGuide = g;
-        at_track("vec:guide:pos");
-        ImGui::SameLine();
-        if (ImGui::Button("Vertical")) m.guidesX.push_back(u.newGuide);
-        at_track("vec:guide:x");
-        ImGui::SameLine();
-        if (ImGui::Button("Horizontal")) m.guidesY.push_back(u.newGuide);
-        at_track("vec:guide:y");
-        for (std::size_t i = 0; i < m.guidesX.size(); ++i) {
-            ImGui::PushID(int(i));
-            ImGui::Text("x = %.2f", m.guidesX[i]);
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Remove")) {
-                m.guidesX.erase(m.guidesX.begin() + long(i));
-                ImGui::PopID();
-                break;
-            }
-            ImGui::PopID();
-        }
-        for (std::size_t i = 0; i < m.guidesY.size(); ++i) {
-            ImGui::PushID(int(i) + 10000);
-            ImGui::Text("y = %.2f", m.guidesY[i]);
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Remove")) {
-                m.guidesY.erase(m.guidesY.begin() + long(i));
-                ImGui::PopID();
-                break;
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndPopup();
-    }
+    });
+    if (r.closed) newOpen_.clear();
 }
 
-// ------------------------------------------------------------------------------------------------------------------ tools --
-void Editor::draw_vector_tools(VectorModel& m) {
-    VectorUi& u = vector_;
-    const bool editable = play_ == PlayState::Edit;
-    ImGui::BeginDisabled(!editable);
-    static const char* kHotkeys[] = {"V", "A", "P", "R", "O", "L", "S"};
-    int k = 0;
-    for (VectorTool t : vector_tools()) {
-        const std::string label = std::string(vector_tool_name(t)) + "  " + kHotkeys[k++];
-        if (t == VectorTool::Pen) ImGui::Separator();
-        if (toggle_button(label.c_str(), u.tool == t, ImVec2(kToolsW - 8, 0))) {
-            if (m.pen().active) {
-                if (m.pen_can_finish())
-                    vector_edited(m.pen_finish(false));
-                else
-                    m.pen_cancel();
+void VectorPanel::snap_popup(Ui& ui, const VectorHost& host, const std::string& anchor) {
+    if (snapOpen_.empty()) return;
+    VectorModel& m = *host.model;
+    toolui::PopoverProps p;
+    p.name = "editor.vector.snap.snapTitle"_k;
+    p.anchor = anchor;
+    const toolui::PopoverResult r = toolui::popover(ui, "snap-pop", p, [&] {
+        const double size = row_field(ui, nodes_, "size", "vec:snap:size", "editor.vector.snap.gridSize"_k,
+                                      m.snapping.gridSize, 0.01, 1e6, 2, "editor.vector.snap.gridSizeTip"_k);
+        if (size != m.snapping.gridSize) {
+            m.snapping.gridSize = size;
+            changed();
+        }
+        view_.newGuide = row_field(ui, nodes_, "guide", "vec:guide:pos", "editor.vector.snap.guideAt"_k, view_.newGuide,
+                                   -1e7, 1e7, 2);
+        ui.row("add", row_of());
+        const bool room = m.guidesX.size() + m.guidesY.size() < kMaxGuides;
+        const auto add = [&](std::string_view key, const char* test, Text name, std::vector<double>& list) {
+            if (push(ui, nodes_, key, test, button_of(std::move(name), {}, room))) {
+                list.push_back(view_.newGuide);
+                changed();
+                ui.invalidate();
             }
-            u.tool = t;
-        }
-        at_track(std::string("vec:tool:") + vector_tool_name(t));
-        if (ImGui::IsItemHovered()) {
-            switch (t) {
-                case VectorTool::Select:
-                    ImGui::SetTooltip(
-                        "Click a shape, drag a box to select several (Shift adds), drag to move, drag a handle of the "
-                        "box to scale, outside a corner to rotate. Double click a group to go into it.");
+        };
+        add("x", "vec:guide:x", "editor.vector.snap.vertical"_k, m.guidesX);
+        add("y", "vec:guide:y", "editor.vector.snap.horizontal"_k, m.guidesY);
+        ui.close();
+        toolui::Layout list;
+        list.gap = toolui::Space::X2;
+        list.maxHeight = 200.0f;
+        ui.scroll("list", list);
+        const auto guides = [&](const char* axis, std::vector<double>& values) {
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                ui.row(std::string(axis) + std::to_string(i), row_of());
+                char value[32];
+                std::snprintf(value, sizeof value, "%.2f", values[i]);
+                dim_label(ui, "at",
+                          axis[0] == 'x' ? Text("editor.vector.snap.guideX"_k, Json{{"value", value}})
+                                         : Text("editor.vector.snap.guideY"_k, Json{{"value", value}}));
+                const bool remove = push(ui, nodes_, "remove", std::string("vec:guide:remove:") + axis + std::to_string(i),
+                                         button_of("editor.vector.snap.removeGuide"_k,
+                                                   "editor.vector.snap.removeGuideTip"_k));
+                ui.close();
+                if (remove) {
+                    values.erase(values.begin() + static_cast<std::ptrdiff_t>(i));
+                    changed();
+                    ui.invalidate();
                     break;
-                case VectorTool::Node:
-                    ImGui::SetTooltip("Edit the nodes of the selected shape: drag anchors and handles, double click a "
-                                      "segment to add a node, double click a node to switch corner and smooth. Alt "
-                                      "while dragging a handle breaks the link between the two.");
-                    break;
-                case VectorTool::Pen:
-                    ImGui::SetTooltip(
-                        "Click for a corner, drag for a curve, click the first node to close. Enter or a double click "
-                        "ends an open path, Esc drops it. A click on the end of the selected open path continues it.");
-                    break;
-                case VectorTool::Rectangle:
-                    ImGui::SetTooltip("Drag a box. Shift makes a square, Alt draws from the centre.");
-                    break;
-                case VectorTool::Ellipse:
-                    ImGui::SetTooltip("Drag a box. Shift makes a circle, Alt draws from the centre.");
-                    break;
-                case VectorTool::Line:
-                    ImGui::SetTooltip("Drag from one end to the other. Shift snaps the angle to 45 degrees.");
-                    break;
-                case VectorTool::Shape:
-                    ImGui::SetTooltip(
-                        "Drag out a parametric shape (vector.shape): its parameters stay editable in the inspector.");
-                    break;
+                }
             }
-        }
-    }
-    ImGui::EndDisabled();
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::TextDisabled("New shapes");
-    float fill[4];
-    if (!colour_of(m.style.fill, fill)) {
-        fill[0] = fill[1] = fill[2] = 0.5f;
-        fill[3] = 1;
-    }
-    ImGui::SetNextItemWidth(kToolsW - 8);
-    if (ImGui::ColorEdit3("##newfill", fill, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel))
-        m.style.fill = hex_of(fill);
-    at_track("vec:newfill");
-    ImGui::SameLine();
-    ImGui::TextDisabled("Fill");
-    float stroke[4];
-    if (!colour_of(m.style.stroke, stroke)) {
-        stroke[0] = stroke[1] = stroke[2] = 0.1f;
-        stroke[3] = 1;
-    }
-    if (ImGui::ColorEdit3("##newstroke", stroke, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
-        m.style.stroke = hex_of(stroke);
-        m.style.useStroke = true;
-    }
-    at_track("vec:newstroke");
-    ImGui::SameLine();
-    ImGui::Checkbox("Line", &m.style.useStroke);
-    at_track("vec:newstroke:use");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Give new closed shapes an outline. Open paths and lines always have a stroke.");
-    float sw = float(m.style.strokeWidth);
-    ImGui::SetNextItemWidth(kToolsW - 8);
-    if (ImGui::DragFloat("##newsw", &sw, 0.1f, 0.1f, 200.0f, "%.1f")) m.style.strokeWidth = std::max(0.1f, sw);
-    at_track("vec:newstroke:width");
-    if (!m.palette().empty()) {
-        ImGui::TextDisabled("Palette");
-        int col = 0;
-        for (const std::string& hex : m.palette()) {
-            ImGui::PushID(hex.c_str());
-            float c[4];
-            colour_of(hex, c);
-            if (ImGui::ColorButton("##sw", ImVec4(c[0], c[1], c[2], 1), ImGuiColorEditFlags_NoTooltip, ImVec2(16, 16)))
-                m.style.fill = hex;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (new shapes' fill)", hex.c_str());
-            ImGui::PopID();
-            if (++col % 5 != 0) ImGui::SameLine(0, 2);
-        }
-        if (col % 5 != 0) ImGui::NewLine();
-    }
-    if (u.tool == VectorTool::Shape) {
-        ImGui::Spacing();
-        ImGui::TextDisabled("Shape");
-        ImGui::SetNextItemWidth(kToolsW - 8);
-        if (ImGui::BeginCombo("##shapekind", u.shapeKind.c_str())) {
-            for (const char* kind : {"star", "gear", "polygon", "arrow", "bubble", "ribbon"})
-                if (ImGui::Selectable(kind, u.shapeKind == kind)) u.shapeKind = kind;
-            ImGui::EndCombo();
-        }
-        at_track("vec:shapekind");
-    }
+        };
+        guides("x", m.guidesX);
+        guides("y", m.guidesY);
+        ui.close();
+    });
+    if (r.closed) snapOpen_.clear();
 }
 
-// ----------------------------------------------------------------------------------------------------------------- actions --
-void Editor::draw_vector_actions(VectorModel& m) {
-    VectorUi& u = vector_;
-    const bool editable = play_ == PlayState::Edit && m.valid();
+// ------------------------------------------------------------------------------------------------------------ tools
+void VectorPanel::tools(Ui& ui, const VectorHost& host) {
+    VectorModel& m = *host.model;
+    toolui::Layout l = column_of(kToolsWidth);
+    ui.scroll("tools", l);
+    const std::string area = ui.child_id("");
+    struct Entry {
+        VectorTool tool;
+        Text name, tip;
+        toolui::UiKey key;
+    };
+    const Entry entries[] = {
+        {VectorTool::Select, "editor.vector.tool.select"_k, "editor.vector.tool.selectTip"_k, toolui::UiKey::V},
+        {VectorTool::Node, "editor.vector.tool.node"_k, "editor.vector.tool.nodeTip"_k, toolui::UiKey::A},
+        {VectorTool::Pen, "editor.vector.tool.pen"_k, "editor.vector.tool.penTip"_k, toolui::UiKey::P},
+        {VectorTool::Rectangle, "editor.vector.tool.rectangle"_k, "editor.vector.tool.rectangleTip"_k,
+         toolui::UiKey::R},
+        {VectorTool::Ellipse, "editor.vector.tool.ellipse"_k, "editor.vector.tool.ellipseTip"_k, toolui::UiKey::O},
+        {VectorTool::Line, "editor.vector.tool.line"_k, "editor.vector.tool.lineTip"_k, toolui::UiKey::L},
+        {VectorTool::Shape, "editor.vector.tool.shape"_k, "editor.vector.tool.shapeTip"_k, toolui::UiKey::S},
+    };
+    for (const Entry& e : entries) {
+        toolui::ButtonProps p =
+            button_of(e.name, e.tip, host.editable, "editor.vector.playingShort"_k);
+        p.style = toolui::ButtonStyle::Toggle;
+        p.on = view_.tool == e.tool;
+        p.shortcut = {e.key};
+        const char* id = vector_tool_name(e.tool);
+        if (push(ui, nodes_, id, std::string("vec:tool:") + id, p)) {
+            pick_tool(m, e.tool);
+            wantsCanvas_ = true;
+            ui.invalidate();
+        }
+    }
+    toolui::separator(ui, "sep");
+    dim_label(ui, "new", "editor.vector.tool.newShapes"_k);
+    const auto paint = [&](std::string_view key, const char* test, Text name, std::string& value) {
+        toolui::ColorFieldProps p;
+        p.name = std::move(name);
+        if (const std::optional<toolui::HexColor> hex = toolui::color_from_hex(value)) p.value = hex->color;
+        p.alpha = false;
+        p.dropper = host.dropper;
+        p.enabled = host.editable;
+        p.reason = "editor.vector.playingShort"_k;
+        for (const std::string& h : m.palette()) {
+            if (p.palette.size() >= toolui::kMaxPaletteColors) break;
+            if (const std::optional<toolui::HexColor> c = toolui::color_from_hex(h))
+                p.palette.push_back({c->color, literal_text(h)});
+        }
+        track(test, area + std::string(key));
+        const toolui::ColorFieldResult r = toolui::color_field(ui, key, p);
+        if (r.changed) value = toolui::color_to_hex(r.value, false);
+        return r.changed;
+    };
+    paint("newfill", "vec:newfill", "editor.vector.tool.fill"_k, m.style.fill);
+    if (paint("newstroke", "vec:newstroke", "editor.vector.tool.stroke"_k, m.style.stroke)) m.style.useStroke = true;
+    track("vec:newstroke:use", area + "usestroke");
+    m.style.useStroke = tick(ui, "usestroke", "editor.vector.tool.useStroke"_k, "editor.vector.tool.useStrokeTip"_k,
+                             m.style.useStroke);
+    track("vec:newstroke:width", area + "width");
+    const toolui::NumberFieldResult w =
+        field(ui, "width", "editor.vector.tool.width"_k, m.style.strokeWidth, 0.1, 200.0, 1, kToolsWidth - 16.0f);
+    if (w.changed) m.style.strokeWidth = w.value;
+    if (view_.tool == VectorTool::Shape) {
+        std::vector<toolui::DropOption> kinds;
+        for (const char* k : {"star", "gear", "polygon", "arrow", "bubble", "ribbon"})
+            kinds.push_back(option_of(k, literal_text(k)));
+        toolui::DropDownProps p;
+        p.name = "editor.vector.tool.kind"_k;
+        p.options = kinds;
+        p.value = view_.shapeKind;
+        p.layout = sized(kToolsWidth - 16.0f);
+        track("vec:shapekind", area + "kind");
+        view_.shapeKind = toolui::drop_down(ui, "kind", p).value;
+    }
+    ui.close();
+}
+
+// ------------------------------------------------------------------------------------------------------------ actions
+void VectorPanel::actions(Ui& ui, const VectorHost& host) {
+    VectorModel& m = *host.model;
     const std::size_t count = m.selection().size();
-    ImGui::BeginDisabled(!editable);
-    auto act = [&](const char* label, const char* track, const char* tip, std::size_t minCount, auto&& fn) {
-        ImGui::BeginDisabled(count < minCount);
-        if (ImGui::Button(label)) fn();
-        at_track(std::string("vec:act:") + track);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tip);
-        ImGui::SameLine();
+    const bool can = host.editable && m.valid();
+    toolui::Layout l;
+    l.shrink = 0.0f;
+    ui.column("actions", l);
+    std::string area;
+    // A button of a row: off with less than `min` shapes selected. True: pressed.
+    const auto act = [&](const char* key, Text name, Text tip, std::size_t min) {
+        const Text why = !can ? Text("editor.vector.playingShort"_k)
+                         : min <= 1 ? Text("editor.vector.arrange.needSelection"_k)
+                                    : Text("editor.vector.arrange.needShapes"_k, Json{{"n", min}});
+        const bool done = push(ui, nodes_, key, std::string("vec:act:") + key,
+                               button_of(std::move(name), std::move(tip), can && count >= min, why));
+        if (done) wantsCanvas_ = true;
+        return done;
     };
-    ImGui::TextDisabled("Shapes");
-    ImGui::SameLine();
-    act("Union", "union",
-        "vector.boolean union: merge the selected shapes into one path (it keeps the first one's id and style).", 2,
-        [&] { vector_edited(m.boolean_op("union")); });
-    act("Subtract", "subtract", "vector.boolean subtract: remove the later shapes from the first.", 2,
-        [&] { vector_edited(m.boolean_op("subtract")); });
-    act("Intersect", "intersect", "vector.boolean intersect: keep what all the shapes cover.", 2,
-        [&] { vector_edited(m.boolean_op("intersect")); });
-    act("Exclude", "exclude", "vector.boolean exclude: keep what an odd number of shapes cover.", 2,
-        [&] { vector_edited(m.boolean_op("exclude")); });
-    ImGui::TextUnformatted("|");
-    ImGui::SameLine();
-    act("Group", "group", "vector.group (Ctrl+G).", 1, [&] { vector_edited(m.group_selection()); });
-    act("Ungroup", "ungroup", "vector.ungroup (Ctrl+Shift+G): the children stay where they are.", 1,
-        [&] { vector_edited(m.ungroup_selection()); });
-    act("Front", "front", "vector.reorder front: draw the selection on top.", 1,
-        [&] { vector_edited(m.reorder(m.selection(), "front")); });
-    act("Back", "back", "vector.reorder back: draw the selection behind the rest.", 1,
-        [&] { vector_edited(m.reorder(m.selection(), "back")); });
-    ImGui::NewLine();
+    const auto popup_button = [&](const char* key, Text name, Text tip, std::size_t min) {
+        if (act(key, std::move(name), std::move(tip), min)) {
+            actionOpen_ = actionOpen_ == key ? std::string() : std::string(key);
+            wantsCanvas_ = false;
+            ui.invalidate();
+        }
+    };
+    const auto run = [&](const VectorEditOutcome& out) {
+        host.edited(out);
+        changed();
+        ui.invalidate();
+    };
+    const auto row = [&](const char* key, Text name) {
+        ui.row(key, row_of(true));
+        area = ui.child_id("");
+        dim_label(ui, "title", name);
+    };
+    // The popup of the button `key`; `body` returns true when it is done with it.
+    const auto popup = [&](const char* key, Text title, const auto& body) {
+        if (actionOpen_ != key) return;
+        toolui::PopoverProps p;
+        p.name = std::move(title);
+        p.anchor = area + key;
+        bool done = false;
+        const toolui::PopoverResult r = toolui::popover(ui, std::string(key) + "-pop", p, [&] { done = body(); });
+        if (r.closed || done || !can) actionOpen_.clear();
+    };
+    const auto apply = [&](const char* test, bool enabled = true) {
+        return push(ui, nodes_, "apply", test, button_of("editor.vector.act.apply"_k, {}, enabled));
+    };
 
-    ImGui::TextDisabled("Path  ");
-    ImGui::SameLine();
-    // buttons that ask for numbers open a popup
-    if (count < 1) ImGui::BeginDisabled();
-    if (ImGui::Button("Offset...")) ImGui::OpenPopup("##vecoffset");
-    at_track("vec:act:offset");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vector.offset: grow or shrink the outline.");
-    if (count < 1) ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::BeginPopup("##vecoffset")) {
-        double d = u.offsetDistance;
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::InputDouble("Distance", &d, 0.5, 5, "%.2f")) u.offsetDistance = d;
-        at_track("vec:offset:distance");
-        static const char* kJoins[] = {"round", "miter", "bevel", "square"};
-        ImGui::SetNextItemWidth(120);
-        ImGui::Combo("Join", &u.offsetJoin, kJoins, 4);
-        ImGui::Checkbox("Keep the original (copy)", &u.offsetCopy);
-        ImGui::TextDisabled("Positive grows, negative insets.");
-        if (ImGui::Button("Apply") && std::abs(u.offsetDistance) > 1e-9) {
-            vector_edited(m.edit_selection(
-                "Offset", "vector.offset",
-                Json::object(
-                    {{"distance", u.offsetDistance}, {"join", kJoins[u.offsetJoin]}, {"copy", u.offsetCopy}})));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:offset:apply");
-        ImGui::EndPopup();
-    }
-    if (count < 1) ImGui::BeginDisabled();
-    if (ImGui::Button("Simplify...")) ImGui::OpenPopup("##vecsimplify");
-    at_track("vec:act:simplify");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vector.simplify: fewer nodes within a tolerance.");
-    if (count < 1) ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::BeginPopup("##vecsimplify")) {
-        double t = u.simplifyTolerance;
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::InputDouble("Tolerance", &t, 0.1, 1, "%.2f")) u.simplifyTolerance = std::max(0.001, t);
-        ImGui::TextDisabled("The largest distance the result may be from the outline.");
-        if (ImGui::Button("Apply")) {
-            vector_edited(
-                m.edit_selection("Simplify", "vector.simplify", Json::object({{"tolerance", u.simplifyTolerance}})));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:simplify:apply");
-        ImGui::EndPopup();
-    }
-    if (count < 1) ImGui::BeginDisabled();
-    if (ImGui::Button("Smooth...")) ImGui::OpenPopup("##vecsmooth");
-    at_track("vec:act:smooth");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vector.smooth: give the nodes that are not sharp corners smooth handles.");
-    if (count < 1) ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::BeginPopup("##vecsmooth")) {
-        float s = float(u.smoothness);
-        ImGui::SetNextItemWidth(140);
-        if (ImGui::SliderFloat("Smoothness", &s, 0.0f, 1.0f, "%.2f")) u.smoothness = s;
-        if (ImGui::Button("Apply")) {
-            vector_edited(m.edit_selection("Smooth", "vector.smooth", Json::object({{"smoothness", u.smoothness}})));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:smooth:apply");
-        ImGui::EndPopup();
-    }
-    if (count < 1) ImGui::BeginDisabled();
-    if (ImGui::Button("Mirror...")) ImGui::OpenPopup("##vecmirror");
-    at_track("vec:act:mirror");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "vector.mirror: reflect across the middle of the drawing; welded into one path or kept as a copy.");
-    if (count < 1) ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::BeginPopup("##vecmirror")) {
-        static const char* kAxes[] = {"vertical", "horizontal"};
-        ImGui::SetNextItemWidth(120);
-        ImGui::Combo("Axis", &u.mirrorAxis, kAxes, 2);
-        ImGui::Checkbox("Weld into one path", &u.mirrorWeld);
-        ImGui::TextDisabled(
-            "The line is the middle of the drawing.\nWith an exact line, use vector.mirror `at` in the Console.");
-        if (ImGui::Button("Apply")) {
-            vector_edited(m.edit_selection("Mirror", "vector.mirror",
-                                           Json::object({{"axis", kAxes[u.mirrorAxis]}, {"weld", u.mirrorWeld}})));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:mirror:apply");
-        ImGui::EndPopup();
-    }
-    act("Outline", "outline", "vector.stroke_to_path: turn the stroke into a filled outline.", 1,
-        [&] { vector_edited(m.edit_selection("Stroke to path", "vector.stroke_to_path")); });
-    ImGui::NewLine();
+    row("shapes", "editor.vector.act.shapes"_k);
+    if (act("union", "editor.vector.act.union"_k, "editor.vector.act.unionTip"_k, 2)) run(m.boolean_op("union"));
+    if (act("subtract", "editor.vector.act.subtract"_k, "editor.vector.act.subtractTip"_k, 2))
+        run(m.boolean_op("subtract"));
+    if (act("intersect", "editor.vector.act.intersect"_k, "editor.vector.act.intersectTip"_k, 2))
+        run(m.boolean_op("intersect"));
+    if (act("exclude", "editor.vector.act.exclude"_k, "editor.vector.act.excludeTip"_k, 2))
+        run(m.boolean_op("exclude"));
+    if (act("group", "editor.vector.act.group"_k, "editor.vector.act.groupTip"_k, 1)) run(m.group_selection());
+    if (act("ungroup", "editor.vector.act.ungroup"_k, "editor.vector.act.ungroupTip"_k, 1)) run(m.ungroup_selection());
+    if (act("front", "editor.vector.act.front"_k, "editor.vector.act.frontTip"_k, 1))
+        run(m.reorder(m.selection(), "front"));
+    if (act("back", "editor.vector.act.back"_k, "editor.vector.act.backTip"_k, 1))
+        run(m.reorder(m.selection(), "back"));
+    ui.close();
 
-    ImGui::TextDisabled("Arrange");
-    ImGui::SameLine();
-    if (count < 1) ImGui::BeginDisabled();
-    if (ImGui::Button("Align...")) ImGui::OpenPopup("##vecalign");
-    at_track("vec:act:align");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vector.align: to each other (two or more selected) or to the canvas (one).");
-    if (count < 1) ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::BeginPopup("##vecalign")) {
-        struct A {
-            const char* label;
-            const char* axis;
-            const char* value;
+    row("path", "editor.vector.act.path"_k);
+    popup_button("offset", "editor.vector.act.offset"_k, "editor.vector.act.offsetTip"_k, 1);
+    popup("offset", "editor.vector.act.offset"_k, [&] {
+        view_.offsetDistance = row_field(ui, nodes_, "distance", "vec:offset:distance", "editor.vector.act.distance"_k,
+                                         view_.offsetDistance, -1e6, 1e6, 2, "editor.vector.act.distanceTip"_k);
+        static const char* const kJoins[] = {"round", "miter", "bevel", "square"};
+        std::vector<toolui::DropOption> joins = {option_of("round", "editor.vector.act.round"_k),
+                                                 option_of("miter", "editor.vector.act.miter"_k),
+                                                 option_of("bevel", "editor.vector.act.bevel"_k),
+                                                 option_of("square", "editor.vector.act.square"_k)};
+        toolui::DropDownProps join;
+        join.name = "editor.vector.act.join"_k;
+        join.options = joins;
+        join.value = kJoins[std::clamp(view_.offsetJoin, 0, 3)];
+        join.layout = sized(130.0f);
+        track("vec:offset:join", ui.child_id("join"));
+        const std::string chosen = toolui::drop_down(ui, "join", join).value;
+        for (int i = 0; i < 4; ++i)
+            if (chosen == kJoins[i]) view_.offsetJoin = i;
+        view_.offsetCopy =
+            tick(ui, "copy", "editor.vector.act.copy"_k, "editor.vector.act.copyTip"_k, view_.offsetCopy);
+        if (!apply("vec:offset:apply", std::abs(view_.offsetDistance) > 1e-9)) return false;
+        run(m.edit_selection("Offset", "vector.offset",
+                             Json{{"distance", view_.offsetDistance},
+                                  {"join", kJoins[std::clamp(view_.offsetJoin, 0, 3)]},
+                                  {"copy", view_.offsetCopy}}));
+        return true;
+    });
+    popup_button("simplify", "editor.vector.act.simplify"_k, "editor.vector.act.simplifyTip"_k, 1);
+    popup("simplify", "editor.vector.act.simplify"_k, [&] {
+        view_.simplifyTolerance =
+            row_field(ui, nodes_, "tolerance", "vec:simplify:tolerance", "editor.vector.act.tolerance"_k,
+                      view_.simplifyTolerance, 0.001, 1e6, 3, "editor.vector.act.toleranceTip"_k);
+        if (!apply("vec:simplify:apply")) return false;
+        run(m.edit_selection("Simplify", "vector.simplify", Json{{"tolerance", view_.simplifyTolerance}}));
+        return true;
+    });
+    popup_button("smooth", "editor.vector.act.smooth"_k, "editor.vector.act.smoothTip"_k, 1);
+    popup("smooth", "editor.vector.act.smooth"_k, [&] {
+        view_.smoothness = row_field(ui, nodes_, "smoothness", "vec:smooth:value", "editor.vector.act.smoothness"_k,
+                                     view_.smoothness, 0.0, 1.0, 2);
+        if (!apply("vec:smooth:apply")) return false;
+        run(m.edit_selection("Smooth", "vector.smooth", Json{{"smoothness", view_.smoothness}}));
+        return true;
+    });
+    popup_button("mirror", "editor.vector.act.mirror"_k, "editor.vector.act.mirrorTip"_k, 1);
+    popup("mirror", "editor.vector.act.mirror"_k, [&] {
+        std::vector<toolui::DropOption> axes = {option_of("vertical", "editor.vector.act.axisVertical"_k),
+                                                option_of("horizontal", "editor.vector.act.axisHorizontal"_k)};
+        toolui::DropDownProps axis;
+        axis.name = "editor.vector.act.axis"_k;
+        axis.options = axes;
+        axis.value = view_.mirrorAxis == 1 ? "horizontal" : "vertical";
+        axis.layout = sized(130.0f);
+        track("vec:mirror:axis", ui.child_id("axis"));
+        view_.mirrorAxis = toolui::drop_down(ui, "axis", axis).value == "horizontal" ? 1 : 0;
+        view_.mirrorWeld =
+            tick(ui, "weld", "editor.vector.act.weld"_k, "editor.vector.act.weldTip"_k, view_.mirrorWeld);
+        if (!apply("vec:mirror:apply")) return false;
+        run(m.edit_selection("Mirror", "vector.mirror",
+                             Json{{"axis", view_.mirrorAxis == 1 ? "horizontal" : "vertical"},
+                                  {"weld", view_.mirrorWeld}}));
+        return true;
+    });
+    if (act("outline", "editor.vector.act.outline"_k, "editor.vector.act.outlineTip"_k, 1))
+        run(m.edit_selection("Stroke to path", "vector.stroke_to_path", Json::object()));
+    ui.close();
+
+    row("arrange", "editor.vector.act.arrange"_k);
+    popup_button("align", "editor.vector.arrange.align"_k, "editor.vector.arrange.alignTip"_k, 1);
+    popup("align", "editor.vector.arrange.align"_k, [&] {
+        struct Way {
+            const char *value, *axis, *label;
+            Text name;
         };
-        static const A kAlign[] = {{"Left", "horizontal", "left"},   {"Centre", "horizontal", "center"},
-                                   {"Right", "horizontal", "right"}, {"Top", "vertical", "top"},
-                                   {"Middle", "vertical", "middle"}, {"Bottom", "vertical", "bottom"}};
-        for (int i = 0; i < 6; ++i) {
-            if (i % 3 != 0) ImGui::SameLine();
-            if (ImGui::Button(kAlign[i].label)) {
-                vector_edited(m.edit_selection(std::string("Align ") + kAlign[i].label, "vector.align",
-                                               Json::object({{kAlign[i].axis, kAlign[i].value}})));
-                ImGui::CloseCurrentPopup();
+        const Way ways[] = {{"left", "horizontal", "Align Left", "editor.vector.arrange.left"_k},
+                            {"center", "horizontal", "Align Centre", "editor.vector.arrange.center"_k},
+                            {"right", "horizontal", "Align Right", "editor.vector.arrange.right"_k},
+                            {"top", "vertical", "Align Top", "editor.vector.arrange.top"_k},
+                            {"middle", "vertical", "Align Middle", "editor.vector.arrange.middle"_k},
+                            {"bottom", "vertical", "Align Bottom", "editor.vector.arrange.bottom"_k}};
+        bool done = false;
+        for (const Way& w : ways) {
+            if (push(ui, nodes_, w.value, std::string("vec:align:") + w.value, button_of(w.name))) {
+                run(m.edit_selection(w.label, "vector.align", Json{{w.axis, w.value}}));
+                done = true;
             }
-            at_track(std::string("vec:align:") + kAlign[i].value);
         }
-        ImGui::EndPopup();
-    }
-    if (count < 3) ImGui::BeginDisabled();
-    if (ImGui::Button("Distribute...")) ImGui::OpenPopup("##vecdistribute");
-    at_track("vec:act:distribute");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vector.distribute: equal gaps between three or more shapes.");
-    if (count < 3) ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::BeginPopup("##vecdistribute")) {
-        if (ImGui::Button("Horizontally")) {
-            vector_edited(m.edit_selection("Distribute horizontally", "vector.distribute",
-                                           Json::object({{"axis", "horizontal"}})));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:distribute:horizontal");
-        ImGui::SameLine();
-        if (ImGui::Button("Vertically")) {
-            vector_edited(
-                m.edit_selection("Distribute vertically", "vector.distribute", Json::object({{"axis", "vertical"}})));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:distribute:vertical");
-        ImGui::EndPopup();
-    }
-    ImGui::TextUnformatted("|");
-    ImGui::SameLine();
-    ImGui::TextDisabled("Style");
-    ImGui::SameLine();
-    act("House style", "style", "vector.style: the outline and palette of the project's style (assets.json).", 1,
-        [&] { vector_edited(m.edit_selection("House style", "vector.style")); });
-    act("To palette", "palette",
-        "vector.style palette: snap fills and strokes to the nearest colour of the project's palette.", 1, [&] {
-            vector_edited(m.edit_selection("Snap to palette", "vector.style",
-                                           Json::object({{"palette", true}, {"outline", false}})));
+        return done;
+    });
+    popup_button("distribute", "editor.vector.arrange.distribute"_k, "editor.vector.arrange.distributeTip"_k, 3);
+    popup("distribute", "editor.vector.arrange.distribute"_k, [&] {
+        const bool x = push(ui, nodes_, "horizontal", "vec:distribute:horizontal",
+                            button_of("editor.vector.arrange.horizontally"_k));
+        const bool y = push(ui, nodes_, "vertical", "vec:distribute:vertical",
+                            button_of("editor.vector.arrange.vertically"_k));
+        if (x)
+            run(m.edit_selection("Distribute horizontally", "vector.distribute", Json{{"axis", "horizontal"}}));
+        else if (y)
+            run(m.edit_selection("Distribute vertically", "vector.distribute", Json{{"axis", "vertical"}}));
+        return x || y;
+    });
+    ui.close();
+
+    row("style", "editor.vector.act.style"_k);
+    if (act("style", "editor.vector.arrange.houseStyle"_k, "editor.vector.arrange.houseStyleTip"_k, 1))
+        run(m.edit_selection("House style", "vector.style", Json::object()));
+    if (act("palette", "editor.vector.arrange.toPalette"_k, "editor.vector.arrange.toPaletteTip"_k, 1))
+        run(m.edit_selection("Snap to palette", "vector.style", Json{{"palette", true}, {"outline", false}}));
+    popup_button("shade", "editor.vector.arrange.shade"_k, "editor.vector.arrange.shadeTip"_k, 1);
+    popup("shade", "editor.vector.arrange.shade"_k, [&] {
+        static const char* const kLights[] = {"",      "upper-left", "top",        "upper-right", "left",
+                                              "right", "lower-left", "bottom",     "lower-right"};
+        std::vector<toolui::DropOption> lights;
+        lights.push_back(option_of("project", "editor.vector.arrange.lightProject"_k));
+        for (int i = 1; i < 9; ++i) lights.push_back(option_of(kLights[i], literal_text(kLights[i])));
+        toolui::DropDownProps light;
+        light.name = "editor.vector.arrange.light"_k;
+        light.options = lights;
+        light.value = view_.shadeLight > 0 && view_.shadeLight < 9 ? kLights[view_.shadeLight] : "project";
+        light.layout = sized(150.0f);
+        track("vec:shade:light", ui.child_id("light"));
+        const std::string chosen = toolui::drop_down(ui, "light", light).value;
+        view_.shadeLight = 0;
+        for (int i = 1; i < 9; ++i)
+            if (chosen == kLights[i]) view_.shadeLight = i;
+        view_.shadeDepth = row_field(ui, nodes_, "depth", "vec:shade:depth", "editor.vector.arrange.depth"_k,
+                                     view_.shadeDepth, 0.0, 1e6, 2, "editor.vector.arrange.depthTip"_k);
+        if (!apply("vec:shade:apply")) return false;
+        Json args = Json::object();
+        if (view_.shadeLight > 0) args["light"] = kLights[view_.shadeLight];
+        if (view_.shadeDepth > 0) args["depth"] = view_.shadeDepth;
+        run(m.edit_selection("Shade", "vector.shade", std::move(args)));
+        return true;
+    });
+    ui.close();
+    ui.close();
+}
+
+void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
+    VectorModel& m = *host.model;
+    const std::vector<VectorNodeRef> sel = nodes_of_one_shape(m);
+    const bool can = host.editable && m.valid();
+    ui.row("nodes", row_of(true));
+    dim_label(ui, "title", "editor.vector.arrange.nodes"_k);
+    const auto act = [&](const char* key, Text name, Text tip, std::size_t min) {
+        const Text why = !can ? Text("editor.vector.playingShort"_k)
+                         : min == 2 ? Text("editor.vector.arrange.needTwoNodes"_k)
+                                    : Text("editor.vector.arrange.needNodes"_k);
+        const bool enough = min == 2 ? sel.size() == 2 : sel.size() >= min;
+        const bool done = push(ui, nodes_, key, std::string("vec:node:") + key,
+                               button_of(std::move(name), std::move(tip), can && enough, why));
+        if (done) wantsCanvas_ = true;
+        return done;
+    };
+    const auto apply = [&](Json ops, const std::string& label) {
+        host.edited(m.node_ops(sel[0].shape, ops, label));
+        changed();
+        ui.invalidate();
+    };
+    const auto at = [](const VectorNodeRef& n, const char* op) {
+        return Json{{"op", op}, {"subpath", n.subpath}, {"node", n.node}};
+    };
+    if (act("add", "editor.vector.arrange.addNode"_k, "editor.vector.arrange.addNodeTip"_k, 1)) {
+        std::vector<VectorNodeRef> sorted = sel;
+        std::sort(sorted.begin(), sorted.end(), [](const VectorNodeRef& a, const VectorNodeRef& b) {
+            return a.subpath != b.subpath ? a.subpath > b.subpath : a.node > b.node;
         });
-    if (count < 1) ImGui::BeginDisabled();
-    if (ImGui::Button("Shade...")) ImGui::OpenPopup("##vecshade");
-    at_track("vec:act:shade");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vector.shade: shadow and highlight bands from a light direction.");
-    if (count < 1) ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##vecshade")) {
-        static const char* kLights[] = {"(project default)", "upper-left", "top",        "upper-right", "left", "right",
-                                        "lower-left",        "bottom",     "lower-right"};
-        ImGui::SetNextItemWidth(160);
-        ImGui::Combo("Light", &u.shadeLight, kLights, 9);
-        double d = u.shadeDepth;
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::InputDouble("Depth", &d, 0.5, 5, "%.2f")) u.shadeDepth = std::max(0.0, d);
-        ImGui::TextDisabled("0 = 10%% of the shape's smaller side.");
-        if (ImGui::Button("Apply")) {
-            Json args = Json::object();
-            if (u.shadeLight > 0) args["light"] = kLights[u.shadeLight];
-            if (u.shadeDepth > 0) args["depth"] = u.shadeDepth;
-            vector_edited(m.edit_selection("Shade", "vector.shade", args));
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("vec:shade:apply");
-        ImGui::EndPopup();
+        Json ops = Json::array();
+        for (const VectorNodeRef& n : sorted)
+            ops.push_back(Json{{"op", "insert"}, {"subpath", n.subpath}, {"segment", n.node}, {"t", 0.5}});
+        apply(std::move(ops), "Add node");
+        m.select_nodes({});
     }
-    ImGui::NewLine();
-
-    if (u.tool == VectorTool::Node) {
-        ImGui::TextDisabled("Nodes  ");
-        ImGui::SameLine();
-        const std::vector<VectorNodeRef>& sel = m.selected_nodes();
-        const bool any = !sel.empty() && editable;
-        auto nodes_of_one_shape = [&]() {
-            return !sel.empty() &&
-                   std::all_of(sel.begin(), sel.end(), [&](const VectorNodeRef& n) { return n.shape == sel[0].shape; });
-        };
-        auto convert = [&](const char* kind) {
-            Json ops = Json::array();
-            for (const VectorNodeRef& n : sel)
-                ops.push_back(
-                    Json::object({{"op", "convert"}, {"subpath", n.subpath}, {"node", n.node}, {"to", kind}}));
-            vector_edited(m.node_ops(sel[0].shape, ops, std::string("Make ") + kind));
-        };
-        ImGui::BeginDisabled(!any || !nodes_of_one_shape());
-        if (ImGui::Button("Add node")) {
-            // a node in the middle of each segment between selected neighbours; with one node selected, after it
-            Json ops = Json::array();
-            std::vector<VectorNodeRef> s = sel;
-            std::sort(s.begin(), s.end(), [](const VectorNodeRef& a, const VectorNodeRef& b) {
-                return a.subpath != b.subpath ? a.subpath > b.subpath : a.node > b.node;
-            });
-            for (const VectorNodeRef& n : s)
-                ops.push_back(
-                    Json::object({{"op", "insert"}, {"subpath", n.subpath}, {"segment", n.node}, {"t", 0.5}}));
-            vector_edited(m.node_ops(sel[0].shape, ops, "Add node"));
-            m.select_nodes({});
-        }
-        at_track("vec:node:add");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Insert a node in the middle of the segment after each selected node.");
-        ImGui::SameLine();
-        if (ImGui::Button("Delete")) {
-            Json ops = Json::array();
-            std::vector<VectorNodeRef> s = sel;
-            std::sort(s.begin(), s.end(), [](const VectorNodeRef& a, const VectorNodeRef& b) {
-                return a.subpath != b.subpath ? a.subpath > b.subpath : a.node > b.node;
-            });
-            for (const VectorNodeRef& n : s)
-                ops.push_back(Json::object({{"op", "delete"}, {"subpath", n.subpath}, {"node", n.node}}));
-            vector_edited(m.node_ops(sel[0].shape, ops, "Delete nodes"));
-            m.select_nodes({});
-        }
-        at_track("vec:node:delete");
-        ImGui::SameLine();
-        if (ImGui::Button("Corner")) convert("corner");
-        at_track("vec:node:corner");
-        ImGui::SameLine();
-        if (ImGui::Button("Smooth")) convert("smooth");
-        at_track("vec:node:smooth");
-        ImGui::SameLine();
-        if (ImGui::Button("Symmetric")) convert("symmetric");
-        at_track("vec:node:symmetric");
-        ImGui::SameLine();
-        if (ImGui::Button("Break")) {
-            vector_edited(m.node_ops(
-                sel[0].shape,
-                Json::array({Json::object({{"op", "break"}, {"subpath", sel[0].subpath}, {"node", sel[0].node}})}),
-                "Break path"));
-            m.select_nodes({});
-        }
-        at_track("vec:node:break");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Cut the path at the first selected node.");
-        ImGui::SameLine();
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(!(editable && sel.size() == 2 && nodes_of_one_shape()));
-        if (ImGui::Button("Join")) {
-            vector_edited(m.node_ops(sel[0].shape,
-                                     Json::array({Json::object({{"op", "join"},
-                                                                {"subpath", sel[0].subpath},
-                                                                {"node", sel[0].node},
-                                                                {"other", sel[1].subpath},
-                                                                {"otherNode", sel[1].node}})}),
-                                     "Join nodes"));
-            m.select_nodes({});
-        }
-        at_track("vec:node:join");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Join two selected ends of open paths (the two ends of one path close it).");
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!any || !nodes_of_one_shape());
-        if (ImGui::Button("Close"))
-            vector_edited(m.node_ops(sel[0].shape,
-                                     Json::array({Json::object({{"op", "close"}, {"subpath", sel[0].subpath}})}),
-                                     "Close path"));
-        at_track("vec:node:close");
-        ImGui::SameLine();
-        if (ImGui::Button("Reverse"))
-            vector_edited(m.node_ops(sel[0].shape,
-                                     Json::array({Json::object({{"op", "reverse"}, {"subpath", sel[0].subpath}})}),
-                                     "Reverse path"));
-        at_track("vec:node:reverse");
-        ImGui::EndDisabled();
+    if (act("delete", "editor.vector.arrange.deleteNode"_k, "editor.vector.arrange.deleteNodeTip"_k, 1)) {
+        delete_nodes(m);
+        changed();
+        ui.invalidate();
     }
-    ImGui::EndDisabled();
-}
-
-// ------------------------------------------------------------------------------------------------------------------ side --
-void Editor::draw_vector_side(VectorModel& m) {
-    draw_vector_layers(m);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::BeginChild("##vecinsp", ImVec2(0, 0), false);
-    draw_vector_inspector(m);
-    ImGui::EndChild();
-}
-
-// The rows of the layer list: the elements of the drawing, the topmost first, groups with their children indented.
-void Editor::draw_vector_layers(VectorModel& m) {
-    VectorUi& u = vector_;
-    const bool editable = play_ == PlayState::Edit;
-    const VecScene& sc = m.scene();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Layers");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%d elements", int(sc.items.size()));
-    ImGui::BeginChild("##veclist", ImVec2(0, std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.45f)), true);
-    constexpr float rowH = 24.0f;
-    std::string dropSrc;
-    int dropTarget = -1, dropZone = 0;  // -1 above the target in the list, 0 into it, 1 below
-    std::function<void(int, int)> rows = [&](int parent, int depth) {
-        const std::vector<int> kids = parent < 0 ? sc.roots() : sc.items[std::size_t(parent)].children;
-        for (auto it = kids.rbegin(); it != kids.rend(); ++it) {
-            const VecItem& r = sc.items[std::size_t(*it)];
-            ImGui::PushID(r.ref.c_str());
-            const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            const float w = ImGui::GetContentRegionAvail().x;
-            const bool sel = m.is_selected(r.ref);
-            const bool dim = r.hidden || r.hiddenByAncestor;
-            if (ImGui::Selectable("##row", sel,
-                                  ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
-                                  ImVec2(w, rowH))) {
-                const ImGuiIO& io = ImGui::GetIO();
-                const std::string ctx = r.parent >= 0 ? sc.items[std::size_t(r.parent)].ref : std::string();
-                if (io.KeyCtrl || io.KeySuper || io.KeyShift) {
-                    if (ctx == m.context()) m.toggle_selected(r.ref);
-                } else {
-                    m.set_context(ctx);
-                    m.select({r.ref});
-                }
-            }
-            at_track("vec:layer:" + label_of(r));
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && editable) {
-                u.renaming = r.ref;
-                u.renameBuf = r.id;
-                u.renameFocus = true;
-            }
-            if (ImGui::IsItemHovered()) u.hover = r.ref;
-            if (editable && !r.locked && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-                ImGui::SetDragDropPayload(kItemPayload, r.ref.c_str(), r.ref.size() + 1);
-                ImGui::TextUnformatted(label_of(r).c_str());
-                ImGui::EndDragDropSource();
-            }
-            if (editable && ImGui::BeginDragDropTarget()) {
-                const ImGuiPayload* pl = ImGui::AcceptDragDropPayload(
-                    kItemPayload, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
-                if (pl) {
-                    const std::string src(static_cast<const char*>(pl->Data));
-                    const float t = (ImGui::GetMousePos().y - p0.y) / rowH;
-                    const int zone = t < 0.28f ? -1 : (t > 0.72f ? 1 : (r.isGroup ? 0 : (t < 0.5f ? -1 : 1)));
-                    const int si = sc.find(src);
-                    const bool inside = si < 0 || r.ref == src || sc.is_descendant(r.index, si);
-                    ImDrawList* dl = ImGui::GetWindowDrawList();
-                    if (!inside) {
-                        if (zone == 0)
-                            dl->AddRect(p0, ImVec2(p0.x + w, p0.y + rowH), IM_COL32(110, 170, 255, 255), 2.0f, 0, 2.0f);
-                        else
-                            dl->AddLine(ImVec2(p0.x, zone < 0 ? p0.y : p0.y + rowH),
-                                        ImVec2(p0.x + w, zone < 0 ? p0.y : p0.y + rowH), IM_COL32(110, 170, 255, 255),
-                                        2.0f);
-                    }
-                    if (pl->IsDelivery() && !inside) {
-                        dropSrc = src;
-                        dropTarget = r.index;
-                        dropZone = zone;
-                    }
-                }
-                ImGui::EndDragDropTarget();
-            }
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            float x = p0.x + 4 + float(depth) * 14.0f;
-            const float cy = p0.y + rowH * 0.5f;
-            if (r.isGroup) {
-                const bool closed = u.collapsed.count(r.ref) > 0;
-                ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
-                if (ImGui::InvisibleButton("##open", ImVec2(14, rowH))) {
-                    if (closed)
-                        u.collapsed.erase(r.ref);
-                    else
-                        u.collapsed.insert(r.ref);
-                }
-                at_track("vec:layer:" + label_of(r) + ":open");
-                const ImU32 col = IM_COL32(200, 200, 205, 255);
-                if (!closed)
-                    dl->AddTriangleFilled(ImVec2(x + 2, cy - 3), ImVec2(x + 11, cy - 3), ImVec2(x + 6.5f, cy + 3), col);
-                else
-                    dl->AddTriangleFilled(ImVec2(x + 3, cy - 5), ImVec2(x + 3, cy + 5), ImVec2(x + 9, cy), col);
-            }
-            x += 16;
-            ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
-            const bool eyeClicked = ImGui::InvisibleButton("##vis", ImVec2(18, rowH));
-            at_track("vec:layer:" + label_of(r) + ":visible");
-            eye_icon(dl, ImVec2(x + 9, cy), !r.hidden, ImGui::IsItemHovered());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Show or hide (display=\"none\" in the SVG, so every renderer honours it).");
-            if (eyeClicked && editable) vector_edited(m.set_hidden(r.ref, !r.hidden));
-            x += 22;
-            // a swatch of the fill (groups: a folder tab)
-            if (r.isGroup) {
-                dl->AddRectFilled(ImVec2(x, cy - 6), ImVec2(x + 18, cy + 6), IM_COL32(110, 160, 160, 255), 2.0f);
-            } else {
-                const ImU32 fillCol =
-                    colour_u32(r.fill, r.fill == "none" ? IM_COL32(60, 60, 66, 255) : IM_COL32(0, 0, 0, 255));
-                dl->AddRectFilled(ImVec2(x, cy - 6), ImVec2(x + 18, cy + 6), fillCol, 2.0f);
-                if (!r.stroke.empty() && r.stroke != "none")
-                    dl->AddRect(ImVec2(x, cy - 6), ImVec2(x + 18, cy + 6),
-                                colour_u32(r.stroke, IM_COL32(200, 200, 200, 255)), 2.0f, 0, 1.5f);
-                else
-                    dl->AddRect(ImVec2(x, cy - 6), ImVec2(x + 18, cy + 6), IM_COL32(0, 0, 0, 120), 2.0f);
-            }
-            x += 24;
-            const float lockX = p0.x + w - 24;
-            if (u.renaming == r.ref) {
-                ImGui::SetCursorScreenPos(ImVec2(x, p0.y + 2));
-                ImGui::SetNextItemWidth(std::max(40.0f, lockX - x - 8));
-                if (u.renameFocus) {
-                    ImGui::SetKeyboardFocusHere();
-                    u.renameFocus = false;
-                }
-                if (ImGui::InputText("##rename", &u.renameBuf,
-                                     ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
-                    if (!u.renameBuf.empty() && u.renameBuf != r.id) vector_edited(m.rename(r.ref, u.renameBuf));
-                    u.renaming.clear();
-                } else if (ImGui::IsItemDeactivated()) {
-                    u.renaming.clear();
-                }
-                at_track("vec:layer:rename");
-            } else {
-                std::string label = label_of(r);
-                if (r.isGroup) label += std::format("  ({})", r.children.size());
-                if (!r.shapeKind.empty()) label += "  " + r.shapeKind;
-                const ImU32 textCol =
-                    dim ? IM_COL32(130, 130, 138, 255)
-                        : (r.id.empty() ? IM_COL32(170, 170, 178, 255) : IM_COL32(230, 230, 235, 255));
-                dl->PushClipRect(ImVec2(x, p0.y), ImVec2(lockX - 4, p0.y + rowH), true);
-                dl->AddText(ImVec2(x, cy - ImGui::GetTextLineHeight() * 0.5f), textCol, label.c_str());
-                dl->PopClipRect();
-            }
-            ImGui::SetCursorScreenPos(ImVec2(lockX, p0.y));
-            const bool lockClicked = ImGui::InvisibleButton("##lock", ImVec2(20, rowH));
-            at_track("vec:layer:" + label_of(r) + ":lock");
-            lock_icon(dl, ImVec2(lockX + 10, cy), r.locked, ImGui::IsItemHovered());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Lock: the canvas does not pick or move it (data-locked in the SVG).");
-            if (lockClicked && editable) vector_edited(m.set_locked(r.ref, !r.locked));
-            ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + rowH));
-            ImGui::Dummy(ImVec2(0, 0));
-            ImGui::PopID();
-            if (r.isGroup && u.collapsed.count(r.ref) == 0) rows(r.index, depth + 1);
+    const auto convert = [&](const char* key, Text name, Text tip, const char* label) {
+        if (!act(key, std::move(name), std::move(tip), 1)) return;
+        Json ops = Json::array();
+        for (const VectorNodeRef& n : sel) {
+            Json op = at(n, "convert");
+            op["to"] = key;
+            ops.push_back(std::move(op));
         }
+        apply(std::move(ops), label);
     };
-    rows(-1, 0);
-    if (sc.items.empty()) ImGui::TextDisabled("The drawing is empty. Pick a tool and draw on the canvas.");
-    ImGui::EndChild();
-    if (!dropSrc.empty() && dropTarget >= 0) {
-        const VecItem& t = sc.items[std::size_t(dropTarget)];
-        std::vector<std::string> refs = m.is_selected(dropSrc) ? m.selection() : std::vector<std::string>{dropSrc};
-        bool bad = false;
-        for (const std::string& r : refs) {
-            const int ri = sc.find(r);
-            if (ri < 0 || t.index == ri || sc.is_descendant(t.index, ri)) bad = true;
-        }
-        if (!bad) {
-            std::string parent, before;
-            if (dropZone == 0) {
-                parent = t.ref;
-            } else {
-                parent = t.parent >= 0 ? sc.items[std::size_t(t.parent)].ref : std::string();
-                if (dropZone > 0) {
-                    before = t.ref;  // below it in the list is behind it in the picture
-                } else {
-                    // above it in the list is in front of it: before the next sibling that does not move too
-                    const std::vector<int> sibs = t.parent >= 0 ? sc.items[std::size_t(t.parent)].children : sc.roots();
-                    bool after = false;
-                    for (int s : sibs) {
-                        if (after && std::find(refs.begin(), refs.end(), sc.items[std::size_t(s)].ref) == refs.end()) {
-                            before = sc.items[std::size_t(s)].ref;
-                            break;
-                        }
-                        if (s == t.index) after = true;
-                    }
-                }
-            }
-            vector_edited(m.regroup(refs, parent, before));
-        }
+    convert("corner", "editor.vector.arrange.corner"_k, "editor.vector.arrange.cornerTip"_k, "Make corner");
+    convert("smooth", "editor.vector.arrange.smoothNode"_k, "editor.vector.arrange.smoothNodeTip"_k, "Make smooth");
+    convert("symmetric", "editor.vector.arrange.symmetric"_k, "editor.vector.arrange.symmetricTip"_k,
+            "Make symmetric");
+    if (act("break", "editor.vector.arrange.break"_k, "editor.vector.arrange.breakTip"_k, 1)) {
+        apply(Json::array({at(sel[0], "break")}), "Break path");
+        m.select_nodes({});
     }
+    if (act("join", "editor.vector.arrange.joinNodes"_k, "editor.vector.arrange.joinNodesTip"_k, 2)) {
+        Json op = at(sel[0], "join");
+        op["other"] = sel[1].subpath;
+        op["otherNode"] = sel[1].node;
+        apply(Json::array({std::move(op)}), "Join nodes");
+        m.select_nodes({});
+    }
+    if (act("close", "editor.vector.arrange.close"_k, "editor.vector.arrange.closeTip"_k, 1))
+        apply(Json::array({Json{{"op", "close"}, {"subpath", sel[0].subpath}}}), "Close path");
+    if (act("reverse", "editor.vector.arrange.reverse"_k, "editor.vector.arrange.reverseTip"_k, 1))
+        apply(Json::array({Json{{"op", "reverse"}, {"subpath", sel[0].subpath}}}), "Reverse path");
+    ui.close();
 }
 
-// -------------------------------------------------------------------------------------------------------------- inspector --
-void Editor::draw_vector_inspector(VectorModel& m) {
-    VectorUi& u = vector_;
-    const bool editable = play_ == PlayState::Edit;
-    const VecScene& sc = m.scene();
-    const std::vector<int> sel = m.selected_items();
-    if (sel.empty()) {
-        ImGui::TextDisabled("Nothing selected");
-        ImGui::Text("Canvas %.4g x %.4g", sc.canvas.width(), sc.canvas.height());
-        if (sc.declaredWidth > 0 && (std::abs(sc.declaredWidth - sc.canvas.width()) > 1e-6 ||
-                                     std::abs(sc.declaredHeight - sc.canvas.height()) > 1e-6))
-            ImGui::TextDisabled("declared size %.4g x %.4g", sc.declaredWidth, sc.declaredHeight);
-        if (sc.unnamed > 0) {
-            ImGui::TextDisabled("%d elements have no id.", sc.unnamed);
-            ImGui::BeginDisabled(!editable);
-            if (ImGui::Button("Give them ids"))
-                vector_edited(m.edit("Name elements", "vector.assign_ids", Json::object()));
-            at_track("vec:assign_ids");
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("vector.assign_ids: name every shape and group (path, path-2, g...) so scripts and "
-                                  "commands can pick them by id.");
-        }
-        for (const std::string& w : sc.warnings) ImGui::TextWrapped("%s", w.c_str());
-        return;
-    }
-    const VecItem& first = sc.items[std::size_t(sel[0])];
-    ImGui::BeginDisabled(!editable);
-    if (sel.size() == 1)
-        ImGui::Text("%s  (%s)", label_of(first).c_str(), first.isGroup ? "group" : first.tag.c_str());
-    else
-        ImGui::Text("%zu elements", sel.size());
-    if (!first.problem.empty()) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", first.problem.c_str());
-    if (sel.size() == 1 && !first.isGroup)
-        ImGui::TextDisabled("%d nodes%s%s", first.nodeCount, first.curves ? ", curves" : "",
-                            first.closed ? ", closed" : ", open");
-
-    // position and size of the selection
-    VecRect b;
-    if (m.selection_bounds(b, false) && !m.previewing()) {
-        double v[4] = {b.x0, b.y0, b.width(), b.height()};
-        static const char* kNames[] = {"X", "Y", "W", "H"};
-        for (int i = 0; i < 4; ++i) {
-            if (i % 2 == 1) ImGui::SameLine();
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * (i % 2 == 0 ? 0.5f : 1.0f) - 28);
-            double x = v[i];
-            if (ImGui::InputDouble(kNames[i], &x, 0, 0, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
-                if (i == 0)
-                    vector_edited(m.move_selection(x - b.x0, 0));
-                else if (i == 1)
-                    vector_edited(m.move_selection(0, x - b.y0));
-                else if (x > 1e-6 && v[i] > 1e-9) {
-                    const double f = x / v[i];
-                    Json args = Json::object({{"scale", i == 2 ? Json::array({f, 1.0}) : Json::array({1.0, f})},
-                                              {"about", Json::array({b.x0, b.y0})}});
-                    vector_edited(m.edit_selection("Resize", "vector.transform", args));
-                }
-            }
-            at_track(std::string("vec:insp:") + kNames[i]);
-        }
-    }
-    // rotate / flip
-    if (ImGui::Button("Flip H"))
-        vector_edited(m.edit_selection("Flip", "vector.transform", Json::object({{"flip", "horizontal"}})));
-    at_track("vec:insp:flipH");
-    ImGui::SameLine();
-    if (ImGui::Button("Flip V"))
-        vector_edited(m.edit_selection("Flip", "vector.transform", Json::object({{"flip", "vertical"}})));
-    at_track("vec:insp:flipV");
-    ImGui::SameLine();
-    if (ImGui::Button("Rotate 90"))
-        vector_edited(m.edit_selection("Rotate", "vector.transform", Json::object({{"rotate", 90}})));
-    at_track("vec:insp:rot90");
-    ImGui::Separator();
-
-    const std::vector<std::string> refs = m.selection();
-    // fill and stroke: a colour button with a popup picker (a live preview while it is open, ONE undo step when it closes), the palette
-    // swatches that set an exact colour, and "none".
-    auto paint_row = [&](const char* label, const char* prop, const std::string& value, float col[4],
-                         const char* popupId) {
-        ImGui::PushID(prop);
-        float shown[4] = {0.5f, 0.5f, 0.5f, 1};
-        const bool isColour = colour_of(value, shown);
-        const bool isNone = value == "none";
-        if (!u.sliderDragging || u.shownFor != prop) {
-            col[0] = shown[0];
-            col[1] = shown[1];
-            col[2] = shown[2];
-            col[3] = 1;
-        }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::SameLine(64);
-        if (ImGui::ColorButton("##c", isNone ? ImVec4(0, 0, 0, 0) : ImVec4(col[0], col[1], col[2], 1),
-                               ImGuiColorEditFlags_AlphaPreviewHalf, ImVec2(36, 20)))
-            ImGui::OpenPopup(popupId);
-        at_track(std::string("vec:insp:") + prop);
-        ImGui::SameLine();
-        bool none = isNone;
-        if (ImGui::Checkbox("none", &none))
-            vector_edited(m.set_style(
-                Json::object({{prop, none ? "none" : (std::string(prop) == "fill" ? "#6d9eeb" : "#101018")}}),
-                std::string("Change ") + prop));
-        at_track(std::string("vec:insp:") + prop + ":none");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", isColour ? value.c_str() : (value.empty() ? "(default)" : value.c_str()));
-        if (ImGui::BeginPopup(popupId)) {
-            if (ImGui::ColorPicker3("##picker", col, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoAlpha)) {
-                u.sliderDragging = true;
-                u.shownFor = prop;
-                m.preview_edit("vector.set", Json::object({{"elements", refs_to_json(refs)}, {prop, hex_of(col)}}));
-            }
-            at_track(std::string("vec:insp:") + prop + ":picker");
-            ImGui::EndPopup();
-        } else if (u.sliderDragging && u.shownFor == prop) {
-            u.sliderDragging = false;
-            u.shownFor.clear();
-            if (m.previewing()) vector_edited(m.commit_preview(std::string("Change ") + prop));
-        }
-        if (!m.palette().empty()) {
-            int n = 0;
-            for (const std::string& hex : m.palette()) {
-                ImGui::PushID(hex.c_str());
-                float c[4];
-                colour_of(hex, c);
-                if (ImGui::ColorButton("##p", ImVec4(c[0], c[1], c[2], 1), ImGuiColorEditFlags_NoTooltip,
-                                       ImVec2(14, 14)))
-                    vector_edited(m.set_style(Json::object({{prop, hex}}), std::string("Change ") + prop));
-                at_track(std::string("vec:insp:") + prop + ":palette:" + hex);
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s: the exact colour of the project's palette", hex.c_str());
-                ImGui::PopID();
-                if (++n % 12 != 0) ImGui::SameLine(0, 2);
-            }
-            if (n % 12 != 0) ImGui::NewLine();
-        }
-        ImGui::PopID();
+// ------------------------------------------------------------------------------------------------------------ status
+void VectorPanel::status(Ui& ui, const VectorHost& host) {
+    VectorModel& m = *host.model;
+    ui.row("status", row_of(true));
+    const auto number = [](double v, const char* format) {
+        char out[32];
+        std::snprintf(out, sizeof out, format, v);
+        return std::string(out);
     };
-    paint_row("Fill", "fill", first.fill, u.fillCol, "##vecfillpick");
-    paint_row("Stroke", "stroke", first.stroke, u.strokeCol, "##vecstrokepick");
-
-    auto slider = [&](const char* label, const char* prop, float value, float lo, float hi, const char* fmt,
-                      const char* tip) {
-        float v = value;
-        ImGui::SetNextItemWidth(-90);
-        if (ImGui::SliderFloat(label, &v, lo, hi, fmt))
-            m.preview_edit("vector.set", Json::object({{"elements", refs_to_json(refs)}, {prop, v}}));
-        at_track(std::string("vec:insp:") + prop);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-        if (ImGui::IsItemDeactivatedAfterEdit()) vector_edited(m.commit_preview(std::string("Change ") + prop));
-    };
-    slider("Stroke width", "strokeWidth", float(first.strokeWidth), 0.0f, std::max(20.0f, float(first.strokeWidth) * 2),
-           "%.2f", "In the element's own units.");
-    slider("Opacity", "opacity", float(first.opacity), 0.0f, 1.0f, "%.2f",
-           "The element's own opacity (a group's applies to everything in it).");
-    {
-        static const char* kRules[] = {"nonzero", "evenodd"};
-        int rule = first.fillRule == "evenodd" ? 1 : 0;
-        ImGui::SetNextItemWidth(-90);
-        if (ImGui::Combo("Fill rule", &rule, kRules, 2))
-            vector_edited(m.set_style(Json::object({{"fillRule", kRules[rule]}}), "Change fill rule"));
-        at_track("vec:insp:fillRule");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("evenodd leaves holes where subpaths overlap; nonzero fills them.");
+    if (!m.status().empty()) {
+        toolui::LabelProps p;
+        p.text = literal_text(m.status());
+        p.layout.shrink = 1.0f;
+        p.layout.minWidth = 0.0f;
+        toolui::label(ui, "message", p);
     }
-    if (sel.size() == 1 && !first.shapeKind.empty()) {
-        ImGui::Separator();
-        draw_vector_shape_params(m, first);
-    }
-    ImGui::EndDisabled();
-}
-
-// The parameters of a shape vector.shape drew (data-fa-shape / data-fa-args): a live preview while a field is dragged, one undo step when let go.
-void Editor::draw_vector_shape_params(VectorModel& m, const VecItem& item) {
-    ImGui::Text("Shape: %s", item.shapeKind.c_str());
-    const std::vector<ShapeParam>& params = shape_params(item.shapeKind);
-    if (params.empty()) {
-        ImGui::TextDisabled("This kind has no editable parameters.");
-        return;
-    }
-    Json args = Json::object();
-    if (!item.shapeArgs.empty()) {
-        auto parsed = parse_json(item.shapeArgs, "data-fa-args");
-        if (parsed.ok() && parsed->is_object()) args = *parsed;
-    }
-    for (const ShapeParam& p : params) {
-        double v = args.contains(p.key) && args[p.key].is_number() ? args[p.key].get<double>() : p.def;
-        ImGui::SetNextItemWidth(-100);
-        bool changed = false;
-        if (p.integer) {
-            int iv = int(std::lround(v));
-            changed = ImGui::SliderInt(p.label, &iv, int(p.lo), int(p.hi));
-            v = iv;
-        } else {
-            float fv = float(v);
-            const float hi = float(std::min(p.hi, std::max(p.def * 4, v * 2)));
-            changed = ImGui::SliderFloat(p.label, &fv, float(p.lo), std::max(float(p.lo) + 0.001f, hi), "%.2f");
-            v = fv;
-        }
-        at_track(std::string("vec:shape:") + p.key);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", p.tip);
-        if (changed) {
-            Json next = args;
-            next[p.key] = v;
-            m.preview_shape_args(item.ref, item.shapeKind, next);
-        }
-        if (ImGui::IsItemDeactivatedAfterEdit() && m.previewing())
-            vector_edited(m.commit_preview("Change " + item.shapeKind));
-    }
+    if (hovered_)
+        dim_label(ui, "pointer",
+                  Text("editor.vector.status.pointer"_k,
+                       Json{{"x", number(pointer_.x, "%.1f")}, {"y", number(pointer_.y, "%.1f")}}));
+    VecRect box;
+    if (!m.selection().empty() && m.selection_bounds(box, false))
+        dim_label(ui, "selected",
+                  Text("editor.vector.status.selected"_k, Json{{"n", m.selection().size()},
+                                                              {"w", number(box.width(), "%.1f")},
+                                                              {"h", number(box.height(), "%.1f")}}));
+    dim_label(ui, "zoom",
+              Text("editor.vector.status.zoom"_k, Json{{"n", number(view_.canvas.zoomX * 100.0, "%.0f")}}));
+    dim_label(ui, "times",
+              Text("editor.vector.status.times"_k,
+                   Json{{"read", number(m.last_scene_ms(), "%.1f")}, {"draw", number(rasterMs_, "%.1f")}}));
+    ui.close();
 }
 
 }  // namespace fa::editor

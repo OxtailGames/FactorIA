@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../src/widgets/canvas_core.h"
@@ -744,3 +745,21 @@ TEST_CASE("canvas: a picture and the squares behind it go under every shape") {
     CHECK(under->images[0].rect.x == doctest::Approx(5.0f));
 }
 
+
+TEST_CASE("canvas: a tool is told the modifiers held before each movement of its press") {
+    struct Recorder final : CanvasTool {
+        std::vector<int> held;  // of each drag(): the bits holding() gave, -1 when it gave none
+        int last = -1;
+        bool press(CanvasPoint, std::uint8_t, int) override { return true; }
+        void holding(std::uint8_t modifiers) override { last = modifiers; }
+        void drag(CanvasPoint, bool, bool) override { held.push_back(std::exchange(last, -1)); }
+    } tool;
+    Board board(grid_model(1, 1));
+    board.props.tool = &tool;
+    board.start();
+    board.hold(board.px(200, 200), board.px(260, 220), mods::kShift);
+    REQUIRE(!tool.held.empty());
+    CHECK(tool.held.back() == int(mods::kShift));
+    board.release(board.px(260, 220));
+    for (int bits : tool.held) CHECK(bits >= 0);
+}
