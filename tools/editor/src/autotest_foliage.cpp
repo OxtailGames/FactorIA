@@ -125,6 +125,7 @@ void Editor::at_section_F3(AtScript& at) {
     });
     step(4, [] {});
     step(3, [this] { at_check(at_visible("fol:section"), "the Inspector shows the Foliage tool section"); });
+    snap("editor_foliage_section.png");
     step(2, [this, count] {
         at_check(at_visible("fol:mode:add") && at_visible("fol:mode:remove") && at_visible("fol:scatter") &&
                      at_visible("fol:clear"),

@@ -146,6 +146,7 @@ void Editor::at_section_T3(AtScript& at) {
     });
     step(4, [] {});
     step(3, [this] { at_check(at_visible("ter:section"), "the Inspector shows the Terrain tool section"); });
+    snap("editor_terrain_section.png");
     step(2, [this, heights] {
         at_check(heights() != nullptr, "the terrain's heights are loaded");
         at_check(at_visible("ter:mode:sculpt") && at_visible("ter:mode:paint") && at_visible("ter:mode:holes"),

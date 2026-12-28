@@ -231,6 +231,7 @@ void Editor::at_section_TM(AtScript& at) {
     });
     step(4, [] {});
     step(3, [this] { at_check(at_visible("tm:section"), "the Inspector shows the Tilemap tool section"); });
+    snap("editor_tilemap_section.png");
     step(3, [this] {
         at_check(at_visible("tm:mode:brush") && at_visible("tm:mode:line") && at_visible("tm:mode:fill") &&
                      at_visible("tm:layer:0") && at_visible("tm:layer:2") && at_visible("tm:lock:0") &&
