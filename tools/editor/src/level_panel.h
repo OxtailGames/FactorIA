@@ -71,11 +71,13 @@ private:
     };
 
     void track(const char* name, std::string id);
+    void take_keys(toolui::Ui& ui, std::string list);
     void run(const LevelHost& host, std::string command, Json args, std::function<void()> done = {});
     void run_from(const LevelHost& host, const LevelDoc& next);
     bool button(toolui::Ui& ui, const char* key, const char* node, const toolui::Text& name, const toolui::Text& tip,
                 bool enabled, const toolui::Text& reason);
     void set_slot(const LevelHost& host, const std::string& slot, const char* field, Json value);
+    void sync_lists(const LevelDoc& doc, std::uint64_t version);
     void declare_open(toolui::Ui& ui, const LevelHost& host);
     void declare_tool(toolui::Ui& ui, const LevelHost& host);
     void declare_guides(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc);
@@ -89,6 +91,7 @@ private:
     std::vector<std::function<void()>> later_;  // commands, run when the panel is declared: they reload the document
     bool guidesShown_ = false;
     std::string shownPath_;
+    std::string lastList_;  // the list that was clicked last: it gets the keyboard back after a button
 
     Brushes brushes_;
     toolui::Selection brushSelection_;

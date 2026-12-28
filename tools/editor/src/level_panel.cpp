@@ -192,6 +192,12 @@ void LevelPanel::forget() {
     formSlot_.clear();
     nameGroup_.clear();
     later_.clear();
+    lastList_.clear();
+}
+
+void LevelPanel::take_keys(toolui::Ui& ui, std::string list) {
+    lastList_ = std::move(list);
+    ui.set_focus(lastList_);
 }
 
 void LevelPanel::track(const char* name, std::string id) { nodes_.emplace_back(name, std::move(id)); }
@@ -241,8 +247,10 @@ void LevelPanel::declare(toolui::Ui& ui, const LevelHost& host) {
     root.layout = panel_filling();
     root.layout.gap = toolui::Space::X4;
     root.layout.padding(toolui::Space::X6);
+    root.input.focus = true;  // where a press on a button puts the keyboard; it goes back to the list below
     root.input.shortcutScope = true;
-    root.input.keepsKeyboard = true;  // a press on a button leaves the keys where they were
+    root.input.keepsKeyboard = true;
+    const std::string rootId = ui.child_id("level");
     ui.open("level", root);
 
     declare_open(ui, host);
@@ -260,6 +268,7 @@ void LevelPanel::declare(toolui::Ui& ui, const LevelHost& host) {
         }
     } else {
         const LevelDoc& doc = *held;
+        sync_lists(doc, u.docVersion);
         toolui::ScrollAreaProps body;
         body.name = "editor.panel.level"_k;
         body.layout = panel_filling();
@@ -293,12 +302,27 @@ void LevelPanel::declare(toolui::Ui& ui, const LevelHost& host) {
         toolui::scroll_area_end(ui);
     }
     ui.close();
+    // A list that was clicked keeps the arrows and Delete after a press on one of the panel's buttons.
+    if (!lastList_.empty() && ui.focus() == rootId && ui.find(lastList_)) ui.set_focus(lastList_);
     if (!later_.empty()) {
         std::vector<std::function<void()>> now;
         now.swap(later_);
         for (const auto& f : now) f();
         ui.invalidate();
     }
+}
+
+// The rows of the group and slot lists, made again when the document changes.
+void LevelPanel::sync_lists(const LevelDoc& doc, std::uint64_t version) {
+    if (listsVersion_ == version) return;
+    listsVersion_ = version;
+    groups_.items.clear();
+    for (const LevelGroup& g : doc.groups)
+        groups_.items.push_back({g.id, g.name.empty() ? g.id : g.name, std::nullopt});
+    groups_.changed();
+    slots_.items.clear();
+    for (const LevelMaterial& m : doc.materials) slots_.items.push_back({m.name, m.name, std::nullopt});
+    slots_.changed();
 }
 
 void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
@@ -343,29 +367,31 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
 
 void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
+    track("lev:tool", ui.child_id("tool"));
     const toolui::SectionResult open = toolui::section_begin(ui, "tool", section("editor.level.viewportTool"_k, true));
     if (open.open) {
         const ModeEntry* modes = mode_entries();
         track("lev:mode", ui.child_id("mode"));
-        toolui::ChoiceProps mode;
-        mode.name = "editor.level.viewportTool"_k;
-        mode.reportsEdits = false;
-        mode.enabled = host.editable;
-        mode.reason = "editor.level.gameRuns"_k;
-        mode.layout.direction = toolui::Direction::Row;
-        mode.layout.wrap = true;
-        mode.layout.gap = toolui::Space::X8;
-        for (int i = 0; i < kLevelToolModeCount; ++i)
-            mode.choices.push_back(
-                {level_tool_mode_name(modes[i].mode), modes[i].name, std::nullopt, true, Text{}, modes[i].hint});
-        mode.value = level_tool_mode_name(u.toolMode);
-        const toolui::ChoiceResult chosen = toolui::radio_group(ui, "mode", mode);
-        if (chosen.changed)
-            for (int i = 0; i < kLevelToolModeCount; ++i)
-                if (chosen.value == level_tool_mode_name(modes[i].mode) && modes[i].mode != u.toolMode) {
-                    u.toolMode = modes[i].mode;
-                    u.toolStatus.clear();
-                }
+        ui.row("mode", panel_wrapping_row());
+        for (int i = 0; i < kLevelToolModeCount; ++i) {
+            const ModeEntry& entry = modes[i];
+            toolui::ButtonProps mode;
+            mode.name = entry.name;
+            mode.style = toolui::ButtonStyle::Toggle;
+            mode.on = u.toolMode == entry.mode;
+            mode.tooltip = i == 0 ? entry.hint
+                                  : Text("editor.level.keyTip"_k,
+                                         Json{{"key", i % 10}, {"hint", ui.strings().resolve(entry.hint)}});
+            mode.enabled = host.editable;
+            mode.reason = "editor.level.gameRuns"_k;
+            mode.layout.shrink = 0.0f;
+            if (toolui::button(ui, level_tool_mode_name(entry.mode), mode).clicked) {
+                u.toolMode = mode.on ? LevelToolMode::Off : entry.mode;  // a press on the mode in use leaves it
+                u.toolStatus.clear();
+                ui.invalidate();
+            }
+        }
+        ui.close();
         ui.row("snap-row", panel_line());
         track("lev:snap", ui.child_id("snap"));
         check_box(ui, "snap", "editor.level.snap"_k, "editor.level.snapTip"_k, u.snap);
@@ -380,6 +406,7 @@ void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
 
 void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
+    track("lev:guides", ui.child_id("guides"));
     const toolui::SectionResult open = toolui::section_begin(ui, "guides", section("editor.level.guides"_k, false));
     if (open.open) {
         guidesShown_ = true;
@@ -457,6 +484,7 @@ void LevelPanel::declare_guides(toolui::Ui& ui, const LevelHost& host, const Lev
 
 void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
+    track("lev:check-section", ui.child_id("check"));
     const toolui::SectionResult open = toolui::section_begin(ui, "check", section("editor.level.check"_k, true));
     if (open.open) {
         ui.row("check-row", panel_line());
@@ -543,6 +571,7 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
                         panel_note(row, "message", literal_text(f.message), false, false);
                     };
                     const toolui::ListResult picked = toolui::list(ui, "findings", list);
+                    if (picked.clicked || picked.changed) take_keys(ui, ui.child_id("findings"));
                     if (picked.changed && !findingSelection_.cursor.empty())
                         pickedFinding_ = static_cast<int>(findings_.index_of(findingSelection_.cursor).value_or(0));
                     const auto focus = [&](int i) {
@@ -575,6 +604,7 @@ void LevelPanel::declare_check(toolui::Ui& ui, const LevelHost& host) {
 
 void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
+    track("lev:brushes-section", ui.child_id("brushes"));
     const toolui::SectionResult open = toolui::section_begin(ui, "brushes", section("editor.level.brushes"_k, true));
     if (open.open) {
         static const std::vector<std::string> kKinds = level_kind_names(), kModes = level_mode_names();
@@ -640,6 +670,7 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
         table.name = "editor.level.brushes"_k;
         table.model = &brushes_;
         table.selection = &brushSelection_;
+        table.state = &brushState_;
         table.columns = {{"name", "editor.level.columnName"_k, 140.0f, 60.0f, false},
                          {"lock", "editor.level.columnLock"_k, 44.0f, 40.0f, false},
                          {"kind", "editor.level.columnKind"_k, 64.0f, 40.0f, false},
@@ -675,6 +706,7 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
             }
         };
         const toolui::TableResult picked = toolui::table(ui, "table", table);
+        if (picked.clicked || picked.changed) take_keys(ui, tableId);
         if (picked.changed) {
             const std::string cursor = brushSelection_.cursor;
             const std::uint8_t held =
@@ -703,18 +735,9 @@ void LevelPanel::declare_brushes(toolui::Ui& ui, const LevelHost& host, const Le
 
 void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
+    track("lev:groups-section", ui.child_id("groups"));
     const toolui::SectionResult open = toolui::section_begin(ui, "groups", section("editor.level.groups"_k, false));
     if (open.open) {
-        if (listsVersion_ != u.docVersion) {
-            listsVersion_ = u.docVersion;
-            groups_.items.clear();
-            for (const LevelGroup& g : doc.groups)
-                groups_.items.push_back({g.id, g.name.empty() ? g.id : g.name, std::nullopt});
-            groups_.changed();
-            slots_.items.clear();
-            for (const LevelMaterial& m : doc.materials) slots_.items.push_back({m.name, m.name, std::nullopt});
-            slots_.changed();
-        }
         if (doc.groups.empty()) {
             panel_note(ui, "none", "editor.level.noGroups"_k);
         } else {
@@ -755,6 +778,7 @@ void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const Lev
                 toggle("locked", "editor.level.groupLocked"_k, "editor.level.groupLockedTip"_k, "locked", g.locked);
             };
             const toolui::ListResult picked = toolui::list(ui, "list", list);
+            if (picked.clicked || picked.changed) take_keys(ui, listId);
             if (picked.changed) u.selectedGroup = groupSelection_.cursor;
             if (picked.renamed && !picked.renamed->value.empty())
                 run(host, "level.group",
@@ -830,15 +854,10 @@ void LevelPanel::declare_groups(toolui::Ui& ui, const LevelHost& host, const Lev
 
 void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const LevelDoc& doc) {
     LevelUi& u = *host.state;
+    track("lev:materials", ui.child_id("materials"));
     const toolui::SectionResult open =
         toolui::section_begin(ui, "materials", section("editor.level.materials"_k, false));
     if (open.open) {
-        if (slots_.items.size() != doc.materials.size() || listsVersion_ != u.docVersion) {
-            slots_.items.clear();
-            for (const LevelMaterial& m : doc.materials) slots_.items.push_back({m.name, m.name, std::nullopt});
-            slots_.changed();
-            listsVersion_ = ~std::uint64_t{0};  // the groups list is made again when it is next shown
-        }
         track("lev:slots", ui.child_id("list"));
         slotSelection_.select(u.selectedSlot);
         toolui::ListProps list;
@@ -850,6 +869,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
         list.layout.height = kRow * static_cast<float>(std::min<std::size_t>(doc.materials.size(), 5)) + 4.0f;
         list.layout.shrink = 0.0f;
         const toolui::ListResult picked = toolui::list(ui, "list", list);
+        if (picked.clicked || picked.changed) take_keys(ui, ui.child_id("list"));
         if (picked.changed && !slotSelection_.cursor.empty()) u.selectedSlot = slotSelection_.cursor;
 
         const std::string formId = ui.child_id("form");
@@ -958,6 +978,7 @@ void LevelPanel::declare_materials(toolui::Ui& ui, const LevelHost& host, const 
 
 void LevelPanel::declare_edits(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
+    track("lev:edits", ui.child_id("edits"));
     const toolui::SectionResult open = toolui::section_begin(ui, "edits", section("editor.level.edits"_k, true));
     if (open.open) {
         const bool one = u.selected.size() == 1, any = !u.selected.empty();
