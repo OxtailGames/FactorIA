@@ -71,7 +71,7 @@ struct Window {
     std::string keystoreId;
     fa::editor::DialogNodes dialogNodes;
     int icons = 0;  // icons asked for: only a platform page on screen asks
-    float width = 1024.0f;
+    float width = 1024.0f, height = 800.0f;  // of the window's panel
     double time = 1.0;
 
     static stdfs::path make_project(const stdfs::path& root) {
@@ -148,7 +148,7 @@ struct Window {
         shell.begin(int(width), 900, 1.0f, 0.0f);
         toolui::Ui& ui = shell.ui();
         toolui::NodeDesc area;
-        area.layout.height = 800.0f;
+        area.layout.height = height;
         area.layout.shrink = 0.0f;
         ui.open("host", area);
         window.declare(ui);
@@ -309,6 +309,62 @@ TEST_CASE("settings window: a still window asks for no frame and a page not show
     w.window.show("interface");
     w.settle();
     CHECK(w.shell.ui().nodes().size() == fewest);
+}
+
+TEST_CASE("settings window: at 420 by 300 every page keeps its controls inside the window and its footer in sight") {
+    Window w;
+    w.width = 420.0f;
+    w.height = 300.0f;
+    w.settle();
+    CHECK(w.window.narrow());
+    for (const fa::editor::SettingsPage& page : fa::editor::settings_pages()) {
+        CAPTURE(std::string(page.id));
+        w.window.show(page.id);
+        w.settle();
+        if (w.window.page() != page.id) continue;  // a page this fixture does not draw
+        for (const auto& [name, id] : w.window.nodes()) {
+            const toolui::Node* n = w.shell.ui().find(id);
+            if (!n || n->rect.w <= 0.0f) continue;
+            CAPTURE(name);
+            CHECK(n->rect.x >= 0.0f);
+            CHECK(n->rect.x + n->rect.w <= w.width + 0.5f);
+            // What stands under the scrolled page is in sight whatever is scrolled.
+            if (name.ends_with(":save") || name.ends_with(":revert")) CHECK(n->rect.y + n->rect.h <= w.height + 0.5f);
+        }
+    }
+}
+
+TEST_CASE("settings window: it opens in its place down to 420 by 300, and over the whole editor only below that") {
+    const stdfs::path root(fa::fs::make_temp_dir("fa_editor_settings_room").value());
+    const std::size_t at = fa::editor::shell_panel_index("settings");
+    for (const auto& [width, height, over] : {std::tuple{1600, 1000, false}, std::tuple{1024, 642, false},
+                                              std::tuple{600, 360, true}}) {
+        CAPTURE(width);
+        fa::editor::Shell shell(root / ("layout" + std::to_string(width) + ".json"), root / "missing.ini", {});
+        std::array<bool, fa::editor::kShellPanels> on{};
+        std::array<bool*, fa::editor::kShellPanels> flags{};
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        const auto frame = [&] {
+            shell.sync(flags);
+            shell.begin(width, height, 1.0f, 0.0f);
+            shell.declare_dock();
+            shell.end(flags);
+        };
+        frame();
+        on[at] = true;
+        for (int i = 0; i < 4; ++i) frame();
+        const auto rect = shell.panel_rect("settings");
+        REQUIRE(rect);
+        CAPTURE(rect->w);
+        CAPTURE(rect->h);
+        CHECK(shell.layout().maximized().has_value() == over);
+        if (!over) {
+            CHECK(rect->w >= 420.0f);
+            CHECK(rect->h >= 300.0f);
+        }
+    }
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
 }
 
 TEST_CASE("settings window: a narrow window lists the pages in a drop-down, and the keyboard goes about it") {

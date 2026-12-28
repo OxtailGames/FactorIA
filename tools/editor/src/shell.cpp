@@ -42,6 +42,8 @@ std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/
 
 // The room the editor of one asset wants as a tab over the scene (logical pixels): in less, it opens maximized.
 const ImVec2 kAssetRoom(600.0f, 440.0f);
+// The Settings window turns its list of pages into a drop-down when it is narrow, so it stays in its place in much less.
+const ImVec2 kSettingsRoom(420.0f, 300.0f);
 
 // What each panel is for, in the order of shell_panels(): its group in the list of panels and the sentence over it.
 struct PanelAbout {
@@ -281,7 +283,8 @@ void Shell::sync(std::span<bool* const> flags) {
         } else if (flag != synced_[i]) {
             if (flag) {
                 dock.open(panels_, id);
-                if (shell_panels()[i].place == DockPlace::Centre) wants_[i] = kAssetRoom;
+                if (shell_panels()[i].place == DockPlace::Centre)
+                    wants_[i] = std::string_view(id) == "settings" ? kSettingsRoom : kAssetRoom;
             } else
                 dock.close(panels_, id, {}, true);
         } else {

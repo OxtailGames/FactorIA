@@ -122,7 +122,8 @@ their own.
   that keeps it (`sharpness`, `versionCode`) or by the name of the window it used to be in. Choosing a result (Enter, or
   a double click) opens its page, scrolls to the row, lights it for a moment and puts the keyboard on its control. A
   setting that is only there for one value of another (the knobs of a CRT screen) shows that other one instead.
-- A narrow window shows the list of pages as a drop-down.
+- A narrow window shows the list of pages as a drop-down. It opens as a tab over the scene; only when that room is
+  under 420x300 logical pixels does it take the whole editor (restore it from the tab, as any maximized panel).
 - **File > Platform Settings...** opens the platform page you were on last, **File > Graphics Settings...** the Graphics
   page, **File > Project Trust...** Project trust, **File > Set Up This Computer...** that page and **File > Interface
   Settings...** (Ctrl+, or Cmd+,) Interface. Opening it closes the Export window, which would lie on top of it.

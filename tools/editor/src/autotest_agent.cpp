@@ -132,7 +132,7 @@ void Editor::at_section_AU(AtScript& at) {
     });
     call("editor.ui.press", fixed({{"id", "tree:add"}}));
     answered("editor.ui.press adds an entity, as chat A");
-    // Only now: Settings, a tab over the scene, opens maximized here and would cover the Hierarchy.
+    // Only now: at 1024x642 the scene's room is under 420x300, so Settings opens maximized and would cover the Hierarchy.
     step(2, [this] { open_settings("graphics"); });
     wait_until([this] { return at_visible("gfx:dynEnabled"); });
     call("editor.ui.press", fixed({{"id", "gfx:dynEnabled"}}));

@@ -709,7 +709,8 @@ void Editor::at_section_E2(AtScript& at) {
             at_check(at_shown("share:settings:project:default") && at_shown("share:settings:project:always") &&
                          at_shown("share:settings:project:ask") && at_shown("share:settings:project:never"),
                      "none of the project's radio buttons is clipped");
-            // Settings, a tab over the scene, opened maximized over the bottom panels: give them their room back.
+            // At 1024x642 the scene's room is under 420x300, so Settings opened maximized over the bottom panels: give
+            // them their room back.
             shell_->layout().restore();
         });
         wait_until([this] { return at_visible("feedback:send") && at_visible("feedback:add"); });
