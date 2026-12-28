@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "alloc_count.h"
+#include "fa/editor/agent_ui.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/asset_import.h"
@@ -333,4 +334,91 @@ TEST_CASE("the model's file commands: run aside, the result is taken when it has
         CHECK_FALSE(job.running());
         CHECK_FALSE(job.take());
     }
+}
+
+TEST_CASE("the Model panel: what overwrites, deletes or throws work away is the person's, under its real nodes") {
+    Window window("fa_model_ui_person");
+    const auto person = [&](const std::string& name) {
+        const std::string id = window.panel->node(name);
+        REQUIRE_MESSAGE(!id.empty(), name);
+        INFO(name, " ", id);
+        return agent_node_access("editor/dock/panel/model/area/" + id, name, true, false).person != nullptr;
+    };
+    CHECK(person("mod:overwrite"));
+    CHECK(person("mod:reload"));
+    CHECK_FALSE(person("mod:save"));
+    CHECK_FALSE(person("mod:check"));
+    CHECK_FALSE(person("mod:add"));
+    CHECK_FALSE(person("mod:node:0"));
+}
+
+TEST_CASE("the Model panel: what is typed for one operation is not written into another") {
+    Window window("fa_model_ui_target");
+    window.click_on("mod:node:0");
+    REQUIRE(window.state.selected == "/nodes/0");
+    const std::size_t edits = window.edits.size();
+    window.click_on("mod:param:part");
+    window.time += 1.0;
+    window.send(InputEvent::typed("zzz", window.time));
+    // The choice changes under the box (an agent, a finding picked): what was being typed is given up.
+    window.state.selected = "/nodes/1";
+    window.shell.ui().invalidate();
+    window.settle();
+    window.press(UiKey::Enter);
+    window.settle();
+    CHECK(window.edits.size() == edits);
+    REQUIRE(window.state.model->node("/nodes/1"));
+    CHECK(window.state.model->node("/nodes/1")->value("part", std::string()) == "post");
+    // With the choice left alone, the same keys do write (so the box above was really typed into).
+    window.click_on("mod:node:0");
+    window.click_on("mod:param:part");
+    window.time += 1.0;
+    window.send(InputEvent::typed("zzz", window.time));
+    window.press(UiKey::Enter);
+    window.settle();
+    CHECK(window.edits.size() == edits + 1);
+}
+
+TEST_CASE("the Model panel: a press on one of its buttons leaves the keyboard with the outline being drawn") {
+    Window window("fa_model_ui_keys");
+    window.click_on("mod:draw");
+    REQUIRE(window.state.outline.on);
+    window.click_on("mod:outline:new");
+    const Vec2 at = window.centre("mod:view");
+    for (const float dx : {-60.0f, 60.0f}) {
+        window.time += 1.0;
+        window.send(InputEvent::move(at.x + dx, at.y, window.time));
+        window.send(InputEvent::down(at.x + dx, at.y, window.time));
+        window.send(InputEvent::up(at.x + dx, at.y, window.time));
+        window.settle();
+    }
+    REQUIRE(window.state.outline.tool.draft().size() == 2);
+    window.click_on("mod:outline:frame");
+    window.press(UiKey::Backspace);
+    CHECK(window.state.outline.tool.draft().size() == 1);
+}
+
+TEST_CASE("the Model panel: a picture dropped from the Project panel is the reference, a model a side of the pair") {
+    Window window("fa_model_ui_drop");
+    const auto drop = [&](const std::string& onto, const std::string& path) {
+        const Vec2 to = window.centre(onto);
+        toolui::DragData data;
+        data.kind = "asset";
+        data.data = path;
+        window.shell.ui().drag_external(std::move(data), to.x, to.y);
+        for (int i = 0; i < 3; ++i) window.frame();
+        window.shell.ui().drop_external();
+        window.settle();
+    };
+    window.click_on("mod:compare");
+    REQUIRE(window.node("mod:compare:image"));
+    drop("mod:compare:image", "references/door.png");
+    REQUIRE(window.state.compareChoice.count(kModel) == 1);
+    CHECK(window.state.compareChoice.at(kModel).image == "references/door.png");
+    drop("mod:compare:image", "assets/sounds/a.wav");
+    CHECK(window.state.compareChoice.at(kModel).image == "references/door.png");
+    window.click_on("mod:show:pair");
+    REQUIRE(window.node("cmp:before"));
+    drop("cmp:before:text", kModel);
+    CHECK(window.state.pickBefore == kModel);
 }
