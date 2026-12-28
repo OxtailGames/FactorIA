@@ -445,6 +445,51 @@ TEST_CASE("graph layout: columns from left to right, the same every time, cycles
     CHECK(placed[1].second.x > placed[0].second.x);
 }
 
+TEST_CASE("node graph: the host says what the pointer is over, and colours and marks are drawn without harm") {
+    VectorGraphModel g = three();
+    g.nodes[1].mark = GraphMark::Error;
+    g.nodes[2].mark = GraphMark::Warning;
+    g.nodes[0].outputs[0].color = Color{0.4f, 0.8f, 0.5f, 1.0f};
+    Board b(g);
+    std::vector<GraphHover> asked;
+    b.props.hoverTooltip = [&](const GraphHover& hover) {
+        asked.push_back(hover);
+        return literal_text(hover.socket ? "socket " + hover.socket->socket
+                            : hover.link ? std::string("link")
+                                         : "node " + hover.node);
+    };
+    b.start();
+    const auto point = [&](Vec2 at) {
+        asked.clear();
+        b.feed(InputEvent::move(at.x, at.y));
+        b.stage->frame();
+        b.stage->frame();
+        REQUIRE_FALSE(asked.empty());
+        return asked.back();
+    };
+    const GraphHover socket = point(b.socket("b", false, 1));
+    REQUIRE(socket.socket);
+    CHECK(socket.node == "b");
+    CHECK(socket.socket->socket == "y");
+    CHECK_FALSE(socket.socket->output);
+    const GraphHover title = point(b.title("c"));
+    CHECK(title.node == "c");
+    CHECK_FALSE(title.socket);
+    const Vec2 from = b.socket("a", true, 0), to = b.socket("b", false, 0);
+    const GraphHover link = point({(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f});
+    REQUIRE(link.link);
+    CHECK(link.link->toSocket == "x");
+    // Over the empty canvas nothing is asked, and a wire held from the coloured output draws.
+    asked.clear();
+    b.feed(InputEvent::move(b.px({500, 300}).x, b.px({500, 300}).y));
+    b.stage->frame();
+    b.stage->frame();
+    CHECK(asked.empty());
+    b.hold(from, b.px({400, 300}));
+    b.release(b.px({400, 300}));
+    CHECK(b.stage->ui.errors().empty());
+}
+
 TEST_CASE("node graph: a hostile graph is drawn without harm") {
     VectorGraphModel g;
     g.nodes.push_back(node("a", std::nan(""), 1e300, {}, {{"o", "", ""}}));

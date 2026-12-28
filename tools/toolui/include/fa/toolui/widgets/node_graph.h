@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
@@ -27,7 +28,13 @@ struct GraphSocket {
     std::string key, name;
     std::string type;   // an output feeds an input of the same type; empty takes or gives any
     bool many = false;  // an input that takes several links (an output always feeds as many as are asked)
+    // The colour of its dot and of the wires that leave it (a colour that is data: the host's kind of value), none: the
+    // theme's.
+    std::optional<Color> color;
 };
+
+// What the host found wrong with a node: an error draws its frame in the danger colour, both put "!" in its title.
+enum class GraphMark : std::uint8_t { None, Warning, Error };
 
 struct GraphNode {
     std::string key;  // unique in the graph; must not begin with "group:"
@@ -37,6 +44,7 @@ struct GraphNode {
     double body = 0.0;  // height of the widgets inside, canvas units (GraphViewProps::body), 0: none
     std::vector<GraphSocket> inputs, outputs;
     bool movable = true;
+    GraphMark mark = GraphMark::None;
 };
 
 // A socket of a node.
@@ -147,6 +155,14 @@ std::vector<std::pair<std::string, CanvasPoint>> graph_auto_layout(const GraphMo
 
 // ---- The widget ------------------------------------------------------------------------------------------------------
 
+// What the pointer is over, for GraphViewProps::hoverTooltip: a socket, a link or a node (at most one of them is set,
+// `node` also being the node of the socket).
+struct GraphHover {
+    std::string node;
+    std::optional<GraphPort> socket;
+    std::optional<GraphLink> link;
+};
+
 struct GraphViewProps {
     Text name;
     const GraphModel* model = nullptr;
@@ -161,6 +177,9 @@ struct GraphViewProps {
     std::function<DropVerdict(const DragData&, CanvasPoint)> accept;
     Text placeholder;
     Text tooltip;
+    // The tooltip of what the pointer is over, in place of `tooltip` when it is not empty. Asked only while the pointer
+    // is over something of the graph.
+    std::function<Text(const GraphHover&)> hoverTooltip;
     bool enabled = true;
     Text reason;
     bool shown = true;

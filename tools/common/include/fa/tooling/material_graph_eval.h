@@ -46,6 +46,11 @@ struct GraphSample {
 
 struct GraphEvalProgram;  // the compiled graph
 
+// The limits of the node previews: more nodes than this are not previewed at all, and a node whose own cost and that of
+// what feeds it is higher per point has no preview.
+inline constexpr std::size_t kGraphPreviewMaxNodes = 2000;
+inline constexpr int kGraphPreviewMaxCost = 4000;
+
 class GraphEvaluator {
 public:
     // A project picture for a `texture`, `texture.normal` or `triplanar` node.
@@ -67,6 +72,28 @@ public:
     GraphSample sample(const GraphPoint& point) const;
     // The material file and the textures read, project-relative.
     const std::vector<std::string>& files() const;
+
+private:
+    friend class GraphNodePreviews;
+    std::shared_ptr<const GraphEvalProgram> program_;
+};
+
+// What each node of a graph gives on its own, for the small pictures of the editor's Material graph panel. A node is
+// computed over a square: uv from 0 to 1, position in -0.5..0.5 with z = 0, and the normal of a dome that faces the
+// viewer. The clock stands at 0 and the view direction is (0, 0, 1). Nodes that need more than that (time, the camera,
+// a sprite, a post pass) have no picture, and neither do the ones they feed.
+class GraphNodePreviews {
+public:
+    // Compiles every node of `document` (the JSON of a material with a "graph", as edited: nothing is read from its
+    // file but the textures it names). `material` is the name errors say. Fails when the material or the graph has an
+    // error.
+    static Result<GraphNodePreviews> load(const std::string& projectDir, const std::string& material, const Json& document,
+                                          const GraphEvaluator::ImageSource& images);
+    // "" when render() can draw the node, else why it cannot.
+    std::string why_not(std::string_view node) const;
+    // The first output of the node over side x side points (1..256): a number as grey, two as red and green, a colour as
+    // it is, each clamped to 0..1. Empty when why_not() is not "". Thread safe.
+    Image render(std::string_view node, int side) const;
 
 private:
     std::shared_ptr<const GraphEvalProgram> program_;

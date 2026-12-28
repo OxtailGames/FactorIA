@@ -22,6 +22,7 @@ using canvasui::BoxIndex;
 using canvasui::Stamp;
 
 constexpr float kDot = 4.0f;          // radius of a socket, canvas units
+constexpr double kMarkRoom = 12.0;  // for the "!" of a marked node
 constexpr float kSocketReach = 9.0f;  // logical units around a socket that take a press
 constexpr float kLinkReach = 5.0f;    // and around a link
 constexpr double kBodyZoom = 0.6;     // below it the widgets of a node are not declared
@@ -553,9 +554,10 @@ public:
         const GraphNode& n = graph->nodes[index];
         // Far out, where no text is read and a socket is less than a pixel: a node is one box, whatever it holds.
         if (zoom < kFarZoom) {
-            painter.box(r, painter.color(state.selected ? ColorRole::SelectedLine
-                                         : state.hot    ? ColorRole::LineStrong
-                                                        : ColorRole::Line));
+            painter.box(r, painter.color(n.mark == GraphMark::Error ? ColorRole::Danger
+                                         : state.selected          ? ColorRole::SelectedLine
+                                         : state.hot               ? ColorRole::LineStrong
+                                                                   : ColorRole::Line));
             if (state.cursor) painter.border(r, painter.color(ColorRole::Focus), 0.0f, theme.focusWidth);
             return;
         }
@@ -566,21 +568,31 @@ public:
             painter.border(r, painter.color(ColorRole::Focus), radius, theme.focusWidth);
         else
             painter.border(r,
-                           painter.color(state.selected ? ColorRole::SelectedLine
-                                         : state.hot    ? ColorRole::LineStrong
-                                                        : ColorRole::Line),
-                           radius);
+                           painter.color(n.mark == GraphMark::Error ? ColorRole::Danger
+                                         : state.selected          ? ColorRole::SelectedLine
+                                         : state.hot               ? ColorRole::LineStrong
+                                                                   : ColorRole::Line),
+                           radius, n.mark == GraphMark::Error ? 2.0f : 1.0f);
 
         CanvasTextLook look;
         look.scales = true;
         look.font = FontStep::Body;
         look.color = state.off ? ColorRole::TextOff : state.selected ? ColorRole::OnSelected : ColorRole::Text;
         look.maxWidth = float(r.w - 2.0 * kGraphPadding);
+        if (n.mark != GraphMark::None) look.maxWidth -= float(kMarkRoom);
         line_of_text(painter, {r.x + kGraphPadding, r.y}, kGraphHeader, name(i), look);
+        if (n.mark != GraphMark::None) {
+            CanvasTextLook mark = look;
+            mark.bold = true;
+            mark.color = n.mark == GraphMark::Error ? ColorRole::Danger : ColorRole::Text;
+            mark.maxWidth = float(kMarkRoom);
+            line_of_text(painter, {r.right() - kGraphPadding - kMarkRoom * 0.5, r.y}, kGraphHeader, "!", mark);
+        }
 
         look.font = FontStep::Small;
         look.color = state.off ? ColorRole::TextOff : ColorRole::TextDim;
         look.maxWidth = float(std::max(0.0, r.w * 0.5 - kGraphPadding - 4.0));
+        const auto dragged = pending ? graph->port(pending->from) : std::nullopt;
         for (const bool output : {false, true}) {
             const std::vector<GraphSocket>& sockets = output ? n.outputs : n.inputs;
             look.align = output ? render::UiTextAlign::End : render::UiTextAlign::Start;
@@ -591,8 +603,15 @@ public:
                 if (hotSocket && *hotSocket == named)
                     painter.dot(at, (kDot + 3.0f) * zoom, painter.color(ColorRole::Text, 0.35f));
                 if (keyboard_socket() == named) painter.dot(at, (kDot + 4.0f) * zoom, painter.color(ColorRole::Focus));
-                painter.dot(at, kDot * zoom,
-                            painter.color(graph->used(port) ? ColorRole::Text : ColorRole::LineStrong));
+                const bool used = graph->used(port);
+                Color dot = sockets[k].color ? *sockets[k].color
+                                             : painter.color(used ? ColorRole::Text : ColorRole::LineStrong);
+                // While a wire is being dragged, the sockets it cannot reach are faded.
+                if (dragged && !(named == pending->from) && refusal(*dragged, port)) dot.a *= 0.25f;
+                painter.dot(at, kDot * zoom, dot);
+                // A socket that is not linked shows its colour as a ring.
+                if (sockets[k].color && !used)
+                    painter.dot(at, (kDot - 2.0f) * zoom, painter.color(ColorRole::Raised));
                 const double x = output ? r.x + r.w * 0.5 : r.x + kGraphPadding + 2.0;
                 line_of_text(painter, {x, at.y - kGraphRow * 0.5}, kGraphRow,
                              sockets[k].name.empty() ? sockets[k].key : sockets[k].name, look);
@@ -626,7 +645,11 @@ public:
         for (const std::uint32_t w : seen) {
             if (hidden == w || chosen == w) continue;
             const Curve c = graph->curve(graph->wires[w]);
-            const Color color = hot == w ? painter.color(ColorRole::Text) : painter.color(ColorRole::TextDim, 0.7f);
+            const Wire& wire = graph->wires[w];
+            const std::optional<Color>& own = graph->socket({wire.from, wire.fromSocket, true}).color;
+            const Color color = hot == w ? painter.color(ColorRole::Text)
+                                : own    ? *own
+                                         : painter.color(ColorRole::TextDim, 0.7f);
             if (zoom < kFarZoom && hot != w)
                 painter.line(c.a, c.d, color);
             else
@@ -1314,6 +1337,20 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     canvas.accept = props.accept;
     canvas.placeholder = props.placeholder;
     canvas.tooltip = props.tooltip;
+    if (props.hoverTooltip && response.hovered && props.enabled) {
+        GraphHover hover;
+        if (graph.hotSocket) {
+            hover.socket = graph.hotSocket;
+            hover.node = graph.hotSocket->node;
+        } else if (graph.hotLink) {
+            hover.link = graph.hotLink;
+        } else if (const Vec2 px = response.pointer * scale; !graph.map().holds(px)) {
+            if (const auto under = graph.node_under(graph.transform().to_canvas(px)))
+                hover.node = graph.graph->nodes[*under].key;
+        }
+        if (hover.socket || hover.link || !hover.node.empty())
+            if (Text text = props.hoverTooltip(hover); !text.empty()) canvas.tooltip = std::move(text);
+    }
     canvas.enabled = props.enabled;
     canvas.reason = props.reason;
     canvas.shown = props.shown;
