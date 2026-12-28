@@ -262,7 +262,7 @@ Json image_resize(const std::string& projectDir, const Json& a) {
         filled = fill.a > 0 && (c.newW > oldW || c.newH > oldH);
     }
 
-    const std::optional<Image> before = render_document_json(projectDir, doc);
+    const std::optional<Image> before = picture_before(projectDir, doc);
     walk(doc["layers"], true, 0, 0, c);
     doc["width"] = c.newW;
     doc["height"] = c.newH;

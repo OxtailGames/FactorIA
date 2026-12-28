@@ -10,6 +10,7 @@
 #include "fa/core/compress.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/image_doc.h"
+#include "fa/tooling/image_paint.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -305,6 +306,37 @@ TEST_CASE("image.edit: transform flips and rotates pixels exactly") {
     CHECK(get(img, 2, 2).a == 0);
     CHECK(get(img, 3, 1) == Rgba{0, 255, 0, 255});
     CHECK(get(img, 3, 2) == Rgba{255, 0, 0, 255});
+}
+
+TEST_CASE("image edits: without the comparison the files are the same and the document is not drawn") {
+    const Json stroke = Json::array({{{"points", {{3, 3}, {28, 9}}}, {"size", 5}, {"color", "#336699"}}});
+    AssetsProject a, b;
+    for (AssetsProject* p : {&a, &b})
+        p->ok("image.create", create_args(kDoc, 32, 32, Json::array({fill_layer("bg", "#ffffff")})));
+    const Json args = {{"path", kDoc}, {"layer", "ink"}, {"create", true}, {"strokes", stroke}, {"bake", false}};
+    const Json compared = a.ok("image.paint", args);
+    CHECK(compared.contains("region"));
+    CHECK_FALSE(ImageComparisonOff::active());
+    Json quiet, baked_result;
+    {
+        const ImageComparisonOff off;
+        quiet = b.ok("image.paint", args);
+    }
+    CHECK_FALSE(ImageComparisonOff::active());
+    CHECK_FALSE(quiet.contains("region"));
+    CHECK(quiet["changed"] == true);
+    CHECK_FALSE(quiet.contains("warnings"));
+    CHECK(read_all(a.file(kDoc)) == read_all(b.file(kDoc)));
+    a.ok("image.bake", {{"path", kDoc}});
+    b.ok("image.bake", {{"path", kDoc}});
+    CHECK(read_all(a.file(kPng)) == read_all(b.file(kPng)));
+    {
+        // a command that bakes still tells what it changed, and one that works on the picture still gets it
+        const ImageComparisonOff off;
+        baked_result = b.ok("image.layer.set", {{"path", kDoc}, {"layer", "ink"}, {"set", {{"opacity", 0.5}}}});
+        CHECK(baked_result.contains("region"));
+        b.ok("image.normal.generate", {{"path", kDoc}, {"bake", false}});
+    }
 }
 
 TEST_CASE("image.paint: deterministic strokes, erase, create and selections") {

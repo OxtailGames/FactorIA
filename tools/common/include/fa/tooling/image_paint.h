@@ -144,4 +144,16 @@ struct ImageEditBuffer {
 Result<ImageEditBuffer> open_image_edit_buffer(const std::string& projectDir, const std::string& rel,
                                                const Json& document, const std::string& layerPath, int frame);
 
+// While one lives, the image commands this thread runs with `bake: false` do not draw the whole document before and after the edit
+// to tell which box of the picture changed: their result has no `region` and `changed` is always true. For a caller that draws the
+// document itself and reads neither (the Image panel): with many large layers those two pictures cost seconds.
+class ImageComparisonOff {
+public:
+    ImageComparisonOff();
+    ~ImageComparisonOff();
+    ImageComparisonOff(const ImageComparisonOff&) = delete;
+    ImageComparisonOff& operator=(const ImageComparisonOff&) = delete;
+    static bool active();
+};
+
 }  // namespace fa

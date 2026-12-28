@@ -515,7 +515,7 @@ Json image_layer_add(const std::string& projectDir, const Json& a) {
     if (!layer.contains("kind"))
         arg_error(cmd, "/layer/kind", "the layer needs a `kind`.",
                   "Kinds: " + join(image_layer_kind_names(), ", ") + ".");
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json);
     if (layer.contains("name") && layer["name"].is_string())
         require_unique_name(d.json, layer["name"].get<std::string>(), cmd, "/layer/name");
     else
@@ -570,7 +570,7 @@ Json image_layer_set(const std::string& projectDir, const Json& a) {
     if (!patch.is_object())
         arg_error(cmd, "/set", "expected an object, got " + describe_json_value(patch) + ".",
                   "Example: {\"opacity\":0.5}.");
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json);
     if (patch.contains("kind") && patch["kind"] != ref.layer->value("kind", std::string()))
         arg_error(cmd, "/set/kind",
                   "a layer cannot change its kind (it is " + ref.layer->value("kind", std::string("?")) + ").",
@@ -590,7 +590,7 @@ Json image_layer_remove(const std::string& projectDir, const Json& a) {
                               required_arg(a, cmd, "layer", "the layer to remove, by name or index path",
                                            "Example: \"layer\":\"sky\" or \"layer\":\"1/0\"."),
                               cmd);
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json);
     Json extra = Json::object({{"removed", layer_summary(ref)}});
     std::vector<std::string> warnings;
     std::string source = ref.layer->value("source", std::string());
@@ -624,7 +624,7 @@ Json image_layer_move(const std::string& projectDir, const Json& a) {
                   "Example: {\"layer\":\"sky\",\"index\":0} sends it to the bottom; "
                   "{\"layer\":\"star\",\"parent\":\"stars\"} moves it to the top of the group 'stars'. " +
                       describe_layers(d.json, 12));
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json);
     const Json copy = *ref.layer;
     const std::vector<int> srcPath = ref.path;
     Json* srcList = ref.list;

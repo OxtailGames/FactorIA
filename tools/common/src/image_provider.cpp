@@ -165,7 +165,7 @@ Json image_layer_add_provider(const std::string& projectDir, const Json& a) {
         arg_error(cmd, "/provenance/provider",
                   "the provenance needs `provider`, the name of the provider that made the picture.",
                   "Example: {\"provider\":\"openai\",\"prompt\":\"a brass key\"}.");
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json);
 
     std::string name = arg_string(a, "name", false);
     if (name.empty())
