@@ -19,19 +19,34 @@ toolui::Text counted(toolui::TextKey key, std::size_t count) {
 }
 
 // Words on as many lines as they take.
-void line(toolui::Ui& ui, std::string_view key, const toolui::Text& text, toolui::ColorRole ink,
-          std::optional<toolui::Icon> icon = std::nullopt) {
+void line(toolui::Ui& ui, std::string_view key, const toolui::Text& text,
+          toolui::ColorRole ink = toolui::ColorRole::Text) {
     toolui::NodeDesc d;
     d.role = toolui::Role::Text;
     d.name = d.text = text;
     d.look.wrap = true;
     d.decor.ink = ink;
-    d.decor.icon = icon;
     ui.leaf(key, d);
 }
 
+// A warning sign, and the words beside it.
 void warn(toolui::Ui& ui, std::string_view key, const toolui::Text& text) {
-    line(ui, key, text, toolui::ColorRole::Text, toolui::Icon::Warning);
+    ui.row(key, toolui::Layout{.gap = toolui::Space::X8, .align = toolui::Align::Start});
+    toolui::NodeDesc sign;
+    sign.role = toolui::Role::Text;
+    sign.name = "editor.ai.block.warning"_k;
+    sign.decor.icon = toolui::Icon::Warning;
+    sign.layout.width = sign.layout.height = ui.theme().font(toolui::FontStep::Body) + 3.0f;
+    sign.layout.shrink = 0.0f;
+    ui.leaf("sign", sign);
+    toolui::NodeDesc words;
+    words.role = toolui::Role::Text;
+    words.name = words.text = text;
+    words.look.wrap = true;
+    words.layout.grow = words.layout.shrink = 1.0f;
+    words.layout.minWidth = 0.0f;
+    ui.leaf("words", words);
+    ui.close();
 }
 
 std::string quoted(const std::vector<std::string>& names) {
@@ -46,9 +61,9 @@ void body(toolui::Ui& ui, const AiRevertView& view) {
     if (d.empty()) {
         line(ui, "none", "editor.ai.revert.noFiles"_k, toolui::ColorRole::TextDim);
     } else {
-        line(ui, "written", counted("editor.ai.revert.written"_k, d.modified.size()), toolui::ColorRole::Text);
-        line(ui, "created", counted("editor.ai.revert.created"_k, d.deleted.size()), toolui::ColorRole::Text);
-        line(ui, "deleted", counted("editor.ai.revert.deletes"_k, d.added.size()), toolui::ColorRole::Text);
+        if (!d.modified.empty()) line(ui, "written", counted("editor.ai.revert.written"_k, d.modified.size()));
+        if (!d.deleted.empty()) line(ui, "created", counted("editor.ai.revert.created"_k, d.deleted.size()));
+        if (!d.added.empty()) line(ui, "deleted", counted("editor.ai.revert.deletes"_k, d.added.size()));
         ui.column("files", toolui::Layout{.gap = toolui::Space::X2});
         const auto list = [&](const std::vector<std::string>& names, std::string_view id, toolui::TextKey tag) {
             ui.column(id, toolui::Layout{.gap = toolui::Space::X2});

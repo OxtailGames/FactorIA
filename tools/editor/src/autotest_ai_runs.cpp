@@ -325,6 +325,29 @@ void Editor::at_section_P(AtScript& at) {
         undo();
         at_check(!world().find("RevertCoin").is_null(), "...as ONE Ctrl+Z step");
     });
+    // The viewport as it was when the run started, over the one of now.
+    const auto tap = [step](ImGuiKey key) {
+        step(1, [key] { ImGui::GetIO().AddKeyEvent(key, true); });
+        step(2, [key] { ImGui::GetIO().AddKeyEvent(key, false); });
+    };
+    const auto camera = std::make_shared<std::string>();
+    scroll_to("ai:change:compare", "AI Assistant", 6);
+    step(2, [this, camera] {
+        at_check(at_visible("ai:change:compare") && at_enabled("ai:change:compare"),
+                 "the run offers Compare: the scene was in view when it started");
+        *camera = viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game");
+    });
+    click("ai:change:compare");
+    step(4, [this] { at_check(!aiCompare_.shown().empty(), "Compare puts the picture of before over the viewport"); });
+    snap("editor_ai_compare.png");
+    tap(ImGuiKey_LeftArrow);
+    step(2, [this] { at_check(aiCompare_.split() < 0.5f, "an arrow moves the line"); });
+    tap(ImGuiKey_Escape);
+    step(3, [this, camera] {
+        at_check(aiCompare_.shown().empty(), "Escape closes the comparison");
+        at_check(*camera == viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game"),
+                 "...and the person's camera is back");
+    });
     scroll_to("ai:revert", "AI Assistant", 6);
     click("ai:revert");
     step(4, [this] { at_check(at_visible("ai:revert:confirm"), "Revert asks before it changes anything"); });
