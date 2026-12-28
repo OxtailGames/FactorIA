@@ -60,9 +60,9 @@ constexpr Rule kRules[] = {
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.
     {"editor/dock/panel/hierarchy/**", nullptr},
     // The assistant's chats, and what a review is asked with. The way out of that question is anybody's.
-    {"editor/dock/panel/ai/ai/tabs/**", kAiSetup},
-    {"editor/dock/panel/ai/ai/aireview/**", kAiSetup},
-    {"editor/dock/panel/ai/ai/aireview/buttons/cancel", nullptr},
+    {"editor/dock/panel/ai/area/ai/chats/tabs/**", kAiSetup},
+    {"editor/dock/panel/ai/area/ai/aireview/**", kAiSetup},
+    {"editor/dock/panel/ai/area/ai/aireview/buttons/cancel", nullptr},
     {"editor/attach/**", nullptr},
     // The Log lists and filters for anybody. Its command line is the person's: what is typed there runs as theirs.
     {"editor/dock/panel/console/**", nullptr},
