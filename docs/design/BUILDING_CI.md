@@ -199,8 +199,8 @@ in the script, one per preset, taken from a green CI run named in its comment; a
 so a new test runs in exactly one shard (the script checks that before it runs anything, and `python scripts/ctest_shard.py
 --self-test`, run by the `lint` job, checks the split on a made-up list). Only shard 1 saves the ccache and prints the
 physics replay hash. `python scripts/ctest_shard.py --preset <preset> --shard 1 --of 3` runs one third on your machine too.
-The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2`, each shard with `ctest --parallel 4`, only
-shard 1 trims, saves and prunes the ccache, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
+The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2`, each shard with `ctest --parallel 4`, both
+save the ccache and only shard 1 prunes the older ones, the shader compiler is fetched before the build, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
 times of a green run of the two shards (`tooling` is eight entries, `tooling_1` ... `tooling_8`, which `ctest -L tooling` runs;
 `tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Two tests are much heavier than the rest under ASan +
 UBSan: `render` (about 20 minutes on llvmpipe) and `runtime` (about 13). An ASan build gives them the ctest property
