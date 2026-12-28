@@ -406,7 +406,7 @@ its popups draw above. ImGui's DockSpace is not used.
 
 A panel the toolkit draws declares its body itself (`Shell::set_panel_body`). One that draws part of itself with ImGui
 still (the Animation panel's 3D and graph views) gives that part a `foreign` node of its body, and its ImGui window takes
-that node's room (`Shell::set_panel_room`).
+that node's room (`Shell::set_panel_room`). The table of panels below still counts that one as ImGui's.
 
 | Part | Drawn with |
 |---|---|
@@ -473,7 +473,7 @@ panel that is ported, comes or goes changes both.
 | AI Assistant | toolkit panel | always at hand |
 | Engine Feedback | ImGui panel | Help |
 | Profiler | ImGui panel | try and publish |
-| Animation | toolkit panel (2D clips); ImGui for 3D clips and the graph | opens with its file or the selection |
+| Animation | ImGui panel | opens with its file or the selection |
 | Bone tools | ImGui panel | right panel, with the selection |
 | Image | toolkit panel | opens with its file or the selection |
 | Vector | ImGui panel | opens with its file or the selection |
@@ -522,4 +522,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | ImGui window | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 14 of the 56 (Animation counts when its 3D and graph views are drawn with it too).
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 14 of the 56.
