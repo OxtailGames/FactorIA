@@ -776,6 +776,11 @@ bool AnimGraphPanel::port_screen(const std::string& name, float& x, float& y) co
 void AnimGraphPanel::track() {
     toolui::Ui& ui = ed_.shell_->ui();
     ed_.track_anim_nodes(nodes_, lists_, false);
+    // A point of a blend diagram under the fold of the forms: the whole diagram is scrolled into view.
+    if (!plotId_.empty() && ed_.atScrollTo_.starts_with("ag:blend:point") && ui.find(plotId_)) {
+        toolui::NodeIndex clipped = toolui::kNoNode;
+        if (ui.scroll_into_view(plotId_, &clipped) && clipped == toolui::kNoNode) ui.invalidate();
+    }
     for (const auto& [name, rect] : plotPoints_)
         if (!plotId_.empty() && ui.find(plotId_)) ed_.at_track_rect(name, rect, plotId_);
     if (!menu_.empty()) ed_.at_track_menu(menu_);
