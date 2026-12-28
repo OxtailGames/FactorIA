@@ -476,7 +476,7 @@ panel that is ported, comes or goes changes both.
 | Animation | ImGui panel | opens with its file or the selection |
 | Bone tools | ImGui panel | right panel, with the selection |
 | Image | toolkit panel | opens with its file or the selection |
-| Vector | ImGui panel | opens with its file or the selection |
+| Vector | toolkit panel | opens with its file or the selection |
 | Sound | toolkit panel | opens with its file or the selection |
 | Music | toolkit panel | opens with its file or the selection |
 | Model | ImGui panel | opens with its file or the selection |

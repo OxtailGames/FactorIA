@@ -118,7 +118,7 @@
 #include "image_model.h"
 #include "image_provider.h"
 #include "eyedropper.h"
-#include "vector_ui.h"
+#include "vector_model.h"
 #include "sound_ui.h"
 #include "graph_ui.h"
 #include "particle_ui.h"
@@ -154,6 +154,9 @@ struct ArtCheckUi;
 class ImagePanel;
 class Anim3DView;
 class AnimClipsPanel;
+struct VectorDock;  // vector_editor.cpp
+struct VectorHost;  // vector_panel.h
+class VectorPanel;
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -1021,40 +1024,33 @@ public:
     std::unique_ptr<ImageModel> image_;
     std::shared_ptr<ImageDock> imageDock_;
     bool showImage_ = false;
-    // Vector panel (vector_panel.cpp, vector_canvas.cpp; Panels > Vector, or a double click on a *.svg in the Project panel): an SVG as a
-    // canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and elements of the SVG) and an
-    // inspector. The rules are in vector_model.h: every edit it keeps is a vector.* command, so the Console and an AI make the same
-    // edit, and each edit is ONE entry of the editor's undo stack. The svg layers of an image document open here too.
+    // Vector panel (vector_panel*.cpp, vector_editor.cpp; Panels > Vector, or a double click on a *.svg in the Project
+    // panel): an SVG as a canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and
+    // elements of the SVG) and an inspector, on the editor's own toolkit. The rules are in vector_model.h: every edit it
+    // keeps is a vector.* command, so the Console and an AI make the same edit, and each edit is ONE entry of the editor's
+    // undo stack. The svg layers of an image document open here too.
     VectorModel& vector_ensure_model();  // makes the panel's model on first use
-    void draw_vector_panel();
-    void draw_vector_toolbar(VectorModel& m);
-    void draw_vector_tools(VectorModel& m);
-    void draw_vector_actions(VectorModel& m);
-    void draw_vector_canvas(VectorModel& m, ImVec2 size);
-    void draw_vector_side(VectorModel& m);
-    void draw_vector_layers(VectorModel& m);
-    void draw_vector_inspector(VectorModel& m);
-    void draw_vector_shape_params(VectorModel& m, const VecItem& item);
-    void vector_canvas_input(VectorModel& m, bool hovered, bool editable);
-    void vector_draw_overlay(VectorModel& m, ImDrawList* dl);
-    void vector_update_texture(VectorModel& m);
-    void vector_fit();
-    ImVec2 vector_to_screen(VecPoint p) const;
-    VecPoint vector_from_screen(ImVec2 p) const;
+    VectorDock& vector_dock();           // the panel and its textures
+    VectorHost vector_host();
+    VectorPanel* vector_panel();  // null until the panel was first shown
+    void declare_vector_panel();
+    void update_vector_panel();
+    void track_vector();
+    bool vector_focused();
     bool open_vector_document(const std::string& rel);  // a *.svg file; false and a toast on failure
     bool open_vector_layer(const std::string& documentRel,
                            const std::string& layer);  // an svg layer of an image document
+    bool show_vector_document(bool ok, const std::string& what);
+    bool create_vector_document(const std::string& name, int size);
     void vector_edited(const VectorEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void vector_apply_undo(const Json& entry, bool forward);
     void vector_collect_steps();  // drops the undo steps no stack entry points to
     void vector_close_document();
     void vector_release_textures();
     void vector_save();
-    Vec2 vector_screen_pos(double x, double y) const {
-        auto p = vector_to_screen(VecPoint{x, y});
-        return Vec2{p.x, p.y};
-    }  // the autotest drives the canvas
-    VectorUi vector_;
+    Vec2 vector_screen_pos(double x, double y) const;  // of a point of the drawing; the autotest drives the canvas
+    std::unique_ptr<VectorModel> vector_;
+    std::shared_ptr<VectorDock> vectorDock_;
     bool showVector_ = false;
     // Sound panel (Panels > Sound, or a double click on a *.sfx.json, *.audio.json, .wav or .ogg in the Project panel): a sound
     // patch, an audio document or a plain sound file as a waveform and spectrogram with measurements, macro knobs, an inspector, the step chain

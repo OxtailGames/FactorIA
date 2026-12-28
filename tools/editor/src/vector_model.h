@@ -1,6 +1,6 @@
 // The logic of the editor's Vector panel with no ImGui and no window: the SVG being edited (a *.svg file, or an svg layer of an image
-// document), the scene read from it (fa/tooling/vector_edit.h), the selection, the pen, the snapping and the undo steps. vector_panel.cpp
-// and vector_canvas.cpp draw it; vector_tests.cpp and the autotest drive it.
+// document), the scene read from it (fa/tooling/vector_edit.h), the selection, the pen, the snapping and the undo steps. vector_panel*.cpp
+// draw it; vector_tests.cpp and the autotest drive it.
 //
 // ONE SET OF CODE. Every edit that is kept is a call of a vector.* command (vector.add, vector.nodes, vector.transform, vector.set,
 // vector.boolean, vector.reorder, ...), the same call the Console, an AI or a script makes, so the SVG keeps its ids, groups and
@@ -17,7 +17,9 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -111,6 +113,10 @@ public:
     // The SVG text on the canvas: the file's, or with a drag going on the result of that drag.
     const std::string& svg() const { return previewing_ ? shown_ : svg_; }
     const VecScene& scene() const { return scene_; }
+    // scene().find() without its walk of every element: what a selection of thousands needs.
+    int index_of(const std::string& ref) const;
+    // The project's importLimits, which the picture is checked against as the scene is.
+    const ImportLimits& limits() const { return limits_; }
     // Changes every time what the canvas shows changes (an edit, a preview, a reload); the panel makes a new picture when it does.
     std::uint64_t revision() const { return rev_; }
     // The files changed on disk behind our back (the Console, an AI, the Image panel): reads them again. Returns true when it did.
@@ -131,6 +137,10 @@ public:
     // Elements are named by VecItem::ref: the id, or a selector for an element with no id (an edit gives it an id first).
     const std::vector<std::string>& selection() const { return selection_; }
     std::vector<int> selected_items() const;
+    // Another value whenever the selection, the group gone into or the selected nodes may be others.
+    std::uint64_t selection_revision() const { return selRev_; }
+    // Another value whenever somebody picks: not when an edit renames or removes what was selected.
+    std::uint64_t picks() const { return picks_; }
     bool is_selected(const std::string& ref) const;
     void select(const std::vector<std::string>& refs);
     void toggle_selected(const std::string& ref);
@@ -145,6 +155,7 @@ public:
     void set_context(const std::string& ref) {
         context_ = ref;
         nodeSel_.clear();
+        ++selRev_;
     }
     void leave_group();
     // The element a click at `p` picks at the current group level (-1 = none). `tolerance` is in drawing units.
@@ -153,7 +164,10 @@ public:
     std::vector<int> marquee(const VecRect& box, bool touch) const;
     // The node selection of the Node tool.
     const std::vector<VectorNodeRef>& selected_nodes() const { return nodeSel_; }
-    void select_nodes(const std::vector<VectorNodeRef>& nodes) { nodeSel_ = nodes; }
+    void select_nodes(const std::vector<VectorNodeRef>& nodes) {
+        nodeSel_ = nodes;
+        ++selRev_;
+    }
     void toggle_node(const VectorNodeRef& n);
     bool node_selected(const VectorNodeRef& n) const;
 
@@ -247,10 +261,15 @@ public:
     std::string step_layer(int id) const;
 
 private:
+    // snap_point for several points at once: the drawing is walked once for all of them.
+    void snap_points(std::span<const VecPoint> points, double tolerance, const std::vector<std::string>& exclude,
+                     VecPoint* out, VectorSnapKind* kinds) const;
+
     bool load_from_disk();
     void load_palette();
     bool read_text(std::string& svg, std::string& why);
     bool rescene(const std::string& text);
+    void set_scene(VecScene scene);
     Json target_args() const;
     std::set<std::string> tracked_paths() const;
     VectorBlob blob_of(const std::string& rel);
@@ -274,7 +293,18 @@ private:
     std::string previewCommand_;
     Json previewArgs_;
     VecScene scene_;
-    std::uint64_t rev_ = 0;
+    std::unordered_map<std::string, int> refs_;  // ids and refs of scene_, the ids first (VecScene::find)
+    std::uint64_t rev_ = 0, selRev_ = 0, picks_ = 0;
+    std::uint64_t sceneRev_ = 0;  // goes up with scene_
+    // selected_items() and selection_bounds() of (sceneRev_, selRev_): asked for several times a frame
+    struct SelectionCache {
+        std::uint64_t scene = 0, selection = 0;
+        std::vector<int> items;
+        VecRect bounds, visual;
+        bool hasBounds = false;
+    };
+    mutable SelectionCache selected_;
+    const SelectionCache& selected() const;
     std::uint64_t stamp_ = 0;
     double sceneMs_ = 0, rasterMs_ = 0;
     std::vector<std::string> selection_;

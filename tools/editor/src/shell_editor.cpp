@@ -117,6 +117,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("ai", [this] { declare_ai_panel(); });
     shell_->set_panel_body("image", [this] { declare_image_panel(); });
     shell_->set_panel_body("animation", [this] { declare_animation_panel(); });
+    shell_->set_panel_body("vector", [this] { declare_vector_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

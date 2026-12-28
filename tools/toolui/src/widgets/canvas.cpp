@@ -603,6 +603,8 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             !cancelled && (response.dragEnded || (!response.pressed && !response.dragging && !response.dragStarted));
         const Vec2 at =
             response.dragging || response.dragStarted || response.dragEnded ? dragged : state.pressAt * scale;
+        props.tool->holding(response.dragging || response.dragStarted || response.dragEnded ? response.held
+                                                                                            : response.modifiers);
         props.tool->drag(t.to_canvas(at), ended, cancelled);
         if (ended || cancelled) state.gesture = Gesture::None;
         refresh();
@@ -883,6 +885,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     NodeDesc desc = canvasui::canvas_node("canvas", props.name, props.layout, props.enabled, props.reason,
                                           props.tooltip, props.shown);
     desc.input.escape = response.focused && (!selection.keys.empty() || (props.tool && props.tool->wants_escape()));
+    desc.input.confirms = props.tool && props.enabled && props.tool->wants_confirm();
     desc.canvas = state.picture;
     if (!model || model->count() == 0) {
         desc.text = props.placeholder;

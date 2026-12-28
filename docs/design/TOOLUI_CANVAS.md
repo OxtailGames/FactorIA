@@ -55,7 +55,8 @@ Headers: `fa/toolui/widgets/canvas.h`, `node_graph.h`, `timeline.h`, `curves.h`.
 
 **A canvas of one's own**: a node with `NodeDesc::canvas` draws a `Canvas` the host fills: boxes, lines, curves,
 quads, runs of text and pictures (`Canvas::images`, a texture's view with its rectangle and corners, nearest or
-linear), all in pixels relative to the node and clipped to it.
+linear), all in pixels relative to the node and clipped to it. A `CanvasPainter` also puts a checkerboard
+(`px_checker`) and a picture (`px_image`) under what it draws.
 
 When the keyboard put the focus on a control that is not the canvas or the timeline (Tab), `Space` is that control's,
 wherever the mouse rests. `Space` released without a drag reaches the canvas as a key. The pinch is an input event (`EventType::Pinch`): a host has
@@ -65,7 +66,8 @@ to feed it from its windowing system.
 selected (`test/board/<key>`), built only when somebody asks. `CanvasModel::part` names places inside an item (the
 sockets of a node). Scrolling to one brings it into view.
 
-**For a widget written on it**: `CanvasTool` takes presses, drags and keys before the canvas does; `constrain` keeps the
+**For a widget written on it**: `CanvasTool` takes presses, drags and keys before the canvas does (`holding` tells it the
+modifier keys held during a drag, and a tool whose `wants_confirm` is true is given Enter as it is Escape); `constrain` keeps the
 view where it may be; `covered` is what the widget's own chrome hides at the left and the top; `content` declares real
 widgets over the picture, each in a node with `NodeDesc::placed`.
 
