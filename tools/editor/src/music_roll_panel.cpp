@@ -583,9 +583,10 @@ bool MusicPanel::RollTool::press(toolui::CanvasPoint at, std::uint8_t modifiers,
             p.selectedKeys_.clear();
             for (const std::size_t i : p.picked_)
                 p.selectedKeys_.emplace_back(p.roll_.notes()[i].tick, p.roll_.notes()[i].pitch);
-            return true;
+        } else if (!p.selected_[*hit]) {
+            p.select_only(*hit);
         }
-        if (!p.selected_[*hit]) p.select_only(*hit);
+        // The drag that starts here takes what is selected, with Shift too.
         p.drag_ = resize ? Drag::Resize : Drag::Move;
         p.dragNote_ = *hit;
         p.dragTick_ = at.x;

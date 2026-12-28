@@ -191,6 +191,7 @@ double SoundPanel::idle(const SoundHost& host, double now) {
         playing = host.player->playing();
     }
     if (!playing) heard_ = 0;
+    take_window();  // also with the spectrogram not in sight, or it would be waited for for ever
     if (playing) return 0.0;
     if (m->is_open() && m->busy()) return m->rendering() ? 0.1 : 0.0;
     if (pending_.valid()) return 0.03;
@@ -579,6 +580,13 @@ void SoundPanel::declare_wave(toolui::Ui& ui, const SoundHost& host) {
 
 // ---- The spectrogram -------------------------------------------------------------------------------------------------
 
+void SoundPanel::take_window() {
+    if (!pending_.valid() || pending_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    window_ = pending_.get();
+    ++windowsComputed_;
+    if (pictureWindow_) pictureRender_ = 0;
+}
+
 void SoundPanel::declare_spectrogram(toolui::Ui& ui, const SoundHost& host) {
     if (!current_ || !showSpectrogram_) return;
     const AudioSpectrogram& overview = current_->spectrogram;
@@ -587,11 +595,7 @@ void SoundPanel::declare_spectrogram(toolui::Ui& ui, const SoundHost& host) {
         return;
     }
     specId_ = ui.child_id("spectrogram");
-    if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        window_ = pending_.get();
-        ++windowsComputed_;
-        if (pictureWindow_) pictureRender_ = 0;
-    }
+    take_window();
     const double length = std::max(1.0e-3, shown_);
     const Rect last = ui.last_rect(specId_);
     // Zoomed in until the picture of the whole sound has less than half the columns the room has pixels: the part in
@@ -1037,7 +1041,7 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
                     const std::string item = f.pointer + "/" + std::to_string(i);
                     const std::string itemTag = tag + "/" + std::to_string(i);
                     const Json& v = f.value[static_cast<std::size_t>(i)];
-                    std::string title = "#" + std::to_string(i);
+                    std::string title = "#" + std::to_string(i + 1);
                     for (const char* named : {"name", "type", "wave"})
                         if (v.is_object() && v.contains(named) && v.at(named).is_string()) {
                             title += " " + v.at(named).get<std::string>();
@@ -1045,7 +1049,6 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
                         }
                     toolui::SectionProps inner;
                     inner.name = literal_text(title);
-                    inner.defaultOpen = false;
                     node(itemTag, ui.child_id(std::to_string(i)));
                     toolui::section(ui, std::to_string(i), inner, [&] {
                         ui.row("order", wrapping_row());
@@ -1685,10 +1688,13 @@ void SoundPanel::declare(toolui::Ui& ui, const SoundHost& host) {
         declare_spectrogram(ui, host);
         declare_measures(ui, host);
 
-        if (fieldsRevision_ != m->doc_revision() || m->field_previewing() || m->macro_previewing()) {
+        // Read again while a preview changes the values, and once after it: a cancelled one leaves the revision as it was.
+        const bool trying = m->field_previewing() || m->macro_previewing();
+        if (fieldsRevision_ != m->doc_revision() || trying || fieldsTried_) {
             fields_.clear();
             fieldsRevision_ = m->doc_revision();
         }
+        fieldsTried_ = trying;
         toolui::Layout split;
         split.direction = toolui::Direction::Row;
         split.gap = toolui::Space::X12;

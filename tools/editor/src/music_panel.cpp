@@ -54,6 +54,7 @@ void MusicPanel::opened(const std::string& openError) {
     section_ = 0;
     cursorTick_ = 0.0;
     live_.key.clear();
+    typed_.reset();
     measured_ = Json();
     levels_.clear();
 }
@@ -208,6 +209,7 @@ bool MusicPanel::number(toolui::Ui& ui, std::string_view key, const std::string&
         return false;
     }
     if (r.changed) live_ = Live{name, r.value};
+    if (live_.key == name) liveSeen_ = true;
     if (!r.committed) return false;
     live_.key.clear();
     ui.invalidate();
@@ -216,8 +218,8 @@ bool MusicPanel::number(toolui::Ui& ui, std::string_view key, const std::string&
     return true;
 }
 
-void MusicPanel::text(toolui::Ui& ui, std::string_view key, const std::string& name, Text label, std::string& value,
-                      float width, Text tooltip, bool enabled) {
+toolui::TextFieldResult MusicPanel::text(toolui::Ui& ui, std::string_view key, const std::string& name, Text label,
+                                         std::string& value, float width, Text tooltip, bool enabled) {
     toolui::TextFieldProps props;
     props.name = std::move(label);
     props.value = value;
@@ -230,6 +232,7 @@ void MusicPanel::text(toolui::Ui& ui, std::string_view key, const std::string& n
     node(name, ui.child_id(key));
     const toolui::TextFieldResult r = toolui::text_field(ui, key, props);
     if (r.changed || r.committed) value = r.value;
+    return r;
 }
 
 // ---- The panel ---------------------------------------------------------------------------------------------------------
@@ -237,6 +240,7 @@ void MusicPanel::text(toolui::Ui& ui, std::string_view key, const std::string& n
 void MusicPanel::declare(toolui::Ui& ui, const MusicHost& host) {
     nodes_.clear();
     lists_.clear();
+    liveSeen_ = typedSeen_ = false;
     host_ = &host;
     rootId_ = ui.child_id("music");
     toolui::NodeDesc root;
@@ -316,6 +320,10 @@ void MusicPanel::declare(toolui::Ui& ui, const MusicHost& host) {
         }
     }
     ui.close();
+    // A field that went away while it was typed in (another tab): the keyboard left it, so its text is kept; a number
+    // that was being changed is not.
+    if (!typedSeen_) keep_typed(host);
+    if (!liveSeen_) live_.key.clear();
     if (act_) {
         const std::function<void()> act = std::move(act_);
         act_ = nullptr;

@@ -329,3 +329,66 @@ TEST_CASE("the Music panel: a click on the drum grid is one step, and the Mixer 
     w.rest();
     CHECK(w.still());
 }
+
+TEST_CASE("the Music panel: what a track plays is edited when the text is kept, and Escape takes it back") {
+    Window w;
+    w.create();
+    w.click_on("mus:tab_arrangement");
+    REQUIRE(w.model->doc()->sections.size() >= 2);
+    const std::string section = w.model->doc()->sections[0].name, track = w.model->doc()->tracks[0].name;
+    const std::string name = "mus:entries:" + section + ":" + track;
+    const auto field = [&] {
+        for (const auto& [at, id] : w.panel.nodes())
+            if (at == name) return std::string(id);
+        return std::string();
+    };
+    const auto type = [&](const char* text) {
+        REQUIRE_FALSE(field().empty());
+        w.shell->ui().set_focus(field());
+        w.frame();
+        w.time += 1.0;
+        w.send(InputEvent::typed(text, w.time));
+    };
+    const auto press = [&](UiKey key) {
+        w.send(InputEvent::key_down(key, 0, w.time));
+        w.send(InputEvent::key_up(key, 0));
+    };
+    const std::string before = w.model->json().dump();
+
+    type("rest");
+    CHECK(w.edits == 0);
+    CHECK(w.model->json().dump() == before);
+    press(UiKey::Escape);
+    w.shell->ui().set_focus("");
+    w.settle();
+    CHECK(w.edits == 0);
+    CHECK(w.model->json().dump() == before);
+
+    type("rest");
+    press(UiKey::Enter);
+    CHECK(w.edits == 1);
+    CHECK(w.model->json().dump() != before);
+
+    // Another section is picked while the text is typed: it is kept for the one it was typed for.
+    w.shell->ui().set_focus("");
+    w.settle();
+    const std::string one = w.model->json().dump();
+    type("rest*2");
+    CHECK(w.model->json().dump() == one);
+    w.panel.select_section(1);
+    w.shell->ui().set_focus("");
+    w.settle();
+    CHECK(w.edits == 2);
+    CHECK(w.model->json()["sections"][0]["play"][track] == "rest*2");
+
+    // Another tab while the text is typed: the field is gone, and its text is kept too.
+    w.panel.select_section(0);
+    w.settle();
+    type("rest*3");
+    CHECK(w.edits == 2);
+    w.panel.show_tab(MusicPanel::Tab::Mixer);
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.edits == 3);
+    CHECK(w.model->json()["sections"][0]["play"][track] == "rest*3");
+}

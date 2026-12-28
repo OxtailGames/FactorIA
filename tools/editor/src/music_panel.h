@@ -160,6 +160,12 @@ private:
         double number = 0.0;
     };
 
+    // The "what plays" text being typed, and the section it was typed for: another may be selected when it is kept.
+    struct Typed {
+        std::string section, track, value;
+    };
+
+    void keep_typed(const MusicHost& host);  // the edit of the song that `typed_` is, if it is another text
     void node(const std::string& name, const std::string& id) { nodes_.emplace_back(name, id); }
     void list(const std::string& prefix, const std::string& id) { lists_.emplace_back(prefix, id); }
 
@@ -176,8 +182,9 @@ private:
     // A number that is edited once, when the drag ends or the typing is kept: true then, with `value` the new one.
     bool number(toolui::Ui& ui, std::string_view key, const std::string& name, toolui::NumberFieldProps props,
                 double& value);
-    void text(toolui::Ui& ui, std::string_view key, const std::string& name, toolui::Text label, std::string& value,
-              float width, toolui::Text tooltip, bool enabled);
+    // `value` follows what is typed; an edit of the song waits for `committed` in the result.
+    toolui::TextFieldResult text(toolui::Ui& ui, std::string_view key, const std::string& name, toolui::Text label,
+                                 std::string& value, float width, toolui::Text tooltip, bool enabled);
     void report(const MusicHost& host, const MusicEditOutcome& out);
 
     void declare_toolbar(toolui::Ui& ui, const MusicHost& host);
@@ -285,6 +292,8 @@ private:
     int timelineSection_ = -1;  // whose clips the selection shows
     std::function<void()> act_;
     Live live_;
+    std::optional<Typed> typed_;
+    bool liveSeen_ = false, typedSeen_ = false;  // their field is in the last build
     bool overwrite_ = false;
 
     // Mixer.

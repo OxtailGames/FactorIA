@@ -52,11 +52,12 @@ std::vector<std::string> track_names(const SongDoc& doc) {
 }
 
 // The value at a.b.c of the song file, or null.
-const Json& json_at(const Json& root, const char* a, const std::string& b = "", const char* c = nullptr) {
+// (Pointers, not strings: GCC takes a returned reference beside a temporary argument for a dangling one.)
+const Json& json_at(const Json& root, const char* a, const char* b = nullptr, const char* c = nullptr) {
     static const Json none;
     if (!root.is_object() || !root.contains(a)) return none;
     const Json& x = root.at(a);
-    if (b.empty()) return x;
+    if (!b) return x;
     if (!x.is_object() || !x.contains(b)) return none;
     if (!c) return x.at(b);
     return x.at(b).is_object() && x.at(b).contains(c) ? x.at(b).at(c) : none;
@@ -97,6 +98,25 @@ toolui::ButtonProps limited(Text name, bool edit, bool possible, Text limit) {
 
 void MusicPanel::later(const MusicHost& host, std::function<MusicEditOutcome()> edit) {
     act_ = [this, &host, edit = std::move(edit)] { report(host, edit()); };
+}
+
+void MusicPanel::keep_typed(const MusicHost& host) {
+    if (!typed_) return;
+    const Typed typed = std::move(*typed_);
+    typed_.reset();
+    MusicModel* model = host.model;
+    if (!host.canEdit || !model || !model->doc()) return;
+    for (const SongSection& s : model->doc()->sections) {
+        if (s.name != typed.section || entries_text(s, typed.track) == typed.value) continue;
+        const bool empty = typed.value.find_first_not_of(" \t") == std::string::npos;
+        const Json change = Json::object({{"op", "arrange"},
+                                          {"section", typed.section},
+                                          {"track", typed.track},
+                                          {"entries", empty ? Json() : Json(typed.value)}});
+        later(host, [model, change, label = "Arrange " + typed.track + " in " + typed.section] {
+            return model->edit(label, Json::array({change}));
+        });
+    }
 }
 
 // ---- Arrangement -----------------------------------------------------------------------------------------------------
@@ -318,17 +338,21 @@ void MusicPanel::declare_sections(toolui::Ui& ui, const MusicHost& host) {
         const std::string& t = tracks[i];
         ui.row("plays." + std::to_string(i), parts::wrapping_row());
         parts::note(ui, "track", literal_text(t));
-        const std::string before = entries_text(sel, t);
-        std::string entries = before;
-        text(ui, "entries", "mus:entries:" + section + ":" + t, literal_text(t), entries, 260.0f,
-             "editor.music.playsHelp"_k, edit);
-        if (entries != before) {
-            const bool empty = entries.find_first_not_of(" \t") == std::string::npos;
-            const Json change = Json::object(
-                {{"op", "arrange"}, {"section", section}, {"track", t}, {"entries", empty ? Json() : Json(entries)}});
-            later(host, [model, change, label = "Arrange " + t + " in " + section] {
-                return model->edit(label, Json::array({change}));
-            });
+        // The field shows the file's entries until it is typed in, and the song is edited only when the text is kept
+        // (Enter, or the keyboard leaving), so Escape takes it back and typing adds no undo steps.
+        std::string entries = entries_text(sel, t);
+        const std::string field = ui.child_id("entries");
+        const toolui::TextFieldResult typing = text(ui, "entries", "mus:entries:" + section + ":" + t, literal_text(t),
+                                                    entries, 260.0f, "editor.music.playsHelp"_k, edit);
+        if (typed_ && typed_->track == t) typedSeen_ = true;
+        if (typing.changed && !typing.cancelled) {
+            if (!typed_ || typed_->track != t) typed_ = Typed{section, t, {}};
+            typed_->value = typing.value;
+            typedSeen_ = true;
+        }
+        if (typed_ && typed_->track == t) {
+            if (typing.committed) keep_typed(host);
+            if (typing.cancelled || ui.focus() != field) typed_.reset();
         }
         bool muted = std::find(sel.mute.begin(), sel.mute.end(), t) != sel.mute.end();
         if (check(ui, "muted", "mus:smute:" + section + ":" + t, "editor.music.muted"_k, muted,
@@ -385,7 +409,7 @@ void MusicPanel::declare_layers(toolui::Ui& ui, const MusicHost& host) {
                 if (host.notify) host.notify("A layer needs at least one track; remove the layer instead.", 1);
                 continue;
             }
-            const Json& raw = json_at(m.json(), "layers", l.name);
+            const Json& raw = json_at(m.json(), "layers", l.name.c_str());
             Json body = raw.is_object() ? raw : Json::object();
             body["tracks"] = names;
             if (!body.contains("intensity") && l.intensityWritten) body["intensity"] = l.intensity;
@@ -527,7 +551,7 @@ void MusicPanel::declare_strips(toolui::Ui& ui, const MusicHost& host) {
             parts::note(ui, "send-label." + key, Text("editor.music.send"_k, Json{{"bus", bus}}));
             if (number(ui, "send." + key, "mus:send:" + name + ":" + bus,
                        number_props(Text("editor.music.send"_k, Json{{"bus", bus}}), 0.0, 2.0, 0.01, 2, edit), send)) {
-                const Json& raw = json_at(file, "tracks", name, "sends");
+                const Json& raw = json_at(file, "tracks", name.c_str(), "sends");
                 Json sends = raw.is_object() ? raw : Json::object();
                 sends[bus] = round2(send);
                 set(Json::object({{"sends", sends}}), "Send of " + name + " to " + bus);
@@ -535,7 +559,7 @@ void MusicPanel::declare_strips(toolui::Ui& ui, const MusicHost& host) {
         }
         ui.close();
         declare_effects(ui, host, "fxt:" + name, Text("editor.music.effects"_k, Json{{"n", t.effects.size()}}),
-                        t.effects, json_at(file, "tracks", name, "effects"), [model, name](const Json& list) {
+                        t.effects, json_at(file, "tracks", name.c_str(), "effects"), [model, name](const Json& list) {
                             return model->set_track(name, Json::object({{"effects", list}}), "Effects of " + name);
                         });
     }
@@ -687,8 +711,7 @@ void MusicPanel::declare_effects(toolui::Ui& ui, const MusicHost& host, const st
                                  const std::vector<AudioStep>& steps, const Json& raw,
                                  const std::function<MusicEditOutcome(const Json&)>& apply) {
     const bool edit = host.canEdit;
-    Json list = raw.is_array() ? raw : Json::array();
-    while (list.size() < steps.size()) list.push_back(Json::object({{"type", steps[list.size()].type}}));
+    Json list;  // filled below, only for a chain that is open
     const auto change = [&](Json next) { later(host, [apply, next = std::move(next)] { return apply(next); }); };
     const auto found = openEffects_.find(id);
     const bool open = found != openEffects_.end();
@@ -702,6 +725,8 @@ void MusicPanel::declare_effects(toolui::Ui& ui, const MusicHost& host, const st
     }
     ui.close();
     if (!open) return;
+    list = raw.is_array() ? raw : Json::array();
+    while (list.size() < steps.size()) list.push_back(Json::object({{"type", steps[list.size()].type}}));
     toolui::Layout inner;
     inner.direction = toolui::Direction::Column;
     inner.paddingX = toolui::Space::X16;

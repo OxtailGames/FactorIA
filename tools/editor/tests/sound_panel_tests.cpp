@@ -301,3 +301,58 @@ TEST_CASE("the Sound panel: a loop point dragged on the waveform is one edit") {
     REQUIRE(w.model->loop_seconds());
     CHECK(w.model->loop_seconds()->second == doctest::Approx(before->second * 0.6).epsilon(0.05));
 }
+
+TEST_CASE("the Sound panel: a part of the spectrogram computed while it goes out of sight is collected, and it rests") {
+    Window w;
+    w.open_patch(4.0);
+    for (int i = 0; i < 4; ++i) w.click_on("snd:zoom_in");
+    for (int i = 0; i < 1000 && w.panel.window_pending(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        w.frame();
+    }
+    REQUIRE_FALSE(w.panel.window_pending());
+    // Another zoom, and one build only: the part it starts is not collected by a build.
+    const toolui::Node* button = w.node("snd:zoom_in");
+    REQUIRE(button);
+    const float x = button->rect.x + button->rect.w * 0.5f, y = button->rect.y + button->rect.h * 0.5f;
+    w.time += 1.0;
+    w.send(InputEvent::move(x, y, w.time));
+    w.send(InputEvent::down(x, y, w.time));
+    (void)w.shell->ui().feed(InputEvent::up(x, y, w.time));
+    w.frame();
+    REQUIRE(w.panel.window_pending());
+    w.panel.show_spectrogram(false);
+    for (int i = 0; i < 1000 && w.panel.window_pending(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        w.panel.idle(w.host, w.time);
+    }
+    CHECK_FALSE(w.panel.window_pending());
+    CHECK(w.panel.idle(w.host, w.time) < 0.0);
+}
+
+TEST_CASE("the Sound panel: a number dragged and given up with Escape shows the file's value again") {
+    Window w;
+    w.open_patch();
+    w.panel.show_spectrogram(false);  // room for the fields in the test's window
+    w.shell->ui().invalidate();
+    w.settle();
+    const toolui::Node* field = w.node("snd:field:/length");
+    REQUIRE(field);
+    REQUIRE(field->visible());
+    const Json before = field->value;
+    const float x = field->rect.x + field->rect.w * 0.5f, y = field->rect.y + field->rect.h * 0.5f;
+    w.time += 1.0;
+    w.send(InputEvent::move(x, y, w.time));
+    w.send(InputEvent::down(x, y, w.time));
+    w.send(InputEvent::move(x + 60.0f, y, w.time));
+    REQUIRE(w.model->field_previewing());
+    REQUIRE(w.node("snd:field:/length"));
+    CHECK(w.node("snd:field:/length")->value != before);
+    w.press(UiKey::Escape);
+    w.send(InputEvent::up(x + 60.0f, y, w.time));
+    CHECK_FALSE(w.model->field_previewing());
+    CHECK(w.edits == 0);
+    w.settle();
+    REQUIRE(w.node("snd:field:/length"));
+    CHECK(w.node("snd:field:/length")->value == before);
+}

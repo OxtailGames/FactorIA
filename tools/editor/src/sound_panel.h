@@ -82,6 +82,8 @@ public:
     std::uint32_t spectrogram_picture() const { return picture_; }
     bool spectrogram_is_window() const { return pictureWindow_; }  // computed for what is in sight
     int windows_computed() const { return windowsComputed_; }
+    bool window_pending() const { return pending_.valid(); }  // a part of the spectrogram is being computed
+    void show_spectrogram(bool on) { showSpectrogram_ = on; }
     int waveform_columns_read() const { return columnsRead_; }  // of the last waveform drawn
     int waveforms_drawn() const { return wavesDrawn_; }
     const std::string& wave_id() const { return waveId_; }
@@ -107,6 +109,7 @@ private:
     void declare_toolbar(toolui::Ui& ui, const SoundHost& host);
     void declare_transport(toolui::Ui& ui, const SoundHost& host);
     void declare_wave(toolui::Ui& ui, const SoundHost& host);
+    void take_window();  // collects the part computed beside the frame, once it is ready
     void declare_spectrogram(toolui::Ui& ui, const SoundHost& host);
     void declare_measures(toolui::Ui& ui, const SoundHost& host);
     void declare_macros(toolui::Ui& ui, const SoundHost& host);
@@ -172,6 +175,7 @@ private:
     bool pictureWindow_ = false;
     double pictureFirst_ = 0.0, pictureLast_ = 0.0;
     int windowsComputed_ = 0;
+    bool fieldsTried_ = false;  // the fields of the last build held a preview
     // The selection and the playhead over the spectrogram, made again only when they move.
     std::shared_ptr<const toolui::Canvas> specMarks_;
     float specHead_ = 0.0f, specFrom_ = 0.0f, specTo_ = 0.0f;
