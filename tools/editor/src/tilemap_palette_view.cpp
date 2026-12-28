@@ -137,12 +137,65 @@ std::optional<Vec2> TilemapPaletteView::tile_middle(const TilemapHost& host, int
     return at;
 }
 
-void TilemapPaletteView::clamp_scroll(const TilemapHost& host) {
+bool TilemapPaletteView::animating(const toolui::Ui& ui) const {
+    if (!playing_) return false;
+    const toolui::Node* canvas = ui.find(canvasId_);
+    return canvas && canvas->visible();
+}
+
+Vec2 TilemapPaletteView::scroll_room(const TilemapHost& host) const {
     const float z = std::clamp(host.state->paletteZoom, kMinZoom, kMaxZoom);
-    const float mostX = std::max(0.0f, static_cast<float>(host.tileset->width) * z - width_);
-    const float mostY = std::max(0.0f, static_cast<float>(host.tileset->height) * z - height_);
-    scroll_.x = std::clamp(scroll_.x, 0.0f, mostX);
-    scroll_.y = std::clamp(scroll_.y, 0.0f, mostY);
+    return {std::max(0.0f, static_cast<float>(host.tileset->width) * z - width_),
+            std::max(0.0f, static_cast<float>(host.tileset->height) * z - height_)};
+}
+
+void TilemapPaletteView::clamp_scroll(const TilemapHost& host) {
+    const Vec2 most = scroll_room(host);
+    scroll_.x = std::clamp(scroll_.x, 0.0f, most.x);
+    scroll_.y = std::clamp(scroll_.y, 0.0f, most.y);
+}
+
+void TilemapPaletteView::show_tile(const TilemapHost& host, const TilesetCut& cut, int index) {
+    const float z = std::clamp(host.state->paletteZoom, kMinZoom, kMaxZoom);
+    float x = 0, y = 0;
+    if (!tilemap_tileset_tile_origin(*host.map, cut, host.tileset->width, host.tileset->height, index, x, y)) return;
+    // the far edge first: a tile larger than the view shows its near one
+    scroll_.x = std::min(std::max(scroll_.x, (x + host.map->tileSize.x) * z - width_), x * z);
+    scroll_.y = std::min(std::max(scroll_.y, (y + host.map->tileSize.y) * z - height_), y * z);
+    clamp_scroll(host);
+}
+
+void TilemapPaletteView::drop_choice(toolui::Ui& ui, TilemapUi& t) {
+    t.paletteDragFrom = t.paletteDragTo = -1;
+    keyed_ = false;
+    ui.invalidate();
+}
+
+// The arrows move the choice from the current tile; with Shift it grows from where it was into a block. Enter presses
+// the canvas, which picks it as the end of a drag does.
+void TilemapPaletteView::key_choice(toolui::Ui& ui, const TilemapHost& host, const toolui::FieldInput& in,
+                                    const TilesetCut& cut) {
+    TilemapUi& t = *host.state;
+    if (in.key == toolui::UiKey::Escape) {
+        if (keyed_) drop_choice(ui, t);
+        return;
+    }
+    const int dx = in.key == toolui::UiKey::Left ? -1 : in.key == toolui::UiKey::Right ? 1 : 0;
+    const int dy = in.key == toolui::UiKey::Up ? -1 : in.key == toolui::UiKey::Down ? 1 : 0;
+    if ((dx == 0 && dy == 0) || cut.count <= 0 || cut.columns <= 0) return;
+    const int at = keyed_ ? t.paletteDragTo : t.tile < 0 ? 0 : tile_index(t.tile);
+    const int from = std::clamp(at, 0, cut.count - 1);
+    const int column = std::clamp(from % cut.columns + dx, 0, cut.columns - 1);
+    const int row = std::clamp(from / cut.columns + dy, 0, cut.rows - 1);
+    const int to = std::min(row * cut.columns + column, cut.count - 1);
+    if ((in.modifiers & toolui::mods::kShift) == 0)
+        t.paletteDragFrom = to;
+    else if (!keyed_)
+        t.paletteDragFrom = from;
+    t.paletteDragTo = to;
+    keyed_ = true;
+    show_tile(host, cut, to);
+    ui.invalidate();
 }
 
 void TilemapPaletteView::input(toolui::Ui& ui, const TilemapHost& host, const toolui::Response& r,
@@ -174,11 +227,17 @@ void TilemapPaletteView::input(toolui::Ui& ui, const TilemapHost& host, const to
     clamp_scroll(host);
     t.paletteHover = r.hovered ? tile_at(host, cut, r.pointer) : -1;
 
-    for (const toolui::FieldInput& in : r.input)
+    if (t.paletteDragFrom < 0) keyed_ = false;  // given up elsewhere (the tool was)
+    if (r.focusLost && keyed_) drop_choice(ui, t);
+    for (const toolui::FieldInput& in : r.input) {
         if (in.kind == toolui::FieldInput::Kind::Press && !in.secondary) {
+            keyed_ = false;
             t.paletteDragFrom = t.paletteDragTo = tile_at(host, cut, in.at);
             ui.invalidate();
+        } else if (in.kind == toolui::FieldInput::Kind::Key) {
+            key_choice(ui, host, in, cut);
         }
+    }
     if (r.dragging || r.dragEnded) {
         const int under = tile_at(host, cut, r.pointer);
         if (under >= 0 && under != t.paletteDragTo) {
@@ -194,6 +253,7 @@ void TilemapPaletteView::input(toolui::Ui& ui, const TilemapHost& host, const to
     if (!r.clicked() && !r.dragEnded) return;
     const int from = t.paletteDragFrom, to = t.paletteDragTo;
     t.paletteDragFrom = t.paletteDragTo = -1;
+    keyed_ = false;
     if (from < 0 || from >= cut.count) return;
     ui.invalidate();
     if (to >= 0 && to != from) {
@@ -231,6 +291,7 @@ std::shared_ptr<const toolui::Canvas> TilemapPaletteView::paint(toolui::Ui& ui, 
     items->base = canvasId_;
     items->canvas = last;
     items->cut = cut;
+    playing_ = false;
     if (last.w <= 0.0f || last.h <= 0.0f) {
         ui.set_items(canvasId_, items);
         return canvas;
@@ -278,7 +339,6 @@ std::shared_ptr<const toolui::Canvas> TilemapPaletteView::paint(toolui::Ui& ui, 
     }
     ui.set_items(canvasId_, items);
 
-    bool playing = false;
     if (detail) {
         const bool outlines = t.paletteGrid && tw >= 6.0f;
         const float k = std::clamp(std::min(tw, th) * 0.28f, 3.0f, 8.0f) * scale;
@@ -295,7 +355,7 @@ std::shared_ptr<const toolui::Canvas> TilemapPaletteView::paint(toolui::Ui& ui, 
                     float fx = 0, fy = 0;
                     if (tilemap_tileset_tile_origin(tm, cut, set.width, set.height, frame, fx, fy))
                         add_picture(*canvas, *set.picture, {fx, fy, tm.tileSize.x, tm.tileSize.y}, r, view, pieces);
-                    playing = true;
+                    playing_ = true;
                 }
                 if (outlines) add_box(*canvas, toolui::CanvasOp::Kind::Border, r, view, line);
                 if (animation != marks.animationOf.end())
@@ -315,7 +375,7 @@ std::shared_ptr<const toolui::Canvas> TilemapPaletteView::paint(toolui::Ui& ui, 
     if (t.paletteHover >= 0 && t.paletteHover < cut.count)
         add_box(*canvas, toolui::CanvasOp::Kind::Border, tile_rect(t.paletteHover), view,
                 Color::rgba8(255, 255, 255, 200), scale);
-    if (t.paletteDragFrom >= 0 && t.paletteDragTo >= 0 && t.paletteDragTo != t.paletteDragFrom &&
+    if (t.paletteDragFrom >= 0 && t.paletteDragTo >= 0 && (keyed_ || t.paletteDragTo != t.paletteDragFrom) &&
         t.paletteDragFrom < cut.count && t.paletteDragTo < cut.count) {
         const Rect a = tile_rect(t.paletteDragFrom), b = tile_rect(t.paletteDragTo);
         const float left = std::min(a.x, b.x), top = std::min(a.y, b.y);
@@ -323,7 +383,24 @@ std::shared_ptr<const toolui::Canvas> TilemapPaletteView::paint(toolui::Ui& ui, 
         add_box(*canvas, toolui::CanvasOp::Kind::Box, both, view, Color::rgba8(255, 220, 90, 40));
         add_box(*canvas, toolui::CanvasOp::Kind::Border, both, view, Color::rgba8(255, 220, 90), 2.0f * scale);
     }
-    if (playing && host.wake) host.wake(1.0 / 30.0);
+    // Where the view is in the picture, as a scroll area shows it (the wheel moves it, so there is nothing to drag).
+    const float bar = std::max(1.0f, std::round(ui.theme().size(toolui::Size::Bar) * scale));
+    const float inset = 2.0f * scale;
+    for (const bool vertical : {true, false}) {
+        const float length = vertical ? last.h : last.w;
+        const float content = static_cast<float>(vertical ? set.height : set.width) * z * scale;
+        if (content <= length) continue;
+        const float thumb = std::floor(std::max(std::min(length, 3.0f * bar), length * length / content));
+        const float scrolled = std::clamp((vertical ? scroll_.y : scroll_.x) * scale, 0.0f, content - length);
+        const float start = std::floor((length - thumb) * scrolled / (content - length));
+        toolui::CanvasOp mark;
+        mark.color = ui.theme().color(toolui::ColorRole::LineStrong);
+        mark.p[0] = vertical ? Vec2{last.w - bar + inset, start + inset} : Vec2{start + inset, last.h - bar + inset};
+        const float thick = std::max(1.0f, bar - 2.0f * inset), along = std::max(1.0f, thumb - 2.0f * inset);
+        mark.p[1] = vertical ? Vec2{thick, along} : Vec2{along, thick};
+        mark.radius = thick * 0.5f;
+        canvas->ops.push_back(mark);
+    }
     return canvas;
 }
 
@@ -334,6 +411,7 @@ void TilemapPaletteView::declare(toolui::Ui& ui, const TilemapHost& host) {
     if (shownFor_ != host.map->tileset) {
         shownFor_ = host.map->tileset;
         scroll_ = {};
+        keyed_ = false;
     }
     tool_row(ui, "zoom-row", "editor.tilemap.zoom"_k);
     tool_mark(ui, host.named, "tm:palette:zoom", "zoom");
@@ -366,7 +444,14 @@ void TilemapPaletteView::declare(toolui::Ui& ui, const TilemapHost& host) {
     node.layout.minWidth = 0.0f;
     node.input.click = node.input.drag = node.input.presses = node.input.wheel = true;
     node.input.motion = node.input.hover = node.input.focus = node.input.pan = true;
+    node.input.arrows = true;
     node.input.escape = t.paletteDragFrom >= 0;
+    // The wheel goes on to the Inspector where the picture has nothing more that way; a zoom is kept.
+    const Vec2 room = scroll_room(host);
+    node.input.wheelZooms = true;
+    node.input.wheelAxes = room.x > 0.0f ? toolui::ScrollAxis::Both : toolui::ScrollAxis::Y;
+    node.input.wheelAtStart = scroll_.y <= 0.5f;
+    node.input.wheelAtEnd = scroll_.y >= room.y - 0.5f;
     node.decor.ring = true;
     node.canvas = paint(ui, host, cut);
     // another size than last time (the first build, a wider window): the next build paints for it
@@ -450,6 +535,7 @@ void TilemapPaletteView::declare_under(toolui::Ui& ui, const TilemapHost& host, 
         frames.layout.height = 32.0f;
         frames.layout.shrink = 0.0f;
         frames.layout.minWidth = 0.0f;
+        frames.decor.measured = true;
         const float scale = std::max(ui.scale(), 0.01f);
         const Rect last = ui.last_rect(ui.child_id("frames"));
         auto picture = std::make_shared<toolui::Canvas>();

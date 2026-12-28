@@ -122,6 +122,7 @@ public:
     void begin_frame(double now);  // a frame runs: what is due by `now` is gone
     void ask(const char* owner, double at);
     void cancel(const char* owner);
+    bool asked(const char* owner) const;  // it has a time that has not come
     // The earliest time and its owner; {-1, nullptr} without one.
     std::pair<double, const char*> next() const;
 

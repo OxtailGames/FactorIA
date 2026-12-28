@@ -281,6 +281,7 @@ constexpr Rule kRules[] = {
     {"feedback:send", kSharing},
     {"feedback:share:**", kSharing},
     {"fol:*", nullptr},
+    {"fol:mode:remove", nullptr},  // the brush that erases instances: a mode, nothing is deleted by pressing it
     {"gfx:*", nullptr},
     {"gfx:revert", kDiscard},
     {"gizmo:*", nullptr},

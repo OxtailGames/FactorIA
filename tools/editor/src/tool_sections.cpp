@@ -95,9 +95,10 @@ void Editor::arm_tool(ToolKind kind) {
         voxel_.toolMode = VoxelToolMode::Off;
     }
     level_.toolMode = LevelToolMode::Off;
-    spline_.editing = false;
-    softTool_.editing = false;
-    worldMap_.paint3d = false;
+    // Only of a tool that has the viewport: a closed panel keeps its switch for when it is opened again.
+    if (spline_tool_active()) spline_.editing = false;
+    if (soft_tool_active()) softTool_.editing = false;
+    if (worldmap_tool_active()) worldMap_.paint3d = false;
     if (toolSections_) {
         toolSections_->armedFor[index_of(kind)] = selection_peek().primary();
         toolSections_->otherTools = other_viewport_tools();
@@ -171,6 +172,15 @@ bool Editor::tool_section_has_keys(std::string_view section) const {
 
 // ---- every frame --------------------------------------------------------------------------------------------------------
 
+// Before the viewport's tools run: ImGui lets the button go with the focus, and they would end the stroke as a release.
+void Editor::cancel_strokes_on_focus_loss() {
+    if (!toolSections_ || toolSections_->focusLosses == focusLosses_) return;
+    toolSections_->focusLosses = focusLosses_;
+    if (terrain_stroke_active()) terrain_stroke_cancel();
+    if (foliage_stroke_active()) foliage_stroke_cancel();
+    if (tilemap_stroke_active()) tilemap_stroke_cancel();
+}
+
 void Editor::update_tool_sections() {
     if (!toolSections_ || !engine_) return;
     ToolSections& s = *toolSections_;
@@ -179,18 +189,10 @@ void Editor::update_tool_sections() {
     const std::uint32_t others = other_viewport_tools();
     const bool anotherTaken = (others & ~s.otherTools) != 0;
     s.otherTools = others;
-    const bool focusLost = s.focusLosses != focusLosses_;
-    s.focusLosses = focusLosses_;
 
     const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active();
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-
-    if (focusLost) {
-        if (terrain_stroke_active()) terrain_stroke_cancel();
-        if (foliage_stroke_active()) foliage_stroke_cancel();
-        if (tilemap_stroke_active()) tilemap_stroke_cancel();
-    }
 
     const Selection& selection = selection_peek();
     for (const ToolKind kind : {ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap}) {
@@ -201,7 +203,8 @@ void Editor::update_tool_sections() {
         }
         const std::string id = selection.size() == 1 ? selection.primary() : std::string();
         const bool fits = !id.empty() && tool_applies(kind, selected());
-        if (play_ != PlayState::Edit || anotherTaken || !fits || (!armed.empty() && armed != id)) {
+        // Closing the Inspector gives the tool up, as closing its window did (another tab on top does not).
+        if (play_ != PlayState::Edit || !showInspector_ || anotherTaken || !fits || (!armed.empty() && armed != id)) {
             disarm_tool(kind);
             continue;
         }
@@ -268,6 +271,8 @@ void Editor::update_tool_sections() {
             wake_in(0.0, "inspector");
         }
         if (s.pictures.busy()) wake_in(0.02, "inspector");
+        // The palette's animations play only while it can be seen, in a window that has the focus.
+        if (s.tilemap.palette().animating(shell_->ui())) preview_in(1.0 / 30.0);
     }
 }
 
@@ -566,7 +571,6 @@ void Editor::declare_tilemap_section(toolui::Ui& ui, InspectorHost& host, const 
     };
     // The current pick changes with every click: it has a cell of its own and does not fill the atlas.
     h.tileImage = [this, &s, tm](int value) { return s.pictures.tile(*tm, value, value == tilemap_.tile); };
-    h.wake = [this](double seconds) { wake_in(seconds, "inspector"); };
     h.named = names_of(host);
     s.tilemap.declare(ui, h);
     if (s.pictures.busy()) wake_in(0.02, "inspector");

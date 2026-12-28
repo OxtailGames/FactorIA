@@ -19,6 +19,7 @@
 #include "shell.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
+#include "tool_parts.h"
 #include "tool_sections.h"
 
 namespace stdfs = std::filesystem;
@@ -59,7 +60,7 @@ struct Window {
     std::map<std::string, std::string> names;  // agent name -> node
     std::function<void(toolui::Ui&)> body;
     std::string area;
-    float width = 360.0f;
+    float width = 360.0f, height = 860.0f;  // of the area, which scrolls what does not fit
     static constexpr float kWidth = 1024.0f, kHeight = 900.0f;
 
     Window() {
@@ -79,7 +80,10 @@ struct Window {
         shell->begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
         toolui::Ui& ui = shell->ui();
         toolui::NodeDesc desc;
-        desc.layout.height = 860.0f;
+        desc.layout.height = height;
+        desc.layout.scroll = toolui::ScrollAxis::Y;
+        desc.input.focus = true;
+        desc.input.keepsKeyboard = true;  // as the section of the Inspector: a press leaves the keyboard in it
         desc.layout.width = width;
         desc.layout.shrink = 0.0f;
         area = ui.child_id("tool-area");
@@ -212,7 +216,6 @@ struct Tiles {
     std::vector<TilemapMode> modes;
     float height = TilemapPaletteView::kDefaultHeight;
     int brushes = 0;
-    double wake = -1.0;
 
     explicit Tiles(int side = 1024) {
         map.tileset = "assets/tiles.png";
@@ -245,7 +248,6 @@ struct Tiles {
         host.pickTerrain = [](int) {};
         host.setPaletteHeight = [this](float h) { host.paletteHeight = height = h; };
         host.tileImage = [](int) { return std::nullopt; };
-        host.wake = [this](double seconds) { wake = seconds; };
         host.named = w.named();
         w.body = [this](toolui::Ui& ui) { section.declare(ui, host); };
         w.settle();
@@ -360,25 +362,172 @@ TEST_CASE("the Tilemap section: Ctrl and the wheel zoom the palette, the grip un
     CHECK(t.w.still());
 }
 
-TEST_CASE("the Tilemap section: an animated tile in view asks to be built again, a still map does not") {
+TEST_CASE("the Tilemap section: an animated tile that can be seen is due a frame, one out of sight is not") {
     Tiles t;
-    CHECK(t.wake < 0.0);
+    const auto animating = [&] { return t.section.palette().animating(t.w.shell->ui()); };
+    const auto again = [&] {
+        t.w.shell->ui().invalidate();
+        t.w.settle();
+    };
+    CHECK_FALSE(animating());
     fa::TileAnimation animation;
     animation.frames = {{0, 100.0f}, {1, 100.0f}};
     animation.totalMs = 200.0f;
     t.state.paletteMarks.animations = {animation};
     t.state.paletteMarks.animationOf = {{0, 0}};
-    t.w.shell->ui().invalidate();
-    t.w.settle();
-    CHECK(t.wake > 0.0);
-    // scrolled away from it: nothing moves
+    again();
+    CHECK(animating());
+    // the picture moved past the tile: nothing of it moves
     const Vec2 over = t.w.middle("tm:palette");
     t.w.send(InputEvent::wheel(over.x, over.y, 0.0f, 200.0f, true, t.w.time));
     t.w.settle();
-    t.wake = -1.0;
+    CHECK_FALSE(animating());
+    t.w.send(InputEvent::wheel(over.x, over.y, 0.0f, -200.0f, true, t.w.time));
+    t.w.settle();
+    CHECK(animating());
+    // the whole canvas is below the fold of what holds the section: nothing is seen of it
+    t.w.height = 40.0f;
+    again();
+    const toolui::Node* canvas = t.w.node("tm:palette");
+    REQUIRE(canvas);
+    REQUIRE_FALSE(canvas->visible());
+    CHECK_FALSE(animating());
+    t.w.shell->ui().scroll_into_view(t.section.palette().canvas_id());
+    again();
+    CHECK(animating());
+}
+
+TEST_CASE("the Tilemap section: the palette gives the wheel up where it has nothing more that way, and keeps a zoom") {
+    Tiles t;
+    t.w.height = 300.0f;  // a short Inspector: the section scrolls
     t.w.shell->ui().invalidate();
     t.w.settle();
-    CHECK(t.wake < 0.0);
+    toolui::Ui& ui = t.w.shell->ui();
+    ui.scroll_into_view(t.section.palette().canvas_id());
+    ui.invalidate();
+    t.w.settle();
+    const auto scrolled = [&] { return ui.scroll_offset(t.w.area).y; };
+    const auto over = [&] {
+        const toolui::Node* n = t.w.node("tm:palette");
+        REQUIRE(n);
+        return Vec2{n->rect.x + n->rect.w * 0.5f, std::max(n->rect.y, n->clip.y) + 20.0f};
+    };
+    const auto wheel = [&](float dy, std::uint8_t modifiers = 0) {
+        const Vec2 at = over();
+        t.w.send(InputEvent::wheel(at.x, at.y, 0.0f, dy, true, t.w.time, modifiers));
+        t.w.settle();
+    };
+    const float start = scrolled();
+    REQUIRE(start > 0.0f);
+    wheel(20.0f);  // the picture has more below: it takes the wheel
+    CHECK(scrolled() == start);
+    wheel(-20.0f);
+    CHECK(scrolled() == start);
+    const float zoom = t.state.paletteZoom;
+    wheel(-20.0f, toolui::mods::kCtrl);  // at the top, where a plain wheel would go on
+    CHECK(t.state.paletteZoom > zoom);
+    CHECK(scrolled() == start);
+    wheel(-100000.0f);  // back to the top of the picture, however the zoom left it
+    CHECK(scrolled() == start);
+    wheel(-20.0f);  // nothing more up there: the section scrolls
+    CHECK(scrolled() < start);
+
+    Tiles few(64);  // the whole picture is in view
+    few.w.height = 300.0f;
+    few.w.shell->ui().invalidate();
+    few.w.settle();
+    toolui::Ui& other = few.w.shell->ui();
+    other.scroll_into_view(few.section.palette().canvas_id());
+    other.invalidate();
+    few.w.settle();
+    const float before = other.scroll_offset(few.w.area).y;
+    const toolui::Node* n = few.w.node("tm:palette");
+    REQUIRE(n);
+    few.w.send(
+        InputEvent::wheel(n->rect.x + 20.0f, std::max(n->rect.y, n->clip.y) + 20.0f, 0.0f, -20.0f, true, few.w.time));
+    few.w.settle();
+    CHECK(other.scroll_offset(few.w.area).y < before);
+}
+
+TEST_CASE("the Tilemap section: the arrows move the choice, Shift makes it a block, Enter picks it") {
+    Tiles t;  // 64 columns and rows of 16 px tiles
+    const auto key = [&](toolui::UiKey k, std::uint8_t modifiers = 0) {
+        t.w.send(InputEvent::key_down(k, modifiers, t.w.time));
+        t.w.send(InputEvent::key_up(k, modifiers, t.w.time));
+        t.w.settle();
+    };
+    t.w.click(t.tile(5));  // a press gives the palette the keyboard
+    REQUIRE(t.state.tile == 5);
+    key(toolui::UiKey::Right);
+    CHECK(t.state.tile == 5);  // shown, not picked yet
+    CHECK(t.state.paletteDragTo == 6);
+    key(toolui::UiKey::Enter);
+    CHECK(t.state.tile == 6);
+    CHECK(t.state.palettePicks == 2);
+    CHECK(t.state.paletteDragTo == -1);
+
+    // Escape drops the choice
+    key(toolui::UiKey::Down);
+    CHECK(t.state.paletteDragTo == 70);
+    key(toolui::UiKey::Escape);
+    CHECK(t.state.paletteDragTo == -1);
+    CHECK(t.state.tile == 6);
+
+    key(toolui::UiKey::Down, toolui::mods::kShift);
+    key(toolui::UiKey::Right, toolui::mods::kShift);
+    CHECK(t.state.paletteDragFrom == 6);
+    CHECK(t.state.paletteDragTo == 71);
+    key(toolui::UiKey::Enter);
+    CHECK(t.state.stamp.w == 2);
+    CHECK(t.state.stamp.h == 2);
+    CHECK(t.state.stamp.tiles == std::vector<int>({6, 7, 70, 71}));
+    CHECK(t.state.mode == TilemapMode::Stamp);
+
+    // far from the start, the chosen tile is brought into view
+    for (int i = 0; i < 20; ++i) key(toolui::UiKey::Down);
+    for (int i = 0; i < 20; ++i) key(toolui::UiKey::Right);
+    REQUIRE(t.state.paletteDragTo >= 0);
+    CHECK(t.section.palette().tile_middle(t.host, t.state.paletteDragTo));
+}
+
+TEST_CASE("the Tilemap section: the palette shows where its view is in the picture") {
+    const auto marks = [](Tiles& t) {
+        std::vector<toolui::CanvasOp> out;
+        const toolui::Node* canvas = t.w.node("tm:palette");
+        REQUIRE(canvas);
+        REQUIRE(canvas->canvas);
+        for (const toolui::CanvasOp& op : canvas->canvas->ops)
+            if (op.radius > 0.0f) out.push_back(op);
+        return out;
+    };
+    Tiles t;
+    const std::vector<toolui::CanvasOp> before = marks(t);
+    REQUIRE(before.size() == 2);  // there is more below and to the right
+    const Vec2 over = t.w.middle("tm:palette");
+    t.w.send(InputEvent::wheel(over.x, over.y, 0.0f, 500.0f, true, t.w.time));
+    t.w.settle();
+    const std::vector<toolui::CanvasOp> after = marks(t);
+    REQUIRE(after.size() == 2);
+    CHECK(after[0].p[0].y > before[0].p[0].y);  // the upright one went down
+    CHECK(after[1].p[0].x == before[1].p[0].x);
+    Tiles few(64);
+    few.state.paletteZoom = 1.0f;
+    few.w.shell->ui().invalidate();
+    few.w.settle();
+    CHECK(marks(few).empty());
+}
+
+TEST_CASE("a swatch's picture is made for its size: the first build of one asks for the next") {
+    Window w;
+    w.body = [](toolui::Ui&) {};
+    w.settle();
+    w.body = [](toolui::Ui& ui) { fa::editor::tool_swatch(ui, "swatch", std::nullopt, 24.0f); };
+    toolui::Ui& ui = w.shell->ui();
+    ui.invalidate();
+    w.frame();
+    CHECK(ui.next_frame(ui.now(), {int(Window::kWidth), int(Window::kHeight), 1.0f}).build);
+    w.settle();
+    CHECK(w.still());
 }
 
 TEST_CASE("the Tilemap section: nothing is cut at 240 px, in every mode and on the logic layer") {

@@ -316,6 +316,7 @@ void TilemapSection::declare_logic(toolui::Ui& ui, const TilemapHost& host) {
         colour.kind = "canvas";
         colour.layout.width = colour.layout.height = 16.0f;
         colour.layout.shrink = 0.0f;
+        colour.decor.measured = true;
         auto picture = std::make_shared<toolui::Canvas>();
         const Rect last = ui.last_rect(ui.child_id("colour"));
         picture->width = last.w;

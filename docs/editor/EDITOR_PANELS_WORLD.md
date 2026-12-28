@@ -47,8 +47,8 @@ component is selected. Panels > Terrain tool (and the quick open) shows the Insp
 arms the mode used last; with something else selected it selects the only terrain, or says what to select. While one of
 its three modes is on the viewport paints on the terrain instead of selecting and moving: the gizmo is off, a click and
 drag is a brush stroke, and a line over the viewport says which tool has the mouse. A mode is given up by clicking it
-again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play and by another
-viewport tool. It works in edit mode only (the brush changes the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
+again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play, by closing the
+Inspector and by another viewport tool (a stroke in progress is taken back when the editor window loses the focus). It works in edit mode only (the brush changes the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
 (docs/BIG_WORLDS_TERRAIN.md, "Terrain"): every stroke is those commands, so a script or the AI can do the same.
 
 - **Sculpt.** Raise, Lower, Smooth, Flatten. Raise and Lower take an `amount` in metres (the change at the middle of the

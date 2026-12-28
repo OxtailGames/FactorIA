@@ -43,7 +43,6 @@ struct TilemapHost {
     std::function<void(float)> setPaletteHeight;
     // One tile as it is drawn (turned and mirrored), for the preview, the terrain brushes and the frames.
     std::function<std::optional<ToolThumbnail>(int value)> tileImage;
-    std::function<void(double seconds)> wake;  // build again then: an animated tile is in view
     ToolNamed named;
 };
 

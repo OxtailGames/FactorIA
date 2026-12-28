@@ -12,8 +12,8 @@ is the editor's face of `foliage.paint`, `foliage.scatter` and `foliage.clear` (
 is the terrain of the Foliage's `ScatterRule.terrain`, else the entity itself when it has a `Terrain3D` (a terrain with a Foliage on it),
 else its parent; a Foliage with none says what to set. Edit mode only. Only one viewport tool is on at a time.
 
-A mode is given up by clicking it again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play and by
-another viewport tool.
+A mode is given up by clicking it again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play, by
+closing the Inspector and by another viewport tool. A stroke in progress is taken back when the editor window loses the focus.
 
 - **Add / Remove.** Add plants instances by the rules of the ScatterRule (slope, height, layers, spacing); Remove erases the ones inside the
   brush. Hold Ctrl (Cmd on a Mac) while you stroke to do the other one: the same key as the terrain

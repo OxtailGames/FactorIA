@@ -120,6 +120,7 @@ inline void tool_swatch(toolui::Ui& ui, std::string_view key, const std::optiona
     node.role = toolui::Role::None;
     node.layout.width = node.layout.height = side;
     node.layout.shrink = 0.0f;
+    node.decor.measured = true;  // its picture is made for the size it had: a first build asks for the next
     const Rect last = ui.last_rect(ui.child_id(key));
     auto picture = std::make_shared<toolui::Canvas>();
     picture->width = last.w;

@@ -763,16 +763,15 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CHECK(agent_node_access("editor/dock/panel/animation/area/clips/" + std::string(id), {}, false, false).person);
     }
     // The Terrain, Foliage and Tilemap sections of the Inspector answer by their names, as their windows did: the brushes
-    // are anybody's (Clear asks by a second press), what says it removes is the person's.
+    // are anybody's (the one that erases too: it is a mode), and Clear asks by a second press.
     const std::string section = "editor/dock/panel/inspector/body/section-foliage/tool-keys/foliage/";
-    for (const char* name : {"ter:mode:sculpt", "ter:holes:cut", "fol:mode:add", "fol:scatter", "fol:clear",
-                             "tm:mode:eraser", "tm:palette", "tm:layer:0"}) {
+    for (const char* name : {"ter:mode:sculpt", "ter:holes:cut", "fol:mode:add", "fol:mode:remove", "fol:scatter",
+                             "fol:clear", "tm:mode:eraser", "tm:palette", "tm:layer:0"}) {
         CAPTURE(name);
         const AgentAccess access = agent_node_access(section + "x", name, true, false);
         CHECK(access.classified);
         CHECK_FALSE(access.person);
     }
-    CHECK_FALSE(agent_node_access(section + "mode-remove", "fol:mode:remove", true, false).classified);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one/close", {}, true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one", {}, true, false).person);

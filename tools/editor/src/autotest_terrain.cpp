@@ -403,10 +403,29 @@ void Editor::at_section_T3(AtScript& at) {
     step(3, [this] {
         inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
         at_check(!terrain_tool_active() && selected_id() == "t3_ground", "Esc with no stroke gives the tool up");
+        // the switches of tools whose panel is closed: arming another tool leaves them as they are
+        spline_.editing = softTool_.editing = worldMap_.paint3d = true;
         open_panel("terrainTool");  // what the menu entry, the command palette and the quick open call
     });
     step(3, [this] {
         at_check(terrain_.mode == TerrainMode::Holes, "Terrain tool arms the mode it was on last");
+        at_check(spline_.editing && softTool_.editing && worldMap_.paint3d,
+                 "...and leaves the switches of the tools that are closed");
+        spline_.editing = softTool_.editing = worldMap_.paint3d = false;
+        showInspector_ = false;  // its tab closed
+        wake_in(0.0, "panels");
+    });
+    step(3, [this] {
+        at_check(!terrain_tool_active() && terrain_.mode == TerrainMode::Off,
+                 "closing the Inspector gives the tool up");
+        open_panel("inspector");
+    });
+    step(3, [this] {
+        at_check(!terrain_tool_active(), "...and opening it again arms nothing");
+        open_panel("terrainTool");
+    });
+    step(3, [this] {
+        at_check(terrain_tool_active(), "Terrain tool arms again");
         select(Entity{});
     });
     step(3, [this] {
@@ -417,6 +436,54 @@ void Editor::at_section_T3(AtScript& at) {
         at_check(selected_id() == "t3_ground" && terrain_tool_active(),
                  "with nothing selected, Terrain tool selects the only terrain and arms it");
     });
+    // ---- in the middle of a stroke: the window losing the focus gives the stroke up, Play ends it and drops the tool
+    const auto begin_stroke = [this, &step, heights, m, panel_at] {
+        step(2, [this, heights, m, panel_at] {
+            terrain_.mode = TerrainMode::Sculpt;
+            m->before = checksum(*heights());
+            m->history0 = heights()->undo_depth();
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(-6, 2));
+        });
+        step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, panel_at(-6, 2)); });
+        step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(0, 2)); });
+        step(3, [this, heights, m] {
+            at_check(terrain_.stroke.active() && checksum(*heights()) != m->before,
+                     "a stroke is live and changed the heights");
+        });
+    };
+    begin_stroke();
+    step(3, [this] {
+        sapp_event lost{};
+        lost.type = SAPP_EVENTTYPE_UNFOCUSED;
+        on_event(&lost);
+    });
+    step(3, [this, heights, m] {
+        at_check(!terrain_.stroke.active() && checksum(*heights()) == m->before,
+                 "losing the window's focus gives the stroke up, and the heights back");
+        at_check(terrain_tool_active(), "...and the tool stays on, as with the window it was");
+        sapp_event back{};
+        back.type = SAPP_EVENTTYPE_FOCUSED;
+        on_event(&back);
+    });
+    step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, panel_at(0, 2)); });
+    step(3, [] {});
+    begin_stroke();
+    step(2, [this] { play(); });
+    step(6, [this] {
+        at_check(play_ != PlayState::Edit && !terrain_.stroke.active(), "Play ends the stroke");
+        at_check(!terrain_tool_active() && terrain_.mode == TerrainMode::Off, "...and gives the tool up");
+    });
+    step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, panel_at(0, 2)); });
+    step(2, [this] { stop(); });
+    step(6, [this, heights, m] {
+        at_check(!terrain_tool_active(), "Stop does not bring the tool back");
+        at_check(checksum(*heights()) != m->before && heights()->undo_depth() == m->history0 + 1,
+                 "...and what was sculpted is one step of the terrain's history");
+        const CommandResult c = engine_->commands().call("terrain.undo", Json::parse(R"({"entity":"t3_ground"})"));
+        at_check(c.ok && checksum(*heights()) == m->before, "...that terrain.undo takes back: " + c.error.dump());
+        open_panel("terrainTool");
+    });
+
     // ---- Play and Stop: the game edits its own copy; Stop gives back the heights, the holes and the splat maps exactly
     step(2, [this, heights, m] {
         m->before = checksum(*heights());

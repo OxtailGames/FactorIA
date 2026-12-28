@@ -1531,6 +1531,7 @@ public:
     // given up (another selection or tool, Escape, Play).
     void add_tool_sections(InspectorDrawers& drawers);
     void update_tool_sections();                  // every frame
+    void cancel_strokes_on_focus_loss();          // every frame, before the viewport's tools
     bool open_tool_section(std::string_view id);  // "terrainTool", "foliageTool", "tilemapTool": false for another id
     void reveal_tool_section(const std::string& bodyId);
     void declare_terrain_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);

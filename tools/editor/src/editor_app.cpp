@@ -2986,6 +2986,7 @@ void Editor::build_ui() {
         selection();
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
+        cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
         if (showFeedback_) {
             draw_feedback_panel();

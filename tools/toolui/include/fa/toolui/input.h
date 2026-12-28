@@ -225,6 +225,7 @@ struct Interaction {
     // There is nothing more that way (up, or down): the wheel goes on to what holds it, as at the end of a scroll area.
     bool wheelAtStart = false;
     bool wheelAtEnd = false;
+    bool wheelZooms = false;     // a wheel held with Ctrl or Cmd zooms it: that one it keeps at both ends
     bool motion = false;         // needs a build on every move of the pointer over it
     bool passThrough = false;    // the pointer goes through it and all it holds (a tooltip)
     bool live = false;           // its picture changes every frame (a running game view)

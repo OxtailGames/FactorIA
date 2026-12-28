@@ -243,7 +243,8 @@ the id before the node is declared. After an action the window is built once mor
   context menu then. A paint surface uses it for the second colour.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
-  `wheelAtStart` or `wheelAtEnd`. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
+  `wheelAtStart` or `wheelAtEnd` (one that says `wheelZooms` still keeps a wheel held with Ctrl or Cmd). Shift turns it
+  sideways. `precise` distances (a trackpad) keep their fractions.
 - A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
   hover once it lifts.
 

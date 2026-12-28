@@ -11,9 +11,10 @@ the viewport paints that layer instead of selecting and moving: the gizmo is off
 viewport says which tool has the mouse. It is the editor's face of `tilemap.set_tiles`, `tilemap.fill`, `tilemap.stamp`, `tilemap.copy` and
 `tilemap.paint_terrain` (docs/ai-guide/AI_GUIDE_TILEMAPS.md). Edit mode only. Only one viewport tool is on at a time.
 
-A mode is given up by clicking it again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play and by
-another viewport tool. The keys below work with the mouse over the viewport and after a press in the section (on the palette or on any
-button), never while a number is typed.
+A mode is given up by clicking it again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play, by
+closing the Inspector and by another viewport tool. A stroke in progress is taken back when the editor window loses the focus. The keys
+below work with the mouse over the viewport and after a press in the section (on the palette or on any button), never while a number is
+typed.
 
 ## The target and its layers
 
@@ -33,7 +34,9 @@ Layers list and paint on it (the ghost tiles show where). An entity that is dele
 Below the modes the section shows the tileset of the selected Tilemap (`Tilemap.tileset`) as a picture, cut into tiles by the layer's
 `tileSize`, `columns`, `margin` and `spacing` (the same cut the renderer uses: `tileset_columns` and `tileset_tile_count`). The picture has
 its own box, 250 points high; drag the bar under it to make it taller or shorter (80 to 900, double click for 250; the height is kept with
-the layout). The wheel scrolls it, Ctrl (Cmd on a Mac) with the wheel zooms, a middle drag moves it.
+the layout). The wheel scrolls it (with nothing more to show that way it scrolls the Inspector), Ctrl (Cmd on a Mac) with the wheel zooms,
+a middle drag moves it, and the bars at its right and bottom edges show which part is in view. After a press on it the arrow keys move from
+the current tile (with Shift they grow a block), Enter picks what they chose and Escape drops the choice.
 
 - **Pick a tile.** A click on a tile makes it the current tile (its index; the flip bits are kept) and, when the mode was Stamp, Picker,
   Select, Eraser, Terrain or off, switches to Brush. Brush, Line, Rect and Fill stay as they are.

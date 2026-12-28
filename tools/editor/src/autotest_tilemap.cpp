@@ -246,6 +246,19 @@ void Editor::at_section_TM(AtScript& at) {
     // The section is longer than the Inspector: the palette is scrolled into view first (at_widget scrolls to what it names).
     step(2, [this] { (void)at_widget("tm:palette"); });
     step(4, [this] { at_check(at_shown("tm:palette"), "the palette shows the tileset picture"); });
+    // its animated tile plays only in a window that has the focus
+    step(2, [this] {
+        for (const sapp_event_type type : {SAPP_EVENTTYPE_FOCUSED, SAPP_EVENTTYPE_UNFOCUSED, SAPP_EVENTTYPE_FOCUSED}) {
+            sapp_event ev{};
+            ev.type = type;
+            on_event(&ev);
+            cancel_wake("preview");
+            update_tool_sections();
+            const bool focused = type == SAPP_EVENTTYPE_FOCUSED;
+            at_check(wakes_.asked("preview") == focused,
+                     focused ? "the palette's animation asks for its next frame" : "...and not without the focus");
+        }
+    });
 
     // ---- the palette: a click picks a tile, a drag picks a block, the flips are set next to it
     step(2, [this, m] { m->picks0 = tilemap_.palettePicks; });
@@ -284,6 +297,15 @@ void Editor::at_section_TM(AtScript& at) {
     });
     key(SAPP_KEYCODE_X);
     step(2, [this] { at_check(tilemap_.tile == 5, "...and X again mirrors it back"); });
+    key(SAPP_KEYCODE_RIGHT);
+    key(SAPP_KEYCODE_ENTER);
+    step(3, [this] {
+        at_check(tilemap_.tile == 6, "an arrow and Enter after a press on the palette pick the next tile (tile " +
+                                         std::to_string(tilemap_.tile) + ")");
+    });
+    key(SAPP_KEYCODE_LEFT);
+    key(SAPP_KEYCODE_ENTER);
+    step(3, [this] { at_check(tilemap_.tile == 5, "...and back again"); });
     click("tm:turn");
     step(4, [this] {
         at_check(tile_index(tilemap_.tile) == 5 && tile_flags(tilemap_.tile) != 0,
@@ -484,6 +506,48 @@ void Editor::at_section_TM(AtScript& at) {
             at_check(grid("tm_ground") == m->before, "...and letting go afterwards paints nothing");
         });
     }
+
+    // ---- in the middle of a stroke: the window losing the focus gives the stroke up, Play ends it and drops the tool
+    for (int with_play = 0; with_play < 2; ++with_play) {
+        step(2, [this, begin_stroke_check, cell_pt] {
+            begin_stroke_check("tm_ground");
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt("tm_ground", 3, 2));
+        });
+        step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, cell_pt("tm_ground", 3, 2)); });
+        step(3, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt("tm_ground", 4, 2)); });
+        step(3, [this, with_play] {
+            at_check(tilemap_.stroke.active, "a stroke is live");
+            if (with_play) {
+                play();
+            } else {
+                sapp_event lost{};
+                lost.type = SAPP_EVENTTYPE_UNFOCUSED;
+                on_event(&lost);
+            }
+        });
+        step(6, [this, m, grid, with_play] {
+            at_check(!tilemap_.stroke.active, with_play ? "Play ends the stroke" : "losing the focus ends the stroke");
+            if (with_play) {
+                at_check(!tilemap_tool_active() && tilemap_.mode == TilemapMode::Off, "...and gives the tool up");
+                stop();
+                return;
+            }
+            at_check(grid("tm_ground") == m->before && undo_depth() == m->undo0 && tilemap_tool_active(),
+                     "...and nothing was painted; the tool stays on");
+            sapp_event back{};
+            back.type = SAPP_EVENTTYPE_FOCUSED;
+            on_event(&back);
+        });
+        step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, cell_pt("tm_ground", 4, 2)); });
+        step(6, [] {});
+    }
+    step(2, [this] {
+        reload_scene_from_disk();  // what Play left of the stroke goes
+        select_id("tm_ground");
+        set_tilemap_mode(TilemapMode::Brush);
+        dirty_ = false;
+    });
+    step(4, [] {});
 
     // ---- the layer list switches the selection
     click("tm:layer:1");
