@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "fa/tooling/image_doc.h"
+#include "image_layer_thumb.h"
 #include "image_panel.h"
 #include "image_panel_parts.h"
 #include "inspector_model.h"  // command_error_text
@@ -223,8 +224,8 @@ Text art_why(bool editable, bool haveLayer, bool animated) {
 // ------------------------------------------------------------------------------------------------------- made and unmade --
 ImagePanel::ImagePanel(PictureStore& pictures, bool threaded)
     : store_(pictures), feed_(pictures, threaded), tintPicture_(pictures), terrainPicture_(pictures),
-      litPicture_(pictures), tree_(std::make_unique<Tree>()), thumbSource_(std::make_shared<ThumbSource>()),
-      threaded_(threaded) {
+      litPicture_(pictures), light_(threaded), tree_(std::make_unique<Tree>()),
+      thumbSource_(std::make_shared<ThumbSource>()), threaded_(threaded) {
     FileThumbnails::Textures textures;
     textures.make = [this](const Image& image, std::uint32_t& texture, std::uint32_t& view) {
         const std::uint64_t id = store_.make(image.width, image.height);
@@ -255,14 +256,7 @@ ImagePanel::ImagePanel(PictureStore& pictures, bool threaded)
         if (!doc || !shell || !options.keepProjectRoot) return Image{};
         const ImageLayer* layer = layer_at(doc->layers, key);
         if (!layer) return Image{};
-        ImageDocument alone = *shell;
-        alone.layers = {*layer};
-        alone.layers[0].visible = true;
-        alone.layers[0].opacity = 1.0f;
-        alone.layers[0].clip = false;
-        alone.layers[0].blend = ImageBlend::Normal;
-        Result<ImageRender> made = composite_image_document(alone, options);
-        return made ? std::move(made.value().image) : Image{};
+        return image_layer_thumb(*shell, *layer, options);
     });
 }
 
@@ -297,8 +291,18 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
     const std::string selected = m.selected_layer();
     const bool have = m.layer(selected) != nullptr;
 
-    // What the thumbnails are made of.
+    // What the thumbnails are made of, and the stamp of each layer: only one whose stamp changed is drawn again.
     if (thumbDoc_ != m.path() || thumbRevision_ != m.doc_revision()) {
+        // The layer an edit most likely wrote into (and the groups around it) is drawn again whatever its stamp says:
+        // a picture written over itself within one tick of the file clock keeps its time and size.
+        if (thumbDoc_ == m.path())
+            for (std::string at = selected; !at.empty();) {
+                ++thumbBumps_[at];
+                const std::size_t slash = at.rfind('/');
+                at = slash == std::string::npos ? std::string() : at.substr(0, slash);
+            }
+        else
+            thumbBumps_.clear();
         thumbDoc_ = m.path();
         thumbRevision_ = m.doc_revision();
         auto doc = std::make_shared<const ImageDocument>(m.doc());
@@ -306,6 +310,15 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
         shell->layers.clear();
         ImageRenderOptions options = m.render_options(*doc);
         options.onion.reset();
+        std::uint64_t seed = static_cast<std::uint64_t>(options.frame) * 1000003u +
+                             static_cast<std::uint64_t>(doc->width) * 65537u + static_cast<std::uint64_t>(doc->height);
+        for (const auto& entry : doc->palette.entries)
+            for (const std::uint8_t c : entry.rgb) seed = seed * 31u + c;
+        thumbStamps_.clear();
+        for (const ImageLayerRow& r : m.layer_rows())
+            if (const Json* json = m.layer_json(r.path))
+                thumbStamps_[r.path] =
+                    image_layer_stamp(*json, options.projectDir, seed) + thumbBumps_[r.path] * 0x100000001b3ull;
         const std::lock_guard<std::mutex> lock(thumbSource_->mutex);
         thumbSource_->doc = std::move(doc);
         thumbSource_->shell = std::move(shell);
@@ -405,7 +418,7 @@ void ImagePanel::layers(Ui& ui, const ImageHost& host) {
 
         const Rect before = u.last_rect(id);
         const float px = before.w > 0.0f ? before.w : std::round(kThumb * u.scale());
-        const ThumbnailPicture* t = thumbs_.get(key, thumbRevision_, static_cast<int>(px));
+        const ThumbnailPicture* t = thumbs_.get(key, thumbStamps_[key], static_cast<int>(px));
         auto picture = std::make_shared<toolui::Canvas>();
         picture->width = px;
         picture->height = before.h > 0.0f ? before.h : px;

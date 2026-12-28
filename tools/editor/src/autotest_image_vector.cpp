@@ -291,31 +291,28 @@ void Editor::at_section_I2(AtScript& at) {
             at_check(image_view().lit && L && L->name == "normal" && !L->visible,
                      "the Light toggle picked the hidden normal layer as the normal map");
             at_check(image_view().litDrawn && image_view().litWhy.empty(), "...and the canvas draws the lit picture");
-            NormalLight light;
-            light.x = double(image_view().litX);
-            light.y = double(image_view().litY);
-            light.height = double(image_view().litHeight);
-            light.intensity = double(image_view().litIntensity);
-            std::string why;
-            const Image& lit = m.lit_picture(image_view().litLayer, light, kLitMaxSide, &why);
+            const Image& lit = image_panel()->light().picture();
             at_check(!lit.empty() && lit.width == m.picture().width && lit.height == m.picture().height,
                      "...at the size of the picture (it is below the preview's size limit)");
-            at_check(lit.rgba != m.picture().rgba, "...and the light changes the colours: " + why);
+            at_check(lit.rgba != m.picture().rgba, "...and the light changes the colours: " + image_view().litWhy);
             at_check(undo_depth() == is->undo && m.layer_rows().size() == std::size_t(is->mark),
                      "...and a preview is no edit: no undo step, no layer added");
-            is->mark = int(m.lit_revision());
+            is->mark = int(image_panel()->light().revision());
         });
         // the lamp follows the mouse
         step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, image_screen_pos(4.0f, 4.0f)); });
-        step(4, [this, is] {
-            const std::uint64_t first = image_->lit_revision();
+        // the lamp's picture is made on a thread of its own, so wait for it instead of counting frames
+        wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
+        step(1, [this, is] {
+            const std::uint64_t first = image_panel()->light().revision();
             at_check(int(first) != is->mark && image_view().litX < 6.0f && image_view().litY < 6.0f,
                      "moving the mouse over the picture moves the lamp and lights it again");
             is->mark = int(first);
         });
         step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, image_screen_pos(28.0f, 26.0f)); });
-        step(4, [this, is] {
-            at_check(int(image_->lit_revision()) != is->mark && image_view().litX > 26.0f && image_view().litY > 24.0f,
+        wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
+        step(1, [this, is] {
+            at_check(int(image_panel()->light().revision()) != is->mark && image_view().litX > 26.0f && image_view().litY > 24.0f,
                      "...and again at the other corner");
         });
         snap("editor_image_light.png");
@@ -336,12 +333,12 @@ void Editor::at_section_I2(AtScript& at) {
         click_widget("img:light:orbit");
         step(2, [this, is] {
             at_check(image_view().litOrbit, "Orbit turned on");
-            is->mark = int(image_->lit_revision());
+            is->mark = int(image_panel()->light().revision());
         });
         // the relight is quantized in time, so wait for it instead of counting frames
-        wait_until([this, is] { return int(image_->lit_revision()) != is->mark; });
+        wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
         step(2, [this, is] {
-            at_check(int(image_->lit_revision()) != is->mark,
+            at_check(int(image_panel()->light().revision()) != is->mark,
                      "...the lamp circles by itself (the picture is lit again each frame)");
             image_view().litOrbit = false;
         });

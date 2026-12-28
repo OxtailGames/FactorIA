@@ -27,6 +27,9 @@ public:
     // One frame. True while there is work left that needs another frame (a result from the worker wakes the app by itself).
     bool update(ImageModel& model);
     const ImagePicture& picture() const { return picture_; }
+    // Changes when this class writes into the model's shown picture (a gesture's rectangles, or their return when it is
+    // given up): with ImageModel::revision(), "the picture on screen is another one".
+    std::uint64_t painted() const { return painted_; }
     bool composing() const { return composer_.busy(); }  // a whole composite or a stack is on its way
     bool live() const { return fast_; }                  // the gesture is composed by rectangles
     const std::string& error() const { return error_; }
@@ -48,6 +51,7 @@ private:
     std::string path_, stackAsked_, error_;
     std::uint64_t asked_ = 0, shownRevision_ = 0, docRevision_ = 0;
     bool gesture_ = false, fast_ = false;
+    std::uint64_t painted_ = 0;
     bool foreign_ = false;  // the shown picture was drawn by the model, not by the composer
     ImageTiles touched_;                                     // every tile the gesture changed
     ImageTiles toBlend_;                                     // of those, what is still to blend

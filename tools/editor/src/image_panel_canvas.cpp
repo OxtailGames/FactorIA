@@ -150,7 +150,8 @@ std::optional<Color> ImagePanel::sample(const Ui& ui, const ImageModel& model, V
 }
 
 bool ImagePanel::previews_pending() const {
-    return feed_.composing() || feed_.picture().pending() || thumbs_.busy() || overlaysPending_;
+    return feed_.composing() || feed_.picture().pending() || thumbs_.busy() || overlaysPending_ || light_.busy() ||
+           terrain_.valid();
 }
 
 // ------------------------------------------------------------------------------------------------------------ gesture --
@@ -492,26 +493,43 @@ bool ImagePanel::upload_overlays(const ImageHost& host) {
             more = more || tintPicture_.pending();
         }
     }
-    // A tileset document: a small map painted with its terrain.
+    // A tileset document: a small map painted with its terrain, made of the shown picture on a thread of its own.
     if (!m.tileset_layer() || !view_.terrainOpen) {
         if (terrainPicture_.width() > 0) terrainPicture_.clear();
+        terrain_.cancel();
         terrainRevision_ = 0;
         terrainW_ = terrainH_ = 0;
-    } else if (terrainRevision_ != m.revision() && drag_ == Drag::None) {
-        terrainRevision_ = m.revision();
-        const Image sheet = m.terrain_preview(terrain_pattern());
-        terrainW_ = sheet.width;
-        terrainH_ = sheet.height;
-        terrainPicture_.resize(sheet.width, sheet.height);
-        if (!sheet.empty()) {
-            terrainPicture_.mark_all();
-            terrainPicture_.upload(sheet,
-                                   static_cast<std::size_t>(sheet.width) * static_cast<std::size_t>(sheet.height));
+    } else {
+        if (terrain_.ready()) show_terrain(terrain_.take());
+        if (!terrain_.valid() && terrainRevision_ != m.revision() && drag_ == Drag::None && !m.shown_picture().empty()) {
+            terrainRevision_ = m.revision();
+            auto task = m.terrain_task(terrain_pattern(), m.shown_picture());
+            auto work = [task = std::move(task)](const std::atomic<bool>&) {
+                TerrainSheet sheet;
+                Image map = task ? task() : Image{};
+                sheet.width = map.width;
+                sheet.height = map.height;
+                const int longest = std::max(map.width, map.height);
+                if (longest > kTerrainMaxSide) {
+                    const double f = static_cast<double>(kTerrainMaxSide) / longest;
+                    map = resize_image(map, std::max(1, static_cast<int>(map.width * f)),
+                                       std::max(1, static_cast<int>(map.height * f)));
+                }
+                sheet.picture = std::move(map);
+                return sheet;
+            };
+            if (threaded_) {
+                terrain_.start("image terrain", std::move(work));
+            } else {
+                const std::atomic<bool> never{false};
+                show_terrain(work(never));
+            }
         }
     }
     // The picture lit by a layer used as its normal map.
     if (!view_.lit || m.width() <= 0 || m.height() <= 0) {
         if (litPicture_.width() > 0) litPicture_.clear();
+        light_.clear();
         litRevision_ = 0;
         view_.litWhy.clear();
         return more;
@@ -537,18 +555,32 @@ bool ImagePanel::upload_overlays(const ImageHost& host) {
     light.height = static_cast<double>(view_.litHeight);
     light.intensity = static_cast<double>(view_.litIntensity);
     light.flipGreen = view_.litFlipGreen;
-    const Image& lit = m.lit_picture(view_.litLayer, light, kLitMaxSide, &view_.litWhy);
+    light_.update(m, view_.litLayer, light, kLitMaxSide, feed_.painted());
+    view_.litWhy = light_.why();
+    const Image& lit = light_.picture();
     if (lit.empty()) {
         if (litPicture_.width() > 0) litPicture_.clear();
         litRevision_ = 0;
-    } else if (litRevision_ != m.lit_revision() || litPicture_.width() != lit.width ||
+    } else if (litRevision_ != light_.revision() || litPicture_.width() != lit.width ||
                litPicture_.height() != lit.height) {
-        litRevision_ = m.lit_revision();
+        litRevision_ = light_.revision();
+        overlaysFresh_ = true;
         litPicture_.resize(lit.width, lit.height);
         litPicture_.mark_all();
         litPicture_.upload(lit, static_cast<std::size_t>(lit.width) * static_cast<std::size_t>(lit.height));
     }
     return more;
+}
+
+void ImagePanel::show_terrain(const TerrainSheet& sheet) {
+    overlaysFresh_ = true;
+    terrainW_ = sheet.width;
+    terrainH_ = sheet.height;
+    terrainPicture_.resize(sheet.picture.width, sheet.picture.height);
+    if (sheet.picture.empty()) return;
+    terrainPicture_.mark_all();
+    terrainPicture_.upload(sheet.picture, static_cast<std::size_t>(sheet.picture.width) *
+                                              static_cast<std::size_t>(sheet.picture.height));
 }
 
 // ------------------------------------------------------------------------------------------------------------- drawing --

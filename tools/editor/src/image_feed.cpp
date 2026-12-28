@@ -143,6 +143,7 @@ void ImageFeed::end_gesture(ImageModel& model) {
                             &shown.rgba[(std::size_t(y + row) * shown.width + x) * 4]);
             picture_.mark({x, y, w, h});
         }
+        if (!kept_.empty()) ++painted_;
     }
     kept_.clear();
     toBlend_.clear();
@@ -200,6 +201,7 @@ bool ImageFeed::update(ImageModel& model) {
             picture_.mark(r);
             blended_ += std::size_t(r.w) * r.h;
         }
+        if (blended_ > 0) ++painted_;
     }
     if (sized) picture_.upload(shown, kUploadPixels);
     return picture_.pending() || (gesture && fast_ && toBlend_.any());

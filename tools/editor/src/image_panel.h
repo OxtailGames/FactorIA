@@ -20,6 +20,7 @@
 #include "art_check_model.h"
 #include "file_thumbnails.h"
 #include "image_feed.h"
+#include "image_light.h"
 #include "image_model.h"
 #include "image_provider.h"
 
@@ -28,6 +29,8 @@ namespace fa::editor {
 // The lit preview is drawn from at most this many pixels on the picture's long side: the lighting pass runs on the CPU
 // for every move of the light.
 inline constexpr int kLitMaxSide = 640;
+// The terrain map of a tileset is sent to be drawn over at most this many pixels on the long side.
+inline constexpr int kTerrainMaxSide = 1024;
 
 struct ImageHost {
     ImageModel* model = nullptr;                          // the editor's; the panel does nothing without one
@@ -128,6 +131,7 @@ public:
     // The picture under a point of the window (pixels of the framebuffer), for the eyedropper; none outside it.
     std::optional<Color> sample(const toolui::Ui& ui, const ImageModel& model, Vec2 windowPixel) const;
     const ImageFeed& feed() const { return feed_; }
+    const ImageLight& light() const { return light_; }  // the Light preview's picture
     bool previews_pending() const;  // a thumbnail or the picture is still on its way
 
 private:
@@ -205,11 +209,19 @@ private:
     Image tintImage_;
     std::uint64_t tintRevision_ = 0;
     int tintRow_ = 0;
-    std::uint64_t terrainRevision_ = 0, litRevision_ = 0;
+    std::uint64_t terrainRevision_ = 0, litRevision_ = 0;  // of the picture the terrain was made of; of light_'s sent
+    ImageLight light_;
+    struct TerrainSheet {
+        Image picture;             // at most kTerrainMaxSide on the long side: what is sent to be drawn
+        int width = 0, height = 0;  // of the whole map
+    };
+    BackgroundJob<TerrainSheet> terrain_;
+    void show_terrain(const TerrainSheet& sheet);
     int terrainW_ = 0, terrainH_ = 0;
     double antsPhase_ = 0, antsAt_ = 0, playAt_ = 0, playClock_ = 0;
     std::uint64_t filesSeen_ = 0;
     bool filesLooked_ = false, feeding_ = false, overlaysPending_ = false;
+    bool overlaysFresh_ = false;  // a lit picture or a terrain map arrived: update() asks for a frame
     bool fed_ = false;     // the last build composed: update() leaves it to the next one
     int shownFrame_ = -1;  // the frame the strip has in sight
     int providerSeconds_ = -1;
@@ -224,6 +236,7 @@ private:
     std::uint32_t nextThumb_ = 1;
     std::uint64_t thumbRevision_ = 0;
     std::string thumbDoc_;
+    std::map<std::string, std::uint64_t> thumbStamps_, thumbBumps_;  // by layer path (image_layer_stamp)
     bool threaded_ = true;
 
     // inspector and popups

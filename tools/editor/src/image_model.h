@@ -171,15 +171,9 @@ public:
     };
     std::optional<LiveSource> live_source() const;
     std::uint64_t revision() const { return pictureRev_; }
-    // The picture lit by a layer used as its normal map (the panel's "Light" preview; nothing is written): the layer `normalLayer` (an
-    // index path) is drawn alone, as a Sprite.normalMap would be, and `light` shines on `picture()` through it with the formula of the
-    // `shade` operation (fa/tooling/image_normal.h). The picture and the normal map are kept until the document, the frame or the
-    // pictures change, so moving the light costs only the lighting pass over at most `maxSide` pixels on the long side. A stroke in
-    // progress shows in the picture at once and in the normal map when it ends. Empty (and `why` says why) when the layer does not exist
-    // or does not draw. Call it on the UI thread, once per frame.
-    const Image& lit_picture(const std::string& normalLayer, const NormalLight& light, int maxSide,
-                             std::string* why = nullptr);
-    std::uint64_t lit_revision() const { return litRev_; }  // changes when lit_picture() gives a different picture
+    // The layer at `path` alone, as a Sprite.normalMap made of it would be drawn (visible, opaque, at its place on the
+    // canvas): what the Light preview takes its normal map from. No layers when there is no such layer.
+    ImageDocument layer_alone(const std::string& path) const;
     // Milliseconds the last composite took (the panel shows it in the status line; the autotest logs it).
     double last_composite_ms() const { return compositeMs_; }
     std::uint64_t composites() const { return composites_; }
@@ -348,10 +342,11 @@ public:
     bool tile_mode() const { return doc_.tile.enabled; }
     // The first tileset layer of the document (null when it has none).
     const ImageLayer* tileset_layer() const;
-    // A small map painted with the tileset's terrain: the shape `pattern` (rows of '#' for terrain, anything else empty) drawn with the
-    // tile of every cell chosen by its neighbours (the engine's autotile rules, fa/scene/autotile.h) from the sheet the document shows.
-    // Empty when the document has no tileset layer or its sheet is not drawn yet.
-    Image terrain_preview(const std::vector<std::string>& pattern);
+    // A small map painted with the tileset's terrain: the shape `pattern` (rows of '#' for terrain, anything else empty)
+    // drawn with the tile of every cell chosen by its neighbours (the engine's autotile rules, fa/scene/autotile.h) from
+    // the sheet in `shown`, a picture of this document. Returns the work, which owns a copy of the sheet's part of `shown`
+    // and may run on any thread; null when the document has no tileset layer or `shown` does not hold its sheet.
+    std::function<Image()> terrain_task(std::vector<std::string> pattern, const Image& shown) const;
 
     // ---- saving ----------------------------------------------------------------------------------------------------
     // Writes the document and bakes its PNG (image.save). Returns the command's result (its `output`, `sha256`, ...).
@@ -472,10 +467,6 @@ private:
     std::uint64_t pictureRev_ = 0;
     double compositeMs_ = 0;
     std::uint64_t composites_ = 0;
-    // The light preview (lit_picture): the normal layer drawn alone, and the lit result, each with the key it was made for.
-    Image litNormal_, litOut_;
-    std::string litNormalKey_, litNormalError_, litOutKey_;
-    std::uint64_t litRev_ = 0;
     // The flattened layers under the one being edited (see recomposite).
     Image below_;
     std::map<std::string, Image> pics_;  // the stand-in pictures of one composite (see recomposite)

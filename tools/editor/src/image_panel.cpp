@@ -235,7 +235,8 @@ bool ImagePanel::update(Ui& ui, const ImageHost& host) {
         if (!more && feeding_) changed = true;
         feeding_ = more;
         overlaysPending_ = upload_overlays(host);
-        if (overlaysPending_) changed = true;
+        // a picture made on a thread of its own came: it is drawn now
+        if (overlaysPending_ || std::exchange(overlaysFresh_, false)) changed = true;
     }
     if (host.provider) {
         if (host.provider->poll(m, host.editable)) changed = true;
@@ -302,6 +303,9 @@ void ImagePanel::opened(ImageModel& model, bool ok) {
     providerOpen_ = false;
     thumbs_.clear();
     thumbDoc_.clear();
+    light_.clear();
+    terrain_.cancel();
+    terrainRevision_ = 0;
     filesLooked_ = false;
     shownFrame_ = -1;
     if (ok && !model.paintable(model.selected_layer(), nullptr)) {
@@ -324,6 +328,9 @@ void ImagePanel::forget_project() {
     openGroups_ = {};
     thumbs_.clear();
     thumbDoc_.clear();
+    light_.clear();
+    terrain_.cancel();
+    terrainRevision_ = 0;
     newOpen_.clear();
     resizeOpen_.clear();
     paletteOpen_.clear();
