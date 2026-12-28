@@ -440,6 +440,11 @@ struct Renderer::Impl::DrawContext {
     // plan_outline: this job declares the sprite-coverage pass (PostPlan::coverage) for a sprite outline.
     bool doCoverage = false;
     std::vector<MeshBatch> opaqueBatches, blendedBatches;
+    // render.gpuDriven: the culled lists of this camera (renderer_gpu_scene.h), set by cull_and_batch; the batches with
+    // MeshBatch::gpu are drawn from them. Null: no such batch.
+    render::GpuScene::Job* gpuJob = nullptr;
+    // The culling view of the camera's list: what the prepass and the main pass draw differ with the depth pyramid.
+    std::uint32_t gpuView = 0;
     std::vector<Mat4> mainMats, shadowMats;
     std::vector<float> mainExtraData,
         shadowExtraData;  // the per-instance params of the batches that have them (MeshBatch::mainExtra)
@@ -1659,6 +1664,11 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         ctx.postPlan.request_reactive();
     }
     if (mesh3d_on()) plan_prepass(ctx);
+    // The pyramid needs the prepass: a frame that has none culls the records by the frustum alone.
+    if (ctx.gpuJob && !ctx.doPrepass && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
+        if (!renderScene.gpu_scene()->without_occlusion(gpu, *ctx.gpuJob, frameSerial)) ctx.gpuJob = nullptr;
+        ctx.gpuView = 0;
+    }
     plan_quad_motion(ctx);
     plan_debug_view(ctx);
     ctx.contactOn = wantContact && ctx.doPrepass;
@@ -2893,7 +2903,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
     // A sun that gives no light (below the horizon of the physical sky, or an intensity of 0) has no shadow to draw.
     ctx.haveShadowCaster = shadowLight >= 0 && !lights.empty() && lights[0].rank == 0 &&
                            std::max({lights[0].color.x, lights[0].color.y, lights[0].color.z}) > 0.0f;
-    if (!opaque.empty() && lights.empty() && culledLocal == 0 && !warnedNoLight && !plan.view) {
+    if ((!opaque.empty() || gpu_meshes()) && lights.empty() && culledLocal == 0 && !warnedNoLight && !plan.view) {
         warnedNoLight = true;
         FA_WARN("render", "the scene has MeshRenderer entities but no Light entity: meshes only receive ambient light "
                           "(SceneSettings.ambientLight). Add an entity with a Light component (type Directional) or "
@@ -2986,6 +2996,7 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
             any = true;
         }
     }
+    if (render::GpuScene* records = renderScene.gpu_scene()) records->shadow_boxes(bmin, bmax, any, dmin, dmax);
     // The box of the solid casters (the pages keep to it: particles that move would draw them all again), then with the
     // particles'.
     const Vec3 solidMin = bmin, solidMax = bmax;
@@ -3576,6 +3587,51 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
         for (const render::VsmLight& l : vsm->lights)
             if (l.lastUsed == vsm->frame) stats.shadowPagesBias = std::max(stats.shadowPagesBias, l.demand.bias);
     }
+    // M129.1b: the records of render.gpuDriven are culled by a compute pass against the camera and every shadow view; one
+    // batch per bucket joins the opaque lists, after the CPU's (which have their places in the instance streams by now).
+    ctx.gpuJob = nullptr;
+    ctx.gpuView = 0;
+    render::GpuScene* gpuRecords = renderScene.gpu_scene();
+    if (!gpuRecords || gpuRecords->empty() || !ctx.fr.wantWorld) return;
+    std::vector<render::GpuCullView> cullViews{{ctx.fr.cam.viewProj, {0, 0, 0, -1}}};
+    std::vector<std::uint32_t> shadowViews;
+    for (int v = 0; v < views; ++v) {
+        if (!active[std::size_t(v)]) continue;
+        render::GpuCullView cv{ctx.viewProj[std::size_t(v)], {0, 0, 0, -1}};
+        if (v >= ctx.sunViews) {
+            const LocalView& lv = localViews[std::size_t(v)];
+            cv.sphere = Vec4{lv.centre.x, lv.centre.y, lv.centre.z, lv.range};
+        }
+        cullViews.push_back(cv);
+        shadowViews.push_back(std::uint32_t(v));
+    }
+    render::GpuCullCamera cc;
+    cc.position = ctx.fr.cam.position;
+    cc.lodDistanceScale = qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f;
+    cc.perspective = ctx.fr.cam.perspective;
+    cc.fovY = ctx.fr.cam.fov;
+    cc.halfHeight = ctx.fr.cam.halfH;
+    cc.depthZeroToOne = z01;
+    cc.prevValid = ctx.postPlan.prevValid;
+    // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
+    // its prepass.
+    const bool pyramid = ctx.hiz != nullptr;
+    ctx.gpuJob = gpuRecords->cull(gpu, ctx.plan.name, cullViews, cc, frameSerial, postSerial, framePost,
+                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0);
+    if (!ctx.gpuJob) return;
+    ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
+    gpuRecords->append(shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    // The counts are the GPU's of a few frames ago (before the first ones arrive: every record).
+    const render::GpuSceneCounts counted = gpuRecords->counts(*ctx.gpuJob);
+    stats.gpuInstances = int(counted.instances);
+    stats.gpuVisible += int(counted.visible);
+    stats.meshesCulled += int(counted.instances - counted.visible);
+    stats.gpuOccluded += int(counted.occluded);
+    stats.shadowCasters += int(counted.casters);
+    stats.meshes += int(counted.visible);
+    stats.triangles += int(std::min<std::uint64_t>(counted.triangles, std::uint64_t(1) << 30));
+    if (assets->texture_streaming())
+        gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
 }
 
 // ---- the previous model matrices (M76 motion vectors) ----
@@ -4282,6 +4338,7 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
     auto walk = [&](const std::vector<MeshItem>& items, const std::vector<MeshBatch>& batches, bool opaqueItems) {
         for (std::size_t bi = 0; bi < batches.size(); ++bi) {
             const MeshBatch& b = batches[bi];
+            if (b.gpu) continue;  // its rows are the culling kernel's: mainFirst and its runs name the rows of others
             const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
             std::size_t k = b.mainFirst;
             for (std::size_t i = b.rep; i < end; ++i)
@@ -4433,7 +4490,7 @@ void Renderer::Impl::collect_decals(DrawContext& ctx) {
     ctx.decals.clear();
     ctx.decalPaths.clear();
     const Frame& fr = ctx.fr;
-    if (!fr.wantWorld || fr.cam.studio || (ctx.opaque.empty() && ctx.blended.empty())) return;
+    if (!fr.wantWorld || fr.cam.studio || (ctx.opaque.empty() && ctx.blended.empty() && !gpu_meshes())) return;
     World& world = ctx.world;
     std::set<std::string> paths;
     int dropped = 0;
@@ -4505,7 +4562,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     vt_plan_job(ctx);
     if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover && ctx.vtUse.empty() &&
          !probes.pv.active() && !ctx.ground) ||
-        (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
+        (ctx.opaque.empty() && ctx.blended.empty() && !gpu_meshes()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
     while (directional < int(lights.size()) && lights[std::size_t(directional)].rank < 2) ++directional;
@@ -6475,16 +6532,19 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
         cl.set_pipeline(prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
                              : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
+        // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
+        render::GpuDrawSlice culled;
+        if (batch.gpu) culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, first, index);
         gpu::Bindings b;
         b.vertexBuffers[0] = p.vb;
         b.vertexBufferOffsets[0] = p.vertex_offset();
-        b.vertexBuffers[1] = inst;
-        b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
+        b.vertexBuffers[1] = batch.gpu ? culled.rows : inst;
+        b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : first * kMeshInstanceBytes);
         if (skinned) b.vertexBuffers[2] = p.skinVb;
         if (wind) b.vertexBuffers[kUv1Buffer] = p.windVb;
         if (prog) bind_extras(b, *pd.mat, p, extraBuf, extra);
         b.indexBuffer = p.ib;
-        b.indexBufferOffset = p.ibOffset;
+        b.indexBufferOffset = batch.gpu ? 0 : p.ibOffset;
         if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
         if (morphed) b.views[kMorphView] = p.morphView;
         if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
@@ -6507,7 +6567,10 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
             apply_material_params(cl, *prog, inputs);
         }
-        cl.draw(0, p.indexCount, casters);
+        if (batch.gpu)
+            draw_culled(cl, culled);
+        else
+            cl.draw(0, p.indexCount, casters);
         ++stats.drawCalls;
     }
 }
@@ -6900,14 +6963,17 @@ void Renderer::Impl::coverage_pass(DrawContext& ctx, const Target& t) {
 // Draws the opaque meshes of the job into `t` (with `water`, the Water surfaces of the blended meshes alone: their material's prepass program,
 // WaterRenderer::prepass_ready). Reads: ctx.opaque / opaqueBatches (ctx.blended / blendedBatches), ctx.mainInst, ctx.vuScene, ctx.fuScene,
 // ctx.fr.cam, the custom prepass programs of the materials. Writes: `t`; stats.drawCalls.
-void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity,
-                                  bool water) {
+void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity, bool water,
+                                  bool late) {
     const std::vector<MeshBatch>& batches = water ? ctx.blendedBatches : ctx.opaqueBatches;
     const std::vector<MeshItem>& items = water ? ctx.blended : ctx.opaque;
-    PassDesc pd = pass_into(t, water ? "water-prepass" : backFaces ? "prepass-back" : "prepass");
+    PassDesc pd = pass_into(t, late        ? "prepass-late"
+                               : water     ? "water-prepass"
+                               : backFaces ? "prepass-back"
+                                           : "prepass");
     // M76: the motion vectors are the second attachment, cleared to the sentinel ("no object wrote here"). The programs write it only for
     // an instance that has a previous model (fa_vel_on), and a pass without it uses pipelines with one attachment: the output is dropped.
-    const bool vel = velocity && velocity->colorAtt.id && ctx.prevInst.id && !backFaces && !water;
+    const bool vel = velocity && velocity->colorAtt.id && (ctx.prevInst.id || ctx.gpuJob) && !backFaces && !water;
     if (vel) {
         pd.format = gpu.prepass_target_format(true);
         pd.color1 = velocity->colorAtt;
@@ -6918,6 +6984,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
     pd.colorStore = gpu::StoreAction::Store;
     pd.depthLoad = gpu::LoadAction::Clear;
     pd.clearDepth = 1.0f;
+    // M129.1b, the depth pyramid: the second half of the camera's prepass draws what the first one did not, on top of it.
+    if (late) pd.colorLoad = pd.depthLoad = gpu::LoadAction::Load;
+    if (!water && !backFaces && ctx.gpuJob && renderScene.gpu_scene()->occluding(*ctx.gpuJob))
+        pd.depthStore = gpu::StoreAction::Store;
     gpu::CommandList& cl = gpu.commands();
     cl.begin_pass(pd);
     mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
@@ -6934,7 +7004,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         velU.fa_vel_on[1] = ctx.prevTime;
     }
     for (const MeshBatch& batch : batches) {
-        if (batch.mainCount == 0) continue;
+        if (batch.mainCount == 0 || (late && !batch.gpu)) continue;
         const MeshItem& mi = items[batch.rep];
         if (water != (mi.water != nullptr))
             continue;  // the camera's prepass has no Water (it is blended); the water's has nothing else
@@ -6995,11 +7065,16 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     pd.format, doubleSided, skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
                     custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f, false, morphed,
                     wind));  // the engine's program of a fading draw: with the dither
+                render::GpuDrawSlice culled;
+                if (batch.gpu)
+                    culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu,
+                                                            late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
+                                                            std::size_t(&part - mi.mesh->parts.data()));
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
                 b.vertexBufferOffsets[0] = part.vertex_offset();
-                b.vertexBuffers[1] = ctx.mainInst;
-                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
                 if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
                 if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
@@ -7011,12 +7086,17 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                                       custom ? pd0.mat->extras()
                                       : wind ? windExtras
                                              : MeshExtras{}) >= 0) {
-                    b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
-                    b.vertexBufferOffsets[kPrevModelBuffer] =
-                        int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
+                    if (batch.gpu) {
+                        b.vertexBuffers[kPrevModelBuffer] = vel ? culled.prevs : culled.rows;
+                        b.vertexBufferOffsets[kPrevModelBuffer] = int(vel ? culled.prevOffset : culled.rowOffset);
+                    } else {
+                        b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
+                        b.vertexBufferOffsets[kPrevModelBuffer] =
+                            int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
+                    }
                 }
                 b.indexBuffer = part.ib;
-                b.indexBufferOffset = part.ibOffset;
+                b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;  // indirect: firstIndex is in the arguments
                 bind_textures(ctx, b, bind, prog, inputs, true);
                 // The previous palettes of the skinned programs (vertex stage). The slot is declared by every skinned prepass program, so a
                 // pass without velocity binds the white image (never read: fa_vel_on.x is 0).
@@ -7040,7 +7120,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
                 if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
                 apply_material_params(cl, *prog, inputs);
-                cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
+                if (batch.gpu)
+                    draw_culled(cl, culled);
+                else
+                    cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
                 ++stats.drawCalls;
             }
         }
@@ -7117,11 +7200,15 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                                      custom ? mat->extras() : MeshExtras{}, false, false, true, morphed, wind);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
+            render::GpuDrawSlice culled;
+            if (batch.gpu)
+                culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                                        std::size_t(&part - mi.mesh->parts.data()));
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
             b.vertexBufferOffsets[0] = part.vertex_offset();
-            b.vertexBuffers[1] = ctx.mainInst;
-            b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+            b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
+            b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
             if (custom) bind_extras(b, *mat, part, ctx.mainExtra, batch.mainExtra);
             if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
@@ -7133,11 +7220,12 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                                   custom ? mat->extras()
                                   : wind ? windExtras
                                          : MeshExtras{}) >= 0) {
-                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
-                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBuffers[kPrevModelBuffer] = batch.gpu ? culled.rows : ctx.mainInst;
+                b.vertexBufferOffsets[kPrevModelBuffer] =
+                    int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
             }
             b.indexBuffer = part.ib;
-            b.indexBufferOffset = part.ibOffset;
+            b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
             bind_textures(ctx, b, bind, prog, inputs, true);
             // The visibility test of the fragment stage reads the prepass through the screen slot (the shadow pass binds a white image there).
             if ((prog->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = pre.texView;
@@ -7154,7 +7242,10 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
             apply_material_params(cl, *prog, inputs);
-            cl.draw(0, part.indexCount, int(batch.mainCount));
+            if (batch.gpu)
+                draw_culled(cl, culled);
+            else
+                cl.draw(0, part.indexCount, int(batch.mainCount));
             ++stats.drawCalls;
         }
     }
@@ -7207,7 +7298,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
         for (const MeshBatch& batch : batches) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
-            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh || batch.gpu) continue;
             const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
             if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
             vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -7342,7 +7433,7 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
         for (const MeshBatch& batch : batches) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
-            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh || batch.gpu) continue;
             const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
             if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
             vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -8591,11 +8682,17 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
                                 pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
+                        render::GpuDrawSlice culled;
+                        if (batch.gpu)
+                            culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                                                    std::size_t(&part - drawParts.data()));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBufferOffsets[0] = part.vertex_offset();
-                        b.vertexBuffers[1] = doubled ? ctx.stereoInst : mainInst;
-                        b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
+                        b.vertexBuffers[1] = batch.gpu ? culled.rows : doubled ? ctx.stereoInst : mainInst;
+                        b.vertexBufferOffsets[1] = batch.gpu
+                                                       ? int(culled.rowOffset)
+                                                       : int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
                         if (skinned) b.vertexBuffers[2] = part.skinVb;
                         if (pd.mat)
                             bind_extras(b, *pd.mat, part, doubled ? ctx.stereoExtra : ctx.mainExtra,
@@ -8607,7 +8704,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                                               ? part.uv1Vb
                                                               : assets->zero_uv1(std::size_t(part.vertexCount));
                         b.indexBuffer = part.ib;
-                        b.indexBufferOffset = part.ibOffset;
+                        b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
                         bind_textures(ctx, b, pd, prog, inputs, false, !isBlend);
                         if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
                         if (morphed) b.views[kMorphView] = part.morphView;
@@ -8666,12 +8763,15 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                 }
                                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, seen);
                             }
-                            cl.draw(0, part.indexCount, instances);
+                            if (batch.gpu)
+                                draw_culled(cl, culled);
+                            else
+                                cl.draw(0, part.indexCount, instances);
                             ++stats.drawCalls;
                             if (mi.crowd) ++stats.crowdDrawCalls;  // the batch's first item is an agent of a Crowd
                             // Per pass drawn, like drawCalls: a part a full shader draws in 3 passes is 3 times its
-                            // triangles.
-                            stats.triangles += part.indexCount / 3 * instances;
+                            // triangles. Those of a GPU bucket are counted by the GPU (cull_and_batch).
+                            if (!batch.gpu) stats.triangles += part.indexCount / 3 * instances;
                         };
                         if (perEye) {
                             for (int e = 0; e < 2; ++e) {
@@ -8695,6 +8795,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                     stats.foliageInstances += int(batch.mainCount);
                     ++stats.meshBatches;
                 } else if (mi.shell) {  // its layers are not meshes of the scene either (renderer_shells.h)
+                    ++stats.meshBatches;
+                } else if (batch.gpu) {  // its meshes are counted by the GPU (cull_and_batch)
                     ++stats.meshBatches;
                 } else if (anyDrawn || !mbu.active) {
                     stats.meshes += int(batch.mainCount);
@@ -9177,7 +9279,14 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             [this, &ctx, prepassRes, velRes](const PassContext& c) {
                 const Target* t = transient_targets().get(c.handle(prepassRes));
                 const Target* v = velRes.valid() ? transient_targets().get(c.handle(velRes)) : nullptr;
-                if (t) prepass_pass(ctx, *t, false, v);
+                if (!t) return;
+                prepass_pass(ctx, *t, false, v);
+                // M129.1b: what the camera drew makes the depth pyramid, the records are tested against it, and those
+                // that turn out to be in view and were not in that list are drawn on top.
+                if (ctx.gpuJob && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
+                    renderScene.gpu_scene()->occlude(gpu, *ctx.gpuJob, t->texView, gpu.is_gl());
+                    prepass_pass(ctx, *t, false, v, false, true);
+                }
             },
             true);
         // The pages the pixels of this picture need (renderer_vsm.cpp): a compute pass marks them, the CPU reads them later.

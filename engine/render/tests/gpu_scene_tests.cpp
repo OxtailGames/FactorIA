@@ -1,0 +1,770 @@
+// Renderer::set_gpu_driven (factoria.json "render.gpuDriven"): the static opaque meshes culled and drawn by the GPU give the
+// picture and the counts of the CPU path, and what changes in the world changes on screen in the same frame.
+
+#include <doctest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "fa/core/log.h"
+#include "fa/core/reflect.h"
+#include "fa/scene/light_probes.h"
+#include "fa/scene/lightmap_manifest.h"
+#include "fa/scene/lightmap_uv.h"
+#include "gpu/recording_device.h"
+#include "render_internal.h"
+#include "renderer_gpu_scene.h"
+#include "renderer_test_access.h"
+#include "test_util.h"
+
+using namespace fa;
+using namespace fa::test;
+
+namespace {
+
+constexpr const char* kSheet = "assets/gpu_two_sides.gltf";
+
+// A 1 x 1 double-sided quad facing +Z.
+void write_sheet() {
+    const float pos[12] = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+    const std::uint16_t ix[6] = {0, 1, 2, 0, 2, 3};
+    std::vector<std::uint8_t> bytes(60);
+    std::memcpy(bytes.data(), pos, 48);
+    std::memcpy(bytes.data() + 48, ix, 12);
+    static const char* const t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::uint32_t n = (std::uint32_t(bytes[i]) << 16) | (std::uint32_t(bytes[i + 1]) << 8) | bytes[i + 2];
+        for (int shift = 18; shift >= 0; shift -= 6) b64 += t[(n >> shift) & 63];
+    }
+    const std::string gltf =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "materials":[{"doubleSided":true,"pbrMetallicRoughness":{"baseColorFactor":[0.2,0.8,0.3,1]}}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+        "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,)" +
+        b64 + R"("}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]},
+                     {"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]})";
+    REQUIRE(fs::write_text(kSheet, gltf).ok());
+}
+
+Entity add_mesh(World& w, const char* mesh, Vec3 pos, Color color, float scale = 1.0f) {
+    Entity e = make(w, mesh, pos);
+    w.get<Transform>(e)->scale = {scale, scale, scale};
+    auto& m = w.add<MeshRenderer>(e);
+    m.mesh = mesh;
+    m.color = color;
+    return e;
+}
+
+struct Scene {
+    std::vector<Entity> cubes;  // the grid
+    std::uint32_t records = 0;  // the meshes the GPU path takes
+    Entity camera;
+};
+
+// A camera that sees about half of a grid of cubes, a sun and two lamps with shadows (one on light channel 2), meshes of
+// several materials and shapes, a mirrored one, a double-sided one, levels of detail, and meshes the CPU path keeps.
+Scene build_scene(World& w) {
+    write_sheet();
+    Scene s;
+    s.camera = make(w, "cam", {0, 6, 12});
+    auto& c = w.add<Camera>(s.camera);
+    c.projection = Projection::Perspective;
+    c.fov = 55;
+    w.get<Transform>(s.camera)->rotation = {-28, 0, 0};
+    w.settings().ambientLight = Color{0.22f, 0.22f, 0.28f, 1};
+
+    Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    auto& sl = w.add<Light>(sun);
+    sl.type = LightType::Directional;
+    sl.castShadows = true;
+    for (int i = 0; i < 2; ++i) {
+        Entity lamp = make(w, "lamp", {i ? -3.0f : 3.0f, 2.5f, 1});
+        auto& l = w.add<Light>(lamp);
+        l.type = i ? LightType::Spot : LightType::Point;
+        if (i) w.get<Transform>(lamp)->rotation = {-70, 0, 0};
+        l.range = 9;
+        l.intensity = 1.3f;
+        l.castShadows = true;
+        l.color = i ? Color::hex(0x8080ff) : Color::hex(0xffb060);
+        l.lightChannels = i ? 2 : 1;
+    }
+
+    add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0x909090), 40.0f);
+    ++s.records;
+    const Color colors[3] = {Color::hex(0x4080c0), Color::hex(0xc06040), Color::hex(0x60a060)};
+    for (int i = 0; i < 400; ++i) {
+        const float x = float(i % 40) - 19.5f, z = 3.0f - float(i / 40) * 1.4f;
+        const Entity e = add_mesh(w, "cube", {x * 0.8f, -0.1f, z}, colors[i % 3], 0.45f);
+        w.get<Transform>(e)->rotation = {0, float(i * 7 % 90), 0};
+        auto& mr = *w.get<MeshRenderer>(e);
+        if (i % 5 == 0) mr.tint = Color{0.5f, 1.0f, float(i % 3) * 0.4f, 1};
+        if (i % 11 == 0) mr.lightChannels = 2;
+        if (i % 13 == 0) mr.castShadows = false;
+        if (i % 17 == 0) mr.receiveShadows = false;
+        s.cubes.push_back(e);
+        ++s.records;
+    }
+    for (int i = 0; i < 6; ++i) {  // one variant at three levels
+        const Entity e =
+            add_mesh(w, "cube", {-4.0f + float(i) * 1.6f, 0.9f, 3.0f - float(i) * 2.5f}, Color::hex(0xc0c040), 0.9f);
+        auto& mr = *w.get<MeshRenderer>(e);
+        mr.lods = Json::parse(R"([{"mesh":"sphere","distance":11},{"mesh":"cylinder","distance":15}])");
+        ++s.records;
+    }
+    const Entity mirrored = add_mesh(w, "capsule", {-2.0f, 1.0f, 4.0f}, Color::hex(0x40c0c0), 0.8f);
+    w.get<Transform>(mirrored)->scale = {-0.8f, 0.8f, 0.8f};
+    ++s.records;
+    const Entity sheet = add_mesh(w, kSheet, {1.0f, 0.8f, 4.0f}, Color::white(), 1.2f);
+    w.get<Transform>(sheet)->rotation = {0, 180, 0};  // its back
+    ++s.records;
+    const Entity metal = add_mesh(w, "sphere", {2.5f, 0.6f, 4.0f}, Color::hex(0xd0d0d0), 0.9f);
+    w.get<MeshRenderer>(metal)->metallic = 0.9f;
+    w.get<MeshRenderer>(metal)->roughness = 0.25f;
+    ++s.records;
+    // The CPU path keeps these: blended, transmissive and subsurface.
+    add_mesh(w, "cube", {0.0f, 1.2f, 4.5f}, Color{0.9f, 0.2f, 0.2f, 0.5f}, 0.7f);
+    const Entity glass = add_mesh(w, "cube", {3.8f, 0.6f, 3.0f}, Color::hex(0xff6060), 0.8f);
+    w.get<MeshRenderer>(glass)->transmission = 0.9f;
+    const Entity wax = add_mesh(w, "sphere", {-3.6f, 0.6f, 3.6f}, Color::hex(0xe0b0a0));
+    w.get<MeshRenderer>(wax)->subsurface = 0.8f;
+    w.get<MeshRenderer>(wax)->subsurfaceRadius = 0.2f;
+    return s;
+}
+
+// The renderer is every test's: as it was when the test ends.
+struct DrivenOff {
+    ~DrivenOff() {
+        gfx().renderer.set_gpu_driven(false);
+        gfx().renderer.clear_asset_cache();
+    }
+};
+
+Image frames(Gfx& g, World& w, int n = 3) {
+    Image img;
+    for (int i = 0; i < n; ++i) img = g.render(w);
+    return img;
+}
+
+// The backends without compute or indirect draws keep the CPU path: nothing to compare there. On any other, the path
+// must be on: a change that turns it off would otherwise pass every comparison.
+bool supported(Gfx& g, World& w) {
+    const gpu::Features features = RendererTestAccess::device(g.renderer)->features();
+    g.renderer.set_gpu_driven(true);
+    g.render(w);
+    const bool on = g.renderer.stats().gpuInstances > 0;
+    g.renderer.set_gpu_driven(false);
+    if (!features.compute || !features.drawIndirect) {
+        MESSAGE("no compute or indirect draws here: render.gpuDriven draws with the CPU path");
+        return false;
+    }
+    REQUIRE(on);
+    return true;
+}
+
+// The picture of `w` as it is now, with the path `driven`.
+Image shot(Gfx& g, World& w, bool driven) {
+    g.renderer.set_gpu_driven(driven);
+    return frames(g, w);
+}
+
+// The largest channel difference, and how many pixels differ.
+void check_same(const Image& cpu, const Image& driven) {
+    const ImageDiff diff = diff_images(cpu, driven, 0.0f);
+    CHECK(diff.maxError == 0.0);
+}
+
+// Another value of `f` than the one `object` holds.
+bool change_field(const FieldInfo& f, const TypeInfo& type, MeshRenderer& object) {
+    const Json before = object_to_json(type, &object).at(f.name);
+    if (f.kind == FieldKind::Entity) {  // an entity is named by its world: any other handle than none does
+        World other;
+        const Entity one = other.create("one");
+        std::memcpy(reinterpret_cast<char*>(&object) + f.offset, &one, sizeof(one));
+        return true;
+    }
+    std::vector<Json> tries;
+    switch (f.kind) {
+        case FieldKind::Bool: tries = {!before.get<bool>()}; break;
+        case FieldKind::Int: tries = {before.get<int>() + 1, before.get<int>() - 1}; break;
+        case FieldKind::Float: tries = {before.get<double>() + 0.125, before.get<double>() - 0.125}; break;
+        case FieldKind::String:
+        case FieldKind::Asset: tries = {before.get<std::string>() + "x"}; break;
+        case FieldKind::Vec2:
+        case FieldKind::Vec3:
+        case FieldKind::Vec4:
+        case FieldKind::Color:
+        case FieldKind::Rect: {
+            Json other = before;
+            if (other.is_array()) other[0] = other[0].get<double>() > 0.5 ? 0.25 : 0.75;
+            tries = {other};
+            break;
+        }
+        case FieldKind::Enum:
+            for (const std::string& name : f.enumNames) tries.emplace_back(name);
+            break;
+        case FieldKind::Json: {
+            Json other = before;
+            if (other.is_array())
+                other.push_back(Json{{"mesh", "cube"}, {"distance", 3}});
+            else
+                other["x"] = Json::array({1, 0, 0, 1});
+            tries = {other};
+            break;
+        }
+        default: break;
+    }
+    for (const Json& value : tries) {
+        MeshRenderer changed = object;
+        if (!field_from_json(f, &changed, value).ok()) continue;
+        if (object_to_json(type, &changed).at(f.name) == before) continue;
+        object = changed;
+        return true;
+    }
+    return false;
+}
+
+// A renderer on the RecordingDevice (checks and records every call; nothing runs) with the features of a desktop GPU.
+struct Recorded {
+    Renderer renderer;
+    gpu::RecordingDevice* dev = nullptr;
+    Recorded() {
+        gpu::DeviceInit init;
+        auto made = gpu::make_device(gpu::Backend::Recording, init);
+        REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
+        dev = dynamic_cast<gpu::RecordingDevice*>(made.value().get());
+        REQUIRE(dev);
+        RendererDeviceAccess::set_next_device(std::move(made.value()));
+        RendererDesc d;
+        d.designWidth = 160;
+        d.designHeight = 96;
+        d.headless = true;
+        d.backend = GpuBackend::Recording;
+        std::string error;
+        const bool ok = renderer.init(d, gfx().gpu.environment(), &error);
+        RendererDeviceAccess::set_next_device(nullptr);
+        REQUIRE_MESSAGE(ok, error);
+    }
+    void frame(World& w) {
+        renderer.update(w);
+        renderer.begin_frame();
+        renderer.render_world(w, 0.0f);
+        renderer.end_frame();
+    }
+};
+
+// Sets SceneSettings.lightmaps to a bake with one grid of baked probes at the origin, red from +x, and no lightmap.
+void bake_probes(World& w) {
+    ProbeSet set;
+    LightProbeGroup group;
+    group.size = {30, 8, 30};
+    group.spacing = 5.0f;
+    REQUIRE(add_probe_group(set, "group", group, {0, 0, 0}).ok());
+    ShL2 sh;
+    for (Vec3& c : sh.c) c = {0, 0, 0};
+    sh.c[0] = {1.7f, 1.7f, 1.7f};
+    sh.c[3] = {2.5f, 0, 0};
+    set.sh.assign(set.size(), sh);
+    set.valid.assign(set.size(), 1);
+    std::filesystem::create_directories(gfx().projectDir / "scenes");
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    REQUIRE(fs::write_bytes("scenes/gpu_probes.lightmap.probes", bytes.data(), bytes.size()).ok());
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.probes.file = "scenes/gpu_probes.lightmap.probes";
+    m.probes.count = int(set.size());
+    REQUIRE(fs::write_text("scenes/gpu_probes.lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
+    w.settings().lightmaps = "scenes/gpu_probes.lightmap.json";
+}
+
+// A camera looking down -Z from 6 units and a sun.
+Entity add_view(World& w) {
+    const Entity cam = make(w, "cam", {0, 0, 6});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    w.add<Light>(sun).type = LightType::Directional;
+    return cam;
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: every MeshRenderer field but tint keeps two records apart") {
+    const World registers;  // the component types
+    const TypeInfo& type = World::type_of<MeshRenderer>();
+    const MeshRenderer plain;
+    CHECK(render::same_mesh_renderer(plain, plain));
+    for (const FieldInfo& f : type.fields) {
+        CAPTURE(f.name);
+        MeshRenderer changed;
+        REQUIRE(change_field(f, type, changed));
+        CHECK(render::same_mesh_renderer(plain, changed) == (f.name == "tint"));
+    }
+}
+
+TEST_CASE("gpu scene: the pictures and the counts with render.gpuDriven are those of the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Scene s = build_scene(w);
+    if (!supported(g, w)) return;
+    for (const bool screenPasses : {false, true}) {
+        CAPTURE(screenPasses);
+        if (screenPasses) {
+            auto& p = w.add<PostProcess>(make(w, "post"));
+            p.ssaoEnabled = true;
+            p.ssrEnabled = true;
+        }
+        const Image cpu = shot(g, w, false);
+        CHECK(frames(g, w).rgba == cpu.rgba);  // the picture holds still: a difference below is the GPU path's
+        const RenderStats before = g.renderer.stats();
+        CHECK(before.gpuInstances == 0);
+        CHECK(before.gpuDraws == 0);
+        const Image driven = shot(g, w, true);
+        check_same(cpu, driven);
+        frames(g, w, 8);  // the counts are read back a few frames after they are made
+        const RenderStats after = g.renderer.stats();
+        CHECK(after.gpuInstances == int(s.records));
+        CHECK(after.gpuDraws > 0);
+        CHECK(after.gpuVisible < after.gpuInstances);
+        CHECK(after.meshes == before.meshes);
+        CHECK(after.meshesCulled == before.meshesCulled);
+        CHECK(after.shadowCasters == before.shadowCasters);
+        CHECK(after.triangles == before.triangles);
+    }
+}
+
+TEST_CASE("gpu scene: twenty thousand cubes are the CPU path's picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 25, 30});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-30, 0, 0};
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    auto& light = w.add<Light>(sun);
+    light.type = LightType::Directional;
+    light.castShadows = true;
+    for (int i = 0; i < 20000; ++i)
+        add_mesh(w, "cube", {float(i % 142 - 71) * 1.2f, 0, 15.0f - float(i / 142) * 1.2f},
+                 i % 2 ? Color::hex(0x4080c0) : Color::hex(0xc06040));
+    if (!supported(g, w)) return;
+    const Image cpu = shot(g, w, false);
+    const int meshes = g.renderer.stats().meshes;
+    check_same(cpu, shot(g, w, true));
+    frames(g, w, 8);
+    CHECK(g.renderer.stats().gpuInstances == 20000);
+    CHECK(g.renderer.stats().meshes == meshes);
+}
+
+TEST_CASE("gpu scene: a wall hides what is behind it, and nothing is missing when the view changes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 0, 0});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    w.add<Light>(sun).type = LightType::Directional;
+    // 200 x 100 cubes at 30 units, and a wall halfway that covers all but the top tenth of them.
+    for (int i = 0; i < 20000; ++i)
+        add_mesh(w, "cube", {float(i % 200 - 100) * 0.25f, float(i / 200 - 50) * 0.25f, -30},
+                 i % 2 ? Color::hex(0x4080c0) : Color::hex(0xc06040), 0.2f);
+    const Entity wall = add_mesh(w, "cube", {0, -0.7f, -15}, Color::hex(0x808080));
+    w.get<Transform>(wall)->scale = {27, 11.4f, 0.2f};
+    if (!supported(g, w)) return;
+    // What each view looks like with nothing culled by depth.
+    const auto truth = [&] {
+        w.settings().occlusionMode = OcclusionMode::Cpu;
+        const Image img = shot(g, w, false);
+        w.settings().occlusionMode = OcclusionMode::Gpu;
+        return img;
+    };
+    const Image front = truth();
+    frames(g, w);  // the CPU path's own pyramid
+    g.renderer.set_gpu_driven(true);
+    check_same(front, frames(g, w, 8));
+    const RenderStats stats = g.renderer.stats();
+    CHECK(stats.gpuInstances == 20001);
+    CHECK(stats.gpuOccluded >= 17000);
+    CHECK(stats.gpuVisible >= 1500);
+    CHECK(stats.gpuVisible + stats.gpuOccluded <= 20001);
+
+    // The wall leaves: what it hid is there in that very frame.
+    const Vec3 at = w.get<Transform>(wall)->position;
+    w.get<Transform>(wall)->position = {0, 500, 0};
+    const Image noWall = g.render(w);
+    w.get<Transform>(wall)->position = at;
+    frames(g, w, 4);
+    // A cut to the other side of the cubes, where nothing hides them.
+    w.get<Transform>(cam)->position = {0, 0, -60};
+    w.get<Transform>(cam)->rotation = {0, 180, 0};
+    const Image cut = g.render(w);
+
+    g.renderer.set_gpu_driven(false);
+    check_same(truth(), cut);
+    w.get<Transform>(cam)->position = {0, 0, 0};
+    w.get<Transform>(cam)->rotation = {0, 0, 0};
+    w.get<Transform>(wall)->position = {0, 500, 0};
+    check_same(truth(), noWall);
+}
+
+TEST_CASE("gpu scene: two cameras of one frame, the second in a CameraView, each cull their own lists") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 0, 10});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    const Entity other = make(w, "other", {100, 0, 10});
+    auto& second = w.add<Camera>(other);
+    second.projection = Projection::Perspective;
+    second.primary = false;
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    for (int i = 0; i < 200; ++i)
+        add_mesh(w, "cube", {float(i % 20 - 10) + (i < 100 ? 0.0f : 100.0f), float((i % 100) / 20 - 2) * 1.5f, 0},
+                 i < 100 ? Color::hex(0x4080c0) : Color::hex(0xc06040), 0.8f);
+    CameraView& view = w.add<CameraView>(make(w, "view", {170, 10, 0}));
+    view.camera = "other";
+    view.size = {140, 90};
+    view.pivot = {0, 1};
+    if (!supported(g, w)) return;
+    for (const OcclusionMode mode : {OcclusionMode::Cpu, OcclusionMode::Gpu}) {
+        CAPTURE(int(mode));
+        w.settings().occlusionMode = mode;
+        const Image cpu = shot(g, w, false);
+        check_same(cpu, shot(g, w, true));
+        CHECK(g.renderer.stats().gpuInstances == 200);
+        check_same(cpu, frames(g, w, 4));
+    }
+}
+
+TEST_CASE("gpu scene: what changes in the world changes in the same frame") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    Scene s = build_scene(w);
+    if (!supported(g, w)) return;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w);
+    // One frame after each change, against the CPU path's picture of the same world. Turning the path off for that
+    // picture and on again also covers building the records anew.
+    const auto live = [&](const char* what, const std::function<void()>& change) {
+        CAPTURE(what);
+        g.renderer.set_gpu_driven(true);
+        frames(g, w);
+        change();
+        const Image driven = g.render(w);
+        CHECK(g.renderer.stats().gpuInstances > 0);
+        check_same(shot(g, w, false), driven);
+    };
+    live("removed", [&] {
+        for (int i = 0; i < 40; ++i) w.destroy(s.cubes[std::size_t(i * 3 + 200)]);
+    });
+    live("hidden", [&] {
+        for (int i = 0; i < 40; ++i) w.set_active(s.cubes[std::size_t(i)], false);
+    });
+    live("shown again", [&] {
+        for (int i = 0; i < 40; ++i) w.set_active(s.cubes[std::size_t(i)], true);
+    });
+    live("moved", [&] {
+        for (int i = 40; i < 60; ++i) w.get<Transform>(s.cubes[std::size_t(i)])->position.y += 1.0f;
+    });
+    live("tinted", [&] {
+        for (int i = 60; i < 80; ++i) w.get<MeshRenderer>(s.cubes[std::size_t(i)])->tint = Color{1, 0.1f, 0.1f, 1};
+    });
+    live("another material", [&] {
+        for (int i = 80; i < 100; ++i) w.get<MeshRenderer>(s.cubes[std::size_t(i)])->color = Color::hex(0xff00ff);
+    });
+    live("another mesh", [&] {
+        for (int i = 100; i < 120; ++i) w.get<MeshRenderer>(s.cubes[std::size_t(i)])->mesh = "sphere";
+    });
+    live("leaves the GPU path", [&] {
+        for (int i = 120; i < 130; ++i) w.get<MeshRenderer>(s.cubes[std::size_t(i)])->color.a = 0.4f;
+    });
+    live("reparented", [&] {
+        const Entity parent = make(w, "parent", {0, 1.5f, 0});
+        for (int i = 130; i < 140; ++i) w.set_parent(s.cubes[std::size_t(i)], parent);
+    });
+    live("added", [&] {
+        for (int i = 0; i < 30; ++i)
+            add_mesh(w, "cylinder", {float(i) * 0.5f - 7.5f, 1.5f, 1.0f}, Color::white(), 0.4f);
+    });
+    live("the camera turns around", [&] { w.get<Transform>(s.camera)->rotation = {-28, 180, 0}; });
+    live("and back", [&] { w.get<Transform>(s.camera)->rotation = {-28, 0, 0}; });
+}
+
+TEST_CASE("gpu scene: meshes that move have the motion vectors of the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Scene s = build_scene(w);
+    if (!supported(g, w)) return;
+    auto& p = w.add<PostProcess>(make(w, "post"));
+    p.motionBlurEnabled = true;
+    p.motionBlurIntensity = 1.0f;
+    const auto run = [&](bool driven) {
+        g.renderer.set_gpu_driven(driven);
+        Image img;
+        for (int frame = 0; frame < 5; ++frame) {
+            for (int i = 40; i < 80; ++i)
+                w.get<Transform>(s.cubes[std::size_t(i)])->position.y = -0.1f + float(frame) * 0.25f;
+            img = g.render(w, 1.0f / 60.0f);
+        }
+        return img;
+    };
+    const Image cpu = run(false);
+    check_same(cpu, run(true));
+    // At rest again: no motion is left, in the step after the last move and in the one after that.
+    for (int frame = 0; frame < 2; ++frame) {
+        CAPTURE(frame);
+        g.renderer.set_gpu_driven(false);
+        run(false);
+        for (int k = 0; k < frame; ++k) g.render(w, 1.0f / 60.0f);
+        const Image still = g.render(w, 1.0f / 60.0f);
+        run(true);
+        for (int k = 0; k < frame; ++k) g.render(w, 1.0f / 60.0f);
+        check_same(still, g.render(w, 1.0f / 60.0f));
+    }
+}
+
+TEST_CASE("gpu scene: adding and removing meshes every frame does not grow the records") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    build_scene(w);
+    if (!supported(g, w)) return;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w);
+    const int base = g.renderer.stats().gpuInstances;
+    const int draws = g.renderer.stats().drawCalls;
+    std::vector<Entity> batch;
+    for (int frame = 0; frame < 200; ++frame) {
+        for (const Entity e : batch) w.destroy(e);
+        batch.clear();
+        for (int i = 0; i < 1000; ++i)
+            batch.push_back(add_mesh(w, "cube", {float(i % 50) * 0.3f - 7.5f, 0.6f, float(i / 50) * -0.3f},
+                                     Color::hex(0xffffff), 0.15f));
+        g.render(w);
+        REQUIRE(g.renderer.stats().gpuInstances == base + 1000);
+        REQUIRE(g.renderer.stats().drawCalls < draws + 40);  // draws follow the materials, not the instances
+    }
+    const Image driven = g.render(w);
+    check_same(shot(g, w, false), driven);
+}
+
+TEST_CASE("gpu scene: a still scene writes no instance again, and every indirect draw is one the device takes") {
+    Recorded recorded;
+    Renderer& renderer = recorded.renderer;
+    gpu::RecordingDevice* dev = recorded.dev;
+    const auto frame = [&](World& w) { recorded.frame(w); };
+    // The bytes written to buffers in one frame, after a few frames of the same world.
+    const auto written = [&](World& w) {
+        for (int i = 0; i < 4; ++i) frame(w);
+        dev->clear_commands();
+        frame(w);
+        long long bytes = 0;
+        for (const gpu::RecordedCommand& c : dev->commands())
+            if (c.kind == gpu::CommandKind::WriteBuffer) bytes += c.args[0];
+        return bytes;
+    };
+    const auto count = [&](gpu::CommandKind kind) {
+        int n = 0;
+        for (const gpu::RecordedCommand& c : dev->commands()) n += c.kind == kind ? 1 : 0;
+        return n;
+    };
+    long long bytes[2] = {0, 0};
+    for (int size = 0; size < 2; ++size) {
+        World w;
+        Entity cam = make(w, "cam", {0, 6, 12});
+        w.add<Camera>(cam).projection = Projection::Perspective;
+        w.get<Transform>(cam)->rotation = {-28, 0, 0};
+        Entity sun = make(w, "sun", {0, 8, 0});
+        w.get<Transform>(sun)->rotation = {-50, 35, 0};
+        w.add<Light>(sun).castShadows = true;
+        w.get<Light>(sun)->type = LightType::Directional;
+        for (int i = 0; i < (size ? 4000 : 400); ++i)
+            add_mesh(w, i % 7 ? "cube" : "sphere", {float(i % 40) - 20.0f, 0, -float(i / 40)}, Color::white(), 0.5f);
+        renderer.set_gpu_driven(true);
+        bytes[size] = written(w);
+        CHECK(renderer.stats().gpuInstances == (size ? 4000 : 400));
+        CHECK(count(gpu::CommandKind::DrawIndexedIndirect) > 0);
+        CHECK(count(gpu::CommandKind::Dispatch) > 0);
+    }
+    CHECK(bytes[0] == bytes[1]);
+    renderer.set_gpu_driven(false);
+    World w;
+    add_mesh(w, "cube", {}, Color::white());
+    written(w);
+    CHECK(count(gpu::CommandKind::DrawIndexedIndirect) == 0);
+    CHECK(count(gpu::CommandKind::Dispatch) == 0);
+    CHECK(renderer.stats().gpuInstances == 0);
+    const std::vector<std::string> errors = dev->errors();
+    CHECK_MESSAGE(errors.empty(), (errors.empty() ? "" : errors.front()));
+    renderer.shutdown();
+}
+
+TEST_CASE("gpu scene: the only user of a variant changing its mesh or its level distances changes what is drawn") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    const Entity one = add_mesh(w, "cube", {-1.2f, 0, 0}, Color::hex(0xc06040));
+    const Entity two = add_mesh(w, "cube", {1.2f, 0, 0}, Color::hex(0x4080c0));
+    w.get<MeshRenderer>(two)->lods = Json::parse(R"([{"mesh":"sphere","distance":100}])");
+    if (!supported(g, w)) return;
+    const auto live = [&](const char* what, const std::function<void()>& change) {
+        CAPTURE(what);
+        g.renderer.set_gpu_driven(true);
+        frames(g, w);
+        change();
+        const Image driven = g.render(w);
+        CHECK(g.renderer.stats().gpuInstances == 2);
+        check_same(shot(g, w, false), driven);
+    };
+    // Nothing else of the layout changes: the same buckets, the same capacities.
+    live("its mesh", [&] { w.get<MeshRenderer>(one)->mesh = "sphere"; });
+    live("its distances", [&] { w.get<MeshRenderer>(two)->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])"); });
+}
+
+TEST_CASE("gpu scene: a mesh the CPU draws beside the records keeps its own tint") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    add_mesh(w, "cube", {-1.4f, 0, 0}, Color::hex(0x4080c0));
+    add_mesh(w, "cube", {0, 0, 0}, Color::hex(0x4080c0));
+    const Entity wax = add_mesh(w, "sphere", {1.4f, 0, 0}, Color::white());  // subsurface: the CPU's, and opaque
+    w.get<MeshRenderer>(wax)->subsurface = 0.5f;
+    w.get<MeshRenderer>(wax)->tint = Color{1.0f, 0.1f, 0.1f, 1};
+    if (!supported(g, w)) return;
+    const Image cpu = shot(g, w, false);
+    check_same(cpu, shot(g, w, true));
+    CHECK(g.renderer.stats().gpuInstances == 2);
+}
+
+TEST_CASE("gpu scene: a render target's camera with a tag mask keeps the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    w.add<Camera>(make(w, "game"));
+    const Entity page = make(w, "page", {1000, 0, 6});
+    auto& c = w.add<Camera>(page);
+    c.renderTarget = "gpu-page";
+    c.renderTargetSize = {128, 64};
+    c.projection = Projection::Perspective;
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    add_mesh(w, "cube", {999, 0, 0}, Color::hex(0x4080c0));
+    w.info(add_mesh(w, "cube", {1001, 0, 0}, Color::hex(0xc06040))).tags = {"secret"};
+    auto& screen = w.add<Sprite>(make(w, "screen"));
+    screen.texture = "target:gpu-page";
+    screen.size = {128, 64};
+    if (!supported(g, w)) return;
+    w.get<Camera>(page)->hideTags = Json::array({"secret"});
+    const Image cpu = shot(g, w, false);
+    check_same(cpu, shot(g, w, true));
+    CHECK(g.renderer.stats().gpuInstances == 0);
+}
+
+TEST_CASE("gpu scene: a world with baked or realtime probes keeps the CPU path, from the frame they arrive") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    add_mesh(w, "sphere", {-1.2f, 0, 0}, Color::white());
+    add_mesh(w, "cube", {1.2f, 0, 0}, Color::white());
+    if (!supported(g, w)) return;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w);
+    const Image before = g.render(w);
+    CHECK(g.renderer.stats().gpuInstances == 2);
+    bake_probes(w);  // no asset is reloaded and no MeshRenderer changes
+    const Image driven = g.render(w);
+    CHECK(g.renderer.stats().gpuInstances == 0);
+    CHECK(diff_images(before, driven, 0.0f).maxError > 0.1);  // the probes light the meshes
+    check_same(shot(g, w, false), driven);
+    w.settings().lightmaps.clear();
+    g.renderer.set_gpu_driven(true);
+    frames(g, w);
+    CHECK(g.renderer.stats().gpuInstances == 2);
+    w.add<ProbeVolumeComponent>(make(w, "volume")).mode = ProbeVolumeMode::Realtime;
+    g.render(w);
+    CHECK(g.renderer.stats().gpuInstances == 0);
+}
+
+TEST_CASE("gpu scene: a rebase of the floating origin adds no motion to the records") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    bool able = true;
+    // The frame of the rebase, of a new world each time.
+    const auto run = [&](bool driven) {
+        World w;
+        build_scene(w);
+        if (driven && !(able = supported(g, w))) return Image{};
+        auto& p = w.add<PostProcess>(make(w, "post"));
+        p.motionBlurEnabled = true;
+        p.motionBlurIntensity = 1.0f;
+        g.renderer.set_gpu_driven(driven);
+        for (int frame = 0; frame < 3; ++frame) g.render(w, 1.0f / 60.0f);
+        const std::uint64_t shifts = RendererTestAccess::origin_shifts(g.renderer);
+        w.rebase(Vec3{256.0f, 0.0f, 0.0f});
+        CHECK(RendererTestAccess::origin_shifts(g.renderer) == shifts + 1);
+        const Image img = g.render(w, 1.0f / 60.0f);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        return img;
+    };
+    const Image cpu = run(false);
+    const Image driven = run(true);
+    if (able) check_same(cpu, driven);
+}
+
+TEST_CASE("gpu scene: a buffer that cannot be made is said once, and the CPU path draws from then on") {
+    Recorded recorded;
+    World w;
+    add_view(w);
+    add_mesh(w, "cube", {0, 0, 0}, Color::white());
+    int warnings = 0;
+    const int sink = add_log_sink([&](const LogEntry& e) {
+        warnings += e.level == LogLevel::Warn && e.message.find("render.gpuDriven") != std::string::npos ? 1 : 0;
+    });
+    recorded.dev->fail_next_make_buffer("gpu-scene-instances", 1);
+    recorded.renderer.set_gpu_driven(true);
+    for (int i = 0; i < 4; ++i) recorded.frame(w);
+    remove_log_sink(sink);
+    CHECK(warnings == 1);
+    CHECK(recorded.renderer.stats().gpuInstances == 0);
+    CHECK(recorded.renderer.stats().meshes == 1);
+}

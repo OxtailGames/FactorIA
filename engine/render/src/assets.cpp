@@ -1038,6 +1038,7 @@ void Assets::set_accel_input(bool on) {
 
 // A placeholder shares the buffers of the missing-mesh cube, which keeps its own (and is never traced).
 void Assets::reload_meshes() {
+    ++meshEpoch_;
     std::vector<std::string> keys;
     for (const auto& [k, m] : meshes_)
         if (!m->placeholder) keys.push_back(k);
@@ -1068,6 +1069,9 @@ GeometryPoolStats Assets::geometry_pool_stats() const {
 GeometryPool* Assets::upload_pool() {
     // The copy into a page is a command outside a pass: a mesh first asked for inside one has its own buffers.
     if (!geometryPool_ || accelInput_ || gpu_.commands().pass_state() != gpu::PassState::None) return nullptr;
+    // Outside a frame too (set_geometry_pool reloads the meshes at once): a read back asked for next must commit the
+    // copy first, or it waits for work that nothing submits.
+    gpu_.note_work();
     return pool_.get();
 }
 
@@ -1212,6 +1216,7 @@ void Assets::set_geometry_cache_wait(bool wait) {
 }
 
 void Assets::clear() {
+    ++meshEpoch_;
     if (virtual_) virtual_->close();  // its jobs hold names of files of this project
     if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)

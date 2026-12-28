@@ -152,8 +152,13 @@ std::vector<FeatureDef> build_table() {
         {"indirectDraws", FeatureKind::Capability,
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
          "Draws whose arguments are in a buffer a compute shader can write (the GPU layer's draw_indexed_indirect and "
-         "dispatch_indirect): Direct3D 11 and 12, Vulkan, Metal and OpenGL 4.3; never GLES3 or WebGL2. The renderer "
-         "draws nothing through them yet."});
+         "dispatch_indirect): Direct3D 11 and 12, Vulkan, Metal and OpenGL 4.3; never GLES3 or WebGL2."});
+    t.push_back(
+        {"gpuDriven", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.gpuDriven: the static opaque 3D meshes are culled and given their level of detail by a "
+         "compute shader and drawn indirectly. Needs what indirectDraws needs; elsewhere, and for what the setting "
+         "leaves out, the renderer draws as without it."});
     t.push_back(
         {"float32Targets", FeatureKind::Capability, kEveryGpu, "float32", nullptr,
          "Render targets of 32-bit float (R32F and RGBA32F) that can be sampled: what the shadow atlas of the "
@@ -815,6 +820,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"raytracingTextures", Feature::RayTracing},
     {"computeShaders", Feature::ComputeShaders},
     {"indirectDraws", Feature::ComputeShaders},
+    {"gpuDriven", Feature::ComputeShaders},
     {"postMaterials", Feature::CustomShaders},
     {"motionVectors", Feature::PostFx3D},
     {"temporalUpscaler", Feature::Upscalers},
@@ -1044,10 +1050,10 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
                       "rate image)";
         return env.shadingRateImage;
     }
-    if (std::strcmp(f.name, "indirectDraws") == 0) {
+    if (std::strcmp(f.name, "indirectDraws") == 0 || std::strcmp(f.name, "gpuDriven") == 0) {
         // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
         const bool noGpu = env.gpuBackend == gpu::Backend::Recording;
-        const bool yes = env.drawIndirect && !noGpu;
+        const bool yes = env.drawIndirect && (env.compute || std::strcmp(f.name, "gpuDriven") != 0) && !noGpu;
         if (!yes && why)
             *why = noGpu ? "there is no GPU (the headless backend draws nothing)"
                          : "this graphics backend or GPU cannot draw from arguments in a buffer (it needs compute "
@@ -1231,7 +1237,8 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
             // XeSS frame generation: D3D12 only; whatever provider is registered, the slot's SDK says.
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
         } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0 ||
-                   std::strcmp(f.name, "xrFoveation") == 0 || std::strcmp(f.name, "indirectDraws") == 0) {
+                   std::strcmp(f.name, "xrFoveation") == 0 || std::strcmp(f.name, "indirectDraws") == 0 ||
+                   std::strcmp(f.name, "gpuDriven") == 0) {
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).

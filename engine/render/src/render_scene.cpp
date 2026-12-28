@@ -1,4 +1,5 @@
 #include "render_scene.h"
+#include "renderer_gpu_scene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -491,8 +492,9 @@ void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scope
 }
 
 void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
-                        const std::vector<ProbeVolume>* probeVolumes) {
+                        const std::vector<ProbeVolume>* probeVolumes, GpuScene* gpu, Gpu* device, bool linear) {
     meshes_.clear();
+    gpuScene_ = nullptr;
     scope_ = scopeRoot;
     built_ = true;
     if (!feature_on(player_features(), Feature::Mesh3D)) {
@@ -523,13 +525,21 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             hovered.push_back(g.hovered);
     });
 
+    if (wholeWorld && gpu && device) {
+        gpuScene_ = gpu;
+        gpu->begin_build(*device, assets, linear);
+    }
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
+        // A mesh the GPU scene holds is only noted here: check() looks, on the job threads, at whether it is still shown.
+        if (gpuScene_ && gpuScene_->take(e, mr)) return;
         if (!entity_active_in_scope(world, scopeRoot, e)) return;
         SceneMesh& sm = meshes_.emplace_back();
         sm.mr = &mr;
         sm.entity = e;
         sm.streamProxy = std::as_const(world).info(e).streamedProxy;
     });
+    // Those the records no longer fit come back as meshes of this build.
+    if (gpuScene_) gpuScene_->check(world, hovered, meshes_);
     hlodRenderers_.clear();
     if (feature_on(player_features(), Feature::Mesh3D) && world.any<LodGroup>())
         add_hlod_proxies(world, assets, scopeRoot);
@@ -773,6 +783,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         }
     });
     if (wholeWorld) hashes_.end_frame();
+    if (gpuScene_) gpuScene_->adopt(world, meshes_);
 
     lodGroups_.clear();
     lodChains_.clear();

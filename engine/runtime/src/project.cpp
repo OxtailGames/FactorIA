@@ -109,7 +109,7 @@ Json ProjectSettings::to_json() const {
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
-        !renderMultiThreadRecording || renderMeshClusters) {
+        !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -175,6 +175,10 @@ Json ProjectSettings::to_json() const {
             render["meshClusters"] = true;
         else
             render.erase("meshClusters");
+        if (renderGpuDriven)
+            render["gpuDriven"] = true;
+        else
+            render.erase("gpuDriven");
         j["render"] = render;
     } else if (j.contains("render") && j["render"].is_object()) {
         j["render"].erase("interpolation");
@@ -193,6 +197,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("asyncCompute");
         j["render"].erase("multiThreadRecording");
         j["render"].erase("meshClusters");
+        j["render"].erase("gpuDriven");
         if (j["render"].empty()) j.erase("render");
     }
     if (floatingOrigin != FloatingOriginSettings{}) {
@@ -917,6 +922,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "asyncCompute", "/render", s.renderAsyncCompute));
         FA_TRY(read_bool(*it, "multiThreadRecording", "/render", s.renderMultiThreadRecording));
         FA_TRY(read_bool(*it, "meshClusters", "/render", s.renderMeshClusters));
+        FA_TRY(read_bool(*it, "gpuDriven", "/render", s.renderGpuDriven));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
         s.renderInterpolationSnapDistance = float(snap);
@@ -2064,6 +2070,11 @@ constexpr const char* kSchemaText =
           "type": "boolean",
           "default": false,
           "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one. Nothing draws them yet, so a game looks and runs the same either way; false (the default) makes and ships none. Per model: the import setting \"clusters\" of assets.json."
+        },
+        "gpuDriven": {
+          "type": "boolean",
+          "default": false,
+          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. Blended, skinned and morphed meshes, materials with their own vertex stage and others stay on the CPU path. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and for a whole scene with lightmaps or baked probes, ray tracing, a headset and some other cases, the CPU path draws everything."
         },
         "textureStreaming": {
           "type": "object",

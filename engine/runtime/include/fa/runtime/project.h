@@ -181,6 +181,9 @@ struct ProjectSettings {
     // "render": {"meshClusters": true} (M129.2, docs/assets/ASSETS_MESH_CLUSTERS.md): export and import make the cluster
     // files of dense static models. Off by default; nothing draws them yet.
     bool renderMeshClusters = false;
+    // "render": {"gpuDriven": true} (M129.1b, docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md): the static opaque meshes
+    // are culled and drawn by the GPU. Off by default; where the backend cannot, the CPU path draws.
+    bool renderGpuDriven = false;
     // "importLimits": {"maxImagePixels", "maxLayers", ...} (docs/assets/ASSETS_IMPORT.md, "Import limits"): the size limits the importers and decoders check
     // before they allocate. The defaults are the ImportLimits defaults; the tools pass these to the importers.
     ImportLimits importLimits;

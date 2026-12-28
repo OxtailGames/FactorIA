@@ -402,6 +402,8 @@ struct MeshBatch {
     // instance, at mainData[mainExtra ..) (floats) for the visible items; the casters' are ShadowRun::extra. instanceVec4 is 0
     // for a batch without them.
     std::uint32_t instanceVec4 = 0, mainExtra = 0;
+    // 1 + the bucket of renderer_gpu_scene.h whose instances the GPU culls and draws (indirect); 0: the CPU's instances.
+    std::uint32_t gpu = 0;
 };
 
 // The first three rows of a model matrix: what the prepass reads as the previous model of an instance (kPrevModelBuffer).

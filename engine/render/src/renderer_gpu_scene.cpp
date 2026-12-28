@@ -1,0 +1,1168 @@
+#include "renderer_gpu_scene.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <span>
+
+#include "fa/core/log.h"
+#include "fa/scene/feel.h"
+#include "fa/scene/lod.h"
+#include "fa/scene/shells.h"
+#include "assets_virtual.h"
+#include "color_space.h"
+#include "gpu/sokol_shaders.h"
+#include "render_internal.h"
+#include "render_jobs.h"
+#include "render_scene.h"
+#include "shader_cache.h"
+#include "streaming_wants.h"
+#include "shaders/gpu_cull.glsl.h"
+
+namespace fa::render {
+
+namespace {
+
+// The records as gpu_cull.glsl reads them (std430).
+struct GpuInstance {
+    float m[12];  // the model matrix's first three rows
+    float p[12];  // the previous game frame's
+    float extra[4];
+    std::uint32_t info[4];  // chain, flags, generation, 0
+};
+static_assert(sizeof(GpuInstance) == 128);
+// A chain of levels or a bucket (gc_table).
+struct GpuTable {
+    std::uint32_t a[4], b[4], c[4];
+};
+static_assert(sizeof(GpuTable) == 48);
+struct GpuView {
+    float c[16];
+    float sphere[4];
+    std::uint32_t base[4];  // first row, first argument row, flags
+};
+static_assert(sizeof(GpuView) == 96);
+
+constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
+constexpr std::uint32_t kAlive = 1, kCasts = 2;
+
+void rows_of(float* out, const Mat4& m) {
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c) out[r * 4 + c] = m.m[c * 4 + r];
+}
+
+std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x100000001b3ull); }
+
+// The parts of a mesh the indirect path can draw: in the shared buffers, with no stream of their own.
+bool mesh_ok(const MeshAsset& mesh) {
+    if (mesh.parts.empty() || mesh.hasWind) return false;
+    for (const SubMesh& p : mesh.parts)
+        if (p.poolMesh == 0 || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id || p.blended || p.morph ||
+            p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
+            return false;
+    return true;
+}
+
+bool named_mesh_ok(const std::string& name) {
+    return !Assets::is_runtime_id(name) && !Assets::is_voxel_name(name) && name.rfind("mesh:", 0) != 0;
+}
+
+gpu::View storage_view(gpu::Device& device, gpu::Buffer buffer, const char* label) {
+    gpu::ViewDesc vd{};
+    vd.storageBuffer.buffer = buffer;
+    vd.label = label;
+    return device.make_view(vd);
+}
+
+// A buffer and its storage view, grown in powers of two.
+struct Store {
+    gpu::Buffer buffer{};
+    gpu::View view{};
+    std::size_t bytes = 0;
+
+    void destroy(gpu::Device& device) {
+        if (view.id) device.destroy_view(view);
+        if (buffer.id) device.destroy_buffer(buffer);
+        *this = {};
+    }
+    // True when it was made again (its contents are gone). `zeros`: it starts zeroed and is not written by the CPU.
+    bool fit(gpu::Device& device, std::size_t need, const gpu::BufferUsage& usage, const char* label, bool& failed,
+             bool zeros = false) {
+        if (need <= bytes) return false;
+        std::size_t size = std::max<std::size_t>(std::bit_ceil(need), 1024);
+        destroy(device);
+        gpu::BufferDesc d{};
+        d.size = size;
+        d.usage = usage;
+        d.label = label;
+        std::vector<std::uint8_t> init;
+        if (zeros) {
+            init.assign(size, 0);
+            d.data = gpu::Range{init.data(), init.size()};
+        }
+        buffer = device.make_buffer(d);
+        if (buffer.id && device.state(buffer) == gpu::ResourceState::Valid) view = storage_view(device, buffer, label);
+        if (!view.id || device.state(view) != gpu::ResourceState::Valid) {
+            destroy(device);
+            failed = true;
+            return false;
+        }
+        bytes = size;
+        return true;
+    }
+};
+
+}  // namespace
+
+struct GpuScene::Job {
+    std::string name;
+    Store rows, prevs, args, state, views, pyramid;
+    std::uint64_t used = 0;  // frameSerial
+    std::uint32_t viewCount = 0, rowsPerView = 0, argsPerView = 0;
+    // With the depth pyramid `viewCount` ends in the second list and the main one (gpu_cull.glsl).
+    bool occlusion = false;
+    int depthW = 0, depthH = 0, levels = 0;
+    gpu_cull_gpu_cull_params_t params{};
+    std::uint64_t layout = 0;  // the one `zero` was made for
+    std::uint32_t zeroViews = 0;
+    std::vector<std::uint32_t> zero;  // the arguments with every instanceCount at 0
+    gpu::ReadTicket ticket{};
+    std::uint64_t ticketLayout = 0;
+    std::uint32_t ticketViews = 0, ticketMain = 0;
+    bool ticketOcclusion = false;
+    bool reading = false, counted = false;
+    GpuSceneCounts last;
+};
+
+struct GpuScene::Gpu_ {
+    gpu::Device* device = nullptr;
+    gpu::Shader shader{}, pyramidShader{};
+    bool shaderTried = false;
+    bool failed = false;  // a buffer could not be made: the CPU path draws from then on
+    Store instances, tables;
+    std::uint32_t capacity = 0;    // records `instances` holds
+    bool all = true;               // upload every record
+    std::uint64_t layout = 0;      // of the tables
+    std::uint32_t bucketBase = 0;  // the first bucket in them
+    struct Staging {
+        gpu::Buffer buffer{};
+        std::size_t bytes = 0;
+        std::uint64_t used = 0;
+    };
+    std::vector<Staging> staging;
+    std::vector<std::unique_ptr<Job>> jobs;
+    std::vector<GpuInstance> scratch;
+
+    // A piece of the staged bytes and where it goes.
+    struct Segment {
+        std::size_t src = 0, dst = 0, size = 0;
+    };
+    std::vector<Segment> segments;
+
+    // Copies `bytes` of `data` into `dst` at `offset`, through a staging buffer of this frame. Outside passes.
+    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
+        const Segment whole{0, offset, bytes};
+        return copy(gpu, frame, data, bytes, dst, std::span<const Segment>(&whole, 1));
+    }
+    // The same for the pieces of `data` named by `pieces`.
+    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
+              std::span<const Segment> pieces) {
+        Staging* pick = nullptr;
+        for (Staging& s : staging)
+            if (s.used != frame && s.bytes >= bytes && (!pick || s.bytes < pick->bytes)) pick = &s;
+        if (!pick) {
+            for (Staging& s : staging)  // the too-small ones of earlier frames go
+                if (s.used + 8 < frame && s.buffer.id) {
+                    device->destroy_buffer(s.buffer);
+                    s = {};
+                }
+            std::erase_if(staging, [](const Staging& s) { return !s.buffer.id; });
+            gpu::BufferDesc d{};
+            d.size = std::max<std::size_t>(std::bit_ceil(bytes), 4096);
+            d.usage.stagingBuffer = true;
+            d.usage.writeTransient = true;
+            d.usage.copySrc = true;
+            d.label = "gpu-scene-staging";
+            Staging s;
+            s.buffer = device->make_buffer(d);
+            if (!s.buffer.id || device->state(s.buffer) != gpu::ResourceState::Valid) return false;
+            s.bytes = d.size;
+            staging.push_back(s);
+            pick = &staging.back();
+        }
+        pick->used = frame;
+        gpu.begin_transient_writes();
+        gpu::CommandList& cl = gpu.commands();
+        gpu::BufferWrite w;
+        w.data = gpu::Range{data, bytes};
+        w.buffer = pick->buffer;
+        w.size = bytes;
+        cl.write_buffer(w);
+        for (const Segment& segment : pieces) {
+            gpu::BufferCopy c;
+            c.src = pick->buffer;
+            c.srcOffset = segment.src;
+            c.dst = dst;
+            c.dstOffset = segment.dst;
+            c.size = segment.size;
+            cl.copy_buffer_to_buffer(c);
+        }
+        gpu.note_work();
+        return true;
+    }
+    void drop(Job& j) {
+        if (j.reading) device->release_buffer_read(j.ticket);
+        for (Store* s : {&j.rows, &j.prevs, &j.args, &j.state, &j.views, &j.pyramid}) s->destroy(*device);
+    }
+    void destroy() {
+        if (!device) return;
+        for (auto& j : jobs) drop(*j);
+        jobs.clear();
+        for (Staging& s : staging)
+            if (s.buffer.id) device->destroy_buffer(s.buffer);
+        staging.clear();
+        instances.destroy(*device);
+        tables.destroy(*device);
+        if (shader.id) device->destroy_shader(shader);
+        if (pyramidShader.id) device->destroy_shader(pyramidShader);
+        shader = pyramidShader = {};
+        shaderTried = false;
+        capacity = 0;
+        layout = 0;
+        all = true;
+    }
+};
+
+GpuScene::GpuScene() : buffers_(std::make_unique<Gpu_>()) {}
+GpuScene::~GpuScene() = default;
+
+void GpuScene::reset(Gpu& gpu) {
+    if (buffers_->device) {
+        if (buffers_->shader.id) gpu.destroy_shader(buffers_->shader);  // drops its pipeline too
+        if (buffers_->pyramidShader.id) gpu.destroy_shader(buffers_->pyramidShader);
+        buffers_->shader = buffers_->pyramidShader = {};
+        buffers_->destroy();
+        buffers_->device = nullptr;
+    }
+    buffers_->scratch = {};
+    slots_ = {};
+    free_ = {};
+    slotOf_ = {};
+    held_ = {};
+    changed_ = {};
+    moved_ = {};
+    dirty_ = {};
+    verdict_ = {};
+    variants_.clear();
+    variantByHash_.clear();
+    buckets_ = {};
+    live_ = rows_ = argRows_ = 0;
+    boxesDirty_ = true;
+    layoutDirty_ = false;
+}
+
+void GpuScene::touch(std::uint32_t s) {
+    if (slots_[s].dirty) return;
+    slots_[s].dirty = true;
+    dirty_.push_back(s);
+}
+
+void GpuScene::release(std::uint32_t s) {
+    Slot& slot = slots_[s];
+    if (slot.entity.is_null()) return;
+    Variant& v = variants_[slot.variant];
+    if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) {
+        auto [a, b] = variantByHash_.equal_range(v.hash);
+        for (auto it = a; it != b; ++it)
+            if (it->second == slot.variant) {
+                variantByHash_.erase(it);
+                break;
+            }
+        v = {};
+    }
+    if (slot.entity.index < slotOf_.size() && slotOf_[slot.entity.index] == s) slotOf_[slot.entity.index] = kNone;
+    slot.entity = kNullEntity;
+    slot.mr = nullptr;
+    free_.push_back(s);
+    --live_;
+    touch(s);
+    layoutDirty_ = boxesDirty_ = true;
+}
+
+void GpuScene::shift(const Vec3& offset) {
+    const Mat4 back = Mat4::translate(Vec3{-offset.x, -offset.y, -offset.z});
+    for (std::uint32_t s = 0; s < slots_.size(); ++s) {
+        Slot& slot = slots_[s];
+        if (slot.entity.is_null()) continue;
+        slot.model = back * slot.model;
+        slot.committed = back * slot.committed;
+        slot.prev = back * slot.prev;
+        slot.lo -= offset;  // the mesh is not read: an asset may have gone since the last build
+        slot.hi -= offset;
+        touch(s);
+    }
+    boxesDirty_ = true;
+}
+
+void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear) {
+    ++build_;
+    held_.clear();
+    assets_ = &assets;
+    const std::uint64_t generation = assets.reload_generation() + (assets.mesh_epoch() << 40);
+    const bool stale = generation != assetGeneration_ || linear != linear_;
+    assetGeneration_ = generation;
+    linear_ = linear;
+    if (stale && live_) reset(gpu);
+    buffers_->device = &gpu.device();
+    for (Variant& v : variants_) {
+        if (!v.live) continue;
+        for (std::uint32_t k = 0; k < v.levels && v.live; ++k) {
+            MeshAsset* mesh = assets.mesh(v.meshName[k]);
+            v.live = mesh == v.mesh[k] && mesh->geometryVersion == v.version[k];
+        }
+        const MeshRenderer& mr = *v.mr;
+        if (v.live && !mr.material.empty())
+            v.live = assets.material(mr.material) == v.material && v.material->generation == v.materialGeneration;
+        if (v.live && !mr.texture.empty()) v.live = assets.streamed_texture(mr.texture) == v.tex;
+        if (v.live && !mr.normalMap.empty()) v.live = assets.streamed_texture(mr.normalMap) == v.normalTex;
+    }
+}
+
+bool GpuScene::take(Entity e, const MeshRenderer& mr) {
+    if (e.index >= slotOf_.size()) return false;
+    const std::uint32_t s = slotOf_[e.index];
+    if (s == kNone || slots_[s].entity != e) return false;
+    Slot& slot = slots_[s];
+    if (!variants_[slot.variant].live) {
+        release(s);
+        return false;
+    }
+    slot.mr = &mr;
+    slot.seen = build_;
+    held_.push_back(s);
+    return true;
+}
+
+void GpuScene::place(Slot& slot, const Mat4& model) {
+    slot.model = model;
+    const MeshAsset& mesh = *variants_[slot.variant].mesh[0];
+    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (const SubMesh& p : mesh.parts)
+        for (int c = 0; c < 8; ++c) {
+            const Vec3 w = model.transform_point(
+                Vec3{(c & 1) ? p.bmax.x : p.bmin.x, (c & 2) ? p.bmax.y : p.bmin.y, (c & 4) ? p.bmax.z : p.bmin.z});
+            lo = min(lo, w);
+            hi = max(hi, w);
+        }
+    slot.lo = lo;
+    slot.hi = hi;
+}
+
+void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes) {
+    const bool anyFlash = world.feel().any_flash();
+    const bool drawnApart = world.any<Shells>() || world.any<Crowd>();
+    verdict_.assign(held_.size(), 0);
+    models_.resize(held_.size());
+    // Comparing a record is a few tens of nanoseconds: chunks well above the gather's keep the jobs' own cost out of sight.
+    const rjobs::Split split = rjobs::split(held_.size(), kMeshGrain * 8, kParallelMeshes * 4);
+    rjobs::run("render.gpu_scene", split, [&](const jobs::Chunk& c) {
+        for (std::size_t i = c.begin; i < c.end; ++i) {
+            const Slot& slot = slots_[held_[i]];
+            if (!world.active_in_hierarchy(slot.entity) || world.pending_destroy(slot.entity)) {
+                verdict_[i] = 3;
+                continue;
+            }
+            if (std::as_const(world).info(slot.entity).streamedProxy ||
+                !same_mesh_renderer(*slot.mr, *variants_[slot.variant].mr) ||
+                (drawnApart && (world.get<Shells>(slot.entity) || world.get<Crowd>(slot.entity)))) {
+                verdict_[i] = 2;
+                continue;
+            }
+            if (anyFlash || !hovered.empty())
+                for (Entity x = slot.entity; x != kNullEntity; x = world.parent(x))
+                    if (world.feel().flash_of(x) || std::find(hovered.begin(), hovered.end(), x) != hovered.end()) {
+                        verdict_[i] = 2;
+                        break;
+                    }
+            if (verdict_[i]) continue;
+            Mat4& model = models_[i];
+            model = world.drawn_matrix(slot.entity);
+            const Color t = slot.mr->tint;
+            if (std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0 ||
+                pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_)) != slot.tint)
+                verdict_[i] = 1;
+        }
+    });
+    for (std::size_t i = 0; i < held_.size(); ++i) {
+        if (!verdict_[i]) continue;
+        const std::uint32_t s = held_[i];
+        Slot& slot = slots_[s];
+        if (verdict_[i] == 3) {
+            release(s);
+            continue;
+        }
+        if (verdict_[i] == 2) {
+            SceneMesh& sm = meshes.emplace_back();
+            sm.mr = slot.mr;
+            sm.entity = slot.entity;
+            sm.streamProxy = std::as_const(world).info(slot.entity).streamedProxy;
+            release(s);
+            continue;
+        }
+        const Color t = slot.mr->tint;
+        slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
+        const Mat4& model = models_[i];
+        if (std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0) {
+            const bool mirrored = mirrors(model);
+            if (mirrored != slot.mirrored) {
+                Variant& v = variants_[slot.variant];
+                --v.users[slot.mirrored ? 1 : 0];
+                ++v.users[mirrored ? 1 : 0];
+                slot.mirrored = mirrored;
+                layoutDirty_ = true;
+            }
+            place(slot, model);
+            if (!slot.changed) {
+                slot.changed = true;
+                changed_.push_back(s);
+            }
+            boxesDirty_ = true;
+        }
+        touch(s);
+    }
+}
+
+bool GpuScene::eligible(const SceneMesh& sm) const {
+    if (sm.blended || sm.flash.a > 0.0f || sm.anim || sm.morph || sm.geo || sm.geoAnim || sm.billboard ||
+        sm.canvasMesh || sm.canvasTex || sm.lm.mesh || sm.probe || sm.probeKey != 0 || sm.refl.any() ||
+        sm.noVolumeLight || sm.noCull || sm.liveTextures || !sm.targets.empty() || sm.chainCount != 0 ||
+        sm.hlodGroup != 0 || sm.hlodProxy || sm.streamProxy || sm.voxelDist || !sm.mesh)
+        return false;
+    const MeshRenderer& mr = *sm.mr;
+    if ((mr.materials.is_object() && !mr.materials.empty()) || mr.instances > 0) return false;
+    if (!mr.impostor.empty() && mr.impostorDistance > 0.0f) return false;
+    if (sm.hasLods && mr.lodCrossFade > 0.0f) return false;
+    if (mr.lods.is_array() && mr.lods.size() >= std::size_t(kLevels)) return false;
+    if (subsurface_of(mr)[0] > 0.0f || mr.inGroundTexture || mr.groundBlend > 0.0f) return false;
+    if (!named_mesh_ok(mr.mesh) || Assets::is_compute_id(mr.texture) || Assets::is_compute_id(mr.normalMap))
+        return false;
+    if (const MaterialAsset* m = sm.material) {
+        // A shadow program of its own means vertex() or alphaMode "clip": the vertices may leave the mesh's box.
+        if (!m->ok || m->full || !m->buffers.empty() || m->instanceVec4 != 0 || m->uv1 || m->color1 ||
+            m->programs[kProgShadow].shader.id)
+            return false;
+    } else if (!mr.material.empty()) {
+        return false;
+    }
+    for (const std::string* path : {&mr.texture, &mr.normalMap})
+        if (!path->empty() && assets_->virtual_textures().claims(*path)) return false;
+    return mesh_ok(*sm.mesh);
+}
+
+std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
+    const MeshRenderer& mr = *sm.mr;
+    const std::hash<std::string> text;
+    std::size_t h = mix(mix(mix(text(mr.mesh), text(mr.material)), text(mr.texture)), text(mr.normalMap));
+    for (const float c : {mr.color.r, mr.color.g, mr.color.b, mr.color.a, mr.metallic, mr.roughness})
+        h = mix(h, std::hash<float>{}(c));
+    h = mix(mix(h, sm.paramsHash), sm.colorsHash);
+    const auto [a, b] = variantByHash_.equal_range(h);
+    for (auto it = a; it != b; ++it) {
+        const Variant& v = variants_[it->second];
+        if (v.live && v.mesh[0] == sm.mesh && v.tex == sm.tex && v.normalTex == sm.normalTex &&
+            v.material == sm.material && same_mesh_renderer(mr, *v.mr))
+            return it->second;
+    }
+    Variant v;
+    v.levels = sm.hasLods && mr.lods.is_array() ? std::uint32_t(mr.lods.size()) + 1 : 1;
+    v.mesh[0] = sm.mesh;
+    v.meshName[0] = mr.mesh;
+    const bool bySize = mr.lodMode == LodMode::ScreenSize;
+    for (std::uint32_t k = 1; k < v.levels; ++k) {
+        const std::string& name = lod_level_mesh(mr, int(k));
+        if (!named_mesh_ok(name)) return kNone;
+        v.meshName[k] = name;
+        v.mesh[k] = name == mr.mesh ? sm.mesh : assets_->mesh(name);
+        if (!mesh_ok(*v.mesh[k]) || mesh_is_blended(mr, *v.mesh[k], sm.material)) return kNone;
+        // An entry with no mesh or no threshold is never picked (lod_level_of).
+        v.threshold[k] = bySize ? -1.0f : 3.0e38f;
+        const Json& entry = mr.lods[std::size_t(k) - 1];
+        if (!entry.is_object()) continue;
+        const auto named = entry.find("mesh");
+        const auto at = entry.find(bySize ? "screenSize" : "distance");
+        if (named != entry.end() && named->is_string() && !named->get_ref<const std::string&>().empty() &&
+            at != entry.end() && at->is_number())
+            v.threshold[k] = at->get<float>();
+    }
+    for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
+    std::uint32_t index = 0;
+    while (index < variants_.size() &&
+           (variants_[index].live || variants_[index].users[0] || variants_[index].users[1]))
+        ++index;
+    if (index >= kMaxVariants) return kNone;
+    v.live = true;
+    v.hash = h;
+    v.mr = std::make_unique<MeshRenderer>(mr);
+    v.tex = sm.tex;
+    v.normalTex = sm.normalTex;
+    v.material = sm.material;
+    v.materialGeneration = sm.material ? sm.material->generation : 0;
+    v.paramsHash = sm.paramsHash;
+    v.colorsHash = sm.colorsHash;
+    if (index == variants_.size())
+        variants_.push_back(std::move(v));
+    else
+        variants_[index] = std::move(v);
+    variantByHash_.emplace(h, index);
+    // A reused index can leave the buckets' shape as it was: the tables and the arguments are of another mesh all the same.
+    ++layoutVersion_;
+    return index;
+}
+
+void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
+    // What nobody took this build (destroyed, hidden, its MeshRenderer removed) leaves first, so its slot can be used again.
+    if (held_.size() != live_ || live_ != 0)
+        for (std::uint32_t s = 0; s < slots_.size(); ++s)
+            if (!slots_[s].entity.is_null() && slots_[s].seen != build_) release(s);
+    const bool drawnApart = world.any<Shells>() || world.any<Crowd>();
+    bool adopted = false;
+    for (SceneMesh& sm : meshes) {
+        if (live_ >= kMaxSlots) break;
+        // Only an entity's own MeshRenderer: take() finds the record again by it.
+        if (std::as_const(world).get<MeshRenderer>(sm.entity) != sm.mr || !eligible(sm)) continue;
+        if (drawnApart && (world.get<Shells>(sm.entity) || world.get<Crowd>(sm.entity))) continue;
+        // Cheap bound of the rows of a view: a bucket holds up to twice its records, one bucket a level.
+        const std::uint64_t levels = sm.hasLods && sm.mr->lods.is_array() ? sm.mr->lods.size() + 1 : 1;
+        if ((std::uint64_t(live_) + 1) * 2 * levels + 4096 > kMaxRows) continue;
+        const std::uint32_t variant = variant_for(sm);
+        if (variant == kNone) continue;
+        std::uint32_t s;
+        if (!free_.empty()) {
+            s = free_.back();
+            free_.pop_back();
+        } else {
+            s = std::uint32_t(slots_.size());
+            slots_.emplace_back();
+        }
+        Slot& slot = slots_[s];
+        const bool wasDirty = slot.dirty, wasChanged = slot.changed;
+        const std::uint32_t generation = slot.generation + 1;
+        slot = {};
+        slot.dirty = wasDirty;
+        slot.changed = wasChanged;
+        slot.generation = generation;
+        slot.entity = sm.entity;
+        slot.variant = variant;
+        slot.seen = build_;
+        slot.mirrored = mirrors(sm.model);
+        slot.casts = sm.mr->castShadows;
+        slot.receives = sm.mr->receiveShadows;
+        const Color t = sm.mr->tint;
+        slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
+        place(slot, sm.model);
+        slot.committed = slot.prev = sm.model;
+        ++variants_[variant].users[slot.mirrored ? 1 : 0];
+        if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
+        slotOf_[sm.entity.index] = s;
+        ++live_;
+        touch(s);
+        sm.mr = nullptr;  // taken
+        adopted = true;
+    }
+    if (adopted) {
+        std::erase_if(meshes, [](const SceneMesh& sm) { return sm.mr == nullptr; });
+        layoutDirty_ = boxesDirty_ = true;
+    }
+    if (layoutDirty_) layout();
+}
+
+void GpuScene::layout() {
+    layoutDirty_ = false;
+    std::vector<Bucket> next(variants_.size() * 8);
+    std::uint32_t rows = 0, args = 0;
+    for (std::size_t i = 0; i < variants_.size(); ++i) {
+        const Variant& v = variants_[i];
+        for (std::size_t m = 0; m < 2; ++m) {
+            if (!v.users[m]) continue;
+            for (std::uint32_t k = 0; k < v.levels; ++k) {
+                Bucket& b = next[i * 8 + m * 4 + k];
+                b.capacity = std::bit_ceil(std::max(v.users[m], 4u));
+                b.firstRow = rows;
+                b.firstArg = args;
+                b.parts = std::uint32_t(v.mesh[k]->parts.size());
+                rows += b.capacity;
+                args += b.parts;
+            }
+        }
+    }
+    const bool same = next.size() == buckets_.size() && rows == rows_ && args == argRows_ &&
+                      std::equal(next.begin(), next.end(), buckets_.begin(), [](const Bucket& a, const Bucket& b) {
+                          return a.firstRow == b.firstRow && a.firstArg == b.firstArg && a.parts == b.parts &&
+                                 a.capacity == b.capacity;
+                      });
+    if (same) return;
+    buckets_ = std::move(next);
+    rows_ = rows;
+    argRows_ = args;
+    ++layoutVersion_;
+}
+
+void GpuScene::step_history(std::uint64_t postSerial) {
+    if (postSerial == postSerial_) return;
+    postSerial_ = postSerial;
+    std::vector<std::uint32_t> moving;
+    for (const std::uint32_t s : changed_) {
+        Slot& slot = slots_[s];
+        slot.changed = false;
+        if (slot.entity.is_null()) continue;
+        if (std::memcmp(slot.model.m, slot.committed.m, sizeof(slot.model.m)) == 0) continue;
+        slot.prev = slot.committed;
+        slot.committed = slot.model;
+        slot.movedAt = postSerial;
+        moving.push_back(s);
+        touch(s);
+    }
+    changed_.clear();
+    for (const std::uint32_t s : moved_) {  // moved in the step before and not since: at rest now
+        Slot& slot = slots_[s];
+        if (slot.entity.is_null() || slot.movedAt == postSerial) continue;
+        slot.prev = slot.committed;
+        touch(s);
+    }
+    moved_ = std::move(moving);
+}
+
+bool GpuScene::prepare(Gpu& gpu) {
+    Gpu_& g = *buffers_;
+    g.device = &gpu.device();
+    gpu::Device& device = *g.device;
+    if (!g.shaderTried) {
+        g.shaderTried = true;
+        g.shader =
+            make_shader(device, gpu::generated_shader_desc(device, gpu_cull_gpu_cull_shader_desc), "gpu_cull_gpu_cull");
+        g.pyramidShader = make_shader(device, gpu::generated_shader_desc(device, gpu_cull_gpu_pyramid_shader_desc),
+                                      "gpu_cull_gpu_pyramid");
+    }
+    for (const gpu::Shader shader : {g.shader, g.pyramidShader})
+        if (!shader.id || device.state(shader) != gpu::ResourceState::Valid || !gpu.compute_pipeline(shader).id)
+            return false;
+    return !g.failed;
+}
+
+void GpuScene::give_up() {
+    if (!buffers_->failed)
+        FA_WARN("render",
+                "render.gpuDriven: a buffer of the GPU scene could not be made (out of GPU memory, or larger than the "
+                "device allows), so from the next frame the CPU draws the static meshes, until the game is started "
+                "again. If it happens every time, turn render.gpuDriven off in factoria.json");
+    buffers_->failed = true;
+}
+
+bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
+    Gpu_& g = *buffers_;
+    gpu::Device& device = *g.device;
+    gpu::BufferUsage usage{};
+    usage.storageBuffer = true;
+    usage.copyDst = true;
+    bool failed = false;
+    if (g.instances.fit(device, std::max<std::size_t>(slots_.size(), 1) * sizeof(GpuInstance), usage,
+                        "gpu-scene-instances", failed))
+        g.all = true;
+    if (failed) return false;
+
+    const auto record = [&](std::uint32_t s) {
+        const Slot& slot = slots_[s];
+        GpuInstance r{};
+        if (slot.entity.is_null()) return r;
+        rows_of(r.m, slot.model);
+        rows_of(r.p, slot.prev);
+        // As set_instance_extra writes the 4th row of a mesh with no palette.
+        r.extra[0] = r.extra[1] = -1.0f;
+        r.extra[2] = float(kInstTintWhite - (slot.tint & kInstTintWhite));
+        r.extra[3] = 1.0f;
+        r.info[0] = slot.variant * 2 + (slot.mirrored ? 1 : 0);
+        r.info[1] = kAlive | (slot.casts ? kCasts : 0);
+        r.info[2] = slot.generation & 0xffffffu;
+        return r;
+    };
+    if (g.all || !dirty_.empty()) {
+        const std::uint32_t count = std::uint32_t(slots_.size());
+        bool ok = true;
+        if (g.all || dirty_.size() * 2 > count) {
+            g.scratch.resize(count);
+            for (std::uint32_t i = 0; i < count; ++i) g.scratch[i] = record(i);
+            if (count)
+                ok = g.copy(gpu, frameSerial, g.scratch.data(), count * sizeof(GpuInstance), g.instances.buffer, 0);
+        } else {
+            // Packed one after another, one copy for each run of neighbouring slots.
+            std::sort(dirty_.begin(), dirty_.end());
+            g.scratch.resize(dirty_.size());
+            g.segments.clear();
+            for (std::size_t i = 0; i < dirty_.size(); ++i) {
+                g.scratch[i] = record(dirty_[i]);
+                if (i && dirty_[i] == dirty_[i - 1] + 1)
+                    g.segments.back().size += sizeof(GpuInstance);
+                else
+                    g.segments.push_back(
+                        {i * sizeof(GpuInstance), std::size_t(dirty_[i]) * sizeof(GpuInstance), sizeof(GpuInstance)});
+            }
+            ok = g.copy(gpu, frameSerial, g.scratch.data(), g.scratch.size() * sizeof(GpuInstance), g.instances.buffer,
+                        g.segments);
+        }
+        if (!ok) return false;
+        for (const std::uint32_t s : dirty_) slots_[s].dirty = false;
+        dirty_.clear();
+        g.all = false;
+    }
+
+    if (g.layout != layoutVersion_) {
+        // The chains (variant * 2 + winding), then the buckets (variant * 8 + winding * 4 + level).
+        const std::size_t chainCount = std::max<std::size_t>(variants_.size() * 2, 1);
+        std::vector<GpuTable> tables(chainCount + std::max<std::size_t>(variants_.size() * 8, 1));
+        for (std::size_t i = 0; i < variants_.size(); ++i) {
+            const Variant& v = variants_[i];
+            for (std::size_t m = 0; m < 2; ++m) {
+                if (!v.users[m]) continue;
+                GpuTable& c = tables[i * 2 + m];
+                c.c[0] = v.mr->lodMode == LodMode::ScreenSize ? 1 : 0;
+                c.c[1] = v.levels;
+                for (std::uint32_t k = 0; k < v.levels; ++k) {
+                    c.a[k] = std::uint32_t(i * 8 + m * 4 + k);
+                    c.b[k] = std::bit_cast<std::uint32_t>(v.threshold[k]);
+                    const Bucket& from = buckets_[i * 8 + m * 4 + k];
+                    GpuTable& b = tables[chainCount + i * 8 + m * 4 + k];
+                    const MeshAsset& mesh = *v.mesh[k];
+                    std::memcpy(b.a, &mesh.bmin, sizeof(Vec3));
+                    std::memcpy(b.b, &mesh.bmax, sizeof(Vec3));
+                    b.c[0] = from.firstRow;
+                    b.c[1] = from.firstArg;
+                    b.c[2] = from.parts;
+                    b.c[3] = from.capacity;
+                }
+            }
+        }
+        g.tables.fit(device, tables.size() * sizeof(GpuTable), usage, "gpu-scene-tables", failed);
+        if (failed || !g.copy(gpu, frameSerial, tables.data(), tables.size() * sizeof(GpuTable), g.tables.buffer, 0))
+            return false;
+        g.layout = layoutVersion_;
+        g.bucketBase = std::uint32_t(chainCount);
+    }
+    return true;
+}
+
+GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vector<GpuCullView>& views,
+                              const GpuCullCamera& camera, std::uint64_t frameSerial, std::uint64_t postSerial,
+                              bool gameFrame, int depthW, int depthH) {
+    Gpu_& g = *buffers_;
+    if (!live_ || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
+    gpu::Device& device = *g.device;
+    if (gameFrame) step_history(postSerial);
+    if (!upload(gpu, frameSerial)) {
+        give_up();
+        return nullptr;
+    }
+
+    Job* job = nullptr;
+    for (auto& j : g.jobs)
+        if (j->name == name) job = j.get();
+    if (!job) {
+        // The lists of a camera that stopped drawing go.
+        std::erase_if(g.jobs, [&](const std::unique_ptr<Job>& j) {
+            if (j->used + kJobFrames >= frameSerial) return false;
+            g.drop(*j);
+            return true;
+        });
+        job = g.jobs.emplace_back(std::make_unique<Job>()).get();
+        job->name = name;
+    }
+    job->used = frameSerial;
+
+    // The counts of an earlier frame, when its read-back is in.
+    std::vector<std::uint8_t> bytes;
+    if (job->reading && device.poll_buffer_read(job->ticket, bytes, false)) {
+        device.release_buffer_read(job->ticket);
+        job->reading = false;
+        const std::size_t words = bytes.size() / 4;
+        if (job->ticketLayout == layoutVersion_ && words > std::size_t(argRows_) * 5 * job->ticketViews + 1) {
+            std::vector<std::uint32_t> a(words);
+            std::memcpy(a.data(), bytes.data(), words * 4);
+            GpuSceneCounts c;
+            for (const Bucket& b : buckets_)
+                for (std::uint32_t p = 0; p < b.parts; ++p) {
+                    const std::size_t at = std::size_t(job->ticketMain * argRows_ + b.firstArg + p) * 5;
+                    if (p == 0) c.visible += a[at + 1];
+                    c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
+                }
+            const std::size_t tail = std::size_t(argRows_) * 5 * job->ticketViews;
+            c.casters = a[tail];
+            if (job->ticketOcclusion && a[tail + 1] > c.visible) c.occluded = a[tail + 1] - c.visible;
+            job->last = c;
+            job->counted = true;
+        }
+    }
+
+    const std::uint32_t culled = std::uint32_t(views.size());
+    job->occlusion = depthW > 0 && depthH > 0;
+    const std::uint32_t viewCount = culled + (job->occlusion ? 2 : 0);
+    const std::size_t argWords = std::size_t(argRows_) * 5 * viewCount + 2;
+    // The pyramid: level 0 is half the depth image, each level half the one above, down to one texel.
+    job->depthW = job->occlusion ? depthW : 0;
+    job->depthH = job->occlusion ? depthH : 0;
+    job->levels = 0;
+    std::size_t texels = 0;
+    for (int w = (job->depthW + 1) / 2, h = (job->depthH + 1) / 2; w > 0 && h > 0; w = (w + 1) / 2, h = (h + 1) / 2) {
+        texels += std::size_t(w) * std::size_t(h);
+        ++job->levels;
+        if (w == 1 && h == 1) break;
+    }
+    gpu::BufferUsage rowUsage{};
+    rowUsage.storageBuffer = true;
+    rowUsage.vertexBuffer = true;
+    gpu::BufferUsage argUsage{};
+    argUsage.storageBuffer = true;
+    argUsage.indirect = true;
+    argUsage.copyDst = true;
+    argUsage.copySrc = true;
+    gpu::BufferUsage viewUsage{};
+    viewUsage.storageBuffer = true;
+    viewUsage.copyDst = true;
+    gpu::BufferUsage stateUsage{};
+    stateUsage.storageBuffer = true;
+    bool failed = false;
+    job->rows.fit(device, std::size_t(rows_) * viewCount * kRowBytes, rowUsage, "gpu-scene-rows", failed, true);
+    job->prevs.fit(device, std::size_t(rows_) * (job->occlusion ? 2 : 1) * kPrevBytes, rowUsage, "gpu-scene-prevs",
+                   failed, true);
+    job->args.fit(device, argWords * 4, argUsage, "gpu-scene-args", failed);
+    job->views.fit(device, viewCount * sizeof(GpuView), viewUsage, "gpu-scene-views", failed);
+    job->state.fit(device, slots_.size() * 4, stateUsage, "gpu-scene-state", failed, true);
+    job->pyramid.fit(device, std::max<std::size_t>(texels, 4) * 4, stateUsage, "gpu-scene-pyramid", failed, true);
+    if (failed) {
+        give_up();
+        return nullptr;
+    }
+
+    std::vector<GpuView> items(viewCount);
+    for (std::uint32_t v = 0; v < viewCount; ++v) {
+        GpuView& out = items[v];
+        const GpuCullView& view = views[v < culled ? v : 0];  // the pyramid's two lists are the camera's
+        std::memcpy(out.c, view.viewProj.m, sizeof(out.c));
+        std::memcpy(out.sphere, &view.sphere, sizeof(out.sphere));
+        out.base[0] = v * rows_;
+        out.base[1] = v * argRows_;
+        out.base[2] = (v == 0 ? 1u : 0u) | (camera.depthZeroToOne ? 2u : 0u);
+    }
+    if (job->layout != layoutVersion_ || job->zeroViews != viewCount || job->zero.size() != argWords) {
+        job->zero.assign(argWords, 0);
+        for (std::size_t i = 0; i < buckets_.size(); ++i) {
+            const Bucket& b = buckets_[i];
+            if (!b.parts) continue;
+            const MeshAsset& mesh = *variants_[i / 8].mesh[i % 4];
+            for (std::uint32_t p = 0; p < b.parts; ++p)
+                for (std::uint32_t v = 0; v < viewCount; ++v) {
+                    std::uint32_t* a = &job->zero[std::size_t(v * argRows_ + b.firstArg + p) * 5];
+                    a[0] = std::uint32_t(mesh.parts[p].indexCount);
+                    a[2] = std::uint32_t(mesh.parts[p].ibOffset / 4);
+                }
+        }
+        job->zeroViews = viewCount;
+    }
+    job->layout = layoutVersion_;
+    job->viewCount = viewCount;
+    job->rowsPerView = rows_;
+    job->argsPerView = argRows_;
+    if (!g.copy(gpu, frameSerial, items.data(), items.size() * sizeof(GpuView), job->views.buffer, 0)) {
+        give_up();
+        return nullptr;
+    }
+
+    gpu_cull_gpu_cull_params_t& params = job->params;
+    params = {};
+    params.counts[0] = int(slots_.size());
+    params.counts[1] = int(culled);
+    params.counts[2] = camera.prevValid ? 1 : 0;
+    params.counts[3] = int(argWords - 2);
+    params.camera[0] = camera.position.x;
+    params.camera[1] = camera.position.y;
+    params.camera[2] = camera.position.z;
+    params.camera[3] = camera.lodDistanceScale;
+    params.lod_view[0] = camera.perspective ? 1.0f : 0.0f;
+    params.lod_view[1] = std::tan(radians(camera.fovY) * 0.5f);
+    params.lod_view[2] = camera.halfHeight;
+    params.occlusion[0] = job->occlusion ? 1 : 0;
+    params.occlusion[1] = int(culled);
+    params.occlusion[2] = int(culled + 1);
+    params.occlusion[3] = int(g.bucketBase);
+    params.pyramid[0] = (job->depthW + 1) / 2;
+    params.pyramid[1] = (job->depthH + 1) / 2;
+    params.pyramid[2] = job->levels;
+    params.pyramid[3] = int(rows_);
+    params.depth_size[0] = float(job->depthW);
+    params.depth_size[1] = float(job->depthH);
+
+    if (!dispatch(gpu, *job, frameSerial)) return nullptr;
+    if (!job->occlusion) read_counts(*job);  // with the pyramid the lists are done after occlude()
+    return job;
+}
+
+// Zeroes the draw arguments and runs the culling kernel for the first phase (or the only one).
+bool GpuScene::dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
+    Gpu_& g = *buffers_;
+    if (!g.copy(gpu, frameSerial, job.zero.data(), job.zero.size() * 4, job.args.buffer, 0)) {
+        give_up();
+        return false;
+    }
+    run_kernel(gpu, job);
+    return true;
+}
+
+void GpuScene::run_kernel(Gpu& gpu, Job& job) {
+    Gpu_& g = *buffers_;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_compute_pass("gpu-cull");
+    cl.set_pipeline(gpu.compute_pipeline(g.shader));
+    gpu::Bindings b{};
+    b.views[VIEW_gpu_cull_gc_instances_buf] = g.instances.view;
+    b.views[VIEW_gpu_cull_gc_tables_buf] = g.tables.view;
+    b.views[VIEW_gpu_cull_gc_views_buf] = job.views.view;
+    b.views[VIEW_gpu_cull_gc_pyramid_buf] = job.pyramid.view;
+    b.views[VIEW_gpu_cull_gc_rows_buf] = job.rows.view;
+    b.views[VIEW_gpu_cull_gc_prevs_buf] = job.prevs.view;
+    b.views[VIEW_gpu_cull_gc_args_buf] = job.args.view;
+    b.views[VIEW_gpu_cull_gc_state_buf] = job.state.view;
+    cl.set_bindings(b);
+    cl.set_uniforms(UB_gpu_cull_gpu_cull_params, gpu::Range{&job.params, sizeof(job.params)});
+    cl.dispatch(int((std::size_t(job.params.counts[0]) + 63) / 64), 1, 1);
+    cl.end_pass();
+    gpu.note_work();
+}
+
+void GpuScene::read_counts(Job& job) {
+    gpu::Device& device = *buffers_->device;
+    if (job.reading || !device.async_read_supported()) return;
+    if (auto ticket = device.request_buffer_read(job.args.buffer, 0, job.zero.size() * 4)) {
+        job.ticket = ticket.value();
+        job.ticketLayout = layoutVersion_;
+        job.ticketViews = job.viewCount;
+        job.ticketMain = main_view(job);
+        job.ticketOcclusion = job.occlusion;
+        job.reading = true;
+    }
+}
+
+bool GpuScene::occluding(const Job& job) const { return job.occlusion; }
+std::uint32_t GpuScene::main_view(const Job& job) const { return job.occlusion ? job.viewCount - 1 : 0; }
+std::uint32_t GpuScene::late_view(const Job& job) const { return job.occlusion ? job.viewCount - 2 : 0; }
+
+void GpuScene::occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp) {
+    Gpu_& g = *buffers_;
+    if (!job.occlusion) return;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_compute_pass("gpu-pyramid");
+    cl.set_pipeline(gpu.compute_pipeline(g.pyramidShader));
+    gpu::Bindings b{};
+    b.views[VIEW_gpu_cull_gp_pyramid_buf] = job.pyramid.view;
+    b.views[VIEW_gpu_cull_gp_prepass_tex] = depth;
+    b.samplers[SMP_gpu_cull_gp_prepass_smp] = gpu.sampler(render::SamplerKind::Nearest);
+    gpu_cull_gpu_pyramid_params_t params{};
+    params.source[1] = job.depthW;
+    params.source[2] = job.depthH;
+    params.source[3] = 1;
+    params.target[1] = (job.depthW + 1) / 2;
+    params.target[2] = (job.depthH + 1) / 2;
+    params.target[3] = bottomUp ? 1 : 0;
+    for (int level = 0; level < job.levels; ++level) {
+        // Bound again for each level: that is where the backends put the barrier after the level it reads.
+        cl.set_bindings(b);
+        cl.set_uniforms(UB_gpu_cull_gpu_pyramid_params, gpu::Range{&params, sizeof(params)});
+        cl.dispatch((params.target[1] + 7) / 8, (params.target[2] + 7) / 8, 1);
+        params.source[0] = params.target[0];
+        params.source[1] = params.target[1];
+        params.source[2] = params.target[2];
+        params.source[3] = 0;
+        params.target[0] += params.target[1] * params.target[2];
+        params.target[1] = (params.target[1] + 1) / 2;
+        params.target[2] = (params.target[2] + 1) / 2;
+    }
+    cl.end_pass();
+    job.params.occlusion[0] = 2;
+    run_kernel(gpu, job);
+    read_counts(job);
+}
+
+bool GpuScene::without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
+    if (!job.occlusion) return true;
+    // The two extra lists stay allocated and empty.
+    job.occlusion = false;
+    job.params.occlusion[0] = 0;
+    if (!dispatch(gpu, job, frameSerial)) return false;
+    read_counts(job);
+    return true;
+}
+
+GpuSceneCounts GpuScene::counts(const Job& job) const {
+    GpuSceneCounts c = job.last;
+    if (!job.counted) {  // no read-back yet: what was asked of the GPU
+        c = {};
+        c.visible = live_;
+    }
+    c.instances = live_;
+    c.visible = std::min(c.visible, live_);
+    c.casters = std::min(c.casters, live_);
+    return c;
+}
+
+void GpuScene::append(const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
+                      std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const {
+    for (std::size_t i = 0; i < buckets_.size(); ++i) {
+        const Bucket& bucket = buckets_[i];
+        if (!bucket.parts) continue;
+        const Variant& v = variants_[i / 8];
+        const bool mirrored = (i / 4) % 2 != 0;
+        MeshBatch batch{};
+        batch.rep = items.size();
+        batch.mainCount = 1;
+        batch.shadowEnd = std::uint32_t(items.size()) + 1;
+        batch.gpu = std::uint32_t(i) + 1;
+        batch.runFirst = std::uint32_t(runs.size());
+        if (v.mr->castShadows)
+            for (std::size_t k = 0; k < shadowViews.size(); ++k) {
+                ShadowRun run{};
+                run.view = shadowViews[k];
+                run.first = std::uint32_t(k) + 1;  // the culling view slice() is asked for
+                run.count = 1;
+                runs.push_back(run);
+            }
+        batch.runCount = std::uint32_t(runs.size()) - batch.runFirst;
+        batches.push_back(batch);
+        MeshItem& mi = items.emplace_back();
+        mi.mr = v.mr.get();
+        mi.mesh = v.mesh[i % 4];
+        mi.tex = v.tex;
+        mi.normalTex = v.normalTex;
+        mi.material = v.material;
+        mi.paramsHash = v.paramsHash;
+        mi.colorsHash = v.colorsHash;
+        mi.bmin = mi.mesh->bmin;
+        mi.bmax = mi.mesh->bmax;
+        if (mirrored) mi.model.m[0] = -1.0f;
+        mi.mirrored = mirrored;
+        mi.casts = batch.runCount != 0;
+    }
+}
+
+GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const {
+    const Bucket& b = buckets_[batchGpu - 1];
+    GpuDrawSlice s;
+    s.rows = job.rows.buffer;
+    s.prevs = job.prevs.buffer;
+    s.args = job.args.buffer;
+    s.rowOffset = (std::size_t(view) * job.rowsPerView + b.firstRow) * kRowBytes;
+    // Only the lists a prepass draws have previous models: the first (or only) one and, after it, the pyramid's second.
+    const bool late = job.occlusion && view == late_view(job);
+    s.prevOffset = (std::size_t(late ? job.rowsPerView : 0) + b.firstRow) * kPrevBytes;
+    s.argsOffset = (std::size_t(view) * job.argsPerView + b.firstArg + part) * kArgBytes;
+    return s;
+}
+
+void GpuScene::shadow_boxes(Vec3& bmin, Vec3& bmax, bool& any, Vec3& dmin, Vec3& dmax) {
+    if (boxesDirty_) {
+        boxesDirty_ = false;
+        casterMin_ = receiverMin_ = Vec3{1e30f, 1e30f, 1e30f};
+        casterMax_ = receiverMax_ = Vec3{-1e30f, -1e30f, -1e30f};
+        anyCaster_ = anyReceiver_ = false;
+        for (const Slot& s : slots_) {
+            if (s.entity.is_null()) continue;
+            if (s.casts) {
+                casterMin_ = min(casterMin_, s.lo);
+                casterMax_ = max(casterMax_, s.hi);
+                anyCaster_ = true;
+            }
+            if (s.receives) {
+                receiverMin_ = min(receiverMin_, s.lo);
+                receiverMax_ = max(receiverMax_, s.hi);
+                anyReceiver_ = true;
+            }
+        }
+    }
+    if (anyCaster_) {
+        bmin = min(bmin, casterMin_);
+        bmax = max(bmax, casterMax_);
+        any = true;
+    }
+    if (anyReceiver_) {
+        dmin = min(dmin, receiverMin_);
+        dmax = max(dmax, receiverMax_);
+    }
+}
+
+void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewHeightPx) {
+    // One item a variant, as wide as its records are apart and as big as the biggest: the sharpest mip any of them may ask.
+    struct Span {
+        Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        float scale = 0.0f;
+    };
+    std::vector<Span> spans(variants_.size());
+    for (const Slot& s : slots_) {
+        if (s.entity.is_null()) continue;
+        Span& span = spans[s.variant];
+        span.lo = min(span.lo, s.lo);
+        span.hi = max(span.hi, s.hi);
+        for (int c = 0; c < 3; ++c)
+            span.scale =
+                std::max(span.scale, length(Vec3{s.model.m[c * 4], s.model.m[c * 4 + 1], s.model.m[c * 4 + 2]}));
+    }
+    for (std::size_t i = 0; i < variants_.size(); ++i) {
+        const Span& span = spans[i];
+        if (!(span.scale > 0.0f)) continue;
+        const Variant& v = variants_[i];
+        const Vec3 centre = (span.lo + span.hi) * 0.5f, half = (span.hi - span.lo) * (0.5f / span.scale);
+        MeshItem mi;
+        mi.mr = v.mr.get();
+        mi.mesh = v.mesh[0];
+        mi.tex = v.tex;
+        mi.normalTex = v.normalTex;
+        mi.material = v.material;
+        mi.model.m[0] = mi.model.m[5] = mi.model.m[10] = span.scale;
+        mi.model.m[12] = centre.x;
+        mi.model.m[13] = centre.y;
+        mi.model.m[14] = centre.z;
+        mi.bmin = half * -1.0f;
+        mi.bmax = half;
+        want_mesh_textures(assets, camera, viewHeightPx, mi, true);
+    }
+}
+
+bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b) {
+    // tint is left out on purpose.
+    return a.mesh == b.mesh && a.texture == b.texture && a.normalMap == b.normalMap && a.normalScale == b.normalScale &&
+           a.color == b.color && a.metallic == b.metallic && a.roughness == b.roughness && a.emissive == b.emissive &&
+           a.emissiveStrength == b.emissiveStrength && a.unlit == b.unlit && a.castShadows == b.castShadows &&
+           a.receiveShadows == b.receiveShadows && a.uvScale == b.uvScale && a.material == b.material &&
+           a.materialParams == b.materialParams && a.materialColors == b.materialColors && a.materials == b.materials &&
+           a.lods == b.lods && a.instances == b.instances && a.instanceBounds == b.instanceBounds &&
+           a.lightmapScale == b.lightmapScale && a.contributeGI == b.contributeGI && a.receiveGI == b.receiveGI &&
+           a.probeAnchor == b.probeAnchor && a.clearcoat == b.clearcoat &&
+           a.clearcoatRoughness == b.clearcoatRoughness && a.sheenColor == b.sheenColor &&
+           a.sheenRoughness == b.sheenRoughness && a.anisotropy == b.anisotropy &&
+           a.anisotropyRotation == b.anisotropyRotation && a.hair == b.hair && a.hairShift == b.hairShift &&
+           a.hairSecondaryShift == b.hairSecondaryShift && a.hairSecondaryColor == b.hairSecondaryColor &&
+           a.hairWrap == b.hairWrap && a.hairFlowMap == b.hairFlowMap && a.leafTransmission == b.leafTransmission &&
+           a.leafTransmissionColor == b.leafTransmissionColor && a.leafBacklightFalloff == b.leafBacklightFalloff &&
+           a.specular == b.specular && a.ior == b.ior && a.transmission == b.transmission &&
+           a.thickness == b.thickness && a.attenuationColor == b.attenuationColor &&
+           a.attenuationDistance == b.attenuationDistance && a.volumePriority == b.volumePriority &&
+           a.solidShadow == b.solidShadow && a.translucentShadow == b.translucentShadow &&
+           a.cutoutShadow == b.cutoutShadow && a.subsurface == b.subsurface &&
+           a.subsurfaceRadius == b.subsurfaceRadius && a.subsurfaceColor == b.subsurfaceColor &&
+           a.receiveDecals == b.receiveDecals && a.decalLayer == b.decalLayer && a.lightChannels == b.lightChannels &&
+           a.weatherResponse == b.weatherResponse && a.windStrength == b.windStrength &&
+           a.windFrequency == b.windFrequency && a.sceneWind == b.sceneWind && a.branchWind == b.branchWind &&
+           a.leafWind == b.leafWind && a.windStiffness == b.windStiffness && a.lodMode == b.lodMode &&
+           a.lodCrossFade == b.lodCrossFade && a.impostor == b.impostor && a.impostorDistance == b.impostorDistance &&
+           a.vertexSnap == b.vertexSnap && a.affine == b.affine && a.filter == b.filter &&
+           a.colorDepth == b.colorDepth && a.colorDither == b.colorDither && a.inGroundTexture == b.inGroundTexture &&
+           a.groundBlend == b.groundBlend;
+}
+
+}  // namespace fa::render

@@ -45,6 +45,7 @@
 #include "renderer_lod.h"
 #include "baked_animation.h"
 #include "renderer_foliage.h"
+#include "renderer_gpu_scene.h"
 #include "renderer_clip.h"
 #include "renderer_canvas.h"
 #include "renderer_impostor.h"
@@ -1096,6 +1097,13 @@ struct Renderer::Impl {
                          const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,
                          std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf,
                          std::uint32_t glass = 0, std::uint64_t glassParts = 0);
+    // render.gpuDriven (renderer_gpu_scene.h): whether meshes of the job's scene are drawn from records on the GPU, which
+    // are in none of its lists until cull_and_batch adds their buckets; and the draw of one of those buckets.
+    bool gpu_meshes() const { return renderScene.gpu_scene() && !renderScene.gpu_scene()->empty(); }
+    void draw_culled(gpu::CommandList& cl, const render::GpuDrawSlice& slice) {
+        cl.draw_indexed_indirect(slice.args, slice.argsOffset, 1, 20);  // 20: five words
+        ++stats.gpuDraws;
+    }
     // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles, made at the first light that needs them.
     LightAtlas lightAtlas;
     // M127.3, Light.function (renderer_light_functions.cpp): the material of one light of a view and its tile.
@@ -1479,6 +1487,10 @@ struct Renderer::Impl {
     // The 3D world of the frame, gathered once by render() (capture_world: scoped to its subject) before any job and read by the
     // gather_meshes of every camera, render target and CameraView.
     RenderScene renderScene;
+    // factoria.json "render.gpuDriven" (renderer_gpu_scene.h).
+    bool gpuDriven = false;
+    bool gpuDrivenPool = false;  // set_gpu_driven turned the geometry pool on, so turning it off is its to do
+    render::GpuScene gpuScene;
     LodFades lodFades;  // the levels of detail the cameras picked and the cross-fades running (renderer_lod.h)
     InstanceParamCache instanceParams;  // the packed per-instance material params of each entity (mesh_batch.h)
     struct JobPlan {
@@ -1705,7 +1717,7 @@ struct Renderer::Impl {
     // `velocity`: the second attachment of the pass (VelocityRef's image), null for a pass that does not write the motion vectors.
     // `water` (M109-W2e): draws the Water surfaces of the blended meshes instead (the image the ray traced mirror of the water starts from).
     void prepass_pass(DrawContext& ctx, const Target& t, bool backFaces = false, const Target* velocity = nullptr,
-                      bool water = false);
+                      bool water = false, bool late = false);
     // M73.5: the meshes that scatter again with the sss program of the mesh shader, into `a` (diffuse light + depth) and `b` (radius + strength);
     // `pre` is the prepass the shader's visibility test reads.
     void sss_draw_pass(DrawContext& ctx, const Target& a, const Target& b, const Target& pre);

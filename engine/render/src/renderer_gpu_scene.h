@@ -1,0 +1,202 @@
+// The GPU-driven path (M129.1b, factoria.json "render.gpuDriven"): the static opaque MeshRenderers of the world are kept as
+// records in a buffer that stays on the GPU, a compute pass (shaders/gpu_cull.glsl) picks each one's level of detail, culls
+// it against the camera and every shadow map, and writes the instance rows and the instanceCount of the indirect draws that
+// the prepass, main, velocity and shadow passes then use. The CPU only compares each held MeshRenderer and its matrix with
+// the record. docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md lists what stays on the CPU path and why.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "fa/core/math.h"
+#include "fa/scene/components.h"
+#include "fa/scene/world.h"
+#include "gpu/device.h"
+#include "mesh_batch.h"
+
+namespace fa::render {
+
+class Gpu;
+class Assets;
+struct SceneMesh;
+
+// Whether `a` and `b` draw the same but for MeshRenderer.tint, which is a value of each instance. A test walks the
+// reflected fields, so a field added to MeshRenderer and not compared here fails it.
+bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b);
+
+// Counted by the GPU and read back a few frames later; what was recorded this frame otherwise.
+struct GpuSceneCounts {
+    std::uint32_t instances = 0;  // records held
+    std::uint32_t visible = 0;    // drawn by the camera
+    std::uint32_t casters = 0;    // drawn into at least one shadow map
+    std::uint32_t occluded = 0;   // in the camera's frustum but hidden behind what it drew (the depth pyramid)
+    std::uint64_t triangles = 0;  // of the visible ones
+};
+
+// A view the culling kernel fills a list for. The first one is the camera's.
+struct GpuCullView {
+    Mat4 viewProj;
+    Vec4 sphere{0, 0, 0, -1};  // the range of a local light; w < 0: none
+};
+
+struct GpuCullCamera {
+    Vec3 position;
+    float lodDistanceScale = 1.0f;  // what a distance is multiplied by before a level is picked
+    bool perspective = true;
+    float fovY = 60.0f;
+    float halfHeight = 1.0f;
+    bool depthZeroToOne = false;
+    bool prevValid = false;  // the previous matrices of the records are good (no camera cut)
+};
+
+// Where one indirect draw of a bucket reads.
+struct GpuDrawSlice {
+    gpu::Buffer rows{}, prevs{}, args{};
+    std::size_t rowOffset = 0, prevOffset = 0, argsOffset = 0;
+};
+
+class GpuScene {
+public:
+    static constexpr std::uint32_t kMaxSlots = 1u << 18;
+    static constexpr std::uint32_t kMaxVariants = 512;   // distinct MeshRenderer contents (tint aside)
+    static constexpr std::uint32_t kMaxRows = 1u << 19;  // instance rows of one view, over every bucket and level
+    static constexpr int kLevels = 4;
+    static constexpr std::uint64_t kJobFrames = 120;  // a camera not drawn for this long gives its lists back
+    static constexpr std::uint32_t kNone = ~0u;
+
+    // One camera's lists.
+    struct Job;
+
+    GpuScene();
+    ~GpuScene();
+    GpuScene(const GpuScene&) = delete;
+    GpuScene& operator=(const GpuScene&) = delete;
+
+    // Frees every record and buffer. Nothing is allocated until a build adopts a mesh.
+    void reset(Gpu& gpu);
+    // Makes the culling pipeline; false when it cannot be made or a buffer failed earlier (the CPU path then draws
+    // everything). Outside passes.
+    bool prepare(Gpu& gpu);
+    // The floating origin moved: the records move with the world, so no motion appears out of the rebase.
+    void shift(const Vec3& offset);
+    bool empty() const { return live_ == 0; }
+    std::uint32_t instances() const { return live_; }
+
+    // ---- called by RenderScene::build of the whole world, in this order ----
+    // Checks the assets behind every record. `linear`: the scene's colour space (the tint of a record is in it).
+    void begin_build(Gpu& gpu, Assets& assets, bool linear);
+    // True: the entity has a record and the caller gathers no SceneMesh for it, whether it is shown or not.
+    bool take(Entity e, const MeshRenderer& mr);
+    // Compares the taken ones with their records: a hidden one loses its record, one that no longer fits also goes back
+    // to `meshes`.
+    void check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes);
+    // Moves the eligible SceneMeshes (resolved) into records and drops the records nobody took.
+    void adopt(World& world, std::vector<SceneMesh>& meshes);
+
+    // ---- called by a camera's job ----
+    // Writes the changed records (once a frame) and dispatches the culling for `views`; null when there is nothing to
+    // draw or a buffer cannot be made.
+    // With `depthW` and `depthH` (the camera's depth prepass, in pixels) the camera is also culled by what it draws: this
+    // lists what it saw the frame before, and occlude() makes the other two lists once that is in the depth image.
+    Job* cull(Gpu& gpu, const std::string& job, const std::vector<GpuCullView>& views, const GpuCullCamera& camera,
+              std::uint64_t frameSerial, std::uint64_t postSerial, bool gameFrame, int depthW = 0, int depthH = 0);
+    bool occluding(const Job& job) const;
+    // The culling view of what the main pass draws, and of what the prepass draws after occlude(). 0 without the pyramid.
+    std::uint32_t main_view(const Job& job) const;
+    std::uint32_t late_view(const Job& job) const;
+    // Makes the depth pyramid from `depth` (the prepass image holding the first list and the CPU's meshes; `bottomUp`: its
+    // row 0 is the bottom of the picture) and culls the camera against it. Outside passes.
+    void occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp);
+    // The frame has no depth prepass after all: culls again as without the pyramid. Outside passes.
+    bool without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial);
+    // Appends one representative item and one batch per bucket to the camera's opaque lists. `shadowViews`: for each
+    // view of GpuCullView after the camera, the index of the job's shadow view.
+    void append(const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
+                std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const;
+    // The draw of part `part` of the batch with MeshBatch::gpu = `batchGpu`, for culling view `view` (0 = camera).
+    GpuDrawSlice slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const;
+
+    // The world boxes of the casters and of the receivers, joined into the given ones; false when there are none.
+    void shadow_boxes(Vec3& bmin, Vec3& bmax, bool& any, Vec3& dmin, Vec3& dmax);
+    void want_textures(Assets& assets, const CameraInfo& camera, int viewHeightPx);
+    // The counts of `job`: of the last frame whose read-back arrived.
+    GpuSceneCounts counts(const Job& job) const;
+
+private:
+    struct Variant {
+        bool live = false;
+        std::size_t hash = 0;
+        std::unique_ptr<MeshRenderer> mr;  // what the items of its buckets are drawn with
+        MeshAsset* mesh[kLevels]{};
+        std::uint64_t version[kLevels]{};
+        std::string meshName[kLevels];
+        float threshold[kLevels]{};
+        std::uint32_t levels = 1;
+        TextureAsset* tex = nullptr;
+        TextureAsset* normalTex = nullptr;
+        MaterialAsset* material = nullptr;
+        int materialGeneration = 0;
+        std::size_t paramsHash = 0, colorsHash = 0;
+        std::uint32_t users[2]{};  // records, by winding (1 = mirrored)
+    };
+    struct Slot {
+        Entity entity;                     // null: free
+        const MeshRenderer* mr = nullptr;  // of this build
+        std::uint32_t variant = 0;
+        std::uint32_t generation = 0;
+        std::uint64_t seen = 0;
+        std::uint64_t movedAt = 0;  // the history step in which it last moved
+        Mat4 model, committed, prev;
+        std::uint32_t tint = 0;  // pack_instance_tint
+        Vec3 lo, hi;             // the world box of the nearest level
+        bool mirrored = false;
+        bool casts = false, receives = false;
+        bool changed = false;  // in changed_
+        bool dirty = false;    // in dirty_
+    };
+    struct Bucket {  // one level of one variant and winding, at variant * 8 + mirrored * 4 + level
+        std::uint32_t firstRow = 0, firstArg = 0, parts = 0, capacity = 0;
+    };
+
+    void release(std::uint32_t s);
+    void touch(std::uint32_t s);  // dirty
+    void place(Slot& slot, const Mat4& model);
+    std::uint32_t variant_for(const SceneMesh& sm);
+    bool eligible(const SceneMesh& sm) const;
+    void layout();
+    void step_history(std::uint64_t postSerial);
+    void give_up();  // a buffer failed: warns once
+    bool upload(Gpu& gpu, std::uint64_t frameSerial);
+    bool dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial);
+    void run_kernel(Gpu& gpu, Job& job);
+    void read_counts(Job& job);
+
+    std::vector<Slot> slots_;
+    std::vector<std::uint32_t> free_, slotOf_, held_, changed_, moved_, dirty_;
+    std::vector<std::uint8_t> verdict_;
+    std::vector<Mat4> models_;  // of check(): kept, so a still scene allocates nothing
+    std::vector<Variant> variants_;
+    std::unordered_multimap<std::size_t, std::uint32_t> variantByHash_;
+    std::vector<Bucket> buckets_;
+    Assets* assets_ = nullptr;
+    std::uint64_t build_ = 0;
+    std::uint64_t assetGeneration_ = 0;
+    std::uint64_t postSerial_ = 0;
+    std::uint64_t layoutVersion_ = 1;
+    std::uint32_t live_ = 0;
+    std::uint32_t rows_ = 0, argRows_ = 0;  // of one view
+    bool linear_ = false;
+    bool layoutDirty_ = false;
+    bool boxesDirty_ = true;
+    Vec3 casterMin_, casterMax_, receiverMin_, receiverMax_;
+    bool anyCaster_ = false, anyReceiver_ = false;
+
+    struct Gpu_;  // the buffers, the shader and the jobs
+    std::unique_ptr<Gpu_> buffers_;
+};
+
+}  // namespace fa::render
