@@ -536,7 +536,9 @@ void Rows::this_computer() {
     form.heading("h:machine", "editor.settings.group.computer"_k);
     form.note("machine", literal_text("Not part of the game: these are saved in " + ps.machine_path() +
                                       " and apply to every project on this computer."));
-    const auto folder = [&](std::string_view row, const char* id, std::string& value, PlatformAct choose) {
+    // The marks of the two folders are written whole: a rule of agent_ui_person.cpp names each.
+    const auto folder = [&](std::string_view row, const char* id, const char* fieldMark, const char* clearMark,
+                            std::string& value, PlatformAct choose) {
         form.row(row, [&] {
             Ui& u = ui();
             open_box(u, "folder", Direction::Column, true);
@@ -545,20 +547,22 @@ void Rows::this_computer() {
             field.value = value;
             field.placeholder = "editor.settings.platform.autoDetect"_k;
             const TextFieldResult typed = text_field(u, "path", field);
-            form.mark("platform:field:" + std::string(row), "path");
+            form.mark(fieldMark, "path");
             if ((typed.changed || typed.committed) && typed.value != value) value = typed.value;
             open_box(u, "buttons", Direction::Row, false);
             if (button_of("choose", "platform:choose:" + std::string(id), "editor.settings.platform.choose"_k))
                 act(choose);
-            if (button_of("clear", "platform:clear:" + std::string(id), "editor.settings.platform.clear"_k,
-                          !value.empty(), "editor.settings.platform.clearFolderTip"_k))
+            if (button_of("clear", clearMark, "editor.settings.platform.clear"_k, !value.empty(),
+                          "editor.settings.platform.clearFolderTip"_k))
                 value.clear();
             u.close();
             u.close();
         });
     };
-    folder("android.jdk", "jdk", m.androidJdk, PlatformAct::ChooseJdk);
-    folder("android.sdk", "sdk", m.androidSdk, PlatformAct::ChooseSdk);
+    folder("android.jdk", "jdk", "platform:field:android.jdk", "platform:clear:jdk", m.androidJdk,
+           PlatformAct::ChooseJdk);
+    folder("android.sdk", "sdk", "platform:field:android.sdk", "platform:clear:sdk", m.androidSdk,
+           PlatformAct::ChooseSdk);
     form.row("android.found", [&] {
         Ui& u = ui();
         open_box(u, "found", Direction::Column, true);
