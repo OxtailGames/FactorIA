@@ -2639,7 +2639,7 @@ void main() {
 // With FA_GBUFFER (the programs `gbuffer` of mesh.glsl, terrain.glsl and impostor.glsl, M79-P0c: the thin G-buffer the renderer draws only when
 // something asks for it, see docs/design/ARCHITECTURE_RENDERING_GBUFFER.md) the same vertex stage and the same surface() write other outputs:
 //   location 0 (RGBA8)  rgb = the albedo of the surface (the base colour times the texture and the vertex colour, linear, clamped to 0..1;
-//                       a metal's base colour is its albedo here too), a = 1 where a mesh was drawn
+//                       a metal's base colour is its albedo here too), a = 1 where a mesh was drawn (0.5: its light is baked)
 //   location 1 (RGBA8)  r = the roughness (0.05..1), g = the metalness (0..1), b = 1 for an unlit surface, else half of what the
 //                       material's occlusion takes away (0.5 * (1 - occlusion), 0..0.5), a = 1 where a mesh was drawn
 // With FA_GBUFFER_VIS (the mesh programs) a fragment that is not the surface the prepass kept at its pixel is dropped (the prepass is at view 28):
@@ -2691,7 +2691,8 @@ void main() {
         if (seen.a < 0.5 || abs(fa_pre_depth - seen.r) > 0.02 + 0.01 * fa_pre_depth) { discard; }
     }
 #endif
-    fa_frag_albedo = vec4(clamp(s.albedo, vec3(0.0), vec3(1.0)), 1.0);
+    // a = 0.5 where the light of the surface is baked (fill_fs, fa_gi_px.w): "gather" adds nothing there.
+    fa_frag_albedo = vec4(clamp(s.albedo, vec3(0.0), vec3(1.0)), fa_gi_px.w > 0.5 ? 0.5 : 1.0);
     // b = 1 for an unlit surface (it takes no light: the screen-space global illumination leaves it alone), else 0.5 * (1 - occlusion): the
     // material's occlusion, by which the lit shader weighs the ambient light (ssgi.glsl reads both). The channel also reads the
     // varyings of the prepass's vertex stage (all finite) so that this fragment stage declares the same inputs as that stage writes: on the

@@ -40,6 +40,16 @@ thin walls.
 The probe stays at the same spot of its tile. Moving it every frame (to see more of the surfaces over time) mixed the histories of
 different surfaces and measured worse (see "What was measured").
 
+## Baked light and reflections
+
+The G-buffer's albedo has `a = 0.5` where the light of a surface is baked (`fill_fs`, `fa_gi_px.w`: a lightmap, light probes,
+a `ProbeVolume`), and `apply` leaves those pixels alone; on the surfaces it does light, `fill_fs` drops the `RealtimeGI` grids
+(`fa_gi[1] = 0`). The flag is per draw, so a `ProbeVolume` in view marks every mesh with `receiveGI`, wherever it is.
+
+For roughness above 0.35 `apply` swaps the sky's reflection for the gathered light: it subtracts what the lit shader added
+(the sky's gradient, or the smoothed light of a skybox, `soft_glossy_sky`) and adds the signal, both by the same environment
+BRDF. A scene with a `ReflectionProbe` skips it (`trace.y`), since what the lit shader added there is the probe's.
+
 ## What was measured
 
 The scene and the error of GLOBAL_ILLUMINATION.md, "What it costs". Of the gather at preset medium (5.0 ms), found by leaving passes

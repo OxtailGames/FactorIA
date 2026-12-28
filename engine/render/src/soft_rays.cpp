@@ -1034,6 +1034,9 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     out->height = f.height;
     out->debug = f.debug;
     out->blocks = probes && !f.raw;
+    out->glossy = probes && f.glossy;
+    std::memcpy(out->skyTop, f.skyTop, sizeof(out->skyTop));
+    std::memcpy(out->skyHorizon, f.skyHorizon, sizeof(out->skyHorizon));
     // The resolve of the probes averages over frames by itself (`soft_pasts`): the denoiser of M79 is not run on them.
     if (f.debug != 0 || probes) {
         out->signal = noisy;
@@ -1097,6 +1100,10 @@ void SoftRays::draw_apply(gpu::CommandList& list, Gpu& gpu, const SoftApply& app
     u.misc[0] = apply.blocks ? 1.0f : 0.0f;
     u.misc[1] = float(apply.debug);
     u.misc[2] = 1.0f;
+    u.trace[1] = apply.glossy ? 1.0f : 0.0f;
+    std::memcpy(u.gloss_top, apply.skyTop, sizeof(apply.skyTop));
+    std::memcpy(u.gloss_horizon, apply.skyHorizon, sizeof(apply.skyHorizon));
+    u.gloss_top[3] = ambient.ambient[3];  // a skybox: its smoothed light stands for it
     const softrays_soft_vs_params_t vs{{gpu.is_gl() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
     const bool sky = apply.ambient && apply.ambient->sky && apply.ambient->atlas.id != 0;
     gpu::Bindings b;

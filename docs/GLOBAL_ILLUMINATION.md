@@ -25,9 +25,22 @@ A scene that does not set it draws and costs what it did.
 | `softwareRays` is not `"off"` | the software rays (SOFTWARE_RAYS.md) |
 | `PostProcess.ssgiEnabled` | screen-space global illumination |
 
-Lightmaps, light probes, probe volumes and `RealtimeGI` stay what they are under all of them. What `"gather"` finds is worked out
-against the ambient light of the sky or `ambientLight`, as with software rays: on a surface that one of those lights instead, the
-result is wrong. Use one or the other in a scene.
+Lightmaps, light probes, probe volumes and `RealtimeGI` stay what they are under `"screen"` and software rays, which add what
+they find on top: use one or the other in a scene. `"gather"` keeps them apart by itself (the next section).
+
+## What the gather lights
+
+| Surface | Bounced light (diffuse) | Reflection |
+|---|---|---|
+| opaque, nothing baked | the gather's; a `RealtimeGI` grid is left out | roughness above 0.35 (all of it above 0.65): the gathered light in place of the sky's reflection; smoother: as before |
+| lit by a lightmap, a `LightProbeGroup` or a `ProbeVolume` | the baked one, unchanged | as before |
+| transparent meshes, water, particles, fog | as without the gather: ambient light and sky, probes, `RealtimeGI` | as before |
+
+- While a `ProbeVolume` is in view, every mesh with `receiveGI` on counts as lit by it, inside its box or not.
+- With a `ReflectionProbe` in the scene, no surface takes its reflection from the gather.
+- Smooth surfaces get no traced reflection: use a `ReflectionProbe`, or screen-space reflections (`PostProcess.ssrEnabled`).
+- Transparent surfaces, water and fog have no share of the gathered light: indoors they keep the ambient light of the sky.
+  Where that shows, lower `ambientLight` or give the room a `ReflectionProbe` or a light probe.
 
 ## Tiers and fallbacks
 

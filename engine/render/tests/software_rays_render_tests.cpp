@@ -5,10 +5,17 @@
 #include "test_util.h"
 
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "../../audio/tests/alloc_counter.h"
+#include "fa/core/image_float.h"
+#include "fa/render/lightmap_geometry.h"
+#include "fa/scene/light_probes.h"
+#include "fa/scene/lightmap_bake.h"
+#include "fa/scene/lightmap_manifest.h"
+#include "fa/scene/lightmap_uv.h"
 #include "fa/scene/mesh_store.h"
 #include "frame_graph.h"
 #include "renderer_ssgi.h"
@@ -507,7 +514,114 @@ struct GatherRoom : Room {
     }
 };
 
+// Bakes by hand: `box` reads a red lightmap page. The manifest's probes (black, far from the room) reach nothing.
+void light_map(World& w, Entity box) {
+    std::filesystem::create_directories(fs::project_root() / "scenes");
+    auto page = ImageF::create(4, 4, 3);
+    REQUIRE(page.ok());
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) page->at(x, y)[0] = 0.6f;
+    REQUIRE(save_hdr(*page, "scenes/gather.lightmap.0.hdr").ok());
+    ProbeSet set;
+    LightProbeGroup group;
+    group.size = {1, 1, 1};
+    group.spacing = 1.0f;
+    REQUIRE(add_probe_group(set, "group", group, {200, 0, 0}).ok());
+    set.sh.assign(set.size(), ShL2{});
+    set.valid.assign(set.size(), 1);
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    REQUIRE(fs::write_bytes("scenes/gather.lightmap.probes", bytes.data(), bytes.size()).ok());
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.pages.push_back({"scenes/gather.lightmap.0.hdr", 4, 4});
+    LightmapEntry entry;
+    entry.id = w.id_of(box);
+    entry.mesh = "cube";
+    entry.page = 0;
+    const auto geometry = render::lightmap_mesh_geometry("cube");
+    REQUIRE(geometry.ok());
+    entry.uv = geometry->uvKind;
+    entry.meshHash = lightmap_hash_hex(geometry->hash);
+    m.entities.push_back(entry);
+    m.probes.file = "scenes/gather.lightmap.probes";
+    m.probes.count = int(set.size());
+    REQUIRE(fs::write_text("scenes/gather.lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
+    w.settings().lightmaps = "scenes/gather.lightmap.json";
+}
+
 }  // namespace
+
+TEST_CASE("global illumination gather: baked light stays as it is, and a RealtimeGI is not counted a second time") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    // A box under an open sky's worth of ambient light in a closed room: the gather darkens what it lights.
+    const auto box_level = [&](bool gather, bool baked) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom room;
+        if (!gather) room.w.settings().globalIllumination = GlobalIllumination::Probes;
+        const Entity box = add_box(room.w, "box", {0.4f, 0.5f, -0.2f}, {1.0f, 1.0f, 1.0f}, 0.8f);
+        if (baked) light_map(room.w, box);
+        const Image img = own.draw(room.w, 60);
+        return level(img, 54, 26);  // the box
+    };
+    const double ambient = box_level(false, false);
+    const double gathered = box_level(true, false);
+    CHECK(gathered < ambient - 30.0);  // the box is one the gather lights
+    const double bakedAlone = box_level(false, true);
+    const double bakedGather = box_level(true, true);
+    MESSAGE("box: ambient " << ambient << ", gathered " << gathered << ", baked " << bakedAlone << ", baked with the gather "
+                            << bakedGather);
+    CHECK(std::fabs(bakedGather - bakedAlone) < 2.0);
+    // A lamp in a room with no ambient light: a grid's light would come on top of what the gather finds.
+    const auto lamp_lit = [&](bool grid) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom room(0.0f);
+        if (std::getenv("NOG")) room.w.settings().globalIllumination = GlobalIllumination::Probes;
+        add_box(room.w, "lamp", {0.0f, 2.4f, 0.0f}, {1.5f, 0.2f, 1.5f}, 0.0f, 4.0f);
+        if (grid) {
+            const Entity e = make(room.w, "gi", {0, 1.1f, 0});  // probes from just above the floor to below the lamp
+            auto& gi = room.w.add<RealtimeGI>(e);
+            gi.size = {4, 2, 4};
+            gi.spacing = 1.0f;
+            gi.probesPerFrame = 32;
+            gi.resolution = 16;
+            gi.hysteresis = 0.0f;  // a capture replaces the probe
+            gi.maxDistance = 30.0f;
+        }
+        const Image img = own.draw(room.w, 90);
+        if (grid) CHECK(own.r.gi_report().dump().find("\"ready\"") != std::string::npos);
+        return level(img, kFloorX, kFloorY);
+    };
+    const double plain = lamp_lit(false), with = lamp_lit(true);
+    MESSAGE("floor: gather " << plain << ", with a RealtimeGI " << with);
+    CHECK(plain > 20.0);
+    CHECK(std::fabs(with - plain) < 3.0);
+}
+
+TEST_CASE("global illumination gather: a rough metal reflects the room, a smooth one keeps the sky's reflection") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    const auto metal = [&](bool gather, float roughness) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        GatherRoom room;
+        if (!gather) room.w.settings().globalIllumination = GlobalIllumination::Probes;
+        const Entity box = add_box(room.w, "box", {0.4f, 0.5f, -0.2f}, {1.0f, 1.0f, 1.0f}, 0.8f);
+        room.w.get<MeshRenderer>(box)->metallic = 1.0f;
+        room.w.get<MeshRenderer>(box)->roughness = roughness;
+        return level(own.draw(room.w, 40), 54, 26);
+    };
+    const double rough = metal(true, 0.9f), roughSky = metal(false, 0.9f);
+    const double smooth = metal(true, 0.15f), smoothSky = metal(false, 0.15f);
+    MESSAGE("rough " << rough << " (sky " << roughSky << "), smooth " << smooth << " (sky " << smoothSky << ")");
+    CHECK(rough < 0.5 * roughSky);  // a closed room has no sky in it
+    CHECK(std::fabs(smooth - smoothSky) < 2.0);
+}
 
 TEST_CASE("global illumination gather: an open sky is the ambient light and a closed room is dark, at every quality") {
     Gfx& g = gfx();
@@ -778,7 +892,7 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
     }
     const char* names[] = {"Cornell", "corridor", "outdoor", "emissive only"};
     // The mean difference from the reference, out of 255, that each room may have: about half as much again as measured on
-    // the machine that set it (11.5, 3.2, 3.6, 10). Without the glowing mesh as a light of the grid the last is 36.
+    // the machine that set it (13.1, 3.4, 3.8, 10). Without the glowing mesh as a light of the grid the last is 36.
     const double bounds[] = {17.0, 5.0, 6.0, 15.0};
     for (int which = 0; which < 4; ++which) {
         const bool closed = which != 2;

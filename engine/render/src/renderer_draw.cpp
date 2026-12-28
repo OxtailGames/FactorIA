@@ -5848,6 +5848,15 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     }
     // Shadows from every light (M125.3b): the image holds what the local lights give the surface at each pixel, so the
     // lit pass leaves them out of its loop.
+    // "gather" (globalIllumination): where a surface's light is baked (a lightmap, light probes, a ProbeVolume) that light
+    // stays and the gather adds nothing to it (the G-buffer says which: fa_gi_px.w); where the gather does light it, the
+    // RealtimeGI grids are left out, or the bounced light would be counted twice. Blended surfaces keep them.
+    fu.fa_gi_px[3] = 0.0f;
+    if (ctx.softGather > 0 && !unlit) {
+        const bool baked = mi.lm.mesh || fu.fa_probe_sh[0][3] > 0.0f || fu.fa_pv[1] > 0.5f;
+        fu.fa_gi_px[3] = baked ? 1.0f : 0.0f;
+        if (!baked && !blended && !mi.shell && prepass_draws_part(mi, part, d, mbu)) fu.fa_gi[1] = 0.0f;
+    }
     fu.fa_gi_px[2] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
                              rt_many_takes(mi, part, ctx.sssOn, linear) && prepass_draws_part(mi, part, d, mbu)
                          ? (ctx.rtMany.noBakedLocal ? 2.0f : 1.0f)
@@ -8198,6 +8207,14 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     f.fine = ctx.softGather == 0 && ctx.world.settings().softwareRays == SoftwareRays::High;
     f.gather = ctx.softGather;
     f.raw = ctx.rr.gather;
+    // Rough surfaces take their reflection from the gather, unless a ReflectionProbe gives them a local one.
+    f.glossy = ctx.softGather > 0 && !ctx.world.any<ReflectionProbe>();
+    const SceneSettings& settings = ctx.world.settings();
+    const Color top = settings.skyColor, horizon = settings.horizonColor;
+    for (int i = 0; i < 3; ++i) {
+        f.skyTop[i] = i == 0 ? top.r : i == 1 ? top.g : top.b;
+        f.skyHorizon[i] = i == 0 ? horizon.r : i == 1 ? horizon.g : horizon.b;
+    }
     f.denoise = render::make_denoise_camera(fr.cam, f.camKey, postSerial, sceneKey, originShifts,
                                             ctx.postPlan.prevViewProj, ctx.postPlan.prevValid);
     f.ambient = &ctx.ssgiAmbient;

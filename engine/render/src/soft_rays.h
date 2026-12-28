@@ -56,6 +56,8 @@ struct SoftFrame {
     bool fine = false;                     // SceneSettings.softwareRays "high": one ray for each 2x2 pixels, not 4x4
     int gather = 0;    // a GatherQuality above Off: probes on the screen (M126.4) instead of those rays
     bool raw = false;  // with `gather`: a value for every pixel, unfiltered (DLSS Ray Reconstruction)
+    bool glossy = false;  // with `gather`: rough surfaces reflect it (no ReflectionProbe gives them their own)
+    float skyTop[3] = {}, skyHorizon[3] = {};  // the sky a surface reflects where there is no skybox (fa_env_sky)
 };
 
 // What the main pass draws once the passes are declared.
@@ -72,6 +74,8 @@ struct SoftApply {
     int width = 0, height = 0;
     int debug = 0;
     bool blocks = false;  // `signal` holds one value per 2x2 block, at its first pixel: the apply spreads it
+    bool glossy = false;
+    float skyTop[3] = {}, skyHorizon[3] = {};
 };
 
 using SoftStats = SoftwareRaysStats;

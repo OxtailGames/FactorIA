@@ -38,7 +38,10 @@ layout(binding=1) uniform soft_params {
     vec4 to_world2;
     vec4 misc;           // x = frame (apply_fs: 1 = one value per 2x2 block, spread it), y = debug view (0 none,
                          // 1 fields, 2 clipmap, 3 cache), z = intensity, w = sign of the draw
-    vec4 trace;          // x = pixels each way for one ray of the gather: 4 ("on") or 2 ("high")
+    vec4 trace;          // x = pixels each way for one ray of the gather: 4 ("on") or 2 ("high"); y (apply_fs) = 1:
+                         // rough surfaces reflect the gathered light
+    vec4 gloss_top;      // apply_fs: the sky's colour overhead as a surface reflects it, w = 1: there is a skybox
+    vec4 gloss_horizon;  // apply_fs: ... and at the horizon
 };
 @end
 
@@ -1321,6 +1324,21 @@ vec3 soft_spread(ivec2 px) {
     return sum.a > 1e-5 ? sum.rgb / sum.a : own.rgb;
 }
 
+// The sky as a rough surface reflects it toward d (mesh_common.glsl fa_environment): the gradient of a sky without a
+// skybox, else the sky's smoothed light.
+vec3 soft_glossy_sky(vec3 d, float rough) {
+    if (gloss_top.w > 0.5) {
+        return soft_ambient(d);
+    }
+    float blur = rough * rough;
+    float h = clamp(d.y * (1.0 - 0.7 * blur), 0.0, 1.0);
+    vec3 up = mix(gloss_horizon.rgb, gloss_top.rgb, pow(h, 0.55));
+    vec3 down = gloss_horizon.rgb * 0.55;
+    float k = smoothstep(-0.05 - 0.6 * blur, 0.05 + 0.6 * blur, d.y);
+    vec3 e = mix(down, up, k);
+    return mix(e, 0.5 * (gloss_top.rgb + gloss_horizon.rgb) * 0.8, blur * 0.6) * flash.x;
+}
+
 void main() {
     vec2 pix = floor(soft_tex(uv) * size.xy);
     vec2 puv = (pix + 0.5) / size.xy;
@@ -1340,7 +1358,11 @@ void main() {
         return;  // not in the G-buffer, or unlit: it takes no light
     }
     float occlusion = clamp(1.0 - 2.0 * mat.b, 0.0, 1.0);  // of the material
-    vec3 albedo = textureLod(sampler2D(soft_alb_tex, soft_smp), soft_tex(puv), 0.0).rgb * (1.0 - mat.g);
+    vec4 base = textureLod(sampler2D(soft_alb_tex, soft_smp), soft_tex(puv), 0.0);
+    if (base.a < 0.75) {
+        return;  // its light is baked (a lightmap, probes): it stays as it is
+    }
+    vec3 albedo = base.rgb * (1.0 - mat.g);
     float dist = length(soft_view_pos(puv, c.r));
     float left = 1.0;
     if (fog.x > 0.0) {
@@ -1351,6 +1373,21 @@ void main() {
     // What the traced light has that the ambient light of the lit shader did not.
     vec3 world = soft_to_world(soft_oct_decode(c.gb));
     vec3 delta = (signal - soft_ambient(world)) * misc.z * albedo * (occlusion * left);
+    // A rough surface reflects about what reaches it from all round (trace.y: "gather"; a smooth one keeps the sky's): the
+    // sky's reflection, as the lit shader added it, is swapped for the gathered light.
+    float share = trace.y * smoothstep(0.35, 0.65, mat.r);
+    if (share > 0.0) {
+        vec3 toward = normalize(soft_view_pos(puv, c.r));
+        vec3 n = soft_oct_decode(c.gb);
+        float ndv = max(dot(n, -toward), 1e-4);
+        // The environment BRDF of the lit shader (fa_env_brdf).
+        vec4 r = mat.r * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+        float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+        vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+        vec3 f0 = mix(vec3(0.04), base.rgb, mat.g);
+        delta += (signal - soft_glossy_sky(soft_to_world(reflect(toward, n)), mat.r)) * (f0 * ab.x + ab.y) *
+                 (share * misc.z * occlusion * left);
+    }
     frag_color = vec4(misc.w == 0.0 ? delta : max(delta * misc.w, vec3(0.0)), 0.0);
 }
 @end
