@@ -177,8 +177,7 @@ void AnimClipsPanel::declare_generate(toolui::Ui& ui) {
                         number.decimals = 3;
                         const auto r = toolui::number_field(ui, key, number);
                         add_name(nodes_, ui, at, r.node);
-                        if (r.changed)
-                            u.genParams[name] = std::round(std::clamp(r.value, low, high) * 1000.0) / 1000.0;
+                        if (r.changed) u.genParams[name] = std::round(std::clamp(r.value, low, high) * 1000.0) / 1000.0;
                     } else if (type == "boolean") {
                         bool value = set && u.genParams[name].is_boolean() ? u.genParams[name].get<bool>()
                                                                            : p.value("default", false);

@@ -109,9 +109,8 @@ void Editor::draw_animation_bridge() {
 void Editor::track_animation() {
     if (!at_recording() || !shell_ || !showAnimation_ || shell_->stage() || !animClips_) return;
     toolui::Ui& ui = shell_->ui();
-    for (const auto& [name, choice] : {std::pair<const char*, const char*>{"a3:mode2d", "/2d"},
-                                       {"a3:mode3d", "/3d"},
-                                       {"a3:modegraph", "/graph"}})
+    for (const auto& [name, choice] :
+         {std::pair<const char*, const char*>{"a3:mode2d", "/2d"}, {"a3:mode3d", "/3d"}, {"a3:modegraph", "/graph"}})
         if (ui.find(animModesId_ + choice)) at_track_node(name, animModesId_ + choice);
     if (animImGui_) return;
     AnimClipsPanel& panel = *animClips_;

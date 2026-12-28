@@ -44,8 +44,7 @@ struct Rig {
             const std::string name = "b" + std::to_string(b);
             children.push_back(Json::object({{"id", name}, {"components", Json{{"Transform", Json::object()}}}}));
             Json list = Json::array();
-            for (int i = 0; i < keys; ++i)
-                list.push_back(Json::object({{"t", i * 0.1}, {"value", (i % 7) * 3.0}}));
+            for (int i = 0; i < keys; ++i) list.push_back(Json::object({{"t", i * 0.1}, {"value", (i % 7) * 3.0}}));
             tracks.push_back(Json::object({{"path", name}, {"field", "rotation.z"}, {"keys", list}}));
         }
         write("factoria.json", R"({"format":"factoria.project/1","name":"Anim","id":"com.example.anim",)"
@@ -90,9 +89,7 @@ struct Rig {
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }
-    void write(const char* rel, const std::string& text) const {
-        std::ofstream(dir / rel, std::ios::binary) << text;
-    }
+    void write(const char* rel, const std::string& text) const { std::ofstream(dir / rel, std::ios::binary) << text; }
     std::string clip_text() const {
         std::ifstream in(dir / "anim" / "walk.anim.json", std::ios::binary);
         return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};

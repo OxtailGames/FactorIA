@@ -120,8 +120,8 @@ public:
                                 : k.interp == ClipInterp::Bezier ? toolui::CurveSegment::Bezier
                                 : k.interp == ClipInterp::Ease   ? toolui::CurveSegment::Ease
                                                                  : toolui::CurveSegment::Linear;
-                    p.handles = k.interp == ClipInterp::Bezier ? toolui::CurveHandles::Broken
-                                                               : toolui::CurveHandles::Auto;
+                    p.handles =
+                        k.interp == ClipInterp::Bezier ? toolui::CurveHandles::Broken : toolui::CurveHandles::Auto;
                     line.keys.push_back(p);
                 }
                 line.was = line.keys;
@@ -251,8 +251,7 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
                 declare_autorig(ui);  // a rig is made from pictures: it needs no entity
                 return;
             }
-            message("noAnimator",
-                    {"editor.anim.noAnimator"_k, Json::object({{"name", ed_.world().info(sel).name}})});
+            message("noAnimator", {"editor.anim.noAnimator"_k, Json::object({{"name", ed_.world().info(sel).name}})});
             toolui::ButtonProps add;
             add.name = "editor.anim.addAnimator"_k;
             add.layout.alignSelf = toolui::Align::Start;
@@ -262,9 +261,8 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
                 std::string err;
                 const CommandResult result = ed_.edit_command(
                     "anim:addanimator:" + std::to_string(ed_.uiFrame_), "scene.set_component",
-                    Json::object({{"id", ed_.world().id_of(sel)},
-                                  {"component", "Animator"},
-                                  {"fields", Json::object()}}),
+                    Json::object(
+                        {{"id", ed_.world().id_of(sel)}, {"component", "Animator"}, {"fields", Json::object()}}),
                     &err);
                 if (!result.ok) ed_.notify("Could not add an Animator: " + err, 2);
                 ui.invalidate();
@@ -574,8 +572,7 @@ const SheetKeys& AnimClipsPanel::keys(std::size_t row) {
         for (int ti : groups_[static_cast<std::size_t>(r.group)].tracks)
             for (const ClipKey& k : built_->tracks[static_cast<std::size_t>(ti)].keys) out.t.push_back(k.t);
         std::sort(out.t.begin(), out.t.end());
-        out.t.erase(std::unique(out.t.begin(), out.t.end(),
-                                [](double a, double b) { return std::fabs(a - b) < 5e-5; }),
+        out.t.erase(std::unique(out.t.begin(), out.t.end(), [](double a, double b) { return std::fabs(a - b) < 5e-5; }),
                     out.t.end());
     }
     cache_[row] = std::move(out);
@@ -730,9 +727,9 @@ void AnimClipsPanel::move_lane(std::size_t, std::size_t item, double t) {
     if (!built_ || item >= built_->events.size()) return;
     if (std::fabs(t - static_cast<double>(built_->events[item].t)) <= 1e-6) return;
     const std::string name = built_->events[item].name;
-    if (!edit("drag", {{"anim.move_event", Json::object({{"path", path_},
-                                                         {"event", static_cast<int>(item)},
-                                                         {"to", clip_round_time(t)}})}}))
+    if (!edit("drag",
+              {{"anim.move_event",
+                Json::object({{"path", path_}, {"event", static_cast<int>(item)}, {"to", clip_round_time(t)}})}}))
         return;
     u.selectedEvent = -1;
     if (auto again = load_anim_clip(path_); again.ok())
@@ -755,19 +752,19 @@ bool AnimClipsPanel::sheet_key(const toolui::FieldInput& input) {
         ed_.anim_set_playhead(std::round(u.playhead * u.fps) / u.fps + static_cast<double>(frames) / u.fps);
     };
     switch (input.key) {
-    case toolui::UiKey::Space: toggle_play(); return true;
-    case toolui::UiKey::Home: ed_.anim_set_playhead(0); return true;
-    case toolui::UiKey::Left: step(-1); return true;
-    case toolui::UiKey::Right: step(1); return true;
-    case toolui::UiKey::Delete:
-    case toolui::UiKey::Backspace: delete_selection(); return true;
-    case toolui::UiKey::C:
-        if (command) copy();
-        return command;
-    case toolui::UiKey::V:
-        if (command) paste();
-        return command;
-    default: return false;
+        case toolui::UiKey::Space: toggle_play(); return true;
+        case toolui::UiKey::Home: ed_.anim_set_playhead(0); return true;
+        case toolui::UiKey::Left: step(-1); return true;
+        case toolui::UiKey::Right: step(1); return true;
+        case toolui::UiKey::Delete:
+        case toolui::UiKey::Backspace: delete_selection(); return true;
+        case toolui::UiKey::C:
+            if (command) copy();
+            return command;
+        case toolui::UiKey::V:
+            if (command) paste();
+            return command;
+        default: return false;
     }
 }
 
@@ -1023,8 +1020,7 @@ void AnimClipsPanel::delete_selection() {
     if (!u.selection.empty()) {
         if (edit("delete", delete_keys_calls(path_, *clip_, u.selection))) u.selection.clear();
     } else if (u.selectedEvent >= 0 && static_cast<std::size_t>(u.selectedEvent) < clip_->events.size()) {
-        if (edit("event:delete",
-                 {{"anim.remove_event", Json::object({{"path", path_}, {"event", u.selectedEvent}})}}))
+        if (edit("event:delete", {{"anim.remove_event", Json::object({{"path", path_}, {"event", u.selectedEvent}})}}))
             u.selectedEvent = -1;
     }
     sheet_.changed();
@@ -1123,8 +1119,8 @@ void AnimClipsPanel::declare_new_clip(toolui::Ui& ui) {
         mark(nodes_, ui, "anim:newclip:create", c.node);
         if (c.clicked || n.submitted) {
             std::string err;
-            if (ed_.anim_new_clip(u.newClipName, static_cast<double>(std::max(0.1f, u.newClipDuration)),
-                                  u.newClipLoop, &err))
+            if (ed_.anim_new_clip(u.newClipName, static_cast<double>(std::max(0.1f, u.newClipDuration)), u.newClipLoop,
+                                  &err))
                 newOpen_ = false;
             ui.invalidate();
         }
@@ -1267,8 +1263,8 @@ void AnimClipsPanel::declare_event(toolui::Ui& ui) {
             const auto d = toolui::button(ui, "delete", remove);
             mark(nodes_, ui, "anim:event:delete", d.node);
             if (d.clicked) {
-                if (edit("event:delete", {{"anim.remove_event",
-                                           Json::object({{"path", path_}, {"event", u.eventEditing}})}})) {
+                if (edit("event:delete",
+                         {{"anim.remove_event", Json::object({{"path", path_}, {"event", u.eventEditing}})}})) {
                     u.selectedEvent = -1;
                     eventOpen_ = false;
                 }

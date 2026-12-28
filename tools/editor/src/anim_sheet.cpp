@@ -39,24 +39,24 @@ void mark(CanvasPainter& painter, float x, float cy, SheetShape shape, Color col
     }
     const float r = 3.0f * s;
     switch (shape) {
-    case SheetShape::Square: painter.px_box(Rect{x - 3.5f * s, cy - 3.5f * s, 7.0f * s, 7.0f * s}, color); break;
-    case SheetShape::Circle: painter.px_dot(Vec2{x, cy}, 4.0f, color); break;
-    case SheetShape::Hexagon: {
-        const std::array<Vec2, 7> p{{{x - r, cy},
-                                     {x - r * 0.5f, cy - r},
-                                     {x + r * 0.5f, cy - r},
-                                     {x + r, cy},
-                                     {x + r * 0.5f, cy + r},
-                                     {x - r * 0.5f, cy + r},
-                                     {x - r, cy}}};
-        painter.px_path(p, color, 3.0f);
-        break;
-    }
-    default: {
-        const std::array<Vec2, 5> p{{{x, cy - r}, {x + r, cy}, {x, cy + r}, {x - r, cy}, {x, cy - r}}};
-        painter.px_path(p, color, 3.0f);
-        break;
-    }
+        case SheetShape::Square: painter.px_box(Rect{x - 3.5f * s, cy - 3.5f * s, 7.0f * s, 7.0f * s}, color); break;
+        case SheetShape::Circle: painter.px_dot(Vec2{x, cy}, 4.0f, color); break;
+        case SheetShape::Hexagon: {
+            const std::array<Vec2, 7> p{{{x - r, cy},
+                                         {x - r * 0.5f, cy - r},
+                                         {x + r * 0.5f, cy - r},
+                                         {x + r, cy},
+                                         {x + r * 0.5f, cy + r},
+                                         {x - r * 0.5f, cy + r},
+                                         {x - r, cy}}};
+            painter.px_path(p, color, 3.0f);
+            break;
+        }
+        default: {
+            const std::array<Vec2, 5> p{{{x, cy - r}, {x + r, cy}, {x, cy + r}, {x - r, cy}, {x, cy - r}}};
+            painter.px_path(p, color, 3.0f);
+            break;
+        }
     }
 }
 }  // namespace
@@ -74,8 +74,8 @@ toolui::CanvasViewResult AnimSheet::declare(toolui::Ui& ui, std::string_view key
     width_ = last.w > 0.0f ? double(last.w) / double(scale_) : 0.0;
     height_ = last.h > 0.0f ? double(last.h) / double(scale_) : 0.0;
     if (fit_ && width_ > 0.0) {
-        view_.zoomX = std::clamp((width_ - double(gutter_) - 2.0 * kPad) / std::max(0.1, data.duration), minPps_,
-                                 maxPps_);
+        view_.zoomX =
+            std::clamp((width_ - double(gutter_) - 2.0 * kPad) / std::max(0.1, data.duration), minPps_, maxPps_);
         view_.x = -(double(gutter_) + kPad) / view_.zoomX;
         view_.y = -double(top());
         fit_ = false;
@@ -111,7 +111,9 @@ toolui::CanvasViewResult AnimSheet::declare(toolui::Ui& ui, std::string_view key
         view.y = std::clamp(view.y, -head, std::max(-head, rows - double(sizePx.y / scale)));
     };
     const double t = props.playhead;
-    canvas.content = [this, t](toolui::Ui& u, const toolui::CanvasTransform& transform) { this->head(u, transform, t); };
+    canvas.content = [this, t](toolui::Ui& u, const toolui::CanvasTransform& transform) {
+        this->head(u, transform, t);
+    };
     return toolui::canvas_view(ui, key, canvas);
 }
 
@@ -182,9 +184,9 @@ void AnimSheet::paint(CanvasPainter& painter) {
         ++rowsDrawn_;
         for (const auto& bar : data.rows[r].stance)
             if (bar[1] >= from && bar[0] <= to)
-                painter.px_box(Rect{px(bar[0]), py(r) + 2.0f * s, std::max(hair, px(bar[1]) - px(bar[0])),
-                                    rowH - 4.0f * s},
-                               painter.color(ColorRole::Ok, 0.22f));
+                painter.px_box(
+                    Rect{px(bar[0]), py(r) + 2.0f * s, std::max(hair, px(bar[1]) - px(bar[0])), rowH - 4.0f * s},
+                    painter.color(ColorRole::Ok, 0.22f));
         paint_keys(painter, r, py(r));
     }
 
@@ -411,38 +413,38 @@ bool AnimSheet::press(CanvasPoint at, std::uint8_t modifiers, int presses) {
     const auto lane = static_cast<std::size_t>(std::max(0, pressed_.lane));
     ++stamp_;
     switch (pressed_.kind) {
-    case SheetHit::Kind::Ruler:
-        drag_ = Drag::Scrub;
-        host->scrub(host->snapped(at.x));
-        break;
-    case SheetHit::Kind::Lane:
-    case SheetHit::Kind::LaneItem:
-        if (presses == 2) {
-            host->double_lane(lane, pressed_.item, host->snapped(at.x));
+        case SheetHit::Kind::Ruler:
+            drag_ = Drag::Scrub;
+            host->scrub(host->snapped(at.x));
+            break;
+        case SheetHit::Kind::Lane:
+        case SheetHit::Kind::LaneItem:
+            if (presses == 2) {
+                host->double_lane(lane, pressed_.item, host->snapped(at.x));
+                break;
+            }
+            host->pick_lane(lane, pressed_.item);
+            if (pressed_.item >= 0 && canEdit_) {
+                drag_ = Drag::Lane;
+                laneT_ = data.lanes[lane].items[static_cast<std::size_t>(pressed_.item)].t;
+            }
+            break;
+        case SheetHit::Kind::RowName: host->click_row(row, shift, pressed_.fold); break;
+        case SheetHit::Kind::Key: {
+            const auto key = static_cast<std::size_t>(pressed_.key);
+            wasSelected_ = !shift && host->selected(row, key, key + 1);
+            if (host->pick_key(row, key, shift) && canEdit_) drag_ = Drag::Keys;
             break;
         }
-        host->pick_lane(lane, pressed_.item);
-        if (pressed_.item >= 0 && canEdit_) {
-            drag_ = Drag::Lane;
-            laneT_ = data.lanes[lane].items[static_cast<std::size_t>(pressed_.item)].t;
-        }
-        break;
-    case SheetHit::Kind::RowName: host->click_row(row, shift, pressed_.fold); break;
-    case SheetHit::Kind::Key: {
-        const auto key = static_cast<std::size_t>(pressed_.key);
-        wasSelected_ = !shift && host->selected(row, key, key + 1);
-        if (host->pick_key(row, key, shift) && canEdit_) drag_ = Drag::Keys;
-        break;
-    }
-    case SheetHit::Kind::Row:
-    case SheetHit::Kind::Below:
-        if (presses == 2 && pressed_.kind == SheetHit::Kind::Row) {
-            host->double_row(row, host->snapped(at.x));
+        case SheetHit::Kind::Row:
+        case SheetHit::Kind::Below:
+            if (presses == 2 && pressed_.kind == SheetHit::Kind::Row) {
+                host->double_row(row, host->snapped(at.x));
+                break;
+            }
+            drag_ = Drag::Box;
             break;
-        }
-        drag_ = Drag::Box;
-        break;
-    case SheetHit::Kind::None: break;
+        case SheetHit::Kind::None: break;
     }
     return true;
 }
@@ -457,49 +459,51 @@ void AnimSheet::drag(CanvasPoint at, bool ended, bool cancelled) {
     if (!travelled_ && (std::abs((at.x - from_.x) * view_.zoomX) > 3.0 || std::abs(at.y - from_.y) > 3.0))
         travelled_ = true;
     switch (drag_) {
-    case Drag::Scrub: host->scrub(host->snapped(at.x)); break;
-    case Drag::Keys:
-        if (travelled_) {
-            const SheetMove next = host->move(at.x - from_.x, (mods_ & toolui::mods::kAlt) != 0);
-            if (next.dt != move_.dt || next.scale != move_.scale) ++stamp_;
-            move_ = next;
-        }
-        if (ended) {
-            if (travelled_ && !move_.still())
-                host->commit_move(move_);
-            else if (!travelled_ && wasSelected_)
-                host->narrow_key(static_cast<std::size_t>(pressed_.row), static_cast<std::size_t>(pressed_.key));
-        }
-        break;
-    case Drag::Box:
-        if (travelled_) ++stamp_;
-        if (ended) {
-            const bool shift = (mods_ & toolui::mods::kShift) != 0;
-            if (!travelled_) {
-                host->click_empty(pressed_.row, from_.x, shift);
-            } else if (!data.rows.empty()) {
-                const double count = double(data.rows.size() - 1);
-                const auto a = static_cast<std::size_t>(std::clamp(std::floor(std::min(from_.y, at.y) / kRow), 0.0, count));
-                const double low = std::max(from_.y, at.y);
-                if (low >= 0.0) {
-                    const auto b = static_cast<std::size_t>(std::clamp(std::floor(low / kRow), 0.0, count));
-                    host->box(a, b, std::min(from_.x, at.x), std::max(from_.x, at.x), shift);
+        case Drag::Scrub: host->scrub(host->snapped(at.x)); break;
+        case Drag::Keys:
+            if (travelled_) {
+                const SheetMove next = host->move(at.x - from_.x, (mods_ & toolui::mods::kAlt) != 0);
+                if (next.dt != move_.dt || next.scale != move_.scale) ++stamp_;
+                move_ = next;
+            }
+            if (ended) {
+                if (travelled_ && !move_.still())
+                    host->commit_move(move_);
+                else if (!travelled_ && wasSelected_)
+                    host->narrow_key(static_cast<std::size_t>(pressed_.row), static_cast<std::size_t>(pressed_.key));
+            }
+            break;
+        case Drag::Box:
+            if (travelled_) ++stamp_;
+            if (ended) {
+                const bool shift = (mods_ & toolui::mods::kShift) != 0;
+                if (!travelled_) {
+                    host->click_empty(pressed_.row, from_.x, shift);
+                } else if (!data.rows.empty()) {
+                    const double count = double(data.rows.size() - 1);
+                    const auto a =
+                        static_cast<std::size_t>(std::clamp(std::floor(std::min(from_.y, at.y) / kRow), 0.0, count));
+                    const double low = std::max(from_.y, at.y);
+                    if (low >= 0.0) {
+                        const auto b = static_cast<std::size_t>(std::clamp(std::floor(low / kRow), 0.0, count));
+                        host->box(a, b, std::min(from_.x, at.x), std::max(from_.x, at.x), shift);
+                    }
                 }
             }
-        }
-        break;
-    case Drag::Lane:
-        if (travelled_) {
-            const auto lane = static_cast<std::size_t>(pressed_.lane), item = static_cast<std::size_t>(pressed_.item);
-            if (lane < data.lanes.size() && item < data.lanes[lane].items.size()) {
-                const double next = host->snapped(data.lanes[lane].items[item].t + (at.x - from_.x));
-                if (next != laneT_) ++stamp_;
-                laneT_ = next;
-                if (ended) host->move_lane(lane, item, laneT_);
+            break;
+        case Drag::Lane:
+            if (travelled_) {
+                const auto lane = static_cast<std::size_t>(pressed_.lane),
+                           item = static_cast<std::size_t>(pressed_.item);
+                if (lane < data.lanes.size() && item < data.lanes[lane].items.size()) {
+                    const double next = host->snapped(data.lanes[lane].items[item].t + (at.x - from_.x));
+                    if (next != laneT_) ++stamp_;
+                    laneT_ = next;
+                    if (ended) host->move_lane(lane, item, laneT_);
+                }
             }
-        }
-        break;
-    case Drag::None: break;
+            break;
+        case Drag::None: break;
     }
     if (ended) {
         drag_ = Drag::None;
@@ -620,8 +624,8 @@ std::vector<std::string> AnimSheet::visible_names(std::size_t cap) {
             if (item.t >= from && item.t <= to) names.push_back(item.name);
     }
     const auto first = static_cast<std::size_t>(std::max(0.0, std::floor((view_.y + top()) / kRow)));
-    const auto last = std::min(data.rows.size(),
-                               static_cast<std::size_t>(std::max(0.0, std::ceil((view_.y + height_) / kRow))));
+    const auto last =
+        std::min(data.rows.size(), static_cast<std::size_t>(std::max(0.0, std::ceil((view_.y + height_) / kRow))));
     std::size_t keys = 0;
     for (std::size_t r = first; r < last; ++r) {
         const SheetRow& row = data.rows[r];
