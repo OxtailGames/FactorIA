@@ -1,6 +1,6 @@
 // The logic of the Animation panel's 3D mode with no ImGui and no window: the 3D clip being edited (a factoria.anim3d/1 *.anim.json) and the
 // rig it poses, the keys picked in the dopesheet, what a drag of keys, a gizmo or an IK handle asks of the anim3d.* commands, and the maths of the
-// bone tools (rings around a bone, a plane to drag in, the limb of an IK handle). anim3d_panel.cpp draws it; anim3d_tests.cpp and the autotest drive it.
+// bone tools (rings around a bone, a plane to drag in, the limb of an IK handle). anim3d_view.cpp draws it; anim3d_tests.cpp and the autotest drive it.
 //
 // ONE SET OF CODE. Every edit is the anim3d.* / ik3d.key call an AI would make, so the file on disk is what the command wrote. Each writing command
 // returns its own `undo` (anim3d.restore with the whole previous document); the panel puts that on the editor's undo stack. A gizmo or a handle
@@ -111,6 +111,7 @@ public:
     std::uint64_t revision() const { return revision_; }  // bumped on every (re)load, open and close
     const std::shared_ptr<const Anim3DClip>& clip() const { return clip_; }
     const Anim3DRigModel* rig() const { return rig_.get(); }
+    std::shared_ptr<const Anim3DRigModel> rig_handle() const { return rig_; }  // for a picture made on a thread
     const std::string& projectDir() const { return projectDir_; }
 
     // ---- the pose -------------------------------------------------------------------------------------------------
@@ -216,6 +217,7 @@ private:
     void bind();
     void stat_file();
     void refresh_markers() const;
+    mutable std::size_t lastTrack_ = 0;        // where key_at() found the last one
     mutable std::vector<AnimMarker> markers_;  // of the revision markersRevision_
     mutable std::uint64_t markersRevision_ = ~0ULL;
     mutable bool markersDerived_ = false;

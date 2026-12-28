@@ -231,10 +231,9 @@ void AnimClipsPanel::declare_autorig(toolui::Ui& ui) {
     const std::string id = ui.child_id("autorig");
     const auto section = toolui::section_begin(ui, "autorig", props);
     nodes_.emplace_back("bone:rig:section", id + "/header");
-    if (revealRig_ && ui.find(id + "/header")) {
+    if (revealRig_) {
         revealRig_ = false;
-        ui.scroll_into_view(id + "/header");
-        ui.invalidate();
+        ed_.shell_->reveal(id);
     }
     if (section.changed) {
         rigOpen_ = section.open;
@@ -301,7 +300,7 @@ void AnimClipsPanel::declare_autorig(toolui::Ui& ui) {
     toolui::section_end(ui, section);
 }
 
-void AnimClipsPanel::declare_motion(toolui::Ui& ui) {
+void AnimClipsPanel::declare_motion(toolui::Ui& ui, AnimNodes& nodes) {
     if (!ed_.refresh_motion_debug(ed_.selected())) {
         ed_.motionDebugOpen_ = false;
         return;
@@ -316,7 +315,7 @@ void AnimClipsPanel::declare_motion(toolui::Ui& ui) {
     props.layout = form();
     const std::string id = ui.child_id("motion");
     const auto section = toolui::section_begin(ui, "motion", props);
-    nodes_.emplace_back("md:header", id + "/header");
+    nodes.emplace_back("md:header", id + "/header");
     if (section.changed) {
         motionOpen_ = section.open;
         ui.invalidate();
@@ -329,10 +328,10 @@ void AnimClipsPanel::declare_motion(toolui::Ui& ui) {
             line.text = literal_text(lines[i]);
             line.wrap = i > 0;
             const auto r = toolui::label(ui, "line" + std::to_string(i), line);
-            if (i == 0) add_name(nodes_, ui, "md:title", r.node);
+            if (i == 0) add_name(nodes, ui, "md:title", r.node);
         }
         if (ed_.play_ == PlayState::Edit) note(ui, "edit", "editor.anim.motionEdit"_k, true);
-        check(ui, nodes_, "show", "md:show", "editor.anim.motionShow"_k, "editor.anim.motionShowTip"_k,
+        check(ui, nodes, "show", "md:show", "editor.anim.motionShow"_k, "editor.anim.motionShowTip"_k,
               ed_.showMotionDebug_);
         const std::vector<std::string> jumps = motion_debug_jump_lines(ed_.motionDebug_);
         if (!jumps.empty()) {

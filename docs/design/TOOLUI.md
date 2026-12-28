@@ -405,7 +405,7 @@ panel a rectangle (a `foreign` node) and the panel is an ImGui window there, wit
 its popups draw above. ImGui's DockSpace is not used.
 
 A panel the toolkit draws declares its body itself (`Shell::set_panel_body`). One that draws part of itself with ImGui
-still (the Animation panel's 3D and graph views) gives that part a `foreign` node of its body, and its ImGui window takes
+still (the Animation panel's node graph) gives that part a `foreign` node of its body, and its ImGui window takes
 that node's room (`Shell::set_panel_room`). The table of panels below still counts that one as ImGui's.
 
 | Part | Drawn with |
@@ -425,7 +425,9 @@ that node's room (`Shell::set_panel_room`). The table of panels below still coun
 - **The keyboard stays put under the mouse** (`InputSettings::pressTakesKeyboard` off). A press on a toolbar button or a
   dock tab leaves the keys where they were, so Space or Delete after a click reach the panel or the game, not the button.
   A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
-  the scene.
+  the scene. In a panel that keeps the keyboard (`Interaction::keepsKeyboard` on its root node: the ones whose work is a
+  canvas, such as Image, Vector, Sound, Music and Animation) a press anywhere gives the keys to its canvas, so Delete
+  after a click on a key, a note or a button of the panel is the canvas's.
 - **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
   (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer
@@ -490,10 +492,10 @@ panel that is ported, comes or goes changes both.
 | Cells | ImGui panel | right panel, with the selection |
 | Foliage tool | ImGui panel | right panel, with the selection |
 | Graphics | ImGui panel | Settings |
-| Timeline | ImGui panel | opens with its file or the selection |
+| Timeline | toolkit panel | opens with its file or the selection |
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
-| Dialogue | ImGui panel | opens with its file or the selection |
+| Dialogue | toolkit panel | opens with its file or the selection |
 | Table | ImGui panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
 | Spline tool | ImGui panel | right panel, with the selection |
@@ -519,7 +521,7 @@ panel that is ported, comes or goes changes both.
 | AI reviews | toolkit view | AI Assistant |
 | Play on phone | ImGui window | Devices |
 | Art check | toolkit view | Image |
-| Animation sheets | ImGui window | Animation |
+| Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 16 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 19 of the 56.

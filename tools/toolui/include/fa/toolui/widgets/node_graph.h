@@ -38,9 +38,6 @@ struct GraphSocket {
     double field = 0.0;
 };
 
-// What the host found wrong with a node: an error draws its frame in the danger colour, both put "!" in its title.
-enum class GraphMark : std::uint8_t { None, Warning, Error };
-
 struct GraphNode {
     std::string key;  // unique in the graph; must not begin with "group:"
     std::string title;
@@ -50,7 +47,10 @@ struct GraphNode {
     double row = 0.0;   // height of its socket rows, canvas units (16 to 64), 0: kGraphRow
     std::vector<GraphSocket> inputs, outputs;
     bool movable = true;
-    GraphMark mark = GraphMark::None;
+    // What the host says about a node besides its title: a word at the right of its header and the colour of its edge
+    // (errors, the one that is running). The selection and the keyboard are drawn over the edge.
+    std::string badge;
+    std::optional<ColorRole> outline;
 };
 
 // A socket of a node.
@@ -66,6 +66,13 @@ struct GraphLink {
     friend bool operator==(const GraphLink&, const GraphLink&) = default;
 };
 
+// How one link is drawn besides the usual: a few words at its middle (shown while the nodes are read, at a zoom of
+// 60 % or more) and its colour.
+struct GraphLinkLook {
+    std::string label;
+    std::optional<ColorRole> color;
+};
+
 // A titled frame behind the nodes. Dragged by its title, it takes the nodes whose middle is inside it.
 struct GraphGroup {
     std::string key, title;
@@ -79,6 +86,8 @@ public:
     virtual GraphNode node(std::size_t i) const = 0;
     virtual std::size_t link_count() const { return 0; }
     virtual GraphLink link(std::size_t) const { return {}; }
+    // Of link `i`; read with the graph (a new revision() reads it again).
+    virtual GraphLinkLook link_look(std::size_t) const { return {}; }
     virtual std::size_t group_count() const { return 0; }
     virtual GraphGroup group(std::size_t) const { return {}; }
     // Changes whenever anything above does: the widget reads the graph again only then. A change of places alone may
@@ -107,6 +116,7 @@ class VectorGraphModel : public GraphModel {
 public:
     std::vector<GraphNode> nodes;
     std::vector<GraphLink> links;
+    std::vector<GraphLinkLook> looks;  // of the links, in their order; may be shorter
     std::vector<GraphGroup> groups;
     void changed() { ++revision_; }
     void moved_node(std::size_t i) { log_.add(2 * i, nodes.size() + groups.size()); }
@@ -125,6 +135,7 @@ public:
     GraphNode node(std::size_t i) const override { return nodes[i]; }
     std::size_t link_count() const override { return links.size(); }
     GraphLink link(std::size_t i) const override { return links[i]; }
+    GraphLinkLook link_look(std::size_t i) const override { return i < looks.size() ? looks[i] : GraphLinkLook{}; }
     std::size_t group_count() const override { return groups.size(); }
     GraphGroup group(std::size_t i) const override { return groups[i]; }
     std::uint64_t revision() const override { return revision_; }
@@ -217,6 +228,7 @@ struct GraphViewResult : WidgetResult {  // `changed`: what is selected is anoth
     std::string refused;                // why the link let go was not made, in the language in use
     std::optional<GraphLink> selectedLink;
     std::optional<std::string> activated;                // the key of a node
+    std::optional<std::string> picked;                   // a node clicked: pressed and let go without a drag
     std::vector<std::string> removeNodes, removeGroups;  // Delete was pressed
     std::optional<CanvasContext> context;                // key: a node, "group:<key>" or empty
     std::optional<GraphLink> contextLink;                // the context menu is over this link

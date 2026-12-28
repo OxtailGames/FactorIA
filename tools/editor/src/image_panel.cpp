@@ -128,6 +128,7 @@ void ImagePanel::declare(Ui& ui, const ImageHost& host) {
     root.layout.minHeight = 0.0f;
     root.layout.minWidth = 0.0f;
     root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;
     ui.open("image", root);
     toolbar(ui, host);
     if (!m.is_open() || !m.valid()) {

@@ -19,6 +19,7 @@
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
+#include "dialogue_panel.h"
 #include "music_panel.h"
 #include "sound_panel.h"
 #include "log_panel.h"
@@ -704,6 +705,7 @@ void Editor::forget_project() {
     level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
     animClips_.reset();
+    anim3dView_.reset();
     hierarchy_.reset();  // its rows are the old project's
     files_.reset();      // and its pictures: the job that decodes them is told to stop
     inspector_.reset();  // its entity and file choices, and what was being edited
@@ -777,6 +779,7 @@ bool Editor::boot(const std::string& dirIn) {
         sound_release();
         anim3d_release_textures();
         anim3d_.model.reset();
+        anim3dView_.reset();
         modeler_cancel_variants();       // the child factoria of a Variants run is killed
         modeler_cancel_tree();           // ...and the one of a New tree run
         modeler_cancel_compare();        // ...and the one of a comparison with a reference
@@ -1564,7 +1567,7 @@ void Editor::save_focused_document() {
         music_save();
     else if (showModeler_ && modeler_.focused)
         modeler_save();
-    else if (showDialogue_ && dialogue_.focused)
+    else if (showDialogue_ && dialogue_.panel->focused() && shell_ && shell_->shown("dialogue"))
         dialogue_save(dialogue_.writeIds);
     else
         save_scene_now();
@@ -1852,6 +1855,7 @@ void Editor::on_frame(double dt) {
         console_poll_device();
         update_log_panel();
         update_sound_panel();
+        update_timeline_panel();
         update_music_panel();
         update_animation_panel();
         update_ai_panel();
@@ -1967,7 +1971,7 @@ Json Editor::snapshot_state() {
     fx_preview_stop();  // a Text reveal preview wrote revealElapsed into the world: the snapshot holds the scene's own value
     timeline_unpose();  // a scrub preview is not part of the scene: the snapshot holds rest values
     tod_unpose();       // the same for the Time of day preview
-    timeline_.dirtyPose = true;
+    timeline_.preview.dirty = true;
     Json s = snapshot_scene(world());
     if (cells_.loaded_count() > 0 && !cells_.suspended()) s["$cells"] = cells_.capture(world());
     return s;
@@ -2329,7 +2333,7 @@ bool Editor::save_scene_now() {
     fx_preview_stop();
     timeline_unpose();  // the file holds rest values, never a scrub preview
     tod_unpose();       // nor a Time of day preview
-    timeline_.dirtyPose = true;
+    timeline_.preview.dirty = true;
     // An edit the editor could not attribute (or one whose check still waits) has not reached the dirty marks yet: look at every loaded
     // cell now, so the choices below see what the save will find (as play() does).
     if (cells_.loaded_count() > 0) {
@@ -2737,7 +2741,7 @@ void Editor::step_history(bool forward) {
     };
     static const Special kSpecials[] = {
         {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
-        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_panel.cpp
+        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_editor.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
         {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
         {"$image", &Editor::image_apply_undo},             // image_editor.cpp
@@ -2750,7 +2754,7 @@ void Editor::step_history(bool forward) {
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
         {"$table", &Editor::table_apply_undo},             // table_panel.cpp
-        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_panel.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_editor.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
@@ -2774,7 +2778,7 @@ void Editor::step_history(bool forward) {
         anim_.dirtyPose = true;
         fx_preview_stop();
         timeline_unpose();
-        timeline_.dirtyPose = true;
+        timeline_.preview.dirty = true;
         tod_unpose();
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         // A step that only wrote a file (a prefab saved from the Project panel) leaves the scene as saved as it was.
@@ -2944,6 +2948,8 @@ void Editor::build_ui() {
         track_inspector();
         track_log();
         track_sound();
+        track_timeline();
+        track_dialogue();
         track_music();
         track_animation();
         track_ai();
@@ -2982,10 +2988,7 @@ void Editor::build_ui() {
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showAnimation_) draw_animation_bridge();
-        if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
-        if (showTimeline_) draw_timeline_panel();
         if (showTable_) draw_table_panel();
-        if (showDialogue_) draw_dialogue_panel();
         if (showParticle_) draw_particle_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
         if (showGraphics_) draw_graphics_settings_panel();

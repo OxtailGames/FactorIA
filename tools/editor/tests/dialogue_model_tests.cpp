@@ -358,3 +358,50 @@ TEST_CASE("dialogue model: a reload keeps the parse in step with the new text") 
     m.close();
     CHECK_FALSE(m.is_open());
 }
+
+TEST_CASE("dialogue model: a parse made elsewhere is taken only for the text it read") {
+    fa::editor::DialogueModel m;
+    m.open("assets/a.dialogue", "== a\nx: One.\n-> end\n");
+    const std::uint64_t replaced = m.replaced();
+    m.edit_text("== a\nx: One.\n-> nowhere\n");
+    CHECK(m.stale());
+    CHECK(m.replaced() == replaced);  // typing replaces nothing
+    CHECK(m.errors() == 0);
+    const std::uint64_t asked = m.revision();
+    fa::editor::DialogueParsed parsed = fa::editor::parse_dialogue_text(m.text(), m.path());
+    fa::editor::DialogueParsed late = parsed;
+    CHECK(m.adopt(std::move(parsed), asked));
+    CHECK_FALSE(m.stale());
+    CHECK(m.errors() > 0);
+    m.edit_text("== a\nx: Two.\n-> end\n");
+    CHECK_FALSE(m.adopt(std::move(late), asked));
+    CHECK(m.stale());
+    // Closing does not start the stamps over: what was asked for the closed file passes for nothing.
+    const std::uint64_t before = m.revision();
+    m.close();
+    CHECK(m.revision() > before);
+    m.open("assets/a.dialogue", "== a\n-> END\n");
+    CHECK(m.replaced() > replaced);
+}
+
+TEST_CASE("dialogue model: a long load is left to be parsed aside, with nothing of the file before") {
+    fa::editor::DialogueModel m;
+    m.parse_at_once_up_to(40);
+    m.open("assets/a.dialogue", "== a\n-> nowhere\n");
+    CHECK_FALSE(m.stale());
+    CHECK(m.errors() == 1);
+    const int parsed = m.parse_count();
+    m.open("assets/b.dialogue", "== first\nx: A line that makes the file longer.\n-> end\n");
+    CHECK(m.stale());
+    CHECK(m.parse_count() == parsed);
+    CHECK(m.errors() == 0);
+    CHECK(m.issues().empty());
+    CHECK(m.issues_on_line(2).empty());
+    CHECK(m.doc().nodes.empty());
+    m.flush();
+    CHECK(m.doc().nodes.size() == 1);
+    // Closing keeps the limit.
+    m.close();
+    m.open("assets/c.dialogue", "== first\nx: A line that makes the file longer.\n-> end\n");
+    CHECK(m.stale());
+}

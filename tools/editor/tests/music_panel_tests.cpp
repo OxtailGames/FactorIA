@@ -210,9 +210,6 @@ TEST_CASE("the Music panel: a drag draws a note, Escape leaves the pattern as it
     w.drag(w.note_at(1200, pitch), w.note_at(1700, pitch));
     REQUIRE(w.notes() == before + 1);
     w.click_on("mus:zoom_out");
-    // (The editor hands the panel the keyboard when it is pressed in: here the test does.)
-    w.panel.focus();
-    w.frame();
     w.send(InputEvent::key_down(UiKey::Delete, 0, w.time));
     w.send(InputEvent::key_up(UiKey::Delete, 0));
     CHECK(w.notes() == before);
@@ -224,8 +221,6 @@ TEST_CASE("the Music panel: a drag draws a note, Escape leaves the pattern as it
     const fa::Vec2 ruler{roll->rect.x + 200.0f, roll->rect.y + 6.0f};
     w.press_at(ruler);
     w.release_at(ruler);
-    w.panel.focus();
-    w.frame();
     w.send(InputEvent::key_down(UiKey::Space, 0, w.time));
     w.send(InputEvent::key_up(UiKey::Space, 0));
     CHECK(w.preview->playing());

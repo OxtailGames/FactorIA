@@ -86,8 +86,8 @@ declared from 60 % of zoom up), links between an output and an input, groups tha
   reason, shown while it is held; the host adds its own with `refuses`. An input that takes one link replaces it.
 - **What a host shows on it.** A socket may give the colour of its dot and wires (a kind of value) and, for an input,
   room in its row for one widget (`GraphSocket::field`, declared by `GraphViewProps::field` under the same limits as
-  `body`; `GraphNode::row` makes the rows taller). `GraphNode::mark` frames a node with an error and puts `!` in its
-  title. `hoverTooltip` gives the tooltip of the socket, link or node under the pointer, and `limits` how far the view
+  `body`; `GraphNode::row` makes the rows taller). `GraphNode::badge` puts a word at the right of a node's title (`!`
+  for a problem) and `outline` colours its frame. `hoverTooltip` gives the tooltip of the socket, link or node under the pointer, and `limits` how far the view
   zooms.
 - **The host applies** what is reported: `linked`, `unlinked`, `move`, `removeNodes`, `removeGroups`, and `create` (a link
   let go on the empty canvas, or an empty input dragged out: offer to make a node there). `move` has the new places of

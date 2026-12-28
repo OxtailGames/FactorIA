@@ -246,16 +246,17 @@ void MaterialGraphPanel::Canvas::build(const fa::editor::GraphModel& model, cons
         }
         drawn.width = widest;
         if (const auto found = nodeIssues.find(static_cast<int>(i)); found != nodeIssues.end()) {
-            drawn.mark = toolui::GraphMark::Warning;
+            drawn.badge = "!";
             for (const auto& [warning, text] : found->second) {
-                if (!warning) drawn.mark = toolui::GraphMark::Error;
+                if (!warning) drawn.outline = toolui::ColorRole::Danger;
                 n.problems.push_back(text);
             }
         }
         if (preview)
             for (const PreviewNodeError& e : preview->node_errors()) {
                 if (e.node != id) continue;
-                drawn.mark = toolui::GraphMark::Error;
+                drawn.badge = "!";
+                drawn.outline = toolui::ColorRole::Danger;
                 n.problems.push_back("Line " + std::to_string(e.line) + ": " + e.message);
             }
         // The height of the widgets inside.
