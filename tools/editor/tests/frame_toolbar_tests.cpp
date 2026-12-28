@@ -9,6 +9,7 @@
 
 #include "frame_toolbar.h"
 #include "shell.h"
+#include "tool_sections.h"
 
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
@@ -154,7 +155,8 @@ TEST_CASE("the editor's toolbar: the Panels button lists every panel, and a pick
     Bar bar("fa_toolbar_panels", 1024, 642);
     bar.click(bar.item("panels"));
     REQUIRE(bar.state.panelsOpen);
-    CHECK(bar.state.entries.size() == fa::editor::kShellPanels);
+    // Every panel of the dock, and the tools that are sections of the Inspector.
+    CHECK(bar.state.entries.size() == fa::editor::kShellPanels + fa::editor::kToolKinds);
     // Typing and Enter opens the panel found.
     bar.type("conso");
     bar.press(UiKey::Enter);

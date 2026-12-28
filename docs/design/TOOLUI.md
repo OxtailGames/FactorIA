@@ -487,13 +487,10 @@ panel that is ported, comes or goes changes both.
 | Graph | toolkit panel | opens with its file or the selection |
 | Scene settings | ImGui panel | right panel, on the level's name |
 | Lightmap | ImGui panel | right panel, on the level's name |
-| Terrain tool | ImGui panel | right panel, with the selection |
 | Cells | ImGui panel | right panel, with the selection |
-| Foliage tool | ImGui panel | right panel, with the selection |
 | Graphics | ImGui panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
 | Model compare | ImGui panel | Model |
-| Tilemap tool | ImGui panel | right panel, with the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
 | Dress-up | ImGui panel | right panel, with the selection |
@@ -522,5 +519,8 @@ panel that is ported, comes or goes changes both.
 | Art check | toolkit view | Image |
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
+| Terrain tool | toolkit view | Inspector |
+| Foliage tool | toolkit view | Inspector |
+| Tilemap tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 24 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 27 of the 56.

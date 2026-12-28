@@ -330,11 +330,8 @@ void Editor::at_build_tools_script() {
             anim_ = AnimUi{};
             bone_ = BoneUi{};
             terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
-            showTerrainTool_ = false;
             foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
-            showFoliageTool_ = false;
             tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
-            showTilemapTool_ = false;
             spline_ = SplineUi{};  // section SP: the spline tool is not carried over
             showSplineTool_ = false;
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over

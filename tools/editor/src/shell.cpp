@@ -8,6 +8,7 @@
 #include "particle_panel.h"
 #include "sound_panel.h"
 #include "table_panel.h"
+#include "tool_sections.h"
 #include "timeline_panel.h"
 #include "voxel_panel.h"
 
@@ -88,19 +89,13 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("sceneSettings", kLevel,
              "The settings of the whole scene: the sky, fog, ambient light, gravity, music and colour space"),
     FA_ABOUT("lightmap", kLevel, "Bake the scene's baked lights, its sky and its static meshes into lightmaps"),
-    FA_ABOUT("terrainTool", kSelection,
-             "Sculpt, paint and cut holes in the selected Terrain with a brush in the viewport"),
     FA_ABOUT("cells", kSelection,
              "Edit a streamed world cell by cell and save each one to its own file. Edit mode only"),
-    FA_ABOUT("foliageTool", kSelection,
-             "Paint or erase the instances of the selected Foliage with a brush on its terrain"),
     FA_ABOUT("graphics", kHelp, "The project's graphics preset and upscaler in factoria.json, with Save and Revert"),
     FA_ABOUT("timeline", kFile,
              "The *.timeline.json of the selected entity's Timeline: tracks on one ruler, a playhead and Check"),
     FA_ABOUT("modelCompare", kFile,
              "Two models side by side from one camera, with the numbers of assets.compare_models"),
-    FA_ABOUT("tilemapTool", kSelection,
-             "Paint tiles or logic values on the selected Tilemap layer: brush, line, rectangle, fill, stamp"),
     FA_ABOUT("dialogue", kFile,
              "The *.dialogue files of the project as text, with their errors, nodes and list of issues"),
     FA_ABOUT("table", kFile,
@@ -162,15 +157,11 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"sceneSettings", "Scene settings", "Scene settings", "editor.panel.sceneSettings"_k, Icon::Scene, kLower, 360,
          520},
         {"lightmap", "Lightmap", "Lightmap", "editor.panel.lightmap"_k, Icon::Light, kLower, 360, 520},
-        {"terrainTool", "Terrain tool", "Terrain tool", "editor.panel.terrainTool"_k, Icon::Link, kLower, 340, 520},
         {"cells", "Cells", "Cells", "editor.panel.cells"_k, Icon::Grid, kLower, 340, 460},
-        {"foliageTool", "Foliage tool", "Foliage tool", "editor.panel.foliageTool"_k, Icon::Duplicate, kLower, 340,
-         460},
         {"graphics", "Graphics", "Graphics", "editor.panel.graphics"_k, Icon::Camera, kLower, 420, 520},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
         {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kCentre, 640,
          600},
-        {"tilemapTool", "Tilemap tool", "Tilemap tool", "editor.panel.tilemapTool"_k, Icon::Grid, kLower, 340, 460},
         {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
         {"dressup", "Dress-up", "Dress-up", "editor.panel.dressup"_k, Icon::Image, kBeside, 640, 600},
@@ -231,6 +222,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", music_panel_strings(), "tools/editor/src/music_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", voxel_panel_strings(), "tools/editor/src/voxel_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", tool_section_strings(), "tools/editor/src/tool_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", level_panel_strings(), "tools/editor/src/level_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

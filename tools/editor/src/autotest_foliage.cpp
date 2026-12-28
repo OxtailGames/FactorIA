@@ -120,25 +120,24 @@ void Editor::at_section_F3(AtScript& at) {
         select_id("f3_forest");
         foliage_ = FoliageUi{};
         foliage_.brush = BrushSettings{4.0f, 1.0f, 1.0f};
-        showFoliageTool_ = true;
-        pendingFocus_ = "Foliage tool";
+        open_panel("inspector");  // the tool is a section of it
         dirty_ = false;
     });
-    step(4, [this] { pendingFocus_ = "Foliage tool"; });
-    step(3, [this] { at_check(at_panel_rect("Foliage tool").has_value(), "the Foliage tool panel is on screen"); });
+    step(4, [] {});
+    step(3, [this] { at_check(at_visible("fol:section"), "the Inspector shows the Foliage tool section"); });
     step(2, [this, count] {
-        at_check(at_visible("foliage:mode:add") && at_visible("foliage:mode:remove") && at_visible("foliage:scatter") &&
-                     at_visible("foliage:clear"),
+        at_check(at_visible("fol:mode:add") && at_visible("fol:mode:remove") && at_visible("fol:scatter") &&
+                     at_visible("fol:clear"),
                  "the panel lists Add, Remove, Scatter all and Clear");
         at_check(!foliage_tool_active(), "no mode is on yet: the viewport tool is off and the gizmo keeps the clicks");
         at_check(count() == 0, "the Foliage starts with no instances");
     });
 
     // ---- Add: one stroke
-    click("foliage:mode:add");
+    click("fol:mode:add");
     step(4, [this, m] {
         at_check(foliage_.mode == FoliageMode::Add && foliage_tool_active(), "Add turns the viewport tool on");
-        at_check(at_visible("foliage:radius") && at_visible("foliage:ruledensity") && at_visible("foliage:mesh"),
+        at_check(at_visible("fol:radius") && at_visible("fol:ruledensity") && at_visible("fol:mesh"),
                  "the panel shows the brush radius, the density source and the mesh");
         m->undo0 = undo_depth();
         m->strokes0 = foliage_.strokes;
@@ -170,7 +169,7 @@ void Editor::at_section_F3(AtScript& at) {
     });
 
     // ---- Remove: a stroke through the middle of the planted strip
-    click("foliage:mode:remove");
+    click("fol:mode:remove");
     step(4, [this, m] {
         at_check(foliage_.mode == FoliageMode::Remove, "the Remove mode is on");
         m->undo0 = undo_depth();
@@ -190,7 +189,7 @@ void Editor::at_section_F3(AtScript& at) {
     step(3, [this, m, count] { at_check(count() == m->removed, "Redo erases them again"); });
 
     // ---- Scatter all and Clear: one undo step each, and Clear asks first
-    click("foliage:scatter");
+    click("fol:scatter");
     step(4, [this, m, count] {
         m->scattered = count();
         at_check(m->scattered > 1000,
@@ -202,11 +201,11 @@ void Editor::at_section_F3(AtScript& at) {
         at_check(count() == m->removed, "Undo puts the instances of before Scatter all back");
         redo();
     });
-    click("foliage:clear");
+    click("fol:clear");
     step(4, [this, count, m] {
         at_check(foliage_.clearArmed && count() == m->scattered, "the first click on Clear asks and removes nothing");
     });
-    click("foliage:clear");
+    click("fol:clear");
     step(4, [this, count, m] {
         at_check(count() == 0, "the second click clears every instance");
         at_check(undo_depth() == m->undo0 + 3, "...as one undo step");
@@ -321,7 +320,6 @@ void Editor::at_section_F3(AtScript& at) {
     // ---- leave the fixture the next sections expect
     step(2, [this, project_file] {
         foliage_ = FoliageUi{};
-        showFoliageTool_ = false;
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         select_id("");

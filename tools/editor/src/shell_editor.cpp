@@ -34,10 +34,10 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
             &showAi_,         &showFeedback_,     &showProfiler_,    &showAnimation_,   &showBoneTools_,
             &showImage_,      &showVector_,       &showSound_,       &showMusic_,       &showModeler_,
             &showParticle_,   &showLevelGen_,     &showPostFx_,      &showGraph_,       &showSceneSettings_,
-            &showLightmap_,   &showTerrainTool_,  &showCells_,       &showFoliageTool_, &showGraphics_,
-            &showTimeline_,   &showModelCompare_, &showTilemapTool_, &showDialogue_,    &showTable_,
-            &showDressup_,    &showSplineTool_,   &showWorldMap_,    &showVoxel_,       &showLevel_,
-            &showScenePaint_, &showSoftTool_,     &showDevices_,     &showVehicle_};
+            &showLightmap_,   &showCells_,        &showGraphics_,    &showTimeline_,    &showModelCompare_,
+            &showDialogue_,   &showTable_,        &showDressup_,     &showSplineTool_,  &showWorldMap_,
+            &showVoxel_,      &showLevel_,        &showScenePaint_,  &showSoftTool_,    &showDevices_,
+            &showVehicle_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -77,12 +77,6 @@ void Editor::panel_closed(std::size_t panel) {
         if (music_.preview && music_.preview->playing()) music_.preview->stop();
     } else if (id == "boneTools") {
         if (bone_.tool != BoneTool::Off) bone_cancel_chain(), bone_.tool = BoneTool::Off;
-    } else if (id == "terrainTool") {
-        if (terrain_.stroke.active()) terrain_stroke_end();  // closed with the mouse down: as the release would
-    } else if (id == "foliageTool") {
-        if (foliage_.stroke.active()) foliage_stroke_end();
-    } else if (id == "tilemapTool") {
-        if (tilemap_.stroke.active) tilemap_stroke_end();
     } else if (id == "splineTool") {
         spline_end_drag(false);
     } else if (id == "softTool") {
@@ -259,6 +253,7 @@ void Editor::declare_interface_dialog() {
 }
 
 void Editor::open_panel(std::string_view id) {
+    if (open_tool_section(id)) return;  // a section of the Inspector, not a window
     const std::size_t i = shell_panel_index(id);
     if (i >= kShellPanels) return;
     *panel_flags()[i] = true;

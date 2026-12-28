@@ -3006,9 +3006,7 @@ void Editor::build_ui() {
         if (showScenePaint_) draw_scene_paint_panel();
         if (showModelCompare_) draw_model_compare_panel();
         if (showBoneTools_) draw_bone_tools_panel();
-        if (showTerrainTool_) draw_terrain_tool_panel();
-        if (showFoliageTool_) draw_foliage_tool_panel();
-        if (showTilemapTool_) draw_tilemap_tool_panel();
+        update_tool_sections();
         if (showSplineTool_) draw_spline_tool_panel();
         if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken

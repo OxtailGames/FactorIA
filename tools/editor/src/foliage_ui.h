@@ -12,6 +12,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/scene/foliage.h"
+#include "fa/scene/world.h"
 
 namespace fa::editor {
 
@@ -26,8 +27,9 @@ inline constexpr double kFoliageMinPieceSeconds = 0.2;
 inline constexpr double kFoliageMaxPieceSeconds = 3.0;
 
 struct FoliageUi {
-    // ---- what the user picked (the panel)
+    // ---- what the user picked (the section)
     FoliageMode mode = FoliageMode::Off;
+    FoliageMode lastMode = FoliageMode::Add;  // what the menu entry and the shortcut arm
     BrushSettings brush{8.0f, 0.5f, 1.0f};
     float density = 0.5f;  // instances per square metre of an add stroke...
     bool ruleDensity =
@@ -91,5 +93,11 @@ double foliage_max_radius(double density);
 // Seconds that must pass after a piece before the next one goes: kFoliageMinPieceSeconds, or twice what the last call took when
 // that is more (never above kFoliageMaxPieceSeconds). Pure.
 double foliage_piece_interval(double lastCostSeconds);
+
+// The Terrain the Foliage `e` grows on, null when there is none: the rule's own `terrain`, else the entity itself, else its
+// parent (the order foliage.scatter looks in).
+Entity foliage_ground(const World& w, Entity e);
+// The largest brush radius in metres on that ground.
+float foliage_max_brush(const Terrain3D& ground);
 
 }  // namespace fa::editor

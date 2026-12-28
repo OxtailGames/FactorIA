@@ -168,6 +168,14 @@ struct GraphDock;          // material_graph_editor.cpp
 struct MaterialGraphHost;  // material_graph_panel.h
 class MaterialGraphPanel;
 class GraphPreview;
+struct ToolSections;  // tool_sections.h: the Terrain, Foliage and Tilemap sections of the Inspector
+enum class ToolKind;
+class InspectorDrawers;
+class InspectorHost;
+struct InspectorSelection;
+
+// The line over the viewport that says which tool takes the mouse (tool_sections.cpp).
+void draw_tool_status(ImDrawList* dl, ImVec2 imgMin, ImVec2 size, const std::string& text);
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -1353,11 +1361,9 @@ public:
     Entity bone_skin_entity();
     SkinBox sprite_local_box(Entity e);  // the rectangle a Sprite covers in its own space, as the renderer lays it out
     BoneUi bone_;
-    // Terrain tool (terrain_tool.cpp; Panels > Terrain tool): sculpt, paint and cut holes in the selected Terrain with a brush in the
+    // Terrain tool (terrain_tool.cpp; a section of the Inspector, terrain_section.cpp): sculpt, paint and cut holes in the selected Terrain with a brush in the
     // viewport. A stroke is applied live and is ONE undo step ([terrain.redo] / [terrain.undo] command entry) pushed at the release.
-    void draw_terrain_tool_panel();
-    bool
-    terrain_tool_active();  // the panel is open, a mode is picked and the selected entity has a Terrain3D (edit mode)
+    bool terrain_tool_active();  // a mode is picked and the selected entity has a Terrain3D (edit mode)
     bool terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool terrain_stroke_active() const;
@@ -1497,12 +1503,10 @@ public:
         float yaw = 0.0f;
     } playHere_;
     LevelUi level_;
-    // Foliage tool (foliage_tool.cpp; Panels > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
+    // Foliage tool (foliage_tool.cpp; a section of the Inspector, foliage_section.cpp): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
-    void draw_foliage_tool_panel();
-    bool
-    foliage_tool_active();  // the panel is open, a mode is picked and the selected Foliage has a terrain (edit mode)
+    bool foliage_tool_active();  // a mode is picked and the selected Foliage has a terrain (edit mode)
     bool foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool foliage_stroke_active() const;
@@ -1511,24 +1515,39 @@ public:
     void foliage_stroke_end();
     void foliage_stroke_cancel();
     FoliageUi foliage_;
-    // Tilemap tool (tilemap_tool.cpp; Panels > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
+    // Tilemap tool (tilemap_tool.cpp; a section of the Inspector, tilemap_section.cpp): paint the tiles or the logic values of the selected Tilemap (one layer of
     // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
     // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
-    void draw_tilemap_tool_panel();
-    bool
-    tilemap_tool_active();  // the panel is open, a mode is picked, the camera is 2D and the selected entity has a Tilemap
+    bool tilemap_tool_active();  // a mode is picked, the camera is 2D and the selected entity has a Tilemap
     bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool tilemap_stroke_active() const;
-    // The tileset palette in the panel (tilemap_palette.cpp): the picture cut into tiles to click and drag on, the flips of the current
-    // pick and the terrain brushes; and for the logic layer the list of the named values.
-    void draw_tilemap_palette(const Tilemap& tm);
-    void draw_tilemap_logic_palette(const Tilemap& tm);
     void tilemap_palette_use_brush();
     void tilemap_stroke_begin(Entity e, CellPos at);
     void tilemap_stroke_end();
     void tilemap_stroke_cancel();
     TilemapUi tilemap_;
+    // The three tools' sections of the Inspector (tool_sections.cpp): the entries that open one, and when an armed tool is
+    // given up (another selection or tool, Escape, Play).
+    void add_tool_sections(InspectorDrawers& drawers);
+    void update_tool_sections();  // every frame
+    bool open_tool_section(std::string_view id);  // "terrainTool", "foliageTool", "tilemapTool": false for another id
+    void reveal_tool_section(const std::string& bodyId);
+    void declare_terrain_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void declare_foliage_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void declare_tilemap_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    bool tool_section_has_keys(std::string_view section) const;  // the keyboard is on a control of it
+    void foliage_whole(const std::string& command, const std::string& id);
+    void note_foliage_instances();
+    bool tool_applies(ToolKind kind, Entity e);
+    bool tool_armed(ToolKind kind) const;
+    void disarm_tool(ToolKind kind);
+    void arm_tool(ToolKind kind);
+    std::uint32_t other_viewport_tools();
+    void set_terrain_mode(TerrainMode mode);
+    void set_foliage_mode(FoliageMode mode);
+    void set_tilemap_mode(TilemapMode mode);
+    std::shared_ptr<ToolSections> toolSections_;
     // Spline tool (spline_tool.cpp; Panels > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
     // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
     void draw_spline_tool_panel();
@@ -2276,8 +2295,8 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
-         showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
+    bool showAnimation_ = false, showBoneTools_ = false, showScenePaint_ = false,
+         showSplineTool_ = false, showWorldMap_ = false,
          showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showVehicle_ = false;
     VehiclePanelState vehiclePanel_;

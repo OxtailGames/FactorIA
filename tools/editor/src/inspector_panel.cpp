@@ -910,6 +910,7 @@ struct InspectorPanel final : InspectorViewHost {
             prefab_section(ui, host, s.ids.front(), s.playing);
         };
         drawers.add_section(std::move(prefab));
+        ed.add_tool_sections(drawers);
     }
 
     void prefab_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
@@ -1038,6 +1039,7 @@ void Editor::track_inspector() {
         ui.invalidate();
         wake_in(0.0, "inspector");
     }
+    if (shell_->shown("inspector")) reveal_tool_section(p.view.bodyId);
     if (!inspScrollTo_.empty()) {  // the autotest asks for a row low in a long list
         const bool field = inspScrollTo_.find('.') != std::string::npos;
         const std::string wanted = (field ? "insp:label:" : "insp:hdr:") + inspScrollTo_;

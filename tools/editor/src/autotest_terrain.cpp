@@ -139,26 +139,25 @@ void Editor::at_section_T3(AtScript& at) {
         terrain_ = TerrainUi{};
         terrain_.brush = BrushSettings{4.0f, 1.0f, 1.0f};
         terrain_.amount = 0.5f;
-        showTerrainTool_ = true;
-        pendingFocus_ = "Terrain tool";
+        open_panel("inspector");  // the tool is a section of it
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    step(4, [this] { pendingFocus_ = "Terrain tool"; });
-    step(3, [this] { at_check(at_panel_rect("Terrain tool").has_value(), "the Terrain tool panel is on screen"); });
+    step(4, [] {});
+    step(3, [this] { at_check(at_visible("ter:section"), "the Inspector shows the Terrain tool section"); });
     step(2, [this, heights] {
         at_check(heights() != nullptr, "the terrain's heights are loaded");
-        at_check(at_visible("terrain:mode:sculpt") && at_visible("terrain:mode:paint") &&
-                     at_visible("terrain:mode:holes"),
+        at_check(at_visible("ter:mode:sculpt") && at_visible("ter:mode:paint") &&
+                     at_visible("ter:mode:holes"),
                  "the panel lists the Sculpt, Paint and Holes modes");
         at_check(!terrain_tool_active(), "no mode is on yet: the viewport tool is off and the gizmo keeps the clicks");
     });
 
     // ---- Sculpt: a raise stroke
-    click("terrain:mode:sculpt");
+    click("ter:mode:sculpt");
     step(4, [this] {
         at_check(terrain_.mode == TerrainMode::Sculpt && terrain_tool_active(), "Sculpt turns the viewport tool on");
-        at_check(at_visible("terrain:sculpt:raise") && at_visible("terrain:radius") && at_visible("terrain:falloff"),
+        at_check(at_visible("ter:sculpt:raise") && at_visible("ter:radius") && at_visible("ter:falloff"),
                  "the panel shows the sculpt tools and the brush settings");
     });
     step(2, [this, heights, m] {
@@ -222,9 +221,9 @@ void Editor::at_section_T3(AtScript& at) {
     });
 
     // ---- Paint: layer 1
-    click("terrain:mode:paint");
+    click("ter:mode:paint");
     step(4, [this] { at_check(terrain_.mode == TerrainMode::Paint, "the Paint mode is on"); });
-    click("terrain:layer:1");
+    click("ter:layer:1");
     step(3, [this, heights, m] {
         at_check(terrain_.layer == 1, "the second layer is picked in the panel");
         const std::shared_ptr<TerrainHeights> h = heights();
@@ -253,9 +252,9 @@ void Editor::at_section_T3(AtScript& at) {
     });
 
     // ---- Holes: a cut
-    click("terrain:mode:holes");
+    click("ter:mode:holes");
     step(4, [this, heights, m] {
-        at_check(terrain_.mode == TerrainMode::Holes && at_visible("terrain:holes:cut"),
+        at_check(terrain_.mode == TerrainMode::Holes && at_visible("ter:holes:cut"),
                  "the Holes mode shows Cut and Fill");
         const std::shared_ptr<TerrainHeights> h = heights();
         m->before = checksum(*h);
@@ -406,7 +405,6 @@ void Editor::at_section_T3(AtScript& at) {
     // ---- leave the fixture the next sections expect
     step(2, [this, project_file] {
         terrain_ = TerrainUi{};
-        showTerrainTool_ = false;
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         select_id("");
