@@ -197,6 +197,25 @@ TEST_CASE("the Vector panel: with no drawing it offers a new one and asks for no
     CHECK(need.wakeIn < 0.0);
 }
 
+TEST_CASE("the Vector panel: New over a file that is there is another button, and Enter does not press it") {
+    Window window("fa_vector_panel_new", "");
+    std::vector<std::string> made;
+    bool there = false;
+    window.host.create = [&made](const std::string& name, int) { made.push_back(name); };
+    window.host.exists = [&there](const std::string&) { return there; };
+    window.click_on("vec:new");
+    CHECK(window.node("vec:new:create"));
+    CHECK_FALSE(window.node("vec:new:replace"));
+    there = true;
+    window.click_on("vec:new:name");
+    window.press(UiKey::Enter);
+    CHECK(made.empty());
+    CHECK(window.node("vec:new:replace"));
+    CHECK_FALSE(window.node("vec:new:create"));
+    window.click_on("vec:new:replace");
+    CHECK(made == std::vector<std::string>{"art/new"});
+}
+
 TEST_CASE("the Vector panel: a still drawing asks for no frame and no memory, and every control has a role and a name") {
     Window window("fa_vector_panel_still");
     const toolui::FrameNeed need = window.need();

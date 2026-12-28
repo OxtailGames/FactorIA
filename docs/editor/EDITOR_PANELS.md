@@ -225,10 +225,14 @@ panel) and no gesture is running.
   (the grid size and the guides). Grid snaps to a grid of that size in drawing units; Points snaps to the nodes, bounding-box corners and
   centres of the other shapes and to the canvas corners and centre (a point wins over the grid and the guides); Guides are vertical and
   horizontal lines added in **Snap...** by their position. Snapping applies to the Pen, the shape tools, node drags and moving shapes.
-- **Canvas.** The wheel zooms around the pointer, Shift+wheel and a sideways wheel pan, and so do the middle button or Space + left drag.
-  The drawing is drawn as a texture of the visible part (plus a margin, at most 4096 px a side) that is made again when the drawing
-  changes or, after the view stops moving for a few frames, when it no longer covers the view or the zoom changed; while the view moves
-  the old picture is stretched. The status line shows the selection's size, the zoom and the milliseconds the last read and picture took.
+- **Canvas.** A mouse wheel zooms around the pointer; a trackpad pans, and zooms with a pinch or Ctrl/Cmd; the middle button or
+  Space + left drag pan. The picture is a texture of the visible part (plus a margin, at most 4096 px a side), drawn on a thread of its
+  own when the drawing changes or, 0.15 s after the view stops, when it no longer covers the view or the zoom changed; meanwhile the old
+  one is stretched. The status line shows the selection's size, the zoom and the milliseconds of the last read and picture. With nothing
+  selected the arrow keys walk from shape to shape.
+- **Large drawings.** Past 600 elements or 128 KB of SVG the command does not run at every move of a drag: the outlines of what moves
+  are shown and the command runs once, on release. More than 2,000 selected shapes share one box, a shape of a few pixels is outlined as its box,
+  and outlines and anchors stop at a fixed count.
 - **Tools** (left column, shortcut in brackets): Select (V), Node (A), Pen (P), Rectangle (R), Ellipse (O), Line (L) and Shape (S).
   Below them the style new shapes start with (fill, an optional line, its width and, when the project has a style palette in
   `assets.json`, the palette's swatches).
@@ -237,7 +241,7 @@ panel) and no gesture is running.
   shapes it contains, right to left the shapes it only touches; Shift adds and toggles. The selection's box has eight handles (drag to
   scale, Shift keeps the aspect ratio, Alt scales from the centre), a drag outside a corner rotates (Shift snaps to 15 degrees) and a drag
   inside moves (Shift locks to an axis). The arrow keys nudge by 1 drawing unit, with Shift by 10. Moving, scaling and rotating write a
-  `vector.transform` on the selection (the shapes keep their ids and get a `transform`, their nodes are not rewritten). Esc during a drag cancels it and changes nothing.
+  `vector.transform` on the selection (the shapes keep their ids and get a `transform`, their nodes are not rewritten). Esc during a drag, or putting the panel away, cancels it and changes nothing.
 - **Pen.** A click adds a corner, a drag adds a curve node (the out handle follows the mouse, the in handle is its mirror), a click on the
   first node closes the path, Enter or a double click ends an open path, Esc drops it. A click on the end node of an open path continues
   it from there (from its start, the new nodes are added before the first one and the path keeps its direction). A path needs two nodes.
@@ -251,7 +255,7 @@ panel) and no gesture is running.
   angle to 45 degrees). **Shape** drags out one of the `vector.shape` kinds chosen in the tools column (star, gear, polygon, arrow,
   bubble, ribbon) with `parametric: true`: the element keeps `data-fa-shape` and `data-fa-args`, and the inspector shows its parameters
   (points, inner ratio, teeth, sides, tail...) as live fields that call `vector.shape` with `replace`. Editing its nodes makes it a plain path.
-- **Actions.** Rows of buttons above the canvas, each one command and one undo step: **Shapes** (Union, Subtract, Intersect, Exclude =
+- **Actions.** Rows of buttons across the top, each one command and one undo step: **Shapes** (Union, Subtract, Intersect, Exclude =
   `vector.boolean`; Group, Ungroup, Front, Back), **Path** (Offset..., Simplify..., Smooth..., Mirror..., Outline = `vector.stroke_to_path`),
   **Arrange** (Align..., Distribute...) and **Style** (House style = `vector.style`, To palette, Shade... = `vector.shade`). The
   buttons that need numbers open a small popup with the command's own arguments. A button that cannot act (too few shapes selected)
@@ -263,12 +267,14 @@ panel) and no gesture is running.
   transforms of the old and new group so the picture does not change). Elements with no id show their selector in grey; an edit gives
   them an id first (`vector.assign_ids`, in the same undo step), or **Give them ids** names every one.
 - **Inspector** (below the layers): the position and size of the selection (typing moves or scales it), Flip H, Flip V and Rotate 90,
-  fill and stroke (a colour popup, **none**, and, when the project has a palette, its swatches: the exact palette colour is written),
-  stroke width, opacity and fill rule, and the parameters of a parametric shape. A slider previews on the canvas while it is dragged
-  and is one undo step when released; a colour is one step when its popup closes. With several shapes selected it edits them all (the fields show the first one's values).
-- **Keys** (while the panel has the keyboard): V A P R O L S pick the tool, Delete and Backspace delete the selection, Ctrl+A selects
+  fill and stroke (a colour popup with the eyedropper and the project's palette, or **none**; a gradient or pattern of the file is named
+  and kept until a colour replaces it), stroke width, opacity, fill rule and the parameters of a parametric shape. A slider previews on
+  the canvas while it is dragged and is one undo step when released; a colour is one step when its popup closes. With several shapes
+  selected it edits them all (the fields show the first one's values).
+- **Keys** (while the panel has the keyboard: a press on the canvas or a layer gives it; Enter and Esc also end or drop a half-drawn
+  path from the panel's buttons or with the pointer over the canvas): V A P R O L S pick the tool, Delete and Backspace delete the selection, Ctrl+A selects
   everything at the group level, Ctrl+D duplicates (a copy 10 units down and to the right), Ctrl+G and Ctrl+Shift+G group and ungroup,
-  Home fits the view, Esc drops the pen path, then the node selection, then the shape selection, then leaves the group. Ctrl+S saves.
+  Home or F fits the view and = and - zoom, Esc drops the pen path, then the node selection, then the shape selection, then leaves the group. Ctrl+S saves.
 - **Undo and redo** are the editor's (Ctrl+Z, Ctrl+Shift+Z, Edit menu), the same stacks as the Image panel's: each edit is one step, and
   an undo puts the files the edit changed back from a table the panel keeps in memory (so a file written byte for byte is restored
   byte for byte); a step of another drawing, or of an svg layer, opens it first. The stacks hold only a pointer to the step.
@@ -277,6 +283,9 @@ panel) and no gesture is running.
   memory) in about 1 ms, the edit written to the file in about 2.5 ms and a 1024 x 1024 picture of the drawing in about 21 ms. A Debug
   build is ten to twenty times slower. The status line shows the last read and picture times. The hit test, the marquee and the snapping
   use the scene read once per edit (bounds and flattened outlines), not the SVG text.
+  With 20,000 paths (same Mac, Release) a still panel draws no frame, and a frame of a scroll, a zoom or a drag of a node or of 1,000
+  paths takes under 1 ms of CPU; the release of a drag runs its command on the main thread (0.1 to 0.45 s at that size) and the picture
+  follows from its own thread (0.4 to 0.8 s).
 
 ## Sound panel
 

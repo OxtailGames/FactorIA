@@ -1,8 +1,10 @@
 // The canvas of the Vector panel: the picture of the drawing, what is drawn over it (selection, nodes, the pen, guides)
 // and what the pointer and the keyboard do there.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <set>
 #include <tuple>
 #include <unordered_set>
@@ -25,6 +27,7 @@ constexpr double kHit = 6.0;         // how near the pointer has to be, logical 
 constexpr double kBoxHandle = 4.5;   // half the side of a handle of the transform box
 constexpr double kRotateReach = 22;  // how far outside a corner a press still rotates
 constexpr double kStart = 3.0;       // how far the pointer goes before a press is a drag
+constexpr float kTinyShape = 8.0f;   // a shape smaller than this on screen is outlined as its box
 constexpr double kPiD = std::numbers::pi;
 constexpr std::size_t kUploadPerFrame = std::size_t(2) * 1024 * 1024;  // pixels of the picture sent in one frame
 constexpr double kSettle = 0.15;  // seconds the view is still before the picture is drawn again
@@ -81,7 +84,7 @@ struct Ink {
 
     Vec2 at(VecPoint p) const { return paint.transform().to_px(CanvasPoint{p.x, p.y}); }
     // A line that shows on any picture: the colour over a shadow of it.
-    void path(const std::vector<Vec2>& points, Color color, float width = 1.0f, bool shadow = true) const {
+    void path(std::span<const Vec2> points, Color color, float width = 1.0f, bool shadow = true) const {
         if (points.size() < 2) return;
         if (shadow) paint.px_path(points, paint.color(ColorRole::Shadow, 0.8f), width + 2.0f);
         paint.px_path(points, color, width);
@@ -91,8 +94,9 @@ struct Ink {
         paint.px_line(a, b, color, width);
     }
     void quad(const VecRect& r, const Matrix& m, Color color, bool shadow = false) const {
-        path({at(m({r.x0, r.y0})), at(m({r.x1, r.y0})), at(m({r.x1, r.y1})), at(m({r.x0, r.y1})), at(m({r.x0, r.y0}))},
-             color, 1.0f, shadow);
+        const std::array<Vec2, 5> corners{at(m({r.x0, r.y0})), at(m({r.x1, r.y0})), at(m({r.x1, r.y1})),
+                                          at(m({r.x0, r.y1})), at(m({r.x0, r.y0}))};
+        path(corners, color, 1.0f, shadow);
     }
     void circle(Vec2 c, float radius, Color color, float width = 1.0f) const {
         std::vector<Vec2> points;
@@ -189,8 +193,8 @@ struct VectorPanel::Drag {
     Kind kind = Kind::None;
     VecPoint press, current;
     bool moved = false, shiftAtPress = false;
-    bool live = false;           // every move runs the command and the canvas shows its result
-    std::uint64_t revision = 0;  // of the drawing when it began (a gesture that is not live)
+    bool live = false;              // every move runs the command and the canvas shows its result
+    std::uint64_t revision = 0;     // of the drawing when it began (a gesture that is not live)
     std::vector<std::string> refs;  // of Move, Scale and Rotate
     std::unordered_set<int> items;  // the shapes they move, groups opened
     VecRect box;
@@ -226,19 +230,13 @@ struct VectorPanel::Tool final : toolui::CanvasTool {
     }
     bool key(const toolui::FieldInput& in) override { return panel.key(in); }
     bool wants_escape() const override { return panel.wants_escape(); }
-    bool wants_confirm() const override {
-        return panel.drag_busy() || (panel.model_ && panel.model_->pen().active);
-    }
+    bool wants_confirm() const override { return panel.drag_busy() || (panel.model_ && panel.model_->pen().active); }
     std::uint64_t drawn() const override { return panel.drawn_; }
 };
 
 VectorPanel::VectorPanel(PictureStore& pictures, bool threaded)
-    : store_(pictures),
-      shapes_(std::make_unique<Shapes>(*this)),
-      layers_(make_layers()),
-      tool_(std::make_unique<Tool>(*this)),
-      drag_(std::make_unique<Drag>()),
-      renderer_(threaded),
+    : store_(pictures), shapes_(std::make_unique<Shapes>(*this)), layers_(make_layers()),
+      tool_(std::make_unique<Tool>(*this)), drag_(std::make_unique<Drag>()), renderer_(threaded),
       pictures_{ImagePicture(pictures), ImagePicture(pictures)} {}
 
 VectorPanel::~VectorPanel() = default;
@@ -498,10 +496,8 @@ void VectorPanel::underlay(CanvasPainter& paint) {
             const Vec2 p0 = ink.at({shownRegion_.x0 + piece.rect.x * sx, shownRegion_.y0 + piece.rect.y * sy});
             const Vec2 p1 = ink.at({shownRegion_.x0 + (piece.rect.x + piece.rect.w) * sx,
                                     shownRegion_.y0 + (piece.rect.y + piece.rect.h) * sy});
-            paint.px_image({{p0.x, p0.y, p1.x - p0.x, p1.y - p0.y},
-                            piece.view,
-                            {piece.u0, piece.v0},
-                            {piece.u1, piece.v1}});
+            paint.px_image(
+                {{p0.x, p0.y, p1.x - p0.x, p1.y - p0.y}, piece.view, {piece.u0, piece.v0}, {piece.u1, piece.v1}});
         }
     }
     paint.px_border({a.x, a.y, b.x - a.x, b.y - a.y}, paint.color(ColorRole::LineStrong));
@@ -509,8 +505,8 @@ void VectorPanel::underlay(CanvasPainter& paint) {
     if (snap.grid && snap.gridSize > 0 && snap.gridSize * view_.canvas.zoomX >= 5.0) {
         const double g = snap.gridSize;
         const CanvasRect seen = paint.visible();
-        const double x0 = std::max(seen.x, cv.x0), x1 = std::min(seen.right(), cv.x1),
-                     y0 = std::max(seen.y, cv.y0), y1 = std::min(seen.bottom(), cv.y1);
+        const double x0 = std::max(seen.x, cv.x0), x1 = std::min(seen.right(), cv.x1), y0 = std::max(seen.y, cv.y0),
+                     y1 = std::min(seen.bottom(), cv.y1);
         const Color line = paint.color(ColorRole::TextDim, 0.25f);
         // counted, so that a step below the precision of the numbers cannot spin
         const double firstX = std::ceil(x0 / g), firstY = std::ceil(y0 / g);
@@ -545,10 +541,29 @@ void VectorPanel::overlay(CanvasPainter& paint) {
     const bool behind = shownRevision_ != m.revision();  // the picture is not this drawing yet
     std::size_t points = 0;
     std::vector<Vec2> line;
+    // Only what the screen can tell apart is drawn: a shape of a few pixels is its box, and the points of a ring keep
+    // a pixel or more between them.
+    const float step = paint.scale();
+    const auto tiny = [&](const VecRect& r, const Matrix& by) {
+        const Vec2 a = ink.at(by({r.x0, r.y0})), b = ink.at(by({r.x1, r.y1}));
+        return std::max(std::abs(b.x - a.x), std::abs(b.y - a.y)) < kTinyShape * step;
+    };
+
     const auto outline = [&](const VecItem& it, const Matrix& by, Color color) {
+        if (tiny(it.bounds, by)) {
+            points += 5;
+            ink.quad(it.bounds, by, color);
+            return;
+        }
         for (std::size_t r = 0; r < it.rings.size(); ++r) {
             line.clear();
-            for (const VecPoint& p : it.rings[r]) line.push_back(ink.at(by(p)));
+            const std::vector<VecPoint>& ring = it.rings[r];
+            for (std::size_t i = 0; i < ring.size(); ++i) {
+                const Vec2 p = ink.at(by(ring[i]));
+                if (line.empty() || i + 1 == ring.size() ||
+                    std::max(std::abs(p.x - line.back().x), std::abs(p.y - line.back().y)) >= step)
+                    line.push_back(p);
+            }
             if (r < it.ringClosed.size() && it.ringClosed[r] && !line.empty()) line.push_back(line.front());
             points += line.size();
             ink.path(line, color, 1.0f, false);
@@ -564,6 +579,8 @@ void VectorPanel::overlay(CanvasPainter& paint) {
             if (!it.hasBounds) continue;
             const Matrix by = ghost ? d.matrix : Matrix{};
             if (!ghost && !it.bounds.intersects(inView)) continue;
+            // a tiny shape on its way is already drawn as its box by the outlines below
+            if (ghost && !it.isGroup && tiny(it.bounds, by)) continue;
             if (boxes) ink.quad(it.bounds, by, paint.color(ColorRole::SelectedLine, 0.6f));
         }
     }
@@ -596,17 +613,17 @@ void VectorPanel::overlay(CanvasPainter& paint) {
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
                     if (dx == 0 && dy == 0) continue;
-                    ink.anchor(ink.at(by({box.center().x + dx * box.width() * 0.5,
-                                          box.center().y + dy * box.height() * 0.5})),
-                               false, strong);
+                    ink.anchor(
+                        ink.at(by({box.center().x + dx * box.width() * 0.5, box.center().y + dy * box.height() * 0.5})),
+                        false, strong);
                 }
         }
     }
 
     // nodes and handles (Node tool)
     if (view_.tool == VectorTool::Node) {
-        const bool local = !d.live && (d.kind == Drag::Kind::NodeMove || d.kind == Drag::Kind::HandleMove) &&
-                           !d.path.empty();
+        const bool local =
+            !d.live && (d.kind == Drag::Kind::NodeMove || d.kind == Drag::Kind::HandleMove) && !d.path.empty();
         std::set<std::tuple<std::string_view, int, int>> picked;
         for (const VectorNodeRef& n : m.selected_nodes()) picked.emplace(n.shape, n.subpath, n.node);
         int shown = 0;
@@ -680,14 +697,14 @@ void VectorPanel::overlay(CanvasPainter& paint) {
             line.clear();
             for (int i = 0; i <= 48; ++i) {
                 const double t = i * kPiD / 24.0;
-                line.push_back({c.x + r.x * static_cast<float>(std::cos(t)),
-                                c.y + r.y * static_cast<float>(std::sin(t))});
+                line.push_back(
+                    {c.x + r.x * static_cast<float>(std::cos(t)), c.y + r.y * static_cast<float>(std::sin(t))});
             }
             ink.path(line, strong);
         } else if (is_line(view_)) {
             ink.line(a, b, strong);
         } else {
-            ink.path({a, {b.x, a.y}, b, {a.x, b.y}, a}, strong);
+            ink.path(std::array<Vec2, 5>{a, Vec2{b.x, a.y}, b, Vec2{a.x, b.y}, a}, strong);
         }
     }
     if ((d.kind == Drag::Kind::Marquee || d.kind == Drag::Kind::NodeMarquee) && d.moved) {
@@ -847,13 +864,12 @@ void VectorPanel::press(CanvasPoint at, std::uint8_t modifiers, int presses) {
                         const VectorNodeRef ref{it->ref, static_cast<int>(si), static_cast<int>(ni)};
                         if (twice) {  // corner <-> smooth
                             const char* to = vector_node_kind(vn) == VecNodeKind::Corner ? "smooth" : "corner";
-                            host_->edited(m.node_ops(
-                                it->ref,
-                                Json::array({Json::object({{"op", "convert"},
-                                                           {"subpath", static_cast<int>(si)},
-                                                           {"node", static_cast<int>(ni)},
-                                                           {"to", to}})}),
-                                std::string("Make ") + to));
+                            host_->edited(m.node_ops(it->ref,
+                                                     Json::array({Json::object({{"op", "convert"},
+                                                                                {"subpath", static_cast<int>(si)},
+                                                                                {"node", static_cast<int>(ni)},
+                                                                                {"to", to}})}),
+                                                     std::string("Make ") + to));
                             return;
                         }
                         if (shift)
@@ -879,12 +895,13 @@ void VectorPanel::press(CanvasPoint at, std::uint8_t modifiers, int presses) {
                     }
                 }
                 if (best && nearest.distance * z <= kHit * 1.5) {
-                    host_->edited(m.node_ops(best->ref,
-                                             Json::array({Json::object({{"op", "insert"},
-                                                                        {"subpath", nearest.subpath},
-                                                                        {"segment", nearest.segment},
-                                                                        {"t", std::clamp(nearest.t, 1e-3, 1 - 1e-3)}})}),
-                                             "Add node"));
+                    host_->edited(
+                        m.node_ops(best->ref,
+                                   Json::array({Json::object({{"op", "insert"},
+                                                              {"subpath", nearest.subpath},
+                                                              {"segment", nearest.segment},
+                                                              {"t", std::clamp(nearest.t, 1e-3, 1 - 1e-3)}})}),
+                                   "Add node"));
                     m.select_nodes({});
                     return;
                 }
@@ -989,7 +1006,8 @@ void VectorPanel::move(CanvasPoint at) {
             VecPoint p = snapped(f, {});
             const double dx = p.x - d.press.x, dy = p.y - d.press.y;
             if (shift && is_line(view_)) {
-                const double angle = std::round(std::atan2(dy, dx) / (kPiD / 4)) * (kPiD / 4), length = std::hypot(dx, dy);
+                const double angle = std::round(std::atan2(dy, dx) / (kPiD / 4)) * (kPiD / 4),
+                             length = std::hypot(dx, dy);
                 p = {d.press.x + std::cos(angle) * length, d.press.y + std::sin(angle) * length};
             } else if (shift) {
                 const double side = std::max(std::abs(dx), std::abs(dy));
@@ -1051,10 +1069,8 @@ void VectorPanel::move(CanvasPoint at) {
             Json ops = Json::array();
             for (const VectorNodeRef& n : m.selected_nodes())
                 if (n.shape == d.node.shape)
-                    ops.push_back(Json::object({{"op", "move"},
-                                                {"subpath", n.subpath},
-                                                {"node", n.node},
-                                                {"by", Json::array({by.x, by.y})}}));
+                    ops.push_back(Json::object(
+                        {{"op", "move"}, {"subpath", n.subpath}, {"node", n.node}, {"by", Json::array({by.x, by.y})}}));
             node_ops(std::move(ops));
             break;
         }
@@ -1138,9 +1154,7 @@ void VectorPanel::release() {
         case Drag::Kind::Move:
         case Drag::Kind::Scale:
         case Drag::Kind::Rotate: {
-            const char* label = d.kind == Drag::Kind::Move    ? "Move"
-                                : d.kind == Drag::Kind::Scale ? "Scale"
-                                                              : "Rotate";
+            const char* label = d.kind == Drag::Kind::Move ? "Move" : d.kind == Drag::Kind::Scale ? "Scale" : "Rotate";
             if (d.moved && d.live && m.previewing())
                 host_->edited(m.commit_preview(label));
             else if (d.moved && !d.live && d.args.is_object())

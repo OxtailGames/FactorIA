@@ -357,12 +357,16 @@ void VectorPanel::new_drawing(Ui& ui, const VectorHost& host, const std::string&
         view_.newDocSize = static_cast<int>(std::clamp(
             row_field(ui, nodes_, "size", "vec:new:size", "editor.vector.bar.newSize"_k, view_.newDocSize, 1, 8192, 0),
             1.0, 8192.0));
+        // Over a file that is there it is another button, which an agent does not press, and Enter does not do it.
+        const bool taken = !view_.newDocName.empty() && host.exists && host.exists(view_.newDocName);
         note(ui, "path",
-             Text("editor.vector.bar.newPath"_k, Json{{"name", view_.newDocName}, {"size", view_.newDocSize}}));
-        const bool create = push(ui, nodes_, "create", "vec:new:create",
-                                 button_of("editor.vector.bar.create"_k, {}, host.editable && !view_.newDocName.empty(),
-                                           "editor.vector.playingShort"_k));
-        if ((create || typed.submitted) && host.editable && !view_.newDocName.empty() && host.create) {
+             Text(taken ? "editor.vector.bar.taken"_k : "editor.vector.bar.newPath"_k,
+                  Json{{"name", view_.newDocName}, {"size", view_.newDocSize}}));
+        const bool create =
+            push(ui, nodes_, taken ? "replace" : "create", taken ? "vec:new:replace" : "vec:new:create",
+                 button_of(taken ? "editor.vector.bar.replace"_k : "editor.vector.bar.create"_k, {},
+                           host.editable && !view_.newDocName.empty(), "editor.vector.playingShort"_k));
+        if ((create || (typed.submitted && !taken)) && host.editable && !view_.newDocName.empty() && host.create) {
             host.create(view_.newDocName, view_.newDocSize);
             newOpen_.clear();
             ui.invalidate();

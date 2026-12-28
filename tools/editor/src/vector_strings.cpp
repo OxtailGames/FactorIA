@@ -17,6 +17,8 @@ Json bar_strings() {
                 {"newSize", "Size"},
                 {"newPath", "assets/{name}.svg, viewBox 0 0 {size} {size}"},
                 {"create", "Create"},
+                {"replace", "Replace"},
+                {"taken", "assets/{name}.svg exists: Replace writes an empty drawing over it."},
                 {"save", "Save"},
                 {"saveBake", "Save + bake"},
                 {"saveTip", "Write the drawing to its file (Ctrl/Cmd+S)."},

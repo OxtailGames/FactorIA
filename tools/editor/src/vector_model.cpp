@@ -3,6 +3,7 @@
 #include "vector_model.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -303,9 +304,9 @@ bool VectorModel::load_from_disk() {
         std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& r) { return index_of(r) < 0; }),
         selection_.end());
     if (!context_.empty() && index_of(context_) < 0) context_.clear();
-    nodeSel_.erase(std::remove_if(nodeSel_.begin(), nodeSel_.end(),
-                                  [&](const VectorNodeRef& n) { return index_of(n.shape) < 0; }),
-                   nodeSel_.end());
+    nodeSel_.erase(
+        std::remove_if(nodeSel_.begin(), nodeSel_.end(), [&](const VectorNodeRef& n) { return index_of(n.shape) < 0; }),
+        nodeSel_.end());
     stamp_ = compute_stamp();
     return true;
 }
@@ -1035,75 +1036,89 @@ struct SnapHit {
 
 }  // namespace
 
-VecPoint VectorModel::snap_point(VecPoint p, double tolerance, const std::vector<std::string>& exclude,
-                                 VectorSnapKind* kind) const {
-    if (kind) *kind = VectorSnapKind::None;
+void VectorModel::snap_points(std::span<const VecPoint> points, double tolerance,
+                              const std::vector<std::string>& exclude, VecPoint* out, VectorSnapKind* kinds) const {
+    const std::size_t count = points.size();
+    for (std::size_t q = 0; q < count; ++q) {
+        out[q] = points[q];
+        kinds[q] = VectorSnapKind::None;
+    }
     // the points: nodes and corners of the shapes that stay where they are, and the canvas
     if (snapping.points) {
         std::vector<char> skip(scene_.items.size(), 0);
         for (const std::string& r : exclude)
             if (int i = index_of(r); i >= 0) skip[std::size_t(i)] = 1;
-        double best = tolerance;
-        bool found = false;
-        VecPoint hit;
-        auto offer = [&](VecPoint c) {
-            const double d = dist(p, c);
-            if (d <= best) {
-                best = d;
-                hit = c;
-                found = true;
+        std::vector<double> best(count, tolerance);
+        const auto offer = [&](std::size_t q, VecPoint c) {
+            const double d = dist(points[q], c);
+            if (d <= best[q]) {
+                best[q] = d;
+                out[q] = c;
+                kinds[q] = VectorSnapKind::Point;
             }
         };
         const VecRect cv = scene_.canvas;
-        for (VecPoint c : {VecPoint{cv.x0, cv.y0}, VecPoint{cv.x1, cv.y0}, VecPoint{cv.x0, cv.y1},
-                           VecPoint{cv.x1, cv.y1}, cv.center()})
-            offer(c);
+        for (std::size_t q = 0; q < count; ++q)
+            for (VecPoint c : {VecPoint{cv.x0, cv.y0}, VecPoint{cv.x1, cv.y0}, VecPoint{cv.x0, cv.y1},
+                               VecPoint{cv.x1, cv.y1}, cv.center()})
+                offer(q, c);
         for (const VecItem& it : scene_.items) {
             bool skipped = skip[std::size_t(it.index)] != 0;
             for (int a = it.parent; !skipped && a >= 0; a = scene_.items[std::size_t(a)].parent)
                 skipped = skip[std::size_t(a)] != 0;
             if (skipped || it.isGroup || !it.hasBounds || it.hidden || it.hiddenByAncestor) continue;
             const VecRect b = it.bounds;
-            if (p.x < b.x0 - tolerance || p.x > b.x1 + tolerance || p.y < b.y0 - tolerance || p.y > b.y1 + tolerance)
-                continue;
-            for (const VecSubpath& s : it.nodes)
-                for (const VecNode& n : s.nodes) offer(n.p);
-            for (VecPoint c :
-                 {VecPoint{b.x0, b.y0}, VecPoint{b.x1, b.y0}, VecPoint{b.x0, b.y1}, VecPoint{b.x1, b.y1}, b.center()})
-                offer(c);
-        }
-        if (found) {
-            if (kind) *kind = VectorSnapKind::Point;
-            return hit;
-        }
-    }
-    VecPoint out = p;
-    VectorSnapKind k = VectorSnapKind::None;
-    auto axis = [&](double v, const std::vector<double>& guides, double& result) {
-        double best = tolerance;
-        bool got = false;
-        VectorSnapKind kk = VectorSnapKind::None;
-        if (snapping.guides)
-            for (double g : guides)
-                if (std::abs(v - g) <= best) {
-                    best = std::abs(v - g);
-                    result = g;
-                    got = true;
-                    kk = VectorSnapKind::Guide;
-                }
-        if (snapping.grid && snapping.gridSize > 1e-9) {
-            const double g = std::round(v / snapping.gridSize) * snapping.gridSize;
-            if (std::abs(v - g) <= best) {
-                result = g;
-                got = true;
-                kk = VectorSnapKind::Grid;
+            for (std::size_t q = 0; q < count; ++q) {
+                const VecPoint p = points[q];
+                if (p.x < b.x0 - tolerance || p.x > b.x1 + tolerance || p.y < b.y0 - tolerance ||
+                    p.y > b.y1 + tolerance)
+                    continue;
+                for (const VecSubpath& s : it.nodes)
+                    for (const VecNode& n : s.nodes) offer(q, n.p);
+                for (VecPoint c : {VecPoint{b.x0, b.y0}, VecPoint{b.x1, b.y0}, VecPoint{b.x0, b.y1},
+                                   VecPoint{b.x1, b.y1}, b.center()})
+                    offer(q, c);
             }
         }
-        if (got && k == VectorSnapKind::None) k = kk;
-        return got;
-    };
-    axis(p.x, guidesX, out.x);
-    axis(p.y, guidesY, out.y);
+    }
+    // what no point of the drawing took: guides and grid, each axis on its own
+    for (std::size_t q = 0; q < count; ++q) {
+        if (kinds[q] == VectorSnapKind::Point) continue;
+        const VecPoint p = points[q];
+        VectorSnapKind k = VectorSnapKind::None;
+        auto axis = [&](double v, const std::vector<double>& guides, double& result) {
+            double best = tolerance;
+            bool got = false;
+            VectorSnapKind kk = VectorSnapKind::None;
+            if (snapping.guides)
+                for (double g : guides)
+                    if (std::abs(v - g) <= best) {
+                        best = std::abs(v - g);
+                        result = g;
+                        got = true;
+                        kk = VectorSnapKind::Guide;
+                    }
+            if (snapping.grid && snapping.gridSize > 1e-9) {
+                const double g = std::round(v / snapping.gridSize) * snapping.gridSize;
+                if (std::abs(v - g) <= best) {
+                    result = g;
+                    got = true;
+                    kk = VectorSnapKind::Grid;
+                }
+            }
+            if (got && k == VectorSnapKind::None) k = kk;
+        };
+        axis(p.x, guidesX, out[q].x);
+        axis(p.y, guidesY, out[q].y);
+        kinds[q] = k;
+    }
+}
+
+VecPoint VectorModel::snap_point(VecPoint p, double tolerance, const std::vector<std::string>& exclude,
+                                 VectorSnapKind* kind) const {
+    VecPoint out;
+    VectorSnapKind k = VectorSnapKind::None;
+    snap_points(std::span<const VecPoint>(&p, 1), tolerance, exclude, &out, &k);
     if (kind) *kind = k;
     return out;
 }
@@ -1115,27 +1130,31 @@ VecPoint VectorModel::snap_move(const VecRect& box, VecPoint delta, double toler
     VecPoint corr{0, 0};
     const VecPoint c = box.center();
     const double xs[3] = {box.x0, c.x, box.x1}, ys[3] = {box.y0, c.y, box.y1};
+    std::array<VecPoint, 9> from, to;
+    std::array<VectorSnapKind, 9> kinds;
+    std::size_t n = 0;
     for (double x : xs)
-        for (double y : ys) {
-            const VecPoint q{x + delta.x, y + delta.y};
-            VectorSnapKind kind;
-            const VecPoint s = snap_point(q, tolerance, exclude, &kind);
-            if (kind == VectorSnapKind::None) continue;
-            const double dx = s.x - q.x, dy = s.y - q.y;
-            if (std::abs(dx) <= tolerance && std::abs(dx) < bestX &&
-                (kind == VectorSnapKind::Point || std::abs(dx) > 0 || s.x == q.x)) {
-                if (kind == VectorSnapKind::Point || std::abs(dx) > 0) {
-                    bestX = std::abs(dx);
-                    corr.x = dx;
-                }
-            }
-            if (std::abs(dy) <= tolerance && std::abs(dy) < bestY) {
-                if (kind == VectorSnapKind::Point || std::abs(dy) > 0) {
-                    bestY = std::abs(dy);
-                    corr.y = dy;
-                }
+        for (double y : ys) from[n++] = {x + delta.x, y + delta.y};
+    snap_points(from, tolerance, exclude, to.data(), kinds.data());
+    for (std::size_t i = 0; i < from.size(); ++i) {
+        const VecPoint q = from[i], s = to[i];
+        const VectorSnapKind kind = kinds[i];
+        if (kind == VectorSnapKind::None) continue;
+        const double dx = s.x - q.x, dy = s.y - q.y;
+        if (std::abs(dx) <= tolerance && std::abs(dx) < bestX &&
+            (kind == VectorSnapKind::Point || std::abs(dx) > 0 || s.x == q.x)) {
+            if (kind == VectorSnapKind::Point || std::abs(dx) > 0) {
+                bestX = std::abs(dx);
+                corr.x = dx;
             }
         }
+        if (std::abs(dy) <= tolerance && std::abs(dy) < bestY) {
+            if (kind == VectorSnapKind::Point || std::abs(dy) > 0) {
+                bestY = std::abs(dy);
+                corr.y = dy;
+            }
+        }
+    }
     return {delta.x + corr.x, delta.y + corr.y};
 }
 

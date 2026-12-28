@@ -764,7 +764,7 @@ TEST_CASE("canvas: a tool is told the modifiers held before each movement of its
     for (int bits : tool.held) CHECK(bits >= 0);
 }
 
-TEST_CASE("canvas: a tool that waits to be confirmed is given Enter; else Enter on the canvas is a press of it") {
+TEST_CASE("canvas: a tool that waits to be confirmed is given Enter from under the pointer") {
     struct Path final : CanvasTool {
         bool open = false;
         int enters = 0;
@@ -780,6 +780,10 @@ TEST_CASE("canvas: a tool that waits to be confirmed is given Enter; else Enter 
     Board board(grid_model(1, 1));
     board.props.tool = &tool;
     board.start();
+    // as in the editor's window: a press gives the canvas no keyboard
+    InputSettings settings = board.stage->ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    board.stage->ui.set_input_settings(settings);
     board.click(board.px(200, 200));
     board.stage->press(UiKey::Enter);
     CHECK(tool.enters == 0);

@@ -1,7 +1,9 @@
 // The Editor's side of the Vector panel: its model and textures, what the panel asks of the editor (VectorHost) and the
 // entries of the Undo stack.
 #include <algorithm>
+#include <filesystem>
 #include <set>
+#include <system_error>
 
 #include "editor_internal.h"
 #include "fa/platform/app.h"
@@ -54,6 +56,11 @@ VectorHost Editor::vector_host() {
     };
     h.open = [this](const std::string& rel) { open_vector_document(rel); };
     h.create = [this](const std::string& name, int size) { create_vector_document(name, size); };
+    h.exists = [this](const std::string& name) {
+        std::error_code ec;
+        const std::string path = projectDir_ + "/assets/" + name + ".svg";
+        return std::filesystem::exists(std::filesystem::path(std::u8string(path.begin(), path.end())), ec);
+    };
     h.notify = [this](const std::string& message, int level) { notify(message, level); };
     h.edited = [this](const VectorEditOutcome& out) { vector_edited(out); };
     h.save = [this] { vector_save(); };

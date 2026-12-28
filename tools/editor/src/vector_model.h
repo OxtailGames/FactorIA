@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -258,6 +259,10 @@ public:
     std::string step_layer(int id) const;
 
 private:
+    // snap_point for several points at once: the drawing is walked once for all of them.
+    void snap_points(std::span<const VecPoint> points, double tolerance, const std::vector<std::string>& exclude,
+                     VecPoint* out, VectorSnapKind* kinds) const;
+
     bool load_from_disk();
     void load_palette();
     bool read_text(std::string& svg, std::string& why);

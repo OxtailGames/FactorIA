@@ -350,6 +350,7 @@ constexpr Rule kRules[] = {
     {"vec:*", nullptr},
     {"vec:node:delete", nullptr},
     {"vec:reload", kDiscard},
+    {"vec:new:replace", kReplace},
     {"vehicle:*", nullptr},
     {"vehicle:discard**", kDiscard},
     {"wall:*", nullptr},
