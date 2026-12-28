@@ -59,6 +59,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_session.h"
 #include "fa/toolui/drag.h"
+#include "fa/toolui/widgets/lists.h"
 #include "fa/toolui/widgets/menus.h"
 #include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
@@ -284,6 +285,8 @@ struct VehiclePanelState {
     Json report;                                // of reportOf, in reportScene
     std::string reportOf, reportScene;
 };
+
+enum class AiAnswer : std::uint8_t;
 
 class Editor {
 public:
@@ -635,7 +638,15 @@ public:
     bool audio_view_shown();
     void start_validation();  // project.validate in the background
     void take_validation();
-    void draw_ai_panel();
+    // The AI Assistant (ai_editor.cpp, ai_panel_view.cpp).
+    struct AiDock& ai_dock();
+    void declare_ai_panel();
+    void update_ai_panel();
+    void track_ai();
+    struct AiPanelHost ai_panel_host();
+    std::size_t ai_panel_signature();
+    std::optional<toolui::Thumbnail> ai_picture(const std::string& path, bool large);
+    void ai_answer_card(std::uint64_t id, AiAnswer answer);
     void draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::ProviderStatus>& status);
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
     // AI settings window (ai_settings.cpp; AI > AI Settings... and AI > Roles...): a Roles tab (the provider and model of each role),
@@ -1736,8 +1747,6 @@ public:
     void draw_project_dialog();
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
-    void text_menu(const std::string& text, bool readOnly);
-    void message_text(const char* id, std::string& text, const ImVec4* color = nullptr);
     void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
@@ -1924,8 +1933,6 @@ public:
     void ai_review_next();  // starts the next reviewer of the job
     void ai_review_tick();  // every frame: takes a finished reviewer's report in, starts the next one
     void ai_review_abort(const std::string& why);
-    void draw_ai_review_row(bool gameRuns);         // the buttons under the message box
-    void draw_ai_reviews_window();                  // past reviews, scores, the report and "Send to orchestrator"
     void ai_review_send(const ai::Review& review);  // posts a review to an orchestrator chat as a user message
     // Everything about "is it still working": called every frame while a run is on (ai_panel.cpp).
     void ai_watchdog_tick(AiRun& run);
@@ -1977,8 +1984,6 @@ public:
     void ai_revert_request(const std::string& chatId,
                            int item);  // opens the confirm dialog for a Run (Revert) or Revert (Undo revert) item
     void draw_ai_revert_dialog();
-    void draw_ai_run_item(ChatItem& c, AiChat& chat,
-                          int index);  // a Run / Revert item of the transcript, with its button
     void ai_revert_apply(bool includeShared);
     void ai_remember_scene(const std::string& checkpointId, bool dirty);  // the world as it is now, for ai_revert_apply
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
@@ -1987,16 +1992,14 @@ public:
     void ai_add_pending(Result<ChatAttachment> attached);
     void ai_paste_image();  // clipboard picture -> pending attachment (does nothing without one)
     std::shared_ptr<CommandRegistry> make_proxy_registry(AiRun& run);
-    // Paid asset calls that wait for the user's yes (ai_asset_approval.h): the cards of `chat` under its transcript. `height` is
-    // the room reserved for them (ai_asset_cards_height); the answers go to the waiting agent thread.
-    float ai_asset_cards_height(const AiChat& chat, float availableY);
-    void draw_ai_asset_cards(AiChat& chat, float height);
+    // Paid asset calls that wait for the user's yes (ai_asset_approval.h): asked in the conversation of their chat.
     void ai_asset_notify_other_chats();  // a card in a chat that is not in front: tell the user once
     MainThreadQueue& queue() { return queue_; }
     // True while any chat's run is going: an agent thread, or the wait for a delegated worker whose orchestrator turn already
     // ended.
     bool ai_running() const;
-    bool ai_blocks_play();  // in edit mode while the assistant works: true (and says why), Play / Step must wait
+    bool ai_streaming() const;  // a run's text is coming in
+    bool ai_blocks_play();      // in edit mode while the assistant works: true (and says why), Play / Step must wait
     const std::vector<ChatItem>& chat() const { return chat_.current().items; }  // transcript of the active chat
 
     // autotest
@@ -2500,7 +2503,8 @@ public:
     std::unordered_map<std::string, ImageSizeEntry> imageSizes_;
 
     // console
-    std::shared_ptr<class LogPanel> log_;  // what the toolkit's Log remembers (log_panel.cpp)
+    std::shared_ptr<class LogPanel> log_;    // what the toolkit's Log remembers (log_panel.cpp)
+    std::shared_ptr<struct AiDock> aiDock_;  // the AI Assistant panel and what it shows (ai_editor.h)
 
     // validation / docs
     std::shared_ptr<struct ConsoleViews> views_;  // the Console's tabs, the plays' view and the validation report
@@ -2765,11 +2769,7 @@ public:
     bool aiReviewDirty_ = true;
     std::string aiReviewSelected_;  // id of the review whose report the window shows
     LimitsByProvider aiLimits_;     // plan windows reported since the editor started, shared by every tab
-    int aiTabForce_ = 0;            // frames left to force the active tab (a tab opened/closed by code)
-    bool aiHistoryOpen_ = false;    // request to open the History popup this frame
-    std::vector<ChatHistoryEntry> aiHistory_;
-    std::string aiHistoryDelete_;  // History row waiting for the second click on its Delete
-    bool aiRolesOpen_ = false;     // request to restart the role edits from the loaded config this frame
+    bool aiRolesOpen_ = false;      // request to restart the role edits from the loaded config this frame
     std::optional<ai::AiConfig>
         aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles tab showed): an edit is a row that differs from it
     bool aiRolesKeepEdits_ =

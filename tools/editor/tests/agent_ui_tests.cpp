@@ -662,10 +662,29 @@ TEST_CASE("editor.ui.list: a list of 100,000 rows answers from what is on screen
     CHECK(best < 50.0);  // the budget is 2 ms (a Release build); this is a safety net for a loaded Debug one
 }
 
+TEST_CASE("editor.ui.type: Enter never sends to an AI, by whatever id its box is addressed") {
+    Editor_ e;
+    std::string value;
+    int submitted = 0;
+    e.host.declare = [&](toolui::Ui& ui) {
+        const toolui::TextFieldResult r =
+            toolui::text_field(ui, "name", {.name = toolui::literal_text("Message"), .value = value});
+        value = r.value;
+        if (r.submitted) ++submitted;
+    };
+    e.host.aliases["ai:input"] = "editor/name";  // the AI Assistant's box is a node with that name too
+    e.host.next_frame();
+    CHECK(has(e.refused("editor.ui.type", {{"id", "editor/name"}, {"text", "hi\n"}}), "the person sends it"));
+    CHECK(has(e.refused("editor.ui.set", {{"id", "editor/name"}, {"value", "hi"}}), "typed into, not set"));
+    CHECK(submitted == 0);
+    e.ok("editor.ui.type", {{"id", "editor/name"}, {"text", "hi"}});
+    CHECK(value == "hi");
+}
+
 TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     for (const char* name :
          {"insp:add", "insp:delete-component", "tree:delete me", "toolbar:panels", "a3:delete", "mod:paint:remove",
-          "aiset:project:replace-cancel", "send:cancel", "ai:input", "menu:save", "img:layer:remove"}) {
+          "aiset:project:replace-cancel", "send:cancel", "ai:input", "ai:jump", "menu:save", "img:layer:remove"}) {
         CAPTURE(name);
         CHECK_FALSE(agent_access(name).person);
     }
@@ -677,6 +696,17 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     }
     for (const char* name : {"share:settings:mode",
                              "ai:lock:release:scenes",
+                             "ai:approve:yes",
+                             "ai:approve:all",
+                             "ai:approve:cancel",
+                             "ai:revert",
+                             "ai:undo-revert",
+                             "ai:run",
+                             "ai:stop",
+                             "ai:stuck:stop",
+                             "ai:review:start",
+                             "ai:review:send",
+                             "ai:message",
                              "ai:roles:save",
                              "trust:record",
                              "setup:install",
@@ -711,6 +741,17 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CHECK(agent_access(name).need == Capability::WriteAnywhere);
     }
     CHECK(agent_node_access("editor/status/ask.results/ask", {}, false, false).person);
+    // The way out of a question is anybody's; saying no to a paid call, or closing a chat, is the person's.
+    CHECK_FALSE(agent_node_access("editor/ask/buttons/cancel", {}, true, false).person);
+    CHECK_FALSE(agent_node_access("editor/ask/close", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one/close", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/aireview/body/content/count", {}, false, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/area/ai/aireview/body/content/focus", {}, false, false).person);
+    CHECK_FALSE(
+        agent_node_access("editor/dock/panel/ai/area/ai/aireview/buttons/cancel", "ai:review:cancel", true, false)
+            .person);
     CHECK(agent_node_access("editor/status/ask.results/a:editor.quit", {}, false, false).person);
     CHECK_FALSE(agent_node_access("editor/status/ask.results/o:scenes/main", {}, false, false).person);
     CHECK_FALSE(agent_node_access("editor/panelsList/find.results/rows/o:ai/mark", {}, true, false).person);

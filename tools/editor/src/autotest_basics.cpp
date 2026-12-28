@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <memory>
 
+#include "ai_editor.h"
 #include "ai_project_edit.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
@@ -461,19 +462,32 @@ void Editor::at_section_D(AtScript& at) {
 void Editor::at_section_E(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------------------------------- E. Ctrl+V into the AI Assistant input
-    // sokol_app turns Ctrl+V into a CLIPBOARD_PASTED event (only with the clipboard enabled); the editor's ImGui backend
-    // then presses Ctrl+V for ImGui, which pastes the clipboard's text into the focused box.
+    // sokol_app sends the V key and then CLIPBOARD_PASTED. The toolkit pastes on the first, ImGui on the second, and a box
+    // takes the text once.
     static const char* kPasted = "A 3D tower game.\nThree levels.";
     click("ai:input");
     step(4, [this] {
         chat_.current().input.clear();
         clipboard_set_text(kPasted);
+#if defined(__APPLE__)
+        constexpr int kModifierKey = SAPP_KEYCODE_LEFT_SUPER;
+        atMods_ = SAPP_MODIFIER_SUPER;
+#else
+        constexpr int kModifierKey = SAPP_KEYCODE_LEFT_CONTROL;
+        atMods_ = SAPP_MODIFIER_CTRL;
+#endif
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, kModifierKey);
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V);
         sapp_event ev{};
         ev.type = SAPP_EVENTTYPE_CLIPBOARD_PASTED;
         on_event(&ev);
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V);
+        atMods_ = 0;
+        inject_key(SAPP_EVENTTYPE_KEY_UP, kModifierKey);
     });
     step(2, [this] {
-        at_check(chat_.current().input == kPasted, "Ctrl+V pastes the clipboard's text into the AI Assistant input");
+        at_check(chat_.current().input == kPasted,
+                 "Ctrl+V pastes the clipboard's text into the AI Assistant input, once");
         chat_.current().input.clear();
         focus_window("###Viewport");
     });
@@ -501,7 +515,7 @@ void Editor::at_section_F(AtScript& at) {
     click("textmenu:Cut");
     step(2, [this] {
         at_check(chat_.current().input.empty(), "right-click > Select all, then Cut, empties the AI Assistant input");
-        const char* clip = ImGui::GetClipboardText();
+        const char* clip = clipboard_get_text();
         at_check(clip && std::string(clip) == kLong, "Cut puts the text on the clipboard");
     });
     rclick("ai:input");
@@ -509,93 +523,87 @@ void Editor::at_section_F(AtScript& at) {
     step(2, [this] {
         at_check(chat_.current().input == kLong, "right-click > Paste puts the clipboard's text back");
         chat_.current().input.clear();
+        chat_.clear();  // the reply alone: Select all takes the whole conversation
         ChatItem reply;
         reply.kind = ChatItem::Kind::Assistant;
         reply.text = "Copy this reply.";
         chat_.current().items.push_back(reply);
-        chat_.current().scrollDown = true;
     });
     rclick("ai:message");
     click("textmenu:Select all");
     rclick("ai:message");
     click("textmenu:Copy");
     step(2, [this] {
-        const char* clip = ImGui::GetClipboardText();
-        at_check(clip && std::string(clip) == "Copy this reply.",
+        const char* clip = clipboard_get_text();
+        at_check(clip && std::string(clip) == "Assistant\n\nCopy this reply.",  // a conversation copy names who spoke
                  "an assistant message can be selected and copied (right-click > Select all, Copy)");
         chat_.current().items.pop_back();
     });
 
     // New output is followed only at the bottom: scrolled up to read, the transcript stays put and "Jump to latest" goes back.
-    auto transcript = [] {
-        for (ImGuiWindow* w : GImGui->Windows)
-            if (std::strstr(w->Name, "AI Assistant/##chat_") && !std::strstr(w->Name, "##jump") && w->Active) return w;
-        return static_cast<ImGuiWindow*>(nullptr);
+    // The wheel over the conversation: the person scrolling up to read.
+    auto wheel_up = [this] {
+        sapp_event ev{};
+        ev.type = SAPP_EVENTTYPE_MOUSE_SCROLL;
+        const Vec2 at = at_widget("ai:message");
+        ev.mouse_x = at.x * dpi_;
+        ev.mouse_y = at.y * dpi_;
+        ev.scroll_y = 40.0f;
+        on_event(&ev);
     };
-    auto items0 = std::make_shared<std::size_t>();
-    step(2, [this, items0] {
-        *items0 = chat_.current().items.size();
-        for (int i = 0; i < 80; ++i) {
-            ChatItem it;
-            it.kind = ChatItem::Kind::Info;
-            it.text = "line " + std::to_string(i);
-            chat_.current().items.push_back(it);
-        }
-        chat_.current().forceScroll = true;
-    });
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->ScrollMax.y > 0 && w->Scroll.y >= w->ScrollMax.y - 4,
-                 "the AI transcript scrolls to the bottom");
-        if (w) ImGui::SetScrollY(w, 0);  // the user scrolls up to read
-    });
-    step(3, [this] {
+    auto following = [this] { return aiDock_ && aiDock_->panel.transcript().following(); };
+    auto add_line = [this](const std::string& text) {
         ChatItem it;
         it.kind = ChatItem::Kind::Info;
-        it.text = "new output while reading";
+        it.text = text;
         chat_.current().items.push_back(it);
-        chat_.current().scrollDown = true;
+    };
+    auto items0 = std::make_shared<std::size_t>();
+    step(2, [this, items0, add_line] {
+        *items0 = chat_.current().items.size();
+        for (int i = 0; i < 80; ++i) add_line("line " + std::to_string(i));
+        ChatItem reply;
+        reply.kind = ChatItem::Kind::Assistant;
+        reply.text = "The last reply.";
+        chat_.current().items.push_back(reply);
+        chat_.current().forceScroll = true;
     });
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y < 1, "new output does not move a transcript the user scrolled up");
+    step(3, [this, following] {
+        at_check(following() && at_shown("ai:message"), "the AI transcript scrolls to the bottom");
+    });
+    step(1, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("ai:message")); });
+    step(3, wheel_up);  // the user scrolls up to read
+    step(3, [add_line] { add_line("new output while reading"); });
+    step(3, [this, following] {
+        at_check(!following() && at_visible("ai:jump"), "new output does not move a transcript the user scrolled up");
     });
     snap("editor_ai_jump_latest.png");
     click("ai:jump");
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y >= w->ScrollMax.y - 4, "Jump to latest goes back to the bottom");
+    step(3, [this, following] {
+        at_check(following() && !at_visible("ai:jump"), "Jump to latest goes back to the bottom");
     });
-    step(2, [this] {
-        ChatItem it;
-        it.kind = ChatItem::Kind::Info;
-        it.text = "followed again";
-        chat_.current().items.push_back(it);
-        chat_.current().scrollDown = true;
-    });
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y >= w->ScrollMax.y - 4, "at the bottom again, new output is followed");
-    });
+    step(2, [add_line] { add_line("followed again"); });
+    step(3, [this, following] { at_check(following(), "at the bottom again, new output is followed"); });
     // The grip above the message box makes it taller.
     auto grip = std::make_shared<Vec2>();
+    auto before = std::make_shared<float>();
+    step(2, [this] { aiInputH_ = 0; });
     step(2, [this, grip] {
-        aiInputH_ = 0;
         *grip = at_widget("ai:input:grip");
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, *grip);
     });
-    step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, *grip); });
+    step(2, [this, grip, before] {
+        *before = at_widget("ai:input").y;
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, *grip);
+    });
     step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{grip->x, grip->y - 40}); });
     step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{grip->x, grip->y - 80}); });
     step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{grip->x, grip->y - 80}); });
     snap("editor_ai_input_tall.png");
-    step(2, [this, items0, transcript] {
-        const float def = ImGui::GetTextLineHeight() * 3.4f + 8;
-        at_check(aiInputH_ > def + 40,
+    step(2, [this, items0, following, before] {
+        at_check(aiInputH_ > 60.0f && at_widget("ai:input").y < *before - 10.0f,
                  "dragging the grip up makes the AI message box taller (" + std::to_string(aiInputH_) + ")");
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y >= w->ScrollMax.y - 4,
-                 "a transcript at the bottom stays at the bottom while the box grows");
+        at_check(following(), "a transcript at the bottom stays at the bottom while the box grows");
         aiInputH_ = 0;
         chat_.current().items.resize(*items0);
         focus_window("###Viewport");

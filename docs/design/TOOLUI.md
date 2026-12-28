@@ -457,7 +457,7 @@ panel that is ported, comes or goes changes both.
 | Inspector | toolkit panel | always at hand |
 | Console | toolkit panel | always at hand |
 | Project | toolkit panel | always at hand |
-| AI Assistant | ImGui panel | always at hand |
+| AI Assistant | toolkit panel | always at hand |
 | Engine Feedback | ImGui panel | Help |
 | Profiler | ImGui panel | try and publish |
 | Animation | ImGui panel | opens with its file or the selection |
@@ -503,7 +503,7 @@ panel that is ported, comes or goes changes both.
 | Documentation | ImGui window | Help |
 | Audio | toolkit view | Log |
 | Validation report | toolkit view | Log |
-| AI reviews | ImGui window | Play sessions |
+| AI reviews | toolkit view | AI Assistant |
 | Play on phone | ImGui window | Devices |
 | Art check | ImGui window | Image |
 | Animation sheets | ImGui window | Animation |

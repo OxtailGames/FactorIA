@@ -15,7 +15,6 @@
 #include <ctime>
 
 #include "editor_internal.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 
@@ -27,15 +26,6 @@ std::string score_text(double score) {
     std::snprintf(buf, sizeof buf, "%.1f", score);
     return buf;
 }
-
-ImVec4 score_color(double score) {
-    if (score < 0) return ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-    if (score >= 7) return ImVec4(0.55f, 0.9f, 0.55f, 1);
-    if (score >= 5) return ImVec4(1, 0.85f, 0.4f, 1);
-    return ImVec4(1, 0.55f, 0.45f, 1);
-}
-
-const char* kind_label(const std::string& role) { return role == ai::kRoleArtCritic ? "art" : "game"; }
 
 }  // namespace
 
@@ -67,7 +57,7 @@ void Editor::ai_review_request(const std::string& kind, int count, const std::st
     AiChat& chat =
         chat_.add(static_cast<i64>(std::time(nullptr)));  // its own tab: the orchestrator's chat is not touched
     chat.title = kind == "art" ? "Art critique" : "Game review";
-    aiTabForce_ = 2;
+    aiReviewsShown_ = false;  // its conversation, until there is a report
     aiReview_ = AiReviewJob{};
     aiReview_.active = true;
     aiReview_.kind = kind;
@@ -197,118 +187,12 @@ void Editor::ai_review_tick() {
         return;
     }
     aiReview_.active = false;
-    aiReviewsShown_ = true;  // the report, with its "Send to orchestrator" button
-    notify(std::string(aiReview_.kind == "art" ? "Art critique" : "Game review") + " ready.", 0);
-}
-
-void Editor::draw_ai_review_row(bool gameRuns) {
-    const bool busy = ai_run_count() >= ai_max_runs() || aiReview_.active;
-    bool artOff = false,
-         gameOff = false;  // the critic / reviewer role is turned off: the review runs on the Orchestrator's model
-    if (!ai_with_project_config([&](const ai::AiConfig& cfg) {
-            artOff = !cfg.role_enabled(ai::kRoleArtCritic);
-            gameOff = !cfg.role_enabled(ai::kRoleReviewer);
-        })) {
-        std::lock_guard<std::mutex> lock(aiMu_);
-        artOff = !aiConfig_.role_enabled(ai::kRoleArtCritic);
-        gameOff = !aiConfig_.role_enabled(ai::kRoleReviewer);
-    }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Review:");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy || gameRuns);
-    constexpr const char* kConfirm = "Start a review?##aireview";
-    if (ImGui::Button("Art critique")) {
-        aiReviewAsk_ = "art";
-        ImGui::OpenPopup(kConfirm);
-    }
-    at_track("ai:review:art", !(busy || gameRuns));
-    ImGui::SetItemTooltip(
-        "Read-only art critics look at the game (screenshots of every scene) and score its art from 0 to 10.\n"
-        "They cannot change anything. It asks before it starts, and costs tokens.%s",
-        artOff ? "\nThe Art critic role is off: it runs on the Orchestrator's provider and model." : "");
-    ImGui::SameLine();
-    if (ImGui::Button("Game review")) {
-        aiReviewAsk_ = "game";
-        ImGui::OpenPopup(kConfirm);
-    }
-    at_track("ai:review:game", !(busy || gameRuns));
-    ImGui::SetItemTooltip("Read-only reviewers play the game and score it from 0 to 10, with the problems they found.\n"
-                          "They cannot change anything. It asks before it starts, and costs tokens.%s",
-                          gameOff ? "\nThe Reviewer role is off: it runs on the Orchestrator's provider and model."
-                                  : "");
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Reviews...")) {
-        aiReviewsShown_ = true;
-        aiReviewDirty_ = true;
-    }
-    at_track("ai:review:list");
-    ImGui::SetItemTooltip("The saved reviews with their scores. Reviews read REVIEW.md in the project first.");
-    if (aiReview_.active) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1, 0.85f, 0.4f, 1), "%s %d of %d...",
-                           aiReview_.kind == "art" ? "art critique" : "game review",
-                           std::min(aiReview_.next + 1, aiReview_.count), aiReview_.count);
-    }
-    // How many reviewers and what to look at, on the same line when it fits. The focus box takes the rest of the width.
-    const ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::SameLine(0, style.ItemSpacing.x * 3);
-    if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize("Reviewers:").x + 80 + 140 + style.ItemSpacing.x * 2)
-        ImGui::NewLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Reviewers:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(80);
-    if (ImGui::InputInt("##reviewcount", &aiReviewCount_, 1, 1))
-        aiReviewCount_ = std::clamp(aiReviewCount_, 1, ai::kMaxReviewers);
-    ImGui::SetItemTooltip(
-        "How many reviewers (1 to %d). Each has a different point of view; they run one after another.",
-        ai::kMaxReviewers);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##reviewfocus", "focus (optional): what to look at", &aiReviewFocus_);
-    ImGui::SetItemTooltip("What to look at, e.g. \"the shop screen\". Empty: the whole game.");
-
-    // A review costs tokens: the buttons above only ask, Start here runs it.
-    if (ImGui::BeginPopupModal(kConfirm, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const bool art = aiReviewAsk_ == "art";
-        const std::string role = ai::review_role_for_kind(aiReviewAsk_);
-        ai::RoleConfig rc;
-        if (!ai_with_project_config([&](const ai::AiConfig& cfg) { rc = cfg.effective_role(role); })) {
-            std::lock_guard<std::mutex> lock(aiMu_);
-            rc = (aiConfig_.providers.empty() ? ai::default_config() : aiConfig_).effective_role(role);
-        }
-        const int n = std::clamp(aiReviewCount_, 1, ai::kMaxReviewers);
-        ImGui::Text("%s: %d reviewer%s, one after another.", art ? "Art critique" : "Game review", n,
-                    n == 1 ? "" : "s");
-        ImGui::TextDisabled("%s%s: %s%s", ai::role_display_name(role),
-                            rc.enabled ? "" : " (off, using the Orchestrator's model)", rc.provider.c_str(),
-                            rc.model.empty() ? "" : (" / " + rc.model).c_str());
-        ImGui::Text("Focus: %s", aiReviewFocus_.empty() ? "the whole game" : aiReviewFocus_.c_str());
-        ImGui::Spacing();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32);
-        ImGui::TextWrapped(
-            "%s", art ? "Read-only critics take screenshots of every scene and score the art from 0 to 10."
-                      : "Read-only reviewers play the game and score it from 0 to 10, with the problems they found.");
-        ImGui::TextWrapped(
-            "They cannot change anything, but each reviewer is a run of its own and costs tokens (or plan quota).");
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing();
-        if (ImGui::Button("Start")) {
-            ai_review_request(aiReviewAsk_, aiReviewCount_, aiReviewFocus_);
-            aiReviewAsk_.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("ai:review:start");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            aiReviewAsk_.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("ai:review:cancel");
-        ImGui::EndPopup();
-    }
+    // The report, with its "Send to orchestrator" button; never over a message that is being written.
+    const bool writing = !chat_.current().input.empty();
+    if (!writing) aiReviewsShown_ = true;
+    notify(std::string(aiReview_.kind == "art" ? "Art critique" : "Game review") +
+               (writing ? " ready: press Reviews... in the AI Assistant to read it." : " ready."),
+           0);
 }
 
 void Editor::ai_review_send(const ai::Review& review) {
@@ -328,107 +212,9 @@ void Editor::ai_review_send(const ai::Review& review) {
         cur.items, [](const ChatItem& it) { return it.kind == ChatItem::Kind::User && it.role == "review"; });
     if (isReviewTab || cur.id == aiReview_.chatId) {
         chat_.add(static_cast<i64>(std::time(nullptr)));
-        aiTabForce_ = 2;
     }
+    aiReviewsShown_ = false;  // the conversation it goes to
     ai_start(ai::review_as_message(review));
-}
-
-void Editor::draw_ai_reviews_window() {
-    if (!aiReviewsShown_) return;
-    if (aiReviewDirty_) {
-        aiReviewList_ = ai::list_reviews(projectDir_, {}, 50);
-        aiReviewDirty_ = false;
-    }
-    ImGui::SetNextWindowSize(ImVec2(620, 460), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("AI reviews", &aiReviewsShown_)) {
-        ImGui::End();
-        return;
-    }
-    if (aiReviewList_.empty()) {
-        ImGui::TextWrapped(
-            "No reviews yet. Press Art critique or Game review in the AI Assistant: read-only agents look at and play "
-            "the game and give an opinion with a score from 0 to 10. Every review is saved in .factoria/ai/reviews/.");
-        ImGui::End();
-        return;
-    }
-    const ai::Review* selected = nullptr;
-    for (const ai::Review& r : aiReviewList_) {
-        if (r.id == aiReviewSelected_) selected = &r;
-    }
-    if (!selected) selected = &aiReviewList_.front();
-
-    ImGui::BeginChild("##reviewlist", ImVec2(0, 150), ImGuiChildFlags_Borders);
-    if (ImGui::BeginTable("##reviews", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("When");
-        ImGui::TableSetupColumn("Kind");
-        ImGui::TableSetupColumn("Score");
-        ImGui::TableSetupColumn("Reviewer");
-        ImGui::TableSetupColumn("Version");
-        ImGui::TableHeadersRow();
-        for (const ai::Review& r : aiReviewList_) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            if (ImGui::Selectable((r.time + "##" + r.id).c_str(), r.id == selected->id,
-                                  ImGuiSelectableFlags_SpanAllColumns))
-                aiReviewSelected_ = r.id;
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(kind_label(r.role));
-            ImGui::TableNextColumn();
-            ImGui::TextColored(score_color(r.score), "%s", score_text(r.score).c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(r.persona.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(r.gameVersion.c_str());
-        }
-        ImGui::EndTable();
-    }
-    ImGui::EndChild();
-
-    const ai::Review& r = *selected;
-    ImGui::TextColored(score_color(r.score), "%s / 10", score_text(r.score).c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s, %s%s%s", r.persona.c_str(), r.time.c_str(), r.model.empty() ? "" : ", ", r.model.c_str());
-    if (!r.subScores.empty()) {
-        std::string subs;
-        for (const auto& [name, value] : r.subScores)
-            subs += (subs.empty() ? "" : "   ") + name + " " + score_text(value);
-        ImGui::TextDisabled("%s", subs.c_str());
-    }
-    if (r.pixelArt.is_object()) {  // the pixel-art checklist: one score per rule, the notes in the tooltip
-        std::string rules, notes;
-        for (auto it = r.pixelArt.begin(); it != r.pixelArt.end(); ++it) {
-            const double value = it.value().value("score", -1.0);
-            rules += (rules.empty() ? "" : "   ") + it.key() + " " + score_text(value);
-            const std::string note = it.value().value("note", std::string());
-            if (!note.empty()) notes += (notes.empty() ? "" : "\n") + it.key() + ": " + note;
-        }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("Pixel art: %s", rules.c_str());  // sixteen rules do not fit one line of a narrow window
-        ImGui::PopStyleColor();
-        if (!notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", notes.c_str());
-    }
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    ImGui::BeginChild("##reviewtext", ImVec2(0, -footer), ImGuiChildFlags_Borders);
-    ImGui::TextWrapped("%s", r.text.c_str());
-    ImGui::EndChild();
-
-    const bool busy = aiReview_.active || ai_run_count() >= ai_max_runs() || ai_chat_busy(chat_.current().id);
-    const bool gameRuns = play_ != PlayState::Edit;
-    ImGui::BeginDisabled(busy || gameRuns);
-    if (ImGui::Button("Send to orchestrator")) {
-        const ai::Review copy = r;  // ai_review_send may change the lists
-        ai_review_send(copy);
-    }
-    at_track("ai:review:send", !(busy || gameRuns));
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip(
-        "Posts this report as your message to the orchestrator (the active chat, or a new one) so it can\n"
-        "decide what to fix and delegate it. Nothing is sent unless you press this.");
-    ImGui::SameLine();
-    if (ImGui::Button("Copy")) ImGui::SetClipboardText(r.text.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", r.path.c_str());
-    ImGui::End();
 }
 
 }  // namespace fa::editor
