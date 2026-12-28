@@ -7,6 +7,7 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/platform/app.h"
+#include "settings_window.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -165,15 +166,18 @@ void Editor::at_section_FR(AtScript& at) {
 
     // ----------------------------------------------------------------------------------- The interface settings
     press(SAPP_KEYCODE_COMMA, command);
-    step(6, [this] { at_check(showInterface_, "Cmd/Ctrl+comma opens the interface settings"); });
+    step(6, [this] {
+        at_check(shell_->shown("settings") && settings_dock().window.page() == "interface",
+                 "Cmd/Ctrl+comma opens Settings at the editor's interface");
+    });
     snap("editor_frame_settings.png");
     click("settings:names");
     step(6, [this] { at_check(!interface_.buttonNames, "the switch hides the names of the buttons at once"); });
     snap("editor_frame_icons.png");
     click("settings:names");
     step(6, [this] { at_check(interface_.buttonNames, "...and shows them again"); });
-    press(SAPP_KEYCODE_ESCAPE, 0);
-    step(6, [this] { at_check(!showInterface_, "Escape closes the interface settings"); });
+    step(2, [this] { showSettings_ = false; });
+    step(6, [this] { at_check(!shell_->shown("settings"), "the Settings window closes"); });
 
     // A window with nothing going on draws nothing. The run keeps the file watcher off so that its steps do not depend
     // on a thread; a window a person opens has it on (looking at the files then takes no frame), so the project is

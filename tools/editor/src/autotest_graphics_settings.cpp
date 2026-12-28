@@ -1,21 +1,27 @@
-// Autotest section Q4: the Graphics settings window (Panels > Graphics, graphics_settings_panel.cpp). It opens the window from
-// the menu, picks an upscaler mode and a preset with real clicks on the combos (the popups' items), Saves, and checks
-// factoria.json on disk (only the keys of the window change), a wrong value (set as a script would) that disables Save and
-// is named with its pointer, and Revert. The Low latency group is driven on a fixed render.supports table: a mode the renderer cannot run is greyed out
-// and refused, auto and its boost are saved as render.latency, off removes the key. The Frame generation group the same way: dlss and xess are
-// greyed out and refused on the fixed table, fsr and its minimum base frame rate are saved as render.frameGeneration, the advice for a low-latency
-// mode shows while none is set, off removes the key. The Ray tracing and Path tracer groups the same way: on a table that traces, the master switch, the
-// shadows combo, the effects and the gi combo (all three modes can be picked) are driven with real clicks, the graphics preset's
-// caps are named, Save writes render.rayTracing and render.pathTracer and the default removes them; on a table whose device cannot trace the
-// controls stay editable, with the reason that names graphics.backend and a note that the window cannot show the effect. The Low resolution and
-// Display screen groups: enabling the low resolution unlocks its controls, the scaling, filter and screen-mode combos are driven with real clicks, a mode
-// shows its own controls only, Save writes render.lowRes and render.screen with the keys that differ, a screen the renderer cannot draw gets a note and
-// the defaults remove both keys. The test project's factoria.json is put back at the end. Every wait counts frames.
+// Autotest section Q4: the Graphics page of the Settings window (settings_graphics_page.cpp). It opens Settings at the
+// page, picks an upscaler mode and a preset with real clicks on the combos (the popups' items), Saves, and checks
+// factoria.json on disk (only the keys of the window change), a wrong value (set as a script would) that disables Save
+// and is named with its pointer, and Revert. The Low latency group is driven on a fixed render.supports table: a mode
+// the renderer cannot run is greyed out and refused, auto and its boost are saved as render.latency, off removes the
+// key. The Frame generation group the same way: dlss and xess are greyed out and refused on the fixed table, fsr and
+// its minimum base frame rate are saved as render.frameGeneration, the advice for a low-latency mode shows while none
+// is set, off removes the key. The Ray tracing and Path tracer groups the same way: on a table that traces, the master
+// switch, the shadows combo, the effects and the gi combo (all three modes can be picked) are driven with real clicks,
+// the graphics preset's caps are named, Save writes render.rayTracing and render.pathTracer and the default removes
+// them; on a table whose device cannot trace the controls stay editable, with the reason that names graphics.backend
+// and a note that the window cannot show the effect. The Low resolution and Display screen groups: enabling the low
+// resolution unlocks its controls, the scaling, filter and screen-mode combos are driven with real clicks, a mode shows
+// its own controls only, Save writes render.lowRes and render.screen with the keys that differ, a screen the renderer
+// cannot draw gets a note and the defaults remove both keys. The test project's factoria.json is put back at the end.
+// Every wait counts frames.
 #include <memory>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/graphics_settings.h"
+#include "settings_window.h"
+#include "sokol_app.h"
 
 namespace fa::editor {
 
@@ -24,16 +30,19 @@ using namespace at_support;
 void Editor::at_section_Q4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     auto original = std::make_shared<std::string>();
+    const auto close_combo = [this, &step] {
+        step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+        step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    };
     step(2, [this, project_file, original] {
         stop();
         *original = read_file(project_file("factoria.json"));
         showSettings_ = false;
         graphicsDir_.clear();
     });
-    open_panel_by_name("Graphics");
+    step(2, [this] { open_settings("graphics"); });
     step(5, [this] {
-        at_check(showSettings_, "Panels > Graphics shows the Graphics settings window");
-        pendingFocus_ = "Graphics";
+        at_check(showSettings_ && settings_dock().window.page() == "graphics", "Settings opens at its Graphics page");
     });
     step(4, [this] {
         at_check(
@@ -46,7 +55,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_ == GraphicsSettings{}, "a project with no render settings shows the defaults");
         at_check(!at_enabled("gfx:sharpness"), "the sharpness is greyed out while the mode is stretch");
         at_check(at_visible("gfx:save") && !at_enabled("gfx:save"), "Save waits until something changed");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     snap("editor_graphics_settings.png");
 
@@ -63,14 +72,14 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_.mode == "spatial", "picking spatial sets the working copy");
         at_check(at_enabled("gfx:sharpness"), "...and the sharpness can be edited");
         at_check(at_enabled("gfx:save"), "...and Save is enabled");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:preset");
     step(4, [] {});
     click("gfx:preset:low");
     step(4, [this] {
         at_check(graphicsWork_.preset == "low", "picking a preset sets the working copy");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:dynEnabled");
     step(4, [this] {
@@ -79,7 +88,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...and its target and range can be edited");
         graphicsWork_.dynamic.targetMs = 16.7;  // the drag itself is not driven here: the model is what Save writes
         graphicsWork_.dynamic.minScale = 0.6f;
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -94,7 +103,7 @@ void Editor::at_section_Q4(AtScript& at) {
                      back->dynamic.enabled && back->dynamic.minScale == 0.6f,
                  "...and the engine's own reader finds them again");
         at_check(graphicsSaved_ == graphicsWork_ && !at_enabled("gfx:save"), "...Save is disabled again");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
 
     // A wrong value (an AI or a script could not write it through this window; a person typing one cannot either).
@@ -108,7 +117,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(!graphics_settings_save(&err) && !err.empty(), "...and saving anyway is refused with a message");
         at_check(read_file(project_file("factoria.json")).find("spatial") != std::string::npos,
                  "...and the file keeps the last good value");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:revert");
     step(4, [this] {
@@ -129,7 +138,7 @@ void Editor::at_section_Q4(AtScript& at) {
                 {"name":"xessFrameGen","supported":false,"status":"needs an Intel Arc GPU on Windows"},
                 {"name":"raytracing","supported":true,"status":"supported"}]})");
         graphicsSupportPinned_ = true;
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     step(4, [this] {
         at_check(at_visible("gfx:latMode") && at_visible("gfx:latBoost"),
@@ -137,7 +146,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_.latencyMode == "off" && !at_enabled("gfx:latBoost"),
                  "the mode is off by default and the boost is greyed out for it");
         at_check(graphicsLines_.latency.find("Off") == 0, "...and the line under it says that nothing is paced");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:latMode");
     step(4, [this] {
@@ -155,13 +164,13 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(at_enabled("gfx:latBoost"), "...and auto has a boost switch");
         at_check(graphicsLines_.latency.find("xell") != std::string::npos,
                  "...and the line names the SDK this machine can run");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:latBoost");
     step(4, [this] {
         at_check(graphicsWork_.latencyBoost, "ticking Boost sets it in the working copy");
         at_check(at_enabled("gfx:save"), "...and Save is enabled");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -173,7 +182,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(back.ok() && back->latencyMode == "auto" && back->latencyBoost && back->mode == "spatial" &&
                      back->preset == "low",
                  "...the engine's own reader finds it again and the other keys are as they were");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     // A mode this machine cannot run is refused (the click does nothing) and its reason is what the window knows of it.
     click("gfx:latMode");
@@ -182,8 +191,8 @@ void Editor::at_section_Q4(AtScript& at) {
     step(4, [this] {
         at_check(graphicsWork_.latencyMode == "auto", "a click on a mode that cannot run is refused");
         at_check(!at_enabled("gfx:save"), "...and nothing is left to save");
-        pendingFocus_ = "Graphics";  // a refused item leaves the combo open: focusing the window closes it
     });
+    close_combo();  // a refused item leaves the combo open
     step(3, [this] {
         at_check(!at_visible("gfx:latMode:xell"), "...and the mode combo is closed again before the next click");
     });
@@ -202,13 +211,13 @@ void Editor::at_section_Q4(AtScript& at) {
                      problems[0].message.find("antilag2") != std::string::npos,
                  "a misspelt latency mode is named with its pointer and a \"did you mean\"");
         at_check(!at_enabled("gfx:save"), "...and Save stays disabled");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:revert");
     step(4, [this] {
         at_check(graphicsWork_.latencyMode == "auto" && graphicsWork_.latencyBoost,
                  "Revert reads the saved latency again");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:latMode");
     step(4, [] {});
@@ -217,7 +226,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_.latencyMode == "off" && !graphicsWork_.latencyBoost,
                  "picking off puts the mode back and drops the boost it has no switch for");
         at_check(!at_enabled("gfx:latBoost") && at_enabled("gfx:save"), "...the boost is greyed out again");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -226,7 +235,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "Save with the mode off removes render.latency and keeps the rest");
         auto back = read_graphics_settings(project_dir());
         at_check(back.ok() && back->latencyMode == "off" && !back->latencyBoost, "...and the reader finds the default");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
 
     // The Frame generation group (render.frameGeneration, docs/FRAME_GENERATION.md), on the same fixed table: dlss and xess cannot run, fsr can.
@@ -239,7 +248,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...the line says that nothing is generated and there is no latency advice");
         at_check(graphicsLines_.frameGenState.find("Off") == 0 || graphicsLines_.frameGenState.find("Refused") == 0,
                  "...and the engine's readout is a line of its own (the editor's loop never generates)");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:fgMode");
     step(4, [this] {
@@ -254,8 +263,8 @@ void Editor::at_section_Q4(AtScript& at) {
     click("gfx:fgMode:dlss");
     step(4, [this] {
         at_check(graphicsWork_.frameGenMode == "off", "a click on a mode that cannot run is refused");
-        pendingFocus_ = "Graphics";  // a refused item leaves the combo open: focusing the window closes it
     });
+    close_combo();  // a refused item leaves the combo open
     step(3, [this] {
         at_check(!at_visible("gfx:fgMode:fsr"), "...and the mode combo is closed again before the next click");
     });
@@ -271,7 +280,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsLines_.frameGenHint.find("low-latency mode") != std::string::npos,
                  "...with the advice for a low-latency mode while render.latency is off");
         graphicsWork_.frameGenMinBaseFps = 45;  // what the slider sets
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -306,7 +315,7 @@ void Editor::at_section_Q4(AtScript& at) {
                      problems[1].pointer == "/render/frameGeneration/minBaseFps",
                  "a misspelt mode and a minimum out of range are named with their pointers");
         at_check(!at_enabled("gfx:save"), "...and Save stays disabled");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:revert");
     step(4, [this] {
@@ -314,7 +323,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "Revert reads the saved frame generation again");
         graphicsWork_.frameGenMode = "off";
         graphicsWork_.frameGenMinBaseFps = 60;
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -324,7 +333,7 @@ void Editor::at_section_Q4(AtScript& at) {
         auto back = read_graphics_settings(project_dir());
         at_check(back.ok() && back->frameGenMode == "off" && back->frameGenMinBaseFps == 60,
                  "...and the reader finds the default");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
 
     // The Ray tracing and Path tracer groups (render.rayTracing, render.pathTracer, docs/RAY_TRACING.md), on a table whose device traces.
@@ -345,7 +354,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsLines_.presetNote.empty(), "...and no preset caps anything while ray tracing is off");
         graphicsWork_.preset =
             "low";  // the steps below read the line under the effects for this preset: set here, not left over
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:rtEnabled");
     step(4, [this] {
@@ -353,7 +362,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(at_enabled("gfx:rtShadows") && at_enabled("gfx:rtAo") && at_enabled("gfx:rtReflections") &&
                      at_enabled("gfx:rtTranslucency") && at_enabled("gfx:rtGi") && at_enabled("gfx:rtRays"),
                  "...and the effects can be edited");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:rtShadows");
     step(4, [this] {
@@ -364,7 +373,7 @@ void Editor::at_section_Q4(AtScript& at) {
     click("gfx:rtShadows:soft");
     step(4, [this] {
         at_check(graphicsWork_.rayTracing.shadows == render::RtShadows::Soft, "picking soft sets the working copy");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:rtAo");
     click("gfx:rtReflections");
@@ -377,7 +386,7 @@ void Editor::at_section_Q4(AtScript& at) {
                      graphicsLines_.presetNote.find("ao") != std::string::npos &&
                      graphicsLines_.presetNote.find("never turns") != std::string::npos,
                  "...and the line under them says what the preset low caps: it only lowers, never turns an effect on");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:rtGi");
     step(4, [this] {
@@ -400,7 +409,7 @@ void Editor::at_section_Q4(AtScript& at) {
     step(4, [this] {
         at_check(graphicsLines_.presetNote.empty(), "ultra caps nothing: the line is gone");
         graphicsWork_.preset = "low";
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:ptEnabled");
     step(4, [this] {
@@ -409,7 +418,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...and its sample counts can be edited");
         graphicsWork_.pathTracer.maxSamples = 64;
         graphicsWork_.pathTracer.samplesPerFrame = 2;
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -428,7 +437,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...the engine's own reader finds them again and the other keys are as they were");
         graphicsWork_.rayTracing = render::RayTracingSettings{};
         graphicsWork_.pathTracer = render::PathTracerSettings{};
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -441,7 +450,7 @@ void Editor::at_section_Q4(AtScript& at) {
         // A device that cannot trace: its row of render.supports says why.
         graphicsSupport_ = Json::parse(
             R"({"features":[{"name":"raytracing","supported":false,"status":"opengl cannot trace rays: it has no ray queries"}]})");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     step(4, [this] {
         at_check(graphicsLines_.rayTracing.find("This machine cannot trace rays: opengl cannot trace rays") == 0 &&
@@ -460,7 +469,7 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsWork_.rayTracing.shadows = render::RtShadows::Hard;  // what a click on the combo does
         graphicsWork_.rayTracing.ao = true;
         graphicsWork_.pathTracer.maxSamples = 32;
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -472,7 +481,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(file["render"]["rayTracing"] == Json::parse(R"({"enabled":true,"shadows":"hard","ao":true})") &&
                      file["render"]["pathTracer"] == Json::parse(R"({"enabled":true,"maxSamples":32})"),
                  "...and only the keys that differ from the defaults");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     step(4, [this] {
         graphicsSupport_ = Json::object();  // no row at all (an older engine): not usable either
@@ -482,7 +491,7 @@ void Editor::at_section_Q4(AtScript& at) {
                  "a table with no raytracing row cannot trace either, and the controls stay editable");
         graphicsWork_.rayTracing = render::RayTracingSettings{};
         graphicsWork_.pathTracer = render::PathTracerSettings{};
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     step(2, [this] {
         graphicsSupport_ = Json::parse(R"({"features":[{"name":"raytracing","supported":true,"status":"supported"}]})");
@@ -500,14 +509,14 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...the low resolution's numbers and choices are greyed out while it is off");
         at_check(!at_visible("gfx:scCrtScanlines") && !at_visible("gfx:scLcdGrid"),
                  "...and a screen mode none has no settings of its own");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:lrEnabled");
     step(4, [this] {
         at_check(graphicsWork_.lowRes.enabled && at_enabled("gfx:lrWidth") && at_enabled("gfx:lrScaling") &&
                      at_enabled("gfx:lrFilter"),
                  "ticking Enabled turns the low resolution on and unlocks its controls");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:lrScaling");
     step(4, [this] {
@@ -536,7 +545,7 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsWork_.lowRes.width = 256;  // what the width field does
         graphicsWork_.lowRes.height = 224;
         graphicsWork_.screen.crt.scanlines = 0.3f;
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
@@ -553,12 +562,12 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(render != file.end() && render->is_object() &&
                      render->value("screen", Json()) == Json::parse(R"({"mode":"crt","crt":{"scanlines":0.3}})"),
                  "...and screen with only the CRT key that differs");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     step(4, [this] {
         graphicsSupport_ = Json::parse(
             R"({"features":[{"name":"raytracing","supported":true,"status":"supported"},{"name":"screen.crt","supported":false,"status":"opengl cannot draw it."}]})");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     step(4, [this] {
         at_check(graphicsLines_.screenNote.find("cannot draw the crt screen") != std::string::npos &&
@@ -569,14 +578,14 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsWork_.lowRes = render::LowResSettings{};
         graphicsWork_.screen = render::ScreenSettings{};
         graphicsSupport_ = Json::parse(R"({"features":[{"name":"raytracing","supported":true,"status":"supported"}]})");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
     click("gfx:save");
     step(5, [this, project_file] {
         const std::string text = read_file(project_file("factoria.json"));
         at_check(text.find("lowRes") == std::string::npos && text.find("\"screen\"") == std::string::npos,
                  "Save with the defaults removes render.lowRes and render.screen");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
 
     // A range the controller cannot use (min above max) is named and Save stays off.
@@ -589,7 +598,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(problems.size() == 1 && problems[0].pointer == "/render/dynamicResolution/minScale",
                  "a minimum scale above the maximum is named with its pointer");
         at_check(!at_enabled("gfx:save"), "...and Save stays disabled");
-        pendingFocus_ = "Graphics";
+        pendingFocus_ = "Settings";
     });
 
     // Put the project back as it was.

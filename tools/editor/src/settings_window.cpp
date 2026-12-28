@@ -28,12 +28,12 @@ void box(Ui& ui, std::string_view key, const Layout& layout) {
     ui.open(key, desc);
 }
 
-TextKey group_title(SettingsGroup group) {
+TextKey group_title(SettingsArea group) {
     switch (group) {
-        case SettingsGroup::Project: return "editor.settings.group.project"_k;
-        case SettingsGroup::Computer: return "editor.settings.group.computer"_k;
-        case SettingsGroup::Editor: return "editor.settings.group.editor"_k;
-        case SettingsGroup::Ai: break;
+        case SettingsArea::Project: return "editor.settings.group.project"_k;
+        case SettingsArea::Computer: return "editor.settings.group.computer"_k;
+        case SettingsArea::Editor: return "editor.settings.group.editor"_k;
+        case SettingsArea::Ai: break;
     }
     return "editor.settings.group.ai"_k;
 }
@@ -192,7 +192,7 @@ void SettingsWindow::declare_nav(Ui& ui) {
     area.layout.shrink = 0.0f;
     area.layout.minHeight = 0.0f;
     scroll_area_begin(ui, "nav", area);
-    std::optional<SettingsGroup> group;
+    std::optional<SettingsArea> group;
     for (const SettingsPage& page : settings_pages()) {
         if (!body_of(page.id)) continue;
         if (group != page.group) {

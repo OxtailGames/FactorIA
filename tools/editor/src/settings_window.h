@@ -22,11 +22,11 @@
 
 namespace fa::editor {
 
-enum class SettingsGroup : std::uint8_t { Project, Computer, Editor, Ai };
+enum class SettingsArea : std::uint8_t { Project, Computer, Editor, Ai };
 
 struct SettingsPage {
     std::string_view id;
-    SettingsGroup group;
+    SettingsArea group;
     toolui::TextKey title;
     toolui::TextKey before;  // the name of the window it was in, which the search knows it by
     const char* alias;       // of its entry in the list, for agents and scripts
@@ -145,6 +145,12 @@ private:
     toolui::FormRowProps row_begin(std::string_view id, bool enabled, const toolui::Text& reason);
     toolui::FormRowResult row_end(const toolui::FormRowProps& props);
     void note_of(std::string_view key, const toolui::Text& text, toolui::ColorRole ink);
+};
+
+// What the editor keeps for its Settings panel (Editor::settings_dock(), settings_editor.cpp).
+struct SettingsDock {
+    SettingsWindow window;
+    std::string project;  // the one the window was last declared for
 };
 
 }  // namespace fa::editor

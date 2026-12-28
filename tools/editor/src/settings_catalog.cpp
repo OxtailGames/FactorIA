@@ -433,7 +433,7 @@ struct RowWords {
 };
 
 #define FA_PAGE_ENTRY(id, group, title, before, alias) \
-    SettingsPage{id, SettingsGroup::group, "editor.settings.page." id ""_k, "editor.settings.before." id ""_k, alias},
+    SettingsPage{id, SettingsArea::group, "editor.settings.page." id ""_k, "editor.settings.before." id ""_k, alias},
 #define FA_PAGE_WORDS(id, group, title, before, alias) PageWords{id, title, before},
 #define FA_ROW_ENTRY(id, name, doc, json) \
     SettingsRow{id, std::string_view(), "editor.settings.row." id ""_k, "editor.settings.doc." id ""_k, json},

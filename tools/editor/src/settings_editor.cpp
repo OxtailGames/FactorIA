@@ -11,11 +11,6 @@
 
 namespace fa::editor {
 
-struct SettingsDock {
-    SettingsWindow window;
-    std::string project;  // the one the window was last declared for
-};
-
 namespace {
 
 // How often the Graphics page asks the renderer's render.supports table again while it is declared.
