@@ -30,10 +30,9 @@ constexpr std::size_t kMaxParts = 16;
 constexpr std::size_t kMaxDots = 4000;  // particles the preview draws
 
 constexpr std::array<const char*, 19> kEssentials = {
-    "burst",      "rate",     "lifetime", "lifetimeVariance", "speed",        "speedVariance",
-    "direction",  "spread",   "gravity",  "startSize",        "endSize",      "sizeVariance",
-    "startColor", "endColor", "blend",    "texture",          "maxParticles", "worldSpace",
-    "drag"};
+    "burst",  "rate",    "lifetime",     "lifetimeVariance", "speed",        "speedVariance", "direction",
+    "spread", "gravity", "startSize",    "endSize",          "sizeVariance", "startColor",    "endColor",
+    "blend",  "texture", "maxParticles", "worldSpace",       "drag"};
 // The emitter fields that have their own place in the panel: curves and gradients, over the fold and under it.
 constexpr std::array<const char*, 4> kCurves = {"colorGradient", "sizeCurve", "speedCurve", "alphaCurve"};
 constexpr std::array<const char*, 2> kTrailCurves = {"trailWidthCurve", "trailGradient"};
@@ -200,7 +199,8 @@ std::optional<Vec2> ParticlePanel::world_px(const toolui::Ui& ui, float x, float
     const Rect r = ui.last_rect(canvasId_);
     if (r.w <= 0.0f || r.h <= 0.0f) return std::nullopt;
     const double scale = view_.zoomX * double(ui.scale());
-    return Vec2{float(double(r.x) + (double(x) - view_.x) * scale), float(double(r.y) + (double(-y) - view_.y) * scale)};
+    return Vec2{float(double(r.x) + (double(x) - view_.x) * scale),
+                float(double(r.y) + (double(-y) - view_.y) * scale)};
 }
 
 void ParticlePanel::toggle_play(const ParticleHost& host) {
@@ -613,8 +613,7 @@ void ParticlePanel::declare_side(toolui::Ui& ui, const ParticleHost& host) {
         if (!issues.empty()) {
             toolui::SectionProps problems;
             problems.name = Text("editor.particle.problems"_k, Json{{"count", issues.size()}});
-            problems.defaultOpen =
-                std::any_of(issues.begin(), issues.end(), [](const VfxIssue& i) { return i.error; });
+            problems.defaultOpen = std::any_of(issues.begin(), issues.end(), [](const VfxIssue& i) { return i.error; });
             node("pt:problems", ui.child_id("problems"));
             toolui::section(ui, "problems", problems, [&] {
                 for (std::size_t i = 0; i < issues.size(); ++i)
@@ -635,10 +634,10 @@ void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
 
     std::vector<toolui::VectorModel::Item> items;
     for (const ParticlePartInfo& p : parts)
-        items.push_back({.key = number_key(std::size_t(p.index)),
-                         .text = std::format("{}  {}  {}  {:.2f} s", p.index, p.type, p.name.empty() ? "-" : p.name,
-                                             p.at),
-                         .icon = std::nullopt});
+        items.push_back(
+            {.key = number_key(std::size_t(p.index)),
+             .text = std::format("{}  {}  {}  {:.2f} s", p.index, p.type, p.name.empty() ? "-" : p.name, p.at),
+             .icon = std::nullopt});
     const bool same = items.size() == parts_.items.size() &&
                       std::equal(items.begin(), items.end(), parts_.items.begin(),
                                  [](const auto& a, const auto& b) { return a.key == b.key && a.text == b.text; });
@@ -760,10 +759,17 @@ void ParticlePanel::field(toolui::Ui& ui, const ParticleHost& host, const TypeIn
     InspectorChange change;
     const FieldMix mix;
     const toolui::FormRowResult r = toolui::form_row(ui, key, row, [&] {
-        InspectorField value{ui,       fields,        "pt:" + pointer,
-                             type,     f,             cur,
-                             mix,      editable,      editable ? std::string() : "Stop the game to edit the effect.",
-                             tip,      m.doc_revision()};
+        InspectorField value{ui,
+                             fields,
+                             "pt:" + pointer,
+                             type,
+                             f,
+                             cur,
+                             mix,
+                             editable,
+                             editable ? std::string() : "Stop the game to edit the effect.",
+                             tip,
+                             m.doc_revision()};
         change = drawer ? draw_inspector_field(drawer, value) : draw_inspector_field(drawers_, value);
     });
     if (!editable) return;
@@ -838,8 +844,7 @@ void ParticlePanel::declare_part(toolui::Ui& ui, const ParticleHost& host) {
         return f;
     }();
     static const FieldInfo kVolume = field_of("volume", FieldKind::Float, "Volume 0..1.", 0.0f, 1.0f);
-    static const FieldInfo kPitch =
-        field_of("pitch", FieldKind::Float, "Playback speed, 1 = as recorded.", 0.1f, 4.0f);
+    static const FieldInfo kPitch = field_of("pitch", FieldKind::Float, "Playback speed, 1 = as recorded.", 0.1f, 4.0f);
     static const FieldInfo kBus =
         field_of("bus", FieldKind::String, "The mixer bus: \"sfx\", \"music\", \"ui\" or a bus of the project.");
     static const FieldInfo kArgs =
@@ -851,9 +856,9 @@ void ParticlePanel::declare_part(toolui::Ui& ui, const ParticleHost& host) {
         f.enumNames = vfx_allowed_commands();
         return f;
     }();
-    static const FieldInfo kFade = field_of(
-        "fade", FieldKind::Json,
-        "Multiplies the light's intensity over its life; empty = a straight fade from 1 to 0.");
+    static const FieldInfo kFade =
+        field_of("fade", FieldKind::Json,
+                 "Multiplies the light's intensity over its life; empty = a straight fade from 1 to 0.");
     static const TypeInfo kPart = [] {
         TypeInfo t;
         t.name = "VfxPart";
@@ -869,7 +874,8 @@ void ParticlePanel::declare_part(toolui::Ui& ui, const ParticleHost& host) {
         if (saved.is_object() && saved.contains("parts") && saved["parts"].is_array() &&
             std::size_t(index) < saved["parts"].size()) {
             const Json& was = saved["parts"][std::size_t(index)];
-            if (was.is_object() && was.contains("name") && was["name"].is_string()) of += was["name"].get<std::string>();
+            if (was.is_object() && was.contains("name") && was["name"].is_string())
+                of += was["name"].get<std::string>();
         }
         ui.edit_target(of);
         const auto row = [&](const FieldInfo& f, Json fallback) {

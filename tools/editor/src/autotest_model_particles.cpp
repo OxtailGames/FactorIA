@@ -353,7 +353,8 @@ void Editor::at_section_P3(AtScript& at) {
         });  // the preview rebuilds a share of its steps per frame
         step(3, [this, ps] {
             const ParticlePreview& pv = *particle_.preview;
-            at_check(particle_.play.scrubbing && !particle_.play.playing, "pressing on the timeline picks up the playhead");
+            at_check(particle_.play.scrubbing && !particle_.play.playing,
+                     "pressing on the timeline picks up the playhead");
             at_check(std::fabs(pv.time() - ps->len * 0.25) < 0.04,
                      "...and puts it at the mouse: " + std::to_string(pv.time()) + " s of " + std::to_string(ps->len));
             ps->t1 = pv.time();
