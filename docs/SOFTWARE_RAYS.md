@@ -12,15 +12,24 @@ It is `"off"` by default and costs nothing then: no pass, no buffer, no thread. 
 {"feature": "softwareRays"}` says so (compute shaders and an RGBA16F image they write; not on a GPU or browser without them, where one
 warning is logged and the picture stays as it was).
 
+| Value | Rays of the picture | Use |
+|---|---|---|
+| `"off"` | none | the default |
+| `"on"` | one for each area of 4x4 pixels a frame | the normal choice |
+| `"high"` | one for each area of 2x2 pixels a frame | less grain, about twice the GPU time of `"on"` |
+
+Both trace the same world and light it the same way.
+
 ## What it does to the picture
 
-Every surface normally takes the ambient light (`ambientLight`, or the sky) from all sides, whether the sky is visible from there or
-not. With software rays, one ray per 2x2 pixels finds what each surface really sees: the sky where the ray leaves the world, the
-light of another surface where it hits one. That takes the place of the ambient light. A closed room with no lamp turns dark; a room
-with a window gets the light the window lets in; the direct light of your lamps does not change.
+Every surface normally takes the ambient light (`ambientLight`, or the sky) from all sides, whether the sky is visible from there
+or not. With software rays, the rays of the pixels round a spot and of the frames before find what it really sees: the sky where
+the ray leaves the world, the light of another surface where it hits one. That takes the place of the ambient light. A closed room
+with no lamp turns dark; a room with a window gets the light the window lets in; the direct light of your lamps does not change.
 
 The result is smoothed over a few frames, so a change takes a moment to settle: most of it in a second or so, the last of the bounces
-in a few seconds in a pale room. A still scene ends with no work done on the world or its light (the one ray per 2x2 pixels stays).
+in a few seconds in a pale room. A still scene ends with no work done on the world or its light (the rays of the picture and their
+filter stay).
 
 ## What the rays see
 
@@ -67,9 +76,9 @@ even with `softwareRays` off.
 
 ## What it costs
 
-It is not cheap yet: on an Apple M5 at 1920 x 1080 a street scene with a dozen lamps takes about 23 ms more per frame on the GPU,
-most of it in the one ray per 2x2 pixels. Use it where the frame has that room (a slow-paced game, a high-end target, still
-pictures), or leave it to the quality presets of your game to turn on: a script can set it (`world.settings.softwareRays = "on"`).
+On an Apple M5 at 1920 x 1080, a street scene with a dozen lamps takes about 9 to 12 ms more per frame with `"on"` and about 17 to
+20 ms with `"high"` (whole frame time, which moves with what else the machine does). Use it where the frame has that room, or leave it
+to the quality presets of your game to turn on: a script can set it (`world.settings.softwareRays = "on"`).
 
 ## Limits
 

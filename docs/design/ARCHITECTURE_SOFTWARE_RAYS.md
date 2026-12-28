@@ -1,6 +1,6 @@
 # Rendering: software rays (M126.3)
 
-A world a GPU can trace without ray-tracing hardware, and one consumer of it: a half-resolution diffuse gather. The user side is
+A world a GPU can trace without ray-tracing hardware, and one consumer of it: a diffuse gather of a few rays. The user side is
 docs/SOFTWARE_RAYS.md; `SceneSettings.softwareRays` turns it on.
 
 | Code | What |
@@ -57,11 +57,20 @@ nothing and looks no name up (the passes of the frame graph allocate, as any pas
 ## Tracing
 
 `soft_march` walks the finest window that holds the point. An empty page is skipped whole. In the finest level, within 1.5 voxels of a
-surface and for the first 8 m of a ray, it samples the own fields (or exact boxes) of the instances that are nearest at the 8
-corners of the voxel, so near geometry is as fine as its field; elsewhere it steps through the page values. An instance that is
-nearest at no corner is smaller than the voxel; farther than 8 m a hit is taken a voxel wide, so the pages are enough. A step is the
-value minus 0.87 voxels. 96 steps at most; a ray that runs out counts as a
-hit, so light never passes what the march could not cross. `ClipWorld::trace` is the CPU twin of the march over the pages.
+surface and near the start of the ray, it samples the own fields (or exact boxes) of two instances, the one nearest at the corner
+of the voxel that is closest to a surface and the next other one, so near geometry is as fine as its field; elsewhere it steps
+through the page values. A third mesh that close is left to the pages. A step is the value minus 0.87 voxels. A ray that runs out of
+steps counts as a hit, so light never passes what the march could not cross. `ClipWorld::trace` is the CPU twin of the march over the
+pages.
+
+| Rays of | Own fields for the first | Steps at most | Length |
+|---|---|---|---|
+| the picture | 2 m | 64 | 64 m |
+| the lit points: shadows | 8 m | 96 | to the lamp, 1000 m for the sun |
+| the lit points: bounce | 8 m | 96 | 200 m |
+
+Past that first stretch a hit is taken about a voxel wide, so the pages are enough. The picture's rays stop sooner because they are
+the many ones; the lit points keep the longer stretch, where a voxel-wide lamp or gap would change how much light a room holds.
 
 ## The lit points
 
@@ -97,8 +106,11 @@ counts a quarter more, so the set does not flicker), in the order of their entit
 
 1. `job/soft-update` (compute): uploads what changed (pages, table, instances, fields, lights) from a 4 MB staging ring, then lights
    the listed pages and copies the result over the cache. Once per frame, whatever the number of cameras.
-2. `job/soft-gather` (compute): per 2x2 pixels, one ray from the prepass position along a cosine-distributed direction: the cache at
-   the hit, or the sky.
+2. `job/soft-gather` (compute): one ray for each area of 4x4 pixels (`"on"`; 2x2 with `"high"`) from the prepass position along a
+   cosine-distributed direction, written to the whole area: the cache at the hit, or the sky. With 4x4 areas the ray starts in another
+   2x2 block each frame (all four in four frames; a block that shows the sky gives its turn to the first that does not), and the
+   denoiser's history joins them. The dispatch covers the areas, not the pixels: a GPU runs a pixel that a dispatched group skips at
+   nearly the cost of a traced one.
 3. The denoiser of the ray tracing effects (`rt_denoise.h`, the diffuse signal, half resolution) filters it in time and space.
 4. In the main pass, after the opaque meshes: `(signal - ambient(normal)) * albedo * occlusion` is added (in two draws on a target
    without negative values), before the ambient occlusion and the fog.
@@ -109,8 +121,10 @@ Buffers: pages 12 MB, fields 16 MB, lit points 2 x 16 MB, staging 4 MB, instance
 scene asks and released 60 frames after the last one that did.
 
 Time at 1080p on an Apple M5 (market scene of the example `clockwork-courier` with 13 lamps, 200 meshes, 2800 pages), measured as the
-difference of frame wall time: Metal has no per-pass GPU timers here. The gather's march costs about 17 ms, the prepass attributes,
-denoiser and apply about 5 ms, lighting 48 pages under 2 ms; the CPU part is under 0.5 ms a frame. The march is where to work next.
+difference of frame wall time: Metal has no per-pass GPU timers here. The effect costs about 9 to 12 ms with `"on"` and 17 to 20 ms
+with `"high"`. Of 9 ms with `"on"`: the gather about 4.5 ms, the denoiser about 3 ms, lighting 48 pages about 1.5 ms; the CPU part is
+under 0.5 ms a frame. The denoiser works at half resolution, finer than the one ray per 4x4 pixels needs: that is where to work
+next.
 
 ## Not done
 
