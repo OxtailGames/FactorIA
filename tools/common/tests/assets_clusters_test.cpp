@@ -101,3 +101,24 @@ TEST_CASE("model.check: a glTF model answers with its clusters and writes nothin
     REQUIRE_FALSE(absent.ok);
     CHECK(absent.error["code"] == "not_found");
 }
+
+TEST_CASE("assets.import: what the message about a stale cluster file says to do rebuilds it") {
+    AssetsProject p;
+    write_project(p, R"(,"render":{"meshClusters":true})");
+    write_all(p.file("assets.json"), R"({"assets":{"assets/grid.gltf":{"import":{"clusters":"on"}}}})");
+    p.ok("assets.import", {{"source", grid_source(p, 20)}, {"path", "assets/grid.gltf"}});
+
+    // The model edited where it is: what the cache holds is of the one before.
+    grid_source(p, 24);
+    std::filesystem::copy_file(p.tmp.path / "source" / "grid.gltf", p.file("assets/grid.gltf"),
+                               std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::copy_file(p.tmp.path / "source" / "grid.bin", p.file("assets/grid.bin"),
+                               std::filesystem::copy_options::overwrite_existing);
+
+    const Json again = p.ok("assets.import", {{"source", "assets/grid.gltf"}, {"path", "assets/grid.gltf"},
+                                              {"overwrite", true}});
+    const Json& made = again["details"]["clusters"];
+    CHECK(made["triangles"] == 1152);
+    REQUIRE(made.contains("file"));
+    CHECK(p.exists(made["file"].get<std::string>()));
+}
