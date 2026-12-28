@@ -23,6 +23,7 @@ inline constexpr std::size_t kMaxGraphSockets = 64;  // of one side of a node
 inline constexpr double kGraphHeader = 24.0;         // canvas units: the title of a node or a group
 inline constexpr double kGraphRow = 20.0;            // a row of sockets
 inline constexpr double kGraphPadding = 8.0;         // around the widgets of a node
+inline constexpr double kGraphFieldAt = 72.0;        // from a node's left edge: where a socket's widget starts
 
 struct GraphSocket {
     std::string key, name;
@@ -31,6 +32,10 @@ struct GraphSocket {
     // The colour of its dot and of the wires that leave it (a colour that is data: the host's kind of value), none: the
     // theme's.
     std::optional<Color> color;
+    // Of an input: room in its row for a widget of the host's (GraphViewProps::field), this many canvas units wide,
+    // from kGraphFieldAt; its label is cut before it. 0: none. The row's output label is drawn from the right edge,
+    // so leave it room.
+    double field = 0.0;
 };
 
 // What the host found wrong with a node: an error draws its frame in the danger colour, both put "!" in its title.
@@ -42,6 +47,7 @@ struct GraphNode {
     CanvasPoint at;  // top left, canvas units (y downwards)
     double width = 180.0;
     double body = 0.0;  // height of the widgets inside, canvas units (GraphViewProps::body), 0: none
+    double row = 0.0;   // height of its socket rows, canvas units (16 to 64), 0: kGraphRow
     std::vector<GraphSocket> inputs, outputs;
     bool movable = true;
     GraphMark mark = GraphMark::None;
@@ -171,9 +177,13 @@ struct GraphViewProps {
     bool grid = true;
     bool snapGrid = false;
     bool minimap = true;
+    CanvasLimits limits;  // how far in and out the view goes
     // The widgets of one node, declared inside a box of its width and `body` high. Only for the nodes on screen, and only
     // at a zoom of 60 % or more: below it they cannot be read.
     std::function<void(Ui&, std::string_view node)> body;
+    // The widget of one input that has room for it (GraphSocket::field), declared inside a box of that width and the
+    // row's height; with the same limits as `body`.
+    std::function<void(Ui&, std::string_view node, std::string_view socket)> field;
     std::function<DropVerdict(const DragData&, CanvasPoint)> accept;
     Text placeholder;
     Text tooltip;
@@ -215,6 +225,7 @@ struct GraphViewResult : WidgetResult {  // `changed`: what is selected is anoth
     bool viewChanged = false;
     std::size_t visible = 0;  // the nodes and groups this build drew
     std::size_t bodies = 0;   // and the nodes whose widgets it declared
+    std::size_t fields = 0;   // and the sockets whose widget it declared
 };
 
 // The pointer: a drag from a socket makes a link (from a linked input, it takes the link off it), a press on a link

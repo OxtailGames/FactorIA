@@ -140,9 +140,13 @@ int entry_index(const Json& result) {
 bool GraphModel::same_graph(const Json& a, const Json& b) {
     if (!a.is_object() || !b.is_object()) return a == b;
     Json x = a, y = b;
-    for (const char* k : {"version", "editor"}) {
-        x.erase(k);
-        y.erase(k);
+    for (Json* g : {&x, &y}) {
+        g->erase("version");
+        // Where the canvas was looked at is not the graph; comments and groups are.
+        auto editor = g->find("editor");
+        if (editor == g->end() || !editor->is_object()) continue;
+        editor->erase("view");
+        if (editor->empty()) g->erase("editor");
     }
     return x == y;
 }
@@ -303,6 +307,7 @@ bool GraphModel::open(const std::string& rel, bool startGraph) {
     gesture_ = false;
     snippetState_ = "unchecked";
     ++revision_;
+    ++contentRevision_;
     refresh_snippet_state();
     return true;
 }
@@ -437,6 +442,7 @@ void GraphModel::close() {
     conflict_ = false;
     snippetState_ = "unchecked";
     ++revision_;
+    ++contentRevision_;
 }
 
 bool GraphModel::dirty() const { return is_open() && (savedGraph_.is_null() || !same_graph(graph_, savedGraph_)); }
@@ -477,6 +483,7 @@ std::string GraphModel::write_param_default(const std::string& name, const Json&
     doc_["params"][name]["default"] = value;
     if (!externalPending) stamp_ = stamp();  // the file changed by our own hand: not an external edit
     ++revision_;
+    ++contentRevision_;
     ++savedRevision_;
     return "";
 }
@@ -699,6 +706,7 @@ std::string GraphModel::apply_entry_step(const GraphStep& s, bool forward) {
 void GraphModel::touch() {
     doc_["graph"] = graph_;
     ++revision_;
+    ++contentRevision_;
     for (auto it = selected_.begin(); it != selected_.end();)
         it = find_node(graph_["nodes"], *it) ? std::next(it) : selected_.erase(it);
 }
@@ -840,10 +848,11 @@ GraphEditOutcome GraphModel::fail(const std::string& message) const {
 GraphEditOutcome GraphModel::commit(Json next, const std::string& label, bool strict) {
     if (!is_open()) return fail("No material is open in the Graph panel.");
     if (next == graph_) return GraphEditOutcome{};
+    MaterialGraphReport after;
     if (strict) {
         Json doc = doc_;
         doc["graph"] = next;
-        const MaterialGraphReport after = check_material_document(doc, projectDir_, rel_);
+        after = check_material_document(doc, projectDir_, rel_);
         std::multiset<std::string> had;
         for (const MaterialIssue& e : report().errors) had.insert(e.message);
         for (const MaterialIssue& e : after.errors) {
@@ -860,6 +869,12 @@ GraphEditOutcome GraphModel::commit(Json next, const std::string& label, bool st
     graph_ = std::move(next);
     touch();
     if (!gesture_) {
+        // The graph just checked is the graph now: it is not checked a second time.
+        if (strict) {
+            report_ = std::move(after);
+            reportRevision_ = revision_;
+            ++reportRuns_;
+        }
         GraphStep s;
         s.id = nextStep_++;
         s.rel = rel_;
@@ -934,8 +949,8 @@ GraphEditOutcome GraphModel::add_node(const std::string& type, Vec2 pos, const s
     return out;
 }
 
-GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids) {
-    if (ids.empty()) return fail("Nothing is selected.");
+GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids, const std::set<std::string>& groupIds) {
+    if (ids.empty() && groupIds.empty()) return fail("Nothing is selected.");
     Json next = graph_;
     Json keptNodes = Json::array();
     bool outputKept = false;
@@ -951,7 +966,21 @@ GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids) {
             keptNodes.push_back(n);
         }
     }
-    if (removed == 0)
+    int removedGroups = 0;
+    if (!groupIds.empty() && !groups().empty()) {
+        Json& list = groups_of(next);
+        for (auto it = list.begin(); it != list.end();) {
+            const bool gone = it->is_object() && it->contains("id") && (*it)["id"].is_string() &&
+                              groupIds.count((*it)["id"].get<std::string>()) > 0;
+            if (gone) {
+                it = list.erase(it);
+                ++removedGroups;
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (removed == 0 && removedGroups == 0)
         return fail(outputKept ? "The output node stays: every graph has exactly one." : "Nothing to remove.");
     next["nodes"] = keptNodes;
     Json keptLinks = Json::array();
@@ -1057,6 +1086,154 @@ GraphEditOutcome GraphModel::set_ref(const std::string& id, const std::string& n
     return commit(std::move(next), "Set " + id + " " + t->ref, true);
 }
 
+GraphEditOutcome GraphModel::set_input_live(const std::string& id, const std::string& port, const Json& value) {
+    if (!gesture_) return fail("No value is being changed.");
+    const int i = node_index(id);
+    if (i < 0) return fail("There is no node \"" + id + "\" in the graph.");
+    const Json before = input_value(id, port);
+    if (before == value) return GraphEditOutcome{};
+    Json& node = graph_["nodes"][i];
+    if (value.is_null()) {
+        if (node.contains("inputs") && node["inputs"].is_object()) {
+            node["inputs"].erase(port);
+            if (node["inputs"].empty()) node.erase("inputs");
+        }
+    } else {
+        if (!node.contains("inputs") || !node["inputs"].is_object()) node["inputs"] = Json::object();
+        node["inputs"][port] = value;
+    }
+    touch();
+    return GraphEditOutcome{};
+}
+
+std::vector<GraphModel::Group> GraphModel::groups() const {
+    std::vector<Group> out;
+    if (!graph_.is_object()) return out;
+    const auto editor = graph_.find("editor");
+    if (editor == graph_.end() || !editor->is_object()) return out;
+    const auto list = editor->find("groups");
+    if (list == editor->end() || !list->is_array()) return out;
+    std::set<std::string> seen;
+    for (const Json& g : *list) {
+        if (out.size() >= kGraphMaxGroups) break;
+        if (!g.is_object()) continue;
+        const auto id = g.find("id"), title = g.find("title"), rect = g.find("rect");
+        if (id == g.end() || !id->is_string() || rect == g.end() || !rect->is_array() || rect->size() != 4) continue;
+        double r[4] = {0, 0, 0, 0};
+        bool numbers = true;
+        for (std::size_t k = 0; k < 4; ++k) {
+            numbers = numbers && (*rect)[k].is_number();
+            if (numbers) r[k] = std::clamp((*rect)[k].get<double>(), -1e6, 1e6);
+        }
+        Group group;
+        group.id = id->get<std::string>();
+        if (!numbers || group.id.empty() || !seen.insert(group.id).second) continue;
+        if (title != g.end() && title->is_string()) group.title = title->get<std::string>();
+        group.x = r[0];
+        group.y = r[1];
+        group.w = std::max(40.0, r[2]);
+        group.h = std::max(40.0, r[3]);
+        out.push_back(std::move(group));
+    }
+    return out;
+}
+
+Json& GraphModel::groups_of(Json& graph) {
+    Json& editor = graph["editor"];
+    if (!editor.is_object()) editor = Json::object();
+    Json& list = editor["groups"];
+    if (!list.is_array()) list = Json::array();
+    return list;
+}
+
+std::string GraphModel::node_comment(const std::string& id) const {
+    const int i = node_index(id);
+    if (i < 0) return {};
+    const auto e = nodes()[i].find("editor");
+    if (e == nodes()[i].end() || !e->is_object()) return {};
+    const auto t = e->find("comment");
+    return t == e->end() || !t->is_string() ? std::string() : t->get<std::string>();
+}
+
+GraphEditOutcome GraphModel::set_comment(const std::string& id, const std::string& text) {
+    const int i = node_index(id);
+    if (i < 0) return fail("There is no node \"" + id + "\" in the graph.");
+    if (node_comment(id) == text) return GraphEditOutcome{};
+    Json next = graph_;
+    Json& node = next["nodes"][i];
+    if (!node.contains("editor") || !node["editor"].is_object()) node["editor"] = Json::object();
+    if (text.empty())
+        node["editor"].erase("comment");
+    else
+        node["editor"]["comment"] = text;
+    if (node["editor"].empty()) node.erase("editor");
+    return commit(std::move(next), "Comment " + id, false);
+}
+
+GraphEditOutcome GraphModel::add_group(const std::string& title, const std::array<double, 4>& rect) {
+    if (!is_open()) return fail("No material is open in the Graph panel.");
+    const std::vector<Group> have = groups();
+    if (have.size() >= kGraphMaxGroups)
+        return fail("The graph has " + std::to_string(kGraphMaxGroups) + " groups already: remove one first.");
+    std::string id;
+    for (int n = 1; id.empty(); ++n) {
+        const std::string candidate = "group" + std::to_string(n);
+        if (std::none_of(have.begin(), have.end(), [&](const Group& g) { return g.id == candidate; })) id = candidate;
+    }
+    Json next = graph_;
+    Json entry = Json::object();
+    entry["id"] = id;
+    entry["title"] = title;
+    entry["rect"] = Json::array({std::round(rect[0]), std::round(rect[1]), std::round(rect[2]), std::round(rect[3])});
+    groups_of(next).push_back(std::move(entry));
+    GraphEditOutcome out = commit(std::move(next), "Add group", false);
+    if (out.ok) out.id = id;
+    return out;
+}
+
+GraphEditOutcome GraphModel::rename_group(const std::string& id, const std::string& title) {
+    Json next = graph_;
+    if (!groups().empty())
+        for (Json& g : groups_of(next))
+            if (g.is_object() && g.contains("id") && g["id"] == id) {
+                g["title"] = title;
+                return commit(std::move(next), "Rename group", false);
+            }
+    return fail("There is no group \"" + id + "\" in the graph.");
+}
+
+GraphEditOutcome GraphModel::set_layout(const std::map<std::string, Vec2>& positions,
+                                        const std::map<std::string, std::array<double, 4>>& groupRects,
+                                        const std::string& label) {
+    if (!is_open()) return fail("No material is open in the Graph panel.");
+    Json next = graph_;
+    if (!positions.empty() && next.contains("nodes") && next["nodes"].is_array())
+        for (Json& n : next["nodes"]) {
+            if (!n.is_object()) continue;
+            const auto at = positions.find(n.value("id", std::string()));
+            if (at == positions.end()) continue;
+            const Vec2 was = pos_of(n);
+            const Json to = pos_json(std::round(double(at->second.x)), std::round(double(at->second.y)));
+            if (to[0].get<float>() != was.x || to[1].get<float>() != was.y) n["pos"] = to;
+        }
+    if (!groupRects.empty() && !groups().empty())
+        for (Json& g : groups_of(next)) {
+            if (!g.is_object() || !g.contains("id") || !g["id"].is_string()) continue;
+            const auto at = groupRects.find(g["id"].get<std::string>());
+            if (at == groupRects.end()) continue;
+            const std::array<double, 4>& r = at->second;
+            g["rect"] = Json::array({std::round(r[0]), std::round(r[1]), std::round(r[2]), std::round(r[3])});
+        }
+    const bool checked = !gesture_ && reportRevision_ == revision_;
+    const std::uint64_t content = contentRevision_;
+    const GraphEditOutcome out = commit(std::move(next), label, false);
+    if (out.step != 0) {
+        contentRevision_ = content;
+        if (checked) reportRevision_ = revision_;
+    }
+    return out;
+}
+
 std::string GraphModel::copy(const std::set<std::string>& ids) const {
     Json clipNodes = Json::array();
     std::set<std::string> have;
@@ -1124,7 +1301,12 @@ GraphEditOutcome GraphModel::paste(const std::string& clipText, Vec2 at) {
         piece["id"] = kept;
         const Vec2 p = pos_of(n);
         piece["pos"] = pos_json(double(at.x) + (p.x - minX), double(at.y) + (p.y - minY));
+        // Its comment goes with it; nothing else of "editor" does.
+        std::string comment;
+        if (auto e = n.find("editor"); e != n.end() && e->is_object())
+            if (auto t = e->find("comment"); t != e->end() && t->is_string()) comment = t->get<std::string>();
         piece.erase("editor");
+        if (!comment.empty()) piece["editor"] = Json::object({{"comment", comment}});
         renamed[old] = kept;
         madeIds.insert(kept);
         if (first.empty()) first = kept;
@@ -1291,6 +1473,7 @@ GraphSaveOutcome GraphModel::save(bool force, bool overwriteExternal) {
     load_from_disk(true);
     snippetState_ = "in_sync";
     ++revision_;
+    ++contentRevision_;
     status_ = out.written ? "Saved " + rel_ + " and its snippet." : "Saved " + rel_ + " (nothing changed on disk).";
     return out;
 }

@@ -1,0 +1,441 @@
+// The Graph panel built headless: what a still one costs, its pictures, the controls by name, linking, moving and typing
+// with the pointer, giving a gesture up, the node list, the clipboard, groups and the questions before a file is lost.
+#include <doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "alloc_count.h"
+#include "fa/core/command.h"
+#include "fa/core/fs.h"
+#include "fa/tooling/material_graph.h"
+#include "material_graph_panel.h"
+#include "shell.h"
+
+namespace stdfs = std::filesystem;
+namespace toolui = fa::toolui;
+using namespace fa;
+using namespace fa::editor;
+using toolui::InputEvent;
+using toolui::UiKey;
+
+namespace {
+
+struct Textures : PictureStore {
+    std::uint64_t next = 0, live = 0;
+    std::uint64_t make(int, int) override {
+        ++live;
+        return ++next;
+    }
+    void update(std::uint64_t, int, int, int, int, const std::uint8_t*, int) override {}
+    void destroy(std::uint64_t) override { --live; }
+    std::uint32_t view(std::uint64_t id) const override { return std::uint32_t(id); }
+};
+
+constexpr const char* kMat = "assets/materials/dissolve.material.json";
+constexpr const char* kOther = "assets/materials/other.material.json";
+
+const char* kDissolve = R"({
+  "format": "factoria.material/1",
+  "doc": "Dissolve.",
+  "shader": "shaders/dissolve.surface.glsl",
+  "alphaMode": "clip",
+  "params": { "dissolve": { "type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "doc": "0 shows it." } },
+  "graph": {
+    "nodes": [
+      { "id": "noise", "type": "noise.fbm", "pos": [0, 0], "inputs": { "scale": 6.0 } },
+      { "id": "amount", "type": "param", "pos": [0, 260], "param": "dissolve" },
+      { "id": "burn", "type": "dissolve", "pos": [260, 60], "inputs": { "edgeWidth": 0.06 } },
+      { "id": "out", "type": "output", "pos": [520, 60], "inputs": { "albedo": [0.6, 0.6, 0.65] } }
+    ],
+    "links": [
+      { "from": "noise.value", "to": "burn.noise" },
+      { "from": "amount.value", "to": "burn.threshold" },
+      { "from": "burn.alpha", "to": "out.alpha" }
+    ]
+  }
+})";
+
+struct Window {
+    stdfs::path dir;
+    CommandRegistry registry;
+    std::unique_ptr<GraphModel> model;
+    fa::editor::Shell shell;
+    Textures textures;
+    std::unique_ptr<MaterialGraphPanel> panel;
+    MaterialGraphHost host;
+    std::array<bool, kShellPanels> on{};
+    std::array<bool*, kShellPanels> flags{};
+    std::vector<GraphEditOutcome> edits;
+    std::vector<std::string> notices;
+    std::uint64_t files = 1;
+    double time = 0.0;
+    static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
+
+    explicit Window(const char* name, bool open = true)
+        : dir(stdfs::temp_directory_path() / name),
+          shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini",
+                {}) {
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        write(kMat, kDissolve);
+        register_material_graph_commands(registry, dir.generic_string());
+        model = std::make_unique<GraphModel>(dir.generic_string(), [this](const std::string& n, const Json& args) {
+            return registry.call(n, args);
+        });
+        panel = std::make_unique<MaterialGraphPanel>(textures, false);
+        host.model = model.get();
+        host.documents = [this] {
+            std::vector<std::string> out{kMat};
+            if (stdfs::exists(dir / kOther)) out.emplace_back(kOther);
+            return out;
+        };
+        host.notify = [this](const std::string& text, int) { notices.push_back(text); };
+        host.edited = [this](const GraphEditOutcome& out) { edits.push_back(out); };
+        host.filesChanged = [this] { ++files; };
+        host.filesRevision = [this] { return files; };
+        if (open) REQUIRE_MESSAGE(panel->open(host, kMat, false, false), model->error());
+        settle();
+    }
+    ~Window() {
+        panel.reset();
+        CHECK(textures.live == 0);
+        model.reset();
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+
+    void write(const std::string& rel, const std::string& text) {
+        stdfs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    }
+    std::string read(const std::string& rel) const {
+        std::ifstream in(dir / rel, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    void frame() {
+        toolui::Ui& ui = shell.ui();
+        if (panel->update(ui, host)) ui.invalidate();
+        shell.sync(flags);
+        shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
+        toolui::NodeDesc area;
+        area.layout.height = 720.0f;
+        area.layout.shrink = 0.0f;
+        ui.open("graph-area", area);
+        panel->declare(ui, host);
+        ui.close();
+        shell.end(flags);
+    }
+    void settle() {
+        for (int i = 0; i < 8; ++i) frame();
+    }
+    // Frames until no picture is left to make.
+    void pictures() {
+        for (int i = 0; i < 200 && need().wakeIn >= 0.0; ++i) {
+            time += 0.05;
+            (void)shell.ui().next_frame(time, {int(kWidth), int(kHeight), 1.0f});
+            frame();
+        }
+    }
+    void send(const InputEvent& event) {
+        (void)shell.ui().feed(event);
+        settle();
+    }
+    toolui::FrameNeed need() {
+        toolui::Ui& ui = shell.ui();
+        return ui.next_frame(ui.now(), {int(kWidth), int(kHeight), 1.0f});
+    }
+    const toolui::Node* node(const std::string& name) {
+        const std::string id = panel->node(name);
+        return id.empty() ? nullptr : shell.ui().find(id);
+    }
+    void click(float x, float y, toolui::PointerButton button = toolui::PointerButton::Primary) {
+        time += 1.0;
+        send(InputEvent::move(x, y, time));
+        send(InputEvent::down(x, y, time, button));
+        send(InputEvent::up(x, y, time, button));
+    }
+    void click_on(const std::string& name) {
+        const toolui::Node* found = node(name);
+        REQUIRE_MESSAGE(found, name);
+        click(found->rect.x + found->rect.w * 0.5f, found->rect.y + found->rect.h * 0.5f);
+    }
+    Vec2 port(const std::string& id, const std::string& name, bool output) {
+        const auto at = panel->graph_to_window(shell.ui(), id, name, output);
+        REQUIRE_MESSAGE(at.has_value(), id << "." << name);
+        return *at;
+    }
+    Vec2 title(const std::string& id) {
+        const Vec2 at = port(id, "", false);
+        return at;
+    }
+    void drag(Vec2 a, Vec2 b, bool release = true) {
+        time += 1.0;
+        send(InputEvent::move(a.x, a.y, time));
+        send(InputEvent::down(a.x, a.y, time));
+        send(InputEvent::move(a.x + (b.x - a.x) * 0.5f, a.y + (b.y - a.y) * 0.5f, time));
+        send(InputEvent::move(b.x, b.y, time));
+        if (release) send(InputEvent::up(b.x, b.y, time));
+    }
+    void press(UiKey key, std::uint8_t modifiers = 0) {
+        time += 1.0;
+        send(InputEvent::key_down(key, modifiers, time));
+        send(InputEvent::key_up(key, modifiers, time));
+    }
+    void type(const std::string& text) {
+        time += 1.0;
+        send(InputEvent::typed(text, time));
+    }
+};
+
+void named_and_with_roles(Window& window) {
+    for (const auto& [name, id] : window.panel->nodes()) {
+        const toolui::Node* found = window.shell.ui().find(id);
+        if (!found) continue;  // a row of a closed list
+        INFO(name, " ", id);
+        CHECK(found->role != toolui::Role::None);
+        CHECK_FALSE(found->name.empty());
+    }
+}
+
+}  // namespace
+
+TEST_CASE("the Graph panel: with nothing open it says how to start and asks for no frame") {
+    Window window("fa_graph_ui_empty", false);
+    CHECK(window.node("gr:open"));
+    CHECK(window.node("gr:new"));
+    CHECK(window.node("gr:hint"));
+    CHECK_FALSE(window.node("gr:canvas"));
+    const toolui::FrameNeed need = window.need();
+    CHECK_FALSE(need.build);
+    CHECK_FALSE(need.draw);
+    CHECK(need.wakeIn < 0.0);
+}
+
+TEST_CASE("the Graph panel: pictures come one a frame for the nodes in sight, and a still graph asks for no frame") {
+    Window window("fa_graph_ui_still", false);
+    REQUIRE(window.panel->open(window.host, kMat, false, false));
+    std::uint64_t made = window.panel->thumbs().made();
+    for (int i = 0; i < 60; ++i) {
+        window.time += 0.05;
+        (void)window.shell.ui().next_frame(window.time, {1280, 800, 1.0f});
+        window.frame();
+        CHECK(window.panel->thumbs().made() - made <= 1);
+        made = window.panel->thumbs().made();
+    }
+    window.pictures();
+    CHECK(window.panel->thumbs().made() >= 3);
+    CHECK(window.panel->thumbs().made() <= 4);
+    const toolui::FrameNeed need = window.need();
+    CHECK_FALSE(need.build);
+    CHECK_FALSE(need.draw);
+    CHECK(need.wakeIn < 0.0);
+
+    // Nothing changed: nothing is made or built again.
+    const std::uint64_t done = window.panel->thumbs().made();
+    const std::uint64_t builds = window.panel->canvas_builds();
+    window.shell.ui().invalidate();
+    window.settle();
+    CHECK(window.panel->thumbs().made() == done);
+    CHECK(window.panel->canvas_builds() == builds);
+
+    // Moving a node is not a change of what it shows.
+    window.drag(window.title("amount"), {window.title("amount").x + 40.0f, window.title("amount").y + 30.0f});
+    window.pictures();
+    CHECK(window.panel->thumbs().made() == done);
+
+    if constexpr (fa::editor::testing::kCountsAllocations) {
+        const std::size_t before = fa::editor::testing::allocations();
+        for (int i = 0; i < 100; ++i) (void)window.panel->update(window.shell.ui(), window.host);
+        CHECK(fa::editor::testing::allocations() == before);
+    }
+}
+
+TEST_CASE("the Graph panel: every control has a role and a name, and the ids last") {
+    Window window("fa_graph_ui_names");
+    window.pictures();
+    for (const char* name : {"gr:open", "gr:new", "gr:newkind", "gr:add", "gr:save", "gr:fit", "gr:pictures",
+                             "gr:duplicate", "gr:copy", "gr:cut", "gr:paste", "gr:group", "gr:comment", "gr:snippet",
+                             "gr:canvas", "gr:picture:noise", "gr:in:noise.scale", "gr:ref:amount"})
+        CHECK_MESSAGE(window.node(name), std::string(name));
+    named_and_with_roles(window);
+    const auto ids = window.panel->nodes();
+    window.shell.ui().invalidate();
+    window.settle();
+    CHECK(window.panel->nodes() == ids);
+}
+
+TEST_CASE("the Graph panel: a link is made by dragging from port to port, in one step, and a wrong one says why") {
+    Window window("fa_graph_ui_link");
+    CHECK(window.model->link_count() == 3);
+    window.drag(window.port("noise", "value", true), window.port("out", "roughness", false));
+    CHECK(window.model->link_count() == 4);
+    REQUIRE(window.edits.size() == 1);
+    CHECK(window.edits[0].step != 0);
+    CHECK(window.model->link_source("out", "roughness").node == "noise");
+
+    // Dragged off its input and dropped on nothing, it is cut.
+    const Vec2 in = window.port("out", "roughness", false);
+    window.drag(in, {in.x, in.y + 320.0f});
+    CHECK(window.model->link_count() == 3);
+    CHECK(window.edits.size() == 2);
+
+    // A loop is refused and nothing changes.
+    window.drag(window.port("burn", "alpha", true), window.port("noise", "scale", false));
+    CHECK(window.model->link_count() == 3);
+    REQUIRE(window.edits.size() == 3);  // the refusal is told, and records no step
+    CHECK_FALSE(window.edits[2].ok);
+    CHECK(window.edits[2].step == 0);
+}
+
+TEST_CASE("the Graph panel: dragging nodes is one step; Escape and a lost window give the drag up") {
+    Window window("fa_graph_ui_move");
+    const Vec2 start = window.title("amount");
+    const auto was = window.model->node_pos("amount");
+    window.drag(start, {start.x + 60.0f, start.y + 40.0f});
+    REQUIRE(window.edits.size() == 1);
+    CHECK(window.model->node_pos("amount").x > was.x);
+    CHECK(window.model->node_pos("amount").y > was.y);
+
+    const auto moved = window.model->node_pos("amount");
+    const Vec2 again = window.title("amount");
+    window.drag(again, {again.x - 90.0f, again.y}, false);
+    window.press(UiKey::Escape);
+    window.send(InputEvent::up(again.x - 90.0f, again.y, window.time));
+    CHECK(window.edits.size() == 1);
+    CHECK(window.model->node_pos("amount").x == moved.x);
+    CHECK(window.title("amount").x == doctest::Approx(again.x));
+
+    window.drag(again, {again.x - 90.0f, again.y}, false);
+    window.send(InputEvent::window_focus(false, window.time));
+    window.send(InputEvent::window_focus(true, window.time));
+    CHECK(window.edits.size() == 1);
+    CHECK(window.model->node_pos("amount").x == moved.x);
+}
+
+TEST_CASE("the Graph panel: a value typed in a node or dragged in it is one step") {
+    Window window("fa_graph_ui_value");
+    window.click_on("gr:in:noise.scale");
+    window.press(UiKey::A, window.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl);
+    window.type("9");
+    window.press(UiKey::Enter);
+    REQUIRE(window.edits.size() == 1);
+    CHECK(window.model->input_value("noise", "scale").get<double>() == doctest::Approx(9.0));
+
+    const toolui::Node* field = window.node("gr:in:noise.scale");
+    REQUIRE(field);
+    const Vec2 from{field->rect.x + field->rect.w * 0.5f, field->rect.y + field->rect.h * 0.5f};
+    window.drag(from, {from.x + 50.0f, from.y});
+    REQUIRE(window.edits.size() == 2);
+    CHECK(window.model->input_value("noise", "scale").get<double>() > 9.0);
+
+    const double kept = window.model->input_value("noise", "scale").get<double>();
+    window.drag(from, {from.x + 80.0f, from.y}, false);
+    window.press(UiKey::Escape);
+    window.send(InputEvent::up(from.x + 80.0f, from.y, window.time));
+    CHECK(window.edits.size() == 2);
+    CHECK(window.model->input_value("noise", "scale").get<double>() == doctest::Approx(kept));
+}
+
+TEST_CASE("the Graph panel: the node list finds a node by name and Enter adds it, selected") {
+    Window window("fa_graph_ui_palette");
+    window.click_on("gr:add");
+    REQUIRE(window.node("gr:filter"));
+    window.type("math.mul");
+    window.press(UiKey::Enter);
+    CHECK(window.model->node_count() == 5);
+    REQUIRE(window.model->selection().size() == 1);
+    CHECK(window.model->node_type(*window.model->selection().begin())->type == "math.mul");
+    CHECK_FALSE(window.node("gr:filter"));
+
+    // A wire dropped on nothing opens the list, and what is chosen arrives linked, in one step.
+    const std::size_t steps = window.edits.size();
+    const Vec2 from = window.port("noise", "value", true);
+    window.drag(from, {from.x + 40.0f, from.y + 340.0f});
+    REQUIRE(window.node("gr:filter"));
+    window.type("math.add");
+    window.press(UiKey::Enter);
+    CHECK(window.model->node_count() == 6);
+    CHECK(window.model->link_count() == 4);
+    CHECK(window.edits.size() == steps + 1);
+}
+
+TEST_CASE("the Graph panel: delete, duplicate, copy and paste, a group and a comment") {
+    Window window("fa_graph_ui_edit");
+    const Vec2 at = window.title("noise");
+    window.click(at.x, at.y);
+    REQUIRE(window.model->selection().count("noise") == 1);
+    window.click_on("gr:duplicate");
+    CHECK(window.model->node_count() == 5);
+
+    window.click_on("gr:copy");
+    window.click_on("gr:paste");
+    CHECK(window.model->node_count() == 6);
+
+    window.click_on("gr:group");
+    CHECK(window.model->groups().size() == 1);
+
+    window.click_on("gr:comment");
+    REQUIRE(window.node("gr:text"));
+    window.type("the grain");
+    window.press(UiKey::Enter);
+    REQUIRE(window.model->selection().size() == 1);
+    const std::string picked = *window.model->selection().begin();
+    CHECK(window.model->node_comment(picked) == "the grain");
+    CHECK(window.node("gr:comment:" + picked));
+
+    const std::size_t steps = window.edits.size();
+    window.click_on("gr:cut");
+    CHECK(window.model->node_count() == 5);
+    CHECK(window.edits.size() == steps + 1);
+}
+
+TEST_CASE("the Graph panel: Save asks before it drops edits made by hand or outside") {
+    Window window("fa_graph_ui_save");
+    window.click_on("gr:save");
+    REQUIRE_MESSAGE(window.read("shaders/dissolve.surface.glsl").size() > 0, window.model->status());
+    CHECK(window.model->snippet_state() == "in_sync");
+
+    window.write("shaders/dissolve.surface.glsl", "// by hand\n");
+    window.drag(window.port("noise", "value", true), window.port("out", "roughness", false));
+    window.click_on("gr:save");
+    CHECK(window.node("gr:force"));
+    window.click_on("gr:force:cancel");
+    CHECK(window.read("shaders/dissolve.surface.glsl") == "// by hand\n");
+    window.click_on("gr:save");
+    window.click_on("gr:force");
+    CHECK(window.read("shaders/dissolve.surface.glsl") != "// by hand\n");
+
+    window.click_on("gr:newkind");
+    window.click_on("gr:newkind:sprite");
+    window.drag(window.port("noise", "value", true), window.port("out", "metallic", false));
+    window.click_on("gr:new");
+    CHECK(window.node("gr:discard"));
+    window.click_on("gr:discard:keep");
+    CHECK(window.model->path() == kMat);
+    window.click_on("gr:new");
+    window.click_on("gr:discard");
+    CHECK(window.model->path() == "assets/materials/sprite_graph.material.json");
+}
+
+TEST_CASE("the Graph panel: a material with no graph is refused, and one can be started in it") {
+    Window window("fa_graph_ui_refused", false);
+    window.write(kOther, R"({"format":"factoria.material/1","shader":"shaders/other.surface.glsl"})");
+    ++window.files;
+    window.settle();
+    window.click_on("gr:open");
+    window.click_on(std::string("gr:file:") + kOther);
+    CHECK_FALSE(window.model->is_open());
+    CHECK(window.node("gr:error"));
+    CHECK(window.notices.size() == 1);
+    window.click_on("gr:start");
+    CHECK(window.model->is_open());
+    CHECK(window.model->path() == kOther);
+    CHECK_FALSE(window.node("gr:error"));
+}

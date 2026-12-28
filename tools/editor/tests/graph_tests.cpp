@@ -1148,3 +1148,101 @@ TEST_CASE("graph preview: compile errors on a node's line name the node, the oth
     CHECK(errors[0].message.find("declare it") != std::string::npos);
     CHECK(map_compile_errors({}, lineNodes).empty());
 }
+
+TEST_CASE("graph model: comments, groups and a layout are one step each, saved, and keep the check of the graph") {
+    GraphProject p;
+    p.open();
+    GraphModel& m = *p.model;
+    const GraphEditOutcome group = m.add_group("Burn", {10.4, 20.0, 300.0, 200.0});
+    REQUIRE(group.ok);
+    CHECK(group.step > 0);
+    REQUIRE(m.groups().size() == 1);
+    CHECK(m.groups()[0].id == group.id);
+    CHECK(m.groups()[0].x == 10.0);
+    CHECK(m.dirty());
+    REQUIRE(m.rename_group(group.id, "Edge").ok);
+    CHECK(m.groups()[0].title == "Edge");
+    CHECK_FALSE(m.rename_group("nope", "x").ok);
+    REQUIRE(m.set_comment("noise", "the pattern").ok);
+    CHECK(m.node_comment("noise") == "the pattern");
+
+    // a layout moves nodes and groups together and the checker does not run for it
+    (void)m.report();
+    const int runs = m.report_runs();
+    const std::uint64_t content = m.content_revision();
+    const GraphEditOutcome moved = m.set_layout({{"noise", Vec2{5.4f, 6.6f}}, {"burn", Vec2{400.0f, 0.0f}}},
+                                                {{group.id, {0.0, 0.0, 500.0, 300.0}}}, "Move nodes");
+    REQUIRE(moved.ok);
+    CHECK(moved.step > 0);
+    CHECK(m.node_pos("noise").x == 5.0f);
+    CHECK(m.node_pos("noise").y == 7.0f);
+    CHECK(m.groups()[0].w == 500.0);
+    (void)m.report();
+    CHECK(m.report_runs() == runs);
+    CHECK(m.content_revision() == content);
+    CHECK(m.set_layout({{"noise", Vec2{5.0f, 7.0f}}}, {}, "Move node").step == 0);
+    REQUIRE(m.apply_step(moved.step, false));
+    CHECK(m.node_pos("burn").x == doctest::Approx(220.0f));
+    CHECK(m.groups()[0].w == 300.0);
+
+    // a copy takes the comment with it
+    const GraphEditOutcome copy = m.duplicate({"noise"});
+    REQUIRE(copy.ok);
+    CHECK(m.node_comment(copy.id) == "the pattern");
+    REQUIRE(m.set_comment(copy.id, "").ok);
+    CHECK(m.node_comment(copy.id).empty());
+
+    // one Delete takes nodes and groups in one step
+    const GraphEditOutcome gone = m.remove_nodes({copy.id}, {group.id});
+    REQUIRE(gone.ok);
+    CHECK(m.groups().empty());
+    CHECK(m.node_index(copy.id) < 0);
+    REQUIRE(m.apply_step(gone.step, false));
+    CHECK(m.groups().size() == 1);
+    CHECK(m.node_index(copy.id) >= 0);
+
+    const GraphSaveOutcome saved = m.save(false);
+    REQUIRE_MESSAGE(saved.ok, saved.error);
+    CHECK_FALSE(m.dirty());
+    const Json file = Json::parse(p.read(kMat));
+    CHECK(file["graph"]["editor"]["groups"][0]["title"] == "Edge");
+    CHECK(m.node_comment("noise") == "the pattern");
+    CHECK(m.groups().size() == 1);
+}
+
+TEST_CASE("graph model: a value being dragged is one step, or none when it is given up") {
+    GraphProject p;
+    p.open();
+    GraphModel& m = *p.model;
+    CHECK_FALSE(m.set_input_live("noise", "scale", 3.0).ok);
+    const Json before = m.graph();
+    (void)m.report();
+    const int runs = m.report_runs();
+    m.begin_gesture();
+    for (int i = 1; i <= 10; ++i) REQUIRE(m.set_input_live("noise", "scale", double(i)).ok);
+    (void)m.report();
+    CHECK(m.report_runs() == runs);
+    m.cancel_gesture();
+    CHECK(m.graph() == before);
+    m.begin_gesture();
+    REQUIRE(m.set_input_live("noise", "scale", 2.5).ok);
+    const GraphEditOutcome ended = m.end_gesture("Set noise.scale");
+    CHECK(ended.step > 0);
+    CHECK(m.input_value("noise", "scale") == Json(2.5));
+    REQUIRE(m.apply_step(ended.step, false));
+    CHECK(m.graph() == before);
+}
+
+TEST_CASE("graph model: groups of a shape it does not know are skipped") {
+    GraphProject p;
+    Json doc = Json::parse(kDissolve);
+    doc["graph"]["editor"]["groups"] = Json::parse(
+        R"([1, {"id": "a"}, {"id": "b", "rect": [0, 0, "x", 1]}, {"id": "c", "rect": [0, 0, 1, 1]},
+            {"id": "c", "rect": [5, 5, 100, 100]}, {"rect": [0, 0, 1, 1]}])");
+    p.write(kMat, doc.dump());
+    p.open();
+    REQUIRE(p.model->groups().size() == 1);
+    CHECK(p.model->groups()[0].id == "c");
+    CHECK(p.model->groups()[0].w == 40.0);
+    CHECK_FALSE(p.model->dirty());
+}

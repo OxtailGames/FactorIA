@@ -87,8 +87,8 @@ public:
     // Compiles every node of `document` (the JSON of a material with a "graph", as edited: nothing is read from its
     // file but the textures it names). `material` is the name errors say. Fails when the material or the graph has an
     // error.
-    static Result<GraphNodePreviews> load(const std::string& projectDir, const std::string& material, const Json& document,
-                                          const GraphEvaluator::ImageSource& images);
+    static Result<GraphNodePreviews> load(const std::string& projectDir, const std::string& material,
+                                          const Json& document, const GraphEvaluator::ImageSource& images);
     // "" when render() can draw the node, else why it cannot.
     std::string why_not(std::string_view node) const;
     // The first output of the node over side x side points (1..256): a number as grey, two as red and green, a colour as

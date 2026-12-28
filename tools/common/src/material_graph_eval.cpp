@@ -470,7 +470,8 @@ struct Compiler {
             const std::string name = n.json->value("param", std::string());
             Source value;
             const auto it = params.find(name);
-            if (it == params.end()) return fail_at(n, "reads the param \"" + name + "\", which the material does not have", "");
+            if (it == params.end())
+                return fail_at(n, "reads the param \"" + name + "\", which the material does not have", "");
             value.constant = it->second;
             for (const MaterialParam& p : def.params)
                 if (p.name == name) value.comps = p.type == "color" ? 4 : p.components();

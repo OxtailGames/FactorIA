@@ -2164,15 +2164,15 @@ TEST_CASE("graph eval: broken, hostile and costly graphs are refused") {
 
 TEST_CASE("graph node previews: every node on its own, at a fixed time, and why one has no picture") {
     EvalProject p;
-    const Json graph = graph_of(
-        Json::array({{{"id", "n"}, {"type", "const.float"}, {"inputs", {{"value", 0.5}}}},
-                     {{"id", "c"}, {"type", "const.color"}, {"inputs", {{"rgba", {1.0, 0.0, 0.0, 1.0}}}}},
-                     {{"id", "u"}, {"type", "uv"}},
-                     {{"id", "t"}, {"type", "time"}},
-                     {{"id", "s"}, {"type", "math.add"}},
-                     {{"id", "tex"}, {"type", "texture"}, {"texture", "pic"}},
-                     {{"id", "out"}, {"type", "output"}}}),
-        {{"t.time", "s.a"}, {"c.rgb", "out.albedo"}});
+    const Json graph =
+        graph_of(Json::array({{{"id", "n"}, {"type", "const.float"}, {"inputs", {{"value", 0.5}}}},
+                              {{"id", "c"}, {"type", "const.color"}, {"inputs", {{"rgba", {1.0, 0.0, 0.0, 1.0}}}}},
+                              {{"id", "u"}, {"type", "uv"}},
+                              {{"id", "t"}, {"type", "time"}},
+                              {{"id", "s"}, {"type", "math.add"}},
+                              {{"id", "tex"}, {"type", "texture"}, {"texture", "pic"}},
+                              {{"id", "out"}, {"type", "output"}}}),
+                 {{"t.time", "s.a"}, {"c.rgb", "out.albedo"}});
     const Json doc = {{"format", "factoria.material/1"},
                       {"shader", "shaders/g.surface.glsl"},
                       {"textures", {{"pic", {{"default", "assets/t.png"}, {"doc", "P."}}}}},

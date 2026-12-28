@@ -22,7 +22,7 @@ using canvasui::BoxIndex;
 using canvasui::Stamp;
 
 constexpr float kDot = 4.0f;          // radius of a socket, canvas units
-constexpr double kMarkRoom = 12.0;  // for the "!" of a marked node
+constexpr double kMarkRoom = 12.0;    // for the "!" of a marked node
 constexpr float kSocketReach = 9.0f;  // logical units around a socket that take a press
 constexpr float kLinkReach = 5.0f;    // and around a link
 constexpr double kBodyZoom = 0.6;     // below it the widgets of a node are not declared
@@ -40,9 +40,13 @@ double row_count(const GraphNode& node) {
 
 double node_width(const GraphNode& node) { return std::clamp(canvas_clean(node.width), 40.0, 4000.0); }
 double body_height(const GraphNode& node) { return std::clamp(canvas_clean(node.body), 0.0, 4000.0); }
+double row_height(const GraphNode& node) {
+    const double row = canvas_clean(node.row);
+    return row > 0.0 ? std::clamp(row, 16.0, 64.0) : kGraphRow;
+}
 
 CanvasRect body_rect(const GraphNode& node, const CanvasRect& r) {
-    return {r.x + kGraphPadding, r.y + kGraphHeader + row_count(node) * kGraphRow,
+    return {r.x + kGraphPadding, r.y + kGraphHeader + row_count(node) * row_height(node),
             std::max(0.0, r.w - 2.0 * kGraphPadding), body_height(node)};
 }
 
@@ -555,9 +559,9 @@ public:
         // Far out, where no text is read and a socket is less than a pixel: a node is one box, whatever it holds.
         if (zoom < kFarZoom) {
             painter.box(r, painter.color(n.mark == GraphMark::Error ? ColorRole::Danger
-                                         : state.selected          ? ColorRole::SelectedLine
-                                         : state.hot               ? ColorRole::LineStrong
-                                                                   : ColorRole::Line));
+                                         : state.selected           ? ColorRole::SelectedLine
+                                         : state.hot                ? ColorRole::LineStrong
+                                                                    : ColorRole::Line));
             if (state.cursor) painter.border(r, painter.color(ColorRole::Focus), 0.0f, theme.focusWidth);
             return;
         }
@@ -569,9 +573,9 @@ public:
         else
             painter.border(r,
                            painter.color(n.mark == GraphMark::Error ? ColorRole::Danger
-                                         : state.selected          ? ColorRole::SelectedLine
-                                         : state.hot               ? ColorRole::LineStrong
-                                                                   : ColorRole::Line),
+                                         : state.selected           ? ColorRole::SelectedLine
+                                         : state.hot                ? ColorRole::LineStrong
+                                                                    : ColorRole::Line),
                            radius, n.mark == GraphMark::Error ? 2.0f : 1.0f);
 
         CanvasTextLook look;
@@ -610,11 +614,13 @@ public:
                 if (dragged && !(named == pending->from) && refusal(*dragged, port)) dot.a *= 0.25f;
                 painter.dot(at, kDot * zoom, dot);
                 // A socket that is not linked shows its colour as a ring.
-                if (sockets[k].color && !used)
-                    painter.dot(at, (kDot - 2.0f) * zoom, painter.color(ColorRole::Raised));
+                if (sockets[k].color && !used) painter.dot(at, (kDot - 2.0f) * zoom, painter.color(ColorRole::Raised));
                 const double x = output ? r.x + r.w * 0.5 : r.x + kGraphPadding + 2.0;
-                line_of_text(painter, {x, at.y - kGraphRow * 0.5}, kGraphRow,
-                             sockets[k].name.empty() ? sockets[k].key : sockets[k].name, look);
+                CanvasTextLook label = look;
+                if (!output && sockets[k].field > 0.0)
+                    label.maxWidth = float(kGraphFieldAt - kGraphPadding - 4.0);  // the host's widget follows
+                line_of_text(painter, {x, at.y - row_height(n) * 0.5}, row_height(n),
+                             sockets[k].name.empty() ? sockets[k].key : sockets[k].name, label);
             }
         }
     }
@@ -1158,14 +1164,14 @@ void report(Ui& ui, std::string_view key, const LeftOut& left) {
 
 double graph_node_height(const GraphNode& node) {
     const double rows = row_count(node), body = body_height(node);
-    double height = kGraphHeader + rows * kGraphRow;
+    double height = kGraphHeader + rows * row_height(node);
     if (body > 0.0) return height + body + kGraphPadding;
     return height + (rows > 0.0 ? kGraphPadding * 0.5 : kGraphPadding);
 }
 
 CanvasPoint graph_socket_at(const GraphNode& node, bool output, std::size_t index) {
     return {canvas_clean(node.at.x) + (output ? node_width(node) : 0.0),
-            canvas_clean(node.at.y) + kGraphHeader + (double(index) + 0.5) * kGraphRow};
+            canvas_clean(node.at.y) + kGraphHeader + (double(index) + 0.5) * row_height(node)};
 }
 
 // ---- Layout ----------------------------------------------------------------------------------------------------------
@@ -1303,7 +1309,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     graph.scale = scale;
     graph.minimap = props.minimap;
     graph.enabled = props.enabled;
-    canvas_sanitize(view, CanvasAxes::Locked, CanvasLimits{});
+    canvas_sanitize(view, CanvasAxes::Locked, props.limits);
     ui.note_work(graph.sync(props.model));
     report(ui, key, graph.graph->left);
 
@@ -1330,6 +1336,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     canvas.selection = &selection;
     canvas.grid = props.grid;
     canvas.snapGrid = props.snapGrid;
+    canvas.limits = props.limits;
     canvas.tool = &graph;
     canvas.underlay = [&](CanvasPainter& painter) { graph.underlay(painter); };
     canvas.overlay = [&](CanvasPainter& painter) { graph.overlay(painter); };
@@ -1355,7 +1362,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     canvas.reason = props.reason;
     canvas.shown = props.shown;
     canvas.layout = props.layout;
-    if (props.body) {
+    if (props.body || props.field) {
         canvas.content = [&](Ui& inside, const CanvasTransform& t) {
             if (view.zoomX < kBodyZoom || !(graph.size.x > 0.0f)) return;
             // Kept: a body may change the host's graph, and the next build reads it.
@@ -1363,24 +1370,42 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
             std::vector<std::uint32_t> seen, over;
             held->nodeBoxes.query(t.to_canvas(Rect{0.0f, 0.0f, graph.size.x, graph.size.y}), seen);
             const Minimap map = graph.map();
-            for (const std::uint32_t i : seen) {
-                const GraphNode& node = held->nodes[i];
-                if (node.body <= 0.0) continue;
-                const CanvasRect area = body_rect(node, held->rects[i]);
-                // Widgets are over the whole picture: not under a node or the minimap that is over this one.
+            // A box of the host's widgets over `area` of node `i`; false when something is over that place. Widgets are
+            // over the whole picture: not under a node or the minimap that is over this one.
+            const auto open_over = [&](std::uint32_t i, const CanvasRect& area, const std::string& key) {
                 over.clear();
                 held->nodeBoxes.query(area, over);
-                if (!over.empty() && over.back() > i) continue;
+                if (!over.empty() && over.back() > i) return false;
                 const Rect px = t.to_px(area);
                 if (map.area.w > 0.0f && px.x < map.area.x + map.area.w && map.area.x < px.x + px.w &&
                     px.y < map.area.y + map.area.h && map.area.y < px.y + px.h)
-                    continue;
+                    return false;
                 NodeDesc box;
                 box.placed = Placed{{px.x, px.y}, float(view.zoomX)};
                 box.layout.width = float(area.w);
                 box.layout.height = float(area.h);
                 box.layout.gap = Space::X4;
-                inside.open("body-" + menus::escaped_key(node.key), box);
+                inside.open(key, box);
+                return true;
+            };
+            for (const std::uint32_t i : seen) {
+                const GraphNode& node = held->nodes[i];
+                const CanvasRect& r = held->rects[i];
+                if (props.field) {
+                    for (std::size_t k = 0; k < node.inputs.size(); ++k) {
+                        const GraphSocket& socket = node.inputs[k];
+                        if (!(socket.field > 0.0)) continue;
+                        const double row = row_height(node);
+                        const CanvasRect area{r.x + kGraphFieldAt, r.y + kGraphHeader + double(k) * row, socket.field,
+                                              row};
+                        if (!open_over(i, area, "field-" + menus::escaped_key(node.key + "/" + socket.key))) continue;
+                        props.field(inside, node.key, socket.key);
+                        inside.close();
+                        ++result.fields;
+                    }
+                }
+                if (!props.body || node.body <= 0.0) continue;
+                if (!open_over(i, body_rect(node, r), "body-" + menus::escaped_key(node.key))) continue;
                 props.body(inside, node.key);
                 inside.close();
                 ++result.bodies;
@@ -1416,7 +1441,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     result.selectedLink = graph.selected;
     graph.out = nullptr;
     // The callbacks ran after the graph was read: show what they did with it.
-    if (props.model && props.body && graph.sync(props.model) > 0) ui.invalidate();
+    if (props.model && (props.body || props.field) && graph.sync(props.model) > 0) ui.invalidate();
     return result;
 }
 

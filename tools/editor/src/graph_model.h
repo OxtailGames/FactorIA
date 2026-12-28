@@ -15,6 +15,7 @@
 // message and the graph stays as it was.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -28,6 +29,9 @@
 #include "fa/tooling/material_graph.h"
 
 namespace fa::editor {
+
+// The most groups of a graph the editor reads.
+inline constexpr std::size_t kGraphMaxGroups = 200;
 
 using GraphCommandFn = std::function<CommandResult(const std::string& name, const Json& args)>;
 
@@ -136,6 +140,8 @@ public:
     const Json& graph() const { return graph_; }
     const Json& material_json() const { return doc_; }  // the file with the graph as edited
     std::uint64_t revision() const { return revision_; }
+    // Moves only when something that is not a position changed: what the pictures depend on.
+    std::uint64_t content_revision() const { return contentRevision_; }
     bool dirty() const;  // the graph is not the one in the file
     // The material as it is in the file: the graph as last saved (or read from disk), the params as they are. Null when
     // the graph was never saved. saved_revision() changes whenever that document does (a save, a reload, a param
@@ -185,12 +191,23 @@ public:
     void clear_selection() { selected_.clear(); }
     void select_all();
 
+    // ---- comments and groups --------------------------------------------------------------------------------------
+    // Both live in "editor" objects, which the generator ignores: a group in the graph's ("groups": [{id, title,
+    // rect: [x, y, w, h]}]), a comment in its node's ("comment"). Entries of another shape are skipped, and no more
+    // than kGraphMaxGroups are read.
+    struct Group {
+        std::string id, title;
+        double x = 0, y = 0, w = 0, h = 0;
+    };
+    std::vector<Group> groups() const;
+    std::string node_comment(const std::string& id) const;
+
     // ---- edits: one undo step each (or one per gesture) -----------------------------------------------------------
     // A node of `type` at `pos`. A param or texture node names the first param or texture of the material when `ref` is
     // empty.
     GraphEditOutcome add_node(const std::string& type, Vec2 pos, const std::string& ref = "");
-    // The nodes and the links of them. The output node stays.
-    GraphEditOutcome remove_nodes(const std::set<std::string>& ids);
+    // The nodes, the links of them and the groups `groupIds` (not what is inside them). The output node stays.
+    GraphEditOutcome remove_nodes(const std::set<std::string>& ids, const std::set<std::string>& groupIds = {});
     GraphEditOutcome move_nodes(const std::set<std::string>& ids, float dx, float dy);
     // "node.port" ends. A link into an input that has one replaces it. Refused when the checker would find a new error.
     GraphEditOutcome connect(const std::string& from, const std::string& to);
@@ -198,6 +215,18 @@ public:
     GraphEditOutcome remove_link(int index);
     // A constant of an input (a number or an array of numbers); null removes it (the input is then its default).
     GraphEditOutcome set_input(const std::string& id, const std::string& port, const Json& value);
+    // The same while a gesture is open (a value being dragged or typed), with no check until the gesture ends.
+    GraphEditOutcome set_input_live(const std::string& id, const std::string& port, const Json& value);
+    // Puts nodes and groups where they are told (whole numbers), one step. The check of the graph is kept: where
+    // things are is nothing to it.
+    GraphEditOutcome set_layout(const std::map<std::string, Vec2>& positions,
+                                const std::map<std::string, std::array<double, 4>>& groupRects,
+                                const std::string& label);
+    // A new group over a rectangle of the canvas; GraphEditOutcome::id is its id.
+    GraphEditOutcome add_group(const std::string& title, const std::array<double, 4>& rect);
+    GraphEditOutcome rename_group(const std::string& id, const std::string& title);
+    // An empty text takes the comment away.
+    GraphEditOutcome set_comment(const std::string& id, const std::string& text);
     // The param or texture a param/texture node reads.
     GraphEditOutcome set_ref(const std::string& id, const std::string& name);
     // Writes `value` (a number, or an array of numbers) as the default of param `name` in the FILE
@@ -293,6 +322,8 @@ private:
     GraphEditOutcome fail(const std::string& message) const;
     void touch();
     static bool same_graph(const Json& a, const Json& b);
+    // The groups of the graph as a list to change, made when there is none.
+    static Json& groups_of(Json& graph);
     static std::string unique_id(const Json& list, const std::string& base);
     Json graph_for_save() const;
     // The default of param `name` as the file has it now (the parsed one when the file gives none); null when there is
@@ -327,6 +358,7 @@ private:
     std::string snippetError_;  // validate's snippet.error of an "unreadable" snippet
     std::set<std::string> selected_;
     std::uint64_t revision_ = 1;
+    std::uint64_t contentRevision_ = 1;
     std::uint64_t savedRevision_ = 1;
     Stamp stamp_;
     std::string lastNote_;
