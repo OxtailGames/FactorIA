@@ -66,6 +66,7 @@ struct GpuCullCamera {
 struct GpuClusterDraw {
     gpu::View data{}, list{}, rows{}, ctrl{}, prevs{};  // data.id 0: this part draws nothing
     std::int32_t a[4]{}, b[4]{};                        // fa_mc_draw
+    std::uint32_t base = 0;                             // the word of the pool the model's tables start at
     std::uint32_t instances = 0;  // the most its bucket holds: an overflowing list draws the roots of each visible one
 };
 

@@ -28,12 +28,14 @@ layout(binding=0) uniform mc_cut {
     ivec4 mc_outputs_i;    // x = mode of cluster_finish, y = the draw's dispatch arguments, z = its draw arguments, w = camera near, as float bits
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels
     vec4 depth_size;  // xy = the depth image in pixels
+    ivec4 mc_model_i;      // x = the word the model's tables start at, in the pool that holds every model's
 };
 // Uniform blocks hold float and int only.
 #define slot uvec4(mc_slot_i)
 #define lists uvec4(mc_lists_i)
 #define flags uvec4(mc_flags_i)
 #define outputs uvec4(mc_outputs_i)
+#define MODEL uint(mc_model_i.x)
 @end
 
 // The error rule. ppu: pixels per unit of length at distance 1 (at any distance for an orthographic view).
@@ -79,18 +81,19 @@ void main() {
     mc_row row = mc_rows.item[slot.y + i];
     bool skewed;
     float scale = mc_scale(row, skewed);
-    vec3 local_centre = vec3(uintBitsToFloat(mc_data.w[12].v), uintBitsToFloat(mc_data.w[13].v), uintBitsToFloat(mc_data.w[14].v));
+    vec3 local_centre = vec3(uintBitsToFloat(mc_data.w[MODEL + 12u].v), uintBitsToFloat(mc_data.w[MODEL + 13u].v),
+                             uintBitsToFloat(mc_data.w[MODEL + 14u].v));
     vec3 centre = row.c0.xyz * local_centre.x + row.c1.xyz * local_centre.y + row.c2.xyz * local_centre.z + row.c3.xyz;
-    float radius = uintBitsToFloat(mc_data.w[15].v) * scale;
+    float radius = uintBitsToFloat(mc_data.w[MODEL + 15u].v) * scale;
     float cam_near = uintBitsToFloat(outputs.w);
     // The nearest and the farthest any group of the mesh can be from the view and from the camera.
     float nearest = mc_reach(eye, centre, radius, lod.z);
     float farthest = eye.w > 0.5 ? max(length(eye.xyz - centre) + radius, lod.z) : 1.0;
     float cam_nearest = mc_reach(cam_eye, centre, radius, cam_near);
     float cam_farthest = cam_eye.w > 0.5 ? max(length(cam_eye.xyz - centre) + radius, cam_near) : 1.0;
-    uint levels = min(mc_data.w[3].v, 32u);
+    uint levels = min(mc_data.w[MODEL + 3u].v, 32u);
     for (uint l = 0u; l < levels; ++l) {
-        uint at = mc_data.w[8].v + l * 4u;
+        uint at = MODEL + mc_data.w[MODEL + 8u].v + l * 4u;
         uint first = mc_data.w[at].v;
         uint end = mc_data.w[at + 1u].v;
         // Every group that replaces this level is small enough wherever it is: none of the level is taken.
@@ -125,7 +128,7 @@ vec3 mc_to_world(mc_row row, vec3 p) { return row.c0.xyz * p.x + row.c1.xyz * p.
 // Is group `g` small enough? A cluster of source triangles has no group that made it (-1), a root none that replaces it.
 bool mc_small(int g, mc_row row, float scale) {
     if (g < 0) return true;
-    uint at = mc_data.w[7].v + uint(g) * 5u;
+    uint at = MODEL + mc_data.w[MODEL + 7u].v + uint(g) * 7u;
     vec3 centre = mc_to_world(row, vec3(uintBitsToFloat(mc_data.w[at].v), uintBitsToFloat(mc_data.w[at + 1u].v),
                                         uintBitsToFloat(mc_data.w[at + 2u].v)));
     float radius = uintBitsToFloat(mc_data.w[at + 3u].v) * scale;
@@ -180,7 +183,7 @@ void main() {
     uint lane = gl_LocalInvocationID.x;
     if (lane >= (entry.y >> 24)) return;
     uint cluster = (entry.y & 0xffffffu) + lane;
-    uint at = mc_data.w[6].v + cluster * 12u;
+    uint at = MODEL + mc_data.w[MODEL + 6u].v + cluster * 12u;
     mc_row row = mc_rows.item[slot.y + entry.x];
     vec3 s = vec3(length(row.c0.xyz), length(row.c1.xyz), length(row.c2.xyz));
     bool skewed;
@@ -244,7 +247,7 @@ void main() {
     for (uint p = 0u; p < parts; ++p) {
         uint chosen = mc_ctrl.w[lists.x + 4u + p].v;
         bool overflow = chosen > lists.z || runs > slot.w;
-        uint roots = mc_data.w[16u + p * 4u + 1u].v;
+        uint roots = mc_data.w[MODEL + 16u + p * 4u + 1u].v;
         uint at = outputs.z + p * 5u;
         mc_draws.w[at].v = 384u;
         mc_draws.w[at + 1u].v = overflow ? instances * roots : chosen;

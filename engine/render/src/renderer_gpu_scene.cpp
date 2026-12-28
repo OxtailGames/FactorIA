@@ -1237,7 +1237,7 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
         c.clusterTriangles = cut.triangles;
         c.clusterFallbacks = cut.fallbacks;
         c.triangles += cut.triangles;
-        c.clusterBytes = buffers_->clusters.bytes() + job.passes.bytes();
+        c.clusterBytes = buffers_->clusters.capacity() + job.passes.bytes();
         for (const Variant& v : variants_)
             if (v.live && v.clusters) c.clusterInstances += v.users[0] + v.users[1];
     }
@@ -1335,6 +1335,7 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         const ClusterPart& cp = cut.model->parts[std::size_t(of)];
         GpuClusterDraw& d = s.cluster;
         d.data = cut.model->view;
+        d.base = cut.model->base;
         d.list = job.passes.list();
         d.ctrl = job.passes.ctrl();
         d.rows = job.rows.view;
@@ -1345,7 +1346,7 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.a[2] = int(cut.listCapacity);
         d.a[3] = int(cut.rowBase);
         d.b[0] = int(cut.prevBase);
-        d.b[1] = int(cp.rootsOffset);
+        d.b[1] = int(cut.model->base + cp.rootsOffset);
         d.b[2] = int(cp.rootsCount);
         s.args = job.passes.draws();
         s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;
