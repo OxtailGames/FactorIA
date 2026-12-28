@@ -132,7 +132,9 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     if ((response.focused || response.focusGained) && !state.active) {
         state.active = true;
         state.before = edit.text;
-        if (!response.focusResumed) {
+        if (!response.focusResumed && props.caretAtEnd) {
+            edit.caret = edit.anchor = text_edit::length(edit);
+        } else if (!response.focusResumed) {
             text_edit::select_all(edit);
             if (props.selectBytes && props.selectBytes < edit.text.size())
                 edit.caret = std::int32_t(std::count_if(
@@ -367,7 +369,8 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;
-    root.input.tabs = root.input.tabsOnly = props.takesTab;
+    root.input.tabs = props.takesTab;
+    root.input.tabsOnly = props.takesTab && !props.takesBackTab;
     root.input.escape = props.holdsEscape || (state.editing && edit.text != state.before);  // Escape first puts it back
     root.layout.gap = Space::X2;
     widget::apply_common(root, props);

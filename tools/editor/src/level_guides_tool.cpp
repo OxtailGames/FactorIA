@@ -1,6 +1,6 @@
 // The character guides of the Level tool and the Check button (M113, package 2c). The pure maths is level_guides.h and the surface under
 // the mouse is surface_pick.h; this file is what the editor does with them: the body read from the scene, the overlay drawn over the
-// viewport, the Level panel's "Character guides" and "Check" sections, and the background run of fa::level_check.
+// viewport and the background run of fa::level_check. The Blockout panel (level_panel.cpp) shows their numbers and findings.
 //
 // The guides cast their rays at the BUILT cells of the level (the meshes the viewport shows), in world space, so they see what the
 // player will touch: a ceiling made by a subtract brush is a ceiling here too.
@@ -18,10 +18,9 @@ namespace fa::editor {
 
 namespace {
 
-constexpr std::size_t kMaxSegments = 20000;      // line segments of the overlay in one frame
-constexpr std::size_t kMaxFindingsDrawn = 400;   // findings the viewport draws (the panel lists kMaxFindingsListed)
-constexpr std::size_t kMaxFindingsListed = 200;  // rows of the findings list
-constexpr float kMaxEdgeSearch = 12.0f;          // metres the jump arc looks for the end of the floor
+constexpr std::size_t kMaxSegments = 20000;     // line segments of the overlay in one frame
+constexpr std::size_t kMaxFindingsDrawn = 400;  // findings the viewport draws (the panel lists the first 200)
+constexpr float kMaxEdgeSearch = 12.0f;         // metres the jump arc looks for the end of the floor
 
 Vec3 unit3(Vec3 v, Vec3 fallback) {
     const float l = length(v);
@@ -32,16 +31,6 @@ std::string fmt(const char* format, double a, double b = 0.0, double c = 0.0) {
     char buf[160];
     std::snprintf(buf, sizeof buf, format, a, b, c);
     return buf;
-}
-
-const char* source_word(const LevelBody& body, LevelBodySource s) {
-    switch (s) {
-        case LevelBodySource::Document: return "document";
-        case LevelBodySource::GuideEntity: return body.guideEntity.empty() ? "guide entity" : body.guideEntity.c_str();
-        case LevelBodySource::FirstCharacter: return "first character";
-        case LevelBodySource::Default: return "default";
-    }
-    return "default";
 }
 
 LevelCharacterBody character_body(World& w, Entity e, const CharacterController3D& cc) {
@@ -163,166 +152,6 @@ void Editor::level_focus_finding(int index) {
                   fmt("%.2f, %.2f, %.2f", double(w.x), double(w.y), double(w.z)) + " (world). " +
                   (u.selected.empty() ? "No brush is named for it." : "Its brushes are selected.") +
                   " The viewport marks the spot; point the scene's camera at it to see it.";
-}
-
-// ---------------------------------------------------------------------------------------------------------------- panel --
-void Editor::draw_level_guides_section(const LevelDoc& doc, const std::string& path) {
-    LevelUi& u = level_;
-    const ImVec4 warn(1.0f, 0.8f, 0.4f, 1);
-    const LevelBody body = level_body();
-
-    ImGui::SeparatorText("Character guides");
-    // The body: where each number comes from, and a field that writes it into the document's `guides` (one Undo step).
-    auto row = [&](const char* label, const char* which, float value, LevelBodySource from, bool optional,
-                   const char* unit, const char* tip, float lo, float hi) {
-        ImGui::PushID(which);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tip);
-        ImGui::SameLine(110.0f);
-        float v = value;
-        ImGui::SetNextItemWidth(90.0f);
-        ImGui::InputFloat("##value", &v, 0.0f, 0.0f, "%.4g");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip(
-                "%s\nNow from %s. Typing a number writes it into the document's guides (%g to %g, a number outside "
-                "is set to the nearest one).",
-                tip, level_body_source_text(body, from).c_str(), double(lo), double(hi));
-        if (ImGui::IsItemDeactivatedAfterEdit() && v != value) {
-            if (!(v >= lo && v <= hi))
-                notify(std::string(label) + " " + fmt("%.4g", double(v)) + " is outside " + fmt("%g", double(lo)) +
-                           " to " + fmt("%g", double(hi)) + ": it was set to " +
-                           fmt("%g", double(std::clamp(v, lo, hi))) + ".",
-                       1);
-            level_run_from("level.restore", level_replace_args(path, level_set_guide(doc, which, v)), doc);
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s  (%s)", unit, source_word(body, from));
-        if (optional && from == LevelBodySource::Document) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Clear"))
-                level_run_from("level.restore", level_replace_args(path, level_set_guide(doc, which, std::nullopt)),
-                               doc);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Take this number out of the document, so the scene's character gives it again.");
-        }
-        ImGui::PopID();
-    };
-    row("Height", "height", body.height, body.heightFrom, true, "m",
-        "How tall the character is: the capsule must fit under a ceiling this far over the floor.", 0.01f, 100.0f);
-    row("Radius", "radius", body.radius, body.radiusFrom, true, "m",
-        "The capsule's radius: a gap narrower than twice this is too tight.", 0.01f, 50.0f);
-    row("Step height", "stepHeight", body.stepHeight, body.stepHeightFrom, true, "m",
-        "The highest step the character walks up.", 0.01f, 50.0f);
-    row("Slope limit", "slopeLimit", body.slopeLimit, body.slopeLimitFrom, true, "deg",
-        "The steepest slope the character stands on.", 0.1f, 89.0f);
-    row("Jump height", "jumpHeight", body.jumpHeight, body.jumpHeightFrom, false, "m",
-        "How high the character's jump peaks.", 0.0f, 20.0f);
-    row("Reach", "reach", body.reach, body.reachFrom, false, "m", "How far one jump carries, on the level.", 0.0f,
-        100.0f);
-    ImGui::BeginDisabled(!doc.guides);
-    if (ImGui::Button("Clear guides")) {
-        LevelDoc copy = doc;
-        copy.guides.reset();
-        level_run_from("level.restore", level_replace_args(path, copy), doc);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Remove the guides from the document: the body comes from the scene's CharacterController3D "
-                          "again. One Undo step.");
-
-    ImGui::Checkbox("Character capsule", &u.guideCapsule);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Draw the character standing where the mouse points: green when it fits under the ceiling "
-                          "there, red when it does not.");
-    ImGui::Checkbox("Step height", &u.guideStep);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Mark the height the character steps up, over the floor under the mouse.");
-    ImGui::Checkbox("Jump arc", &u.guideJump);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Draw a jump from the end of the floor under the mouse, away from the camera: green when it "
-                          "lands on a floor.");
-    ImGui::Checkbox("Reach", &u.guideReach);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Draw a circle on the floor of the reach, around the point under the mouse.");
-    ImGui::Checkbox("Slope", &u.guideSlope);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Say how steep the surface under the mouse is, against the slope limit.");
-    if (level_geometry_entity().is_null())
-        ImGui::TextColored(warn, "No LevelGeometry entity shows this document: Add to scene to see the guides.");
-    else
-        ImGui::TextDisabled("Point the mouse at the level in the viewport.");
-}
-
-// The Check button and its findings (its own header in the panel: a result must not hide under the collapsed guides).
-void Editor::draw_level_check_section() {
-    LevelUi& u = level_;
-    const ImVec4 warn(1.0f, 0.8f, 0.4f, 1), bad(1.0f, 0.55f, 0.45f, 1);
-    const bool running = level_check_running();
-    ImGui::BeginDisabled(running);
-    if (ImGui::Button(running ? "Checking..." : "Check level")) level_check_start();
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "Run level.check on a copy of the document with the body above, in the background: leaks, thin walls and "
-            "gaps, places the "
-            "character cannot reach or fit.\nIf the document changes while it runs, the result is marked out of date.");
-    const LevelCheckJob* job = u.checkJob.get();
-    if (running) ImGui::TextDisabled("Checking the level...");
-    if (job && !running) {
-        if (!job->ok) {
-            ImGui::TextColored(bad, "The check failed: %s", job->error.c_str());
-        } else {
-            const LevelCheckReport& rep = job->report;
-            if (level_check_stale()) ImGui::TextColored(warn, "The document changed since this check: run it again.");
-            ImGui::Text("%d errors, %d warnings, %d notes", int(rep.errors), int(rep.warnings), int(rep.infos));
-            ImGui::TextDisabled(
-                "Measured with height %s m, radius %s m, step %s m, slope %s deg, jump %s m, reach %s m.",
-                fmt("%.3g", double(job->body.height)).c_str(), fmt("%.3g", double(job->body.radius)).c_str(),
-                fmt("%.3g", double(job->body.stepHeight)).c_str(), fmt("%.3g", double(job->body.slopeLimit)).c_str(),
-                fmt("%.3g", double(job->body.jumpHeight)).c_str(), fmt("%.3g", double(job->body.reach)).c_str());
-            ImGui::Checkbox("Show in the viewport", &u.checkShow);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Outline each finding's bounds in the viewport (red errors, amber warnings, blue "
-                                  "notes). Not drawn when the result is out of date.");
-            if (!u.checkNote.empty()) ImGui::TextWrapped("%s", u.checkNote.c_str());
-            if (rep.findings.empty()) ImGui::TextDisabled("Nothing found.");
-            if (!rep.findings.empty() && ImGui::BeginChild("##levfindings", ImVec2(0, 200), ImGuiChildFlags_Borders)) {
-                const std::size_t shown = std::min(rep.findings.size(), kMaxFindingsListed);
-                for (std::size_t i = 0; i < shown; ++i) {
-                    const LevelFinding& f = rep.findings[i];
-                    ImGui::PushID(int(i));
-                    ImGui::PushStyleColor(ImGuiCol_Text,
-                                          ImGui::ColorConvertU32ToFloat4(severity_colour(f.severity, 255)));
-                    ImGui::Text("%s %s", f.severity.c_str(), level_check_kind_name(f.kind));
-                    ImGui::PopStyleColor();
-                    fit_same_line("Focus");
-                    const bool on = int(i) == u.checkFocus;
-                    if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                    ImGui::BeginDisabled(level_check_stale());
-                    if (ImGui::Button("Focus")) level_focus_finding(int(i));
-                    ImGui::EndDisabled();
-                    if (on) ImGui::PopStyleColor();
-                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                        ImGui::SetTooltip("Select the brushes of this finding and mark its spot in the viewport. Not "
-                                          "while the result is "
-                                          "out of date: run Check level again.");
-                    ImGui::TextWrapped("%s", f.message.c_str());
-                    if (!f.hint.empty()) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                        ImGui::TextWrapped("%s", f.hint.c_str());
-                        ImGui::PopStyleColor();
-                    }
-                    ImGui::Separator();
-                    ImGui::PopID();
-                }
-                if (rep.findings.size() > shown)
-                    ImGui::TextDisabled("%d more findings are not listed (the first %d are).",
-                                        int(rep.findings.size() - shown), int(shown));
-            }
-            if (!rep.findings.empty()) ImGui::EndChild();
-        }
-    }
 }
 
 // --------------------------------------------------------------------------------------------------------------- overlay --

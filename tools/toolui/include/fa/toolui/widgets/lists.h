@@ -378,6 +378,11 @@ struct TableColumn {
     Text name;
     float width = 120.0f, minWidth = 40.0f;
     bool sortable = true;
+    // Of a host that sorts its rows itself (sortable false, TableResult::headerClicked): the arrow in the header
+    // (1 ascending, -1 descending, 0 none) and what follows it (the place of a key among several: "2").
+    int sorted = 0;
+    std::string mark;
+    Text tooltip;  // of the header
 };
 
 class TableModel : public ListModel {
@@ -386,6 +391,11 @@ public:
     // The order of two rows by a column (< 0: a first). As shipped: numbers by value and before texts, texts without
     // regard to the case of A to Z. Rows that compare the same keep the order of their keys.
     virtual int compare(std::size_t a, std::size_t b, std::string_view column) const;
+    // TableProps::edit: whether a cell is edited as text where it is (false: Enter, F2, Space and a double click on it
+    // give ListResult::activated, for the host's own picker), and whether dragging it sideways changes its number
+    // (TableResult::scrub).
+    virtual bool can_edit(std::size_t row, std::string_view) const { return can_rename(row); }
+    virtual bool scrubs(std::size_t, std::string_view) const { return false; }
 };
 
 // What the user made of the columns; a host saves and gives it back.
@@ -415,6 +425,15 @@ struct TableProps {
     bool multiple = true;
     bool renamable = false;
     RenameCheck renameCheck;  // none: every name is one
+    // A spreadsheet (with `cells`): typing replaces the cell of the cursor; Enter, F2 or a double click edit its text;
+    // Enter goes down (Shift: up), Tab right (Shift: left), the up and down arrows too, and all the arrows when typing
+    // started it; Escape gives up. What was typed comes as ListResult::renamed. Mod+C quotes a cell that holds tabs,
+    // newlines or quotes, Mod+V gives TableResult::pasted, and Delete gives ListResult::remove for the host to decide.
+    bool edit = false;
+    // In a panel with Interaction::keepsKeyboard: a press on the panel's buttons leaves the keyboard on the table, and one
+    // on the table gives it the keyboard (Interaction::panelKeys).
+    bool panelKeys = false;
+    std::optional<std::string> rename;  // the edit of the cursor's cell in this row starts now: given for one build
     Text placeholder;
     DragSource drag;
     DropCheck accept;
@@ -427,12 +446,35 @@ struct TableProps {
     Layout layout;
 };
 
+// A header was clicked, or pressed with Enter or Space.
+struct TableHeaderClick {
+    std::string column;
+    std::uint8_t modifiers = 0;  // mods:: bits
+};
+// A drag of a cell that TableModel::scrubs: `distance` is how far it is from where it began, in logical units.
+struct TableScrub {
+    enum class Phase : std::uint8_t { Move, End, Cancel };
+    std::string key, column;
+    float distance = 0.0f;
+    bool fine = false;  // Shift is held
+    Phase phase = Phase::Move;
+};
+
 struct TableResult : ListResult {
     std::optional<std::string> headerContext;  // the context menu of this column's header
     bool layoutChanged = false;                // the state is another: order, width, hidden or sort
     std::optional<std::string> copied;         // Mod+C put this on the clipboard, one line per row, tabs between cells
+    std::optional<TableHeaderClick> headerClicked;
+    std::optional<std::string> pasted;  // of TableProps::edit: the clipboard's text, on Mod+V
+    std::optional<TableScrub> scrub;
+    std::string editing;  // while a cell is edited: the id of its field
 };
 TableResult table(Ui& ui, std::string_view key, const TableProps& props);
+// The id of the cell of `column` in the row `rowKey` of the table whose id is `tableId`; frozen: one of the columns
+// that do not scroll. A cell scrolled out of sight is not declared.
+std::string table_cell_id(std::string_view tableId, std::string_view rowKey, std::string_view column, bool frozen);
+// The same of a column's header.
+std::string table_header_id(std::string_view tableId, std::string_view column, bool frozen);
 
 // Shows or hides a column; the last one shown cannot be hidden. False: nothing changed.
 bool set_column_hidden(TableState& state, const std::vector<TableColumn>& columns, const std::string& column,

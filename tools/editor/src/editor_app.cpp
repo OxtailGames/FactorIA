@@ -701,8 +701,8 @@ void Editor::forget_project() {
     table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
     dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
-    voxel_ = VoxelUi{};        // its document and stroke belong to the old project
-    level_ = LevelUi{};        // its document belongs to the old project
+    voxel_forget_panel();      // its document and stroke belong to the old project
+    level_forget_panel();      // its document belongs to the old project
     anim_ = AnimUi{};
     animClips_.reset();
     anim3dView_.reset();
@@ -776,6 +776,7 @@ bool Editor::boot(const std::string& dirIn) {
         iconPreviews_.clear();
         image_release_textures();
         vector_release_textures();
+        voxel_release_textures();
         sound_release();
         anim3d_release_textures();
         anim3d_.model.reset();
@@ -1242,6 +1243,7 @@ void Editor::on_event(const sapp_event* e) {
         diskPollNow_ = true;  // back to the window: was the program replaced meanwhile?
     } else if (e->type == SAPP_EVENTTYPE_UNFOCUSED) {
         focused_ = false;
+        ++focusLosses_;  // a brush stroke in progress is given up
     } else if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR) {
         typedAt_ = std::chrono::steady_clock::now();
     }
@@ -1845,10 +1847,14 @@ void Editor::on_frame(double dt) {
         update_log_panel();
         update_sound_panel();
         update_timeline_panel();
+        update_table_panel();
+        update_particle_panel();
         update_music_panel();
         update_animation_panel();
         update_ai_panel();
         update_image_panel();
+        update_voxel_panel();
+        update_level_panel();
         update_vector_panel();
         update_graph_panel();
         update_modeler_panel();
@@ -2742,13 +2748,13 @@ void Editor::step_history(bool forward) {
         {"$image", &Editor::image_apply_undo},             // image_editor.cpp
         {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
         {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
-        {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
+        {"$particle", &Editor::particle_apply_undo},       // particle_editor.cpp
         {"$graph", &Editor::graph_apply_undo},             // material_graph_editor.cpp
         {"$music", &Editor::music_apply_undo},             // music_editor.cpp
         {"$modeler", &Editor::modeler_apply_undo},         // modeler_editor.cpp
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
-        {"$table", &Editor::table_apply_undo},             // table_panel.cpp
+        {"$table", &Editor::table_apply_undo},             // table_editor.cpp
         {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_editor.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
@@ -2945,6 +2951,8 @@ void Editor::build_ui() {
         track_log();
         track_sound();
         track_timeline();
+        track_table();
+        track_particle();
         track_dialogue();
         track_music();
         track_animation();
@@ -2952,6 +2960,8 @@ void Editor::build_ui() {
         answer_ai_revert();
         answer_review();
         track_image();
+        track_voxel();
+        track_level();
         track_vector();
         track_graph();
         track_modeler();
@@ -2984,8 +2994,6 @@ void Editor::build_ui() {
         if (showPostFx_) draw_postfx_panel();
         if (showDressup_) draw_dressup_panel();
         if (showLevelGen_) draw_level_gen_panel();
-        if (showTable_) draw_table_panel();
-        if (showParticle_) draw_particle_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
         if (showGraphics_) draw_graphics_settings_panel();
         if (showLightmap_) draw_lightmap_panel();
@@ -3000,8 +3008,6 @@ void Editor::build_ui() {
         if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
-        if (showVoxel_) draw_voxel_panel();
-        if (showLevel_) draw_level_panel();
         if (pendingFocus_) {
             if (shell_) shell_->show_window(pendingFocus_);
             ImGui::SetWindowFocus(pendingFocus_);

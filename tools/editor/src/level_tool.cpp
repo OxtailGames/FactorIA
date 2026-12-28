@@ -1,4 +1,4 @@
-// The Level tool (Level panel > Viewport tool; docs/editor/EDITOR_MODELING.md, "Level tool"): select, draw, drag, move, rotate, clip and
+// The Level tool (Blockout panel > Viewport tool; docs/editor/EDITOR_MODELING.md, "Level tool"): select, draw, drag, move, rotate, clip and
 // hollow the brushes of the open level document with the mouse in the 3D viewport. The maths (the pick, the work planes, the snap, the
 // drags, the clip plane, the hollow) is level_model.h and has no ImGui; this file takes the mouse and the keys, keeps the gesture and
 // draws the overlay.
@@ -131,7 +131,7 @@ LevelGesture& begin_gesture(LevelUi& u, LevelToolMode mode) {
 bool Editor::level_tool_available() {
     const LevelUi& u = level_;
     if (!engine_ || !showLevel_ || !u.doc || play_ != PlayState::Edit) return false;
-    if (u.drawnFrame == ~std::uint64_t{0} || uiFrame_ - u.drawnFrame > 1) return false;
+    if (!shell_ || !shell_->shown("level")) return false;
     // a document no LevelGeometry entity shows is not in the scene: drawing and clicking at it would work on thin air
     return !level_geometry_entity().is_null();
 }

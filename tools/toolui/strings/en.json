@@ -50,7 +50,8 @@
       "rename": "Rename",
       "open": "Expand",
       "close": "Collapse",
-      "resize": "Column width"
+      "resize": "Column width",
+      "cell": "Cell"
     },
     "error": {
       "title": "Something here could not be shown",

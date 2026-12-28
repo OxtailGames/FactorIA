@@ -147,7 +147,13 @@ namespace fa::editor {
 struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
-struct ImageHost;        // image_panel.h
+struct VoxelDock;        // voxel_editor.cpp
+struct LevelDock;        // level_editor.cpp
+struct LevelHost;        // level_panel.h
+class LevelPanel;
+struct VoxelHost;  // voxel_panel.h
+class VoxelPanel;
+struct ImageHost;  // image_panel.h
 struct ImageViewState;
 struct ArtCheckUi;
 struct DialoguePanelHost;  // dialogue_panel.h
@@ -902,42 +908,25 @@ public:
     void dialogue_play_voice(const std::string& path);  // of the preview; "" stops it
     DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
-    // Table panel (table_panel.cpp; Panels > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)
-    // as a grid with one typed editor per column, errors at the cell, filter, sort, bulk edit, CSV, and the files that use it. The
-    // model (table_model.h) holds no ImGui. Every edit is a data.* command run by table_edit(), so the Console and the AI see the same
-    // calls; a table file is not part of the scene, so its undo steps are entries of the editor's own stack ({"$table": data.restore
-    // arguments}).
-    struct TableWidgetOut {
-        bool changed = false, committed = false, reverted = false;
-    };
-    void draw_table_panel();
-    void draw_table_toolbar();
-    void draw_table_grid(float height);
-    void draw_table_cell(int row, int column);
-    void draw_table_side();
-    void draw_table_column_menu(int column);
-    void draw_table_popups();
-    TableWidgetOut table_value_widget(const TableValueSpec& spec, bool localized, Json& value,
-                                      const std::string& localKey,
-                                      float width = 0.0f);  // width 0: the rest of the cell
-    const std::vector<std::string>& table_row_ids(const std::string& table);
+    // Table panel (table_editor.cpp; Panels > Table, a double click on a *.table.json in the Project panel): a data table
+    // (docs/DATA_TABLES.md) as a grid (table_panel.cpp draws it). Every edit is a data.* command run by table_edit(), so
+    // the Console and the AI see the same calls; a table file is not part of the scene, so its undo steps are entries of
+    // the editor's own stack ({"$table": data.restore arguments}).
+    void declare_table_panel();
+    void update_table_panel();  // once a frame: the file, what was read and ordered aside, the Used by scan
+    void track_table();         // the autotest's names of the panel's controls
+    TableHost table_host();
     bool open_table_document(const std::string& rel);  // *.table.json; false and a toast on failure
     void table_switch(const std::string& rel);
-    void table_reload(bool force = false);
-    void table_read_values();  // data.check and the computed columns of the document just read
-    bool table_edit(const std::string& key, const std::string& command, const Json& args, std::string* error = nullptr);
+    void table_reload(bool force = false);  // a big table is read aside
+    void table_take(TableRead read);
+    void table_order();  // the sort and filter of a big table, aside
+    const std::vector<std::string>& table_row_ids(const std::string& table);
+    void table_scan_used_by(bool again);
+    TableEditResult table_edit(const std::string& key, const std::string& command, const Json& args);
     void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
-    void table_start_used_by();
-    // The drawing code never runs a command (it would read the file again under the frame's own references): it queues the edit, and
-    // draw_table_panel runs one queued edit per frame once everything is drawn.
-    void table_queue(const std::string& key, const std::string& command, const Json& args,
-                     std::function<void()> onOk = {}, const std::string& closePopup = std::string(),
-                     bool closeList = false);
-    void table_run_pending();
     // ends the Used by scan before an edit writes a file (Windows cannot replace a file that is open); false: still reading
     bool stop_used_by_scan();
-    void table_validate_edit_state();
-    bool table_has_command(const char* name) const;
     TableUi table_;
     // Animation panel, 3D mode (anim3d_view.h, anim3d_editor.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
@@ -1066,25 +1055,14 @@ public:
     Vec2 sound_screen_pos(double seconds, double yFraction) const;  // the autotest drives the waveform
     SoundUi sound_;
     bool showSound_ = false;
-    // Particle panel (particle_panel.cpp; Panels > Particles, or a double click on a *.vfx.json in the Project panel): an effect document played
-    // by the engine's own timeline (update_vfx and one ParticleSim per emitter, ParticlePreview) with a time scrubber, a parts list and an
-    // inspector built from the emitter's reflected fields, with gradient and curve editors. The rules are in particle_model.h: every edit it
-    // keeps is a vfx.edit call, so the Console and an AI make the same edit.
+    // Particles panel (particle_editor.cpp; the widgets are particle_panel.h): an effect document played by the engine's
+    // own timeline (update_vfx and one ParticleSim per emitter, ParticlePreview). The rules are in particle_model.h:
+    // every edit it keeps is a vfx.edit call, so the Console and an AI make the same edit.
     ParticleModel& particle_ensure_model();  // makes the panel's model and preview on first use
-    void draw_particle_panel();
-    void draw_particle_toolbar(ParticleModel& m);
-    void draw_particle_canvas(ParticleModel& m);
-    void draw_particle_timeline(ParticleModel& m);
-    void draw_particle_parts(ParticleModel& m);
-    void draw_particle_inspector(ParticleModel& m);
-    void draw_particle_object_fields(ParticleModel& m, const std::string& base, const TypeInfo& type, const Json& patch,
-                                     bool essentialsOnly);
-    bool draw_particle_row(ParticleModel& m, const std::string& key, const FieldInfo& f, const std::string& pointer,
-                           const Json& cur, bool present);
-    bool draw_particle_curve_field(ParticleModel& m, const std::string& pointer, const std::string& label,
-                                   const Json& cur, float lo, float hi);
-    bool draw_particle_gradient_field(ParticleModel& m, const std::string& pointer, const std::string& label,
-                                      const Json& cur);
+    ParticleHost particle_host();
+    void declare_particle_panel();
+    void update_particle_panel();  // once a frame: the preview's clock and the look at the file
+    void track_particle();
     bool open_particle_document(const std::string& rel);   // *.vfx.json; false and a toast on failure
     void particle_edited(const ParticleEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void particle_apply_undo(const Json& entry, bool forward);
@@ -1387,10 +1365,19 @@ public:
     void worldmap_request_overlays();
     Entity worldmap_target();
     WorldMapUi worldMap_;
-    // Voxel panel (voxel_panel.cpp; Panels > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
+    // Voxel panel (voxel_panel.cpp, voxel_editor.cpp; Panels > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
     // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, run as its own command); the
     // commands write the file, so the panel has no unsaved state. The viewport tools (107.4b) edit through voxel_run too.
-    void draw_voxel_panel();
+    VoxelDock& voxel_dock();
+    VoxelPanel* voxel_panel();
+    const VoxelHost& voxel_host();
+    void declare_voxel_panel();
+    void update_voxel_panel();
+    void track_voxel();
+    void voxel_idle();              // gives up the strokes in progress
+    void voxel_forget_panel();      // another project: nothing of the panel is carried over
+    void voxel_release_textures();  // the painter is closing: the panel's textures go with it
+    void voxel_bake();
     bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
     bool voxel_run(const char* command,
                    const Json& args);  // runs a voxel.* command; its result is in voxel_.lastResult
@@ -1415,11 +1402,21 @@ public:
     void voxel_tool_cancel();   // drops the stroke, sends nothing
     bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
-    // Level panel (level_panel.cpp; Panels > Level): a *.level.json as brushes, groups and material slots with the edits that act on the
+    std::shared_ptr<VoxelDock> voxelDock_;
+    std::shared_ptr<LevelDock> levelDock_;
+    std::uint64_t focusLosses_ = 0;  // times the window lost the keyboard: a brush stroke begun before is given up
+    // Blockout panel (level_panel.cpp, level_editor.cpp; Panels > Blockout): a *.level.json as brushes, groups and material slots with the edits that act on the
     // selection. Every edit is a level.* command run by level_run, which pushes ONE undo entry ({"$level": the command's `restore`},
     // run as level.restore); the commands write the file, so the panel has no unsaved state. The viewport tool (113.2b) edits through
     // level_run too.
-    void draw_level_panel();
+    LevelDock& level_dock();
+    LevelPanel* level_panel();
+    const LevelHost& level_host();
+    void declare_level_panel();
+    void update_level_panel();
+    void track_level();
+    void level_forget_panel();  // another project: nothing of the panel is carried over
+    void level_add_to_scene();
     bool open_level_document(const std::string& rel);  // *.level.json; false and a toast on failure
     bool level_run(const char* command,
                    const Json& args);  // runs a level.* command; its result is in level_.lastResult
@@ -1428,12 +1425,13 @@ public:
     bool level_run_from(const char* command, const Json& args, const LevelDoc& basis);
     void level_reload(bool force);
     void level_apply_undo(const Json& entry, bool forward);
-    // The Level tool (level_tool.cpp; Level panel > Viewport tool): draws, drags, clips and hollows brushes with the mouse. A gesture
+    // The Level tool (level_tool.cpp; Blockout panel > Viewport tool): draws, drags, clips and hollows brushes with the mouse. A gesture
     // is ONE level.* command run by level_run, so it is ONE undo step. The entry points take rays in LEVEL space (the frame turns the
     // mouse into one with the inverse of the LevelGeometry entity's transform); the autotest drives them with rays too.
     bool level_tool_available();
-    bool level_tool_active();  // the Level panel is open with a document, a mode is picked and the game is not running
-    void level_tool_keys();    // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
+    bool
+    level_tool_active();     // the Blockout panel is open with a document, a mode is picked and the game is not running
+    void level_tool_keys();  // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
     bool level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     std::optional<LevelPick> level_tool_pick(Vec3 origin, Vec3 dir, LevelToolMode mode);
@@ -1449,15 +1447,12 @@ public:
     bool level_tool_commit(const LevelDoc& before, const LevelDoc& after, const std::string& path);
     Mat4
     level_space_matrix();  // the world matrix of the LevelGeometry entity that shows the open document (identity when none)
-    // Character guides and the Check button (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"). The guides
+    // Character guides and the Check button (level_guides_tool.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"). The guides
     // read the body from the document's `guides`, then the CharacterController3D of the guide entity, then the first one in the scene.
     // Check runs fa::level_check on a copy of the document on its own thread; its findings are drawn in the viewport while the list is
     // shown. Editing a number is one level.restore (one Undo step), like the grid size.
     Entity level_geometry_entity();  // the LevelGeometry entity that shows the open document (null when none)
     LevelBody level_body();          // the numbers the guides and Check use now, with where each came from
-    void draw_level_guides_section(const LevelDoc& doc,
-                                   const std::string& path);  // inside the panel's "Grid and guides"
-    void draw_level_check_section();                          // the panel's "Check" header: the button and the findings
     void level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size,
                            bool hovered);  // the viewport overlay
     void level_check_start();              // no-op while a check runs or no document is open
@@ -2281,7 +2276,7 @@ public:
     ProjectBrowser projBrowser_;
     BrowserActionUi browserAct_;
     ChildCommandJob browserJob_;
-    ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_panel.cpp)
+    ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_editor.cpp)
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
     bool showProjectDialog_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
