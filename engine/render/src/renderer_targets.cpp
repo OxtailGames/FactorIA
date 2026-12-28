@@ -249,6 +249,7 @@ void Renderer::Impl::destroy_targets() {
     xmit.forget_targets();
     ssao.release();
     ssgi.forget_targets(scaleStepOnly);
+    if (!scaleStepOnly) softRays.forget_targets();
     rtDenoiser.forget_targets();
     sceneFx.forget_targets();
     taa.forget_targets(scaleStepOnly);

@@ -507,6 +507,7 @@ void SoftRays::destroy(ProbeSet& set) {
 bool SoftRays::make_probes(ProbeSet& set, int across, int down, int rays) {
     if (set.across == across && set.down == down && set.rays == rays) return true;
     destroy(set);
+    if (refuseProbes_) return false;
     // Two slots a tile (the second one where an edge cuts it): meta 32 B, 64 directions of 8 B, a ray 8 B, nine
     // coefficients of 16 B.
     const std::size_t slots = std::size_t(across) * std::size_t(down) * 2;
@@ -557,8 +558,8 @@ bool SoftRays::make_probe_shaders(Gpu& gpu) {
     probeState_ = ok ? 1 : -1;
     if (!ok)
         FA_ERROR("render",
-                 "globalIllumination gather: a shader of shaders/softrays.glsl did not compile on this device; nothing "
-                 "is gathered. Hint: set SceneSettings.globalIllumination to \"screen\"");
+                 "globalIllumination gather: a shader of shaders/softrays.glsl did not compile on this device; "
+                 "\"screen\" is drawn instead. Hint: set SceneSettings.globalIllumination to \"screen\"");
     return ok;
 }
 
@@ -697,6 +698,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
             key = mix_hash(key, bits);
         }
         skyKey_ = key;
+        skyShown_ = mix_hash(key, ambient->skyBake);
     };
     if (lights) {
         GraphPass pass;
@@ -757,9 +759,12 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         rays = f.gather >= 3 ? 16 : 8;
         if (!make_probe_shaders(gpu) || !make_probes(img->probes, across, down, rays)) {
             if (!warned_)
-                FA_WARN("render", "globalIllumination gather: no probes of {}x{} could be made; nothing is gathered",
+                FA_WARN("render",
+                        "globalIllumination gather: no probes of {}x{} could be made; from the next frame the "
+                        "technique below it is drawn (\"screen\", else the probes of the scene)",
                         across, down);
             warned_ = true;
+            gatherFailed_ = true;
             return false;
         }
         ProbeSet& set = img->probes;
@@ -767,8 +772,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                             set.originShifts == f.denoise.originShifts;
         const bool moved =
             std::memcmp(&set.view, &f.view, sizeof(Mat4)) != 0 || set.cam[0] != u.cam[0] || set.cam[1] != u.cam[1];
-        const bool changed =
-            !before || moved || clip_->instances_changed() || clip_->lights_changed() || clip_->counts().unsettled > 0;
+        const bool changed = !before || moved || set.sky != skyShown_ || clip_->instances_changed() ||
+                             clip_->lights_changed() || clip_->counts().unsettled > 0;
         set.settling = changed ? kProbeSettle : std::max(set.settling - 1, 0);
         p.grid[0] = float(across);
         p.grid[1] = float(down);
@@ -791,6 +796,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         set.frame = f.frame;
         set.sceneKey = f.denoise.sceneKey;
         set.originShifts = f.denoise.originShifts;
+        set.sky = skyShown_;
         set.filled = true;
     } else {
         destroy(img->probes);
@@ -840,8 +846,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                 ++*drawCalls;
             };
             // A dispatch has at most 65535 groups a side: long lists go in rows of 1024.
-            const auto rows = [&](const char* name, gpu::Shader shader, const gpu::Bindings& b, bool world,
-                                  int groups) {
+            const auto in_rows = [&](const char* name, gpu::Shader shader, const gpu::Bindings& b, bool world,
+                                     int groups) {
                 run(name, shader, b, world, std::min(groups, 1024), (groups + 1023) / 1024);
             };
             const gpu::Sampler nearest = gpu_->sampler(SamplerKind::Nearest);
@@ -866,7 +872,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                 b.views[VIEW_softrays_soft_pre_tex] = pre->texView;
                 b.views[VIEW_softrays_soft_sky_tex] = skyView;
                 b.samplers[SMP_softrays_soft_smp] = nearest;
-                rows("softrays-trace", traceShader_, b, true, (slots * rays + 63) / 64);
+                in_rows("softrays-trace", traceShader_, b, true, (slots * rays + 63) / 64);
             }
             {
                 gpu::Bindings b;
@@ -874,7 +880,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                 b.views[VIEW_softrays_soft_prev_atlas_buf] = prevAtlas;
                 b.views[VIEW_softrays_soft_ray_buf] = ray;
                 b.views[VIEW_softrays_soft_atlas_out_buf] = atlas;
-                rows("softrays-update", updateShader_, b, false, slots);
+                in_rows("softrays-update", updateShader_, b, false, slots);
             }
             {
                 gpu::Bindings b;

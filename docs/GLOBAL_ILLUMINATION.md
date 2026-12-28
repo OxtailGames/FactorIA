@@ -33,7 +33,8 @@ result is wrong. Use one or the other in a scene.
 
 `"gather"` needs compute shaders (not WebGL 2 or OpenGL ES 3.0): `render.supports {"feature": "giGather"}` says whether this GPU
 draws it. Where it cannot, it draws as `"screen"`, and where that cannot either, as `"probes"`; the first frame warns. The graphics
-preset (UPSCALING_PRESETS.md) caps it the same way:
+preset (UPSCALING_PRESETS.md) caps it the same way. The eyes of an XR view have no probes and draw it as `"screen"`, and so does every
+camera after the GPU refused the probes' memory, until the game's image is made again (a new window size or render scale).
 
 | Preset | `"gather"` draws as | A probe for each | Rays per probe and frame |
 |---|---|---|---|
@@ -78,6 +79,7 @@ The CPU time of a frame stayed between 1.5 and 3 ms in all of them. At presets `
 - The limits of software rays (SOFTWARE_RAYS.md, "Limits") are the limits of `"gather"`: the reach of the clipmaps, the pages, the
   meshes. Skinned meshes are lit but give no bounced light.
 - Detail finer than a probe tile (a small gap, a thin leg) gets the light of its surroundings.
-- It draws nothing in the eyes of an XR view, and `CameraView` textures and `camera.capture` are drawn without it.
+- `CameraView` textures, render targets and `camera.capture` draw no post effects and no probes: they have no bounced light from
+  `"screen"` or `"gather"`. A studio camera keeps its own light and its own `PostProcess`.
 
 How it is built: [the design page](design/ARCHITECTURE_GLOBAL_ILLUMINATION.md) (repository only, not in the binary).

@@ -8070,6 +8070,7 @@ void Renderer::Impl::fill_ssgi_ambient(DrawContext& ctx) {
         a.skyTileX = float(ps.skyTile.x);
         a.skyTileY = float(ps.skyTile.y);
         a.rgba8 = ps.gpu.rgba8();
+        a.skyBake = ps.skyKey;
     }
     // The ray traced occlusion is drawn only when its kernel ran this frame.
     a.occluded = postfx3d_on() && ctx.ssaoApply.valid && !ctx.ssaoApply.view &&
@@ -8081,7 +8082,9 @@ render::GiChoice Renderer::Impl::gi_choice(const World& world) {
     if (asked == GlobalIllumination::None) return {};
     render::GiSupport support;
     if (gpu.has_device()) {
-        support.gather = mesh3d_on() && lighting3d_on() && render::SoftRays::supported(gpu.device());
+        // The probes are made for the flat cameras only (soft_plan): a headset's eyes take the next technique down.
+        support.gather = !stereoView && mesh3d_on() && lighting3d_on() && !softRays.gather_failed() &&
+                         render::SoftRays::supported(gpu.device());
         const gpu::PixelFormatCaps caps = gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba16F);
         support.screen = postfx3d_on() && caps.render && caps.blend;
     }
@@ -8091,7 +8094,7 @@ render::GiChoice Renderer::Impl::gi_choice(const World& world) {
 void Renderer::Impl::apply_gi_setting(const World& world, CameraInfo& ci) {
     if (world.settings().globalIllumination == GlobalIllumination::None || ci.studio) return;
     // Rays the hardware traces for every pixel win: the stack stays as the scene wrote it.
-    if (raytracing_on() && rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel) return;
+    if (raytracing_on() && rtScene.active() && rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel) return;
     const bool on = gi_choice(world).technique == GlobalIllumination::Screen;
     const bool has = ci.postStack && ci.postStack->has(PostEffect::Ssgi) && ci.postStack->fx.ssgiEnabled;
     if (on == has) return;
@@ -8142,10 +8145,11 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
         const render::GiChoice c = gi_choice(ctx.world);
         if (c.technique != GlobalIllumination::Gather) {
             if (!giWarned)
-                FA_WARN("render",
-                        "globalIllumination \"gather\": this GPU or graphics preset does not draw it; \"{}\" instead. "
-                        "Hint: render.supports {{\"feature\": \"giGather\"}}",
-                        c.technique == GlobalIllumination::Screen ? "screen" : "probes");
+                FA_WARN(
+                    "render",
+                    "globalIllumination \"gather\": this machine or graphics preset does not draw it; \"{}\" instead. "
+                    "Hint: render.supports {{\"feature\": \"giGather\"}}",
+                    c.technique == GlobalIllumination::Screen ? "screen" : "probes");
             giWarned = true;
             return;
         }

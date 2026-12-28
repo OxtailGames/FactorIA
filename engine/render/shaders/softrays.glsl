@@ -734,7 +734,7 @@ float soft_before(vec3 p, vec3 n, float depth) {
     }
     vec3 v = vec3(dot(prev0.xyz, p) + prev0.w, dot(prev1.xyz, p) + prev1.w, dot(prev2.xyz, p) + prev2.w);
     vec2 uv = soft_project(v, prev_cam, cam.z);
-    ivec2 tile = ivec2(floor(uv * size.xy / grid.z));
+    ivec2 tile = ivec2(floor(soft_tex(uv) * size.xy / grid.z));  // tiles are counted in texels
     ivec2 across = ivec2(grid.xy + 0.5);
     float best = 0.05;
     int found = -1;
@@ -937,7 +937,7 @@ void main() {
     vec3 light = vec3(0.0);
     vec3 at;
     vec3 hn;
-    float reach = 0.2 * (cam.z > 0.5 ? 1.0 : m.at.w) / cam.y;  // a tenth of the screen's height
+    float reach = 0.2 * (cam.z > 0.5 ? 1.0 : m.at.w) * cam.y;  // a tenth of the screen's height (cam.y: half of it)
     bool done = false;
     if (soft_screen(start, d, clamp(reach, 0.1, 2.0), soft_random(s + 3u), at, hn)) {
         done = soft_cached(at, hn, light);

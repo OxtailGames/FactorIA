@@ -107,6 +107,11 @@ public:
                     const TransientTargets& targets, const TargetFormat& format, int* drawCalls);
 
     bool active() const { return table_.id != 0; }  // it has buffers
+    // The probes of "gather" could not be made (their shaders, or the buffers of a camera's size): the renderer draws
+    // the next technique down until the game's image is made again (forget_targets). release() keeps it.
+    bool gather_failed() const { return gatherFailed_; }
+    void forget_targets() { gatherFailed_ = false; }
+    void set_refuse_probes(bool refuse) { refuseProbes_ = refuse; }  // for tests: the GPU refuses new probe buffers
     // Frees the images of the cameras that drew nothing for a frame.
     void sweep(std::uint64_t frame);
     // Destroys everything made on the GPU and forgets the world; call while the graphics context is open.
@@ -141,7 +146,8 @@ private:
         bool filled = false;  // there is a frame before
         Mat4 view;
         float cam[4] = {};
-        int settling = 0;  // frames until the light of a still view has filled in
+        int settling = 0;       // frames until the light of a still view has filled in
+        std::uint64_t sky = 0;  // the sky and ambient light the history was gathered under (skyShown_)
     };
     struct CamImage {
         std::uint64_t key = 0, used = 0;
@@ -186,7 +192,9 @@ private:
     std::vector<float> packedLights_;
     bool exact_ = true, finish_ = false;
     int loading_ = 0;
-    std::uint64_t skyKey_ = 0;
+    std::uint64_t skyKey_ = 0;    // of the ambient light and where the sky is: a change lights the fields' points again
+    std::uint64_t skyShown_ = 0;  // skyKey_ and the bake in the atlas: a change restarts the probes' settling
+    bool gatherFailed_ = false, refuseProbes_ = false;
     std::vector<std::uint32_t> fieldUpload_;  // words of the fields to copy this frame
     std::uint32_t fieldUploadAt_ = 0;         // where in the field buffer they go
     std::uint32_t fieldUsed_ = 0;             // words handed out

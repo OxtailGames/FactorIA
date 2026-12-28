@@ -41,6 +41,7 @@ struct SsgiAmbient {
     gpu::View atlas{};                    // the probe atlas when `sky` is set
     float atlasSize = 1.0f;
     float skyTileX = 0.0f, skyTileY = 0.0f;
+    std::uint64_t skyBake = 0;  // which bake of the sky the atlas holds: it can change with the tile in place
     bool rgba8 = false;
     bool sky = false;  // the sky's spherical harmonics replace the constant
     bool occluded =

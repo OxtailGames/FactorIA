@@ -11,7 +11,10 @@
 #include "../../audio/tests/alloc_counter.h"
 #include "fa/scene/mesh_store.h"
 #include "frame_graph.h"
+#include "renderer_ssgi.h"
 #include "renderer_test_access.h"
+#include "rt_scene.h"
+#include "soft_rays.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -634,4 +637,134 @@ TEST_CASE("global illumination: none keeps the other fields, probes and screen s
     own.r.set_quality(limits);
     own.draw(room.w, 4);
     CHECK(own.passes("ssgi") == 0);  // and then to the probes
+}
+
+TEST_CASE("global illumination gather: the probes of a still view carry their light from frame to frame") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room;
+    const Entity lamp = add_box(room.w, "lamp", {1.0f, 2.9f, -0.5f}, {0.6f, 0.1f, 0.6f}, 0.0f, 1.0f);
+    room.w.get<MeshRenderer>(lamp)->emissiveStrength = 16.0f;
+    own.settle(room.w);
+    // A few rays a frame and a small lamp: without the light of the frames before, the picture boils. The top and bottom
+    // rows are measured: a probe looked for in the wrong tile there (the image upside down, as GL stores it) finds none.
+    Image before = own.draw(room.w, 60);
+    double sum = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        const Image now = own.draw(room.w);
+        for (const int band : {0, 75})
+            for (int y = band; y < band + 15; ++y)
+                for (int x = 0; x < 160; ++x) sum += std::fabs(now.pixel(x, y).g - before.pixel(x, y).g) * 255.0;
+        before = now;
+    }
+    const double moving = sum / (8.0 * 160.0 * 30.0);
+    MESSAGE("mean change from frame to frame " << moving << " of 255");
+    CHECK(moving < 0.2);
+}
+
+TEST_CASE("global illumination: probes and screen are obeyed where no ray is traced for every pixel") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g) || !g.renderer.supports("ssgi")) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    render::RayTracingSettings rays;
+    rays.enabled = true;
+    rays.gi = render::RtGi::PerPixel;
+    own.r.set_ray_tracing(rays);
+    Room room;
+    PostProcess& post = room.w.add<PostProcess>(room.cam);
+    post.ssgiEnabled = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            own.r.begin_frame();
+            // As on a machine with no ray tracing: the frame has no traced scene, whatever the settings ask.
+            if (render::RtScene* traced = RendererTestAccess::rt_scene(own.r)) traced->release();
+            own.r.render_world(room.w, 1.0f / 60.0f);
+            own.r.end_frame();
+            g.gpu.end_frame();
+        }
+    };
+    room.w.settings().globalIllumination = GlobalIllumination::Probes;
+    draw();
+    CHECK(own.passes("ssgi") == 0);
+    room.w.remove<PostProcess>(room.cam);
+    room.w.settings().globalIllumination = GlobalIllumination::Screen;
+    draw();
+    CHECK(own.passes("ssgi-trace") == 1);
+}
+
+TEST_CASE("global illumination gather: a headset's two eyes take the screen technique") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g) || !g.renderer.supports("ssgi")) return;
+    GatherRoom room;
+    render::StereoView v;
+    v.head = room.cam;
+    v.width = 160;
+    v.height = 90;
+    v.passes = render::StereoPasses::Two;
+    for (int i = 0; i < 2; ++i) {
+        render::StereoEye& e = v.eyes[std::size_t(i)];
+        e.left = radians(-45.0f);
+        e.right = radians(45.0f);
+        e.up = radians(30.0f);
+        e.down = radians(-30.0f);
+        e.offset = {i == 0 ? -0.03f : 0.03f, 0, 0};
+    }
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    own.r.set_stereo(&v);
+    for (int i = 0; i < 4; ++i) own.frame(room.w);
+    CHECK(RendererTestAccess::ssgi(own.r)->histories() == 2);
+    CHECK(own.passes("soft-") == 0);
+    own.r.set_stereo(nullptr);
+    own.draw(room.w, 4);
+    CHECK(own.passes("soft-probes") == 1);
+    CHECK(own.passes("ssgi") == 0);
+}
+
+TEST_CASE("global illumination gather: a change of the ambient light restarts a still view's settling") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    // A floor too small for a distance field: no lit page of the world would ask for another frame.
+    World w;
+    w.settings().ambientLight = Color{0.4f, 0.4f, 0.4f, 1};
+    w.settings().globalIllumination = GlobalIllumination::Gather;
+    const Entity cam = make(w, "cam", {0, 0.4f, 0.3f});
+    w.get<Transform>(cam)->rotation = {-55, 0, 0};
+    auto& camera = w.add<Camera>(cam);
+    camera.projection = Projection::Perspective;
+    add_box(w, "floor", {0, -0.05f, 0}, {0.45f, 0.1f, 0.45f}, 0.8f);
+    CHECK(own.settle(w) <= 600);
+    CHECK(own.r.software_rays_stats().pages == 0);
+    CHECK(own.r.software_rays_stats().unsettled == 0);
+    w.settings().ambientLight = Color{0.1f, 0.1f, 0.1f, 1};
+    own.draw(w, 3);
+    CHECK(own.r.software_rays_stats().unsettled > 0);
+    CHECK(own.settle(w) <= 600);
+}
+
+TEST_CASE("global illumination gather: probes the GPU refuses leave the screen technique until the image is remade") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g) || !g.renderer.supports("ssgi")) return;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room;
+    RendererTestAccess::soft_rays(own.r)->set_refuse_probes(true);
+    own.draw(room.w, 80);  // past the frames after which unused software rays are released
+    CHECK(own.passes("soft-probes") == 0);
+    CHECK(own.passes("ssgi-trace") == 1);
+    RendererTestAccess::soft_rays(own.r)->set_refuse_probes(false);
+    own.r.set_render_scale(0.5f, 0.5f);  // the image is made anew: the refusal is forgotten
+    own.r.set_render_scale(1.0f, 1.0f);
+    own.draw(room.w, 4);
+    CHECK(own.passes("soft-probes") == 1);
 }

@@ -281,7 +281,7 @@ void Renderer::Impl::rt_gi_pixel_finish() {
         ds.giRr = rrSignalsFrame.gi && drew && ds.giTraced;
         // A refused frame (rrFailed) or a provider that failed the frame for good (vendorFailed) never gives the signals back this run.
         const bool forRun = rrFailed || vendorFailed[0];
-        if (!drew && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many))
+        if (!drew && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many || rrSignalsFrame.gather))
             ds.reason =
                 "DLSS Ray Reconstruction did not draw the frame the signals were left to it for (" +
                 (rrFailed ? (rrFailedWhy.empty() ? std::string("no reason given") : rrFailedWhy)
@@ -311,7 +311,9 @@ void Renderer::Impl::rt_gi_pixel_finish() {
     // A frame whose signals were left to Ray Reconstruction and that it did not draw (the decision looked at what it could, the frame had another
     // answer) is not tried again at once: the engine's denoiser keeps the signals, from a reset history, until the decision and DLSS have agreed
     // for kRrRecoverFrames frames in a row (rr_recovery_step). A frame DLSS refused for good (rrFailed) never recovers: rr_refusal keeps refusing.
-    if (rrSignalsDeclared && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many) && !rrDrewFrame) {
+    if (rrSignalsDeclared &&
+        (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many || rrSignalsFrame.gather) &&
+        !rrDrewFrame) {
         rrSignalsLost = true;
         rrAgreeFrames = 0;
     } else if (rrSignalsLost && render::rr_recovery_step(rrAgreeFrames, rrWouldTake, rrDrewFrame)) {

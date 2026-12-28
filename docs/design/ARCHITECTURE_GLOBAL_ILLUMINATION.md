@@ -59,8 +59,8 @@ which these measures do not see.
 
 ## Settling
 
-The editor draws on demand. A camera's probes count 32 frames after the last change of its view, the world's instances or lights
-(`software_rays_stats().unsettled`), then stop asking for frames.
+The editor draws on demand. A camera's probes count 32 frames after the last change of its view, the world's instances or lights,
+the ambient light or the sky in the probe atlas (`software_rays_stats().unsettled`), then stop asking for frames.
 
 ## Reuse
 
