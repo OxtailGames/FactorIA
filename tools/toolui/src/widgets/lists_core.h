@@ -120,6 +120,7 @@ struct ViewSpec {
     bool typeToFind = true;
     bool sheet = false;      // TableProps::edit
     bool followEnd = false;  // ListProps::followEnd
+    bool panelKeys = false;  // TableProps::panelKeys
     Text name, placeholder;
     const DragSource* drag = nullptr;
     const DropCheck* accept = nullptr;

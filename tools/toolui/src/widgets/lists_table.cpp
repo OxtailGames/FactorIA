@@ -1252,6 +1252,7 @@ TableResult table(Ui& ui, std::string_view key, const TableProps& props) {
     spec.renameCheck = &props.renameCheck;
     spec.sheet = props.edit && props.cells;
     spec.typeToFind = !spec.sheet;
+    spec.panelKeys = props.panelKeys;
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;

@@ -906,6 +906,7 @@ void View::declare() {
     root.input.context = true;
     root.input.set = true;
     root.input.drag = draggable();
+    root.input.panelKeys = spec_.panelKeys;
     widget::apply_common(root, spec_);
     if (root.layout.minWidth == kAuto) root.layout.minWidth = 0.0f;
     if (root.layout.minHeight == kAuto) root.layout.minHeight = 0.0f;

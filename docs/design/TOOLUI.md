@@ -427,7 +427,8 @@ that node's room (`Shell::set_panel_room`). The table of panels below still coun
   A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
   the scene. In a panel that keeps the keyboard (`Interaction::keepsKeyboard` on its root node: the ones whose work is a
   canvas, such as Image, Vector, Sound, Music and Animation) a press anywhere gives the keys to its canvas, so Delete
-  after a click on a key, a note or a button of the panel is the canvas's.
+  after a click on a key, a note or a button of the panel is the canvas's. A table edited in place takes its place with
+  `TableProps::panelKeys`.
 - **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
   (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer

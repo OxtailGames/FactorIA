@@ -430,6 +430,9 @@ struct TableProps {
     // started it; Escape gives up. What was typed comes as ListResult::renamed. Mod+C quotes a cell that holds tabs,
     // newlines or quotes, Mod+V gives TableResult::pasted, and Delete gives ListResult::remove for the host to decide.
     bool edit = false;
+    // In a panel with Interaction::keepsKeyboard: a press on the panel's buttons leaves the keyboard on the table, and one
+    // on the table gives it the keyboard (Interaction::panelKeys).
+    bool panelKeys = false;
     std::optional<std::string> rename;  // the edit of the cursor's cell in this row starts now: given for one build
     Text placeholder;
     DragSource drag;

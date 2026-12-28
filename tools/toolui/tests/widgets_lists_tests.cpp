@@ -14,6 +14,7 @@
 #include "fa/core/perf.h"
 #include "fa/platform/clipboard.h"
 #include "fa/toolui/paint.h"
+#include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/lists.h"
 #include "widgets_test_support.h"
 
@@ -981,6 +982,49 @@ TEST_CASE("table: rows are copied whole, and F2 renames the cell of the cursor")
     CHECK(t.last.renamed->key == "delta.png");
     CHECK(t.last.renamed->column == "name");
     CHECK(t.last.renamed->value == "echo.png");
+}
+
+TEST_CASE("table: with panelKeys a button of the panel leaves the keys on the table, and a press gives them to it") {
+    Files model;
+    Selection selection;
+    TableState state;
+    for (const bool keys : {true, false}) {
+        CAPTURE(keys);
+        int removed = 0;
+        Stage stage([&](Ui& ui) {
+            NodeDesc root;
+            root.input.keepsKeyboard = true;
+            ui.open("panel", root);
+            ButtonProps button_;
+            button_.name = literal_text("Do");
+            button(ui, "do", button_);
+            TableProps props;
+            props.name = literal_text("Files");
+            props.model = &model;
+            props.columns = {{"name", literal_text("Name"), 150, 60}};
+            props.state = &state;
+            props.selection = &selection;
+            props.cells = true;
+            props.panelKeys = keys;
+            props.layout = toolui_test::sized(300, 200);
+            const TableResult r = table(ui, "t", props);
+            if (!r.remove.empty()) ++removed;
+            ui.close();
+        });
+        InputSettings settings = stage.ui.input_settings();
+        settings.pressTakesKeyboard = false;  // as the editor's shell sets it
+        stage.ui.set_input_settings(settings);
+        stage.frame();
+        stage.frame();
+        stage.click_on("panel/t/view/rows/beta.png/~scroll/name");
+        stage.frame();
+        CHECK((stage.ui.focus() == "test/panel/t") == keys);
+        stage.click_on("panel/do");
+        stage.frame();
+        stage.press(UiKey::Delete);
+        stage.frame();
+        CHECK((removed > 0) == keys);
+    }
 }
 
 TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
