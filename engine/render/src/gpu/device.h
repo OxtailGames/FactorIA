@@ -115,7 +115,10 @@ public:
     virtual void dispatch(int x, int y, int z) = 0;
     // The same with the three group counts (uint32 each) read by the GPU when the dispatch runs, at `offset` bytes
     // (a multiple of 4) of `args`, a buffer made with BufferUsage::indirect that an earlier pass may have written; a
-    // count of 0 runs nothing. Features::dispatchIndirect; a backend without it records nothing.
+    // count of 0 runs nothing. `args` must not be among the views the dispatch has bound for writing: Direct3D 12 cannot
+    // read arguments from a buffer it holds as a UAV and skips the dispatch (Metal, Vulkan accept it), so a kernel that
+    // also writes that buffer needs its counts copied to another one first. Features::dispatchIndirect; a backend
+    // without it records nothing.
     virtual void dispatch_indirect(Buffer args, std::size_t offset) = 0;
     // The sampled views the next dispatches read through the texture table (Device::texture_table_index), in a compute
     // pass after set_pipeline of a ShaderDesc::usesTextureTable pipeline: D3D12 and Vulkan put them in a readable state,

@@ -29,7 +29,7 @@ The rules, checked by the RecordingDevice and by every backend (`draw_indirect_p
 | Vulkan | `vkCmdDrawIndexedIndirect`, one call with `multiDrawIndirect`, else one per draw | |
 | Direct3D 12 | `ExecuteIndirect` with a draw signature; one call per draw when `stride` is not 20 | the buffer is transitioned to the indirect argument state |
 | Direct3D 11 (sokol) | `DrawIndexedInstancedIndirect` per draw | the buffer is made by the engine with the indirect flag; not `writeTransient` or staging |
-| OpenGL 4.3 (sokol) | `glDrawElementsIndirect` per draw | the command barrier is issued by the engine |
+| OpenGL 4.3 (sokol) | `glMultiDrawElementsIndirect`, one call | the command barrier is issued by the engine |
 | GLES3, WebGL2 | none | `Features::drawIndirect` is false and nothing is recorded |
 
 `render.supports indirectDraws` answers for the open GPU.

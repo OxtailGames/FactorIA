@@ -1007,7 +1007,12 @@ void Assets::destroy_mesh_lightmap(MeshAsset& m) {
 void Assets::set_accel_input(bool on) {
     if (on == accelInput_) return;
     accelInput_ = on;
-    if (!on) return;  // the buffers made so far keep their usage; the next ones are made without it
+    if (!on) {
+        // The buffers made so far keep their usage and the next ones are made without it, unless the meshes belong in the
+        // shared buffers, which they left while ray tracing was on.
+        if (geometryPool_) reload_meshes();
+        return;
+    }
     // The meshes uploaded before the switch were made without accelBuildInput (and may sit in the shared buffers) and cannot be
     // read by a build.
     reload_meshes();

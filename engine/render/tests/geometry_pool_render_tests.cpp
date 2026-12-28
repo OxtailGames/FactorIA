@@ -263,6 +263,10 @@ TEST_CASE("geometry pool: ray traced scenes keep every mesh in buffers of its ow
     // Without ray tracing on this GPU the pool takes the meshes as ever; the pictures match either way.
     if (g.renderer.ray_tracing_failure().empty()) CHECK(g.renderer.geometry_pool_stats().meshes == 0);
     CHECK(diff_images(own, shared, 0.0f).maxError == 0.0);
+    // Switched off, the meshes loaded meanwhile come back to the pool.
+    g.renderer.set_ray_tracing({});
+    frames(g, w, 5);
+    CHECK(g.renderer.geometry_pool_stats().meshes == 8);
 }
 
 TEST_CASE("geometry pool: 100 loads and unloads of a scene do not grow it, and a reload in flight is drawn right") {
