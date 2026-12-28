@@ -150,10 +150,10 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         anim_unpose();
         anim_.dirtyPose = true;
     }
-    fx_preview_before_command(name);  // the command (a save, an edit) must read the Text's own revealElapsed
-    if (edits && timeline_.posed) {   // the same for the Timeline panel's scrub preview
+    fx_preview_before_command(name);         // the command (a save, an edit) must read the Text's own revealElapsed
+    if (edits && timeline_.preview.posed) {  // the same for the Timeline panel's scrub preview
         timeline_unpose();
-        timeline_.dirtyPose = true;
+        timeline_.preview.dirty = true;
     }
     if (edits) tod_unpose();  // and the Time of day preview: the edit and its undo step read the authored values
     // A command with an inverse builder (undo_inverse.h) is one Command entry: the inverse is built from the scene as it

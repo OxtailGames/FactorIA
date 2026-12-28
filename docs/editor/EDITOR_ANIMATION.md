@@ -314,26 +314,32 @@ component (or a child of one) shows the file in `Timeline.path`. The file box li
 click on one in the Project panel opens it too, and **New** makes `assets/timelines/<name>.timeline.json` (`timeline.create`).
 Nothing runs in the engine here: the panel reads the file and writes it only through `timeline.*` commands.
 
-- **Ruler and playhead.** Click or drag the ruler to move the playhead (a frame grid when **Snap** is on); Ctrl + wheel zooms about
-  the mouse, Shift + wheel (or the middle button) pans. Space plays and pauses the preview, Home goes to 0, Left and Right step one
-  frame. The ruler and its wheel code are the Animation panel's (`draw_time_ruler`, `time_axis_wheel` in `anim_ui.h`).
-- **Rows.** One row per track, coloured by kind. A property track (a camera move is a property track on the camera entity, for
-  example `Camera.orthoSize` or `Transform.position`) shows its keys as diamonds (squares for step keys, circles for bezier keys); a
+- **Ruler and playhead.** Press or drag the ruler to move the playhead (on a frame, 30 a second, while **Snap** is on). The wheel
+  scrolls the tracks; Ctrl (Cmd on a Mac) + wheel or a pinch zooms the time, and a middle-button drag pans. With the keyboard on the
+  tracks, Space plays and pauses the preview, comma and period step one frame, Home and End go to the ends, the arrows move the
+  selected keys and items by a frame (Shift: ten) and Delete removes them.
+- **Rows.** One row per track. The tracks of one entity are grouped under its name and the group folds. A property track (a camera
+  move is a property track on the camera entity, for example `Camera.orthoSize` or `Transform.position`) shows its keys as dots; a
   card, fade and music item is a bar (drag its right end to change its length), and a sound, event, command or animation item is a
-  diamond with its name. Click selects (Shift adds keys), a drag moves the selected keys or the item (snapped to frames when Snap is
-  on, never past 0 or the duration), the **M** at the left of a row mutes the track, and a right click on a row offers Mute and
-  Remove track. A double click on an empty part of a property row adds a key there.
-- **Toolbar.** (it wraps onto more rows when the panel is narrow) Play / Pause and Stop (preview only), Loop (`Timeline.loop` of the entity that plays this file; with none it only
-  loops the preview), Snap, the duration box (`timeline.set`; refused when a key or an item would end after it), **Add track**
-  (`timeline.add_track`: kind, name and, for a property track, the entity, component and field; the first key takes the value the
-  field has now), **Add key** or **Add item** at the playhead on the selected track, **Delete** (also the Delete key) and **Check**.
-- **Inspector** (the strip below the rows). The fields of the selected item (a card's text, style size and colour, fades, position;
-  a fade's colour and opacities; a sound's file, volume and bus; an event's name and data; a command's name and arguments as JSON; an
-  animation's clip, entity, speed and loop), or the time, value and interpolation of one selected key, or the track's own name, entity
-  and mute. A value is one edit when the box loses the focus.
+  moment with its name. Click selects (Shift or Ctrl add to it), a drag on an empty place boxes, and a drag on a selected clip moves
+  all that is selected (snapped to frames, the other clips, the markers and the playhead while Snap is on; never past 0 or the
+  duration; a clip stays on its own track). The header of a row selects the track and mutes it; a right click offers Delete, Mute,
+  Remove track and **Add marker here**. A double click on an empty part of a property row adds a key there. Escape during a drag
+  leaves the file as it was.
+- **Toolbar.** (it wraps onto more rows when the panel is narrow) the file box, **New**, Play / Pause and Stop (preview only), Loop
+  (`Timeline.loop` of the entity that plays this file; with none it only loops the preview), Snap, the duration box (`timeline.set`;
+  refused when a key or an item would end after it), **Add track** (`timeline.add_track`: kind, name and, for a property track, the
+  entity, component and field; the first key takes the value the field has now), **Add key** or **Add item** at the playhead on the
+  selected track, **Delete** and **Check**.
+- **Tabs** beside the rows (under them in a narrow panel). **Inspector** holds the fields of the selected item (a card's text,
+  style size and colour, fades, position; a fade's colour and opacities; a sound's file, volume and bus; an event's name and data; a
+  command's name and arguments as JSON; an animation's clip, entity, speed and loop), the time, value and interpolation of one
+  selected key, or the track's own name, entity and mute. A value is one edit when the box is left or Enter is pressed. **Markers**
+  lists the named times, which can be renamed, moved, removed and jumped to. **Curve** draws the channels of the selected property
+  track over time: drag its keys and their handles, add and remove keys. **Check** lists what the last check said.
 - **Check.** Runs `timeline.check` for the open file (and the entities of the selected Timeline, or of the selected entity when none
-  plays the file) and lists each problem with its JSON pointer; the tooltip shows the fix. Clicking one selects the track, key or item
-  it names.
+  plays the file) and lists each problem with its JSON pointer and how to fix it. Clicking one selects the track, key or item it
+  names.
 
 Every edit is a `timeline.*` command, so the Console and the AI see the same calls, and its undo is a step of the editor's own stack
 (Ctrl+Z, Ctrl+Y): the file is restored with `timeline.restore`. A drag is one step, a typed value is one step.
@@ -348,7 +354,7 @@ runs.
 
 **Preview sound.** Play (not a scrub) plays the sound items it passes and the music item at the playhead through the engine's mixer,
 the music with its fade in and out; Pause, Stop, a scrub (also one during Play: the music then starts again at the new time), closing
-the panel, hiding it behind another tab, collapsing it and opening another file silence them. When Play reaches the end of the
+the panel, hiding it behind another tab and opening another file silence them. When Play reaches the end of the
 timeline (Loop off) the music stops and the sounds already started finish. The mixer cannot
 start a music file in the middle: pressing Play inside a music item plays the file from its beginning, not from the playhead.
 A song (`.song.json`), events, commands and animation items are NOT played by the preview (a note under the toolbar says so for a

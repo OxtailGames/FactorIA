@@ -98,6 +98,7 @@ void DialoguePreview::absorb() {
             e.tags = data.contains("tags") ? tags_text(data["tags"]) : std::string();
             e.node = text_of(data, "node");
             e.id = text_of(data, "id");
+            e.voice = text_of(data, "voice");
             push(e);
         } else if (name == "dialogue.chosen") {
             Entry e;
@@ -156,6 +157,7 @@ void DialoguePreview::refresh() {
             lastLine_.tags = l.contains("tags") ? tags_text(l["tags"]) : std::string();
             lastLine_.node = text_of(l, "node");
             lastLine_.id = text_of(l, "id");
+            lastLine_.voice = text_of(l, "voice");
         }
         if (state_ == State::Choices && view.contains("choices") && view["choices"].is_array()) {
             for (const Json& c : view["choices"]) {
