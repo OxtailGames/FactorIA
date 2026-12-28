@@ -1,0 +1,68 @@
+# Global illumination: one setting for bounced light
+
+`SceneSettings.globalIllumination` says how a 3D scene gets the light that bounces between its surfaces, and leaves the machine to
+do what it can of it:
+
+```js
+world.settings.globalIllumination = "gather";
+```
+
+| Value | What you get |
+|---|---|
+| `"none"` (default) | nothing changes: the older fields decide (`PostProcess.ssgiEnabled`, `softwareRays`, `render.rayTracing.gi`) |
+| `"probes"` | no light worked out from the picture or by tracing: ambient light, light probes, probe volumes, `RealtimeGI`, lightmaps |
+| `"screen"` | screen-space global illumination: what the picture shows lights what it shows (cheap; nothing off screen) |
+| `"gather"` | probes over the screen that trace rays: the whole world round the camera lights the picture, emissive meshes included |
+
+A scene that does not set it draws and costs what it did.
+
+## Which wins
+
+| First that applies | The bounced light of the picture |
+|---|---|
+| the path tracer draws, or `render.rayTracing.gi` is `"perPixel"` on a GPU that traces | the hardware rays' own; `globalIllumination` is not used |
+| `globalIllumination` is not `"none"` | what it says; `PostProcess.ssgiEnabled` and `softwareRays` are not used |
+| `softwareRays` is not `"off"` | the software rays (SOFTWARE_RAYS.md) |
+| `PostProcess.ssgiEnabled` | screen-space global illumination |
+
+Lightmaps, light probes, probe volumes and `RealtimeGI` stay what they are under all of them. What `"gather"` finds is worked out
+against the ambient light of the sky or `ambientLight`, as with software rays: on a surface that one of those lights instead, the
+result is wrong. Use one or the other in a scene.
+
+## Tiers and fallbacks
+
+`"gather"` needs compute shaders (not WebGL 2 or OpenGL ES 3.0): `render.supports {"feature": "giGather"}` says whether this GPU
+draws it. Where it cannot, it draws as `"screen"`, and where that cannot either, as `"probes"`; the first frame warns. The graphics
+preset (UPSCALING_PRESETS.md) caps it the same way:
+
+| Preset | `"gather"` draws as | A probe for each | Rays per probe and frame |
+|---|---|---|---|
+| `low` | `"probes"` | | |
+| `medium` | gather, low quality | 24 x 24 pixels | 8 |
+| `high` | gather, medium quality | 16 x 16 pixels, a second one at edges | 8 |
+| `ultra`, `custom` | gather, high quality | 16 x 16 pixels, a second one at edges | 16 |
+
+## How the gather sees
+
+A probe sits on the surface in the middle of each tile of the screen (the table above), with a second one where the tile has an
+edge. Its rays lean to where the frame before found light. A ray first looks in the depth image close to the probe (contact, and what
+is in no distance field), then walks the distance fields of the meshes (so what the rays see is the table of SOFTWARE_RAYS.md, "What
+the rays see"), and takes the sky where it leaves the world. Each pixel blends the probes round it that
+lie on its surface, plus a small occlusion from the depth image for the corners the probes are too far apart for.
+
+The result is filtered over a few frames, so a change takes a moment to settle. Where DLSS Ray Reconstruction takes the frame (with
+ray tracing on), it gets the raw signal instead.
+
+## What it costs
+
+MEASURES
+
+## Limits
+
+- The rays are traced in the distance fields, also on a GPU with ray-tracing hardware.
+- The limits of software rays (SOFTWARE_RAYS.md, "Limits") are the limits of `"gather"`: the reach of the clipmaps, the pages, the
+  meshes. Skinned meshes are lit but give no bounced light.
+- Detail finer than a probe tile (a small gap, a thin leg) gets the light of its surroundings.
+- It draws nothing in the eyes of an XR view, and `CameraView` textures and `camera.capture` are drawn without it.
+
+How it is built: [the design page](design/ARCHITECTURE_GLOBAL_ILLUMINATION.md) (repository only, not in the binary).

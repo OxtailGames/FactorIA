@@ -1759,9 +1759,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
     if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
-        RrSignals r =
-            rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want, ctx.rtMany.want,
-                       ctx.softGather > 0 && ctx.softDebug == 0);
+        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want,
+                                 ctx.rtMany.want, ctx.softGather > 0 && ctx.softDebug == 0);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
             ctx.rr = r;
             rrSignalsFrame = r;

@@ -45,8 +45,8 @@ std::optional<GraphicsPreset> parse_graphics_preset(std::string_view name);
 enum class VegetationQuality : std::int32_t { Off, Cheap, Full };
 
 // The most the screen-probe gather of SceneSettings.globalIllumination "gather" may spend (M126.4). Off: it is not drawn (the
-// renderer falls back to the screen-space GI, then to the probes). Low, Medium and High trace 8, 16 and 32 rays a probe a
-// frame; Medium and High add a second probe where an edge cuts a tile.
+// renderer falls back to the screen-space GI, then to the probes). Low: a probe for each 24 x 24 pixels, 8 rays a
+// frame. Medium: 16 x 16 and 8 rays, with a second probe where an edge cuts a tile. High: as Medium with 16 rays.
 enum class GatherQuality : std::int32_t { Off, Low, Medium, High };
 
 // The limits of one quality layer. Every field is a cap on what the scene asks for; the defaults are the loosest value, i.e. no limit.

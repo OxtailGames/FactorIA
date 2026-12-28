@@ -496,8 +496,8 @@ void SoftRays::upload(gpu::CommandList& list) {
 
 void SoftRays::destroy(ProbeSet& set) {
     if (!device_) return;
-    for (gpu::View* v : {&set.metaView[0], &set.metaView[1], &set.atlasView[0], &set.atlasView[1], &set.rayView,
-                         &set.shView})
+    for (gpu::View* v :
+         {&set.metaView[0], &set.metaView[1], &set.atlasView[0], &set.atlasView[1], &set.rayView, &set.shView})
         if (v->id) device_->destroy_view(*v);
     for (gpu::Buffer* b : {&set.meta[0], &set.meta[1], &set.atlas[0], &set.atlas[1], &set.ray, &set.sh})
         if (b->id) device_->destroy_buffer(*b);
@@ -547,8 +547,10 @@ bool SoftRays::make_probe_shaders(Gpu& gpu) {
     placeShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_place_shader_desc), "softrays-place");
     traceShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_trace_shader_desc), "softrays-trace");
     updateShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_update_shader_desc), "softrays-update");
-    projectShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_project_shader_desc), "softrays-project");
-    resolveShader_ = make_shader(dev, gpu::generated_shader_desc(dev, softrays_resolve_shader_desc), "softrays-resolve");
+    projectShader_ =
+        make_shader(dev, gpu::generated_shader_desc(dev, softrays_project_shader_desc), "softrays-project");
+    resolveShader_ =
+        make_shader(dev, gpu::generated_shader_desc(dev, softrays_resolve_shader_desc), "softrays-resolve");
     bool ok = true;
     for (const gpu::Shader s : {placeShader_, traceShader_, updateShader_, projectShader_, resolveShader_})
         ok = ok && dev.state(s) == gpu::ResourceState::Valid;
@@ -748,10 +750,11 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
     int across = 0, down = 0, rays = 0;
     softrays_soft_probe_params_t p{};
     if (probes) {
-        constexpr int kTile = 16;
-        across = (f.width + kTile - 1) / kTile;
-        down = (f.height + kTile - 1) / kTile;
-        rays = f.gather == 1 ? 8 : f.gather == 2 ? 16 : 32;
+        // A probe for each tile: fewer probes at the low quality, more rays of each at the high one.
+        const int tile = f.gather == 1 ? 24 : 16;
+        across = (f.width + tile - 1) / tile;
+        down = (f.height + tile - 1) / tile;
+        rays = f.gather >= 3 ? 16 : 8;
         if (!make_probe_shaders(gpu) || !make_probes(img->probes, across, down, rays)) {
             if (!warned_)
                 FA_WARN("render", "globalIllumination gather: no probes of {}x{} could be made; nothing is gathered",
@@ -762,19 +765,19 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
         ProbeSet& set = img->probes;
         const bool before = set.filled && set.frame + 2 >= f.frame && set.sceneKey == f.denoise.sceneKey &&
                             set.originShifts == f.denoise.originShifts;
-        const bool moved = std::memcmp(&set.view, &f.view, sizeof(Mat4)) != 0 || set.cam[0] != u.cam[0] ||
-                           set.cam[1] != u.cam[1];
-        const bool changed = !before || moved || clip_->instances_changed() || clip_->lights_changed() ||
-                             clip_->counts().unsettled > 0;
+        const bool moved =
+            std::memcmp(&set.view, &f.view, sizeof(Mat4)) != 0 || set.cam[0] != u.cam[0] || set.cam[1] != u.cam[1];
+        const bool changed =
+            !before || moved || clip_->instances_changed() || clip_->lights_changed() || clip_->counts().unsettled > 0;
         set.settling = changed ? kProbeSettle : std::max(set.settling - 1, 0);
         p.grid[0] = float(across);
         p.grid[1] = float(down);
-        p.grid[2] = float(kTile);
+        p.grid[2] = float(tile);
         p.grid[3] = float(rays);
         p.probe[0] = float(f.frame % 65536);
         p.probe[1] = f.gather >= 2 ? 1.0f : 0.0f;
         p.probe[2] = before ? 1.0f : 0.0f;
-        p.probe[3] = f.gather == 1 ? 12.0f : f.gather == 2 ? 10.0f : 8.0f;  // fewer rays, a longer history
+        p.probe[3] = f.gather == 1 ? 12.0f : 10.0f;  // fewer rays, a longer history
         float* prevRows[3] = {p.prev0, p.prev1, p.prev2};
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 4; ++c) prevRows[r][c] = set.view.at(c, r);
@@ -837,7 +840,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
                 ++*drawCalls;
             };
             // A dispatch has at most 65535 groups a side: long lists go in rows of 1024.
-            const auto rows = [&](const char* name, gpu::Shader shader, const gpu::Bindings& b, bool world, int groups) {
+            const auto rows = [&](const char* name, gpu::Shader shader, const gpu::Bindings& b, bool world,
+                                  int groups) {
                 run(name, shader, b, world, std::min(groups, 1024), (groups + 1023) / 1024);
             };
             const gpu::Sampler nearest = gpu_->sampler(SamplerKind::Nearest);

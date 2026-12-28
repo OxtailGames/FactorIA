@@ -453,7 +453,8 @@ Renderer::Impl::RrSignals Renderer::Impl::rr_signals(bool upscaleCamera, bool po
         rrSignalsLost = false;
         rrAgreeFrames = 0;
     }
-    if (!upscaler.rayReconstruction || !(wantReflect || wantGi || wantMany || wantGather) || !gpu.has_device()) return s;
+    if (!upscaler.rayReconstruction || !(wantReflect || wantGi || wantMany || wantGather) || !gpu.has_device())
+        return s;
     s.asked = true;
     if (vendorFailed[0]) {  // Ray Reconstruction is DLSS's: after its failure no camera is the one it resolves
         s.why = vendor_failed_text(0) + ": the engine denoises the signals for the rest of the run";

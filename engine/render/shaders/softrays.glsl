@@ -778,12 +778,11 @@ void main() {
     if (any(greaterThanEqual(tile, across))) {
         return;
     }
-    // Another spot of the tile every frame (eight of them); the first of five that does not show the sky.
-    int f = int(probe.x) & 7;
-    vec2 jitter = fract(vec2(0.5, 0.5) + float(f) * vec2(0.7548776662, 0.5698402909));
+    // The middle of the tile, the same every frame (a probe that wanders from surface to surface spoils its own history);
+    // where that shows the sky, the first of four other spots that does not.
     soft_meta m = soft_meta(vec4(0.0), vec4(0.0, 0.0, 0.0, -1.0));
     for (int k = 0; k < 5 && m.at.w <= 0.0; ++k) {
-        vec2 spot = k == 0 ? jitter : vec2(k == 1 || k == 3 ? 0.2 : 0.8, k < 3 ? 0.2 : 0.8);
+        vec2 spot = k == 0 ? vec2(0.5) : vec2(k == 1 || k == 3 ? 0.2 : 0.8, k < 3 ? 0.2 : 0.8);
         ivec2 px = min(tile * int(grid.z) + ivec2(spot * grid.z), ivec2(size.xy) - 1);
         m = soft_probe_at(px);
     }
@@ -834,16 +833,15 @@ layout(binding=7) writeonly buffer soft_ray_out_buf { soft_ray data[]; } soft_ra
 
 const float SOFT_PROBE_REACH = 64.0;
 
-// Walks the depth image along the ray. A hit: true, the surface and its normal. Else false, with `clear` = how far the ray
-// ran in front of everything the camera sees (the fields take it from there).
-bool soft_screen(vec3 from, vec3 dir, float reach, float jitter, out float clear, out vec3 at, out vec3 normal) {
-    clear = 0.0;
+// Walks the depth image along the ray's first stretch, for what stands right at the probe and may be in no field (a skinned
+// mesh, one that just moved). A hit: true, with the surface and its normal. No hit says nothing about the way: the fields
+// march from the probe either way (samples this far apart step over a thin wall).
+bool soft_screen(vec3 from, vec3 dir, float reach, float jitter, out vec3 at, out vec3 normal) {
     at = vec3(0.0);
     normal = -dir;
-    float before = 0.0;
-    for (int i = 0; i < 12; ++i) {
-        float s = (float(i) + jitter) / 12.0;
-        float t = reach * (0.02 + 0.98 * s * s);
+    for (int i = 0; i < 8; ++i) {
+        float s = (float(i) + jitter) / 8.0;
+        float t = reach * (0.05 + 0.95 * s * s);
         vec3 v = soft_from_world(from + dir * t);
         if (-v.z <= 0.05) {
             return false;
@@ -855,17 +853,15 @@ bool soft_screen(vec3 from, vec3 dir, float reach, float jitter, out float clear
         ivec2 px = ivec2(soft_tex(uv) * size.xy);
         vec4 pre = texelFetch(sampler2D(soft_pre_tex, soft_smp), px, 0);
         float behind = pre.a < 0.5 ? -1.0 : -v.z - pre.r;
-        if (behind <= 0.0) {
-            clear = t;
-        } else {
-            if (behind < max(0.03 * pre.r, 0.05) + 0.5 * (t - before)) {
-                at = eye.xyz + soft_to_world(soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r));
-                normal = normalize(soft_to_world(soft_oct_decode(pre.gb)));
-                return true;
+        // Behind what the camera sees, but not by much (and more than a surface's own roughness in the depth).
+        if (behind > 0.02 + 0.002 * pre.r) {
+            if (behind > 0.08 + 0.02 * pre.r) {
+                return false;
             }
-            return false;
+            at = eye.xyz + soft_to_world(soft_view_pos(soft_tex((vec2(px) + 0.5) / size.xy), pre.r));
+            normal = normalize(soft_to_world(soft_oct_decode(pre.gb)));
+            return true;
         }
-        before = t;
     }
     return false;
 }
@@ -939,21 +935,20 @@ void main() {
     float h = level_min[level].w;
     vec3 start = m.at.xyz + n * (0.02 + 0.002 * m.at.w);
     vec3 light = vec3(0.0);
-    float clear;
     vec3 at;
     vec3 hn;
-    float reach = clamp(cam.y * 0.3 * (cam.z > 0.5 ? 1.0 : m.at.w), 0.3, 12.0);  // about a sixth of the screen's height
+    float reach = 0.2 * (cam.z > 0.5 ? 1.0 : m.at.w) / cam.y;  // a tenth of the screen's height
     bool done = false;
-    if (soft_screen(start, d, reach, soft_random(s + 3u), clear, at, hn)) {
+    if (soft_screen(start, d, clamp(reach, 0.1, 2.0), soft_random(s + 3u), at, hn)) {
         done = soft_cached(at, hn, light);
     }
     if (!done) {
-        // The fields: from where the screen ran out, with the meshes' own fields only close to the probe.
-        vec3 from = m.at.xyz + n * (0.35 * h) + d * clear;
+        // The fields, with the meshes' own fields only close to the probe.
+        vec3 from = m.at.xyz + n * (0.35 * h);
         float t;
         uint id;
         // The meshes' own fields decide near the probe: a thin wall must hold the light back.
-        if (soft_march(from, d, SOFT_PROBE_REACH - clear, true, 64, 2.0, t, id, hn)) {
+        if (soft_march(from, d, SOFT_PROBE_REACH, true, 64, 2.0, t, id, hn)) {
             if (!soft_cached(from + d * t, hn, light)) {
                 light = vec3(0.0);
             }

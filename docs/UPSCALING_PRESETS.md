@@ -17,6 +17,7 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `temporalAA` | off | on | on | no limit |
 | `ssao` (quality) | off | on (medium) | on (high) | no limit (ultra) |
 | `ssr` (steps; also the walk of the 3D water's mirror, at most 64 steps there) | off | off | on (48) | no limit (128) |
+| `gather` (`SceneSettings.globalIllumination` `"gather"`: probes over the screen that trace rays, GLOBAL_ILLUMINATION.md) | off | low: a probe each 24 x 24 pixels | medium: 16 x 16 | no limit (high: twice the rays) |
 | `sunShafts` | off | off | on | no limit |
 | `depthOfField` (bokeh discs) | off | on (smooth) | on (bokeh) | no limit |
 | `motionBlur` (samples) | off | on (8) | on (16) | no limit (32) |
