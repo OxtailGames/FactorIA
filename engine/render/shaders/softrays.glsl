@@ -82,19 +82,31 @@ float soft_random(uint seed) {
 layout(binding=13) uniform texture2D soft_sky_tex;
 layout(binding=0) uniform sampler soft_smp;
 
-// The ambient light for a world direction, as the lit shader reads it.
+// One SH coefficient of the sky's row in the environment atlas.
+vec3 soft_sky_coef(int k) {
+    vec2 px = sky.xy + vec2(float(k) + 0.5, 128.0 + 2.5);
+    vec3 v = textureLod(sampler2D(soft_sky_tex, soft_smp), px / sky.z, 0.0).rgb;
+    if (sky.w > 0.5) {
+        v = (v * 255.0 - 128.0) * (4.0 / 127.0);
+    }
+    return v;
+}
+
+// The ambient light for a world direction, as the lit shader reads it. The nine reads are written out: the fragment shader of
+// the last pass uses this too, and Direct3D's software device takes a loop of texture reads there badly.
 vec3 soft_ambient(vec3 n) {
     vec3 a = ambient.rgb;
     if (ambient.w > 0.5) {
         vec3 c[9];
-        for (int k = 0; k < 9; k++) {
-            vec2 px = sky.xy + vec2(float(k) + 0.5, 128.0 + 2.5);
-            vec3 v = textureLod(sampler2D(soft_sky_tex, soft_smp), px / sky.z, 0.0).rgb;
-            if (sky.w > 0.5) {
-                v = (v * 255.0 - 128.0) * (4.0 / 127.0);
-            }
-            c[k] = v;
-        }
+        c[0] = soft_sky_coef(0);
+        c[1] = soft_sky_coef(1);
+        c[2] = soft_sky_coef(2);
+        c[3] = soft_sky_coef(3);
+        c[4] = soft_sky_coef(4);
+        c[5] = soft_sky_coef(5);
+        c[6] = soft_sky_coef(6);
+        c[7] = soft_sky_coef(7);
+        c[8] = soft_sky_coef(8);
         a = fa_sh_eval(c, n);
     }
     return a * flash.x;
