@@ -950,6 +950,60 @@ TEST_CASE("global illumination gather: four rooms against the path tracer") {
     }
 }
 
+TEST_CASE("global illumination gather: a moving lamp leaves no trail, and a camera cut shows no old picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!gathers(g)) return;
+    // A small glowing box crosses a closed room; the camera then jumps. Each picture is held against a renderer that
+    // only ever saw the final state.
+    const auto compare = [](const Image& a, const Image& b) {
+        double worst = 0.0;
+        for (int y = 8; y < 90; y += 12)
+            for (int x = 8; x < 160; x += 12) worst = std::max(worst, std::fabs(level(a, x, y) - level(b, x, y)));
+        return worst;
+    };
+    const Vec3 to{1.6f, 0.4f, 0.0f};
+    const auto lamp_room = [](GatherRoom& room, Vec3 at) {
+        return add_box(room.w, "lamp", at, {0.5f, 0.5f, 0.5f}, 0.0f, 6.0f);
+    };
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    GatherRoom room(0.0f);
+    const Entity lamp = lamp_room(room, {-1.6f, 0.4f, 0.0f});
+    own.settle(room.w);
+    own.draw(room.w, 32);
+    for (int i = 1; i <= 16; ++i) {
+        room.w.get<Transform>(lamp)->position = lerp(Vec3{-1.6f, 0.4f, 0.0f}, to, float(i) / 16.0f);
+        own.frame(room.w);
+    }
+    // The lit points of the traced world settle again in their own time (48 a frame), then the picture does.
+    const int frames = own.settle(room.w);
+    const Image later = own.draw(room.w, 32);
+    const auto fresh = [&](bool cut) {
+        Own other(g);
+        REQUIRE_MESSAGE(other.ok, other.error);
+        GatherRoom still(0.0f);
+        lamp_room(still, to);
+        if (cut) {
+            still.w.get<Transform>(still.cam)->position = {-1.5f, 2.0f, 2.8f};
+        }
+        other.settle(still.w);
+        return other.draw(still.w, 32);
+    };
+    const double trail = compare(later, fresh(false));
+    room.w.get<Transform>(room.cam)->position = {-1.5f, 2.0f, 2.8f};
+    const Image jumped = own.draw(room.w, 8), reference = fresh(true);
+    const double cut = compare(jumped, reference);
+    own.settle(room.w);
+    const double later_cut = compare(own.draw(room.w, 32), reference);
+    MESSAGE("worst difference " << trail << " once settled after the lamp moved (" << frames << " frames), " << cut
+                                << " 8 frames after a cut, " << later_cut << " once settled, mean " << mean_error(jumped, reference));
+    CHECK(frames <= 600);
+    CHECK(trail < 12.0);
+    CHECK(mean_error(jumped, reference) < 8.0);  // the light the new view brings into the clipmap is still being worked out
+    CHECK(later_cut < 16.0);
+}
+
 TEST_CASE("global illumination: probes and screen are obeyed where no ray is traced for every pixel") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

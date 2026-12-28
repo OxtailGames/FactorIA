@@ -79,6 +79,21 @@ less. A camera cut is not announced to it: where the point a pixel sees was off 
 light is averaged in for those 32 frames. Where DLSS Ray Reconstruction takes the frame (with ray tracing on), it gets one unaveraged
 value for every pixel instead.
 
+## Against the path tracer
+
+Four small rooms at 160 x 90, each against the path tracer (512 samples); the mean difference of a pixel, out of 255 (Apple M5):
+
+| Room | without global illumination | gather low | medium | high |
+|---|---|---|---|---|
+| Cornell box with a point light | 75 | 12.9 | 13.1 | 13.1 |
+| a corridor lit through one door | 148 | 3.3 | 3.2 | 3.4 |
+| open ground, sun and boxes | 8.4 | 3.8 | 2.7 | 2.7 |
+| lit by one small emissive lamp only | 71 | 10.1 | 8.9 | 8.6 |
+
+In closed rooms it comes out somewhat brighter than the path tracer (about 10 % in the Cornell box). After a lamp is switched off
+or moved, the lit points of the traced world take about 150 frames to rest in a room this small, and more in a large world; the
+picture follows as they do, and then matches one that never saw the old lamp within a few levels.
+
 ## What it costs
 
 One scene (a market street of one of the example games, emissive signs, no light entity) at 1920 x 1080 on an Apple M5, Release,
