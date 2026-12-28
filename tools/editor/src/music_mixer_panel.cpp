@@ -428,17 +428,20 @@ void MusicPanel::declare_meters(toolui::Ui& ui, const MusicHost& host) {
     if (!host.preview->playing()) {
         levels_.assign(stems + 1, 0.0f);
         levelsAt_ = -1.0;
-    } else if (levels_.size() != stems + 1 || levelsAt_ < 0.0 || ui.now() - levelsAt_ >= kMeterEvery - 1e-6) {
-        levelsAt_ = ui.now();
+    } else if (const double heard = std::max(0.0, host.preview->position_frames());
+               levels_.size() != stems + 1 || levelsAt_ < 0.0 ||
+               std::abs(heard - levelsAt_) >= kMeterEvery * kMusicRate) {
+        // Ten times a second of what is heard, however often the panel is declared.
+        levelsAt_ = heard;
         levels_.assign(stems + 1, 0.0f);
         const std::vector<float> gains = host.preview->stem_gains();
-        const std::size_t from = static_cast<std::size_t>(std::max(0.0, host.preview->position_frames()));
+        const std::size_t from = static_cast<std::size_t>(heard);
         for (std::size_t f = from; f < from + kMeterWindow; f += kMeterStride) {
             float left = 0.0f, right = 0.0f;
             for (std::size_t i = 0; i < stems; ++i) {
                 const MusicStem& stem = source->stems[i];
                 if (f >= stem.pcm.size() / 2) continue;  // a streamed stem holds no samples to read
-                const float scale = stem.scale * (i < gains.size() ? gains[i] : 1.0f) / 32768.0f;
+                const float scale = stem.scale * (i < gains.size() ? gains[i] : 1.0f);  // sample = pcm * scale
                 const float a = static_cast<float>(stem.pcm[2 * f]) * scale;
                 const float b = static_cast<float>(stem.pcm[2 * f + 1]) * scale;
                 levels_[i] = std::max({levels_[i], std::abs(a), std::abs(b)});

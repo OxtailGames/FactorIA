@@ -122,6 +122,7 @@ public:
     std::size_t notes_read() const { return notesRead_; }    // looked at to draw it
     std::size_t pointer_read() const { return pointerRead_; }  // looked at for the last press
     int rolls_drawn() const { return rollsDrawn_; }
+    const std::vector<float>& levels() const { return levels_; }  // the meters: each stem and, last, the mix
     int grids_drawn() const { return gridsDrawn_; }
     const std::string& roll_id() const { return rollId_; }
     const std::string& grid_id() const { return gridId_; }
@@ -287,7 +288,7 @@ private:
     // Mixer.
     std::string newTrack_ = "keys", newInstrument_ = "pluck", newBus_ = "hall";
     std::vector<float> levels_;  // of each stem and, last, of the mix: peaks of what is heard now
-    double levelsAt_ = -1.0;
+    double levelsAt_ = -1.0;     // the frame of the song they were read at
     std::map<std::string, int> openEffects_;  // the chains that are open, and which step of each (-1: none)
     Json measured_;
 

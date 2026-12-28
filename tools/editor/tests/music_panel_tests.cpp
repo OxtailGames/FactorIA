@@ -259,6 +259,13 @@ TEST_CASE("the Music panel: Play asks for frames while the song is heard and dra
         w.frame();
     }
     CHECK(w.panel.rolls_drawn() == drawn);
+    w.click_on("mus:tab_mixer");
+    for (int i = 0; i < 40; ++i) {
+        w.time += 0.02;
+        w.frame();
+    }
+    REQUIRE_FALSE(w.panel.levels().empty());
+    CHECK(w.panel.levels().back() > 0.01f);  // the mix is heard on its meter
     w.click_on("mus:play");
     CHECK_FALSE(w.preview->playing());
     w.rest();
