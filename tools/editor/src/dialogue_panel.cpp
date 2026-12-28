@@ -569,9 +569,7 @@ void DialoguePanel::declare_question(toolui::Ui& ui, const DialoguePanelHost& ho
     const bool switching = host.question == DialoguePanelHost::Question::Switch;
     if (!reset && host.question == DialoguePanelHost::Question::None) return;
     toolui::DialogProps props;
-    std::string prefix = "dlg:ask:";
     if (reset) {
-        prefix = "dlg:graph:";
         props.title = "editor.dialogue.autoLayoutTitle"_k;
         props.message = "editor.dialogue.autoLayoutBody"_k;
         props.buttons = {{"cancel", "editor.dialogue.cancel"_k, false, true},
@@ -592,9 +590,16 @@ void DialoguePanel::declare_question(toolui::Ui& ui, const DialoguePanelHost& ho
     toolui::dialog_end(ui, props, result);
     if (result.node != toolui::kNoNode) {  // the buttons, by the names of the autotest
         const auto nodes = ui.nodes();
+        // Each name in full: the rules of what only the person may press are checked against them.
+        const auto name = [reset](std::string_view key) -> const char* {
+            if (reset) return key == "reset" ? "dlg:graph:reset" : "dlg:graph:cancel";
+            if (key == "discard") return "dlg:ask:discard";
+            if (key == "reload") return "dlg:ask:reload";
+            return key == "save" ? "dlg:ask:save" : "dlg:ask:cancel";
+        };
         for (std::size_t i = std::size_t(result.node); i < nodes.size(); ++i)
             for (const toolui::DialogButton& b : props.buttons)
-                if (nodes[i].id.ends_with("/buttons/" + b.key)) node(prefix + b.key, std::string(nodes[i].id));
+                if (nodes[i].id.ends_with("/buttons/" + b.key)) node(name(b.key), std::string(nodes[i].id));
     }
     if (result.chosen.empty()) return;
     if (reset) {
