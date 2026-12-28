@@ -160,6 +160,11 @@ std::vector<FeatureDef> build_table() {
          "compute shader and drawn indirectly. Needs what indirectDraws needs; elsewhere, and for what the setting "
          "leaves out, the renderer draws as without it."});
     t.push_back(
+        {"meshClusters", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.meshClusters (with render.gpuDriven): a model with a cluster file is drawn as small "
+         "clusters chosen by their error on screen. Needs what gpuDriven needs; elsewhere the whole mesh is drawn."});
+    t.push_back(
         {"float32Targets", FeatureKind::Capability, kEveryGpu, "float32", nullptr,
          "Render targets of 32-bit float (R32F and RGBA32F) that can be sampled: what the shadow atlas of the "
          "lighting of M73 is drawn into (one depth value per texel): without them there is no cascaded shadow."});
@@ -821,6 +826,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"computeShaders", Feature::ComputeShaders},
     {"indirectDraws", Feature::ComputeShaders},
     {"gpuDriven", Feature::ComputeShaders},
+    {"meshClusters", Feature::ComputeShaders},
     {"postMaterials", Feature::CustomShaders},
     {"motionVectors", Feature::PostFx3D},
     {"temporalUpscaler", Feature::Upscalers},
@@ -1050,14 +1056,22 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
                       "rate image)";
         return env.shadingRateImage;
     }
-    if (std::strcmp(f.name, "indirectDraws") == 0 || std::strcmp(f.name, "gpuDriven") == 0) {
+    if (std::strcmp(f.name, "indirectDraws") == 0 || std::strcmp(f.name, "gpuDriven") == 0 ||
+        std::strcmp(f.name, "meshClusters") == 0) {
         // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
         const bool noGpu = env.gpuBackend == gpu::Backend::Recording;
-        const bool yes = env.drawIndirect && (env.compute || std::strcmp(f.name, "gpuDriven") != 0) && !noGpu;
+        const bool yes = env.drawIndirect && (env.compute || std::strcmp(f.name, "indirectDraws") == 0) && !noGpu;
         if (!yes && why)
             *why = noGpu ? "there is no GPU (the headless backend draws nothing)"
                          : "this graphics backend or GPU cannot draw from arguments in a buffer (it needs compute "
                            "shaders: never GLES3 or WebGL2)";
+        const int needed = cluster_storage_bindings(env.backend);
+        if (yes && std::strcmp(f.name, "meshClusters") == 0 && env.storageBuffers > 0 && env.storageBuffers < needed) {
+            if (why)
+                *why = "this GPU driver binds " + std::to_string(env.storageBuffers) +
+                       " storage buffers in a shader stage and the clusters need " + std::to_string(needed);
+            return false;
+        }
         return yes;
     }
     if (std::strcmp(f.name, "singlePassStereo") == 0) {
@@ -1146,6 +1160,7 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
     env.maxTextureSize = limits.maxImageSize2d;
     env.maxArrayLayers = limits.maxImageArrayLayers;
     env.maxArrayTextureSize = limits.maxImageSizeArray;
+    env.storageBuffers = limits.maxStorageBufferBindingsPerStage;
     const gpu::PixelFormatCaps half = caps(PixelFormat::Rgba16F);
     env.halfTargets = half.render && half.blend && half.filter;
     const gpu::PixelFormatCaps packed = caps(PixelFormat::Rg11B10F);
@@ -1238,7 +1253,7 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
         } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0 ||
                    std::strcmp(f.name, "xrFoveation") == 0 || std::strcmp(f.name, "indirectDraws") == 0 ||
-                   std::strcmp(f.name, "gpuDriven") == 0) {
+                   std::strcmp(f.name, "gpuDriven") == 0 || std::strcmp(f.name, "meshClusters") == 0) {
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).

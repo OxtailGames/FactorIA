@@ -361,6 +361,11 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
         out.file = file;
         return out;
     }
+    if (make == Make::Cached) {
+        out.why = "its cluster file is missing, damaged or older than the model";
+        out.fix = kImportAgain;
+        return out;
+    }
     if (auto packed = gltf_decode_compressed(data.get(), model, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data.get(), model); !sound) return sound.error();
     Source source = source_of(*data);

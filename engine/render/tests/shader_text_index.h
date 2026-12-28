@@ -14,6 +14,7 @@
 
 #include "shaders/blit.glsl.h"
 #include "shaders/bloom.glsl.h"
+#include "shaders/cluster_cull.glsl.h"
 #include "shaders/colorfilter.glsl.h"
 #include "shaders/debug_quads.glsl.h"
 #include "shaders/dof.glsl.h"
@@ -30,6 +31,7 @@
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/mesh_clip.glsl.h"
+#include "shaders/mesh_cluster.glsl.h"
 #include "shaders/motion_blur.glsl.h"
 #include "shaders/motion_object.glsl.h"
 #include "shaders/ocean_fft.glsl.h"
@@ -71,6 +73,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &blit_glsl430_pack_texts,
     &bloom_glsl300es_pack_texts,
     &bloom_glsl430_pack_texts,
+    &cluster_cull_glsl430_pack_texts,
     &colorfilter_glsl300es_pack_texts,
     &colorfilter_glsl430_pack_texts,
     &debug_quads_glsl300es_pack_texts,
@@ -100,6 +103,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &mesh_glsl430_pack_texts,
     &mesh_clip_glsl300es_pack_texts,
     &mesh_clip_glsl430_pack_texts,
+    &mesh_cluster_glsl430_pack_texts,
     &motion_blur_glsl300es_pack_texts,
     &motion_blur_glsl430_pack_texts,
     &motion_object_glsl300es_pack_texts,
@@ -174,6 +178,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &bloom_bright_shader_desc,
     &bloom_composite_shader_desc,
     &bloom_down_shader_desc,
+    &cluster_cull_cluster_cull_shader_desc,
+    &cluster_cull_cluster_expand_shader_desc,
+    &cluster_cull_cluster_finish_shader_desc,
     &colorfilter_colorfilter_shader_desc,
     &debug_quads_debug_quads_shader_desc,
     &dof_composite_shader_desc,
@@ -255,6 +262,11 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &mesh_clip_shadow_morph_shader_desc,
     &mesh_clip_shadow_skin_shader_desc,
     &mesh_clip_shadow_skin_morph_shader_desc,
+    &mesh_cluster_color_shader_desc,
+    &mesh_cluster_main_shader_desc,
+    &mesh_cluster_prepass_shader_desc,
+    &mesh_cluster_shadow_shader_desc,
+    &mesh_cluster_shadow_clip_shader_desc,
     &motion_blur_motion_shader_desc,
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,

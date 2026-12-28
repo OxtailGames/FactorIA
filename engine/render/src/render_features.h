@@ -40,6 +40,7 @@ struct FeatureEnv {
     bool clipDistance = false;  // the vertex stage can clip: the two eyes of a headset in one pass (singlePassStereo)
     bool shadingRateImage = false;  // a pass can be shaded at a rate read from an image (xrFoveation)
     bool drawIndirect = false;      // a draw can take its arguments from a buffer the GPU wrote (indirectDraws)
+    int storageBuffers = 0;         // maxStorageBufferBindingsPerStage (0 = not asked, a FeatureEnv made by hand)
     bool float32 = false;  // R32F and RGBA32F render and can be sampled (the shadow atlas of M73.2 is an R32F target)
     // hdrOutput: whether the window can show HDR now (the display the window is on offers an encoding the renderer writes), and
     // why not. Renderer::supports fills both with set_hdr_env() from the display of the last frame; a FeatureEnv made by hand
@@ -81,6 +82,13 @@ struct FeatureEnv {
     bool textureTable = false;
     std::string textureTableWhy;
 };
+// What the cluster programs of render.meshClusters ask of maxStorageBufferBindingsPerStage. OpenGL compares each buffer's
+// binding number with its limit, and mesh_cluster.glsl reaches binding 10 (GL 4.3 promises 8 bindings only); the other
+// backends count the buffers. The one rule of GpuScene and of the meshClusters row of render.supports.
+inline constexpr int kClusterGlBindings = 11, kClusterStorageBuffers = 8;
+constexpr int cluster_storage_bindings(FeatureBackend backend) {
+    return backend == FeatureBackend::Gl ? kClusterGlBindings : kClusterStorageBuffers;
+}
 // Puts what the device reports about ray tracing into `env`: `features` (rayQuery and accelerationStructure both needed) and `why`, the
 // device's own sentence for a device that does not trace (Device::ray_tracing_status).
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why);

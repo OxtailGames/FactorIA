@@ -105,6 +105,10 @@ no depth prepass the records are not occlusion culled. The CPU path's meshes kee
 costs two more lists of rows, the pyramid (about a third of the render size in floats) and, in the second prepass pass,
 one more indirect draw for each bucket and part.
 
+**Mesh clusters** (`render.meshClusters`): a bucket whose mesh has its clusters on the GPU is drawn cluster by cluster:
+two more dispatches and a finishing one for each of its lists, and its own indirect draw and vertex-pulling programs
+([ARCHITECTURE_MESH_CLUSTERS.md](ARCHITECTURE_MESH_CLUSTERS.md), "Drawing"). Its entities' `lods` are not used.
+
 **Shadows.** Each map of the sun's cascades and of the local lights is one more list of the same dispatch, with the
 casters outside the camera's view that the map needs; the level of a caster is the one the camera picked. These maps are
 drawn every frame, so nothing cached can go stale. Virtual shadow maps are not served by this path (below).

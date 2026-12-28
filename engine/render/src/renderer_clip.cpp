@@ -41,6 +41,12 @@ static_assert(ATTR_mesh_clip_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_clip_pre
 
 }  // namespace
 
+gpu::ShaderDesc ClipMaterial::fragment_desc(const gpu::Device& device, ClusterProgram which) {
+    return gpu::generated_shader_desc(device, which == ClusterProgram::MainClip     ? mesh_clip_mesh_shader_desc
+                                              : which == ClusterProgram::ShadowClip ? mesh_clip_shadow_shader_desc
+                                                                                    : mesh_clip_prepass_shader_desc);
+}
+
 MaterialAsset* ClipMaterial::get(gpu::Device& device) {
     if (state_ != 0) return state_ > 0 ? material_.get() : nullptr;
     device_ = &device;

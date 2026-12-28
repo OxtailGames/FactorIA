@@ -117,7 +117,9 @@ enum class DebugView : std::uint8_t {
     VirtualPages,     // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
     SoftwareFields,   // software rays: what a ray from the camera hits in the distance fields, its normal as a colour
     SoftwareClipmap,  // the same march through the clipmaps alone, coloured by level
-    SoftwareCache     // the lit points where those rays land
+    SoftwareCache,    // the lit points where those rays land
+    Clusters,         // render.meshClusters: each cluster a mesh is drawn with in a colour of its own
+    ClusterLevels     // ... and each level of the hierarchy
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -289,6 +291,11 @@ struct RenderStats {
     // drew (counted by the GPU, read back a few frames later), those in its view it left out because what it had drawn hid
     // them (SceneSettings.occlusionMode) and the indirect draws recorded for them.
     int gpuInstances = 0, gpuVisible = 0, gpuOccluded = 0, gpuDraws = 0;
+    // M129.3a (render.meshClusters), all 0 while nothing is drawn by clusters: the instances that are, the clusters the
+    // culling tested and drew (every view and shadow map, read back a few frames later), the triangles of the main
+    // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.
+    int clusterInstances = 0, clusterFallbacks = 0;
+    long long clustersTested = 0, clustersDrawn = 0, clusterTriangles = 0, clusterBytes = 0;
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =
@@ -1090,6 +1097,9 @@ public:
     // picks their level of detail and writes their indirect draws (it turns the shared geometry buffers on). Nothing where the
     // device has no compute shaders or indirect draws; after init().
     void set_gpu_driven(bool on);
+    // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
+    // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
+    void set_mesh_clusters(bool on, float pixelError);
     bool gpu_driven() const;
     // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
     // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().
@@ -1119,6 +1129,10 @@ public:
     // needs them in the picture waits here, then renders once more.
     bool terrain_loading() const;
     void wait_terrain_loaded();
+    // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
+    // drawn whole until then. A capture waits for the jobs and draws again until nothing is left.
+    bool clusters_loading() const;
+    void wait_clusters_loaded();
     // The Foliage instances files (M75.6): they are read off the main thread, and a frame draws what is ready. A test or a capture that needs
     // them in the picture waits here, then renders once more (that frame adopts them).
     bool foliage_loading() const;

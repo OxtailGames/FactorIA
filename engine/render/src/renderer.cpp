@@ -120,6 +120,10 @@ Json RenderStats::to_json() const {
     if (gpuInstances > 0)  // render.gpuDriven at work: any other frame answers as before
         out["gpuDriven"] =
             Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+    if (clusterInstances > 0)  // render.meshClusters drawing
+        out["meshClusters"] = Json{{"instances", clusterInstances},  {"clustersTested", clustersTested},
+                                   {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
+                                   {"bytes", clusterBytes},          {"fallbacks", clusterFallbacks}};
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -1188,6 +1192,17 @@ void Renderer::set_gpu_driven(bool on) {
         im.gpuDrivenPool = false;
     }
 }
+void Renderer::set_mesh_clusters(bool on, float pixelError) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    const gpu::Features features = im.gpu.device().features();
+    const bool able = im.gpuDriven && features.compute && features.drawIndirect;
+    if (on && !able)
+        FA_WARN("render",
+                "render.meshClusters: every mesh is drawn whole: the clusters need render.gpuDriven and a backend "
+                "with compute shaders and indirect draws. Set \"render\": {{\"gpuDriven\": true}} in factoria.json.");
+    im.gpuScene.set_clusters(on && able, pixelError);
+}
 bool Renderer::gpu_driven() const { return impl_ && impl_->gpuDriven; }
 void Renderer::set_geometry_pool(bool on) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_pool(on);
@@ -1206,6 +1221,7 @@ void Renderer::clear_asset_cache() {
     impl_->instanceParams.clear();       // it points at materials the cache below frees
     impl_->lightAtlas.invalidate_all();  // the project changed: cookies and profiles are read again
     impl_->assets->clear();
+    impl_->gpuScene.reset(impl_->gpu);  // its records and its clusters are of the meshes that are gone
     impl_->renderScene
         .forget_voxels();  // the chunk meshes went with the assets: the cached versions must not say they are still there
 }
@@ -1223,6 +1239,10 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
     return out;
 }
 
+bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
+void Renderer::wait_clusters_loaded() {
+    if (impl_) impl_->gpuScene.wait_clusters_loaded();
+}
 bool Renderer::terrain_loading() const { return impl_ && impl_->terrains.loading(); }
 void Renderer::wait_terrain_loaded() {
     if (impl_) impl_->terrains.wait_loaded();
@@ -1766,6 +1786,7 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::GpuScene* RendererTestAccess::gpu_scene(Renderer& r) { return r.impl_ ? &r.impl_->gpuScene : nullptr; }
 void RendererTestAccess::deny_probe_captures(Renderer& r, bool deny) {
     if (r.impl_) r.impl_->probes.pvCapturesDenied = deny;
 }
@@ -1881,6 +1902,8 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::SoftwareFields, "softwareFields", "Software rays: fields"},
     {DebugView::SoftwareClipmap, "softwareClipmap", "Software rays: clipmap"},
     {DebugView::SoftwareCache, "softwareCache", "Software rays: lit points"},
+    {DebugView::Clusters, "clusters", "Mesh clusters"},
+    {DebugView::ClusterLevels, "clusterLevels", "Mesh cluster levels"},
 };
 }  // namespace
 
@@ -2940,8 +2963,8 @@ void Renderer::Impl::render(World& world, float dt) {
         // every camera draws the same records, and nothing else reads the list of meshes in their place.
         const gpu::Features features = gpu.device().features();
         bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView &&
-                          !assets->accel_input() && debugView == DebugView::None && !assets->virtual_textures().any() &&
-                          world.settings().shadowMethod != ShadowMethod::Virtual &&
+                          !assets->accel_input() && (debugView == DebugView::None || is_cluster_view(debugView)) &&
+                          !assets->virtual_textures().any() && world.settings().shadowMethod != ShadowMethod::Virtual &&
                           world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
                           !world.any<ReflectionProbe>() && !world.any<RealtimeGI>() &&
                           !world.any<ProbeVolumeComponent>() && !assets->lightmaps(world.settings().lightmaps);

@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -23,6 +24,7 @@ namespace fa::render {
 class Gpu;
 class Assets;
 struct SceneMesh;
+struct ClusterModel;
 
 // Whether `a` and `b` draw the same but for MeshRenderer.tint, which is a value of each instance. A test walks the
 // reflected fields, so a field added to MeshRenderer and not compared here fails it.
@@ -35,12 +37,17 @@ struct GpuSceneCounts {
     std::uint32_t casters = 0;    // drawn into at least one shadow map
     std::uint32_t occluded = 0;   // in the camera's frustum but hidden behind what it drew (the depth pyramid)
     std::uint64_t triangles = 0;  // of the visible ones
+    // render.meshClusters: records drawn as clusters, the clusters the camera's kernel tested and drew, the lists that did
+    // not fit (their instances are drawn with their coarsest clusters) and the bytes of the models and the lists.
+    std::uint32_t clusterInstances = 0, clusterFallbacks = 0;
+    std::uint64_t clustersTested = 0, clustersDrawn = 0, clusterTriangles = 0, clusterBytes = 0;
 };
 
 // A view the culling kernel fills a list for. The first one is the camera's.
 struct GpuCullView {
     Mat4 viewProj;
     Vec4 sphere{0, 0, 0, -1};  // the range of a local light; w < 0: none
+    float texels = 0;          // of a shadow map's side, what the error of its mesh clusters is measured in
 };
 
 struct GpuCullCamera {
@@ -50,13 +57,23 @@ struct GpuCullCamera {
     float fovY = 60.0f;
     float halfHeight = 1.0f;
     bool depthZeroToOne = false;
-    bool prevValid = false;  // the previous matrices of the records are good (no camera cut)
+    bool prevValid = false;   // the previous matrices of the records are good (no camera cut)
+    float viewHeight = 1.0f;  // of the picture, in pixels
+    float nearPlane = 0.1f;
+};
+
+// What the vertex stage of a draw of mesh clusters reads (mesh_cluster.glsl); it has no vertex buffers.
+struct GpuClusterDraw {
+    gpu::View data{}, list{}, rows{}, ctrl{}, prevs{};  // data.id 0: this part draws nothing
+    std::int32_t a[4]{}, b[4]{};                        // fa_mc_draw
 };
 
 // Where one indirect draw of a bucket reads.
 struct GpuDrawSlice {
     gpu::Buffer rows{}, prevs{}, args{};
     std::size_t rowOffset = 0, prevOffset = 0, argsOffset = 0;
+    bool clustered = false;  // the bucket is drawn as clusters: `args` are theirs, `rows` and `prevs` are not bound
+    GpuClusterDraw cluster;
 };
 
 class GpuScene {
@@ -78,6 +95,24 @@ public:
 
     // Frees every record and buffer. Nothing is allocated until a build adopts a mesh.
     void reset(Gpu& gpu);
+    // render.meshClusters and its error on screen, in pixels.
+    void set_clusters(bool on, float pixelError) {
+        clustersOn_ = on;
+        pixelError_ = pixelError;
+    }
+    // Whether models are still on their way to the GPU, and a wait for the jobs that read them (they still have to be
+    // uploaded, a piece a frame).
+    bool clusters_loading() const;
+    void wait_clusters_loaded() const;
+    // The models on the GPU. Tests: a smaller budget for them (what happens when it is short).
+    std::size_t cluster_model_bytes() const;
+    std::uint32_t cluster_models() const;
+    void set_cluster_budget(std::size_t bytes);
+    // Tests: a smaller cap of the lists of clusters (what happens when one does not fit).
+    void set_cluster_list_cap(std::uint32_t cap) { listCap_ = cap; }
+    // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
+    // clustered model, in the order of the clusters on the GPU (by level). Waits for the GPU; false without a cut.
+    bool read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const;
     // Makes the culling pipeline; false when it cannot be made or a buffer failed earlier (the CPU path then draws
     // everything). Outside passes.
     bool prepare(Gpu& gpu);
@@ -127,6 +162,7 @@ public:
     GpuSceneCounts counts(const Job& job) const;
 
 private:
+    std::uint32_t listCap_ = 0;  // 0: the passes' own
     struct Variant {
         bool live = false;
         std::size_t hash = 0;
@@ -142,6 +178,11 @@ private:
         int materialGeneration = 0;
         std::size_t paramsHash = 0, colorsHash = 0;
         std::uint32_t users[2]{};  // records, by winding (1 = mirrored)
+        // render.meshClusters: drawn as clusters when set (only the level 0 mesh is then used, whatever its lods say).
+        bool clusterCapable = false;
+        std::shared_ptr<const ClusterModel> clusters;
+        std::vector<int> clusterParts;  // the part of the clusters each submesh draws, -1 none
+        std::uint32_t twoSided = 0;     // a bit a cluster part
     };
     struct Slot {
         Entity entity;                     // null: free
@@ -173,6 +214,13 @@ private:
     bool upload(Gpu& gpu, std::uint64_t frameSerial);
     bool dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     void run_kernel(Gpu& gpu, Job& job);
+    void forget(Gpu& gpu);  // reset() but for the clusters' models
+    void refresh_clusters(Gpu& gpu);
+    bool clusters_able(Gpu& gpu);
+    bool plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& views, const GpuCullCamera& camera,
+                   std::uint64_t frameSerial);
+    void run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end);
+    bool lay_out_cuts(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     void read_counts(Job& job);
 
     std::vector<Slot> slots_;
@@ -187,6 +235,10 @@ private:
     std::uint64_t assetGeneration_ = 0;
     std::uint64_t postSerial_ = 0;
     std::uint64_t layoutVersion_ = 1;
+    bool clustersOn_ = false, clustersFailed_ = false;
+    bool clustered_ = false;  // some variant is drawn as clusters
+    float pixelError_ = 1.0f;
+    ImportLimits limits_;
     std::uint32_t live_ = 0;
     std::uint32_t rows_ = 0, argRows_ = 0;  // of one view
     bool linear_ = false;

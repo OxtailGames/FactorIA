@@ -1,0 +1,1080 @@
+// render.meshClusters (M129.3a): the GPU chooses, culls and draws the clusters of a model's .fclu file. The pictures are
+// compared with those of the whole mesh, and the lists with the reference choice of the CPU (clusters::choose_clusters).
+
+#include <doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <iterator>
+#include <numbers>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <vector>
+
+#include "fa/core/image.h"
+#include "fa/core/log.h"
+#include "fa/core/pack.h"
+#include "fa/scene/mesh_cluster_file.h"
+#include "fa/scene/mesh_cluster_model.h"
+#include "fa/scene/mesh_clusters.h"
+#include "gpu/recording_device.h"
+#include "render_features.h"
+#include "render_internal.h"
+#include "renderer_clusters.h"
+#include "renderer_gpu_scene.h"
+#include "renderer_test_access.h"
+#include "test_util.h"
+
+using namespace fa;
+using namespace fa::test;
+
+namespace {
+
+constexpr float kHalfTurn = std::numbers::pi_v<float>;
+
+// A closed bumpy sphere of radius about 1 as a glTF with rings x sectors quads.
+struct Shape {
+    int rings = 96, sectors = 192;
+    float bump = 0.05f;
+    bool doubleSided = false;
+    bool twoParts = false;    // the lower half has a material of its own: a clip mask, both faces
+    bool attributes = false;  // tangents, vertex colours and a normal map on the upper half
+};
+
+void write_textures() {
+    Image mask;
+    mask.width = mask.height = 64;
+    mask.rgba.assign(64 * 64 * 4, 255);
+    Image normals = mask;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const std::size_t at = std::size_t(y * 64 + x) * 4;
+            mask.rgba[at] = 90;
+            mask.rgba[at + 1] = 180;
+            mask.rgba[at + 3] = ((x / 8 + y / 8) % 2) ? 255 : 0;
+            const float a = float(x) / 64.0f * 4.0f * kHalfTurn;
+            normals.rgba[at] = std::uint8_t(128.0f + 90.0f * std::sin(a));
+            normals.rgba[at + 1] = 128;
+            normals.rgba[at + 2] = 220;
+        }
+    REQUIRE(save_png(mask, "assets/mc_mask.png").ok());
+    REQUIRE(save_png(normals, "assets/mc_normal.png").ok());
+}
+
+// Writes assets/<name>.gltf and its cluster file in the project's cache; returns the asset's path.
+std::string write_model(const std::string& name, const Shape& shape, bool clusters = true) {
+    std::vector<float> pos, nrm, uv, tan, col;
+    std::vector<std::uint32_t> upper, lower;
+    for (int r = 0; r <= shape.rings; ++r) {
+        const float v = float(r) / float(shape.rings), phi = v * kHalfTurn;
+        for (int s = 0; s <= shape.sectors; ++s) {
+            const float u = float(s) / float(shape.sectors);
+            // The seam and the poles repeat their positions exactly: the surface is closed.
+            const float theta = float(s % shape.sectors) / float(shape.sectors) * 2.0f * kHalfTurn;
+            const float ring = (r == 0 || r == shape.rings) ? 0.0f : std::sin(phi);
+            const float radius = 1.0f + shape.bump * std::sin(9.0f * theta) * std::sin(7.0f * phi) * ring;
+            const Vec3 n{ring * std::cos(theta), std::cos(phi), -ring * std::sin(theta)};
+            pos.insert(pos.end(), {n.x * radius, n.y * radius, n.z * radius});
+            nrm.insert(nrm.end(), {n.x, n.y, n.z});
+            uv.insert(uv.end(), {u * 4.0f, v * 2.0f});
+            tan.insert(tan.end(), {-std::sin(theta), 0.0f, -std::cos(theta), 1.0f});
+            col.insert(col.end(), {0.5f + 0.5f * u, 0.7f, 1.0f - 0.5f * v, 1.0f});
+        }
+    }
+    const std::uint32_t row = std::uint32_t(shape.sectors) + 1;
+    for (int r = 0; r < shape.rings; ++r)
+        for (int s = 0; s < shape.sectors; ++s) {
+            const std::uint32_t a = std::uint32_t(r) * row + std::uint32_t(s), b = a + row;
+            auto& out = shape.twoParts && r >= shape.rings / 2 ? lower : upper;
+            if (r > 0) out.insert(out.end(), {a, b, a + 1});
+            if (r + 1 < shape.rings) out.insert(out.end(), {a + 1, b, b + 1});
+        }
+
+    std::string bin;
+    Json views = Json::array(), accessors = Json::array();
+    const auto add = [&](const void* data, std::size_t bytes, int componentType, std::size_t count, const char* type) {
+        views.push_back(Json{{"buffer", 0}, {"byteOffset", bin.size()}, {"byteLength", bytes}});
+        accessors.push_back(
+            Json{{"bufferView", views.size() - 1}, {"componentType", componentType}, {"count", count}, {"type", type}});
+        bin.append(static_cast<const char*>(data), bytes);
+        return int(accessors.size()) - 1;
+    };
+    const std::size_t vertices = pos.size() / 3;
+    const float reach = 1.0f + shape.bump;
+    Json attributes{{"POSITION", add(pos.data(), pos.size() * 4, 5126, vertices, "VEC3")}};
+    accessors[0]["min"] = {-reach, -reach, -reach};
+    accessors[0]["max"] = {reach, reach, reach};
+    attributes["NORMAL"] = add(nrm.data(), nrm.size() * 4, 5126, vertices, "VEC3");
+    attributes["TEXCOORD_0"] = add(uv.data(), uv.size() * 4, 5126, vertices, "VEC2");
+    if (shape.attributes) {
+        attributes["TANGENT"] = add(tan.data(), tan.size() * 4, 5126, vertices, "VEC4");
+        attributes["COLOR_0"] = add(col.data(), col.size() * 4, 5126, vertices, "VEC4");
+    }
+    Json first{{"pbrMetallicRoughness",
+                Json{{"baseColorFactor", {0.3, 0.8, 0.4, 1}}, {"metallicFactor", 0.1}, {"roughnessFactor", 0.6}}},
+               {"doubleSided", shape.doubleSided}};
+    Json materials = Json::array(), primitives = Json::array();
+    Json images = Json::array(), textures = Json::array();
+    if (shape.attributes || shape.twoParts) {
+        write_textures();
+        images = {Json{{"uri", "mc_normal.png"}}, Json{{"uri", "mc_mask.png"}}};
+        textures = {Json{{"source", 0}}, Json{{"source", 1}}};
+    }
+    if (shape.attributes) first["normalTexture"] = Json{{"index", 0}};
+    materials.push_back(first);
+    primitives.push_back(Json{{"attributes", attributes},
+                              {"indices", add(upper.data(), upper.size() * 4, 5125, upper.size(), "SCALAR")},
+                              {"material", 0}});
+    if (shape.twoParts) {
+        materials.push_back(Json{{"pbrMetallicRoughness", Json{{"baseColorTexture", Json{{"index", 1}}}}},
+                                 {"alphaMode", "MASK"},
+                                 {"alphaCutoff", 0.5},
+                                 {"doubleSided", true}});
+        primitives.push_back(Json{{"attributes", attributes},
+                                  {"indices", add(lower.data(), lower.size() * 4, 5125, lower.size(), "SCALAR")},
+                                  {"material", 1}});
+    }
+    Json gltf{{"asset", Json{{"version", "2.0"}}},
+              {"scene", 0},
+              {"scenes", Json::array({Json{{"nodes", {0}}}})},
+              {"nodes", Json::array({Json{{"mesh", 0}}})},
+              {"materials", materials},
+              {"meshes", Json::array({Json{{"primitives", primitives}}})},
+              {"buffers", Json::array({Json{{"byteLength", bin.size()}, {"uri", name + ".bin"}}})},
+              {"bufferViews", views},
+              {"accessors", accessors}};
+    if (!images.empty()) {
+        gltf["images"] = images;
+        gltf["textures"] = textures;
+    }
+    const std::string path = "assets/" + name + ".gltf";
+    REQUIRE(fs::write_text("assets/" + name + ".bin", bin).ok());
+    REQUIRE(fs::write_text(path, gltf.dump()).ok());
+    if (clusters) {
+        auto made = clusters::cluster_model(path, clusters::Mode::On, ImportLimits{});
+        REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
+        REQUIRE_MESSAGE(!made->file.empty(), made->why);
+    }
+    return path;
+}
+
+// The renderer is every test's: as it was when the test ends.
+struct ClustersOff {
+    ~ClustersOff() {
+        gfx().renderer.set_mesh_clusters(false, 1.0f);
+        gfx().renderer.set_gpu_driven(false);
+        gfx().renderer.clear_asset_cache();
+    }
+};
+
+bool able(Gfx& g) {
+    const gpu::Features features = RendererTestAccess::device(g.renderer)->features();
+    if (features.compute && features.drawIndirect) return true;
+    MESSAGE("no compute or indirect draws here: meshes are drawn whole");
+    return false;
+}
+
+Entity add_mesh(World& w, const std::string& mesh, Vec3 pos, float scale = 1.0f) {
+    Entity e = make(w, "m", pos);
+    w.get<Transform>(e)->scale = {scale, scale, scale};
+    auto& m = w.add<MeshRenderer>(e);
+    m.mesh = mesh;
+    m.color = Color::white();
+    return e;
+}
+
+Entity add_camera(World& w, Vec3 pos) {
+    Entity cam = make(w, "cam", pos);
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 50;
+    c.clearColor = Color{1, 0, 1, 1};
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.35f, 1};
+    return cam;
+}
+
+void add_sun(World& w, Vec3 rotation = {-40, 30, 0}) {
+    Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = rotation;
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+}
+
+Image frames(Gfx& g, World& w, int n = 3) {
+    Image img;
+    for (int i = 0; i < n; ++i) img = g.render(w);
+    return img;
+}
+
+// The picture with the clusters, once the models' are on the GPU (read and decoded on a job thread).
+Image clustered(Gfx& g, World& w, float pixelError = 1.0f) {
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, pixelError);
+    Image img;
+    for (int i = 0; i < 3000; ++i) {
+        img = g.render(w);
+        if (g.renderer.stats().clusterInstances > 0) return frames(g, w, 6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    FAIL("the clusters never arrived");
+    return img;
+}
+
+Image whole(Gfx& g, World& w) {
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    return frames(g, w, 6);
+}
+
+bool magenta(const Image& img, int x, int y) {
+    const std::uint8_t* p = &img.rgba[std::size_t(y * img.width + x) * 4];
+    return p[0] > 240 && p[1] < 15 && p[2] > 240;
+}
+
+// Background pixels of `got` where `want` shows the mesh with its eight neighbours: a hole or a crack.
+int holes(const Image& want, const Image& got) {
+    int n = 0;
+    for (int y = 1; y + 1 < want.height; ++y)
+        for (int x = 1; x + 1 < want.width; ++x) {
+            if (!magenta(got, x, y)) continue;
+            bool inside = true;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) inside = inside && !magenta(want, x + dx, y + dy);
+            n += inside ? 1 : 0;
+        }
+    return n;
+}
+
+// Pixels of `got` whose colour is not within `tolerance` (of 255) of any pixel of `want` at most one pixel away.
+int off_pixels(const Image& want, const Image& got, int tolerance) {
+    int n = 0;
+    for (int y = 0; y < got.height; ++y)
+        for (int x = 0; x < got.width; ++x) {
+            const std::uint8_t* p = &got.rgba[std::size_t(y * got.width + x) * 4];
+            bool near1 = false;
+            for (int dy = -1; dy <= 1 && !near1; ++dy)
+                for (int dx = -1; dx <= 1 && !near1; ++dx) {
+                    const int u = std::clamp(x + dx, 0, got.width - 1), v = std::clamp(y + dy, 0, got.height - 1);
+                    const std::uint8_t* q = &want.rgba[std::size_t(v * want.width + u) * 4];
+                    near1 = std::abs(p[0] - q[0]) <= tolerance && std::abs(p[1] - q[1]) <= tolerance &&
+                            std::abs(p[2] - q[2]) <= tolerance;
+                }
+            n += near1 ? 0 : 1;
+        }
+    return n;
+}
+
+int covered(const Image& img) {
+    int n = 0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) n += magenta(img, x, y) ? 0 : 1;
+    return n;
+}
+
+struct Recorded {
+    Renderer renderer;
+    gpu::RecordingDevice* dev = nullptr;
+    // storageBuffers: a device that binds only so many in a shader stage (0 = the desktop device of the recorder).
+    explicit Recorded(int storageBuffers = 0) {
+        gpu::DeviceInit init;
+        if (storageBuffers) {
+            auto desktop = gpu::make_device(gpu::Backend::Recording, init);
+            REQUIRE(desktop.ok());
+            init.recordingFeatures = desktop.value()->features();
+            init.recordingLimits = desktop.value()->limits();
+            init.recordingLimits.maxStorageBufferBindingsPerStage = storageBuffers;
+            init.recordingDefaultCaps = false;
+        }
+        auto made = gpu::make_device(gpu::Backend::Recording, init);
+        REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
+        dev = dynamic_cast<gpu::RecordingDevice*>(made.value().get());
+        REQUIRE(dev);
+        RendererDeviceAccess::set_next_device(std::move(made.value()));
+        RendererDesc d;
+        d.designWidth = 160;
+        d.designHeight = 96;
+        d.headless = true;
+        d.backend = GpuBackend::Recording;
+        std::string error;
+        const bool ok = renderer.init(d, gfx().gpu.environment(), &error);
+        RendererDeviceAccess::set_next_device(nullptr);
+        REQUIRE_MESSAGE(ok, error);
+    }
+    ~Recorded() { renderer.shutdown(); }
+    void frame(World& w) {
+        renderer.update(w);
+        renderer.begin_frame();
+        renderer.render_world(w, 0.0f);
+        renderer.end_frame();
+    }
+    void until_clustered(World& w) {
+        for (int i = 0; i < 3000; ++i) {
+            frame(w);
+            if (renderer.stats().clusterInstances > 0) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        FAIL("the clusters never arrived");
+    }
+    int count(gpu::CommandKind kind) const {
+        int n = 0;
+        for (const gpu::RecordedCommand& c : dev->commands()) n += c.kind == kind ? 1 : 0;
+        return n;
+    }
+    long long written() const {
+        long long bytes = 0;
+        for (const gpu::RecordedCommand& c : dev->commands())
+            if (c.kind == gpu::CommandKind::WriteBuffer) bytes += c.args[0];
+        return bytes;
+    }
+};
+
+// Frames until the store has nothing on the way, and what was warned about on the way.
+void settle(Gfx& g, World& w) {
+    for (int i = 0; i < 4; ++i) g.render(w);  // the GPU scene takes the meshes and asks for their clusters
+    for (int i = 0; i < 3000; ++i) {
+        g.render(w);
+        if (!g.renderer.clusters_loading()) {
+            g.render(w);
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    FAIL("the clusters are still loading");
+}
+
+std::string warnings() {
+    std::string out;
+    for (const LogEntry& l : recent_logs(200, LogLevel::Warn)) out += l.message + "\n";
+    return out;
+}
+
+bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+void make_clusters(const std::string& mesh) {
+    auto made = clusters::cluster_model(mesh, clusters::Mode::On, ImportLimits{});
+    REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
+    REQUIRE_MESSAGE(!made->file.empty(), made->why);
+}
+
+Shape little(float bump = 0.05f) {
+    Shape s;
+    s.rings = 32;
+    s.sectors = 64;
+    s.bump = bump;
+    return s;
+}
+
+// A package of `files` (path in it, path in the project) mounted until the end of the test.
+struct MountedPack {
+    std::filesystem::path file;
+    explicit MountedPack(const std::vector<std::array<std::string, 2>>& files) {
+        PackWriter writer;
+        for (const auto& f : files) {
+            auto bytes = fs::read_bytes(f[1]);
+            REQUIRE_MESSAGE(bytes.ok(), f[1]);
+            REQUIRE(writer.add_bytes(f[0], std::move(*bytes)).ok());
+        }
+        file = std::filesystem::temp_directory_path() /
+               ("fa-mesh-clusters-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                ".fpack");
+        REQUIRE(writer.write(file).ok());
+        REQUIRE(fs::mount_pack(file).ok());
+    }
+    ~MountedPack() {
+        fs::unmount_pack();
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("mesh clusters: a dolly from 1 to 500 m shows no crack, and the far mesh is drawn with few triangles") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape;
+    shape.rings = 192;
+    shape.sectors = 384;
+    const std::string mesh = write_model("mc_dolly", shape);
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 3});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0});
+    clustered(g, w);
+    long long nearTriangles = 0, farTriangles = 0;
+    int worstOff = 0;
+    for (const float distance : {2.4f, 3.0f, 4.0f, 6.0f, 9.0f, 14.0f, 22.0f, 40.0f, 90.0f, 200.0f, 500.0f}) {
+        w.get<Transform>(cam)->position = {0, 0, distance};
+        const Image want = whole(g, w);
+        const Image got = clustered(g, w);
+        CAPTURE(distance);
+        CHECK(holes(want, got) == 0);
+        worstOff = std::max(worstOff, off_pixels(want, got, 40));
+        CHECK(off_pixels(want, got, 40) <= 4 + covered(want) / 100);
+        if (distance == 2.4f) nearTriangles = g.renderer.stats().clusterTriangles;
+        if (distance == 500.0f) farTriangles = g.renderer.stats().clusterTriangles;
+    }
+    MESSAGE("triangles of the camera's cut: " << nearTriangles << " at 2.4 m, " << farTriangles
+                                              << " at 500 m; most pixels off: " << worstOff);
+    CHECK(nearTriangles > 0);
+    CHECK(farTriangles * 8 < nearTriangles);
+    // Inside the near plane of the camera's dolly: at 1 m the surface fills the screen.
+    w.get<Transform>(cam)->position = {0, 0, 1.2f};
+    const Image got = clustered(g, w);
+    CHECK(covered(got) == got.width * got.height);
+}
+
+TEST_CASE("mesh clusters: clip, both faces, a mirrored instance, a normal map, vertex colours and two materials") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape;
+    shape.twoParts = true;
+    shape.attributes = true;
+    const std::string mesh = write_model("mc_mixed", shape);
+    World w;
+    const Entity cam = add_camera(w, {0, 0.4f, 4.6f});
+    add_sun(w, {-12, 40, 0});  // low: a caster's cut coarser than its receiver's would stripe it
+    add_mesh(w, mesh, {-1.3f, 0, 0});
+    const Entity mirrored = add_mesh(w, mesh, {1.3f, 0, 0});
+    w.get<Transform>(mirrored)->scale = {-1.0f, 1.0f, 1.0f};
+    w.get<Transform>(mirrored)->rotation = {0, 35, 0};
+    const Image want = whole(g, w);
+    // A thousandth of a pixel: the finest clusters, so what differs is how they are drawn.
+    const Image finest = clustered(g, w, 0.001f);
+    CHECK(g.renderer.stats().clusterInstances == 2);
+    CHECK(holes(want, finest) == 0);
+    CHECK(off_pixels(want, finest, 12) <= covered(want) / 200);
+    const Image allowed = clustered(g, w, 1.0f);
+    CHECK(holes(want, allowed) <= 2);  // the mask's own holes may move by a pixel
+    CHECK(off_pixels(want, allowed, 48) <= covered(want) / 33);
+    MESSAGE("pixels off: finest " << off_pixels(want, finest, 12) << ", 1 px " << off_pixels(want, allowed, 48)
+                                  << " of " << covered(want));
+    // The same scene captured twice gives the same picture.
+    const Image again = frames(g, w, 1);
+    CHECK(diff_images(allowed, again, 0.0f).maxError == 0.0);
+    // Far away under the same low sun: coarse casters and receivers, no stripes and nothing detached.
+    w.get<Transform>(cam)->position = {0, 1.2f, 14};
+    const Image farWant = whole(g, w);
+    const Image farGot = clustered(g, w, 1.0f);
+    MESSAGE("pixels off far away: " << off_pixels(farWant, farGot, 48) << " of " << covered(farWant));
+    CHECK(off_pixels(farWant, farGot, 48) <= covered(farWant) / 20);
+}
+
+TEST_CASE("mesh clusters: the GPU lists the clusters the CPU rule chooses, for twenty views") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape;
+    shape.doubleSided = true;  // no normal cone test
+    const std::string mesh = write_model("mc_lists", shape);
+
+    // The file's clusters in the order the GPU keeps them: by level, keeping the file's order within one.
+    const auto made = clusters::cluster_model(mesh, clusters::Mode::On, ImportLimits{}, {}, clusters::Make::Cached);
+    REQUIRE(made.ok());
+    const std::string file = made->file;
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
+    const auto info = clusters::read_cluster_info(read, std::uint64_t(fs::file_size(file)), file);
+    REQUIRE(info.ok());
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t level = 0; level < 64; ++level)
+        for (std::uint32_t i = 0; i < info->clusters.size(); ++i) {
+            const std::int32_t group = info->clusters[i].group;
+            if ((group < 0 ? 0u : info->groups[std::size_t(group)].level) == level) order.push_back(i);
+        }
+    REQUIRE(order.size() == info->clusters.size());
+
+    World w;
+    w.settings().occlusionMode = OcclusionMode::Cpu;  // no depth pyramid: the mesh would hide its own back
+    const Entity cam = add_camera(w, {0, 0, 4});
+    add_mesh(w, mesh, {0, 0, 0});
+    clustered(g, w);
+    int differing = 0;
+    std::size_t fewest = order.size(), most = 0;
+    for (int view = 0; view < 20; ++view) {
+        const float distance = 3.5f * std::pow(1.27f, float(view));
+        const float yaw = float(view) * 37.0f, pitch = float(view % 5) * 11.0f - 22.0f;
+        const float cy = std::cos(yaw * kHalfTurn / 180), sy = std::sin(yaw * kHalfTurn / 180);
+        const float cp = std::cos(pitch * kHalfTurn / 180), sp = std::sin(pitch * kHalfTurn / 180);
+        const Vec3 eye{distance * sy * cp, distance * -sp, distance * cy * cp};
+        w.get<Transform>(cam)->position = eye;
+        w.get<Transform>(cam)->rotation = {pitch, yaw, 0};
+        frames(g, w, 2);
+        std::vector<std::vector<std::array<std::uint32_t, 2>>> parts;
+        REQUIRE(
+            RendererTestAccess::gpu_scene(g.renderer)->read_cluster_list(*RendererTestAccess::gpu(g.renderer), parts));
+        REQUIRE(parts.size() == 1);
+        std::vector<std::uint32_t> got;
+        for (const auto& pair : parts[0]) {
+            REQUIRE(pair[1] < order.size());
+            got.push_back(order[pair[1]]);
+        }
+        std::sort(got.begin(), got.end());
+        clusters::View reference;
+        reference.eye = eye;
+        reference.pixelsPerUnit = 180.0f / (2.0f * std::tan(25.0f * kHalfTurn / 180.0f));
+        reference.nearDistance = 0.1f;
+        const auto want = clusters::choose_clusters(info->clusters, info->groups, reference, 1.0f);
+        CAPTURE(view);
+        CAPTURE(distance);
+        // The same list, but for a cluster whose error is within a thousandth of the threshold: the two compute it in
+        // floating point of their own.
+        const auto finer = clusters::choose_clusters(info->clusters, info->groups, reference, 0.999f);
+        const auto coarser = clusters::choose_clusters(info->clusters, info->groups, reference, 1.001f);
+        std::vector<std::uint32_t> differ;
+        std::set_symmetric_difference(got.begin(), got.end(), want.begin(), want.end(), std::back_inserter(differ));
+        for (const std::uint32_t c : differ) {
+            const auto in = [c](const std::vector<std::uint32_t>& list) {
+                return std::binary_search(list.begin(), list.end(), c);
+            };
+            CAPTURE(c);
+            CHECK_FALSE((in(want) == in(finer) && in(want) == in(coarser)));
+        }
+        differing += got == want ? 0 : 1;
+        fewest = std::min(fewest, got.size());
+        most = std::max(most, got.size());
+    }
+    MESSAGE("views that differ: " << differing << "; clusters listed from " << fewest << " to " << most << " of "
+                                  << order.size());
+    CHECK(fewest * 4 < most);  // the views do ask for different detail
+}
+
+TEST_CASE("mesh clusters: a camera cut with occlusion on has no hole in its first frame") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_cut", Shape{});
+    World w;
+    w.settings().occlusionMode = OcclusionMode::Gpu;
+    const Entity cam = add_camera(w, {0, 0, 5});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0}, 1.6f);
+    add_mesh(w, mesh, {0, 0, -4}, 1.0f);  // hidden by the first one
+    for (int i = 0; i < 3; ++i) add_mesh(w, mesh, {float(i - 1) * 2.5f, 0, -30}, 1.0f);
+    clustered(g, w);
+    w.get<Transform>(cam)->position = {0, 0, -40};
+    w.get<Transform>(cam)->rotation = {0, 180, 0};
+    const Image want = whole(g, w);
+    w.get<Transform>(cam)->position = {0, 0, 5};
+    w.get<Transform>(cam)->rotation = {0, 0, 0};
+    clustered(g, w);
+    w.get<Transform>(cam)->position = {0, 0, -40};
+    w.get<Transform>(cam)->rotation = {0, 180, 0};
+    const Image first = frames(g, w, 1);
+    CHECK(covered(want) > 100);
+    CHECK(holes(want, first) == 0);
+}
+
+TEST_CASE("mesh clusters: a list that does not fit draws the coarsest clusters, with no hole") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_full", Shape{});
+    World w;
+    add_camera(w, {0, 0, 4});
+    add_sun(w);
+    add_mesh(w, mesh, {-1.1f, 0, 0});
+    add_mesh(w, mesh, {1.1f, 0, 0});
+    const Image want = whole(g, w);
+    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(8);
+    const Image got = clustered(g, w, 0.001f);
+    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
+    CHECK(g.renderer.stats().clusterFallbacks > 0);
+    CHECK(covered(got) > covered(want) * 9 / 10);
+    CHECK(holes(want, got) == 0);
+}
+
+TEST_CASE("mesh clusters: a damaged file leaves the whole mesh") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape;
+    shape.rings = 48;
+    shape.sectors = 96;
+    const std::string mesh = write_model("mc_damaged", shape, false);
+    REQUIRE(fs::write_text(mesh + ".fclu", "not a cluster file, but long enough to be read as the header of one").ok());
+    World w;
+    add_camera(w, {0, 0, 4});
+    add_mesh(w, mesh, {0, 0, 0});
+    const Image want = whole(g, w);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    clear_recent_logs();
+    settle(g, w);  // the file has been read and refused
+    const Image got = g.render(w);
+    CHECK(has(warnings(), "mc_damaged"));
+    CHECK(has(warnings(), "damaged"));
+    CHECK(g.renderer.stats().clusterInstances == 0);
+    CHECK(g.renderer.stats().clusterBytes == 0);
+    CHECK(diff_images(want, got, 0.0f).maxError == 0.0);
+}
+
+TEST_CASE("mesh clusters: adding and removing instances every frame does not grow their memory") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape;
+    shape.rings = 24;
+    shape.sectors = 48;
+    const std::string mesh = write_model("mc_churn", shape);
+    World w;
+    add_camera(w, {0, 10, 30});
+    add_sun(w);
+    std::vector<Entity> live;
+    int next = 0;
+    const auto add = [&] {
+        live.push_back(add_mesh(w, mesh, {float(next % 20) - 10.0f, 0, -float((next / 20) % 20)}, 0.4f));
+        ++next;
+    };
+    for (int i = 0; i < 400; ++i) add();
+    clustered(g, w);
+    long long bytes = 0;
+    for (int frame = 0; frame < 100; ++frame) {
+        for (int i = 0; i < 200; ++i) w.destroy(live[std::size_t(i)]);
+        live.erase(live.begin(), live.begin() + 200);
+        for (int i = 0; i < 200; ++i) add();
+        g.render(w);
+        if (frame == 20) bytes = g.renderer.stats().clusterBytes;
+    }
+    CHECK(g.renderer.stats().clusterInstances == 400);
+    CHECK(bytes > 0);
+    CHECK(g.renderer.stats().clusterBytes == bytes);
+}
+
+TEST_CASE("mesh clusters: a still scene uploads nothing again, and every indirect draw is one the device takes") {
+    gfx();  // the project of the tests
+    Recorded recorded;
+    Shape shape;
+    shape.rings = 48;
+    shape.sectors = 96;
+    const std::string mesh = write_model("mc_still", shape);
+    World w;
+    add_camera(w, {0, 2, 12});
+    add_sun(w);
+    for (int i = 0; i < 40; ++i) add_mesh(w, mesh, {float(i % 8) * 2.5f - 9.0f, 0, -float(i / 8) * 2.5f});
+    add_mesh(w, "cube", {0, -2, 0});
+
+    // Off: what render.gpuDriven alone records.
+    recorded.renderer.set_gpu_driven(true);
+    for (int i = 0; i < 6; ++i) recorded.frame(w);
+    recorded.dev->clear_commands();
+    recorded.frame(w);
+    const int dispatchesOff = recorded.count(gpu::CommandKind::Dispatch);
+    const long long writtenOff = recorded.written();
+    CHECK(recorded.renderer.stats().clusterBytes == 0);
+    CHECK(recorded.count(gpu::CommandKind::DispatchIndirect) == 0);
+
+    recorded.renderer.set_mesh_clusters(true, 1.0f);
+    recorded.until_clustered(w);
+    for (int i = 0; i < 6; ++i) recorded.frame(w);
+    const long long bytes = recorded.renderer.stats().clusterBytes;
+    recorded.dev->clear_commands();
+    recorded.frame(w);
+    const long long first = recorded.written();
+    CHECK(recorded.count(gpu::CommandKind::Dispatch) > dispatchesOff);
+    CHECK(recorded.count(gpu::CommandKind::DrawIndexedIndirect) > 0);
+    recorded.dev->clear_commands();
+    recorded.frame(w);
+    CHECK(recorded.written() == first);
+    CHECK(first - writtenOff < 4096);  // the counters' zeroes and nothing of the model
+    CHECK(recorded.renderer.stats().clusterBytes == bytes);
+
+    recorded.renderer.set_mesh_clusters(false, 1.0f);
+    for (int i = 0; i < 6; ++i) recorded.frame(w);
+    recorded.dev->clear_commands();
+    recorded.frame(w);
+    CHECK(recorded.renderer.stats().clusterBytes == 0);
+    CHECK(recorded.count(gpu::CommandKind::Dispatch) == dispatchesOff);
+    CHECK(recorded.count(gpu::CommandKind::DispatchIndirect) == 0);
+    const std::vector<std::string> errors = recorded.dev->errors();
+    CHECK_MESSAGE(errors.empty(), (errors.empty() ? "" : errors.front()));
+}
+
+TEST_CASE("mesh clusters: a model nothing draws gives its memory back, and one refused for the budget comes later") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string a = write_model("mc_scene_a", little(0.05f)), b = write_model("mc_scene_b", little(0.08f));
+    World w;
+    add_camera(w, {0, 0, 4});
+    add_sun(w);
+    add_mesh(w, "cube", {3, 0, 0});  // something is drawn all the way through
+    const Entity first = add_mesh(w, a, {0, 0, 0});
+    clustered(g, w);
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const std::size_t one = scene.cluster_model_bytes();
+    REQUIRE(one > 0);
+    scene.set_cluster_budget(one * 3 / 2);  // one of the two at a time
+
+    // Scenes A, B, A: each takes the room of the one that left.
+    for (const std::string& next : {b, a}) {
+        CAPTURE(next);
+        w.get<MeshRenderer>(first)->mesh = next;
+        frames(g, w, 2);
+        clustered(g, w);
+        CHECK(scene.cluster_models() == 1);
+        CHECK(scene.cluster_model_bytes() <= one * 3 / 2);
+    }
+
+    // Both at once: one is refused and says so; it comes when the other leaves.
+    clear_recent_logs();
+    const Entity second = add_mesh(w, b, {1.2f, 0, 0});
+    frames(g, w, 2);
+    settle(g, w);
+    CHECK(scene.cluster_models() == 1);
+    CHECK(has(warnings(), "GPU budget"));
+    w.destroy(first);
+    for (int i = 0; i < 3000 && !(scene.cluster_models() == 1 && g.renderer.stats().clusterInstances == 1); ++i) {
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(g.renderer.stats().clusterInstances == 1);
+
+    // Nothing draws it any more: after a while it leaves.
+    w.destroy(second);
+    frames(g, w, int(render::kClusterKeepBuilds) + 10);
+    CHECK(scene.cluster_models() == 0);
+    CHECK(scene.cluster_model_bytes() == 0);
+    scene.set_cluster_budget(render::kClusterBudgetBytes);
+
+    // And clearing the asset cache takes them all at once.
+    add_mesh(w, a, {0, 0, 0});
+    clustered(g, w);
+    CHECK(scene.cluster_models() == 1);
+    g.renderer.clear_asset_cache();
+    CHECK(scene.cluster_model_bytes() == 0);
+}
+
+TEST_CASE(
+    "mesh clusters: a model larger than the whole budget sends nobody away, and no camera means nothing to wait for") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape large = little();
+    large.rings = 64;
+    large.sectors = 128;
+    const std::string small = write_model("mc_scene_small", little()), huge = write_model("mc_scene_huge", large);
+    World w;
+    const Entity camera = add_camera(w, {0, 0, 4});
+    add_sun(w);
+    add_mesh(w, "cube", {3, 0, 0});
+    const Entity first = add_mesh(w, small, {0, 0, 0});
+    clustered(g, w);
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const std::size_t one = scene.cluster_model_bytes();
+    REQUIRE(one > 0);
+
+    // The small one is not drawn now, long enough to be dropped if its room were of any use.
+    w.destroy(first);
+    frames(g, w, 8);
+    REQUIRE(scene.cluster_models() == 1);
+    scene.set_cluster_budget(one * 3 / 2);
+    clear_recent_logs();
+    const Entity second = add_mesh(w, huge, {0, 0, 0});
+    settle(g, w);
+    CHECK(has(warnings(), "GPU budget"));
+    CHECK(scene.cluster_models() == 1);
+    CHECK(scene.cluster_model_bytes() == one);
+    scene.set_cluster_budget(render::kClusterBudgetBytes);
+
+    // Asked for with a camera, then the camera goes: nothing can go up, so a capture has nothing to wait for.
+    w.destroy(second);
+    g.renderer.clear_asset_cache();
+    frames(g, w, 2);
+    add_mesh(w, small, {0, 0, 0});
+    for (int i = 0; i < 10 && !g.renderer.clusters_loading(); ++i) g.render(w);
+    CHECK(g.renderer.clusters_loading());
+    w.destroy(camera);
+    add_mesh(w, "cube", {-3, 0, 0});  // the scene is built again
+    frames(g, w, 2);
+    CHECK_FALSE(g.renderer.clusters_loading());
+}
+
+TEST_CASE("mesh clusters: a reload drops the clusters of the model that changed and of no other") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape = little();
+    shape.attributes = true;  // a texture of its own: something else to reload
+    const std::string mesh = write_model("mc_hot", shape);
+    World w;
+    add_camera(w, {0, 0, 4});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0});
+    clustered(g, w);
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const std::size_t before = scene.cluster_model_bytes();
+
+    g.renderer.reload_asset("assets/mc_normal.png");
+    g.render(w);
+    CHECK(g.renderer.stats().clusterInstances == 1);
+    CHECK(scene.cluster_model_bytes() == before);
+
+    // The model itself, imported again with another shape: its new clusters replace the old ones.
+    shape.rings = 48;
+    shape.sectors = 96;
+    shape.bump = 0.2f;
+    write_model("mc_hot", shape);
+    g.renderer.reload_asset(mesh);
+    const Image want = whole(g, w);
+    const Image got = clustered(g, w);
+    CHECK(scene.cluster_models() == 1);
+    CHECK(scene.cluster_model_bytes() != before);
+    CHECK(holes(want, got) == 0);
+    CHECK(holes(got, want) == 0);
+}
+
+TEST_CASE("mesh clusters: a missing or stale cluster file says how to fix it, and the fix is seen") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    write_model("mc_stale", little(0.05f));
+    const std::string stale = write_model("mc_stale", little(0.2f), false);  // the cache is of the model before
+    Shape dense;
+    dense.rings = 260;
+    dense.sectors = 200;  // over the triangles that make clusters expected
+    const std::string missing = write_model("mc_dense", dense, false);
+    World w;
+    add_camera(w, {0, 0, 5});
+    add_mesh(w, stale, {-1.2f, 0, 0});
+    add_mesh(w, missing, {1.2f, 0, 0});
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    clear_recent_logs();
+    settle(g, w);
+    CHECK(g.renderer.stats().clusterInstances == 0);
+    const std::string said = warnings();
+    CAPTURE(said);
+    CHECK(has(said, "mc_stale"));
+    CHECK(has(said, "mc_dense"));
+    CHECK(has(said, "`overwrite` true"));
+
+    make_clusters(stale);  // only the cache is written: nothing is reloaded
+    for (int i = 0; i < 3000 && g.renderer.stats().clusterInstances == 0; ++i) {
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(g.renderer.stats().clusterInstances == 1);
+}
+
+TEST_CASE("mesh clusters: a package draws the cluster file it carries, and reads nothing for a model without one") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape dense;
+    dense.rings = 260;
+    dense.sectors = 200;  // over the triangles that make clusters expected: on a desktop it would be read and named
+    const std::string with = write_model("mc_packed", little()), without = write_model("mc_bare", dense, false);
+    const auto made = clusters::cluster_model(with, clusters::Mode::On, ImportLimits{}, {}, clusters::Make::Cached);
+    REQUIRE(made.ok());
+    const MountedPack pack({{with, with},
+                            {"assets/mc_packed.bin", "assets/mc_packed.bin"},
+                            {with + ".fclu", made->file},
+                            {without, without},
+                            {"assets/mc_bare.bin", "assets/mc_bare.bin"}});
+    World w;
+    add_camera(w, {0, 0, 4});
+    const Entity e = add_mesh(w, without, {0, 0, 0});
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    clear_recent_logs();
+    settle(g, w);
+    CHECK_FALSE(has(warnings(), "mc_bare"));
+    CHECK(g.renderer.stats().clusterInstances == 0);
+    w.get<MeshRenderer>(e)->mesh = with;
+    clustered(g, w);
+    CHECK(g.renderer.stats().clusterInstances == 1);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("mesh clusters: a driver that binds too few storage buffers draws the whole meshes and reads nothing") {
+    gfx();  // the project of the tests
+    const std::string mesh = write_model("mc_bindings", little());
+    World w;
+    add_camera(w, {0, 0, 4});
+    add_mesh(w, mesh, {0, 0, 0});
+    {
+        Recorded seven(render::kClusterStorageBuffers - 1);
+        seven.renderer.set_gpu_driven(true);
+        seven.renderer.set_mesh_clusters(true, 1.0f);
+        clear_recent_logs();
+        for (int i = 0; i < 3; ++i) seven.frame(w);
+        CHECK_FALSE(seven.renderer.clusters_loading());
+        CHECK(seven.renderer.stats().clusterBytes == 0);
+        CHECK(seven.renderer.stats().clusterInstances == 0);
+        CHECK(RendererTestAccess::gpu_scene(seven.renderer)->cluster_models() == 0);
+        CHECK(has(warnings(), "storage buffers"));
+    }
+    Recorded eight(render::kClusterStorageBuffers);
+    eight.renderer.set_gpu_driven(true);
+    eight.renderer.set_mesh_clusters(true, 1.0f);
+    eight.until_clustered(w);
+}
+
+TEST_CASE("mesh clusters: render.supports refuses the OpenGL drivers that cannot bind what the shaders name") {
+    render::FeatureEnv env;
+    env.backend = render::FeatureBackend::Gl;
+    env.gpuBackend = gpu::Backend::Gl;
+    env.compute = true;
+    env.drawIndirect = true;
+    const int row = render::find_feature("meshClusters");
+    REQUIRE(row >= 0);
+    std::string why;
+    env.storageBuffers = 8;  // what OpenGL 4.3 promises: fewer than the slots the shaders name
+    CHECK_FALSE(render::feature_supported(env, row, &why));
+    CAPTURE(why);
+    CHECK(has(why, std::to_string(render::kClusterGlBindings)));
+    env.storageBuffers = render::kClusterGlBindings;
+    CHECK(render::feature_supported(env, row, &why));
+    env.backend = render::FeatureBackend::Metal;
+    env.gpuBackend = gpu::Backend::Metal;
+    env.storageBuffers = render::kClusterStorageBuffers;
+    CHECK(render::feature_supported(env, row, &why));
+}
+
+TEST_CASE("mesh clusters: the error grows while a list overflows and comes back only when every list has room") {
+    using render::ListFill;
+    const std::vector<ListFill> one{{6, 8, true}, {10, 1000, true}};  // a small list nearly full beside a roomy one
+    CHECK(render::next_error_scale(2.0f, one) == 2.0f);
+    const std::vector<ListFill> roomy{{1, 8, true}, {10, 1000, true}, {8, 8, false}};  // the last cannot overflow
+    CHECK(render::next_error_scale(2.0f, roomy) < 2.0f);
+    CHECK(render::next_error_scale(1.0f, roomy) == 1.0f);
+    const std::vector<ListFill> over{{9, 8, true}, {10, 1000, true}};
+    CHECK(render::next_error_scale(2.0f, over) == 3.0f);
+}
+
+TEST_CASE("mesh clusters: the shadow maps do not shrink the camera's list") {
+    std::vector<render::ListWant> wants{{1000, 1, true}};
+    for (int i = 0; i < 100; ++i) wants.push_back({1000, 1, false});
+    const std::vector<std::uint32_t> each = render::share_lists(wants, 10000);
+    CHECK(each[0] == 1000);
+    std::uint64_t all = 0;
+    for (const std::uint32_t n : each) all += n;
+    CHECK(all <= 10000);
+    CHECK(each[1] == 90);
+    CHECK(render::share_lists(wants, 200000)[1] == 1000);  // room for all: nobody is cut
+    // Both want more than there is: the camera keeps three quarters.
+    const std::vector<render::ListWant> tight{{3000, 2, true}, {6000, 1, false}};
+    CHECK(render::share_lists(tight, 4000) == std::vector<std::uint32_t>{1500, 1000});
+}
+
+TEST_CASE("mesh clusters: an instance its parent shears loses no cluster that is on screen") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_shear", Shape{});
+    const auto made = clusters::cluster_model(mesh, clusters::Mode::On, ImportLimits{}, {}, clusters::Make::Cached);
+    REQUIRE(made.ok());
+    const std::string file = made->file;
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
+    const auto info = clusters::read_cluster_info(read, std::uint64_t(fs::file_size(file)), file);
+    REQUIRE(info.ok());
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t level = 0; level < 64; ++level)
+        for (std::uint32_t i = 0; i < info->clusters.size(); ++i) {
+            const std::int32_t group = info->clusters[i].group;
+            if ((group < 0 ? 0u : info->groups[std::size_t(group)].level) == level) order.push_back(i);
+        }
+    REQUIRE(order.size() == info->clusters.size());
+    std::vector<std::vector<std::uint8_t>> pages;
+    for (std::uint32_t p = 0; p < info->pages.size(); ++p) {
+        auto page = clusters::read_cluster_page(read, *info, p, file);
+        REQUIRE(page.ok());
+        pages.push_back(std::move(*page));
+    }
+
+    World w;
+    w.settings().occlusionMode = OcclusionMode::Cpu;
+    const Entity cam = add_camera(w, {0, 0, 8});
+    const Entity parent = w.create("parent");
+    w.add<Transform>(parent).scale = {4, 1, 1};
+    const Entity child = add_mesh(w, mesh, {0, 0, 0});
+    w.set_parent(child, parent);
+    // Turned so that the three columns of the whole matrix are as long as each other while they lean on each other:
+    // the longest column is 2.45 and the true stretch 4, and the normals do not turn with the surface.
+    w.get<Transform>(child)->rotation = {0, 35.264f, 45};
+    clustered(g, w, 0.001f);  // every cluster of the source
+    const Mat4 model = w.world_matrix(child);
+
+    const float tall = std::tan(25.0f * kHalfTurn / 180.0f), wide = tall * 320.0f / 180.0f;
+    int checked = 0, lost = 0;
+    for (int view = 0; view < 40; ++view) {
+        // The instance slides over the right, left, top and bottom edges of the screen.
+        const float along = 1.0f + float(view % 10) * 0.6f;
+        const int side = view / 10;
+        const Vec3 eye{side == 0   ? -(8 * wide) - 4.0f + along
+                       : side == 1 ? 8 * wide + 4.0f - along
+                                   : 0.0f,
+                       side == 2   ? -(8 * tall) - 1.0f + along * 0.4f
+                       : side == 3 ? 8 * tall + 1.0f - along * 0.4f
+                                   : 0.0f,
+                       8.0f};
+        w.get<Transform>(cam)->position = eye;
+        frames(g, w, 2);
+        std::vector<std::vector<std::array<std::uint32_t, 2>>> parts;
+        REQUIRE(
+            RendererTestAccess::gpu_scene(g.renderer)->read_cluster_list(*RendererTestAccess::gpu(g.renderer), parts));
+        std::vector<std::uint8_t> listed(order.size(), 0);
+        for (const auto& list : parts)
+            for (const auto& pair : list) listed[order[pair[1]]] = 1;
+        for (std::uint32_t i = 0; i < info->clusters.size(); ++i) {
+            if (info->clusters[i].group >= 0) continue;
+            const auto c = clusters::decode_cluster(*info, pages[info->slots[i].page], i);
+            REQUIRE(c.ok());
+            bool seen = false;
+            for (std::size_t t = 0; !seen && t + 2 < c->triangles.size(); t += 3) {
+                Vec3 p[3];
+                for (int k = 0; k < 3; ++k)
+                    p[k] = model.transform_point(c->positions[c->triangles[t + std::size_t(k)]]);
+                const Vec3 n = cross(p[1] - p[0], p[2] - p[0]), to = eye - p[0];
+                if (!(dot(n, to) > 0.01f * length(n) * length(to))) continue;  // back facing, or edge on
+                for (const Vec3& v : p) {
+                    const float depth = eye.z - v.z;
+                    seen = seen || (depth > 0.5f && std::abs(v.x - eye.x) < depth * wide * 0.99f &&
+                                    std::abs(v.y - eye.y) < depth * tall * 0.99f);
+                }
+            }
+            checked += seen ? 1 : 0;
+            lost += seen && !listed[i] ? 1 : 0;
+        }
+    }
+    CHECK(checked > 1000);
+    CHECK(lost == 0);
+}

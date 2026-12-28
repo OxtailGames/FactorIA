@@ -143,6 +143,27 @@ for input in "$SRC"/*.glsl "$ROOT"/engine/render/tests/shaders/*.glsl; do
         exit 1
     fi
     mv "$output.tmp" "$output"
+    # A file that only takes parts of a template (mesh_cluster.glsl) marks itself `// shdc-prune`: sokol-shdc writes every
+    # shader of the template into its header, and the ones no program names are dropped here.
+    if grep -q '^// shdc-prune' "$input"; then
+        awk '
+            FNR == 1 { pass++ }
+            /^static const (uint8_t|char) [A-Za-z0-9_]+\[[0-9]+\] = \{/ {
+                name = $4; sub(/\[.*/, "", name)
+                if (pass == 1) { declared[name] = 1; skip = 1; next }
+                if (!(name in used)) { drop = 1 }
+            }
+            pass == 1 {
+                if (skip) { if ($0 == "};") skip = 0; next }
+                n = split($0, word, /[^A-Za-z0-9_]+/)
+                for (i = 1; i <= n; i++) if (word[i] in declared) used[word[i]] = 1
+                next
+            }
+            drop { if ($0 == "};") drop = 0; next }
+            { print }
+        ' "$output" "$output" >"$output.tmp"
+        mv "$output.tmp" "$output"
+    fi
     case "$input" in "$ROOT"/engine/render/tests/*) ;; *) "$PACK" "$output" ;; esac
     compiled=$((compiled + 1))
     compiledInputs+=("$input")

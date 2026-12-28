@@ -110,7 +110,7 @@
           "type": "string",
           "enum": ["auto", "on", "off"],
           "default": "auto",
-          "description": "The model's cluster file (.fclu, docs/assets/ASSETS_MESH_CLUSTERS.md): the mesh cut into small clusters at every level of detail. auto: a still, opaque model of 100,000 triangles or more. on: any still, opaque model of more than 128 triangles. off: none. A skinned, morphed, animated, wind-weighted or blended model never has one; model.check says why. Made and shipped when render.meshClusters of factoria.json is on; nothing draws it yet."
+          "description": "The model's cluster file (.fclu, docs/assets/ASSETS_MESH_CLUSTERS.md): the mesh cut into small clusters at every level of detail. auto: a still, opaque model of 100,000 triangles or more. on: any still, opaque model of more than 128 triangles. off: none. A skinned, morphed, animated, wind-weighted or blended model never has one; model.check says why. Made and shipped when render.meshClusters of factoria.json is on, and drawn as clusters when render.gpuDriven is on too."
         },
         "distanceField": {
           "type": "string",

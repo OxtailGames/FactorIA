@@ -178,9 +178,11 @@ struct ProjectSettings {
     // same.
     bool renderAsyncCompute = true;
     bool renderMultiThreadRecording = true;
-    // "render": {"meshClusters": true} (M129.2, docs/assets/ASSETS_MESH_CLUSTERS.md): export and import make the cluster
-    // files of dense static models. Off by default; nothing draws them yet.
+    // "render": {"meshClusters": true} (M129.2 and M129.3, docs/assets/ASSETS_MESH_CLUSTERS.md): export and import make
+    // the cluster files of dense static models, and with gpuDriven the GPU chooses and draws their clusters. Off by
+    // default. meshClusterError: how far from the whole mesh the chosen clusters may be on screen, in pixels.
     bool renderMeshClusters = false;
+    float renderMeshClusterError = 1.0f;
     // "render": {"gpuDriven": true} (M129.1b, docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md): the static opaque meshes
     // are culled and drawn by the GPU. Off by default; where the backend cannot, the CPU path draws.
     bool renderGpuDriven = false;

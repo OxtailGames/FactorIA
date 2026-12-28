@@ -372,7 +372,10 @@ void Engine::Impl::apply_project_settings() {
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
-    if (renderer) renderer->set_gpu_driven(project.renderGpuDriven);
+    if (renderer) {
+        renderer->set_gpu_driven(project.renderGpuDriven);
+        renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError);
+    }
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
     input.set_gamepad_deadzone(float(project.inputDeadzone));
     if (cfg.forceTouch) input.set_force_touch(true);
@@ -2084,6 +2087,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
             I.renderer->set_gpu_driven(I.project.renderGpuDriven);  // needs the assets: set after init
+            I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             I.renderer->set_shader_compile_wait(
@@ -2908,6 +2912,11 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
          ++round) {
         I.renderer->wait_terrain_loaded();
         I.renderer->wait_foliage_loaded();
+        I.draw(0.0);
+    }
+    // Mesh clusters: read by jobs, then on the GPU a piece a frame. The rounds cover their whole budget at that pace.
+    for (int round = 0; canDraw && round < 200 && I.renderer->clusters_loading(); ++round) {
+        I.renderer->wait_clusters_loaded();
         I.draw(0.0);
     }
     // Probe volumes: the picture asked for has every chunk of the loaded cells and every block its view reads.

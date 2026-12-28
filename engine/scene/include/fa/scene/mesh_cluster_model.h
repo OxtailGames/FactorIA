@@ -38,10 +38,15 @@ std::string cache_path(std::string_view model);
 
 // An export packs a model's file as <model> + this, beside the model itself.
 inline constexpr const char* kClusterExtension = ".fclu";
+// How to get a model's cluster file (made or rebuilt): the advice of the messages.
+inline constexpr const char* kImportAgain =
+    "Import the model again with assets.import while render.meshClusters is true: `path` the model, `overwrite` true, "
+    "`source` the file it came from (or the model's own path).";
 
 // How far cluster_model goes. Reasons: only whether the model can have clusters; nothing is loaded, built or written.
 // Numbers: what the file would hold, from the cache when it has it, and nothing is written. File: the cache file.
-enum class Make { Reasons, Numbers, File };
+// Cached: the cache file when it holds this model as it is now (`file`), else why it does not; nothing is built.
+enum class Make { Reasons, Numbers, File, Cached };
 
 // `model` is a project-relative path. A model that cannot have clusters is an answer (`why`), not an error. Reads through
 // fa::fs; the build runs on the job workers and the calling thread, so it is not for the main thread of a running game.

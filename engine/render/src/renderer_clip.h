@@ -13,6 +13,8 @@ class ClipMaterial {
 public:
     // The material, made on first use; null when the GPU rejects the shaders (said once, and the parts are drawn opaque).
     MaterialAsset* get(gpu::Device& device);
+    // The description of the engine's clip program of a pass of mesh clusters, which takes its fragment stage from it.
+    static gpu::ShaderDesc fragment_desc(const gpu::Device& device, ClusterProgram which);
     void destroy();
 
 private:
