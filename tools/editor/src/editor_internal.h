@@ -711,6 +711,11 @@ public:
     void restart_ai_roles(const ai::AiConfig& cfg);  // the rows start from `cfg`, keeping edits when asked to
     bool ai_roles_pending() const;                   // edits that Save has not written
     bool save_ai_roles(bool asDefaults);             // the person alone
+    void settings_assets_page(SettingsForm& form, bool footer);  // settings_assets_editor.cpp
+    bool ai_limits_edited() const;
+    bool ai_assets_pending();    // routes, sites, keys, programs or limits that Save has not written
+    bool save_ai_limits();       // the person alone
+    void reset_ai_assets_tab();  // the project's routes and sites back to your defaults
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
     // AI settings window (ai_settings.cpp; AI > AI Settings... and AI > Roles...): a Roles tab (the provider and model of each role),
     // and an Assets tab: where each kind of asset is made (provider, model, voice, API key) and which websites the AI looks at. Save goes through
@@ -2813,6 +2818,7 @@ public:
         std::string siteError, saveError;
         // "Spending limits" (Assets tab): limits.maxAssetCostUsd.perRun / perDay and limits.askAboveUsd of ai.json, with their own Save.
         double limRun = 0, limDay = 0, limAsk = 0.5;
+        std::array<double, 3> limWas{};  // limRun, limDay, limAsk as ai.json has them
         std::string limError, limMessage;
         std::vector<ai::ProviderStatus> status;  // key / program checks, taken when the window loaded the file
         // The "Extensions" tab: plugins, skill folders and hooks (ai.json "extensions" and the project's .factoria/extensions.json).
@@ -2869,7 +2875,7 @@ public:
     // rows they changed stay, the others show the new values. userChanged: ai.json changed too, so the providers' programs and the External
     // tools / Extensions tabs show the file again. true when something unsaved was kept.
     bool ai_settings_reload_keeping_edits(bool userChanged);
-    void ai_settings_save_assets(bool asDefaults);  // Save / Save as my defaults of the Assets tab
+    bool ai_settings_save_assets(bool asDefaults);  // Save / Save as my defaults of the Assets tab
     void draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable);  // ai_extensions.cpp
     void ai_config_saved(const std::string& notice);  // settings_ai_editor.cpp: the editor follows ai.json
     // The Add TokenEconomizer section of that tab (ai_economizer.cpp): a dry run of ai::plugin_install says what is installed, the button

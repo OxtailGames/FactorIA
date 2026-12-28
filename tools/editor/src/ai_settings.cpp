@@ -3,6 +3,7 @@
 // user's ai.json (ai::save_asset_settings: every other section of the file stays) and reloads it. docs/EDITOR.md
 // ("AI settings"), docs/AI_PROVIDERS.md ("The AI settings window", "Asset sources").
 #include <algorithm>
+#include <array>
 #include <cfloat>
 
 #include "ai_project_edit.h"
@@ -79,6 +80,7 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
     d.limRun = cfg.limits.maxAssetCostPerRunUsd;
     d.limDay = cfg.limits.maxAssetCostPerDayUsd;
     d.limAsk = cfg.limits.askAboveUsd;
+    d.limWas = {d.limRun, d.limDay, d.limAsk};
     ai_extensions_load(cfg);
     d.path = cfg.sourcePath.empty() ? ai::default_config_path() : cfg.sourcePath;
     // The asset routes and sites are the open project's (its resolved config); the providers and extensions are the user's.
@@ -109,6 +111,11 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
         d.newNote = std::move(old.newNote);
         d.siteError = std::move(old.siteError);
         d.saveError = std::move(old.saveError);
+        if (old.loaded && std::array<double, 3>{old.limRun, old.limDay, old.limAsk} != old.limWas) {
+            d.limRun = old.limRun;  // typed and not saved yet
+            d.limDay = old.limDay;
+            d.limAsk = old.limAsk;
+        }
     }
 }
 
@@ -117,7 +124,9 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     aiRolesOpen_ = true;
     if (!d.loaded) return false;
     const bool rolesEdited = aiRolesBase_ && ai_roles_edited(aiRolesEdit_, *aiRolesBase_);
-    const bool edited = rolesEdited || ai_settings_dirty(d.base);
+    const bool limitsEdited = ai_limits_edited();
+    const std::array<double, 3> limits = {d.limRun, d.limDay, d.limAsk};
+    const bool edited = rolesEdited || limitsEdited || ai_settings_dirty(d.base);
     if (rolesEdited) aiRolesKeepEdits_ = true;
     // What the person typed, taken before the reload replaces the draft.
     const ai::AiConfig shown = d.base;
@@ -136,6 +145,11 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     d.routes = ai_routes_keep_edits(routes, shown, now);
     d.sources = ai_sources_keep_edits(sources, shown, now);
     if (userChanged) {
+        if (limitsEdited) {
+            d.limRun = limits[0];
+            d.limDay = limits[1];
+            d.limAsk = limits[2];
+        }
         d.keys = keys;  // a key is never in the file: what was typed stays
         d.removeKey = removeKey;
         d.newUrl = newUrl;
@@ -231,23 +245,36 @@ bool Editor::ai_settings_dirty(const ai::AiConfig& cfg) const {
 // Save (asDefaults false) and Save as my defaults of the Assets tab. Without a project both write ai.json. With one, Save writes the
 // project's file: the routes and sites that differ from ai.json (the keys and programs of the providers still go to ai.json, a
 // project's file cannot hold them); Save as my defaults writes the whole draft to ai.json and keeps the project's file in step.
-void Editor::ai_settings_save_assets(bool asDefaults) {
+bool Editor::ai_settings_save_assets(bool asDefaults) {
+    if (pressed_by_agent()) {
+        notify("Only you can save the asset settings.", 2);
+        return false;
+    }
     AiSettingsDraft& d = aiSettings_;
+    if (!d.loaded) return false;
     d.saveError.clear();
+    if (const std::string problem = ai_config_problem(); !problem.empty()) {
+        d.saveError = "Nothing was saved, ai.json could not be read: " + problem;
+        return false;
+    }
+    if (ai_project_open() && !asDefaults && ai_project_locked()) {
+        d.saveError = "Nothing was saved: accept or ignore the project's AI settings file first.";
+        return false;
+    }
     const ai::AiConfig cfg = ai_window_config();
     auto built = ai_settings_build(cfg);
     if (!built) {
         d.saveError = built.error().to_string();
-        return;
+        return false;
     }
     const bool project = ai_project_open();
     // Before anything is written (the providers' fields go to ai.json first): Save over an ignored file asks, Replace presses Save again.
-    if (project && !asDefaults && !ai_project_replace_allowed("assets")) return;
+    if (project && !asDefaults && !ai_project_replace_allowed("assets")) return false;
     // The copy of the file Save is about to replace comes before any write, ai.json's included: when it cannot be made nothing changed.
     if (project && !asDefaults) {
         if (auto kept = ai_project_keep_replaced_copy(); !kept) {
             d.saveError = kept.error().to_string();
-            return;
+            return false;
         }
     }
     const ai::AiConfig user = ai_user_config();
@@ -264,12 +291,12 @@ void Editor::ai_settings_save_assets(bool asDefaults) {
         const AiProjectUi& now = ai_project_refresh();
         if (!now.have) {
             d.saveError = "This project's AI settings file cannot be used yet: fix or delete it first.";
-            return;
+            return false;
         }
         auto overrides = ai_project_overrides_for(now.resolved, nullptr, &d.routes, &d.sources);
         if (!overrides) {
             d.saveError = overrides.error().to_string();
-            return;
+            return false;
         }
         projectOverrides = std::move(*overrides);
     }
@@ -279,11 +306,11 @@ void Editor::ai_settings_save_assets(bool asDefaults) {
     if (touchesUser) {
         if (auto saved = ai::save_asset_settings(forUser, d.path); !saved) {
             d.saveError = saved.error().to_string();
-            return;
+            return false;
         }
         if (auto loaded = ai_user_config_reload(); !loaded) {
             d.saveError = "Saved, but ai.json no longer loads: " + loaded.error().to_string();
-            return;
+            return false;
         }
     }
     const std::string userWritten = !touchesUser ? std::string()
@@ -292,18 +319,19 @@ void Editor::ai_settings_save_assets(bool asDefaults) {
     if (project && asDefaults) {
         if (auto kept = ai_project_after_defaults(wanted); !kept) {
             d.saveError = userWritten + "This project's AI settings file was not updated: " + kept.error().to_string();
-            return;
+            return false;
         }
     } else if (project) {
         if (auto saved = ai_project_save(projectOverrides); !saved) {
             d.saveError = userWritten + "This project's routes and sites were not saved: " + saved.error().to_string();
-            return;
+            return false;
         }
     }
     ai_settings_load(ai_user_config());  // also forgets the typed keys
     notify(project && !asDefaults ? "AI settings saved for this project. The next asset the AI makes uses them."
                                   : "AI settings saved. The next asset the AI makes uses them.");
-    if (!aiDetecting_.load()) ai_refresh_providers();  // the Roles window and the panel see the new providers too
+    if (!aiDetecting_.load()) ai_refresh_providers();  // the Roles page and the panel see the new providers too
+    return true;
 }
 
 void Editor::draw_ai_settings_window() {

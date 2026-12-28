@@ -25,6 +25,7 @@ namespace {
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")                           \
     X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
     X("roles", Ai, "Roles", "AI Settings Roles provider model effort context", "aiset:tab:roles")                      \
+    X("assets", Ai, "Assets", "AI Settings Assets image provider keys sites spending limits", "aiset:tab:assets")     \
     X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")                     \
     X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                       \
     X("tools", Ai, "Tool servers", "AI Settings External tools MCP servers Scenario", "aiset:tab:tools")
@@ -421,6 +422,34 @@ namespace {
       "roles.artCritic")                                                                                               \
     X("roles.reviewer", "Reviewer", "Plays the game, reviews it and scores it. Read only, and only when you ask.",     \
       "roles.reviewer")                                                                                                \
+    X("assets.image", "Images", "Which service makes the images the AI asks for, and with which model.",              \
+      "assets.image")                                                                                                  \
+    X("assets.sound", "Sound effects", "Which service makes the sound effects the AI asks for, and with which model.", \
+      "assets.sound")                                                                                                  \
+    X("assets.music", "Music", "Which service makes the music the AI asks for, and with which model.",                 \
+      "assets.music")                                                                                                  \
+    X("assets.voice", "Voice", "Which service makes the speech the AI asks for, with which model and voice.",          \
+      "assets.voice")                                                                                                  \
+    X("assets.model3d", "3D models", "Which service makes the 3D models the AI asks for, and with which model.",       \
+      "assets.model3d")                                                                                                \
+    X("assets.keys", "API keys", "The keys of the providers in use: from an environment variable or pasted here.",     \
+      "providers.apiKey")                                                                                              \
+    X("assets.program", "Your own program", "A command of yours that makes an asset: its program and arguments.",      \
+      "providers.command")                                                                                             \
+    X("assets.onlyListed", "Use only these sites",                                                                     \
+      "On: the AI searches and fetches only the listed sites, never the open internet. Off: it looks there first.",    \
+      "assetSources.onlyListed")                                                                                       \
+    X("assets.sites", "Asset sources", "Websites the AI looks at for images, models, sounds and fonts.",               \
+      "assetSources")                                                                                                  \
+    X("assets.askAbove", "Ask above",                                                                                  \
+      "A paid call whose estimate is above this waits for your yes in the AI chat. 0 asks before every paid call.",    \
+      "limits.askAboveUsd")                                                                                            \
+    X("assets.perRun", "Most per run",                                                                                 \
+      "A paid call that would take one AI run past this is refused before the provider is called. 0: no limit.",       \
+      "limits.maxAssetCostUsd.perRun")                                                                                 \
+    X("assets.perDay", "Most per day",                                                                                 \
+      "The same for all of today's paid calls of this project, in every editor and terminal. 0: no limit.",            \
+      "limits.maxAssetCostUsd.perDay")                                                                                 \
     X("agents.mode", "Permission mode",                                                                                \
       "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.",  \
       "permissionMode")                                                                                                \
@@ -796,6 +825,92 @@ void add_words(Json& words) {
         {"refresh", "Refresh models"},
         {"refreshTip", "Asks each provider again which models it offers."},
         {"checking", "Checking models..."}};
+    words["assets"] = {
+        {"intro", "Which service makes each kind of asset the AI asks for. With None, the AI makes it procedurally "
+                  "(generated textures, SVG, synthesised sound) and tells you so."},
+        {"none", "None (made procedurally)"},
+        {"providerOf", "{0}: provider"},
+        {"notSetUp", "{0} (not set up)"},
+        {"commandTip", "A program of yours makes the file (ComfyUI, Stable Diffusion, a script of Blender...). Set it "
+                       "below."},
+        {"model", "Model"},
+        {"providerDefault", "provider default"},
+        {"modelTip", "The model to use. Empty: the provider's default."},
+        {"voice", "Voice"},
+        {"voiceId", "voice id"},
+        {"voiceTip", "ElevenLabs needs a voice id from your voice library on elevenlabs.io. OpenAI uses a voice name "
+                     "(alloy, nova...), alloy when empty."},
+        {"procedural", "Made procedurally."},
+        {"setProgram", "Set the program below."},
+        {"runs", "Runs {0}"},
+        {"keyTyped", "Key typed: Save stores it."},
+        {"ready", "Ready. {0}"},
+        {"from", "From: {0}"},
+        {"reset", "Reset"},
+        {"resetTip", "Back to what your ai.json says."},
+        {"keySafest", "An environment variable is the safest place for a key. If you cannot set one, paste it here."},
+        {"keyOf", "{0}: API key"},
+        {"keyHeld", "a key is typed: Save stores it"},
+        {"keyStored", "a key is stored (paste a new one to replace it)"},
+        {"keyPaste", "paste an API key"},
+        {"keyTip", "Stored as providers.{0}.apiKey in {1}, your own file outside any project, not shared with the games "
+                   "you make. It is never written into a project, a log or a command result, and it is used before the "
+                   "environment variable ({2})."},
+        {"keyForget", "Forget what I typed"},
+        {"keyRemove", "Remove stored key"},
+        {"keyRemoveTip", "Deletes the key from ai.json on Save. The environment variable, if set, is used again."},
+        {"keyKeep", "Keep stored key"},
+        {"keyRemoving", "Save removes the stored key."},
+        {"keyInFile", "Key stored in ai.json."},
+        {"keyInEnv", "Key found in {0}."},
+        {"noKey", "No key."},
+        {"noKeySet", "No key: set {0} or paste one."},
+        {"noKeys", "No chosen provider needs a key."},
+        {"programWhat", "A command that writes the file. In the arguments, {prompt} is the prompt and {output} the file "
+                        "to write (also {width} {height} {seconds} {kind} {model} {seed}). docs/AI_PROVIDERS.md, "
+                        "\"asset-command\"."},
+        {"program", "Program"},
+        {"programOf", "{0}: program"},
+        {"programTip", "The program to run: a name on the PATH or a full path, without its arguments."},
+        {"arguments", "Arguments"},
+        {"argumentsOf", "{0}: arguments"},
+        {"argumentsTip", "Separated by spaces; put double quotes around one that has spaces. The program must write the "
+                         "result to {output}."},
+        {"noProgram", "Shown when a kind uses a program of your own."},
+        {"noSites", "No site yet: the AI searches the internet as it wishes."},
+        {"onlyThese", "Only the sites below are used for assets."},
+        {"theseFirst", "The sites below come first; the AI may search the internet as well."},
+        {"sitesWhat", "The AI takes assets from these pages when it searches, and writes down each asset's source and "
+                      "license."},
+        {"category", "{0} ({1})"},
+        {"address", "Address"},
+        {"notAddress", "'{0}' is not a web address. Write a domain (opengameart.org) or an address "
+                       "(https://kenney.nl/assets)."},
+        {"note", "note (optional)"},
+        {"noteTip", "What the site is good for, or its license. The AI reads it."},
+        {"remove", "Remove"},
+        {"newAddress", "{0}: new site"},
+        {"addSite", "add a site: opengameart.org"},
+        {"add", "Add"},
+        {"estimate", "What the AI's paid assets (images, voices, sounds, 3D models) may cost. The money is an estimate "
+                     "from each provider's price list (docs/AI_COSTS.md), not an invoice. Free providers never count "
+                     "and never ask."},
+        {"projectLimits", "A project can set its own in .factoria/ai/settings.json; in this project now: ask above {0}, "
+                          "per run {1}, per day {2}."},
+        {"saveLimits", "Save limits"},
+        {"saveLimitsTip", "Writes only these three limits into your ai.json ({0}). 0 for a limit removes it."},
+        {"whereProject", "Save writes the routes and sites of this project into {0}. An API key or the program of your "
+                         "own provider always goes to your ai.json ({1}), as does Save as my defaults."},
+        {"whereUser", "Saved in {0}, your own file outside any project. Only the asset parts are rewritten."},
+        {"save", "Save"},
+        {"saveTip", "Saves these routes and sites in your ai.json. The next asset the AI makes uses them."},
+        {"saveProjectTip", "Saves these routes and sites for this project only. The next asset the AI makes uses them."},
+        {"resetAll", "Reset all to my defaults"},
+        {"resetAllTip", "Removes every asset route and site of this project: they come from your ai.json again."},
+        {"resetAllNone", "This project sets no route or site."},
+        {"defaults", "Save as my defaults"},
+        {"defaultsTip", "Writes every route and site you see here into your ai.json ({0}), so every new project starts "
+                        "from them. The keys and programs you typed are saved too."}};
     words["agents"] = {
         {"intro",
          "How much each command-line agent may do without asking you. It applies to the roles that run on that "

@@ -46,6 +46,9 @@ SettingsDock& Editor::settings_dock() {
     window.set_page(
         "roles", [this](SettingsForm& form) { settings_roles_page(form, false); },
         [this](SettingsForm& form) { settings_roles_page(form, true); });
+    window.set_page(
+        "assets", [this](SettingsForm& form) { settings_assets_page(form, false); },
+        [this](SettingsForm& form) { settings_assets_page(form, true); });
     window.set_page("agents", [this](SettingsForm& form) { settings_agents_page(form); });
     window.set_page("memory", [this](SettingsForm& form) { settings_memory_page(form); });
     window.set_page("feedback", [this](SettingsForm& form) { settings_share_page(form); });
