@@ -225,13 +225,24 @@ void Editor::check_vehicle() {
     if (car.is_null() || !w.has<Vehicle>(car)) return;
     const Engine::Impl& engine = engine_->runtime_impl();
     const VehicleTuneSettings settings{static_cast<float>(engine.fixedDt), engine.project.pixelsPerMeter};
-    std::function<Json()> drive = vehicle_tune_prepare(w, car, engine.project.surfaces, settings);
+    std::function<Json()> drive;
+    try {
+        drive = vehicle_tune_prepare(w, car, engine.project.surfaces, settings);
+    } catch (const std::exception& e) {
+        notify(std::string("Could not check the vehicle: ") + e.what(), 2);
+        return;
+    }
     vp.checkingOf = vp.vehicle;
     vp.checkingScene = w.scene_path();
     vp.report = Json();
     vp.reportOf.clear();
-    toolSections_->vehicleReport.start("vehicle report",
-                                       [drive = std::move(drive)](const std::atomic<bool>&) { return drive(); });
+    toolSections_->vehicleReport.start("vehicle report", [drive = std::move(drive)](const std::atomic<bool>&) {
+        try {  // an exception that leaves a thread ends the editor
+            return drive();
+        } catch (const std::exception& e) {
+            return Json{{"error", e.what()}};
+        }
+    });
 }
 
 // Every frame: takes the report the thread finished. One that comes when something else is selected is dropped.
@@ -241,6 +252,11 @@ void Editor::vehicle_report_poll() {
     Json report = toolSections_->vehicleReport.take();
     const std::string of = std::exchange(vp.checkingOf, {});
     if (!engine_) return;
+    if (shell_) shell_->ui().invalidate();
+    if (report.contains("error")) {
+        notify("Could not check the vehicle: " + report["error"].get<std::string>(), 2);
+        return;
+    }
     World& w = world();
     const Entity car = vehicle_of(selected());
     if (car.is_null() || w.id_of(car) != of || w.scene_path() != vp.checkingScene) return;

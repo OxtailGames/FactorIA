@@ -170,6 +170,8 @@ void Editor::at_section_SP(AtScript& at) {
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step (depth " + std::to_string(undo_depth()) +
                                                        " from " + std::to_string(m->undo0) + ")");
             at_check(spline_.drags >= 1 && spline_.selected == 1, "...and the dragged point is the selected one");
+            const SplineUi::Cached* drawn = spline_cached(world().find_by_id(id));
+            at_check(drawn && !drawn->preview, "...and the curve drawn after it is the full one, not the drag's");
             at_check(dirty(), "...and the scene is dirty");
             at_check(position_of(id, 1).x > (twoD ? -20.0f : -2.0f) + 0.01f, "...to the right (+x)");
             at_check(position_of(id, 1).y < (twoD ? 30.0f : 2.0f) - 0.01f,

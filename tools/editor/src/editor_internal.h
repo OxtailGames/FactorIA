@@ -1535,7 +1535,7 @@ public:
     void set_tilemap_mode(TilemapMode mode);
     std::shared_ptr<ToolSections> toolSections_;
     // Spline tool (spline_tool.cpp; Panels > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
-    // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
+    // 2D and 3D. Every change is a scene.set_components on Spline.points through edit_command (a drag is one undo step).
     void declare_spline_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     void set_spline_editing(bool on);  // arms the tool, or gives it up
     void spline_type_points(const std::string& id, const char* what, const Json& points);  // one gesture, one step

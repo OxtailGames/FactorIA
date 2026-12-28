@@ -109,8 +109,8 @@ spline, a junction) has a button for each of them, which selects it. The tool is
 Escape, on Play, by closing the Inspector and when another tool is turned on (a drag is taken back when the editor window
 loses the focus). It works in 2D (orthographic
 camera, `space: "2d"`: points drag in x and y, positions keep two numbers) and in 3D (a point drags on the plane through it that
-faces the camera). Everything is written with `scene.set_component` on `Spline.points` (or `closed` / `space`) through the editor's
-command path, so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
+faces the camera). Edits of the points are written with `scene.set_components` on `Spline.points`, and `closed` and `space` with
+`scene.set_component`, through the editor's command path (a hook that watches spline edits names both commands), so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
 edits only in Edit mode (stop the game first: the section says so); while the game is paused the curves are still drawn but no handle
 can be grabbed, and while it plays nothing is drawn.
 

@@ -4,7 +4,7 @@
 // the camera, or along an axis while X / Y / Z is held, Ctrl snaps), drag a tangent handle (the point becomes a bezier
 // point; the opposite handle follows on the same line, Alt breaks it), Ctrl+click on the curve inserts a point that keeps
 // the shape, Ctrl+click elsewhere adds a point at the end, Delete removes the picked point, M changes its mode.
-// Nothing here edits the world directly: every change is a `scene.set_component` on Spline.points (or closed / space)
+// Nothing here edits the world directly: every change is a `scene.set_components` on Spline.points (or a set of closed / space)
 // through Editor::edit_command, the path the Inspector, the Console and the AI use, so a drag is ONE undo step (a merge
 // key), an insert, a delete and a mode change one step each, the scene file and the "lost on Stop" rule come with it, and
 // World::entity_revision moves.

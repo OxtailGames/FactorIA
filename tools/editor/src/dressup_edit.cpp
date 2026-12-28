@@ -233,6 +233,10 @@ void Editor::dressup_bake_poll() {
     if (!work.job.running()) return;
     DressupUi& d = dressup_;
     if (play_ != PlayState::Edit) return;  // looked at once the game stops: in Play the world is the game's
+    if (agent_acting()) {  // what follows is the person's: not held to an agent whose press is in this frame
+        wake_in(0.05, "dressup");
+        return;
+    }
     bool stale = false;
     if (!work.takingBack && !work.cancelled) {
         const Entity e = world().find_by_id(work.bakeId);
