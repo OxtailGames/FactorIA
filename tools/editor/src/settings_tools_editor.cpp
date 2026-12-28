@@ -1,7 +1,6 @@
 // The Tool servers page of Settings (settings_tools_page.cpp): reading ai.json, saving its "mcpServers" and nothing
 // else, and the Test buttons, which connect on a thread of their own. docs/AI_PROVIDERS.md ("External tools").
 #include "editor_internal.h"
-#include "fa/ai/mcp_client.h"
 #include "fa/platform/app.h"
 #include "settings_dock.h"
 
@@ -22,42 +21,41 @@ void Editor::ai_tool_test(const ai::ToolServer& server) {
     aiToolTestRunning_ = true;
     aiToolTestThread_ = std::thread([this, tests, server, cancel = aiToolTestCancel_, transport = aiToolTransport_] {
         const AppWakeOnExit wake("tool server test");
-        std::string text;
         bool ok = false;
-        auto resolved = ai::resolve_tool_server(server, ai::system_env());
-        std::vector<std::string> secrets = tool_server_secrets(server);
-        if (!resolved) {
-            text = resolved.error().message + (resolved.error().hint.empty() ? "" : " " + resolved.error().hint);
-        } else {
-            // What the references of the server stood for is as secret as a key typed in it.
-            for (const auto& [name, value] : resolved->headers) secrets.push_back(value);
-            for (const auto& [name, value] : resolved->env)
-                if (value.size() >= 8) secrets.push_back(value);
-            ai::McpOptions mo;
-            mo.transport = transport;
-            mo.cancel = cancel.get();
-            mo.connectTimeoutSeconds = 20;
-            auto client = ai::McpClient::connect(*resolved, mo);
-            if (!client) {
-                text = client.error().message + (client.error().hint.empty() ? "" : " " + client.error().hint);
-            } else {
-                ok = true;
-                const auto& tools = (*client)->tools();
-                text = "Connected" +
-                       ((*client)->server_description().empty() ? std::string()
-                                                                : " to " + (*client)->server_description()) +
-                       ": " + std::to_string(tools.size()) + (tools.size() == 1 ? " tool" : " tools");
-                for (std::size_t i = 0; i < tools.size() && i < 12; ++i) text += (i == 0 ? " (" : ", ") + tools[i].name;
-                if (!tools.empty()) text += tools.size() > 12 ? ", ...)" : ")";
-            }
-        }
+        std::string text = test_tool_server(server, ai::system_env(), transport, cancel.get(), ok);
         {
             std::lock_guard<std::mutex> lock(tests->mu);
-            tests->text[server.name] = scrubbed(std::move(text), secrets);
+            tests->text[server.name] = std::move(text);
             tests->ok[server.name] = ok;
         }
         aiToolTestRunning_ = false;
     });
+}
+
+// Writes the list to ai.json and follows it; false with the reason on the page.
+bool Editor::save_tool_server_list() {
+    ToolsState& tools = settings_->tools;
+    const std::string source = ai_user_config().sourcePath;
+    tools.saveError.clear();
+    if (auto saved = ai::save_tool_servers(tools.servers, source.empty() ? ai::default_config_path() : source);
+        !saved) {
+        tools.saveError = saved.error().to_string();
+        return false;
+    }
+    tools.saved = tools.servers;
+    tools.changedOutside = false;
+    ai_config_saved("Tool servers saved. The next message to the AI uses them.");
+    return true;
+}
+
+bool Editor::save_unsaved_tool_servers() {
+    if (!settings_) return true;
+    if (apply_tool_typing(settings_->tools) && save_tool_server_list()) return true;
+    const std::string& why = settings_->tools.pasteFailed         ? settings_->tools.pasteMessage
+                             : settings_->tools.saveError.empty() ? settings_->tools.editError
+                                                                  : settings_->tools.saveError;
+    notify("Tool servers not saved. " + why, 2);
+    return false;
 }
 
 void Editor::settings_tools_page(SettingsForm& form, bool footer) {
@@ -100,16 +98,7 @@ void Editor::settings_tools_page(SettingsForm& form, bool footer) {
         d.tools.servers = d.tools.saved;
         d.tools.readRevision = ~std::uint64_t(0);
     }
-    if (asked.save) {
-        d.tools.saveError.clear();
-        if (auto saved = ai::save_tool_servers(d.tools.servers, view.path); !saved) {
-            d.tools.saveError = saved.error().to_string();
-        } else {
-            d.tools.saved = d.tools.servers;
-            d.tools.changedOutside = false;
-            ai_config_saved("Tool servers saved. The next message to the AI uses them.");
-        }
-    }
+    if (asked.save) (void)save_tool_server_list();
 }
 
 }  // namespace fa::editor

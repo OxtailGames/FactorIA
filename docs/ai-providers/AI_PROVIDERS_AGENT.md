@@ -403,8 +403,10 @@ With a project open the window (and the Roles window) is titled **AI settings - 
   (then a name is taken from the address or program unless you type one). The box is masked, as the document may hold keys.
   Keys FactorIA does not use (such as `disabled`) are listed and skipped. A server with a name already in the list replaces it.
 * **Save** rewrites only `mcpServers` (the file is made private first when it holds a key) and reloads the file; every other key
-  stays and a file that is not valid JSON is left alone. The next message uses the servers. **Revert** drops what was not saved,
-  and so does closing the Settings window. When `ai.json` changes outside while there are unsaved changes, the page says so.
+  stays and a file that is not valid JSON is left alone. The next message uses the servers. **Revert** drops what was not saved.
+  Closing the Settings window, quitting or opening another project with unsaved changes (or with something typed in the form or
+  the paste box) asks first: **Save and close**, **Discard** or **Keep editing**. When `ai.json` changes outside while there are
+  unsaved changes, the page says so.
 * Adding, editing, testing and saving servers is for the person: an agent driving the editor reads the page and cannot press
   those.
 

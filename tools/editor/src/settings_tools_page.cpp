@@ -8,6 +8,7 @@
 
 #include "fa/ai/assets.h"
 #include "fa/ai/detect.h"
+#include "fa/ai/mcp_client.h"
 #include "fa/core/strings.h"
 #include "panel_parts.h"
 
@@ -16,6 +17,9 @@ namespace fa::editor {
 using namespace toolui;
 
 namespace {
+
+// The most a password field of the toolkit takes (an eighth of the text of one build).
+constexpr std::size_t kMaxPastedJson = toolui::kMaxTextBytes / 8;
 
 std::string lower(std::string_view text) {
     std::string out(text);
@@ -237,6 +241,40 @@ void declare_pairs(SettingsForm& form, ToolsState& state, std::vector<ToolPair>&
     if (gone != std::string::npos) pairs.erase(pairs.begin() + std::ptrdiff_t(gone));
 }
 
+// The server of the open form takes its place in the list; false with the reason under the form.
+bool apply_tool_form(ToolsState& state) {
+    auto built = build_tool_form(state);
+    if (!built) {
+        state.editError = scrubbed(built.error().to_string(), tool_server_secrets(state.edit));
+        return false;
+    }
+    {
+        std::lock_guard lock(state.tests->mu);
+        state.tests->text.erase(built->name);
+        state.tests->ok.erase(built->name);
+    }
+    if (state.adding)
+        state.servers.push_back(*built);
+    else if (state.editing >= 0 && state.editing < int(state.servers.size()))
+        state.servers[std::size_t(state.editing)] = *built;
+    state.editing = -1;
+    state.newKey.clear();
+    return true;
+}
+
+// The open form holds something that was not there when it was opened.
+bool tool_form_touched(const ToolsState& state) {
+    if (state.editing < 0) return false;
+    if (!state.newKey.empty()) return true;
+    ToolsState was;
+    was.servers = state.servers;
+    open_tool_form(was, state.adding ? -1 : state.editing);
+    const auto same = [](const ToolPair& a, const ToolPair& b) { return a.name == b.name && a.value == b.value; };
+    return state.args != was.args || !std::ranges::equal(state.headers, was.headers, same) ||
+           !std::ranges::equal(state.env, was.env, same) ||
+           dump(std::vector<ai::ToolServer>{state.edit}) != dump(std::vector<ai::ToolServer>{was.edit});
+}
+
 void declare_form(SettingsForm& form, ToolsState& state, const ToolsView& view, ToolsRequest& asked) {
     Ui& ui = form.ui;
     ai::ToolServer& e = state.edit;
@@ -346,21 +384,7 @@ void declare_form(SettingsForm& form, ToolsState& state, const ToolsView& view, 
     ui.open("buttons", line());
     if (press(form, "apply", "aiset:tools:apply", "editor.settings.tools.apply"_k, ButtonStyle::Primary,
               "editor.settings.tools.applyTip"_k)) {
-        if (auto built = build_tool_form(state); !built) {
-            state.editError = scrubbed(built.error().to_string(), tool_server_secrets(e));
-        } else {
-            {
-                std::lock_guard lock(state.tests->mu);
-                state.tests->text.erase(built->name);
-                state.tests->ok.erase(built->name);
-            }
-            if (state.adding)
-                state.servers.push_back(*built);
-            else if (state.editing >= 0 && state.editing < int(state.servers.size()))
-                state.servers[std::size_t(state.editing)] = *built;
-            state.editing = -1;
-            state.newKey.clear();
-        }
+        (void)apply_tool_form(state);
     }
     if (press(form, "cancel", "aiset:tools:cancel", "editor.settings.tools.cancel"_k)) {
         state.editing = -1;
@@ -510,6 +534,67 @@ std::string scrubbed(std::string text, const std::vector<std::string>& secrets) 
             text.replace(at, s.size(), "***");
     }
     return text;
+}
+
+std::string test_tool_server(const ai::ToolServer& server, const ai::EnvLookup& env, const ai::HttpTransport& transport,
+                             const CancelFlag* cancel, bool& ok) {
+    ok = false;
+    std::vector<std::string> secrets = tool_server_secrets(server);
+    // What the references of the server stood for is as secret as a key typed in it.
+    const auto keep = [&secrets](const std::string& value) {
+        if (value.size() >= 8) secrets.push_back(value);
+    };
+    const auto resolved = ai::resolve_tool_server(server, [&env, &keep](const std::string& name) {
+        std::string value = env(name);
+        keep(value);
+        return value;
+    });
+    std::string text;
+    if (!resolved) {
+        text = resolved.error().message + (resolved.error().hint.empty() ? "" : " " + resolved.error().hint);
+    } else {
+        for (const auto& [name, value] : resolved->headers) {
+            keep(value);
+            // "Bearer abc": a server may quote the token alone.
+            if (const std::size_t space = value.rfind(' '); space != std::string::npos) keep(value.substr(space + 1));
+        }
+        for (const auto& [name, value] : resolved->env) keep(value);
+        ai::McpOptions mo;
+        mo.transport = transport;
+        mo.cancel = cancel;
+        mo.connectTimeoutSeconds = 20;
+        auto client = ai::McpClient::connect(*resolved, mo);
+        if (!client) {
+            text = client.error().message + (client.error().hint.empty() ? "" : " " + client.error().hint);
+        } else {
+            ok = true;
+            const auto& tools = (*client)->tools();
+            text =
+                "Connected" +
+                ((*client)->server_description().empty() ? std::string() : " to " + (*client)->server_description()) +
+                ": " + std::to_string(tools.size()) + (tools.size() == 1 ? " tool" : " tools");
+            for (std::size_t i = 0; i < tools.size() && i < 12; ++i) text += (i == 0 ? " (" : ", ") + tools[i].name;
+            if (!tools.empty()) text += tools.size() > 12 ? ", ...)" : ")";
+        }
+    }
+    // The longest first, so that a token inside a header does not leave the rest of the header behind.
+    std::ranges::sort(secrets, [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+    return scrubbed(std::move(text), secrets);
+}
+
+bool tool_servers_pending(const ToolsState& state) {
+    return tool_servers_changed(state) || !state.paste.empty() || tool_form_touched(state);
+}
+
+bool apply_tool_typing(ToolsState& state) {
+    if (!state.paste.empty()) {
+        import_tool_json(state);
+        if (state.pasteFailed) {
+            state.showPaste = true;
+            return false;
+        }
+    }
+    return !tool_form_touched(state) || apply_tool_form(state);
 }
 
 bool tool_servers_changed(const ToolsState& state) { return dump(state.servers) != dump(state.saved); }
@@ -701,6 +786,7 @@ ToolsRequest declare_tools_page(SettingsForm& form, ToolsState& state, const Too
                                    state.paste.empty() ? Text("editor.settings.tools.jsonHint"_k)
                                                        : Text("editor.settings.tools.jsonHeld"_k),
                                    {}, true, "editor.settings.tools.jsonTip"_k);
+        box.maxLength = kMaxPastedJson;  // a whole .mcp.json, not the 4096 characters of a field
         typed_secret(form, "field", "aiset:tools:paste-text", box, state.paste);
         ui.close();
         labelled(form, "pasteName", "aiset:tools:paste-name", "editor.settings.tools.name"_k,

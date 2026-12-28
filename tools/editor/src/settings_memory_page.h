@@ -37,8 +37,15 @@ public:
     std::uint64_t revision() const override { return changes; }
 };
 
+// Every change a Tidy would make, one per row; a row too long for the page says it in full under the pointer.
+class TidyLines : public toolui::VectorModel {
+public:
+    std::string tip(std::size_t row) const override { return items[row].text; }
+};
+
 struct MemoryPageState {
     std::string search, addText, editId, editText, editBase, confirmDelete;
+    std::string editShown;  // the entry's text as the open editor last showed it: only that is written over
     std::string addKind = "fact", editKind = "fact";
     std::set<std::string> folded;  // the kinds whose entries are not listed
     bool removedOpen = false;
@@ -49,6 +56,7 @@ struct MemoryPageState {
     double checkedAt = -100.0;  // when the file was last looked at
     MemoryRows rows;
     std::string rowsFor;  // what `rows` was made from
+    TidyLines tidyLines;
 };
 
 // The page. `model` is null without a project. `nowEpoch` is the time of day, which the ages are told from.

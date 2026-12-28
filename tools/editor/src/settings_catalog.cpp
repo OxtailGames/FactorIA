@@ -563,7 +563,7 @@ void add_words(Json& words) {
         {"restore", "Restore"},
         {"editOwn", "Saving makes the entry yours (source \"user\")."},
         {"editChanged", "This entry was changed by the assistant or another program while you were editing it. It now "
-                        "says: {0} -- Save replaces that."},
+                        "says: {0} -- Saving now replaces that."},
         {"editGone",
          "The entry you were editing was removed by another program. What you typed is in the box to add it again."},
         {"confirm", "Delete {0}? It stays under Recently removed."},
@@ -581,7 +581,6 @@ void add_words(Json& words) {
         {"tidyFailed", "Tidy failed: {0}"},
         {"preview", "Tidy preview (nothing is changed yet):"},
         {"tidied", "Tidied:"},
-        {"more", "... and {0} more."},
         {"stale", "The memory changed since this preview (the assistant or another program wrote it). Press Tidy again "
                   "to see what it would do now."},
         {"nothing", "Nothing to tidy."},
@@ -687,6 +686,8 @@ void add_words(Json& words) {
         {"off", "Off"},
         {"ready", "Ready"},
         {"keyFrom", "key: {0}"},
+        {"unsavedTitle", "Unsaved tool servers"},
+        {"unsavedAsk", "The tool servers have changes, or something typed, that is not saved."},
         {"unsaved", "Unsaved changes"},
         {"saved", "Nothing to save: the next message to the AI uses these servers."},
         {"save", "Save"},

@@ -112,7 +112,7 @@ NodeDesc stack() {
 void start_edit(MemoryPageState& state, const ai::MemoryEntry& e) {
     state.editId = e.id;
     state.editKind = e.kind;
-    state.editText = state.editBase = e.text;
+    state.editText = state.editBase = state.editShown = e.text;
     ++state.editReset;
     state.editFocus = true;
     state.confirmDelete.clear();
@@ -273,6 +273,9 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
             form.note("editProblem", literal_text(problem), true);
         else if (memory_has_private(state.editText))
             form.note("editPrivate", "editor.settings.memory.private"_k);
+        // A change nobody has seen yet: its warning comes first, and Save writes on the next press.
+        const bool unseen = e.text != state.editShown;
+        state.editShown = e.text;
         if (e.text != state.editBase)
             form.note("editChanged", literal_text(filled(ui, "editor.settings.memory.editChanged"_k, e.text)), true);
         form.note("editOwn", "editor.settings.memory.editOwn"_k);
@@ -282,7 +285,13 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
         if (small_button(form, "save", "mem:edit:save:" + e.id, "editor.settings.memory.save"_k, ButtonStyle::Primary,
                          {}, can, why) ||
             (typed.submitted && can)) {
-            if (model.edit(e.id, state.editKind, state.editText)) state.editId.clear();
+            if (model.changed_on_disk()) {
+                model.refresh();
+                ui.invalidate();
+            }
+            const ai::MemoryEntry* now = model.find(e.id);
+            if (!unseen && (!now || now->text == e.text) && model.edit(e.id, state.editKind, state.editText))
+                state.editId.clear();
         }
         if (small_button(form, "cancel", "mem:edit:cancel:" + e.id, "editor.settings.memory.cancel"_k))
             state.editId.clear();
@@ -325,7 +334,7 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
     ui.close();
 }
 
-void declare_tidy(SettingsForm& form, AiMemoryModel& model) {
+void declare_tidy(SettingsForm& form, AiMemoryModel& model, MemoryPageState& state) {
     Ui& ui = form.ui;
     if (model.tidy_running()) {
         NodeDesc busy;
@@ -348,13 +357,23 @@ void declare_tidy(SettingsForm& form, AiMemoryModel& model) {
         form.warning("tidySummary", literal_text(word(ui, head) + " " + rep.result.value("summary", std::string())));
         form.mark("mem:tidy:summary", "tidySummary");
         const std::vector<std::string> lines = memory_tidy_lines(rep.result);
+        std::vector<toolui::VectorModel::Item>& items = state.tidyLines.items;
+        if (!std::ranges::equal(items, lines, {}, &toolui::VectorModel::Item::text)) {
+            items.clear();
+            for (const std::string& text : lines) items.push_back({std::to_string(items.size()), text, std::nullopt});
+            state.tidyLines.changed();
+        }
+        // All of them, before Apply is offered: a list that scrolls and declares only the rows in sight.
         if (!lines.empty()) {
-            std::string all;
-            constexpr std::size_t kShown = 40;
-            for (std::size_t i = 0; i < std::min(lines.size(), kShown); ++i) all += "- " + lines[i] + "\n";
-            if (lines.size() > kShown)
-                all += filled(ui, "editor.settings.memory.more"_k, std::to_string(lines.size() - kShown));
-            form.note("tidyLines", literal_text(std::move(all)));
+            ListProps list_props;
+            list_props.name = "editor.settings.memory.preview"_k;
+            list_props.model = &state.tidyLines;
+            list_props.multiple = false;
+            list_props.typeToFind = false;
+            list_props.layout.height = ui.theme().size(Size::Control) * float(std::min(lines.size(), kListRows));
+            list_props.layout.shrink = 0.0f;
+            (void)toolui::list(ui, "tidyLines", list_props);
+            form.mark("mem:tidy:lines", "tidyLines");
         }
         const std::string modelNote = rep.result.value("modelNote", std::string());
         if (!modelNote.empty()) form.note("modelNote", literal_text("Model: " + modelNote));
@@ -409,7 +428,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         if (checked.changed) state.tidyModel = checked.checked;
         ui.close();
     });
-    if (open) declare_tidy(form, *model);
+    if (open) declare_tidy(form, *model, state);
 
     form.block("memory.add", [&] {
         kind_field(form, "addKind", "mem:add:kind", state.addKind);

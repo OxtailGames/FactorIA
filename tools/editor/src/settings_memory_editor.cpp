@@ -1,4 +1,4 @@
-// The Memory page of Settings (AI > Memory...; docs/editor/EDITOR_ASSISTANT.md, "Memory window"): what the assistant remembers about
+// The Memory page of Settings (AI > Memory...; docs/editor/EDITOR_ASSISTANT.md, "Memory page"): what the assistant remembers about
 // the open project. The logic is in ai_memory_model.h, the page in settings_memory_page.cpp; here is the model of the open
 // project and when it is read again.
 #include "editor_internal.h"

@@ -1,4 +1,4 @@
-// The non-UI half of the Memory page of Settings (AI > Memory...; docs/editor/EDITOR_ASSISTANT.md, "Memory window"): the project memory
+// The non-UI half of the Memory page of Settings (AI > Memory...; docs/editor/EDITOR_ASSISTANT.md, "Memory page"): the project memory
 // (fa/ai/memory.h) read and changed through the ai.memory, ai.memory_set, ai.memory_delete and ai.memory_consolidate commands, the
 // grouping and the search the window draws, the undo of the window's own edits, and the Tidy dry run that is shown before it is
 // applied. The page is in settings_memory_page.cpp; the tests are in tests/ai_memory_tests.cpp.

@@ -76,9 +76,14 @@ void Editor::settings_panel_closed() {
     d.platformPage.clear();
     d.window.drop_secrets(shell_->ui());
     d.agents = {};
-    // Edits of the tool servers that were not saved go with the panel, and the keys typed in them.
     if (aiToolTestCancel_) aiToolTestCancel_->store(true);
-    d.tools = {};
+    // Edits of the tool servers, and a key typed for one, stay until the person has said what to do with them.
+    if (tool_servers_pending(d.tools)) {
+        toolsCloseAsk_ = true;
+        wake_in(0.0, "panels");
+    } else {
+        d.tools = {};
+    }
     if (!platformSettings_.loaded()) return;
     if (platformSettings_.dirty())
         platformCloseAsk_ = true;
@@ -278,7 +283,10 @@ void Editor::declare_settings_dialogs() {
         dialog.insideProject = !typed.empty() && typed[0] != '/' && !(typed.size() >= 2 && typed[1] == ':');
         d.keystoreChoice = declare_keystore_dialog(ui, dialog, d.dialogNodes, d.keystoreDialog);
     }
-    if (platformCloseAsk_) d.unsavedChoice = declare_platform_unsaved_dialog(ui, d.dialogNodes);
+    if (platformCloseAsk_)
+        d.unsavedChoice = declare_platform_unsaved_dialog(ui, d.dialogNodes);
+    else if (toolsCloseAsk_)  // one question at a time
+        d.toolsChoice = declare_tools_unsaved_dialog(ui, d.dialogNodes);
 }
 
 // After the build: what the dialogs and the pages asked for.
@@ -346,6 +354,18 @@ void Editor::run_platform_acts() {
         } else {
             open_settings(d.lastPlatformPage);
         }
+    }
+
+    const UnsavedPlatformChoice tools = std::exchange(d.toolsChoice, UnsavedPlatformChoice::None);
+    if (tools != UnsavedPlatformChoice::None) {
+        toolsCloseAsk_ = false;
+        changed = true;
+        if (tools == UnsavedPlatformChoice::Save && save_unsaved_tool_servers())
+            d.tools = {};  // and with it the key typed
+        else if (tools == UnsavedPlatformChoice::Discard)
+            d.tools = {};
+        else
+            open_settings("tools");
     }
 
     const PlatformAct act = std::exchange(d.act, PlatformAct::None);

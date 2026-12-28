@@ -86,6 +86,18 @@ void Editor::update_settings_panel() {
     if (settings_->window.page() == "feedback" && files_due(share_.settingsPolled, share_.settingsSeen, 1.0) &&
         share_refresh_status())
         shell_->ui().invalidate();
+    // memory.json is in a folder the engine's watcher skips: only the page's own timer sees another program's change.
+    if (settings_->window.page() == "memory" && aiMemory_ && aiMemory_->project_dir() == projectDir_ && in_view()) {
+        const FilesDue look = files_look(time_ - memoryPolled_, false, false, 1.0);
+        if (look.wakeIn >= 0.0) wake_in(look.wakeIn, "memory");
+        if (look.due) {
+            memoryPolled_ = time_;
+            if (!aiMemory_->tidy_running() && aiMemory_->changed_on_disk()) {
+                aiMemory_->refresh();
+                shell_->ui().invalidate();
+            }
+        }
+    }
     if (setupScrollToReport_ && settings_->window.page() == "setup") {
         for (const auto& [name, node] : settings_->window.nodes()) {
             if (name != "setup:report" || !shell_->ui().find(node)) continue;

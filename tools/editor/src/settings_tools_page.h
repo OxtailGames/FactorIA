@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "fa/ai/config.h"
+#include "fa/ai/http.h"
 #include "fa/core/types.h"
 #include "settings_window.h"
 
@@ -25,6 +26,11 @@ bool url_holds_secret(std::string_view url);
 std::vector<std::string> tool_server_secrets(const ai::ToolServer& server);
 // `text` with each of `secrets` as "***".
 std::string scrubbed(std::string text, const std::vector<std::string>& secrets);
+
+// Connects to the server and lists its tools, as the Test button does (it blocks: a thread of its own). What it says
+// has no key in it: neither a typed one nor what `env` gave for apiKeyEnv and the ${NAME} references.
+std::string test_tool_server(const ai::ToolServer& server, const ai::EnvLookup& env, const ai::HttpTransport& transport,
+                             const CancelFlag* cancel, bool& ok);
 
 // What the Test buttons found; shared with the thread that runs them.
 struct ToolTests {
@@ -56,6 +62,11 @@ struct ToolsState {
 
 // The list is another than the one read.
 bool tool_servers_changed(const ToolsState& state);
+// Something here would be lost if the panel closed: a list that is not saved, or anything typed in the form or the
+// paste box.
+bool tool_servers_pending(const ToolsState& state);
+// Puts what is typed (the paste box, then the open form) into the list. False: a message on the page says why not.
+bool apply_tool_typing(ToolsState& state);
 // Takes what ai.json holds; with unsaved edits it keeps them and says the file changed.
 void read_tool_servers(ToolsState& state, const ai::AiConfig& config, std::uint64_t revision);
 // Opens the form on the server `index`, or on a new one (-1).

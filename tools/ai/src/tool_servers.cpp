@@ -136,10 +136,10 @@ Result<ResolvedToolServer> resolve_tool_server(const ToolServer& s, const EnvLoo
             hint =
                 s.apiKeyEnv.empty()
                     ? "Set \"apiKeyEnv\" to the name of an environment variable that holds the key, or put the key in "
-                      "\"apiKey\" (AI settings > External tools)."
+                      "\"apiKey\" (Settings > Tool servers)."
                     : "Set the environment variable " + s.apiKeyEnv +
                           " (restart the editor or the shell after setting "
-                          "it), or put the key in \"apiKey\" (AI settings > External tools).";
+                          "it), or put the key in \"apiKey\" (Settings > Tool servers).";
         } else {
             hint = "Set that environment variable (restart the editor or the shell after setting it), or write "
                    "${NAME:-default} to give it a default.";

@@ -130,12 +130,12 @@ model of the old provider means nothing on the new one). What the file may hold:
 
 **A project file can only name, never define.** It may name a provider, tool server or extension your `ai.json` defines; a command, an
 address (`url`, `baseUrl`), `headers`, `env`, `apiKey`, `apiKeyEnv`, `argv`, `path` or any other key that would make something run or
-send data somewhere is an error, and the error says so and says where it belongs (`~/.factoria/ai.json`, **AI settings > Providers /
-Tool servers / Extensions**), for example:
+send data somewhere is an error, and the error says so and says where it belongs (`~/.factoria/ai.json`, **AI settings > Providers**, **Settings >
+Tool servers** or **AI settings > Extensions**), for example:
 
 ```
 .../settings.json: /mcpServers/scenario/url: 'url' is not allowed in a project's AI settings file: a project may only NAME the providers,
-tool servers and extensions you defined, never define one (...). Put it in ~/.factoria/ai.json (AI settings > Tool servers); here, name it
+tool servers and extensions you defined, never define one (...). Put it in ~/.factoria/ai.json (Settings > Tool servers); here, name it
 instead, for example {"mcpServers": {"scenario": false}}
 ```
 

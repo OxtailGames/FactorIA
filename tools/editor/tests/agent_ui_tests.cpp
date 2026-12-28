@@ -797,6 +797,10 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     CHECK(agent_node_access("editor/popup/thing", {}, true, false).person);  // a button nobody classified
     CHECK_FALSE(agent_node_access("editor/popup/field", {}, false, false).person);
     CHECK(agent_node_access("editor/toolbar/x", {}, true, true).person);  // painted as dangerous
+    // Saving or dropping the tool servers is the person's; going back to edit them is not.
+    CHECK(agent_node_access("editor/tools-unsaved/buttons/save", "tools:close-save", true, false).person);
+    CHECK(agent_node_access("editor/tools-unsaved/buttons/discard", "tools:close-discard", true, false).person);
+    CHECK_FALSE(agent_node_access("editor/tools-unsaved/buttons/keep", "tools:close-keep", true, false).person);
 }
 
 TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") {

@@ -70,7 +70,7 @@ struct Window {
     bool keystoreOpen = false;
     std::string keystoreId;
     fa::editor::DialogNodes dialogNodes;
-    int icons = 0;  // icons asked for: only a platform page on screen asks
+    int icons = 0;                           // icons asked for: only a platform page on screen asks
     float width = 1024.0f, height = 800.0f;  // of the window's panel
     double time = 1.0;
 
@@ -337,8 +337,8 @@ TEST_CASE("settings window: at 420 by 300 every page keeps its controls inside t
 TEST_CASE("settings window: it opens in its place down to 420 by 300, and over the whole editor only below that") {
     const stdfs::path root(fa::fs::make_temp_dir("fa_editor_settings_room").value());
     const std::size_t at = fa::editor::shell_panel_index("settings");
-    for (const auto& [width, height, over] : {std::tuple{1600, 1000, false}, std::tuple{1024, 642, false},
-                                              std::tuple{600, 360, true}}) {
+    for (const auto& [width, height, over] :
+         {std::tuple{1600, 1000, false}, std::tuple{1024, 642, false}, std::tuple{600, 360, true}}) {
         CAPTURE(width);
         fa::editor::Shell shell(root / ("layout" + std::to_string(width) + ".json"), root / "missing.ini", {});
         std::array<bool, fa::editor::kShellPanels> on{};
@@ -614,6 +614,21 @@ TEST_CASE("settings window: the memory page adds, edits, follows a link and dele
     press("mem:edit:cancel:mem-1");
     CHECK(w.memory.editId.empty());
 
+    // Another program writes the entry while its box is open: the first Save only finds that out, the second writes.
+    press("mem:edit:mem-1");
+    w.memory.checkedAt = 1e12;  // the page's own look is not due: Save is what finds it
+    fa::ai::MemoryEntry other = *w.memoryModel->find("mem-1");
+    other.text = "Written by another program";
+    REQUIRE(fa::ai::memory_upsert(project, other).ok());
+    press("mem:edit:save:mem-1");
+    CHECK(w.memory.editId == "mem-1");
+    REQUIRE(w.memoryModel->find("mem-1"));
+    CHECK(w.memoryModel->find("mem-1")->text == "Written by another program");
+    press("mem:edit:save:mem-1");
+    CHECK(w.memory.editId.empty());
+    CHECK(w.memoryModel->find("mem-1")->text == "The player is a small cat");
+    w.memory.checkedAt = -100.0;
+
     // A folded group hides its rows; a link opens it and picks what it names.
     press("mem:group:fact");
     CHECK_FALSE(w.node("mem:row:mem-1"));
@@ -645,6 +660,34 @@ TEST_CASE("settings window: the memory page adds, edits, follows a link and dele
     }
 }
 
+TEST_CASE("settings window: every change of a Tidy preview is listed before Apply, however many there are") {
+    Window w;
+    const std::string project = fa::fs::path_to_utf8(w.dir);
+    for (int i = 0; i < 100; ++i) {  // fifty facts, each written twice
+        fa::ai::MemoryEntry e;
+        e.kind = "fact";
+        e.text = "Room number " + std::to_string(i / 2 + 1000) + " of the castle holds a chest";
+        e.source = "ai";
+        REQUIRE(fa::ai::memory_upsert(project, std::move(e)).ok());
+    }
+    w.memoryModel = std::make_unique<fa::editor::AiMemoryModel>(project, fa::ai::AiCommandOptions{});
+    w.memoryModel->refresh();
+    REQUIRE(w.memoryModel->start_tidy(true, false));
+    w.memoryModel->wait_tidy();
+    REQUIRE(w.memoryModel->poll_tidy());
+    REQUIRE(w.memoryModel->tidy_report());
+    const std::vector<std::string> lines = fa::editor::memory_tidy_lines(w.memoryModel->tidy_report()->result);
+    CAPTURE(lines.size());
+    REQUIRE(lines.size() > 40);
+    w.window.show("memory");
+    w.settle();
+    REQUIRE(w.node("mem:tidy:lines"));
+    CHECK(w.node("mem:tidy:apply"));
+    REQUIRE(w.memory.tidyLines.count() == lines.size());
+    CHECK(w.memory.tidyLines.text(lines.size() - 1) == lines.back());
+    CHECK(w.memory.tidyLines.tip(lines.size() - 1) == lines.back());
+}
+
 TEST_CASE("settings window: what of a tool server could be a key") {
     using namespace fa::editor;
     for (const char* shown : {"", "{key}", "Basic {key}", "Bearer ${MY_TOKEN}", "${A}${B}"}) {
@@ -673,6 +716,117 @@ TEST_CASE("settings window: what of a tool server could be a key") {
         scrubbed("bad key-one-1234, head-two-5678 and env-three-9012 (Bearer head-two-5678)", secrets);
     for (const char* part : {"key-one", "head-two", "env-three"}) CHECK(said.find(part) == std::string::npos);
     CHECK(said.find("bad ***") != std::string::npos);
+}
+
+TEST_CASE("settings window: a server that quotes what it was sent shows no key in the result of Test") {
+    using namespace fa::editor;
+    fa::ai::ToolServer server;
+    server.name = "echo";
+    server.type = "http";
+    server.url = "https://example.invalid/mcp";
+    server.apiKeyEnv = "MADE_UP_KEY_ENV";
+    server.headers = {{"X-Key", "{key}"}, {"Authorization", "Bearer ${MADE_UP_TOKEN}"}};
+    const fa::ai::EnvLookup env = [](const std::string& name) {
+        if (name == "MADE_UP_KEY_ENV") return std::string("made-up-env-key-71Ha");
+        if (name == "MADE_UP_TOKEN") return std::string("made-up-token-82Jb");
+        return std::string();
+    };
+    // A server that refuses and quotes each header whole, then the last word of it alone.
+    const fa::ai::HttpTransport echo = [](const fa::ai::HttpRequest& request) {
+        fa::ai::HttpResponse out;
+        out.status = 500;
+        for (const auto& [name, value] : request.headers)
+            out.body += name + "=" + value + " (" + value.substr(value.rfind(' ') + 1) + "); ";
+        return out;
+    };
+    bool ok = true;
+    const std::string said = test_tool_server(server, env, echo, nullptr, ok);
+    CAPTURE(said);
+    CHECK_FALSE(ok);
+    CHECK(said.find("***") != std::string::npos);
+    CHECK(said.find("made-up-env-key") == std::string::npos);
+    CHECK(said.find("made-up-token") == std::string::npos);
+}
+
+TEST_CASE("settings window: a pasted block of many lines and over 4096 characters is taken whole") {
+    using namespace fa::editor;
+    Window w;
+    read_tool_servers(w.tools, fa::ai::AiConfig{}, 1);
+    w.window.show("tools");
+    w.settle();
+    auto press = [&](const std::string& name) {
+        CAPTURE(name);
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        w.click(*n);
+    };
+    std::string json = "{\n  \"mcpServers\": {\n";
+    for (int i = 0; i < 90; ++i)
+        json += "    \"server" + std::to_string(i) + "\": {\n      \"command\": \"made-up-program\"\n    },\n";
+    json += "    \"last\": {\n      \"command\": \"made-up-program\"\n    }\n  }\n}\n";
+    REQUIRE(json.size() > 4096);
+    w.shell.ui().clipboard().set(json);
+    press("aiset:tools:paste");
+    press("aiset:tools:paste-text");
+    w.key(toolui::UiKey::V, w.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl);
+    w.settle();
+    CHECK(w.tools.paste.size() > 4096);
+    press("aiset:tools:import");
+    CAPTURE(w.tools.pasteMessage);
+    CHECK_FALSE(w.tools.pasteFailed);
+    CHECK(w.tools.servers.size() == 91);
+}
+
+TEST_CASE("settings window: whatever of the tool servers is not saved is asked about, an open form and a paste too") {
+    using namespace fa::editor;
+    fa::ai::AiConfig cfg;
+    fa::ai::ToolServer server;
+    server.name = "one";
+    server.type = "stdio";
+    server.command = "made-up-program";
+    cfg.toolServers = {server};
+    ToolsState state;
+    read_tool_servers(state, cfg, 1);
+    CHECK_FALSE(tool_servers_pending(state));
+
+    // A form that was opened and not touched holds nothing.
+    open_tool_form(state, 0);
+    CHECK_FALSE(tool_servers_pending(state));
+    open_tool_form(state, -1);
+    CHECK_FALSE(tool_servers_pending(state));
+
+    // A key typed in the open form, before Apply.
+    open_tool_form(state, 0);
+    state.newKey = "made-up-key-77Ha";
+    CHECK(tool_servers_pending(state));
+    CHECK_FALSE(tool_servers_changed(state));
+    REQUIRE(apply_tool_typing(state));
+    CHECK(state.editing == -1);
+    CHECK(state.newKey.empty());
+    REQUIRE(state.servers.size() == 1);
+    CHECK(state.servers[0].apiKey == "made-up-key-77Ha");
+    CHECK(tool_servers_pending(state));  // in the list, not in the file
+
+    // A new server half typed: it cannot be applied, so nothing is dropped and the form says why.
+    read_tool_servers(state, cfg, 2);
+    state.servers = state.saved;
+    open_tool_form(state, -1);
+    state.edit.url = "https://mcp.example.test/mcp";
+    CHECK(tool_servers_pending(state));
+    CHECK_FALSE(apply_tool_typing(state));
+    CHECK_FALSE(state.editError.empty());
+    CHECK(state.editing == 1);
+
+    // What waits in the paste box.
+    state.editing = -1;
+    state.paste = R"({"mcpServers":{"two":{"command":"made-up-program"}}})";
+    CHECK(tool_servers_pending(state));
+    REQUIRE(apply_tool_typing(state));
+    CHECK(state.paste.empty());
+    CHECK(state.servers.size() == 2);
+    state.paste = "not JSON";
+    CHECK_FALSE(apply_tool_typing(state));
+    CHECK(state.paste == "not JSON");
 }
 
 TEST_CASE("settings window: a tool server is added, saved, pasted and tested, and no key of it is listed or logged") {

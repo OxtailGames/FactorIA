@@ -489,6 +489,7 @@ public:
     bool save_unsaved_graph();
     bool save_unsaved_platform_settings();
     bool save_unsaved_graphics_settings();
+    bool save_unsaved_tool_servers();  // the open form and the pasted JSON go into the list first
     void draw_quit_ask();
     void draw_project_switch_ask();
     // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
@@ -1173,6 +1174,7 @@ public:
     void graphics_settings_check_disk();  // factoria.json written by another: take it, or say so when there are edits
     double graphicsPolled_ = -10;
     std::uint64_t graphicsSeen_ = 0;
+    double memoryPolled_ = -10;  // when the Memory page last looked at memory.json
     GraphicsSettings graphicsWork_, graphicsSaved_;
     std::string graphicsDir_;  // the project the working copy was read for
     std::string graphicsLoadError_, graphicsMessage_;
@@ -2453,6 +2455,8 @@ public:
     bool phoneAllowMismatch_ =
         false;  // ServeWebOptions::allowPlayerMismatch; the autotest's stand-in has no build fingerprint
 
+    bool toolsCloseAsk_ = false;  // Settings was closed with tool servers, or something typed for them, not saved
+
     // Platform pages of the Settings window
     bool platformCloseAsk_ = false;  // the panel was closed, or Close pressed, with unsaved changes
     PlatformSettings platformSettings_;
@@ -2840,6 +2844,7 @@ public:
     std::atomic<bool> aiToolTestRunning_{false};
     std::shared_ptr<CancelFlag> aiToolTestCancel_;  // of the running Test: closing the panel stops its wait
     void settings_tools_page(SettingsForm& form, bool footer);
+    bool save_tool_server_list();
     void ai_tool_test(
         const ai::ToolServer& server);  // Test button: connects off the main thread, writes the draft's ToolTests
     void ai_settings_discard();         // closes the draft (stops a running Test)

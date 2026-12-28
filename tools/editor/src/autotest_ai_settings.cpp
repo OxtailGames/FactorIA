@@ -698,7 +698,7 @@ void Editor::at_section_Q2(AtScript& at) {
 
 void Editor::at_section_D2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The External tools tab of the AI settings window (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI settings window"): a server added with the form (a name that
+    // Settings > Tool servers (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI settings window"): a server added with the form (a name that
     // cannot be used stops Apply), Test against a fake MCP server (the key goes out in the header), a Claude Code style JSON pasted,
     // Save writes only "mcpServers" (the other keys of the file stay, owner-only, the key never in the log), Remove, Save again.
     {
@@ -903,6 +903,26 @@ void Editor::at_section_D2(AtScript& at) {
             at_check(j.is_object() && j["mcpServers"].contains("scenario") && !j["mcpServers"].contains("fs"),
                      "Remove and Save take the server out of the file");
             at_check(j.is_object() && j["roles"]["worker"]["model"] == "sonnet", "the other keys stayed again");
+        });
+        // Closing Settings with a key typed and not applied asks; Discard wipes it.
+        click("aiset:tools:edit:scenario");
+        step(3, [this] {
+            settings_dock().tools.newKey = "autotest-unsaved-key-654";
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
+        step(6, [this] {
+            at_check(toolsCloseAsk_ && at_visible("tools:close-save") && at_visible("tools:close-discard") &&
+                         at_visible("tools:close-keep"),
+                     "closing Settings with a typed key asks what to do with it");
+        });
+        click("tools:close-discard");
+        step(3, [this, x] {
+            at_check(!toolsCloseAsk_ && settings_dock().tools.newKey.empty() && settings_dock().tools.editing < 0,
+                     "Discard wipes the typed key");
+            at_check(read_file(x->path).find("autotest-unsaved-key-654") == std::string::npos,
+                     "...and it is not in ai.json");
+            open_settings("tools");
         });
         // The Agent permissions page of Settings: the permission mode of Claude Code and Codex (docs/AI_PROVIDERS.md, "Permission mode").
         step(1, [this] {

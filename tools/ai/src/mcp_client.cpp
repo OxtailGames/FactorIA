@@ -101,7 +101,7 @@ Result<std::unique_ptr<McpClient>> McpClient::connect(const ResolvedToolServer& 
         if (!child)
             return Error{"Tool server '" + server.name + "': " + child.error().message,
                          child.error().hint.empty()
-                             ? "Check \"command\" and \"args\" of the server in AI settings > External tools."
+                             ? "Check \"command\" and \"args\" of the server in Settings > Tool servers."
                              : child.error().hint};
         c->child_ = std::move(*child);
     }
@@ -196,9 +196,8 @@ Result<Json> McpClient::request_http(const std::string& method, const Json& para
 
     if (resp.cancelled || is_cancelled(options_.cancel)) return transport_error("the call was cancelled", "");
     if (resp.status == 0) {
-        return transport_error(
-            "cannot reach " + server_.url + ": " + (resp.error.empty() ? "no answer" : resp.error),
-            "Check the address in AI settings > External tools, and your internet connection or proxy.");
+        return transport_error("cannot reach " + server_.url + ": " + (resp.error.empty() ? "no answer" : resp.error),
+                               "Check the address in Settings > Tool servers, and your internet connection or proxy.");
     }
     if (resp.status == 404 && !sessionId_.empty() && !retried && method != "initialize") {
         // The server forgot our session (it restarted or expired it): start a new one and ask again.
@@ -209,7 +208,7 @@ Result<Json> McpClient::request_http(const std::string& method, const Json& para
         const bool oauth = !resp.header("www-authenticate").empty();
         return transport_error(
             "refused the credentials (HTTP " + std::to_string(resp.status) + ")",
-            std::string("Check the key: the header in AI settings > External tools and the environment "
+            std::string("Check the key: the header in Settings > Tool servers and the environment "
                         "variable or API key it uses. ") +
                 (oauth ? "This server may want OAuth, which the built-in agent and Codex do not support: "
                          "use a server key/API token if it offers one, or use it through Claude Code "
@@ -275,7 +274,7 @@ Result<Json> McpClient::request_stdio(const std::string& method, const Json& par
             notify("notifications/cancelled", Json::object({{"requestId", id}, {"reason", "timed out"}}));
             return transport_error(
                 method + " timed out after " + std::to_string(static_cast<int>(timeoutSeconds)) + " s",
-                "Raise \"timeoutSeconds\" of the server in AI settings > External tools if the tool needs "
+                "Raise \"timeoutSeconds\" of the server in Settings > Tool servers if the tool needs "
                 "longer.");
         }
         if (st == ChildProcess::Read::Closed) {

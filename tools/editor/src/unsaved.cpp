@@ -2,6 +2,7 @@
 // the welcome screen) and the refusal of scene.load / scene.reload over unsaved changes.
 #include "editor_internal.h"
 #include "graph_model.h"
+#include "settings_dock.h"
 
 #include "sokol_app.h"
 
@@ -49,6 +50,9 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
     if (platformSettings_.loaded() && platformSettings_.dirty())
         out.push_back({"Platform settings have unsaved changes.", [this] { return save_unsaved_platform_settings(); },
                        [this] { platformSettings_.clear(); }});
+    if (settings_ && tool_servers_pending(settings_->tools))
+        out.push_back({"Tool servers have unsaved changes.", [this] { return save_unsaved_tool_servers(); },
+                       [this] { settings_->tools = {}; }});
     if (!projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_))
         out.push_back({"Graphics settings have unsaved changes.", [this] { return save_unsaved_graphics_settings(); },
                        [this] { graphics_settings_reload(); }});
@@ -141,6 +145,7 @@ void Editor::draw_project_switch_ask() {
     if (!things.empty()) {
         // the other questions open themselves every frame: they would take turns with this one
         platformCloseAsk_ = false;
+        toolsCloseAsk_ = false;
         showReloadConfirm_ = false;
         pendingScene_.clear();
         if (!ImGui::IsPopupOpen(title)) {

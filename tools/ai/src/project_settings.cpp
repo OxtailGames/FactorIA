@@ -358,7 +358,7 @@ struct Area {
     const char* example;  // what to write in the project file instead
 };
 constexpr Area kProviders{"AI settings > Providers", R"({"roles": {"artist": {"provider": "claude-code"}}})"};
-constexpr Area kServers{"AI settings > Tool servers", R"({"mcpServers": {"scenario": false}})"};
+constexpr Area kServers{"Settings > Tool servers", R"({"mcpServers": {"scenario": false}})"};
 constexpr Area kExtensions{"AI settings > Extensions", R"({"extensions": {"plugins": {"notes": false}}})"};
 
 Problem not_allowed(const std::string& pointer, std::string_view key, const Area& area) {
@@ -533,7 +533,7 @@ Result<void> validate_project_settings(const Json& file, const AiConfig& user, s
                 {"/mcpServers/" + pointer_escape(it.key()),
                  "no tool server named '" + it.key() + "' in your AI settings. " +
                      (names.empty() ? std::string("You have none yet. ") : fa::did_you_mean(it.key(), names) + " ") +
-                     "Define the server in ~/.factoria/ai.json (AI settings > Tool servers); a project can only switch "
+                     "Define the server in ~/.factoria/ai.json (Settings > Tool servers); a project can only switch "
                      "it on or off."});
         }
     }

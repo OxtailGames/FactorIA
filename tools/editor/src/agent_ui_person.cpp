@@ -172,6 +172,8 @@ constexpr Rule kRules[] = {
     {"aiset:tab:*", nullptr},
     {"aiset:ext:browse", kDialog},
     {"trust:*", kTrust},
+    {"tools:close-*", kAiSetup},  // saves or drops what names a program that is run
+    {"tools:close-keep", nullptr},
     {"mem:*", kMemory},
     {"mem:delete:confirm:**", kMemory},
     {"mem:group:**", nullptr},

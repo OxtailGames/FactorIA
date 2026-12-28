@@ -419,7 +419,7 @@ void Editor::on_init() {
             setenv("FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).c_str(), 1);
 #endif
         }
-        // The Platform settings window saves this computer's settings: never into the user's real ~/.factoria/export.json.
+        // The platform pages of Settings save this computer's settings: never into the user's real ~/.factoria/export.json.
         {
             const std::string machineConfig = (base / "export_config.json").string();
             stdfs::remove(machineConfig, ec);

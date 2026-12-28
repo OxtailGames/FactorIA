@@ -178,10 +178,10 @@ follow the text again. The height is kept with the layout.
   brought back (`ai.memory_set {restore}`), and every 20 finished runs the memory is tidied (duplicates merged, facts about files that are
   gone dropped, related entries linked; the five newest old files stay as `memory.json.bak`, `.bak.1` ...; what a merge replaces can be restored; `ai.memory_consolidate` does it on demand). Details:
   [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory). **AI > Memory...** opens the
-  [Memory page](#memory-window) of Settings to read and change them yourself.
+  [Memory page](#memory-page) of Settings to read and change them yourself.
 - Chats are saved in `.factoria/ai/chats/` after each answer and when a tab closes; the open tabs come back when the project opens.
 
-### Memory window
+### Memory page
 
 It is the **Memory** page of the Settings window.
 

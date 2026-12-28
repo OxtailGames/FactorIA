@@ -1,4 +1,4 @@
-// Autotest section M7: the Memory window (docs/editor/EDITOR_ASSISTANT.md, "Memory window"). Editor::at_section_M7(AtScript&) adds its
+// Autotest section M7: the Memory page (docs/editor/EDITOR_ASSISTANT.md, "Memory page"). Editor::at_section_M7(AtScript&) adds its
 // steps to the script, called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <filesystem>
 #include <memory>
@@ -177,6 +177,17 @@ void Editor::at_section_M7(AtScript& at) {
     }
     wait_until([this] { return at_visible("mem:row:mem-1") && at_visible("mem:row:mem-3"); },
                "the full list after the search is cleared");
+
+    // ---- another program writes the file: the page asks for its own frames, as no watcher sees that folder
+    step(2, [this] {
+        at_check(wakes_.asked("memory") == in_view(), "the Memory page in sight asks to be woken to look at its file");
+        ai::MemoryEntry e;
+        e.kind = "preference";
+        e.text = "Written by another program";
+        e.source = "ai";
+        at_check(ai::memory_upsert(projectDir_, std::move(e)).ok(), "an entry is written from outside");
+    });
+    wait_until([this] { return at_visible("mem:group:preference"); }, "the entry written from outside to appear");
 
     // ---- delete asks first
     wait_until([this] { return at_visible("mem:delete:mem-2"); }, "Delete of mem-2");

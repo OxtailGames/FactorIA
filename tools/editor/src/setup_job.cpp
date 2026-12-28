@@ -1,4 +1,4 @@
-// The Set Up This Computer window's logic: see setup_job.h.
+// The logic of the Set up this computer page: see setup_job.h.
 #include "setup_job.h"
 
 #include <algorithm>

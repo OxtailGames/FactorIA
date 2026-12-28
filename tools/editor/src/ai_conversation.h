@@ -138,8 +138,8 @@ public:
     // Rows of changes over which the buttons are repeated under them: in a small window four rows and what is said after
     // them already push the heading, and its buttons, out of the conversation.
     static constexpr std::size_t kFootAfter = 3;
-    static constexpr std::size_t kShownFiles = 8;    // of a change that is folded, then how many more
-    static constexpr std::size_t kOpenEntries = 12;  // a run of more changes starts with its groups folded
+    static constexpr std::size_t kShownFiles = 8;          // of a change that is folded, then how many more
+    static constexpr std::size_t kOpenEntries = 12;        // a run of more changes starts with its groups folded
     static constexpr std::size_t kSyncBytes = 128u << 10;  // a view reads this much of new messages at each build
 
     // Other words make the blocks that hold them again at the next sync().

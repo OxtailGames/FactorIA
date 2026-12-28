@@ -40,6 +40,7 @@ struct SettingsDock {
     std::string actArg;
     KeystoreChoice keystoreChoice = KeystoreChoice::None;
     UnsavedPlatformChoice unsavedChoice = UnsavedPlatformChoice::None;
+    UnsavedPlatformChoice toolsChoice = UnsavedPlatformChoice::None;  // of the tool servers' question
     std::optional<SetupAction> setupAsked;
     DialogNodes dialogNodes;
     std::string keystoreDialog;  // its node, until what its password fields remember is dropped

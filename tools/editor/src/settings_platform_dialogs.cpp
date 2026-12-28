@@ -1,5 +1,7 @@
 #include "settings_platform_dialogs.h"
 
+#include <array>
+
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/layout.h"
@@ -111,24 +113,42 @@ KeystoreChoice declare_keystore_dialog(Ui& ui, KeystoreDialog& d, DialogNodes& n
     return choice;
 }
 
-UnsavedPlatformChoice declare_platform_unsaved_dialog(Ui& ui, DialogNodes& nodes) {
+namespace {
+
+// The three ways out of "this has changes that are not saved"; `names` are those of Save, Discard and Keep.
+UnsavedPlatformChoice unsaved_dialog(Ui& ui, std::string_view key, const Text& title, const Text& message,
+                                     const std::array<const char*, 3>& names, DialogNodes& nodes) {
     DialogProps props;
-    props.title = "editor.settings.platform.unsavedTitle"_k;
-    props.message = "editor.settings.platform.unsavedAsk"_k;
+    props.title = title;
+    props.message = message;
     props.buttons = {{.key = "save", .name = "editor.settings.platform.saveClose"_k, .primary = true},
                      {.key = "discard", .name = "editor.settings.platform.discard"_k, .danger = true},
                      {.key = "keep", .name = "editor.settings.platform.keepEditing"_k, .cancel = true}};
-    const DialogResult result = dialog(ui, "editor/platform-unsaved", props);
+    const DialogResult result = dialog(ui, key, props);
     if (result.node != kNoNode) {
         const std::string id(ui.node(result.node).id);
-        nodes.emplace_back("platform:close-save", id + "/buttons/save");
-        nodes.emplace_back("platform:close-discard", id + "/buttons/discard");
-        nodes.emplace_back("platform:close-keep", id + "/buttons/keep");
+        nodes.emplace_back(names[0], id + "/buttons/save");
+        nodes.emplace_back(names[1], id + "/buttons/discard");
+        nodes.emplace_back(names[2], id + "/buttons/keep");
     }
     if (result.chosen == "save") return UnsavedPlatformChoice::Save;
     if (result.chosen == "discard") return UnsavedPlatformChoice::Discard;
     if (result.chosen == "keep") return UnsavedPlatformChoice::Keep;
     return UnsavedPlatformChoice::None;
+}
+
+}  // namespace
+
+UnsavedPlatformChoice declare_platform_unsaved_dialog(Ui& ui, DialogNodes& nodes) {
+    return unsaved_dialog(ui, "editor/platform-unsaved", "editor.settings.platform.unsavedTitle"_k,
+                          "editor.settings.platform.unsavedAsk"_k,
+                          {"platform:close-save", "platform:close-discard", "platform:close-keep"}, nodes);
+}
+
+UnsavedPlatformChoice declare_tools_unsaved_dialog(Ui& ui, DialogNodes& nodes) {
+    return unsaved_dialog(ui, "editor/tools-unsaved", "editor.settings.tools.unsavedTitle"_k,
+                          "editor.settings.tools.unsavedAsk"_k,
+                          {"tools:close-save", "tools:close-discard", "tools:close-keep"}, nodes);
 }
 
 }  // namespace fa::editor
