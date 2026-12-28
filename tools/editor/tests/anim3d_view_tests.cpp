@@ -276,6 +276,11 @@ TEST_CASE("the Animation panel, 3D: playing asks for frames and moves the playhe
     r.rest();
     r.finish_jobs();
     CHECK(r.still());
+    // Covered or closed: the panel is not the shell's front one here, so the editor's own update stops it.
+    r.click("a3:play");
+    REQUIRE(r.ed->anim3d_.playing);
+    r.ed->update_animation_panel();
+    CHECK_FALSE(r.ed->anim3d_.playing);
 }
 
 TEST_CASE("the Animation panel, 3D: a drag moves a key in one undo step, Escape writes nothing, Delete removes it") {

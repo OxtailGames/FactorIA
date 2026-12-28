@@ -1178,9 +1178,14 @@ void Anim3DView::declare_sheet(toolui::Ui& ui, float height) {
     layout.minHeight = height;
     layout.shrink = 0.0f;
     SheetProps props{"editor.anim3d.sheet"_k, "editor.anim3d.sheetTip"_k, u.playhead, true, 220.0f, 20.0, 4000.0, layout};
-    if (u.fitNext) {
+    // Two builds late: a clip that opens may enlarge the panel, which takes its size at the end of the frame, and the
+    // sheet knows its width from the layout before.
+    if (u.fitNext && ++fitWait_ > 2) {
         sheet_.fit();
         u.fitNext = false;
+        fitWait_ = 0;
+    } else if (u.fitNext) {
+        ui.invalidate();
     }
     sheet_.declare(ui, "sheet", props);
     sheetShown_ = true;

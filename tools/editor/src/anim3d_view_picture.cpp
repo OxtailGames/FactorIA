@@ -674,12 +674,13 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
                                       Vec2{last.w, last.h}, 1.0f);
         const Rect area{static_cast<float>(offX), static_cast<float>(offY), static_cast<float>(viewW_ * fit),
                         static_cast<float>(viewH_ * fit)};
-        painter.px_box(area, background_);
-        if (u.picture.view) {
+        if (u.picture.view) {  // rendered over the same background; a box here would be drawn above it
             toolui::CanvasImage image;
             image.rect = area;
             image.view = u.picture.view;
             picture->images.push_back(image);
+        } else {
+            painter.px_box(area, background_);
         }
         const auto at = [&](const Scr& s) {
             return Vec2{static_cast<float>(offX + s.x * fit), static_cast<float>(offY + s.y * fit)};

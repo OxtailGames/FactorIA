@@ -57,7 +57,8 @@ toolui::ButtonProps action(toolui::Text name, toolui::Text tooltip = {}) {
 
 toolui::TextFieldProps entry(toolui::Text name, std::string value, toolui::Text tooltip = {}) {
     toolui::TextFieldProps props;
-    props.name = std::move(name);
+    props.name = name;
+    props.placeholder = std::move(name);  // the column has no labels: an empty field says what it is
     props.value = std::move(value);
     props.tooltip = std::move(tooltip);
     return props;
@@ -512,6 +513,7 @@ void Anim3DView::section_events(toolui::Ui& ui) {
                 change(Json::object(
                     {{"t", std::clamp(*moved, 0.0, static_cast<double>(clip->duration))}}));
             const std::string data = event.data.is_object() && !event.data.empty() ? event.data.dump() : std::string();
+            if (u.eventDataError.empty()) u.eventData = data;  // what the box shows
             toolui::TextFieldProps payload = entry("editor.anim3d.eventData"_k,
                                                    u.eventDataError.empty() ? data : u.eventData,
                                                    "editor.anim3d.eventDataTip"_k);
@@ -531,6 +533,7 @@ void Anim3DView::section_events(toolui::Ui& ui) {
                 }
             }
             const std::string feel = event.feel.empty() ? std::string() : Json(event.feel).dump();
+            if (u.eventFeelError.empty()) u.eventFeel = feel;
             toolui::TextFieldProps actions = entry("editor.anim3d.eventFeel"_k,
                                                    u.eventFeelError.empty() ? feel : u.eventFeel,
                                                    "editor.anim3d.eventFeelTip"_k);
