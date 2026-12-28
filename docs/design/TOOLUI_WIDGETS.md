@@ -686,7 +686,7 @@ A field of several lines, called by its "name".
 | `value` | string | none | What it holds. |
 | `placeholder` | text | none | Shown while it is empty. |
 | `readOnly` | bool | `false` | It can be selected and copied, not changed. |
-| `submitOnEnter` | bool | `false` | Enter submits and Shift+Enter is a new line; off, Mod+Enter submits. |
+| `submitOnEnter` | bool | `false` | Enter submits, Shift+Enter is a new line and Escape with nothing to undo leaves the field; off, Mod+Enter submits. |
 | `maxLength` | integer | `0` | The most characters; 0 is 65536. |
 | `rows` | integer | `3` | The least height, in rows. |
 | `maxRows` | integer | `8` | It grows up to so many rows; 0 takes its layout's height. |

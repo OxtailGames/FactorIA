@@ -145,7 +145,8 @@ if (cameraOpen) {
 
 - A popover sits next to a widget and does not cover it while there is room; declare it after that widget. Escape or a
   press outside closes it, and the press still reaches what it was on; a press on its widget is the widget's, so the
-  button that opened it can close it. It also asks to close when its widget is not there any more.
+  button that opened it can close it. It also asks to close when its widget is not there any more. `at` puts it at a
+  rectangle (where the pointer was) instead; `anchor` still says whose it is.
 - What does not fit in the window scrolls, and it keeps the height of a few controls even if it then covers its widget.
 - A sheet lies along one side of a panel, over it (`SheetProps::over`, `side`, `size`): a title, an X and a content that
   scrolls. Escape or the X closes it; a press beside it does not.

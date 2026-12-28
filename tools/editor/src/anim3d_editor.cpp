@@ -5,6 +5,7 @@
 #include <fstream>
 
 #include "anim3d_view_parts.h"
+#include "anim_graph_panel.h"
 #include "editor_internal.h"
 #include "fa/core/image.h"
 #include "fa/scene/skeleton.h"

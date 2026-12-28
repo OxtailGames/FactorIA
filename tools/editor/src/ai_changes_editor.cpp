@@ -640,7 +640,7 @@ bool Editor::ai_has_unsaved_file(const std::string& rel) {
     }
     if (has_unsaved_dialogue() && same(dialogue_.model.path())) return true;
     if (has_unsaved_world_map() && same(worldMap_.openPath)) return true;
-    if (graph_.model && graph_.model->dirty() && same(graph_.model->path())) return true;
+    if (graph_ && graph_->dirty() && same(graph_->path())) return true;
     const bool settings = (platformSettings_.loaded() && platformSettings_.dirty()) ||
                           (!projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_));
     return settings && rel == "factoria.json";

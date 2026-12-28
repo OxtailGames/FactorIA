@@ -153,7 +153,7 @@ void Editor::at_section_UX(AtScript& at) {
     });
     step(4, [this, w] {
         dialogue_.model.set_text("== greeting\nelder: Hello again, traveller. #id:a1a1a1\n-> end\n");
-        graph_edited(graph_.model->set_input("out", "roughness", Json(0.2)));
+        graph_edited(graph_->set_input("out", "roughness", Json(0.2)));
         platformSettings_.load(w->a);
         platformSettings_.project.android.versionCode = 12;
         at_check(worldmap_open(kWorldMap), "the world map opens: " + worldMap_.error);

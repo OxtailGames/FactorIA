@@ -22,6 +22,7 @@ using canvasui::BoxIndex;
 using canvasui::Stamp;
 
 constexpr float kDot = 4.0f;          // radius of a socket, canvas units
+constexpr double kShortBadge = 12.0;  // for a badge of one or two characters
 constexpr float kSocketReach = 9.0f;  // logical units around a socket that take a press
 constexpr float kLinkReach = 5.0f;    // and around a link
 constexpr float kLinkLabel = 160.0f;  // canvas units a link's words may take
@@ -40,9 +41,13 @@ double row_count(const GraphNode& node) {
 
 double node_width(const GraphNode& node) { return std::clamp(canvas_clean(node.width), 40.0, 4000.0); }
 double body_height(const GraphNode& node) { return std::clamp(canvas_clean(node.body), 0.0, 4000.0); }
+double row_height(const GraphNode& node) {
+    const double row = canvas_clean(node.row);
+    return row > 0.0 ? std::clamp(row, 16.0, 64.0) : kGraphRow;
+}
 
 CanvasRect body_rect(const GraphNode& node, const CanvasRect& r) {
-    return {r.x + kGraphPadding, r.y + kGraphHeader + row_count(node) * kGraphRow,
+    return {r.x + kGraphPadding, r.y + kGraphHeader + row_count(node) * row_height(node),
             std::max(0.0, r.w - 2.0 * kGraphPadding), body_height(node)};
 }
 
@@ -415,26 +420,31 @@ public:
         return near_.empty() ? std::nullopt : std::optional<std::uint32_t>(near_.back());
     }
 
-    std::optional<Port> socket_at(Vec2 px) const {
+    // The nearest socket in reach. With a link being dragged from a socket, one that could take it (or the socket itself)
+    // goes before one that never can: two nodes side by side have their sockets closer than the reach.
+    std::optional<Port> socket_at(Vec2 px, const Port* from = nullptr) const {
         const CanvasTransform t = transform();
         const float reach = kSocketReach * scale;
         std::vector<std::uint32_t> near_;
         graph->nodeBoxes.query(t.to_canvas(Rect{px.x - reach, px.y - reach, 2.0f * reach, 2.0f * reach}), near_);
+        std::optional<Port> best, other;
+        float away = reach, otherAway = reach;
         for (std::size_t n = near_.size(); n-- > 0;) {
             const std::uint32_t i = near_[n];
-            std::optional<Port> best;
-            float away = reach;
             for (const bool output : {false, true})
                 for (std::size_t k = 0; k < graph->sockets(i, output).size(); ++k) {
                     const Port port{i, std::uint32_t(k), output};
                     const Vec2 d = t.to_px(graph->at(port)) - px;
                     const float length = std::hypot(d.x, d.y);
-                    if (length <= away) away = length, best = port;
+                    const bool fits =
+                        !from || port == *from || (port.node != from->node && port.output != from->output);
+                    std::optional<Port>& kept = fits ? best : other;
+                    float& least = fits ? away : otherAway;
+                    if (length < least || (length == least && !kept)) least = length, kept = port;
                 }
-            if (best) return best;
-            if (graph->rects[i].contains(t.to_canvas(px))) return std::nullopt;  // it covers those under it
+            if (graph->rects[i].contains(t.to_canvas(px))) break;  // it covers those under it
         }
-        return std::nullopt;
+        return best ? best : other;
     }
 
     std::optional<std::uint32_t> wire_at(CanvasPoint p) const {
@@ -575,26 +585,32 @@ public:
                            painter.color(state.selected ? ColorRole::SelectedLine
                                          : state.hot    ? ColorRole::LineStrong
                                                         : ColorRole::Line),
-                           radius);
+                           radius, 1.0f);
 
         CanvasTextLook look;
         look.scales = true;
         look.font = FontStep::Body;
         look.color = state.off ? ColorRole::TextOff : state.selected ? ColorRole::OnSelected : ColorRole::Text;
-        look.maxWidth = float((n.badge.empty() ? r.w : r.w * 0.55) - 2.0 * kGraphPadding);
+        const bool shortBadge = n.badge.size() <= 2;  // "!": the title keeps the rest
+        const double badgeRoom = n.badge.empty() ? 0.0
+                                 : shortBadge    ? kShortBadge
+                                                 : std::max(0.0, r.w * 0.45 - kGraphPadding);
+        look.maxWidth = float(std::max(0.0, r.w - 2.0 * kGraphPadding - badgeRoom));
         line_of_text(painter, {r.x + kGraphPadding, r.y}, kGraphHeader, name(i), look);
         if (!n.badge.empty()) {
             CanvasTextLook badge = look;
-            badge.font = FontStep::Small;
+            badge.font = shortBadge ? FontStep::Body : FontStep::Small;
+            badge.bold = shortBadge;
             if (!state.selected) badge.color = n.outline ? *n.outline : ColorRole::TextDim;
             badge.align = render::UiTextAlign::End;
-            badge.maxWidth = float(std::max(0.0, r.w * 0.45 - kGraphPadding));
+            badge.maxWidth = float(badgeRoom);
             line_of_text(painter, {r.right() - kGraphPadding - badge.maxWidth, r.y}, kGraphHeader, n.badge, badge);
         }
 
         look.font = FontStep::Small;
         look.color = state.off ? ColorRole::TextOff : ColorRole::TextDim;
         look.maxWidth = float(std::max(0.0, r.w * 0.5 - kGraphPadding - 4.0));
+        const auto dragged = pending ? graph->port(pending->from) : std::nullopt;
         for (const bool output : {false, true}) {
             const std::vector<GraphSocket>& sockets = output ? n.outputs : n.inputs;
             look.align = output ? render::UiTextAlign::End : render::UiTextAlign::Start;
@@ -605,11 +621,20 @@ public:
                 if (hotSocket && *hotSocket == named)
                     painter.dot(at, (kDot + 3.0f) * zoom, painter.color(ColorRole::Text, 0.35f));
                 if (keyboard_socket() == named) painter.dot(at, (kDot + 4.0f) * zoom, painter.color(ColorRole::Focus));
-                painter.dot(at, kDot * zoom,
-                            painter.color(graph->used(port) ? ColorRole::Text : ColorRole::LineStrong));
+                const bool used = graph->used(port);
+                Color dot = sockets[k].color ? *sockets[k].color
+                                             : painter.color(used ? ColorRole::Text : ColorRole::LineStrong);
+                // While a wire is being dragged, the sockets it cannot reach are faded.
+                if (dragged && !(named == pending->from) && refusal(*dragged, port)) dot.a *= 0.25f;
+                painter.dot(at, kDot * zoom, dot);
+                // A socket that is not linked shows its colour as a ring.
+                if (sockets[k].color && !used) painter.dot(at, (kDot - 2.0f) * zoom, painter.color(ColorRole::Raised));
                 const double x = output ? r.x + r.w * 0.5 : r.x + kGraphPadding + 2.0;
-                line_of_text(painter, {x, at.y - kGraphRow * 0.5}, kGraphRow,
-                             sockets[k].name.empty() ? sockets[k].key : sockets[k].name, look);
+                CanvasTextLook label = look;
+                if (!output && sockets[k].field > 0.0)
+                    label.maxWidth = float(kGraphFieldAt - kGraphPadding - 4.0);  // the host's widget follows
+                line_of_text(painter, {x, at.y - row_height(n) * 0.5}, row_height(n),
+                             sockets[k].name.empty() ? sockets[k].key : sockets[k].name, label);
             }
         }
     }
@@ -640,9 +665,12 @@ public:
         for (const std::uint32_t w : seen) {
             if (hidden == w || chosen == w) continue;
             const Curve c = graph->curve(graph->wires[w]);
+            const Wire& wire = graph->wires[w];
             const std::optional<ColorRole>& role = graph->looks[w].color;
+            const std::optional<Color>& own = graph->socket({wire.from, wire.fromSocket, true}).color;
             const Color color = hot == w ? painter.color(ColorRole::Text)
                                 : role   ? painter.color(*role)
+                                : own    ? *own
                                          : painter.color(ColorRole::TextDim, 0.7f);
             if (zoom < kFarZoom && hot != w)
                 painter.line(c.a, c.d, color);
@@ -775,7 +803,7 @@ public:
         if (std::hypot(px.x - pending->pressed.x, px.y - pending->pressed.y) > 4.0f * scale) pending->moved = true;
         pending->over.reset();
         pending->why.clear();
-        const auto target = pending->moved ? socket_at(px) : std::nullopt;
+        const auto target = pending->moved ? socket_at(px, &*from) : std::nullopt;
         const bool back = target && pending->detached && !target->output &&
                           graph->nodes[target->node].key == pending->detached->toNode &&
                           graph->socket(*target).key == pending->detached->toSocket;
@@ -1167,14 +1195,14 @@ void report(Ui& ui, std::string_view key, const LeftOut& left) {
 
 double graph_node_height(const GraphNode& node) {
     const double rows = row_count(node), body = body_height(node);
-    double height = kGraphHeader + rows * kGraphRow;
+    double height = kGraphHeader + rows * row_height(node);
     if (body > 0.0) return height + body + kGraphPadding;
     return height + (rows > 0.0 ? kGraphPadding * 0.5 : kGraphPadding);
 }
 
 CanvasPoint graph_socket_at(const GraphNode& node, bool output, std::size_t index) {
     return {canvas_clean(node.at.x) + (output ? node_width(node) : 0.0),
-            canvas_clean(node.at.y) + kGraphHeader + (double(index) + 0.5) * kGraphRow};
+            canvas_clean(node.at.y) + kGraphHeader + (double(index) + 0.5) * row_height(node)};
 }
 
 // ---- Layout ----------------------------------------------------------------------------------------------------------
@@ -1312,7 +1340,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     graph.scale = scale;
     graph.minimap = props.minimap;
     graph.enabled = props.enabled;
-    canvas_sanitize(view, CanvasAxes::Locked, CanvasLimits{});
+    canvas_sanitize(view, CanvasAxes::Locked, props.limits);
     ui.note_work(graph.sync(props.model));
     report(ui, key, graph.graph->left);
 
@@ -1339,6 +1367,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     canvas.selection = &selection;
     canvas.grid = props.grid;
     canvas.snapGrid = props.snapGrid;
+    canvas.limits = props.limits;
     canvas.tool = &graph;
     canvas.underlay = [&](CanvasPainter& painter) { graph.underlay(painter); };
     canvas.overlay = [&](CanvasPainter& painter) { graph.overlay(painter); };
@@ -1346,11 +1375,25 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     canvas.accept = props.accept;
     canvas.placeholder = props.placeholder;
     canvas.tooltip = props.tooltip;
+    if (props.hoverTooltip && response.hovered && props.enabled) {
+        GraphHover hover;
+        if (graph.hotSocket) {
+            hover.socket = graph.hotSocket;
+            hover.node = graph.hotSocket->node;
+        } else if (graph.hotLink) {
+            hover.link = graph.hotLink;
+        } else if (const Vec2 px = response.pointer * scale; !graph.map().holds(px)) {
+            if (const auto under = graph.node_under(graph.transform().to_canvas(px)))
+                hover.node = graph.graph->nodes[*under].key;
+        }
+        if (hover.socket || hover.link || !hover.node.empty())
+            if (Text text = props.hoverTooltip(hover); !text.empty()) canvas.tooltip = std::move(text);
+    }
     canvas.enabled = props.enabled;
     canvas.reason = props.reason;
     canvas.shown = props.shown;
     canvas.layout = props.layout;
-    if (props.body) {
+    if (props.body || props.field) {
         canvas.content = [&](Ui& inside, const CanvasTransform& t) {
             if (view.zoomX < kBodyZoom || !(graph.size.x > 0.0f)) return;
             // Kept: a body may change the host's graph, and the next build reads it.
@@ -1358,24 +1401,42 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
             std::vector<std::uint32_t> seen, over;
             held->nodeBoxes.query(t.to_canvas(Rect{0.0f, 0.0f, graph.size.x, graph.size.y}), seen);
             const Minimap map = graph.map();
-            for (const std::uint32_t i : seen) {
-                const GraphNode& node = held->nodes[i];
-                if (node.body <= 0.0) continue;
-                const CanvasRect area = body_rect(node, held->rects[i]);
-                // Widgets are over the whole picture: not under a node or the minimap that is over this one.
+            // A box of the host's widgets over `area` of node `i`; false when something is over that place. Widgets are
+            // over the whole picture: not under a node or the minimap that is over this one.
+            const auto open_over = [&](std::uint32_t i, const CanvasRect& area, const std::string& boxKey) {
                 over.clear();
                 held->nodeBoxes.query(area, over);
-                if (!over.empty() && over.back() > i) continue;
+                if (!over.empty() && over.back() > i) return false;
                 const Rect px = t.to_px(area);
                 if (map.area.w > 0.0f && px.x < map.area.x + map.area.w && map.area.x < px.x + px.w &&
                     px.y < map.area.y + map.area.h && map.area.y < px.y + px.h)
-                    continue;
+                    return false;
                 NodeDesc box;
                 box.placed = Placed{{px.x, px.y}, float(view.zoomX)};
                 box.layout.width = float(area.w);
                 box.layout.height = float(area.h);
                 box.layout.gap = Space::X4;
-                inside.open("body-" + menus::escaped_key(node.key), box);
+                inside.open(boxKey, box);
+                return true;
+            };
+            for (const std::uint32_t i : seen) {
+                const GraphNode& node = held->nodes[i];
+                const CanvasRect& r = held->rects[i];
+                if (props.field) {
+                    for (std::size_t k = 0; k < node.inputs.size(); ++k) {
+                        const GraphSocket& socket = node.inputs[k];
+                        if (!(socket.field > 0.0)) continue;
+                        const double row = row_height(node);
+                        const CanvasRect area{r.x + kGraphFieldAt, r.y + kGraphHeader + double(k) * row, socket.field,
+                                              row};
+                        if (!open_over(i, area, "field-" + menus::escaped_key(node.key + "/" + socket.key))) continue;
+                        props.field(inside, node.key, socket.key);
+                        inside.close();
+                        ++result.fields;
+                    }
+                }
+                if (!props.body || node.body <= 0.0) continue;
+                if (!open_over(i, body_rect(node, r), "body-" + menus::escaped_key(node.key))) continue;
                 props.body(inside, node.key);
                 inside.close();
                 ++result.bodies;
@@ -1412,7 +1473,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     result.selectedLink = graph.selected;
     graph.out = nullptr;
     // The callbacks ran after the graph was read: show what they did with it.
-    if (props.model && props.body && graph.sync(props.model) > 0) ui.invalidate();
+    if (props.model && (props.body || props.field) && graph.sync(props.model) > 0) ui.invalidate();
     return result;
 }
 

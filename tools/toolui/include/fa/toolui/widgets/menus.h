@@ -277,6 +277,9 @@ struct PopoverProps {
     Side side = Side::Below;
     Align align = Align::Start;
     Layout layout;
+    // At this rectangle (pixels of the framebuffer: where the pointer was) instead of next to the anchor, which still
+    // says whose it is.
+    std::optional<Rect> at;
 };
 PopoverResult popover_begin(Ui& ui, std::string_view key, const PopoverProps& props);
 void popover_end(Ui& ui, const PopoverResult& result);

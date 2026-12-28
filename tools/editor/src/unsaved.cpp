@@ -43,8 +43,8 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
     if (has_unsaved_world_map())
         out.push_back({"World map '" + worldMap_.openPath + "' has unsaved strokes.",
                        [this] { return worldmap_save(); }, [this] { worldMap_ = WorldMapUi{}; }});
-    if (graph_.model && graph_.model->dirty())
-        out.push_back({"Graph material '" + graph_.model->path() + "' has unsaved changes.",
+    if (graph_ && graph_->dirty())
+        out.push_back({"Graph material '" + graph_->path() + "' has unsaved changes.",
                        [this] { return save_unsaved_graph(); }, [this] { graph_close_document(); }});
     if (platformSettings_.loaded() && platformSettings_.dirty())
         out.push_back({"Platform settings have unsaved changes.", [this] { return save_unsaved_platform_settings(); },
@@ -60,7 +60,7 @@ bool Editor::has_unsaved_work() { return !unsaved_things().empty(); }
 // The Graph panel asks before it replaces a file that changed on disk or a snippet edited by hand. A save from a dialog over the
 // whole editor cannot ask that too: it fails, and says where to answer.
 bool Editor::save_unsaved_graph() {
-    GraphModel& m = *graph_.model;
+    GraphModel& m = *graph_;
     const std::string path = m.path();
     const GraphSaveOutcome out = m.save(false, false);
     if (out.ok) {
