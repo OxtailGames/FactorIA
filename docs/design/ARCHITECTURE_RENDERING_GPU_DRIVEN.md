@@ -1,9 +1,9 @@
 # FactorIA architecture: what GPU-driven drawing stands on
 
 Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every page; the GPU interface page is
-[ARCHITECTURE_RENDERING_GPU.md](ARCHITECTURE_RENDERING_GPU.md)). Two pieces that let the GPU decide what is drawn:
-draws whose arguments it wrote, and shared vertex and index buffers so that one bound pair serves many meshes. The
-renderer draws nothing through indirect draws yet, and uses the shared buffers only when asked (below).
+[ARCHITECTURE_RENDERING_GPU.md](ARCHITECTURE_RENDERING_GPU.md)). Two pieces that let the GPU decide what is drawn
+(draws whose arguments it wrote, and shared vertex and index buffers so that one bound pair serves many meshes) and
+the path that uses them, `render.gpuDriven` (off by default; below).
 
 ## Indirect draws and dispatches
 
@@ -54,8 +54,8 @@ a GPU buffer, keeps vertices and 32-bit indices in separate pages, and returns f
 
 ### Which meshes use it
 
-`Renderer::set_geometry_pool(on)` is an engine-internal switch, off by default and not a project setting; changing it
-loads the meshes again. `geometry_pool_stats()` reports meshes, pages, bytes used, waiting and reserved, and the largest
+`Renderer::set_geometry_pool(on)` is an engine-internal switch, off by default and not a project setting
+(`render.gpuDriven` turns it on); changing it loads the meshes again. `geometry_pool_stats()` reports meshes, pages, bytes used, waiting and reserved, and the largest
 free range.
 
 With it on, the parts of static opaque triangle meshes go to the pool. These keep buffers of their own: skinned meshes,
@@ -68,3 +68,51 @@ the vertex buffer. Every draw binds `sm.vb` at `vertex_offset()` and keeps indic
 binds beside it (second UV set, second colour, wind) start at their own 0. A draw that used the pool's `baseVertex`
 instead, as an indirect draw over many meshes would, would read those streams from the wrong element: it must be limited
 to parts without them, or have them in the pool too.
+
+## The GPU-driven path (`render.gpuDriven`)
+
+factoria.json `"render": {"gpuDriven": true}` (`Renderer::set_gpu_driven`, off by default). Code:
+`engine/render/src/renderer_gpu_scene.{h,cpp}` and `shaders/gpu_cull.glsl`. The picture is the one of the CPU path;
+`render.supports gpuDriven` says whether the open GPU has it, and `game.render_stats` has `gpuDriven {instances,
+visible, draws}` while it draws. Off, nothing is allocated or dispatched.
+
+**Records.** Each entity the path takes has a record of 128 bytes in a buffer that stays on the GPU: the matrix, the
+previous frame's matrix, the world box, the chain of levels and the tint. The CPU compares each held MeshRenderer and
+its drawn matrix with the record every frame (on the render job threads) and writes only the records that changed; an
+entity destroyed, hidden or no longer eligible leaves in the same frame. A still scene writes no record and allocates
+nothing. A rebase of the floating origin moves every matrix, so it writes every record once. A change of a
+MeshRenderer other than `tint` makes the record anew, so that frame has no motion vector for it.
+
+**Buckets.** Records whose MeshRenderer differs in nothing but `tint` share a variant; a bucket is one level of one
+variant and winding, with one indirect draw for each part of its mesh. The CPU sizes the buckets (capacity in powers of
+two) and the GPU fills the instance counts. A change of a material parameter does not rebuild them. The mesh shaders are
+those of the CPU path: the kernel writes the same 64-byte instance rows.
+
+**Culling.** One dispatch for a camera: each record picks its level by the rule of `engine/scene/src/lod.cpp`, is
+tested against the camera and against every shadow map (a local light also by its range), and appends a row to the
+lists it is in. Order inside a bucket is the GPU's, not the scene's. A record has no occlusion test: `Occluder`s,
+areas and portals do not cull it. A bucket is drawn in every view it can cast into, also when no row passed, so
+`drawCalls` follows the materials and the views, not the meshes.
+
+**The CPU path keeps**, in the same frame and in its usual order:
+
+| Left out | Why |
+| --- | --- |
+| blended, `transmission`, `subsurface` | drawn in order or in a pass of their own |
+| skinned, morph targets, runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | vertices of their own, or new each frame: not in the pool |
+| meshes with a second UV set, second colour or wind stream; lightmapped meshes | the stream starts at 0, the pool's vertices do not |
+| custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values | the box does not bound the vertices, or the row carries other values |
+| `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |
+| `lodCrossFade` above 0 with `lods`, four or more `lods`, HLOD groups and proxies, streaming proxies | two levels at once, or chosen for a group |
+| lit by probes or reflections chosen per mesh, render-target textures, virtual textures | per-mesh values |
+| highlighted or flashing, `Shells`, `Crowd` | drawn apart |
+
+**The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, with ray
+tracing on (or `softwareRays`), with virtual textures, virtual shadow maps, a `LodGroup`, a `ReflectionProbe` or
+`RealtimeGI`, in a render debug view, or when a camera has a tag mask or is a studio camera. Records end at 262,144,
+variants at 512 and rows of one view at 524,288: what does not fit is drawn by the CPU.
+
+**What reads the list of visible meshes** works from an estimate that costs little: `meshes`, `meshesCulled`,
+`shadowCasters` and `triangles` are counted by the GPU and read back a few frames later; texture streaming asks, for
+each variant, as for one mesh of its biggest record's scale spread over all of them (never a blurrier mip than one of
+them needs); the shadow cascades are fitted to the boxes of all casters and receivers.

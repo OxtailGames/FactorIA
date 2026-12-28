@@ -125,9 +125,9 @@ struct GpuScene::Job {
     Store rows, prevs, args, state, views;
     std::uint64_t used = 0;  // frameSerial
     std::uint32_t viewCount = 0, rowsPerView = 0, argsPerView = 0;
-    std::uint64_t layout = 0;           // the one `zero` was made for
+    std::uint64_t layout = 0;  // the one `zero` was made for
     std::uint32_t zeroViews = 0;
-    std::vector<std::uint32_t> zero;    // the arguments with every instanceCount at 0
+    std::vector<std::uint32_t> zero;  // the arguments with every instanceCount at 0
     gpu::ReadTicket ticket{};
     std::uint64_t ticketLayout = 0;
     bool reading = false, counted = false;
@@ -317,8 +317,8 @@ void GpuScene::place(Slot& slot, const Mat4& model) {
     Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     for (const SubMesh& p : mesh.parts)
         for (int c = 0; c < 8; ++c) {
-            const Vec3 w = model.transform_point(Vec3{(c & 1) ? p.bmax.x : p.bmin.x, (c & 2) ? p.bmax.y : p.bmin.y,
-                                                      (c & 4) ? p.bmax.z : p.bmin.z});
+            const Vec3 w = model.transform_point(
+                Vec3{(c & 1) ? p.bmax.x : p.bmin.x, (c & 2) ? p.bmax.y : p.bmin.y, (c & 4) ? p.bmax.z : p.bmin.z});
             lo = min(lo, w);
             hi = max(hi, w);
         }
@@ -451,7 +451,8 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     }
     for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
     std::uint32_t index = 0;
-    while (index < variants_.size() && (variants_[index].live || variants_[index].users[0] || variants_[index].users[1]))
+    while (index < variants_.size() &&
+           (variants_[index].live || variants_[index].users[0] || variants_[index].users[1]))
         ++index;
     if (index >= kMaxVariants) return kNone;
     v.live = true;
@@ -589,8 +590,8 @@ bool GpuScene::prepare(Gpu& gpu) {
     gpu::Device& device = *g.device;
     if (!g.shaderTried) {
         g.shaderTried = true;
-        g.shader = make_shader(device, gpu::generated_shader_desc(device, gpu_cull_gpu_cull_shader_desc),
-                               "gpu_cull_gpu_cull");
+        g.shader =
+            make_shader(device, gpu::generated_shader_desc(device, gpu_cull_gpu_cull_shader_desc), "gpu_cull_gpu_cull");
     }
     if (g.failed || !g.shader.id || device.state(g.shader) != gpu::ResourceState::Valid) return false;
     return gpu.compute_pipeline(g.shader).id != 0;
@@ -685,8 +686,7 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
         }
         g.chains.fit(device, chains.size() * sizeof(GpuChain), usage, "gpu-scene-chains", failed);
         g.buckets.fit(device, buckets.size() * sizeof(GpuBucket), usage, "gpu-scene-buckets", failed);
-        if (failed ||
-            !g.copy(gpu, frameSerial, chains.data(), chains.size() * sizeof(GpuChain), g.chains.buffer, 0) ||
+        if (failed || !g.copy(gpu, frameSerial, chains.data(), chains.size() * sizeof(GpuChain), g.chains.buffer, 0) ||
             !g.copy(gpu, frameSerial, buckets.data(), buckets.size() * sizeof(GpuBucket), g.buckets.buffer, 0))
             return false;
         g.layout = layoutVersion_;
@@ -952,7 +952,8 @@ void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewH
         span.lo = min(span.lo, s.lo);
         span.hi = max(span.hi, s.hi);
         for (int c = 0; c < 3; ++c)
-            span.scale = std::max(span.scale, length(Vec3{s.model.m[c * 4], s.model.m[c * 4 + 1], s.model.m[c * 4 + 2]}));
+            span.scale =
+                std::max(span.scale, length(Vec3{s.model.m[c * 4], s.model.m[c * 4 + 1], s.model.m[c * 4 + 2]}));
     }
     for (std::size_t i = 0; i < variants_.size(); ++i) {
         const Span& span = spans[i];
@@ -981,12 +982,12 @@ bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b) {
            a.color == b.color && a.metallic == b.metallic && a.roughness == b.roughness && a.emissive == b.emissive &&
            a.emissiveStrength == b.emissiveStrength && a.unlit == b.unlit && a.castShadows == b.castShadows &&
            a.receiveShadows == b.receiveShadows && a.uvScale == b.uvScale && a.material == b.material &&
-           a.materialParams == b.materialParams && a.materialColors == b.materialColors &&
-           a.materials == b.materials && a.lods == b.lods && a.instances == b.instances &&
-           a.instanceBounds == b.instanceBounds && a.lightmapScale == b.lightmapScale &&
-           a.contributeGI == b.contributeGI && a.receiveGI == b.receiveGI && a.probeAnchor == b.probeAnchor &&
-           a.clearcoat == b.clearcoat && a.clearcoatRoughness == b.clearcoatRoughness &&
-           a.sheenColor == b.sheenColor && a.sheenRoughness == b.sheenRoughness && a.anisotropy == b.anisotropy &&
+           a.materialParams == b.materialParams && a.materialColors == b.materialColors && a.materials == b.materials &&
+           a.lods == b.lods && a.instances == b.instances && a.instanceBounds == b.instanceBounds &&
+           a.lightmapScale == b.lightmapScale && a.contributeGI == b.contributeGI && a.receiveGI == b.receiveGI &&
+           a.probeAnchor == b.probeAnchor && a.clearcoat == b.clearcoat &&
+           a.clearcoatRoughness == b.clearcoatRoughness && a.sheenColor == b.sheenColor &&
+           a.sheenRoughness == b.sheenRoughness && a.anisotropy == b.anisotropy &&
            a.anisotropyRotation == b.anisotropyRotation && a.hair == b.hair && a.hairShift == b.hairShift &&
            a.hairSecondaryShift == b.hairSecondaryShift && a.hairSecondaryColor == b.hairSecondaryColor &&
            a.hairWrap == b.hairWrap && a.hairFlowMap == b.hairFlowMap && a.leafTransmission == b.leafTransmission &&

@@ -108,8 +108,8 @@ Scene build_scene(World& w) {
         ++s.records;
     }
     for (int i = 0; i < 6; ++i) {  // one variant at three levels
-        const Entity e = add_mesh(w, "cube", {-4.0f + float(i) * 1.6f, 0.9f, 3.0f - float(i) * 2.5f},
-                                  Color::hex(0xc0c040), 0.9f);
+        const Entity e =
+            add_mesh(w, "cube", {-4.0f + float(i) * 1.6f, 0.9f, 3.0f - float(i) * 2.5f}, Color::hex(0xc0c040), 0.9f);
         auto& mr = *w.get<MeshRenderer>(e);
         mr.lods = Json::parse(R"([{"mesh":"sphere","distance":11},{"mesh":"cylinder","distance":15}])");
         ++s.records;
@@ -319,7 +319,8 @@ TEST_CASE("gpu scene: what changes in the world changes in the same frame") {
         for (int i = 130; i < 140; ++i) w.set_parent(s.cubes[std::size_t(i)], parent);
     });
     live("added", [&] {
-        for (int i = 0; i < 30; ++i) add_mesh(w, "cylinder", {float(i) * 0.5f - 7.5f, 1.5f, 1.0f}, Color::white(), 0.4f);
+        for (int i = 0; i < 30; ++i)
+            add_mesh(w, "cylinder", {float(i) * 0.5f - 7.5f, 1.5f, 1.0f}, Color::white(), 0.4f);
     });
     live("the camera turns around", [&] { w.get<Transform>(s.camera)->rotation = {-28, 180, 0}; });
     live("and back", [&] { w.get<Transform>(s.camera)->rotation = {-28, 0, 0}; });

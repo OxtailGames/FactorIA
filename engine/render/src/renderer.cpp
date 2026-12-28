@@ -117,6 +117,8 @@ Json RenderStats::to_json() const {
         out["rtCustomMaterialsDropped"] = rtCustomMaterialsDropped;
         out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
     }
+    if (gpuInstances > 0)  // render.gpuDriven at work: any other frame answers as before
+        out["gpuDriven"] = Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"draws", gpuDraws}};
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -2936,14 +2938,13 @@ void Renderer::Impl::render(World& world, float dt) {
         // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
         // every camera draws the same records, and nothing else reads the list of meshes in their place.
         const gpu::Features features = gpu.device().features();
-        bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView && !assets->accel_input() &&
-                          debugView == DebugView::None && !assets->virtual_textures().any() &&
+        bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView &&
+                          !assets->accel_input() && debugView == DebugView::None && !assets->virtual_textures().any() &&
                           world.settings().shadowMethod != ShadowMethod::Virtual &&
                           world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
                           !world.any<ReflectionProbe>() && !world.any<RealtimeGI>();
         for (const Frame& f : frames) gpuScene3d = gpuScene3d && (!f.wantWorld || (f.mask.empty() && !f.cam.studio));
-        for (const auto& v : viewFrames)
-            gpuScene3d = gpuScene3d && (v.second.mask.empty() && !v.second.cam.studio);
+        for (const auto& v : viewFrames) gpuScene3d = gpuScene3d && (v.second.mask.empty() && !v.second.cam.studio);
         gpuScene3d = gpuScene3d && gpuScene.prepare(gpu);
         if (!gpuScene3d && !gpuScene.empty()) gpuScene.reset(gpu);
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,

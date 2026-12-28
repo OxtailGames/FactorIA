@@ -145,6 +145,27 @@ TEST_CASE("gpu backend: render.asyncCompute and render.multiThreadRecording load
     CHECK((b.error().message + " " + b.error().hint).find("/render/asyncCompute") != std::string::npos);
 }
 
+TEST_CASE("gpu backend: render.gpuDriven is off unless asked, round-trips and teaches when wrong") {
+    TempProject plain("driven-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK_FALSE(s->renderGpuDriven);
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject on("driven-on", R"(, "render": { "gpuDriven": true })");
+    auto t = load_project(on.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderGpuDriven);
+    CHECK(t->to_json()["render"]["gpuDriven"] == true);
+    t->renderGpuDriven = false;
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject bad("driven-bad", R"(, "render": { "gpuDriven": 1 })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    CHECK((b.error().message + " " + b.error().hint).find("/render/gpuDriven") != std::string::npos);
+}
+
 TEST_CASE(
     "gpu backend: choose_gpu_backend orders EngineConfig, the variable and the project, and warns for a missing one") {
     // Nothing asked: auto, no warning.

@@ -7051,8 +7051,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 b.vertexBuffers[0] = part.vb;
                 b.vertexBufferOffsets[0] = part.vertex_offset();
                 b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
-                b.vertexBufferOffsets[1] =
-                    int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
                 if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
                 if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
@@ -8668,9 +8667,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBufferOffsets[0] = part.vertex_offset();
                         b.vertexBuffers[1] = batch.gpu ? culled.rows : doubled ? ctx.stereoInst : mainInst;
-                        b.vertexBufferOffsets[1] =
-                            batch.gpu ? int(culled.rowOffset)
-                                      : int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
+                        b.vertexBufferOffsets[1] = batch.gpu
+                                                       ? int(culled.rowOffset)
+                                                       : int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
                         if (skinned) b.vertexBuffers[2] = part.skinVb;
                         if (pd.mat)
                             bind_extras(b, *pd.mat, part, doubled ? ctx.stereoExtra : ctx.mainExtra,

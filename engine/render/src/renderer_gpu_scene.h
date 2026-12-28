@@ -61,7 +61,7 @@ struct GpuDrawSlice {
 class GpuScene {
 public:
     static constexpr std::uint32_t kMaxSlots = 1u << 18;
-    static constexpr std::uint32_t kMaxVariants = 512;  // distinct MeshRenderer contents (tint aside)
+    static constexpr std::uint32_t kMaxVariants = 512;   // distinct MeshRenderer contents (tint aside)
     static constexpr std::uint32_t kMaxRows = 1u << 19;  // instance rows of one view, over every bucket and level
     static constexpr int kLevels = 4;
     static constexpr std::uint64_t kJobFrames = 120;  // a camera not drawn for this long gives its lists back
@@ -129,7 +129,7 @@ private:
         std::uint32_t users[2]{};  // records, by winding (1 = mirrored)
     };
     struct Slot {
-        Entity entity;  // null: free
+        Entity entity;                     // null: free
         const MeshRenderer* mr = nullptr;  // of this build
         std::uint32_t variant = 0;
         std::uint32_t generation = 0;
@@ -147,7 +147,7 @@ private:
     };
 
     void release(std::uint32_t s);
-    void touch(std::uint32_t s);   // dirty
+    void touch(std::uint32_t s);  // dirty
     void place(Slot& slot, const Mat4& model);
     std::uint32_t variant_for(const SceneMesh& sm);
     bool eligible(const SceneMesh& sm) const;
