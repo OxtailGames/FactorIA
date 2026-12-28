@@ -35,14 +35,14 @@ struct VehiclePanelState {
     std::uint64_t sample = 0;
     std::uint64_t sampled = 0;  // recording->total() at the last move
     double sampledAt = -1.0;
-    bool refused = false;  // the selected vehicle could not be recorded
+    bool refused = false;   // the selected vehicle could not be recorded
     float seconds = 10.0f;  // the window of the graphs
     int wheelChannel = 0;
-    std::string tyreWheel;  // id of the wheel whose tyre curves are shown; empty: the first
+    std::string tyreWheel;                      // id of the wheel whose tyre curves are shown; empty: the first
     std::map<std::string, VehicleEdits> edits;  // made while playing and not applied yet, by scene; never an empty one
     Json report;                                // of reportOf, in reportScene
     std::string reportOf, reportScene;
-    EditGesture typed;          // a tuned number being dragged or typed
+    EditGesture typed;                                // a tuned number being dragged or typed
     std::map<std::string, VehicleEdits> typedBefore;  // the kept changes as they were when it began
     std::vector<Json> typedStart;                     // the writes that put back what it changed
 };
@@ -60,16 +60,17 @@ struct VehicleHost {
     bool playing = false;
     std::string scene;       // the open one
     std::string worldScene;  // the one the world is in (a game may change it)
-    std::string id;     // the vehicle's entity
+    std::string id;          // the vehicle's entity
     const Vehicle* vehicle = nullptr;
-    const VehicleLayout* layout = nullptr;  // null: it has no wheels
-    std::vector<VehicleWheelRef> wheels;    // of the layout, in its order
+    const VehicleLayout* layout = nullptr;        // null: it has no wheels
+    std::vector<VehicleWheelRef> wheels;          // of the layout, in its order
     const VehicleRecording* recording = nullptr;  // of this vehicle
     std::uint64_t revision = 0;                   // moves when the vehicle or a wheel of it may be another
     std::function<Json(const std::string& id, const char* component)> component;
     std::function<std::string(const std::string& id)> nameOf;  // "" for an entity that is gone
     // One value of the Vehicle, or of the Wheel of every id: one undo step until tuneEnd.
-    std::function<void(const std::vector<std::string>& ids, const char* component, const char* field, float value)> tune;
+    std::function<void(const std::vector<std::string>& ids, const char* component, const char* field, float value)>
+        tune;
     std::function<void(bool cancel)> tuneEnd;
     std::function<void()> apply, check;
     std::function<void(const std::string& scene)> discard;

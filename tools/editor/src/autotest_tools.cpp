@@ -334,7 +334,6 @@ void Editor::at_build_tools_script() {
             tilemap_ = TilemapUi{};    // the tilemap tool is not carried over either
             spline_ = SplineUi{};      // section SP: the spline tool is not carried over
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
-            showSoftTool_ = false;
             worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
             showWorldMap_ = false;
             voxel_forget_panel();  // the Voxel panel's document and stroke are not carried over

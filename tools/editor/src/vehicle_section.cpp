@@ -179,16 +179,14 @@ void VehicleSection::declare_changes(toolui::Ui& ui, const VehicleHost& host) {
                                               ? std::format("{:g}", std::round(f.value.get<double>() * 1000.0) / 1000.0)
                                               : f.value.dump();
                 ui.keyed(std::format("f{}", i));
-                panel_note(ui, "line",
-                           literal_text(std::format("{}: {}.{} = {}", of.empty() ? f.id : of, f.component, f.field,
-                                                    value)));
+                panel_note(
+                    ui, "line",
+                    literal_text(std::format("{}: {}.{} = {}", of.empty() ? f.id : of, f.component, f.field, value)));
                 ui.close();
             }
-            if (count > listed)
-                panel_note(ui, "more", Text("editor.vehicle.more"_k, Json{{"count", count - listed}}));
+            if (count > listed) panel_note(ui, "more", Text("editor.vehicle.more"_k, Json{{"count", count - listed}}));
         } else {
-            panel_note(ui, "note",
-                       Text("editor.vehicle.changedElsewhere"_k, Json{{"count", count}, {"scene", scene}}));
+            panel_note(ui, "note", Text("editor.vehicle.changedElsewhere"_k, Json{{"count", count}, {"scene", scene}}));
         }
         if (discarding_ == scene) {
             panel_note(ui, "ask", Text("editor.vehicle.forgetAsk"_k, Json{{"count", count}}), true);
@@ -278,8 +276,8 @@ void VehicleSection::declare_graphs(toolui::Ui& ui, const VehicleHost& host) {
     }
     tool_row(ui, "windowRow", "editor.vehicle.window"_k);
     tool_mark(ui, host.named, "veh:window", "window");
-    if (tool_slider(ui, "window", "editor.vehicle.window"_k, s.seconds, 2.0f,
-                    static_cast<float>(kVehicleRecordSeconds), 1.0f, 0, "editor.vehicle.windowTip"_k))
+    if (tool_slider(ui, "window", "editor.vehicle.window"_k, s.seconds, 2.0f, static_cast<float>(kVehicleRecordSeconds),
+                    1.0f, 0, "editor.vehicle.windowTip"_k))
         ui.invalidate();
     ui.close();
     s.wheelChannel = std::clamp(s.wheelChannel, 0, 3);
@@ -337,8 +335,7 @@ void VehicleSection::declare_graphs(toolui::Ui& ui, const VehicleHost& host) {
     const std::string node = host.named ? ui.child_id("channel") : std::string();
     const toolui::DropDownResult r = toolui::drop_down(ui, "channel", pick);
     if (r.open && host.named)
-        for (const char* key : kKeys)
-            host.named(std::string("veh:wheelgraph:") + key, node + ".list/rows/o:" + key);
+        for (const char* key : kKeys) host.named(std::string("veh:wheelgraph:") + key, node + ".list/rows/o:" + key);
     ui.close();
     if (r.changed && r.value.size() == 1) {
         s.wheelChannel = std::clamp(r.value[0] - '0', 0, 3);
@@ -434,8 +431,8 @@ void VehicleSection::declare_wheels(toolui::Ui& ui, const VehicleHost& host) {
             const Vec2 dot{centre.x + used.x * radius, centre.y - used.y * radius};
             const float magnitude = std::sqrt(used.x * used.x + used.y * used.y);
             const Color dotColor = painter.color(magnitude > 0.95f  ? ColorRole::Danger
-                                                         : magnitude > 0.7f ? ColorRole::Selected
-                                                                            : ColorRole::Ok);
+                                                 : magnitude > 0.7f ? ColorRole::Selected
+                                                                    : ColorRole::Ok);
             painter.px_line(centre, dot, dotColor, 2.0f);
             painter.px_dot(dot, 4.0f, dotColor);
             const float side = lw.centre.x < 0 ? -1.0f : 1.0f;
@@ -595,8 +592,7 @@ void VehicleSection::declare_tune(toolui::Ui& ui, const VehicleHost& host) {
         const toolui::NumberFieldResult r = toolui::number_field(ui, "value", props);
         ui.close();
         if (r.changed && std::isfinite(r.value))
-            host.tune(ids, f.component, f.field,
-                      static_cast<float>(std::clamp(r.value, props.min, props.max)));
+            host.tune(ids, f.component, f.field, static_cast<float>(std::clamp(r.value, props.min, props.max)));
         if ((r.committed || r.cancelled) && host.tuneEnd) host.tuneEnd(r.cancelled);
     };
     heading(ui, "chassis", "editor.vehicle.chassis"_k);
@@ -687,8 +683,7 @@ void VehicleSection::declare_report(toolui::Ui& ui, const VehicleHost& host) {
     if (const auto corner = measured->find("cornering"); corner != measured->end() && corner->is_object()) {
         number(*corner, "maxLateralG", "cornering", "editor.vehicle.cornering"_k, 2);
         const std::string balance = json_text(*corner, "balance");
-        if (!balance.empty())
-            panel_note(ui, "balance", Text("editor.vehicle.balance"_k, Json{{"value", balance}}));
+        if (!balance.empty()) panel_note(ui, "balance", Text("editor.vehicle.balance"_k, Json{{"value", balance}}));
     }
 }
 

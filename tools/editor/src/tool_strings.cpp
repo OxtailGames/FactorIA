@@ -260,6 +260,20 @@ const Json& tool_section_strings() {
         "more": "And {count} more.",
         "autorig": "Auto-rig...",
         "autorigTip": "Opens the Animation panel at Auto-rig: a rig prefab from a folder of part pictures."
+    }, "softbody": {
+        "title": "Soft body tool",
+        "about": "Edit the points of the selected SoftBody2D's outline in the viewport (P turns it on and off)",
+        "playing": "Stop the game to edit the outline: the tool changes the scene.",
+        "editing": "Edit points in the viewport (P)",
+        "editingTip": "On: the viewport's clicks on the outline move its points. Off (or W / E / R / Q): the gizmos move the whole entity.",
+        "armed": "The tool is on: drag points in the viewport. Esc lets go of the point, then leaves.",
+        "shape": "Shape: {shape}, {points} points",
+        "help": "Drag a point to move it, Ctrl+click an edge to add one, Delete removes the picked one.",
+        "firstEdit": "The first edit turns this shape into a polygon.",
+        "delete": "Delete point",
+        "deleteTip": "Removes the picked point (Delete).",
+        "alpha": "Outline from sprite alpha",
+        "alphaTip": "Replaces the outline with one traced around the opaque pixels of the Sprite (softbody.outline_from_sprite). Undo gets the old one back."
     }, "vehicle": {
         "title": "Vehicle",
         "about": "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the vehicle",

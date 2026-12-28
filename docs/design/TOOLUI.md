@@ -499,7 +499,6 @@ panel that is ported, comes or goes changes both.
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
 | Model paint | ImGui panel | right panel, with the selection |
-| Soft body tool | ImGui panel | right panel, with the selection |
 | Devices | ImGui panel | try and publish |
 | Export | ImGui window | try and publish |
 | Play sessions | ImGui window | try and publish |
@@ -524,5 +523,6 @@ panel that is ported, comes or goes changes both.
 | Spline tool | toolkit view | Inspector |
 | Bone tools | toolkit view | Inspector |
 | Vehicle tool | toolkit view | Inspector |
+| Soft body tool | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 31 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 32 of the 55.

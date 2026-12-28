@@ -3005,7 +3005,6 @@ void Editor::build_ui() {
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         if (showScenePaint_) draw_scene_paint_panel();
         update_tool_sections();
-        if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {

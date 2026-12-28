@@ -35,7 +35,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
             &showMusic_,         &showModeler_,   &showParticle_,  &showLevelGen_, &showPostFx_,   &showGraph_,
             &showSceneSettings_, &showLightmap_,  &showCells_,     &showGraphics_, &showTimeline_, &showDialogue_,
             &showTable_,         &showDressup_,   &showWorldMap_,  &showVoxel_,    &showLevel_,    &showScenePaint_,
-            &showSoftTool_,      &showDevices_};
+            &showDevices_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -71,8 +71,6 @@ void Editor::panel_closed(std::size_t panel) {
         graphicsSupportStale_ = true;  // opening it again asks the renderer again
     } else if (id == "music") {
         if (music_.preview && music_.preview->playing()) music_.preview->stop();
-    } else if (id == "softTool") {
-        soft_tool_end_drag(false);
     } else if (id == "voxel") {
         voxel_idle();  // a stroke never outlives the panel it was drawn in
     } else if (id == "level") {

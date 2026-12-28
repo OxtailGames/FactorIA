@@ -286,8 +286,8 @@ tilemap brushes, then the **spline tool** (Panels > Spline tool, a [section of t
 is on while "Edit points in the viewport" is ticked, the Inspector is shown and the selected entity has a `Spline`; **P** turns it
 off and on with the mouse over the viewport, and **W, E, R or Q** turn it off so the gizmos move the whole entity (the same
 key then sets the gizmo mode). With nothing selected, or an entity with no `Spline`, the gizmos work as always. The
-**soft body tool** (Panels > Soft body tool: the points of a `SoftBody2D`'s outline) takes and gives back the viewport the
-same way ([In the editor](SOFT_BODIES_2D.md#in-the-editor)).
+**soft body tool** (Panels > Soft body tool, a section of the Inspector: the points of a `SoftBody2D`'s outline) takes and
+gives back the viewport the same way ([In the editor](SOFT_BODIES_2D.md#in-the-editor)).
 
 ## Hierarchy and Inspector
 

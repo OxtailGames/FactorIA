@@ -1535,11 +1535,12 @@ public:
     bool spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err);
     std::string spline_edit_key(const std::string& id, const char* what);
     SplineUi spline_;
-    // Soft body tool (soft_body_tool.cpp; Panels > Soft body tool): move, add and remove the points of the selected SoftBody2D's
+    // Soft body tool (soft_body_tool.cpp; a section of the Inspector): move, add and remove the points of the selected SoftBody2D's
     // outline in the viewport. Every change is a scene.set_component through edit_command (one gesture, one undo step).
-    void draw_soft_tool_panel();
-    bool
-    soft_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selection has a SoftBody2D
+    void declare_soft_body_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void set_soft_editing(bool on);
+    void soft_tool_from_sprite(const std::string& id);
+    bool soft_tool_active();  // the tool is on, play is stopped and the selection has a SoftBody2D
     bool soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void soft_tool_keys();  // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
@@ -2265,8 +2266,7 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false,
-         showSoftTool_ = false;
+    bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;
     bool showDressup_ = false;

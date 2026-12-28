@@ -16,6 +16,7 @@
 #include "foliage_section.h"
 #include "painter_pictures.h"
 #include "review_loader.h"
+#include "soft_body_section.h"
 #include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
@@ -24,10 +25,11 @@
 namespace fa::editor {
 
 // Vehicle has no tool to arm: its section only shows and tunes, and works in play too.
-enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone, Vehicle };
-inline constexpr std::size_t kToolKinds = 6;
-inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{
-    ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap, ToolKind::Spline, ToolKind::Bone, ToolKind::Vehicle};
+enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone, Vehicle, SoftBody };
+inline constexpr std::size_t kToolKinds = 7;
+inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{ToolKind::Terrain, ToolKind::Foliage, ToolKind::Tilemap,
+                                                                ToolKind::Spline,  ToolKind::Bone,    ToolKind::Vehicle,
+                                                                ToolKind::SoftBody};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {
@@ -96,6 +98,7 @@ struct ToolSections {
     SplineSection spline;
     BoneSection bones;
     VehicleSection vehicle;
+    SoftBodySection softBody;
     std::string bodyId;                            // the Inspector's body as the last build laid it out
     std::array<std::string, kToolKinds> armedFor;  // the entity an armed tool was armed on
     std::uint32_t otherTools = 0;                  // the other viewport tools that were on: one more gives ours up

@@ -1,5 +1,5 @@
-// The Terrain, Foliage, Tilemap, Spline, Bone and Vehicle sections of the Inspector built headless with a fake host: a still one asks for no
-// frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
+// The Terrain, Foliage, Tilemap, Spline, Bone, Vehicle and Soft body sections of the Inspector built headless with a
+// fake host: a still one asks for no frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
 // view, picks by click and drag, zooms with Ctrl and the wheel and takes the height its grip is dragged to.
 #include <doctest.h>
 
@@ -21,6 +21,7 @@
 #include "fa/scene/world.h"
 #include "foliage_section.h"
 #include "shell.h"
+#include "soft_body_section.h"
 #include "spline_section.h"
 #include "terrain_section.h"
 #include "tilemap_section.h"
@@ -40,6 +41,9 @@ using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
 using fa::editor::FoliageUi;
+using fa::editor::SoftBodyHost;
+using fa::editor::SoftBodySection;
+using fa::editor::SoftBodyUi;
 using fa::editor::SplineHost;
 using fa::editor::SplineSection;
 using fa::editor::SplineUi;
@@ -1002,4 +1006,62 @@ TEST_CASE("the Vehicle section: a tuned number is one gesture, the kept changes 
     v.click("veh:head:report");
     v.click("veh:check");
     CHECK(v.done == std::vector<std::string>{"check"});
+}
+
+TEST_CASE("the Soft body section: still, it asks for no frame; Delete waits for a point and a fourth one") {
+    Window w;
+    SoftBodySection section;
+    SoftBodyUi state;
+    SoftBodyHost host;
+    std::vector<std::string> done;
+    host.state = &state;
+    host.id = "blob";
+    host.shape = static_cast<int>(fa::SoftBody2DShape::Circle);
+    host.points = 10;
+    host.setEditing = [&](bool on) { state.editing = on; };
+    host.removePoint = [&] { done.emplace_back("remove"); };
+    host.fromSprite = [&] { done.emplace_back("trace"); };
+    host.named = w.named();
+    w.body = [&](toolui::Ui& ui) { section.declare(ui, host); };
+    const auto changed = [&] {
+        w.names.clear();
+        w.shell->ui().invalidate();
+        w.settle();
+    };
+    w.settle();
+
+    CHECK(w.still());
+    for (const char* name : {"sb:section", "sb:edit", "sb:shape", "sb:firstedit", "sb:delete"})
+        CHECK_MESSAGE(w.node(name), name);
+    CHECK_FALSE(w.node("sb:alpha"));  // no sprite
+    CHECK_FALSE(w.node("sb:armed"));
+    w.click("sb:edit");
+    CHECK(state.editing);
+    CHECK(w.node("sb:armed"));
+    w.click("sb:delete");  // no point picked
+    CHECK(done.empty());
+    state.selected = 2;
+    changed();
+    w.click("sb:delete");
+    CHECK(done == std::vector<std::string>{"remove"});
+    host.points = 3;  // the fewest an outline keeps
+    changed();
+    w.click("sb:delete");
+    CHECK(done.size() == 1);
+
+    host.hasSprite = true;
+    host.shape = static_cast<int>(fa::SoftBody2DShape::Polygon);
+    changed();
+    CHECK_FALSE(w.node("sb:firstedit"));
+    w.click("sb:alpha");
+    CHECK(done.back() == "trace");
+    w.width = 240.0f;
+    changed();
+    w.check_nothing_cut();
+    CHECK(w.still());
+
+    host.playing = true;
+    changed();
+    CHECK(w.node("sb:playing"));
+    CHECK_FALSE(w.node("sb:edit"));
 }

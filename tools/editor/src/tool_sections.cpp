@@ -1,6 +1,6 @@
 // The viewport tools in the Inspector: a section for each, shown when what it works on is selected, the menu entries and
 // shortcuts that go to it, and when an armed tool is given up. What a tool does in the viewport is its own file
-// (terrain_tool.cpp, foliage_tool.cpp, tilemap_tool.cpp, spline_tool.cpp).
+// (terrain_tool.cpp, foliage_tool.cpp, tilemap_tool.cpp, spline_tool.cpp, bone_tools.cpp, soft_body_tool.cpp).
 
 #include "tool_sections.h"
 
@@ -47,6 +47,7 @@ const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
         {"splineTool", "spline", "editor.spline.title"_k, "editor.spline.about"_k, toolui::Icon::Link},
         {"boneTools", "bones", "editor.bone.title"_k, "editor.bone.about"_k, toolui::Icon::Move},
         {"vehicle", "vehicle", "editor.vehicle.title"_k, "editor.vehicle.about"_k, toolui::Icon::Settings},
+        {"softTool", "softbody", "editor.softbody.title"_k, "editor.softbody.about"_k, toolui::Icon::Entity},
     }};
     return entries;
 }
@@ -62,6 +63,7 @@ bool Editor::tool_applies(ToolKind kind, Entity e) {
         case ToolKind::Spline: return world().has<Spline>(e);
         case ToolKind::Bone: return bone_rig(e);
         case ToolKind::Vehicle: return !vehicle_of(e).is_null();
+        case ToolKind::SoftBody: return world().has<SoftBody2D>(e);
     }
     return false;
 }
@@ -74,6 +76,7 @@ bool Editor::tool_armed(ToolKind kind) const {
         case ToolKind::Spline: return spline_.editing;
         case ToolKind::Bone: return bone_.tool != BoneTool::Off;
         case ToolKind::Vehicle: return false;
+        case ToolKind::SoftBody: return softTool_.editing;
     }
     return false;
 }
@@ -105,6 +108,10 @@ void Editor::disarm_tool(ToolKind kind) {
             bone_.tool = BoneTool::Off;
             break;
         case ToolKind::Vehicle: break;
+        case ToolKind::SoftBody:
+            soft_tool_end_drag(false);
+            softTool_.editing = false;
+            break;
     }
     if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
 }
@@ -119,7 +126,6 @@ void Editor::arm_tool(ToolKind kind) {
     }
     level_.toolMode = LevelToolMode::Off;
     // Only of a tool that has the viewport: a closed panel keeps its switch for when it is opened again.
-    if (soft_tool_active()) softTool_.editing = false;
     if (worldmap_tool_active()) worldMap_.paint3d = false;
     if (toolSections_) {
         toolSections_->armedFor[index_of(kind)] = selection_peek().primary();
@@ -133,7 +139,6 @@ std::uint32_t Editor::other_viewport_tools() {
     if (level_.toolMode != LevelToolMode::Off) bits |= 2u;
     if (worldmap_tool_active()) bits |= 4u;
     if (scene_paint_active()) bits |= 8u;
-    if (soft_tool_active()) bits |= 32u;
     return bits;
 }
 
@@ -212,6 +217,7 @@ void Editor::cancel_strokes_on_focus_loss() {
     if (tilemap_stroke_active()) tilemap_stroke_cancel();
     spline_end_drag(true);
     spline_type_end(false);
+    soft_tool_end_drag(true);
     bone_end_gesture(true);
     vehicle_tune_end(false);
 }
@@ -226,7 +232,7 @@ void Editor::update_tool_sections() {
     s.otherTools = others;
 
     const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
-                           spline_.drag.active || bone_.gesture.active;
+                           spline_.drag.active || softTool_.drag.active || bone_.gesture.active;
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
@@ -254,6 +260,8 @@ void Editor::update_tool_sections() {
                 terrain_.pickingHeight = false;
             else if (kind == ToolKind::Spline && spline_.selected >= 0)
                 spline_.selected = -1;  // the first Escape lets go of the point
+            else if (kind == ToolKind::SoftBody && softTool_.selected >= 0)
+                softTool_.selected = -1;
             else if (kind == ToolKind::Bone && !bone_.chain.empty())
                 bone_cancel_chain();  // the first Escape forgets the chain being drawn
             else
@@ -261,7 +269,7 @@ void Editor::update_tool_sections() {
         }
     }
     s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
-                   spline_.drag.active || bone_.gesture.active;
+                   spline_.drag.active || softTool_.drag.active || bone_.gesture.active;
     note_foliage_instances();
     // A number of a point being typed or dragged ends with what it was for, and is one undo step however long it rests.
     if (spline_.typed.active) {
@@ -320,6 +328,10 @@ void Editor::update_tool_sections() {
     mix(shown, static_cast<std::size_t>(spline_.editing ? 1 : 0));
     mix(shown, static_cast<std::size_t>(spline_.edits + spline_.drags));
     mix(shown, spline_.note);
+    mix(shown, static_cast<std::size_t>(softTool_.selected + 1));
+    mix(shown, static_cast<std::size_t>(softTool_.editing ? 1 : 0));
+    mix(shown, static_cast<std::size_t>(softTool_.edits + softTool_.drags));
+    if (!e.is_null() && w.has<SoftBody2D>(e)) mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
     if (!e.is_null() && (w.has<Spline>(e) || w.has<SplineMesh>(e) || w.has<SplineJunction>(e)))
         mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
     if (selection.size() == 1 && !e.is_null() && w.has<Terrain3D>(e))
@@ -390,6 +402,7 @@ bool Editor::open_tool_section(std::string_view id) {
         if (kind == ToolKind::Terrain) why = "Stop the game to edit the terrain: the brush changes the scene.";
         if (kind == ToolKind::Foliage) why = "Stop the game to paint foliage: the brush changes the scene.";
         if (kind == ToolKind::Spline) why = "Stop the game to edit the spline: the tool changes the scene.";
+        if (kind == ToolKind::SoftBody) why = "Stop the game to edit the outline: the tool changes the scene.";
         notify(why, 1);
         return true;
     }
@@ -412,6 +425,7 @@ bool Editor::open_tool_section(std::string_view id) {
             case ToolKind::Spline: w.each<Spline>([&](Entity e, Spline&) { with.push_back(e); }); break;
             case ToolKind::Bone: break;  // (every entity will do: it has one by now)
             case ToolKind::Vehicle: w.each<Vehicle>([&](Entity e, Vehicle&) { with.push_back(e); }); break;
+            case ToolKind::SoftBody: w.each<SoftBody2D>([&](Entity e, SoftBody2D&) { with.push_back(e); }); break;
         }
         if (with.size() != 1) {
             const char* what = "a Tilemap component (a layer of a map). The tool paints the selected layer in "
@@ -428,6 +442,9 @@ bool Editor::open_tool_section(std::string_view id) {
             if (kind == ToolKind::Vehicle)
                 what = "a Vehicle component (vehicle.create makes one, from a model or from nothing). Its section of "
                        "the Inspector graphs, tunes and checks it.";
+            if (kind == ToolKind::SoftBody)
+                what = "a SoftBody2D component (Hierarchy > Create soft body makes one). The tool edits its outline in "
+                       "the viewport.";
             notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
             return true;
         }
@@ -456,6 +473,10 @@ bool Editor::open_tool_section(std::string_view id) {
             break;
         case ToolKind::Bone: s.bones.open(); break;  // no mode on its own: the three are unlike
         case ToolKind::Vehicle: s.vehicle.open(); break;
+        case ToolKind::SoftBody:
+            s.softBody.open();
+            set_soft_editing(true);
+            break;
     }
     shell_->ui().invalidate();
     wake_in(0.0, "inspector");
@@ -541,6 +562,9 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
     });
     add("vehicle", ToolKind::Vehicle, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
         declare_vehicle_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("softbody", ToolKind::SoftBody, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_soft_body_section(ui, host, sel.ids.front(), sel.playing);
     });
 }
 
