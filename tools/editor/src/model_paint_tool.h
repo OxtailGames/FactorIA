@@ -25,6 +25,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/tooling/model_paint_session.h"
+#include "modeler_jobs.h"
 #include "modeler_model.h"
 
 namespace fa::editor {
@@ -51,7 +52,8 @@ struct ModelPaintSettings {
 
 struct ModelPaintOutcome {
     bool ok = true;
-    std::string error;  // the command's message and hint
+    bool later = false;  // the command runs on its thread: take_outcome() gives the result
+    std::string error;   // the command's message and hint
     int step = 0;       // the undo step it recorded (0 = it changed no file)
     std::vector<std::string> warnings;
     std::vector<std::string> files;  // the project files it wrote, for the renderer to read again
@@ -65,7 +67,7 @@ using PaintToScreen = std::function<bool(Vec3 point, float& x, float& y)>;
 class ModelPaintTool {
 public:
     ModelPaintTool(std::string projectDir, ModelerCommandFn call);
-    ~ModelPaintTool();  // waits for the worker
+    ~ModelPaintTool();  // waits for the workers
     ModelPaintTool(const ModelPaintTool&) = delete;
     ModelPaintTool& operator=(const ModelPaintTool&) = delete;
 
@@ -73,6 +75,12 @@ public:
     bool overwrite = false;  // the commands may replace a baked file edited by hand
 
     void set_async(bool on) { async_ = on; }
+    // With this set, the model.paint commands run on a thread of their own and `written` is called (from tick, on the
+    // caller's thread) when one has ended. Without it, or with set_async(false), they run through `call` at once.
+    using Written = std::function<void(const std::string& name, const Json& args, const CommandResult& result)>;
+    void set_written(Written written) { written_ = std::move(written); }
+    bool writing() const { return write_.running(); }  // a command is on its thread
+    void finish_write();                               // waits for it and takes its result (undo, closing)
 
     // ---- the session ------------------------------------------------------------------------------------------------
     // Once per frame: `rel` is the model the panel shows ("" = none) and `docRevision` its document's. Opens in the
@@ -106,6 +114,7 @@ public:
     std::optional<ModelPaintOutcome> take_outcome();  // of the stroke the last tick wrote, once
 
     // ---- other edits (each one command and one undo step) ------------------------------------------------------------
+    // With set_written() these two answer `later` and the outcome comes from take_outcome().
     ModelPaintOutcome stamp();                // the whole stencil as it is placed
     ModelPaintOutcome layer_edit(Json args);  // model.paint.layer; `path` is filled in
 
@@ -147,7 +156,11 @@ private:
     void compose_stroke();
     void end_stroke();  // frees the buffers of the stroke
     void write_stroke();
+    void wrote_stroke(ModelPaintOutcome out, bool current);
     ModelPaintOutcome run(const std::string& name, const Json& args);
+    ModelPaintOutcome outcome_of(const CommandResult& result, const Json& args, std::vector<PaintFileChange> files);
+    bool aside() const;  // commands run on their own thread
+    void take_write(FileCommandDone done);
     void record(Step step, ModelPaintOutcome& out);
 
     std::string projectDir_;
@@ -178,6 +191,9 @@ private:
     std::int64_t work_done_ = 0;                       // what the command will count for the segments so far
     std::size_t pairs_done_ = 0;
     std::optional<ModelPaintOutcome> outcome_;
+    Written written_;
+    FileCommandJob write_;
+    bool writeCurrent_ = false;  // the session was that of the files when the stroke being written started
 
     // undo
     std::map<int, Step> steps_;

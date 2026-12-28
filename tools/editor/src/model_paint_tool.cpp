@@ -134,9 +134,32 @@ void ModelPaintTool::collect() {
     ++revision_;
 }
 
+bool ModelPaintTool::aside() const {
+    return written_ && async_ && fs::project_root() == stdfs::path(projectDir_);
+}
+
+void ModelPaintTool::take_write(FileCommandDone done) {
+    written_(done.name, done.args, done.result);
+    ModelPaintOutcome out = outcome_of(done.result, done.args, std::move(done.files));
+    if (pending_) {  // the stroke that was being written
+        wrote_stroke(std::move(out), writeCurrent_);
+    } else {
+        invalidate();
+        outcome_ = std::move(out);
+    }
+}
+
+void ModelPaintTool::finish_write() {
+    if (auto done = write_.finish()) take_write(std::move(*done));
+}
+
 void ModelPaintTool::tick(const std::string& rel, std::uint64_t docRevision) {
     rel_ = rel;
     docRevision_ = docRevision;
+    if (write_.running()) {  // no session is opened while the files are being written
+        if (auto done = write_.take()) take_write(std::move(*done));
+        return;
+    }
     if (stroking_) {  // the session stays as it is under the mouse
         if (rel_ != sessionKey_.rel) cancel();
         return;
@@ -171,7 +194,9 @@ void ModelPaintTool::tick(const std::string& rel, std::uint64_t docRevision) {
     start_job();
 }
 
-bool ModelPaintTool::ready() const { return session_ && !stroking_ && !pending_ && sessionKey_ == wanted(); }
+bool ModelPaintTool::ready() const {
+    return session_ && !stroking_ && !pending_ && !write_.running() && sessionKey_ == wanted();
+}
 
 std::vector<Color> ModelPaintTool::under_colors() const {
     std::vector<Color> out;
@@ -201,7 +226,8 @@ std::vector<Color> ModelPaintTool::under_colors() const {
 bool ModelPaintTool::begin(Vec3 point) {
     message_.clear();
     if (!ready()) {
-        message_ = "The model is still being prepared for painting.";
+        message_ = write_.running() ? "The last change is still being written."
+                                    : "The model is still being prepared for painting.";
         return false;
     }
     if (settings.stencil && (!settings.stencilPlaced || settings.stencilImage.empty())) {
@@ -342,7 +368,7 @@ void ModelPaintTool::release() {
 }
 
 void ModelPaintTool::cancel() {
-    if (!stroking_ && !pending_) return;
+    if (write_.running() || (!stroking_ && !pending_)) return;  // what is being written is not taken back here
     end_stroke();
     if (session_) {
         const auto composed = session_->compose("", nullptr, {}, picture_);
@@ -359,10 +385,19 @@ void ModelPaintTool::write_stroke() {
     if (overwrite) args["overwrite"] = true;
     // Nothing changed the files since the stroke began (the command itself does, and bumps the generation too).
     const bool current = sessionKey_ == wanted() && session_ && session_->textured() && !session_->stale();
-    ModelPaintOutcome out = run(kStrokeCommand, args);
-    std::shared_ptr<const ModelPaintSession> next;
     compose_stroke();
-    if (out.ok && current) next = session_->with_layer(strokeLayer_, std::move(work_));
+    if (aside()) {  // pending_ stays: "Painting..." until it has ended
+        writeCurrent_ = current;
+        write_.start(projectDir_, kStrokeCommand, std::move(args));
+        return;
+    }
+    wrote_stroke(run(kStrokeCommand, args), current);
+}
+
+void ModelPaintTool::wrote_stroke(ModelPaintOutcome out, bool current) {
+    std::shared_ptr<const ModelPaintSession> next;
+    if (out.ok && current && session_ && sessionKey_.rel == rel_)
+        next = session_->with_layer(strokeLayer_, std::move(work_));
     end_stroke();
     if (next) {  // the preview is what was written: the next stroke starts at once
         session_ = std::move(next);
@@ -379,9 +414,14 @@ std::optional<ModelPaintOutcome> ModelPaintTool::take_outcome() { return std::ex
 // ---- commands and undo ----------------------------------------------------------------------------------------------------
 
 ModelPaintOutcome ModelPaintTool::run(const std::string& name, const Json& args) {
-    ModelPaintOutcome out;
     PaintRecorder recorder;
     const CommandResult r = call_(name, args);
+    return outcome_of(r, args, std::move(recorder.files()));
+}
+
+ModelPaintOutcome ModelPaintTool::outcome_of(const CommandResult& r, const Json& args,
+                                             std::vector<PaintFileChange> files) {
+    ModelPaintOutcome out;
     if (!r.ok) {
         out.ok = false;
         out.error = command_text(r.error);
@@ -390,8 +430,8 @@ ModelPaintOutcome ModelPaintTool::run(const std::string& name, const Json& args)
     if (r.result.is_object() && r.result.contains("warnings") && r.result["warnings"].is_array())
         for (const Json& w : r.result["warnings"])
             if (w.is_string()) out.warnings.push_back(w.get<std::string>());
-    for (const PaintFileChange& file : recorder.files()) out.files.push_back(file.path);
-    if (!recorder.files().empty()) record({args.value("path", std::string()), std::move(recorder.files())}, out);
+    for (const PaintFileChange& file : files) out.files.push_back(file.path);
+    if (!files.empty()) record({args.value("path", std::string()), std::move(files)}, out);
     return out;
 }
 
@@ -437,20 +477,33 @@ ModelPaintOutcome ModelPaintTool::stamp() {
     Json args = settings.brush_args();
     args["path"] = sessionKey_.rel;
     if (overwrite) args["overwrite"] = true;
+    if (aside()) {
+        write_.start(projectDir_, kStrokeCommand, std::move(args));
+        out.ok = out.later = true;
+        return out;
+    }
     out = run(kStrokeCommand, args);
     invalidate();
     return out;
 }
 
 ModelPaintOutcome ModelPaintTool::layer_edit(Json args) {
-    if (rel_.empty() || stroking_ || pending_) {
+    if (rel_.empty() || stroking_ || pending_ || write_.running()) {
         ModelPaintOutcome out;
         out.ok = false;
-        out.error = rel_.empty() ? "No model is open." : "Finish the stroke first.";
+        out.error = rel_.empty()     ? "No model is open."
+                    : write_.running() ? "The last change is still being written."
+                                       : "Finish the stroke first.";
         return out;
     }
     args["path"] = rel_;
     if (overwrite) args["overwrite"] = true;
+    if (aside()) {
+        write_.start(projectDir_, "model.paint.layer", std::move(args));
+        ModelPaintOutcome out;
+        out.later = true;
+        return out;
+    }
     ModelPaintOutcome out = run("model.paint.layer", args);
     invalidate();
     return out;
@@ -469,6 +522,7 @@ ModelPaintOutcome ModelPaintTool::apply_step(int id, bool forward) {
         out.error = "That paint edit is no longer remembered.";
         return out;
     }
+    finish_write();
     cancel();
     if (job_.valid()) job_.wait();  // it reads the files this writes
     auto applied = apply_paint_step(projectDir_, it->second.rel, it->second.files, forward);
