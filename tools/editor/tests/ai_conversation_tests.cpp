@@ -145,6 +145,23 @@ TEST_CASE("ai conversation: rows of dashes stay, a line of backticks opens no fe
     CHECK(dump(pieces) == dump(whole));
 }
 
+TEST_CASE("ai conversation: a long chat is read over several calls, and ends the same") {
+    std::vector<ChatItem> items;
+    for (int i = 0; i < 100; ++i) items.push_back(message(ChatItem::Kind::Assistant, std::string(4000, 'a')));
+    AiConversation whole;
+    CHECK(whole.sync(items));
+    AiConversation c;
+    int calls = 1;
+    while (!c.sync(items, AiConversation::kSyncBytes) && calls < 200) ++calls;
+    CHECK(calls > 1);
+    CHECK(calls < 10);
+    CHECK(dump(c) == dump(whole));
+    // A budget smaller than one message still reads one each call.
+    AiConversation one;
+    CHECK_FALSE(one.sync(items, 0));
+    CHECK(one.size() > 0);
+}
+
 TEST_CASE("ai conversation: pieces that arrive end as the whole text and touch only the end") {
     std::string reply = kReply;
     for (int i = 0; i < 60; ++i) reply += "A line of a long paragraph number " + std::to_string(i) + ".\n";
