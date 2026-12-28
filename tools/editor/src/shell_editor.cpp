@@ -580,16 +580,8 @@ bool Editor::route_event(const sapp_event& e) {
         ui::handle_event(&e);
         return true;
     }
-    // sokol_app swallows Ctrl/Cmd+V and says "pasted" instead: a text box of the toolkit gets the chord it reads. Unused
-    // there (no box of the toolkit's has the keyboard), ImGui's side gets the paste below, as it always did.
-    if (e.type == SAPP_EVENTTYPE_CLIPBOARD_PASTED) {
-        const std::uint8_t primary = menu::kApple ? toolui::mods::kSuper : toolui::mods::kCtrl;
-        const double now = clock_now();
-        const Routed down =
-            shell_->router().route(shell_->ui(), toolui::InputEvent::key_down(toolui::UiKey::V, primary, now), {});
-        (void)shell_->router().route(shell_->ui(), toolui::InputEvent::key_up(toolui::UiKey::V, primary, now), {});
-        if (!down.toPanels) return false;
-    }
+    // Ctrl/Cmd+V comes from sokol_app as the key and then as CLIPBOARD_PASTED: a text box of the toolkit pastes on the
+    // key, ImGui's side on the second one.
     const std::optional<toolui::InputEvent> event = to_toolkit(e, clock_now());
     if (!event) {
         ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before

@@ -344,8 +344,8 @@ int Editor::run() {
         app_note_window_event(e->type);  // the editor takes the events itself: the loop still has to know about them
         g_editor->on_event(e);
     };
-    // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (it swallows
-    // the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
+    // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (which
+    // comes after the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
     s.enable_clipboard = true;
     s.clipboard_size = int(kClipboardBytes);
     sapp_run(&s);  // macOS: does not return, the platform layer exits with d.exit_code()

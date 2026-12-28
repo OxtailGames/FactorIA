@@ -59,6 +59,10 @@ constexpr Rule kRules[] = {
     {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.
     {"editor/dock/panel/hierarchy/**", nullptr},
+    // The assistant's chats, and what a review is asked with. The way out of that question is anybody's.
+    {"editor/dock/panel/ai/ai/tabs/**", kAiSetup},
+    {"editor/dock/panel/ai/ai/aireview/**", kAiSetup},
+    {"editor/dock/panel/ai/ai/aireview/buttons/cancel", nullptr},
     {"editor/attach/**", nullptr},
     // The Log lists and filters for anybody. Its command line is the person's: what is typed there runs as theirs.
     {"editor/dock/panel/console/**", nullptr},
@@ -428,9 +432,11 @@ AgentAccess agent_node_access(std::string_view id, std::string_view alias, bool 
         if (key == "ask") return {true, kMessage};
         return {true, "this row runs a command of the menus: press the menu's own item (\"menu:...\")"};
     }
-    if (id.ends_with("/cancel") || id.ends_with("/close")) return {true, nullptr};  // the way out
     const AgentAccess own = agent_access(id);
     const AgentAccess older = alias.empty() ? AgentAccess{false, nullptr} : agent_access(alias);
+    // The way out of a question is anybody's, but where a rule says that the answer is the person's.
+    const bool kept = (own.classified && own.person) || (older.classified && older.person);
+    if (!kept && (id.ends_with("/cancel") || id.ends_with("/close"))) return {true, nullptr};
     if (own.classified || older.classified) {
         AgentAccess out{true, nullptr, Capability::Read};
         if (older.classified) out.person = older.person, out.need = older.need;

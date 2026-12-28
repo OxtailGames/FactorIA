@@ -57,6 +57,7 @@ void Editor::ai_review_request(const std::string& kind, int count, const std::st
     AiChat& chat =
         chat_.add(static_cast<i64>(std::time(nullptr)));  // its own tab: the orchestrator's chat is not touched
     chat.title = kind == "art" ? "Art critique" : "Game review";
+    aiReviewsShown_ = false;  // its conversation, until there is a report
     aiReview_ = AiReviewJob{};
     aiReview_.active = true;
     aiReview_.kind = kind;
@@ -186,8 +187,12 @@ void Editor::ai_review_tick() {
         return;
     }
     aiReview_.active = false;
-    aiReviewsShown_ = true;  // the report, with its "Send to orchestrator" button
-    notify(std::string(aiReview_.kind == "art" ? "Art critique" : "Game review") + " ready.", 0);
+    // The report, with its "Send to orchestrator" button; never over a message that is being written.
+    const bool writing = !chat_.current().input.empty();
+    if (!writing) aiReviewsShown_ = true;
+    notify(std::string(aiReview_.kind == "art" ? "Art critique" : "Game review") +
+               (writing ? " ready: press Reviews... in the AI Assistant to read it." : " ready."),
+           0);
 }
 
 void Editor::ai_review_send(const ai::Review& review) {
@@ -208,6 +213,7 @@ void Editor::ai_review_send(const ai::Review& review) {
     if (isReviewTab || cur.id == aiReview_.chatId) {
         chat_.add(static_cast<i64>(std::time(nullptr)));
     }
+    aiReviewsShown_ = false;  // the conversation it goes to
     ai_start(ai::review_as_message(review));
 }
 

@@ -375,6 +375,7 @@ void Editor::ai_sync_chats() {
         projectDir_.empty() ? std::string() : utf8_string(utf8_path(projectDir_) / ".factoria" / "ai" / "chats");
     if (chat_.dir == want) return;
     chat_.open_dir(want);
+    aiReviewsShown_ = false;
 }
 
 // Adds a copied picture to the active chat's pending strip, or tells the user why not.

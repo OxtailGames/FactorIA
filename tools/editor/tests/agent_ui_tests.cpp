@@ -741,6 +741,16 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CHECK(agent_access(name).need == Capability::WriteAnywhere);
     }
     CHECK(agent_node_access("editor/status/ask.results/ask", {}, false, false).person);
+    // The way out of a question is anybody's; saying no to a paid call, or closing a chat, is the person's.
+    CHECK_FALSE(agent_node_access("editor/ask/buttons/cancel", {}, true, false).person);
+    CHECK_FALSE(agent_node_access("editor/ask/close", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/ai/tabs/strip/tab-one/close", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/ai/tabs/strip/tab-one", {}, true, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/ai/aireview/body/count", {}, false, false).person);
+    CHECK(agent_node_access("editor/dock/panel/ai/ai/aireview/body/focus", {}, false, false).person);
+    CHECK_FALSE(
+        agent_node_access("editor/dock/panel/ai/ai/aireview/buttons/cancel", "ai:review:cancel", true, false).person);
     CHECK(agent_node_access("editor/status/ask.results/a:editor.quit", {}, false, false).person);
     CHECK_FALSE(agent_node_access("editor/status/ask.results/o:scenes/main", {}, false, false).person);
     CHECK_FALSE(agent_node_access("editor/panelsList/find.results/rows/o:ai/mark", {}, true, false).person);

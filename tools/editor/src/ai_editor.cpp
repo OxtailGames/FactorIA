@@ -86,9 +86,13 @@ std::optional<toolui::Thumbnail> Editor::ai_picture(const std::string& path, boo
 
 AiPanelHost Editor::ai_panel_host() {
     AiPanelHost host;
-    host.newChat = [this] { chat_.add(static_cast<i64>(std::time(nullptr))); };
+    host.newChat = [this] {
+        chat_.add(static_cast<i64>(std::time(nullptr)));
+        aiReviewsShown_ = false;
+    };
     host.selectChat = [this](const std::string& id) {
         if (const int at = chat_.index_of(id); at >= 0) chat_.select(at);
+        aiReviewsShown_ = false;
     };
     host.closeChat = [this](const std::string& id) {
         const int at = chat_.index_of(id);

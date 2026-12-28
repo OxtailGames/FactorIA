@@ -36,6 +36,16 @@ bool plain_address(std::string_view url) {
     return true;
 }
 
+// Without encryption only a page of this computer: "http://127.0.0.1:<port>", alone or with a path. open_url() refuses
+// the rest.
+bool own_page(std::string_view url) {
+    constexpr std::string_view kOwn = "http://127.0.0.1:";
+    if (!url.starts_with(kOwn)) return false;
+    const std::string_view rest = url.substr(kOwn.size());
+    const std::string_view port = rest.substr(0, rest.find('/'));
+    return !port.empty() && port.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
 }  // namespace
 
 AiLink ai_link(const std::string& target, const std::filesystem::path& root,
@@ -43,9 +53,9 @@ AiLink ai_link(const std::string& target, const std::filesystem::path& root,
     AiLink link;
     const std::string scheme = scheme_of(target);
     if (scheme == "http" || scheme == "https") {
-        const std::size_t host = scheme.size() + 3;
-        if (target.compare(scheme.size(), 3, "://") == 0 && target.size() > host && plain_address(target))
-            link.kind = AiLinkKind::Web;
+        constexpr std::string_view kSecure = "https://";
+        const bool secure = target.starts_with(kSecure) && target.size() > kSecure.size();
+        if ((secure || own_page(target)) && plain_address(target)) link.kind = AiLinkKind::Web;
         return link;
     }
     // Any other scheme (file:, javascript:, data:...) goes nowhere; "res:" is the project's own.

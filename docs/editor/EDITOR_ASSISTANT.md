@@ -19,7 +19,8 @@ starts again, as it does when you scroll down yourself or send a message). Text 
 right-click menu copies it as text or **as Markdown**, and each code block has its own **Copy** button. Your own messages
 are shown and copied exactly as you wrote them; the assistant's are drawn as Markdown.
 
-**Links** in a reply open only what they can safely open: a web address (`http`, `https`) in the browser, an entity of the
+**Links** in a reply open only what they can safely open: a web address (`https`, or a page of
+this computer, `http://127.0.0.1:<port>`) in the browser, an entity of the
 scene by selecting it, a scene file of the project in the editor, and any other file of the project by showing it where it
 is (it is never run). Everything else (`file:`, `javascript:`, other schemes, a path outside the project) stays plain
 text. Pictures a reply names are shown only when they are inside the project.

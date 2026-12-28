@@ -1,5 +1,5 @@
 // Where a link or a picture written in a chat may go. The model wrote it, so it is not trusted: a web address over
-// http(s), a file inside the project or an entity of the open scene, and nothing else.
+// https (or a page of this computer), a file inside the project or an entity of the open scene, and nothing else.
 #pragma once
 
 #include <cstdint>
@@ -12,7 +12,7 @@ namespace fa::editor {
 
 enum class AiLinkKind : std::uint8_t {
     None,    // not a link: it stays words
-    Web,     // http:// or https://
+    Web,     // https://, or http://127.0.0.1:<port>
     File,    // a file of the project, in `file`
     Entity,  // an entity of the open scene, by its name
 };
