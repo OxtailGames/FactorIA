@@ -109,7 +109,6 @@ struct ClusterCut {
     std::uint32_t rowBase = 0, prevBase = 0;
     std::uint32_t countWord = 0;  // the word of the arguments that says how many it holds
     std::uint32_t twoSided = 0;   // a bit a part
-    bool mirrored = false;
     Mat4 viewProj;
     std::array<float, 4> sphere{0, 0, 0, -1};  // the range of a local light
     std::array<float, 4> eye{0, 0, 0, 1};      // w = 1 perspective
@@ -159,6 +158,8 @@ public:
     gpu::Buffer draws() const { return draws_.buffer; }
     gpu::View list() const { return list_.view; }
     gpu::View ctrl() const { return ctrl_.view; }
+    gpu::Buffer list_buffer() const { return list_.buffer; }
+    gpu::Buffer ctrl_buffer() const { return ctrl_.buffer; }
     std::size_t bytes() const;
     const ClusterCounts& counts() const { return counts_; }
     float error_scale() const { return errorScale_; }

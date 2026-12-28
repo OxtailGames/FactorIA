@@ -740,7 +740,6 @@ bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& vie
             c.prevBase = (late ? rows_ : 0u) + b.firstRow;
             c.countWord = (view * argRows_ + b.firstArg) * 5 + 1;
             c.twoSided = v.twoSided;
-            c.mirrored = (i / 4) % 2 != 0;
             c.viewProj = of.viewProj;
             c.shadow = shadow;
             c.occlude = job.occlusion && !shadow && view != 0;
@@ -769,6 +768,7 @@ bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& vie
 bool GpuScene::lay_out_cuts(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
     if (job.cuts.empty()) return true;
+    if (listCap_) job.passes.set_list_cap(listCap_);
     const ClusterCopy copy = [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
         return g.copy(gpu, frameSerial, data, bytes, dst, offset);
     };
@@ -1254,6 +1254,31 @@ void GpuScene::append(const std::vector<std::uint32_t>& shadowViews, std::vector
         mi.mirrored = mirrored;
         mi.casts = batch.runCount != 0;
     }
+}
+
+bool GpuScene::read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const {
+    const Job* job = nullptr;
+    for (const auto& j : buffers_->jobs)
+        if (!j->cuts.empty() && (!job || j->used > job->used)) job = j.get();
+    if (!job) return false;
+    parts.clear();
+    gpu::Device& device = gpu.device();
+    for (const ClusterCut& cut : job->cuts) {
+        if (cut.view != main_view(*job)) continue;
+        for (std::size_t p = 0; p < cut.model->parts.size(); ++p) {
+            std::vector<std::uint8_t> bytes;
+            if (!device.read_buffer(job->passes.ctrl_buffer(), (std::size_t(cut.ctrlBase) + 4 + p) * 4, 4, bytes).ok())
+                return false;
+            std::uint32_t count = 0;
+            std::memcpy(&count, bytes.data(), 4);
+            auto& out = parts.emplace_back(std::min(count, cut.listCapacity));
+            if (out.empty()) continue;
+            const std::size_t at = (std::size_t(cut.listBase) + p * cut.listCapacity) * 8;
+            if (!device.read_buffer(job->passes.list_buffer(), at, out.size() * 8, bytes).ok()) return false;
+            std::memcpy(out.data(), bytes.data(), out.size() * 8);
+        }
+    }
+    return !parts.empty();
 }
 
 GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const {

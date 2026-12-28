@@ -24,7 +24,7 @@ layout(binding=0) uniform mc_cut {
     vec4 sphere;      // the range of a local light: centre and radius, w < 0 none
     ivec4 mc_slot_i;       // x = the word of the instance count, y = first instance row, z = first run, w = runs that fit
     ivec4 mc_lists_i;      // x = first counter of the draw, y = first list entry, z = entries per part, w = parts
-    ivec4 mc_flags_i;      // x = parts drawn two sided (bits), y = 1 test the pyramid, z = 1 a shadow view: also the camera's error, w = 1 mirrored
+    ivec4 mc_flags_i;      // x = parts drawn two sided (bits), y = 1 test the pyramid, z = 1 a shadow view: also the camera's error
     ivec4 mc_outputs_i;    // x = mode of cluster_finish, y = the draw's dispatch arguments, z = its draw arguments, w = camera near, as float bits
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels
     vec4 depth_size;  // xy = the depth image in pixels
@@ -181,12 +181,12 @@ void main() {
     uint cone = mc_data.w[at + 6u].v;
     float cutoff = float(int(cone) >> 24) / 127.0;
     // The normal cone, for the camera: never for two-sided materials, nor where the scale bends the angles. A mirrored
-    // instance turns it round.
+    // instance needs no rule of its own: the matrix mirrors the axis with the normals, and the draw turns the front face.
     if (flags.z == 0u && cutoff < 1.0 && (flags.x & (1u << part)) == 0u &&
         min(min(s.x, s.y), s.z) >= scale * 0.999) {
         vec3 axis = vec3(float(int(cone << 24) >> 24), float(int(cone << 16) >> 24), float(int(cone << 8) >> 24)) / 127.0;
         vec3 to_world = row.c0.xyz * axis.x + row.c1.xyz * axis.y + row.c2.xyz * axis.z;
-        to_world = normalize(to_world) * (flags.w != 0u ? -1.0 : 1.0);
+        to_world = normalize(to_world);
         if (eye.w > 0.5) {
             vec3 d = centre - eye.xyz;
             if (dot(d, to_world) >= cutoff * length(d) + radius) return;

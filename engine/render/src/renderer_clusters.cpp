@@ -547,6 +547,9 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     }
     gpu::BufferUsage plain{};
     plain.storageBuffer = true;
+    gpu::BufferUsage copied{};  // tests read the list back
+    copied.storageBuffer = true;
+    copied.copySrc = true;
     gpu::BufferUsage counted{};
     counted.storageBuffer = true;
     counted.copyDst = true;
@@ -558,7 +561,7 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     const std::size_t ctrlBytes = std::size_t(index) * kCtrlWords * 4;
     if (!fit(device, ctrl_, ctrlBytes, counted, "cluster-ctrl") ||
         !fit(device, runs_, std::size_t(runs) * 8, plain, "cluster-runs") ||
-        !fit(device, list_, std::size_t(lists) * 8, plain, "cluster-list") ||
+        !fit(device, list_, std::size_t(lists) * 8, copied, "cluster-list") ||
         !fit(device, draws_, std::size_t(draws) * 4, arguments, "cluster-draws") ||
         !fit(device, dispatch_, std::size_t(index) * 12, arguments, "cluster-dispatch"))
         return false;
@@ -597,7 +600,6 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         u.mc_flags_i[0] = std::bit_cast<std::int32_t>(cut.twoSided);
         u.mc_flags_i[1] = cut.occlude && in.pyramidSize[2] > 0 ? 1 : 0;
         u.mc_flags_i[2] = cut.shadow ? 1 : 0;
-        u.mc_flags_i[3] = cut.mirrored ? 1 : 0;
         u.mc_outputs_i[1] = int(cut.dispatchAt);
         u.mc_outputs_i[2] = int(cut.drawsBase);
         u.mc_outputs_i[3] = std::bit_cast<std::int32_t>(camera.nearDistance);

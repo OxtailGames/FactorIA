@@ -3635,6 +3635,12 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     stats.shadowCasters += int(counted.casters);
     stats.meshes += int(counted.visible);
     stats.triangles += int(std::min<std::uint64_t>(counted.triangles, std::uint64_t(1) << 30));
+    stats.clusterInstances = int(counted.clusterInstances);
+    stats.clusterFallbacks = int(counted.clusterFallbacks);
+    stats.clustersTested = static_cast<long long>(counted.clustersTested);
+    stats.clustersDrawn = static_cast<long long>(counted.clustersDrawn);
+    stats.clusterTriangles = static_cast<long long>(counted.clusterTriangles);
+    stats.clusterBytes = static_cast<long long>(counted.clusterBytes);
     if (assets->texture_streaming())
         gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
 }

@@ -102,6 +102,11 @@ public:
     }
     // Whether models are still on their way to the GPU.
     bool clusters_loading() const;
+    // Tests: a smaller cap of the lists of clusters (what happens when one does not fit).
+    void set_cluster_list_cap(std::uint32_t cap) { listCap_ = cap; }
+    // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
+    // clustered model, in the order of the clusters on the GPU (by level). Waits for the GPU; false without a cut.
+    bool read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const;
     // Makes the culling pipeline; false when it cannot be made or a buffer failed earlier (the CPU path then draws
     // everything). Outside passes.
     bool prepare(Gpu& gpu);
@@ -151,6 +156,7 @@ public:
     GpuSceneCounts counts(const Job& job) const;
 
 private:
+    std::uint32_t listCap_ = 0;  // 0: the passes' own
     struct Variant {
         bool live = false;
         std::size_t hash = 0;

@@ -291,6 +291,11 @@ struct RenderStats {
     // drew (counted by the GPU, read back a few frames later), those in its view it left out because what it had drawn hid
     // them (SceneSettings.occlusionMode) and the indirect draws recorded for them.
     int gpuInstances = 0, gpuVisible = 0, gpuOccluded = 0, gpuDraws = 0;
+    // M129.3a (render.meshClusters), all 0 while nothing is drawn by clusters: the instances that are, the clusters the
+    // culling tested and drew (every view and shadow map, read back a few frames later), the triangles of the main
+    // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.
+    int clusterInstances = 0, clusterFallbacks = 0;
+    long long clustersTested = 0, clustersDrawn = 0, clusterTriangles = 0, clusterBytes = 0;
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =

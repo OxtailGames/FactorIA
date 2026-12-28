@@ -120,6 +120,10 @@ Json RenderStats::to_json() const {
     if (gpuInstances > 0)  // render.gpuDriven at work: any other frame answers as before
         out["gpuDriven"] =
             Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+    if (clusterInstances > 0)  // render.meshClusters drawing
+        out["meshClusters"] = Json{{"instances", clusterInstances}, {"clustersTested", clustersTested},
+                                   {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
+                                   {"bytes", clusterBytes},          {"fallbacks", clusterFallbacks}};
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -1777,6 +1781,7 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::GpuScene* RendererTestAccess::gpu_scene(Renderer& r) { return r.impl_ ? &r.impl_->gpuScene : nullptr; }
 void RendererTestAccess::deny_probe_captures(Renderer& r, bool deny) {
     if (r.impl_) r.impl_->probes.pvCapturesDenied = deny;
 }

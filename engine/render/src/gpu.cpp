@@ -1329,7 +1329,8 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
         std::copy(std::begin(pairs), std::end(pairs), std::begin(d.textureSamplerPairs));
     }
     d.label = "mesh-cluster";
-    const gpu::Shader shader = device_->make_shader(d);
+    // Through the shader cache: on Metal the same functions of the fragment stage stay calls as in the plain programs.
+    const gpu::Shader shader = make_shader(*device_, d, "mesh-cluster");
     if (!shader_valid(shader)) {
         if (shader.id) device_->destroy_shader(shader);
         FA_ERROR("render",
