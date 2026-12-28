@@ -12,6 +12,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/lists.h"
 
 namespace fa::toolui::lists {
@@ -86,6 +87,7 @@ struct ViewState {
     std::size_t seekFrom = 0, sought = 0;
     Stamp seekStamp;
     std::string renaming, renameColumn, renameText;
+    std::optional<std::string> renameStart;  // of an edit that typing started: what the field opens with
     bool renameNew = false;
     std::size_t renameSelect = 0;  // of the name, the bytes selected when its field opens
     Stamp renameStamp;             // of the model when the row being renamed was last declared
@@ -116,6 +118,7 @@ struct ViewSpec {
     Selection* selection = nullptr;
     bool multiple = true, renamable = false, dropBetween = true, dropInto = false;
     bool typeToFind = true;
+    bool sheet = false;      // TableProps::edit
     bool followEnd = false;  // ListProps::followEnd
     Text name, placeholder;
     const DragSource* drag = nullptr;
@@ -150,6 +153,14 @@ protected:
     virtual void read_input() {}                            // its own input, before the shared one
     virtual bool key_input(const FieldInput&) { return false; }
     virtual void row_input(std::size_t /*row*/, const Declared&) {}
+    // Text that reached the view: true when it is used (else it looks for a row).
+    virtual bool text_input(const std::string&) { return false; }
+    // Input that came after the one that started a rename, before its field exists: true when it is used.
+    virtual bool pending_input(const FieldInput&) { return false; }
+    // Around the field of a rename: what it is given, and what it did (true: the rename ends now, `commit` says
+    // whether what it holds is given).
+    virtual void field_props(TextFieldProps&) {}
+    virtual bool field_done(const std::string& /*fieldId*/, bool /*left*/, bool& /*commit*/) { return false; }
     virtual bool refresh() { return false; }       // the model is another after the input
     virtual bool settled() const { return true; }  // false: rows or their order are still being made
     virtual bool stale() const { return false; }   // rows of before are shown: some may be gone (row_lost)
@@ -208,7 +219,10 @@ protected:
     void click(std::size_t row, std::uint8_t modifiers);
     void move(std::size_t row, std::uint8_t modifiers);  // the keyboard goes there
     void show(std::size_t row);                          // scrolls until it is seen
-    void begin_rename(std::size_t row);
+    void begin_rename(std::size_t row, std::optional<std::string> typed = std::nullopt);
+    void end_rename();
+    void cancel_rename();  // what was typed is not given
+    std::string rename_id() const;
 
     // Puts the desc of a row (or tile) of `row` in `desc`: the caller adds what its view has.
     RowInfo row_desc(std::size_t row, NodeDesc& desc) const;
@@ -249,9 +263,6 @@ private:
     void clamp();
     void declare();
     void declare_bar();
-    void end_rename();
-    void cancel_rename();  // what was typed is not given
-    std::string rename_id() const;
 
     Selection* selection_;
     std::size_t count_ = 0, lines_ = 0, cols_ = 1;

@@ -3050,3 +3050,250 @@ TEST_CASE("list: followEnd keeps the last row in sight until the view is scrolle
     add(50);
     CHECK(l.shows("k249"));
 }
+
+// ---- Spreadsheet tables ----------------------------------------------------------------------------------------------
+
+namespace {
+
+// `rows` by `columns` cells that are only kept when written; "c0" is not edited and "c1" is dragged.
+struct Cells : TableModel {
+    std::size_t rows = 0;
+    std::map<std::pair<std::size_t, std::string>, std::string> written;
+    mutable std::size_t asked = 0;
+    std::uint64_t changes = 0;
+
+    std::size_t count() const override { return rows; }
+    std::string key(std::size_t i) const override { return "r" + std::to_string(i); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        if (key.size() < 2 || key[0] != 'r') return std::nullopt;
+        const std::size_t i = std::size_t(std::strtoul(std::string(key.substr(1)).c_str(), nullptr, 10));
+        return i < rows ? std::optional<std::size_t>(i) : std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return key(i); }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        ++asked;
+        const auto it = written.find({i, std::string(column)});
+        return it != written.end() ? it->second : std::to_string(i) + " " + std::string(column);
+    }
+    bool can_edit(std::size_t, std::string_view column) const override { return column != "c0"; }
+    bool scrubs(std::size_t, std::string_view column) const override { return column == "c1"; }
+    std::uint64_t revision() const override { return changes; }
+};
+
+struct Spread {
+    Cells model;
+    Selection selection;
+    TableState state;
+    TableProps props;
+    std::optional<Rename> renamed;
+    std::optional<TableScrub> scrubbed;
+    std::optional<TableHeaderClick> header;
+    std::optional<std::string> pasted, activated, copied;
+    std::vector<std::string> removed;
+    std::string editing;
+    Stage stage;
+
+    Spread(std::size_t rows, int columns, float width = 500)
+        : stage([this](Ui& ui) {
+              TableResult r = table(ui, "t", props);
+              if (r.renamed) renamed = r.renamed;
+              if (r.scrub) scrubbed = r.scrub;
+              if (r.headerClicked) header = r.headerClicked;
+              if (r.pasted) pasted = r.pasted;
+              if (r.activated) activated = r.activated;
+              if (r.copied) copied = r.copied;
+              if (!r.remove.empty()) removed = r.remove;
+              editing = r.editing;
+          }) {
+        model.rows = rows;
+        props.name = literal_text("Sheet");
+        props.model = &model;
+        for (int c = 0; c < columns; ++c)
+            props.columns.push_back({"c" + std::to_string(c), literal_text("C" + std::to_string(c)), 100, 40});
+        props.state = &state;
+        props.selection = &selection;
+        props.cells = props.edit = props.renamable = true;
+        props.frozen = 1;
+        props.layout = toolui_test::sized(width, 240);
+        build();
+    }
+    void build() {
+        stage.frame();
+        stage.frame();
+    }
+    static std::string cell(int row, int column) {
+        return table_cell_id("t", "r" + std::to_string(row), "c" + std::to_string(column), column == 0);
+    }
+    void click(int row, int column, std::uint8_t mods = 0) {
+        const fa::Vec2 at = toolui_test::middle(stage, cell(row, column));
+        stage.ui.feed(InputEvent::move(at.x, at.y));
+        stage.ui.feed(InputEvent::down(at.x, at.y, time, PointerButton::Primary, mods));
+        stage.ui.feed(InputEvent::up(at.x, at.y, time, PointerButton::Primary, mods));
+        time += 1.0;
+        build();
+    }
+    void press(UiKey k, std::uint8_t mods = 0) {
+        stage.press(k, mods);
+        build();
+    }
+    void type(const std::string& text) {
+        stage.type(text);
+        build();
+    }
+    std::string cursor() const { return selection.cursor + " " + selection.column; }
+    double time = 1.0;
+};
+
+}  // namespace
+
+TEST_CASE("table: 100,000 rows by 200 columns declare what 20 by 8 declare") {
+    Spread small(20, 8), large(100000, 200);
+    CHECK(large.stage.ui.errors().empty());
+    for (Spread* s : {&small, &large}) {
+        s->stage.ui.invalidate();
+        s->build();
+    }
+    CHECK(small.stage.ui.nodes().size() == large.stage.ui.nodes().size());
+    large.model.asked = 0;
+    large.stage.ui.invalidate();
+    large.build();
+    CHECK(large.model.asked < 200);
+    CHECK_FALSE(large.stage.has(Spread::cell(0, 150)));
+    // The far end is reached and the node count stays.
+    CHECK(registry_scroll_to(large.stage.ui, "test/" + table_header_id("t", "c199", false)));
+    large.build();
+    CHECK(large.stage.has(Spread::cell(0, 199)));
+    CHECK_FALSE(large.stage.has(Spread::cell(0, 2)));
+    CHECK(large.stage.has(Spread::cell(0, 0)));
+    CHECK(large.stage.ui.nodes().size() <= small.stage.ui.nodes().size() + 16);
+    // The columns keep their places: the last one ends at the right edge of the table.
+    const Node& last = large.stage.at(Spread::cell(0, 199));
+    CHECK(last.rect.x + last.rect.w <= 500.5f);
+    CHECK(last.rect.x + last.rect.w > 470.0f);
+}
+
+TEST_CASE("table: typing replaces a cell and Enter, Tab and the arrows go on from it") {
+    Spread s(20, 8);
+    s.click(2, 2);
+    CHECK(s.cursor() == "r2 c2");
+    s.type("4");
+    CHECK_FALSE(s.editing.empty());
+    s.type("2");
+    s.press(UiKey::Enter);
+    REQUIRE(s.renamed);
+    CHECK(s.renamed->key == "r2");
+    CHECK(s.renamed->column == "c2");
+    CHECK(s.renamed->value == "42");
+    CHECK(s.cursor() == "r3 c2");
+    CHECK(s.editing.empty());
+    s.renamed.reset();
+    s.type("a");
+    s.press(UiKey::Tab);
+    REQUIRE(s.renamed);
+    CHECK(s.renamed->value == "a");
+    CHECK(s.cursor() == "r3 c3");
+    s.type("b");
+    s.press(UiKey::Tab, mods::kShift);
+    CHECK(s.renamed->value == "b");
+    CHECK(s.cursor() == "r3 c2");
+    s.type("c");
+    s.press(UiKey::Down);
+    CHECK(s.cursor() == "r4 c2");
+    s.type("d");
+    s.press(UiKey::Left);  // typing started it: the arrows move
+    CHECK(s.renamed->value == "d");
+    CHECK(s.cursor() == "r4 c1");
+    s.type("e");
+    s.press(UiKey::Enter, mods::kShift);
+    CHECK(s.cursor() == "r3 c1");
+}
+
+TEST_CASE("table: a burst of typing and Enter in one frame writes all of it") {
+    Spread s(20, 8);
+    s.click(1, 3);
+    const std::string field = s.cell(1, 3);
+    s.stage.ui.feed(InputEvent::typed("h"));
+    s.stage.ui.feed(InputEvent::typed("ola"));
+    toolui_test::key(s.stage, UiKey::Backspace, 0);
+    toolui_test::key(s.stage, UiKey::Enter, 0);
+    s.build();
+    REQUIRE(s.renamed);
+    CHECK(s.renamed->value == "hol");
+    CHECK(s.cursor() == "r2 c3");
+}
+
+TEST_CASE("table: Enter and F2 edit the text of the cell, Escape gives up, the arrows stay in the text") {
+    Spread s(20, 8);
+    s.click(0, 2);
+    s.press(UiKey::Enter);
+    CHECK_FALSE(s.editing.empty());
+    s.press(UiKey::Left);
+    CHECK_FALSE(s.editing.empty());
+    CHECK(s.cursor() == "r0 c2");
+    s.press(UiKey::Escape);
+    CHECK(s.editing.empty());
+    CHECK_FALSE(s.renamed);
+    s.press(UiKey::F2);
+    CHECK_FALSE(s.editing.empty());
+    s.press(UiKey::Escape);
+    // A column that is not edited as text gives the cell to the host.
+    s.click(0, 0);
+    s.press(UiKey::Enter);
+    CHECK(s.editing.empty());
+    REQUIRE(s.activated);
+    CHECK(*s.activated == "r0");
+    s.type("x");
+    CHECK(s.editing.empty());
+    CHECK(s.cursor() == "r0 c0");
+}
+
+TEST_CASE("table: the host starts an edit and Delete is its to decide") {
+    Spread s(20, 8);
+    s.click(5, 2);
+    s.press(UiKey::Delete);
+    CHECK(s.removed == std::vector<std::string>{"r5"});
+    s.props.rename = "r5";
+    s.stage.ui.invalidate();
+    s.stage.frame();
+    s.props.rename.reset();
+    s.build();
+    CHECK_FALSE(s.editing.empty());
+}
+
+TEST_CASE("table: copy quotes as a spreadsheet does and paste gives the clipboard's text") {
+    Spread s(20, 8);
+    s.model.written[{0, "c2"}] = "a\tb";
+    s.model.written[{0, "c3"}] = "say \"x\"\nmore";
+    s.click(0, 2);
+    s.click(0, 3, mods::kShift);
+    s.press(UiKey::C, s.stage.mod());
+    REQUIRE(s.copied);
+    CHECK(*s.copied == "\"a\tb\"\t\"say \"\"x\"\"\nmore\"");
+    s.press(UiKey::V, s.stage.mod());
+    REQUIRE(s.pasted);
+    CHECK(*s.pasted == *s.copied);
+}
+
+TEST_CASE("table: a header click says which column, and dragging a number cell scrubs it") {
+    Spread s(20, 8);
+    const fa::Vec2 head = toolui_test::middle(s.stage, table_header_id("t", "c2", false));
+    s.stage.click_on(table_header_id("t", "c2", false));
+    s.build();
+    REQUIRE(s.header);
+    CHECK(s.header->column == "c2");
+    const fa::Vec2 from = toolui_test::middle(s.stage, Spread::cell(1, 1));
+    s.stage.ui.feed(InputEvent::move(from.x, from.y));
+    s.stage.ui.feed(InputEvent::down(from.x, from.y));
+    s.stage.frame();
+    s.stage.ui.feed(InputEvent::move(from.x + 30, from.y));
+    s.stage.frame();
+    REQUIRE(s.scrubbed);
+    CHECK(s.scrubbed->key == "r1");
+    CHECK(s.scrubbed->column == "c1");
+    CHECK(s.scrubbed->distance == 30.0f);
+    CHECK(s.scrubbed->phase == TableScrub::Phase::Move);
+    s.stage.ui.feed(InputEvent::up(from.x + 30, from.y));
+    s.stage.frame();
+    CHECK(s.scrubbed->phase == TableScrub::Phase::End);
+    CHECK(head.y < from.y);
+}

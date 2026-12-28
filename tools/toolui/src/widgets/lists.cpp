@@ -510,11 +510,13 @@ void View::seek_more() {
     if (mem_.sought >= count_) mem_.seek.clear();
 }
 
-void View::begin_rename(std::size_t row) {
+void View::begin_rename(std::size_t row, std::optional<std::string> typed) {
     if (!spec_.renamable || row >= count_ || !can_rename(row)) return;
     mem_.renaming = model_->key(row);
     mem_.renameColumn = rename_column();
     mem_.renameValue = mem_.renameText = rename_value(row, mem_.renameColumn);
+    mem_.renameStart = std::move(typed);
+    if (mem_.renameStart) mem_.renameText = *mem_.renameStart;
     mem_.renameSelect = mem_.renameColumn.empty() ? model_->edit_select(row) : 0;
     mem_.renameNew = true;
     mem_.renameStamp = source_stamp();
@@ -536,6 +538,7 @@ void View::end_rename() {
     mem_.renaming.clear();
     mem_.renameColumn.clear();
     mem_.renameText.clear();
+    mem_.renameStart.reset();
     mem_.renameNew = false;
     ui_.invalidate();
 }
@@ -641,9 +644,12 @@ void View::keyboard(const Response& own) {
         }
     }
     for (const FieldInput& input : own.input) {
-        if (!mem_.renaming.empty()) break;  // the rest of this input was for the field
+        if (!mem_.renaming.empty()) {  // the rest of this input was for the field
+            if (!pending_input(input)) break;
+            continue;
+        }
         if (input.kind != FieldInput::Kind::Key) {
-            if (spec_.typeToFind) type_to_find(input.text);
+            if (!text_input(input.text) && spec_.typeToFind) type_to_find(input.text);
             continue;
         }
         if (!key_input(input)) key(input);
@@ -759,10 +765,12 @@ bool View::rename_field(const std::string& key, const std::string& column, const
     props.name = "toolui.lists.rename"_k;
     props.value = value;
     props.selectBytes = mem_.renameSelect;
+    if (mem_.renameStart) props.value = *mem_.renameStart, props.caretAtEnd = true;
     props.error = rename_problem(key, column, value, mem_.renameText);
     props.errorFloats = true;
     props.layout.grow = 1.0f;
     props.layout.minWidth = 0.0f;
+    field_props(props);
     const std::string field = ui_.child_id("rename");
     const TextFieldResult r = text_field(ui_, "rename", props);
     fieldSeen_ = true;
@@ -771,11 +779,14 @@ bool View::rename_field(const std::string& key, const std::string& column, const
     mem_.renameText = r.value;
     const bool left = !mem_.renameNew && ui_.focus() != field;
     mem_.renameNew = false;
-    if (r.submitted || r.cancelled || left) {
-        const bool wrong = !r.cancelled && !rename_problem(key, column, value, r.value).empty();
+    bool commit = true;
+    const bool done = field_done(field, left, commit);
+    if (r.submitted || r.cancelled || left || done) {
+        const bool cancelled = r.cancelled || !commit;
+        const bool wrong = !cancelled && !rename_problem(key, column, value, r.value).empty();
         if (wrong && !left) return true;  // Enter on a name that is not one: the field stays, with the reason
-        if (!r.cancelled && !wrong && r.value != value) out_.renamed = Rename{key, r.value, column};
-        if (r.submitted || r.cancelled) ui_.set_focus(id_);
+        if (!cancelled && !wrong && r.value != value) out_.renamed = Rename{key, r.value, column};
+        if (r.submitted || r.cancelled || (done && !left)) ui_.set_focus(id_);
         end_rename();
     }
     return true;

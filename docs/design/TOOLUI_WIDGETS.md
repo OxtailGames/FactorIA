@@ -332,6 +332,16 @@ Shift+Left and Right resize, Shift+Enter fits; its context menu is `headerContex
 shows one. The first `frozen` columns do not scroll sideways. A cell holds its text or what `cell` declares. With
 `cells` the selection is a rectangle of cells (`column`, `anchorColumn`), else rows. Mod+C copies the selected rows or
 cells with tabs between cells and a line each; more than 16 MiB copies nothing. More than 4,194,304 rows are not sorted.
+Only the rows and the columns in sight are nodes, so 100,000 rows by 200 columns cost what 20 by 8 do.
+
+With `edit` (and `cells` and `renamable`) the table is a **spreadsheet**: typing replaces the text of the cell of the
+cursor; Enter, F2 or a double click edit it; Enter goes down (Shift: up), Tab right (Shift: left), the up and down
+arrows too, and all the arrows when typing started it; Escape gives up. What was typed comes as `renamed` (row and
+column): the table writes nothing. A cell for which `TableModel::can_edit` says no gives `activated` instead, for the
+host's own picker; one for which `scrubs` says yes gives `scrub` while it is dragged sideways. Mod+C quotes a cell that
+holds tabs, newlines or quotes, Mod+V gives `pasted` and Delete gives `remove`. `rename` starts the edit of the
+cursor's cell from the host, and `headerClicked`, `TableColumn::sorted` and `mark` let a host that sorts by itself
+show it in the header. `table_cell_id` and `table_header_id` name a cell and a header for tests and tools.
 
 A **grid** wraps tiles of side `tile` (16 to 512). Left and Right move by one tile, Up and Down by a row. A
 `ThumbnailSource` is asked for the picture of each tile declared and told (`dropped`) when one is no longer seen; with
@@ -341,6 +351,8 @@ In tests and for tools, the registry finds a row or a cell that is not declared 
 (`<view>/view/rows/<key>`): `registry_scroll_to` asks the view to show it, and after a build it can be pressed. `set`
 on the view takes a key or a list of keys, selects them and shows the first. `registry_scroll_to` fails for a key that
 no row has, naming it (with the nearest one, among 1,000 rows or fewer), and for a node that a tree's filter hides.
+Of a table's columns, the id of a header (`<table>/header/~scroll/<column>`) brings the column into sight; the id of a
+cell brings its row.
 
 A view takes the wheel only along the way it can scroll: the other way goes to what holds it, and so does a turn past
 its first or last row, as at the end of a scroll area. Over the view's scroll bar the wheel moves the view.
