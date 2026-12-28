@@ -196,6 +196,17 @@ void VectorPanel::side(Ui& ui, const VectorHost& host) {
     column.gap = toolui::Space::X2;
     column.paddingX = column.paddingY = toolui::Space::X4;
     ui.scroll("inspector", column);
+    VectorModel& m = *host.model;
+    // An edit that gives the shapes their ids renames them, and a preview may do so half way through a drag: only
+    // somebody picking other shapes makes the fields those of something else.
+    if (inspectedPath_ != m.path() || (inspectedPicks_ != m.picks() && inspected_ != m.selection())) {
+        forget_edit(&m);
+        ++inspectedCount_;
+    }
+    inspectedPath_ = m.path();
+    inspectedPicks_ = m.picks();
+    inspected_ = m.selection();
+    ui.edit_target(std::format("{}#{}", m.path(), inspectedCount_));
     inspector(ui, host);
     ui.close();
     ui.close();
@@ -432,6 +443,14 @@ void VectorPanel::layers(Ui& ui, const VectorHost& host) {
 }
 
 // --------------------------------------------------------------------------------------------------------- inspector
+void VectorPanel::forget_edit(VectorModel* model) {
+    if (model && !previewing_.empty()) model->cancel_preview();
+    previewing_.clear();
+    editing_.clear();
+    editedText_.clear();
+    editedNumber_ = 0;
+}
+
 void VectorPanel::live(const VectorHost& host, const std::string& id, const toolui::WidgetResult& r,
                        const std::string& label, const std::function<bool()>& preview,
                        const std::function<VectorEditOutcome()>& apply) {
@@ -621,7 +640,15 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
     // the edits above read the drawing again: the rest is read from what is selected now
     const std::vector<int> now = m.selected_items();
     if (now.empty()) return;
-    const VecItem item = m.scene().items[static_cast<std::size_t>(now[0])];
+    // only what the fields below show: the whole element carries its outline
+    struct {
+        std::string fill, stroke, fillRule, shapeKind;
+        double strokeWidth = 0, opacity = 1;
+    } item;
+    {
+        const VecItem& it = m.scene().items[static_cast<std::size_t>(now[0])];
+        item = {it.fill, it.stroke, it.fillRule, it.shapeKind, it.strokeWidth, it.opacity};
+    }
     paint_row(ui, host, "fill", item.fill);
     paint_row(ui, host, "stroke", item.stroke);
 

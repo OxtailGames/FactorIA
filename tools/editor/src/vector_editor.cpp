@@ -18,6 +18,9 @@ struct VectorDock {
     double filesAt = -100.0;  // files_due
     std::uint64_t filesSeen = 0, revision = 1;
     bool front = false;
+    // the documents of the project, of revision `documentsOf` of the Files panel's list
+    std::vector<std::string> documents;
+    std::uint64_t documentsOf = ~std::uint64_t{0};
 };
 
 VectorModel& Editor::vector_ensure_model() {
@@ -48,11 +51,15 @@ VectorHost Editor::vector_host() {
     h.model = &vector_ensure_model();
     h.editable = play_ == PlayState::Edit;
     h.documents = [this] {
-        std::vector<std::string> out;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (f.path.ends_with(".svg")) out.push_back(f.path);
-        std::sort(out.begin(), out.end());
-        return out;
+        VectorDock& d = vector_dock();
+        if (d.documentsOf != projBrowser_.revision) {
+            d.documentsOf = projBrowser_.revision;
+            d.documents.clear();
+            for (const BrowserFile& f : projBrowser_.listing.files)
+                if (f.path.ends_with(".svg")) d.documents.push_back(f.path);
+            std::sort(d.documents.begin(), d.documents.end());
+        }
+        return d.documents;
     };
     h.open = [this](const std::string& rel) { open_vector_document(rel); };
     h.create = [this](const std::string& name, int size) { create_vector_document(name, size); };

@@ -377,6 +377,39 @@ TEST_CASE("vector.transform: moves, scales and rotates in the drawing space") {
     REQUIRE_FALSE(bad.ok);
 }
 
+TEST_CASE("vector.transform: a long list of elements names them as a short one does") {
+    AssetsProject p;
+    std::string body = R"(<g id="g"><rect id="in" x="0" y="0" width="1" height="1"/></g>)";
+    Json refs = Json::array({"g", "in", " r3 ", "r3", "#r4", "rect:nth-of-type(1)"});
+    for (int i = 0; i < 12; ++i) {
+        body += std::format(R"(<rect id="r{}" x="{}" y="50" width="2" height="2"/>)", i, i * 5);
+        if (i > 4) refs.push_back(std::format("r{}", i));
+    }
+    const std::string out =
+        edit(p, "vector.transform", svg_of(body), Json{{"elements", refs}, {"translate", Json::array({5, -5})}})["svg"];
+    const auto scene = vector_scene(out);
+    REQUIRE(scene.ok());
+    const auto x_of = [&](const std::string& id) {
+        for (const VecItem& it : scene.value().items)
+            if (it.ref == id) return it.bounds.x0;
+        return -1000.0;
+    };
+    CHECK(x_of("in") == doctest::Approx(5));  // with its group, once
+    CHECK(x_of("r3") == doctest::Approx(20));
+    CHECK(x_of("r4") == doctest::Approx(25));
+    CHECK(x_of("r1") == doctest::Approx(5));
+    CHECK(x_of("r11") == doctest::Approx(60));
+
+    refs.push_back("nobody");
+    const CommandResult r = p.call("vector.transform", Json{{"svg", svg_of(body)},
+                                                            {"dryRun", true},
+                                                            {"preview", false},
+                                                            {"elements", refs},
+                                                            {"translate", Json::array({5, -5})}});
+    REQUIRE_FALSE(r.ok);
+    CHECK_MESSAGE(has(error_of(r) + r.error.dump(), "nobody"), r.error.dump());
+}
+
 TEST_CASE("vector.delete, duplicate, group and ungroup keep ids and looks") {
     AssetsProject p;
     const std::string base = svg_of(

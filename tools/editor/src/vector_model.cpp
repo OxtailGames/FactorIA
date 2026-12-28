@@ -263,6 +263,7 @@ bool VectorModel::rescene(const std::string& text) {
 
 void VectorModel::set_scene(VecScene scene) {
     scene_ = std::move(scene);
+    ++sceneRev_;
     refs_.clear();
     refs_.reserve(scene_.items.size() * 2);
     for (const VecItem& it : scene_.items)
@@ -334,12 +335,38 @@ Result<Image> VectorModel::rasterize(const VecRect* region, int width, int heigh
 
 // ---- selection -------------------------------------------------------------------------------------------------------------
 
-std::vector<int> VectorModel::selected_items() const {
-    std::vector<int> out;
-    for (const std::string& r : selection_)
-        if (int i = index_of(r); i >= 0) out.push_back(i);
-    return out;
+const VectorModel::SelectionCache& VectorModel::selected() const {
+    SelectionCache& c = selected_;
+    if (c.scene == sceneRev_ && c.selection == selRev_) return c;
+    c.scene = sceneRev_;
+    c.selection = selRev_;
+    c.items.clear();
+    c.hasBounds = false;
+    const auto grow = [](VecRect& out, const VecRect& b) {
+        out.x0 = std::min(out.x0, b.x0);
+        out.y0 = std::min(out.y0, b.y0);
+        out.x1 = std::max(out.x1, b.x1);
+        out.y1 = std::max(out.y1, b.y1);
+    };
+    for (const std::string& r : selection_) {
+        const int i = index_of(r);
+        if (i < 0) continue;
+        c.items.push_back(i);
+        const VecItem& it = scene_.items[std::size_t(i)];
+        if (!it.hasBounds) continue;
+        if (!c.hasBounds) {
+            c.bounds = it.bounds;
+            c.visual = it.visualBounds;
+            c.hasBounds = true;
+        } else {
+            grow(c.bounds, it.bounds);
+            grow(c.visual, it.visualBounds);
+        }
+    }
+    return c;
 }
+
+std::vector<int> VectorModel::selected_items() const { return selected().items; }
 
 bool VectorModel::is_selected(const std::string& ref) const {
     return std::find(selection_.begin(), selection_.end(), ref) != selection_.end();
@@ -356,10 +383,12 @@ void VectorModel::select(const std::vector<std::string>& refs) {
     }
     nodeSel_.clear();
     ++selRev_;
+    ++picks_;
 }
 
 void VectorModel::toggle_selected(const std::string& ref) {
     ++selRev_;
+    ++picks_;
     auto it = std::find(selection_.begin(), selection_.end(), ref);
     if (it != selection_.end())
         selection_.erase(it);
@@ -369,17 +398,20 @@ void VectorModel::toggle_selected(const std::string& ref) {
 
 void VectorModel::add_to_selection(const std::string& ref) {
     ++selRev_;
+    ++picks_;
     if (index_of(ref) >= 0 && !is_selected(ref)) selection_.push_back(ref);
 }
 
 void VectorModel::clear_selection() {
     ++selRev_;
+    ++picks_;
     selection_.clear();
     nodeSel_.clear();
 }
 
 void VectorModel::select_all() {
     ++selRev_;
+    ++picks_;
     selection_.clear();
     nodeSel_.clear();
     const int ctx = index_of(context_);
@@ -390,22 +422,9 @@ void VectorModel::select_all() {
 }
 
 bool VectorModel::selection_bounds(VecRect& out, bool visual) const {
-    bool has = false;
-    for (int i : selected_items()) {
-        const VecItem& it = scene_.items[std::size_t(i)];
-        if (!it.hasBounds) continue;
-        const VecRect b = visual ? it.visualBounds : it.bounds;
-        if (!has) {
-            out = b;
-            has = true;
-        } else {
-            out.x0 = std::min(out.x0, b.x0);
-            out.y0 = std::min(out.y0, b.y0);
-            out.x1 = std::max(out.x1, b.x1);
-            out.y1 = std::max(out.y1, b.y1);
-        }
-    }
-    return has;
+    const SelectionCache& c = selected();
+    if (c.hasBounds) out = visual ? c.visual : c.bounds;
+    return c.hasBounds;
 }
 
 void VectorModel::enter_group(const std::string& ref) {
@@ -415,10 +434,12 @@ void VectorModel::enter_group(const std::string& ref) {
     selection_.clear();
     nodeSel_.clear();
     ++selRev_;
+    ++picks_;
 }
 
 void VectorModel::leave_group() {
     ++selRev_;
+    ++picks_;
     const int ctx = index_of(context_);
     context_.clear();
     selection_.clear();

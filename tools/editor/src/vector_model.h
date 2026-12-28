@@ -139,6 +139,8 @@ public:
     std::vector<int> selected_items() const;
     // Another value whenever the selection, the group gone into or the selected nodes may be others.
     std::uint64_t selection_revision() const { return selRev_; }
+    // Another value whenever somebody picks: not when an edit renames or removes what was selected.
+    std::uint64_t picks() const { return picks_; }
     bool is_selected(const std::string& ref) const;
     void select(const std::vector<std::string>& refs);
     void toggle_selected(const std::string& ref);
@@ -292,7 +294,17 @@ private:
     Json previewArgs_;
     VecScene scene_;
     std::unordered_map<std::string, int> refs_;  // ids and refs of scene_, the ids first (VecScene::find)
-    std::uint64_t rev_ = 0, selRev_ = 0;
+    std::uint64_t rev_ = 0, selRev_ = 0, picks_ = 0;
+    std::uint64_t sceneRev_ = 0;  // goes up with scene_
+    // selected_items() and selection_bounds() of (sceneRev_, selRev_): asked for several times a frame
+    struct SelectionCache {
+        std::uint64_t scene = 0, selection = 0;
+        std::vector<int> items;
+        VecRect bounds, visual;
+        bool hasBounds = false;
+    };
+    mutable SelectionCache selected_;
+    const SelectionCache& selected() const;
     std::uint64_t stamp_ = 0;
     double sceneMs_ = 0, rasterMs_ = 0;
     std::vector<std::string> selection_;

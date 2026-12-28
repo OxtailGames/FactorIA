@@ -399,7 +399,10 @@ void VectorPanel::schedule_picture(toolui::Ui& ui, const VectorHost& host) {
     const VecRect vis{std::max(cv.x0, view_.canvas.x), std::max(cv.y0, view_.canvas.y),
                       std::min(cv.x1, view_.canvas.x + canvasSize_.x / z),
                       std::min(cv.y1, view_.canvas.y + canvasSize_.y / z)};
-    if (view_.fitNext || canvasSize_.x < 1.0f || vis.x1 <= vis.x0 || vis.y1 <= vis.y0) return;  // keep what there is
+    if (view_.fitNext || canvasSize_.x < 1.0f || vis.x1 <= vis.x0 || vis.y1 <= vis.y0) {
+        viewChangedAt_ = -1;  // nothing of it is in sight: keep what there is, with nothing to wait for
+        return;
+    }
     const bool stale = !asked_ || askedRevision_ != m.revision();
     if (!stale) {
         const double eps = 1e-6;

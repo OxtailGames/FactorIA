@@ -17,6 +17,9 @@ struct ImageDock {
     double filesAt = -100.0, providerAt = -100.0;  // files_due
     std::uint64_t filesSeen = 0, providerSeen = 0, revision = 1;
     bool front = false;
+    // the documents of the project, of revision `documentsOf` of the Files panel's list
+    std::vector<std::string> documents;
+    std::uint64_t documentsOf = ~std::uint64_t{0};
 };
 
 ImageModel& Editor::image_ensure_model() {
@@ -61,11 +64,15 @@ ImageHost Editor::image_host() {
     h.model = &image_ensure_model();
     h.editable = play_ == PlayState::Edit;
     h.documents = [this] {
-        std::vector<std::string> out;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (f.path.ends_with(".image.json")) out.push_back(f.path);
-        std::sort(out.begin(), out.end());
-        return out;
+        ImageDock& d = image_dock();
+        if (d.documentsOf != projBrowser_.revision) {
+            d.documentsOf = projBrowser_.revision;
+            d.documents.clear();
+            for (const BrowserFile& f : projBrowser_.listing.files)
+                if (f.path.ends_with(".image.json")) d.documents.push_back(f.path);
+            std::sort(d.documents.begin(), d.documents.end());
+        }
+        return d.documents;
     };
     h.open = [this](const std::string& rel) { return open_image_document(rel); };
     h.command = [this](const std::string& name, const Json& args) {

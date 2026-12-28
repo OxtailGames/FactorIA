@@ -134,6 +134,8 @@ private:
     void paint_row(toolui::Ui& ui, const VectorHost& host, const char* prop, const std::string& current);
     // A value of the selection that a widget is changing: shown while it changes (a small drawing), ONE Undo step when
     // it ends.
+    void
+    forget_edit(VectorModel* model);  // what a field holds that the drawing does not have; the preview with a model
     void live(const VectorHost& host, const std::string& id, const toolui::WidgetResult& r, const std::string& label,
               const std::function<bool()>& preview, const std::function<VectorEditOutcome()>& apply);
     void shape_params(toolui::Ui& ui, const VectorHost& host);
@@ -203,6 +205,10 @@ private:
     std::string editing_;     // the field that holds a value the drawing does not have yet
     double editedNumber_ = 0;
     std::string editedText_;
+    // what the inspector's fields are of: another selection gives up what was being done in them
+    std::vector<std::string> inspected_;
+    std::string inspectedPath_;
+    std::uint64_t inspectedPicks_ = 0, inspectedCount_ = 0;
     std::string renameNext_;  // the row whose rename starts at the next build
     std::string newOpen_, snapOpen_, actionOpen_, paintOpen_;
     toolui::Selection layerSelection_;

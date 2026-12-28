@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <set>
+#include <unordered_set>
 
 #include "assets_internal.h"
 #include "fa/core/strings.h"
@@ -31,11 +32,11 @@ bool is_ancestor(const XNode* a, const XNode* n) {
 
 // Drops the elements that sit inside another picked element (a group moves its children already).
 std::vector<XNode*> outermost(const std::vector<XNode*>& picked) {
+    const std::unordered_set<const XNode*> all(picked.begin(), picked.end());
     std::vector<XNode*> out;
     for (XNode* n : picked) {
         bool inside = false;
-        for (XNode* o : picked)
-            if (o != n && is_ancestor(o, n)) inside = true;
+        for (const XNode* p = n->parent; p && !inside; p = p->parent) inside = all.contains(p);
         if (!inside) out.push_back(n);
     }
     return out;

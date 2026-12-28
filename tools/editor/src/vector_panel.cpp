@@ -192,10 +192,7 @@ bool VectorPanel::update(Ui& ui, const VectorHost& host) {
 void VectorPanel::idle(const VectorHost& host) {
     if (!host.model) return;
     cancel_gesture(*host.model);
-    if (!previewing_.empty()) {
-        host.model->cancel_preview();
-        previewing_.clear();
-    }
+    forget_edit(host.model);
 }
 
 void VectorPanel::opened(VectorModel& model, bool ok) {
@@ -204,7 +201,9 @@ void VectorPanel::opened(VectorModel& model, bool ok) {
     snapOpen_.clear();
     actionOpen_.clear();
     paintOpen_.clear();
-    previewing_.clear();
+    forget_edit(nullptr);
+    inspected_.clear();
+    inspectedPath_.clear();
     layerSelection_.clear();
     layerSelectionSeen_ = 0;
     openGroups_ = {};
@@ -520,12 +519,14 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
     ui.column("actions", l);
     std::string area;
     // A button of a row: off with less than `min` shapes selected. True: pressed.
-    const auto act = [&](const char* key, Text name, Text tip, std::size_t min) {
+    const auto act = [&](const char* key, Text name, Text tip, std::size_t min, toolui::Shortcut shortcut = {}) {
         const Text why = !can       ? Text("editor.vector.playingShort"_k)
                          : min <= 1 ? Text("editor.vector.arrange.needSelection"_k)
                                     : Text("editor.vector.arrange.needShapes"_k, Json{{"n", min}});
-        const bool done = push(ui, nodes_, key, std::string("vec:act:") + key,
-                               button_of(std::move(name), std::move(tip), can && count >= min, why));
+        toolui::ButtonProps p = button_of(std::move(name), std::move(tip), can && count >= min, why);
+        // under a gesture the keys are the canvas's
+        if (!drag_busy()) p.shortcut = shortcut;
+        const bool done = push(ui, nodes_, key, std::string("vec:act:") + key, p);
         if (done) wantsCanvas_ = true;
         return done;
     };
@@ -568,8 +569,11 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         run(m.boolean_op("intersect"));
     if (act("exclude", "editor.vector.act.exclude"_k, "editor.vector.act.excludeTip"_k, 2))
         run(m.boolean_op("exclude"));
-    if (act("group", "editor.vector.act.group"_k, "editor.vector.act.groupTip"_k, 1)) run(m.group_selection());
-    if (act("ungroup", "editor.vector.act.ungroup"_k, "editor.vector.act.ungroupTip"_k, 1)) run(m.ungroup_selection());
+    if (act("group", "editor.vector.act.group"_k, "editor.vector.act.groupTip"_k, 1, {toolui::UiKey::G, true}))
+        run(m.group_selection());
+    if (act("ungroup", "editor.vector.act.ungroup"_k, "editor.vector.act.ungroupTip"_k, 1,
+            {toolui::UiKey::G, true, toolui::mods::kShift}))
+        run(m.ungroup_selection());
     if (act("front", "editor.vector.act.front"_k, "editor.vector.act.frontTip"_k, 1))
         run(m.reorder(m.selection(), "front"));
     if (act("back", "editor.vector.act.back"_k, "editor.vector.act.backTip"_k, 1))

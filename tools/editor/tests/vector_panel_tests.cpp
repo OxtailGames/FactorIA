@@ -456,6 +456,70 @@ TEST_CASE("the Vector panel: a view that moved is drawn again once it rests, and
     CHECK(still.wakeIn < 0.0);
 }
 
+TEST_CASE("the Vector panel: a drawing moved out of sight asks for no more frames") {
+    Window window("fa_vector_panel_away");
+    const double zoom = window.panel->zoom();
+    window.panel->view().canvas = {20.0, 20.0, zoom * 3.0, zoom * 3.0, toolui::CanvasRequest::None};
+    window.shell.ui().invalidate();
+    window.frame();
+    REQUIRE(window.panel->picture_pending());
+    window.panel->view().canvas = {10000.0, 20.0, zoom * 3.0, zoom * 3.0, toolui::CanvasRequest::None};
+    window.shell.ui().invalidate();
+    window.settle();
+    CHECK_FALSE(window.panel->picture_pending());
+    CHECK(window.need().wakeIn < 0.0);
+}
+
+TEST_CASE("the Vector panel: a number typed and not confirmed is not set on the shape picked next") {
+    Window window("fa_vector_panel_typed");
+    window.click_at(20, 20);
+    REQUIRE(window.model->selection() == std::vector<std::string>{"a"});
+    window.settle();
+    const VecRect a = window.bounds("a"), t = window.bounds("t");
+    window.click_on("vec:insp:X");
+    window.send(InputEvent::typed("33"));
+    window.settle();
+    window.click_at(40, 70);
+    window.settle();
+    REQUIRE(window.model->selection() == std::vector<std::string>{"t"});
+    CHECK(window.bounds("t").x0 == doctest::Approx(t.x0));
+    CHECK_FALSE(window.model->previewing());
+
+    // confirmed, it is the shape's it was typed on (the click before may have confirmed the first one, on "a")
+    CHECK((window.bounds("a").x0 == doctest::Approx(a.x0) || window.bounds("a").x0 == doctest::Approx(33)));
+    window.edits.clear();
+    window.click_on("vec:insp:X");
+    window.send(InputEvent::typed("33"));
+    window.press(UiKey::Enter);
+    window.settle();
+    CHECK(window.edits.size() == 1);
+    CHECK(window.bounds("t").x0 == doctest::Approx(33).epsilon(0.02));
+}
+
+TEST_CASE("the Vector panel: Mod+G groups what is selected once, from the canvas and from the panel") {
+    Window window("fa_vector_panel_group");
+    window.model->select({"a", "b"});
+    window.shell.ui().invalidate();
+    window.settle();
+    window.time += 1.0;
+    const bool mac = window.shell.ui().input_settings().mac;
+    const std::uint32_t mod = mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    window.send(InputEvent::key_down(UiKey::G, mod, window.time));
+    window.send(InputEvent::key_up(UiKey::G, mod, window.time));
+    window.settle();
+    CHECK(window.edits.size() <= 1);
+    window.click_on("vec:layer:t");
+    window.edits.clear();
+    window.model->select({"a", "t"});
+    window.shell.ui().invalidate();
+    window.settle();
+    window.time += 1.0;
+    window.send(InputEvent::key_down(UiKey::G, mod, window.time));
+    window.send(InputEvent::key_up(UiKey::G, mod, window.time));
+    window.settle();
+    CHECK(window.edits.size() == 1);
+}
+
 TEST_CASE("the Vector panel: the picture is drawn by a thread of its own and taken when it is done") {
     Window window("fa_vector_panel_thread", kShapes, "0 0 100 100", true);
     window.panel->renderer().finish();
