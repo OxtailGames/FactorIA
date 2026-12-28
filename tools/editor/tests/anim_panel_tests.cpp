@@ -42,7 +42,8 @@ struct Rig {
         Json children = Json::array(), tracks = Json::array();
         for (int b = 0; b < bones; ++b) {
             const std::string name = "b" + std::to_string(b);
-            children.push_back(Json::object({{"id", name}, {"components", Json{{"Transform", Json::object()}}}}));
+            children.push_back(
+                Json::object({{"id", name}, {"name", name}, {"components", Json{{"Transform", Json::object()}}}}));
             Json list = Json::array();
             for (int i = 0; i < keys; ++i) list.push_back(Json::object({{"t", i * 0.1}, {"value", (i % 7) * 3.0}}));
             tracks.push_back(Json::object({{"path", name}, {"field", "rotation.z"}, {"keys", list}}));
@@ -260,7 +261,7 @@ namespace {
 // The hero's second clip, a bezier track of three channels, open in the panel with its curves and all its keys selected.
 void open_curves(Rig& r) {
     r.write("anim/arm.anim.json", R"({"format":"factoria.anim/1","duration":4,"loop":true,"tracks":[
-        {"path":".","field":"position","keys":[
+        {"path":"b0","field":"position","keys":[
             {"t":1,"value":[1,2,3],"interp":"bezier","in":[1,1,1],"out":[2,2,2]},
             {"t":2,"value":[4,5,6],"interp":"bezier","in":[3,3,3],"out":[4,4,4]},
             {"t":3,"value":[7,8,9],"interp":"bezier","in":[5,5,5],"out":[6,6,6]}]}]})");
