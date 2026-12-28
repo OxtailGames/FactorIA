@@ -10,10 +10,15 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/log.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/light_probes.h"
+#include "fa/scene/lightmap_manifest.h"
+#include "fa/scene/lightmap_uv.h"
 #include "gpu/recording_device.h"
 #include "render_internal.h"
 #include "renderer_gpu_scene.h"
+#include "renderer_test_access.h"
 #include "test_util.h"
 
 using namespace fa;
@@ -148,14 +153,20 @@ Image frames(Gfx& g, World& w, int n = 3) {
     return img;
 }
 
-// The backends without compute or indirect draws keep the CPU path: nothing to compare there.
+// The backends without compute or indirect draws keep the CPU path: nothing to compare there. On any other, the path
+// must be on: a change that turns it off would otherwise pass every comparison.
 bool supported(Gfx& g, World& w) {
+    const gpu::Features features = RendererTestAccess::device(g.renderer)->features();
     g.renderer.set_gpu_driven(true);
     g.render(w);
     const bool on = g.renderer.stats().gpuInstances > 0;
     g.renderer.set_gpu_driven(false);
-    if (!on) MESSAGE("no compute or indirect draws here: render.gpuDriven draws with the CPU path");
-    return on;
+    if (!features.compute || !features.drawIndirect) {
+        MESSAGE("no compute or indirect draws here: render.gpuDriven draws with the CPU path");
+        return false;
+    }
+    REQUIRE(on);
+    return true;
 }
 
 // The picture of `w` as it is now, with the path `driven`.
@@ -218,6 +229,70 @@ bool change_field(const FieldInfo& f, const TypeInfo& type, MeshRenderer& object
         return true;
     }
     return false;
+}
+
+// A renderer on the RecordingDevice (checks and records every call; nothing runs) with the features of a desktop GPU.
+struct Recorded {
+    Renderer renderer;
+    gpu::RecordingDevice* dev = nullptr;
+    Recorded() {
+        gpu::DeviceInit init;
+        auto made = gpu::make_device(gpu::Backend::Recording, init);
+        REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
+        dev = dynamic_cast<gpu::RecordingDevice*>(made.value().get());
+        REQUIRE(dev);
+        RendererDeviceAccess::set_next_device(std::move(made.value()));
+        RendererDesc d;
+        d.designWidth = 160;
+        d.designHeight = 96;
+        d.headless = true;
+        d.backend = GpuBackend::Recording;
+        std::string error;
+        const bool ok = renderer.init(d, gfx().gpu.environment(), &error);
+        RendererDeviceAccess::set_next_device(nullptr);
+        REQUIRE_MESSAGE(ok, error);
+    }
+    void frame(World& w) {
+        renderer.update(w);
+        renderer.begin_frame();
+        renderer.render_world(w, 0.0f);
+        renderer.end_frame();
+    }
+};
+
+// Sets SceneSettings.lightmaps to a bake with one grid of baked probes at the origin, red from +x, and no lightmap.
+void bake_probes(World& w) {
+    ProbeSet set;
+    LightProbeGroup group;
+    group.size = {30, 8, 30};
+    group.spacing = 5.0f;
+    REQUIRE(add_probe_group(set, "group", group, {0, 0, 0}).ok());
+    ShL2 sh;
+    for (Vec3& c : sh.c) c = {0, 0, 0};
+    sh.c[0] = {1.7f, 1.7f, 1.7f};
+    sh.c[3] = {2.5f, 0, 0};
+    set.sh.assign(set.size(), sh);
+    set.valid.assign(set.size(), 1);
+    std::filesystem::create_directories(gfx().projectDir / "scenes");
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    REQUIRE(fs::write_bytes("scenes/gpu_probes.lightmap.probes", bytes.data(), bytes.size()).ok());
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.probes.file = "scenes/gpu_probes.lightmap.probes";
+    m.probes.count = int(set.size());
+    REQUIRE(fs::write_text("scenes/gpu_probes.lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
+    w.settings().lightmaps = "scenes/gpu_probes.lightmap.json";
+}
+
+// A camera looking down -Z from 6 units and a sun.
+Entity add_view(World& w) {
+    const Entity cam = make(w, "cam", {0, 0, 6});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    w.add<Light>(sun).type = LightType::Directional;
+    return cam;
 }
 
 }  // namespace
@@ -460,6 +535,17 @@ TEST_CASE("gpu scene: meshes that move have the motion vectors of the CPU path")
     };
     const Image cpu = run(false);
     check_same(cpu, run(true));
+    // At rest again: no motion is left, in the step after the last move and in the one after that.
+    for (int frame = 0; frame < 2; ++frame) {
+        CAPTURE(frame);
+        g.renderer.set_gpu_driven(false);
+        run(false);
+        for (int k = 0; k < frame; ++k) g.render(w, 1.0f / 60.0f);
+        const Image still = g.render(w, 1.0f / 60.0f);
+        run(true);
+        for (int k = 0; k < frame; ++k) g.render(w, 1.0f / 60.0f);
+        check_same(still, g.render(w, 1.0f / 60.0f));
+    }
 }
 
 TEST_CASE("gpu scene: adding and removing meshes every frame does not grow the records") {
@@ -490,29 +576,10 @@ TEST_CASE("gpu scene: adding and removing meshes every frame does not grow the r
 }
 
 TEST_CASE("gpu scene: a still scene writes no instance again, and every indirect draw is one the device takes") {
-    // A renderer on the RecordingDevice (checks and records every call; nothing runs) with the features of a desktop GPU.
-    gpu::DeviceInit init;
-    auto made = gpu::make_device(gpu::Backend::Recording, init);
-    REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
-    auto* dev = dynamic_cast<gpu::RecordingDevice*>(made.value().get());
-    REQUIRE(dev);
-    Renderer renderer;
-    RendererDeviceAccess::set_next_device(std::move(made.value()));
-    RendererDesc d;
-    d.designWidth = 160;
-    d.designHeight = 96;
-    d.headless = true;
-    d.backend = GpuBackend::Recording;
-    std::string error;
-    const bool ok = renderer.init(d, gfx().gpu.environment(), &error);
-    RendererDeviceAccess::set_next_device(nullptr);
-    REQUIRE_MESSAGE(ok, error);
-    const auto frame = [&](World& w) {
-        renderer.update(w);
-        renderer.begin_frame();
-        renderer.render_world(w, 0.0f);
-        renderer.end_frame();
-    };
+    Recorded recorded;
+    Renderer& renderer = recorded.renderer;
+    gpu::RecordingDevice* dev = recorded.dev;
+    const auto frame = [&](World& w) { recorded.frame(w); };
     // The bytes written to buffers in one frame, after a few frames of the same world.
     const auto written = [&](World& w) {
         for (int i = 0; i < 4; ++i) frame(w);
@@ -557,4 +624,148 @@ TEST_CASE("gpu scene: a still scene writes no instance again, and every indirect
     const std::vector<std::string> errors = dev->errors();
     CHECK_MESSAGE(errors.empty(), (errors.empty() ? "" : errors.front()));
     renderer.shutdown();
+}
+
+TEST_CASE("gpu scene: the only user of a variant changing its mesh or its level distances changes what is drawn") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    const Entity one = add_mesh(w, "cube", {-1.2f, 0, 0}, Color::hex(0xc06040));
+    const Entity two = add_mesh(w, "cube", {1.2f, 0, 0}, Color::hex(0x4080c0));
+    w.get<MeshRenderer>(two)->lods = Json::parse(R"([{"mesh":"sphere","distance":100}])");
+    if (!supported(g, w)) return;
+    const auto live = [&](const char* what, const std::function<void()>& change) {
+        CAPTURE(what);
+        g.renderer.set_gpu_driven(true);
+        frames(g, w);
+        change();
+        const Image driven = g.render(w);
+        CHECK(g.renderer.stats().gpuInstances == 2);
+        check_same(shot(g, w, false), driven);
+    };
+    // Nothing else of the layout changes: the same buckets, the same capacities.
+    live("its mesh", [&] { w.get<MeshRenderer>(one)->mesh = "sphere"; });
+    live("its distances",
+         [&] { w.get<MeshRenderer>(two)->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])"); });
+}
+
+TEST_CASE("gpu scene: a mesh the CPU draws beside the records keeps its own tint") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    add_mesh(w, "cube", {-1.4f, 0, 0}, Color::hex(0x4080c0));
+    add_mesh(w, "cube", {0, 0, 0}, Color::hex(0x4080c0));
+    const Entity wax = add_mesh(w, "sphere", {1.4f, 0, 0}, Color::white());  // subsurface: the CPU's, and opaque
+    w.get<MeshRenderer>(wax)->subsurface = 0.5f;
+    w.get<MeshRenderer>(wax)->tint = Color{1.0f, 0.1f, 0.1f, 1};
+    if (!supported(g, w)) return;
+    const Image cpu = shot(g, w, false);
+    check_same(cpu, shot(g, w, true));
+    CHECK(g.renderer.stats().gpuInstances == 2);
+}
+
+TEST_CASE("gpu scene: a render target's camera with a tag mask keeps the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    w.add<Camera>(make(w, "game"));
+    const Entity page = make(w, "page", {1000, 0, 6});
+    auto& c = w.add<Camera>(page);
+    c.renderTarget = "gpu-page";
+    c.renderTargetSize = {128, 64};
+    c.projection = Projection::Perspective;
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    add_mesh(w, "cube", {999, 0, 0}, Color::hex(0x4080c0));
+    w.info(add_mesh(w, "cube", {1001, 0, 0}, Color::hex(0xc06040))).tags = {"secret"};
+    auto& screen = w.add<Sprite>(make(w, "screen"));
+    screen.texture = "target:gpu-page";
+    screen.size = {128, 64};
+    if (!supported(g, w)) return;
+    w.get<Camera>(page)->hideTags = Json::array({"secret"});
+    const Image cpu = shot(g, w, false);
+    check_same(cpu, shot(g, w, true));
+    CHECK(g.renderer.stats().gpuInstances == 0);
+}
+
+TEST_CASE("gpu scene: a world with baked or realtime probes keeps the CPU path, from the frame they arrive") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    add_mesh(w, "sphere", {-1.2f, 0, 0}, Color::white());
+    add_mesh(w, "cube", {1.2f, 0, 0}, Color::white());
+    if (!supported(g, w)) return;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w);
+    const Image before = g.render(w);
+    CHECK(g.renderer.stats().gpuInstances == 2);
+    bake_probes(w);  // no asset is reloaded and no MeshRenderer changes
+    const Image driven = g.render(w);
+    CHECK(g.renderer.stats().gpuInstances == 0);
+    CHECK(diff_images(before, driven, 0.0f).maxError > 0.1);  // the probes light the meshes
+    check_same(shot(g, w, false), driven);
+    w.settings().lightmaps.clear();
+    g.renderer.set_gpu_driven(true);
+    frames(g, w);
+    CHECK(g.renderer.stats().gpuInstances == 2);
+    w.add<ProbeVolumeComponent>(make(w, "volume")).mode = ProbeVolumeMode::Realtime;
+    g.render(w);
+    CHECK(g.renderer.stats().gpuInstances == 0);
+}
+
+TEST_CASE("gpu scene: a rebase of the floating origin adds no motion to the records") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    bool able = true;
+    // The frame of the rebase, of a new world each time.
+    const auto run = [&](bool driven) {
+        World w;
+        build_scene(w);
+        if (driven && !(able = supported(g, w))) return Image{};
+        auto& p = w.add<PostProcess>(make(w, "post"));
+        p.motionBlurEnabled = true;
+        p.motionBlurIntensity = 1.0f;
+        g.renderer.set_gpu_driven(driven);
+        for (int frame = 0; frame < 3; ++frame) g.render(w, 1.0f / 60.0f);
+        const std::uint64_t shifts = RendererTestAccess::origin_shifts(g.renderer);
+        w.rebase(Vec3{256.0f, 0.0f, 0.0f});
+        CHECK(RendererTestAccess::origin_shifts(g.renderer) == shifts + 1);
+        const Image img = g.render(w, 1.0f / 60.0f);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        return img;
+    };
+    const Image cpu = run(false);
+    const Image driven = run(true);
+    if (able) check_same(cpu, driven);
+}
+
+TEST_CASE("gpu scene: a buffer that cannot be made is said once, and the CPU path draws from then on") {
+    Recorded recorded;
+    World w;
+    add_view(w);
+    add_mesh(w, "cube", {0, 0, 0}, Color::white());
+    int warnings = 0;
+    const int sink = add_log_sink([&](const LogEntry& e) {
+        warnings += e.level == LogLevel::Warn && e.message.find("render.gpuDriven") != std::string::npos ? 1 : 0;
+    });
+    recorded.dev->fail_next_make_buffer("gpu-scene-instances", 1);
+    recorded.renderer.set_gpu_driven(true);
+    for (int i = 0; i < 4; ++i) recorded.frame(w);
+    remove_log_sink(sink);
+    CHECK(warnings == 1);
+    CHECK(recorded.renderer.stats().gpuInstances == 0);
+    CHECK(recorded.renderer.stats().meshes == 1);
 }

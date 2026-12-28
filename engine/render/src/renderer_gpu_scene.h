@@ -81,6 +81,8 @@ public:
     // Makes the culling pipeline; false when it cannot be made or a buffer failed earlier (the CPU path then draws
     // everything). Outside passes.
     bool prepare(Gpu& gpu);
+    // The floating origin moved: the records move with the world, so no motion appears out of the rebase.
+    void shift(const Vec3& offset);
     bool empty() const { return live_ == 0; }
     std::uint32_t instances() const { return live_; }
 
@@ -147,6 +149,7 @@ private:
         std::uint32_t variant = 0;
         std::uint32_t generation = 0;
         std::uint64_t seen = 0;
+        std::uint64_t movedAt = 0;  // the history step in which it last moved
         Mat4 model, committed, prev;
         std::uint32_t tint = 0;  // pack_instance_tint
         Vec3 lo, hi;             // the world box of the nearest level
@@ -166,6 +169,7 @@ private:
     bool eligible(const SceneMesh& sm) const;
     void layout();
     void step_history(std::uint64_t postSerial);
+    void give_up();  // a buffer failed: warns once
     bool upload(Gpu& gpu, std::uint64_t frameSerial);
     bool dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     void run_kernel(Gpu& gpu, Job& job);

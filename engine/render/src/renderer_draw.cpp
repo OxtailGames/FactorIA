@@ -4338,6 +4338,7 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
     auto walk = [&](const std::vector<MeshItem>& items, const std::vector<MeshBatch>& batches, bool opaqueItems) {
         for (std::size_t bi = 0; bi < batches.size(); ++bi) {
             const MeshBatch& b = batches[bi];
+            if (b.gpu) continue;  // its rows are the culling kernel's: mainFirst and its runs name the rows of others
             const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
             std::size_t k = b.mainFirst;
             for (std::size_t i = b.rep; i < end; ++i)

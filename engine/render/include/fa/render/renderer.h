@@ -1086,13 +1086,13 @@ public:
     // cache frame a worker has read, and Engine waits again for the pictures that are asked for.
     void set_geometry_cache_wait(bool wait);
     bool geometry_cache_wait() const;
-    // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
-    // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().
     // factoria.json "render.gpuDriven": the static opaque meshes of a 3D scene stay in a buffer on the GPU, which culls them,
     // picks their level of detail and writes their indirect draws (it turns the shared geometry buffers on). Nothing where the
     // device has no compute shaders or indirect draws; after init().
     void set_gpu_driven(bool on);
     bool gpu_driven() const;
+    // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
+    // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().
     void set_geometry_pool(bool on);
     bool geometry_pool() const;
     GeometryPoolStats geometry_pool_stats() const;

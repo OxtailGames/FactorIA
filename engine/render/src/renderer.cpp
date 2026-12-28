@@ -2943,8 +2943,10 @@ void Renderer::Impl::render(World& world, float dt) {
                           !assets->accel_input() && debugView == DebugView::None && !assets->virtual_textures().any() &&
                           world.settings().shadowMethod != ShadowMethod::Virtual &&
                           world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
-                          !world.any<ReflectionProbe>() && !world.any<RealtimeGI>();
+                          !world.any<ReflectionProbe>() && !world.any<RealtimeGI>() &&
+                          !world.any<ProbeVolumeComponent>() && !assets->lightmaps(world.settings().lightmaps);
         for (const Frame& f : frames) gpuScene3d = gpuScene3d && (!f.wantWorld || (f.mask.empty() && !f.cam.studio));
+        for (const Frame& f : targetFrames) gpuScene3d = gpuScene3d && (f.mask.empty() && !f.cam.studio);
         for (const auto& v : viewFrames) gpuScene3d = gpuScene3d && (v.second.mask.empty() && !v.second.cam.studio);
         gpuScene3d = gpuScene3d && gpuScene.prepare(gpu);
         if (!gpuScene3d && !gpuScene.empty()) gpuScene.reset(gpu);

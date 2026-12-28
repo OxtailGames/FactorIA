@@ -290,6 +290,21 @@ void GpuScene::release(std::uint32_t s) {
     layoutDirty_ = boxesDirty_ = true;
 }
 
+void GpuScene::shift(const Vec3& offset) {
+    const Mat4 back = Mat4::translate(Vec3{-offset.x, -offset.y, -offset.z});
+    for (std::uint32_t s = 0; s < slots_.size(); ++s) {
+        Slot& slot = slots_[s];
+        if (slot.entity.is_null()) continue;
+        slot.model = back * slot.model;
+        slot.committed = back * slot.committed;
+        slot.prev = back * slot.prev;
+        slot.lo -= offset;  // the mesh is not read: an asset may have gone since the last build
+        slot.hi -= offset;
+        touch(s);
+    }
+    boxesDirty_ = true;
+}
+
 void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear) {
     ++build_;
     held_.clear();
@@ -500,6 +515,8 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     else
         variants_[index] = std::move(v);
     variantByHash_.emplace(h, index);
+    // A reused index can leave the buckets' shape as it was: the tables and the arguments are of another mesh all the same.
+    ++layoutVersion_;
     return index;
 }
 
@@ -602,13 +619,14 @@ void GpuScene::step_history(std::uint64_t postSerial) {
         if (std::memcmp(slot.model.m, slot.committed.m, sizeof(slot.model.m)) == 0) continue;
         slot.prev = slot.committed;
         slot.committed = slot.model;
+        slot.movedAt = postSerial;
         moving.push_back(s);
         touch(s);
     }
     changed_.clear();
     for (const std::uint32_t s : moved_) {  // moved in the step before and not since: at rest now
         Slot& slot = slots_[s];
-        if (slot.entity.is_null() || std::find(moving.begin(), moving.end(), s) != moving.end()) continue;
+        if (slot.entity.is_null() || slot.movedAt == postSerial) continue;
         slot.prev = slot.committed;
         touch(s);
     }
@@ -630,6 +648,15 @@ bool GpuScene::prepare(Gpu& gpu) {
         if (!shader.id || device.state(shader) != gpu::ResourceState::Valid || !gpu.compute_pipeline(shader).id)
             return false;
     return !g.failed;
+}
+
+void GpuScene::give_up() {
+    if (!buffers_->failed)
+        FA_WARN("render",
+                "render.gpuDriven: a buffer of the GPU scene could not be made (out of GPU memory, or larger than the "
+                "device allows), so from the next frame the CPU draws the static meshes, until the game is started "
+                "again. If it happens every time, turn render.gpuDriven off in factoria.json");
+    buffers_->failed = true;
 }
 
 bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
@@ -732,7 +759,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     gpu::Device& device = *g.device;
     if (gameFrame) step_history(postSerial);
     if (!upload(gpu, frameSerial)) {
-        g.failed = true;
+        give_up();
         return nullptr;
     }
 
@@ -811,7 +838,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     job->state.fit(device, slots_.size() * 4, stateUsage, "gpu-scene-state", failed, true);
     job->pyramid.fit(device, std::max<std::size_t>(texels, 4) * 4, stateUsage, "gpu-scene-pyramid", failed, true);
     if (failed) {
-        g.failed = true;
+        give_up();
         return nullptr;
     }
 
@@ -845,7 +872,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     job->rowsPerView = rows_;
     job->argsPerView = argRows_;
     if (!g.copy(gpu, frameSerial, items.data(), items.size() * sizeof(GpuView), job->views.buffer, 0)) {
-        g.failed = true;
+        give_up();
         return nullptr;
     }
 
@@ -882,7 +909,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
 bool GpuScene::dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
     if (!g.copy(gpu, frameSerial, job.zero.data(), job.zero.size() * 4, job.args.buffer, 0)) {
-        g.failed = true;
+        give_up();
         return false;
     }
     run_kernel(gpu, job);
