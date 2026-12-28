@@ -265,7 +265,7 @@ void Editor::poll_review() {
                 item.images = review_block_pictures(made);
                 item.text = "Review sheet " + r.sheet +
                             (made.label.empty() ? std::string() : " (\"" + made.label + "\")") +
-                            ": click a number, or press it here, to pick it.";
+                            ": choose a number to pick it.";
                 chat->items.push_back(std::move(item));
                 chat->scrollDown = true;
                 break;

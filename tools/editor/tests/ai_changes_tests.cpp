@@ -1,6 +1,7 @@
 // The model of what one run of the assistant changed (ai_changes.h) and the plan that undoes it. No window, no engine.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -11,6 +12,7 @@
 #include "ai_change_store.h"
 #include "ai_changes.h"
 #include "doctest.h"
+#include "fa/core/fs.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
@@ -116,11 +118,11 @@ struct Made {
 };
 
 struct Folder {
-    stdfs::path path = stdfs::temp_directory_path() / "fa_ai_changes_test";
+    stdfs::path path;  // of this process alone: two runs of the tests at once do not share it
     Folder() {
-        std::error_code ec;
-        stdfs::remove_all(path, ec);
-        stdfs::create_directories(path, ec);
+        const fa::Result<stdfs::path> made = fa::fs::make_temp_dir("fa_ai_changes_test");
+        REQUIRE(made.ok());
+        path = made.value();
     }
     ~Folder() {
         std::error_code ec;
@@ -372,14 +374,22 @@ TEST_CASE("closing stops the model in the making, and another folder forgets it"
     std::atomic<bool> started{false};
     const auto source = [&](const std::atomic<bool>& cancel) {
         started = true;
-        while (!cancel) std::this_thread::yield();  // only the store ends this
+        // Only the store ends this; the clock is here so that a store that does not fails the test instead of hanging it.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!cancel && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        CHECK_MESSAGE(cancel.load(), "the store did not cancel the model in the making");
         return ChangeSource{};
+    };
+    const auto wait_until_started = [&] {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!started && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        REQUIRE(started.load());
     };
     {
         ChangeStore store;
         store.open(folder.path / "a");
         store.build("one", source);
-        while (!started) std::this_thread::yield();
+        wait_until_started();
         CHECK(store.busy());
         CHECK(store.get("one").pending);
         store.open(folder.path / "b");
@@ -389,7 +399,7 @@ TEST_CASE("closing stops the model in the making, and another folder forgets it"
         CHECK(!store.get("one").model);
         started = false;
         store.build("two", source);
-        while (!started) std::this_thread::yield();
+        wait_until_started();
     }
     CHECK(!stdfs::exists(folder.path / "a" / "one.json"));
     CHECK(!stdfs::exists(folder.path / "b" / "two.json"));

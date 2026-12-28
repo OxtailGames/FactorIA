@@ -27,6 +27,7 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/play_auto.h"
+#include "ai_editor.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
 #include "imgui_internal.h"
@@ -940,6 +941,40 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.rows.size() == 1 && review_.rows[0].picked == 0,
                      "...as the one sheet waiting for an answer");
         });
+        // The chat whose run made a sheet shows it as a block of numbered thumbnails; a number asks to pick it.
+        step(2, [this, rv] {
+            close_review();  // back to the conversation
+            open_panel("ai");
+            review_announce_sheet(rv->sheet, "Which hero?", std::string(), "The AI", chat_.current().id);
+        });
+        auto in_chat = [this, rv] {
+            const std::vector<ChatItem>& items = chat_.current().items;
+            return std::any_of(items.begin(), items.end(), [&](const ChatItem& c) { return c.sheet == rv->sheet; });
+        };
+        wait_for(in_chat);
+        step(4, [this, rv, in_chat] {
+            at_check(in_chat() && at_shown("ai:sheet:" + rv->sheet + ":2"),
+                     "the conversation shows the sheet's numbered thumbnails");
+        });
+        snap("editor_ai_sheet_block.png");
+        step(3, [this, rv] {
+            const std::string name = "ai:sheet:" + rv->sheet + ":2";
+            if (aiDock_ && shell_)
+                for (const auto& [known, id] : aiDock_->panel.transcript().tracked())
+                    if (known == name) shell_->ui().set_focus(id);
+            if (shell_) shell_->ui().invalidate();
+        });
+        key(SAPP_KEYCODE_2);
+        wait_for([this] { return review_.confirmOpen; });
+        step(3, [this, rv] {
+            at_check(review_.show && review_.sheetId == rv->sheet && review_.confirmOpen && review_.confirmN == 2,
+                     "the key 2 on the block opens the sheet and asks before it picks number 2");
+        });
+        key(SAPP_KEYCODE_ESCAPE);
+        step(3, [this] {
+            at_check(!review_.confirmOpen && !review_.sheet->is_picked(), "Escape picks nothing");
+        });
+        step(2, [] {});
         // AI > Review... closes and opens it again on the same sheet.
         click("menu:ai");
         step(3, [] {});
