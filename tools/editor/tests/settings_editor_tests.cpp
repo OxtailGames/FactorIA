@@ -93,6 +93,7 @@ struct SettingsRig {
         ed->shell_->sync(flags);
         ed->shell_->begin(1600, 1000, 1.0f, 0.0f);
         ed->shell_->declare_dock();
+        ed->declare_settings_dialogs();
         ed->shell_->end(flags);
         ed->update_settings_panel();
         if (ed->pendingFocus_) {
@@ -157,6 +158,31 @@ TEST_CASE("settings window: the setup log follows the newest line after its list
     }
     CHECK(r.ed->setupJob_.recent_lines().size() == SetupJob::kMaxLines);
     CHECK(below() <= 4.0f);
+}
+
+TEST_CASE("settings window: the license dialog lays out only the lines in sight, and Escape still declines") {
+    SettingsRig r;
+    std::string text;
+    for (int i = 1; i <= 2000; ++i) text += "clause " + std::to_string(i) + "\r\n";
+    r.ed->setupPending_.component = "android";
+    r.ed->setupLicenseOpen_ = true;
+    r.ed->setupLicense_.set(SetupLicenseLoad::State::Ready, {{"license", "The license", text}});
+    r.ed->open_settings("setup");
+    r.settle();
+    const std::string shown = [&] {
+        for (const auto& [name, id] : r.dock().dialogNodes)
+            if (name == "setup:license-text") return id;
+        return std::string();
+    }();
+    REQUIRE(r.ui().find(shown));
+    CHECK(r.ui().nodes().size() < 200);  // not one for each line of the text
+    CHECK(r.dock().license.buffer().line_count() == 2001);
+    r.click(shown);
+    CHECK(r.ed->setupLicenseOpen_);
+    r.ui().feed(toolui::InputEvent::key_down(toolui::UiKey::Escape));
+    r.ui().feed(toolui::InputEvent::key_up(toolui::UiKey::Escape));
+    r.settle();
+    CHECK_FALSE(r.ed->setupLicenseOpen_);
 }
 
 }  // namespace fa::editor

@@ -9,6 +9,7 @@
 
 #include "background_job.h"
 #include "export_job.h"
+#include "fa/toolui/text_editor.h"
 #include "settings_icons.h"
 #include "settings_platform_dialogs.h"
 #include "settings_platform_page.h"
@@ -52,6 +53,8 @@ struct SettingsDock {
     std::string setupHome;  // the folder `setupHomeExists` was looked at for, "": look again
     bool setupHomeExists = false;
     std::uint64_t setupLogSeen = 0;  // SetupJob::line_count() when the log last followed the newest
+    toolui::TextEditor license;      // the license dialog's read-only view of the text
+    std::string licenseShown;        // the text `license` holds
     int setupAnswer = 0;           // the license dialog: 1 accepted, -1 declined
 
     // ---- Project trust ----

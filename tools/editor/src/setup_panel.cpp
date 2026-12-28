@@ -11,6 +11,7 @@
 #include "fa/toolui/widgets/feedback.h"
 #include "fa/toolui/widgets/layout.h"
 #include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/text.h"
 #include "panel_parts.h"
 #include "settings_dock.h"
 #include "shell.h"
@@ -442,26 +443,21 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
     if (ready) {
         const SetupLicense& lic = setupLicense_.licenses().front();
         line_of(ui, "licenseTitle", lic.title.empty() ? licenseName + " license" : lic.title);
-        // The full text in a box of its own, read-only, scrolling.
-        ScrollAreaProps area;
-        area.name = literal_text(licenseName + " license");
-        area.focusable = true;
-        area.layout.height = std::clamp(ui.frame_size().height / scale - 300.0f, 100.0f, 360.0f);
-        area.layout.shrink = 0.0f;
-        nodes.emplace_back("setup:license-text", ui.child_id("text"));
-        scroll_area_begin(ui, "text", area);
-        std::size_t pos = 0;
-        int n = 0;
-        while (pos <= lic.text.size()) {
-            std::size_t end = lic.text.find('\n', pos);
-            if (end == std::string::npos) end = lic.text.size();
-            std::string paragraph = lic.text.substr(pos, end - pos);
-            while (!paragraph.empty() && paragraph.back() == '\r') paragraph.pop_back();
-            if (!paragraph.empty()) line_of(ui, "p" + std::to_string(n++), paragraph);
-            if (end == lic.text.size()) break;
-            pos = end + 1;
+        // The full text in a box of its own, read-only: the view lays out only the lines in sight.
+        if (d.licenseShown != lic.text) {
+            d.licenseShown = lic.text;
+            std::string plain = lic.text;
+            std::erase(plain, '\r');
+            d.license.set_text(plain);
         }
-        scroll_area_end(ui);
+        TextEditorProps view;
+        view.name = literal_text(licenseName + " license");
+        view.readOnly = view.wrap = true;
+        view.lineNumbers = view.currentLine = view.monospace = view.find = view.tabIndents = false;
+        view.layout.height = std::clamp(ui.frame_size().height / scale - 300.0f, 100.0f, 360.0f);
+        view.layout.shrink = 0.0f;
+        nodes.emplace_back("setup:license-text", ui.child_id("text"));
+        text_editor(ui, "text", d.license, view);
     } else if (state == State::Failed) {
         line_of(ui, "error", setupLicense_.error(), ColorRole::Danger);
         ButtonProps retry;
