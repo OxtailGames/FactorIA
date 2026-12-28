@@ -377,8 +377,7 @@ void Editor::at_build_tools_script() {
             levelGenMessage_.clear();
             levelGenSelId_.clear();
             sound_close_document();  // section K3: the Sound panel, its sound and its playback are not carried over
-            sound_release_textures();
-            if (sound_.player) sound_.player->stop();
+            sound_release();
             sound_ = SoundUi{};
             music_close_document();  // section M3: the Music panel, its song and its playback are not carried over
             music_.preview.reset();

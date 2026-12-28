@@ -26,6 +26,9 @@ struct AudioSpectrogram {
     float maxDb = -200.0f;
 };
 AudioSpectrogram audio_spectrogram(const DecodedAudio& audio, int columns, int rows);
+// The same for the frames [first, last) of `frames` interleaved frames, read where they are.
+AudioSpectrogram audio_spectrogram_range(const float* samples, std::size_t frames, int channels, int rate, double first,
+                                         double last, int columns, int rows);
 
 // The numbers of assets.check_mix for one sound that the panel's measurement row needs.
 struct AudioViewMetrics {

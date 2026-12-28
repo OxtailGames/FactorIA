@@ -19,6 +19,7 @@
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
+#include "sound_panel.h"
 #include "log_panel.h"
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
@@ -768,7 +769,7 @@ bool Editor::boot(const std::string& dirIn) {
         iconPreviews_.clear();
         image_release_textures();
         vector_release_textures();
-        sound_release_textures();
+        sound_release();
         anim3d_release_textures();
         anim3d_.model.reset();
         modeler_cancel_variants();       // the child factoria of a Variants run is killed
@@ -791,7 +792,6 @@ bool Editor::boot(const std::string& dirIn) {
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
         reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
         artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
-        sound_.player.reset();     // before the engine: it owns a voice of the mixer
         music_.preview.reset();    // ...and so does the Music panel's preview
         music_.model.reset();      // (its render worker is joined here)
         drop_shell();              // its pictures belong to the painter that goes
@@ -1550,7 +1550,7 @@ void Editor::save_focused_document() {
         image_save();  // the Image panel has the keyboard: it saves its document, not the scene
     else if (showVector_ && vector_.focused)
         vector_save();
-    else if (showSound_ && sound_.focused)
+    else if (showSound_ && sound_.panel->focused() && shell_ && shell_->shown("sound"))
         sound_save();
     else if (showMusic_ && music_.focused)
         music_save();
@@ -1842,6 +1842,7 @@ void Editor::on_frame(double dt) {
         ai_drain_events();
         console_poll_device();
         update_log_panel();
+        update_sound_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2727,7 +2728,7 @@ void Editor::step_history(bool forward) {
         {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
         {"$image", &Editor::image_apply_undo},             // image_panel.cpp
         {"$vector", &Editor::vector_apply_undo},           // vector_panel.cpp
-        {"$sound", &Editor::sound_apply_undo},             // sound_panel.cpp
+        {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
         {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
         {"$graph", &Editor::graph_apply_undo},             // graph_panel.cpp
         {"$music", &Editor::music_apply_undo},             // music_panel.cpp
@@ -2924,6 +2925,7 @@ void Editor::build_ui() {
         track_files();
         track_inspector();
         track_log();
+        track_sound();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2962,7 +2964,6 @@ void Editor::build_ui() {
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
-        if (showSound_) draw_sound_panel();
         if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();
         if (showSceneSettings_) draw_scene_settings_panel();

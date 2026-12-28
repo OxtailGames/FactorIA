@@ -3,6 +3,7 @@
 #include "sound_model.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -75,52 +76,44 @@ float SoundRender::mid(std::size_t i) const {
     return at + 1 < samples.size() ? 0.5f * (samples[at] + samples[at + 1]) : 0.0f;
 }
 
-SoundRenderPtr make_sound_render(const RenderedSound& sound) {
-    static std::uint64_t nextId = 1;
+SoundRenderPtr make_sound_render(RenderedSound sound) {
+    static std::atomic<std::uint64_t> nextId{1};
     auto r = std::make_shared<SoundRender>();
     r->id = nextId++;
     r->rate = sound.sampleRate;
     r->channels = sound.channels;
-    r->samples = sound.samples;
+    r->samples = std::move(sound.samples);
     r->lufs = sound.lufs;
     r->peakDb = sound.peakDb;
     r->loop = sound.loop;
-    r->steps = sound.steps;
+    r->steps = std::move(sound.steps);
     r->truncated = sound.truncated;
-    r->inputs = sound.inputs;
+    r->inputs = std::move(sound.inputs);
     const std::size_t frames = r->frames();
     r->seconds = r->rate > 0 ? double(frames) / double(r->rate) : 0.0;
-    if (frames > 0) {
-        const std::size_t blocks = (frames + std::size_t(r->peakBlock) - 1) / std::size_t(r->peakBlock);
-        r->peakMin.assign(blocks, 0.0f);
-        r->peakMax.assign(blocks, 0.0f);
-        std::vector<float> monoSamples(frames);
-        for (std::size_t b = 0; b < blocks; ++b) {
-            float lo = 1e9f, hi = -1e9f;
-            const std::size_t from = b * std::size_t(r->peakBlock),
-                              to = std::min(frames, from + std::size_t(r->peakBlock));
-            for (std::size_t i = from; i < to; ++i) {
-                const float v = r->mid(i);
-                monoSamples[i] = v;
-                lo = std::min(lo, v);
-                hi = std::max(hi, v);
-            }
-            r->peakMin[b] = lo;
-            r->peakMax[b] = hi;
-        }
-        SfxAudio mono;
-        mono.sampleRate = r->rate;
-        mono.samples = std::move(monoSamples);
-        r->centroidHz = sfx_centroid_hz(mono);
-        r->riseSeconds = sfx_rise_seconds(mono);
-        DecodedAudio decoded;
-        decoded.channels = r->channels;
-        decoded.rate = r->rate;
-        decoded.samples = r->samples;
-        r->view = audio_view_metrics(decoded);
-        const int columns = std::clamp(int(r->seconds * 120.0), 96, 1100);
-        r->spectrogram = audio_spectrogram(decoded, columns, 128);
+    if (frames == 0) return r;
+    r->wave.build(r->samples.data(), frames, r->channels);
+    // A mono sound is its own mid channel: it is lent to the measures and taken back, never copied.
+    SfxAudio mono;
+    mono.sampleRate = r->rate;
+    if (r->channels == 1) {
+        mono.samples = std::move(r->samples);
+    } else {
+        mono.samples.resize(frames);
+        for (std::size_t i = 0; i < frames; ++i) mono.samples[i] = r->mid(i);
     }
+    r->centroidHz = sfx_centroid_hz(mono);
+    r->riseSeconds = sfx_rise_seconds(mono);
+    if (r->channels == 1) r->samples = std::move(mono.samples);
+    mono.samples = {};
+    DecodedAudio decoded;
+    decoded.channels = r->channels;
+    decoded.rate = r->rate;
+    decoded.samples = std::move(r->samples);
+    r->view = audio_view_metrics(decoded);
+    const int columns = int(std::clamp(r->seconds * 120.0, 96.0, 1100.0));
+    r->spectrogram = audio_spectrogram(decoded, columns, 128);
+    r->samples = std::move(decoded.samples);
     return r;
 }
 
@@ -385,7 +378,7 @@ void SoundModel::start_job(const std::string& key, SoundSpec spec) {
     auto work = [spec = std::move(spec), dir]() -> std::pair<SoundRenderPtr, std::string> {
         auto r = render_sound(spec, dir);
         if (!r.ok()) return {nullptr, r.error().message + (r.error().hint.empty() ? "" : " " + r.error().hint)};
-        return {make_sound_render(*r), ""};
+        return {make_sound_render(std::move(*r)), ""};
     };
     running_.future =
         std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
@@ -530,7 +523,7 @@ SoundRenderPtr SoundModel::baked() {
         baked_.reset();
         return nullptr;
     }
-    baked_ = make_sound_render(*r);
+    baked_ = make_sound_render(std::move(*r));
     bakedStamp_ = h;
     return baked_;
 }
