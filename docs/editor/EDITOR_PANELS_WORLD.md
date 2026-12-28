@@ -245,17 +245,18 @@ it adds a sun, a moon and a `TimeOfDay`, previews midnight (the sun moves, the s
 time and undoes it, calls the two commands and checks that the authored sun comes back exactly. The panel's rules
 (`scene_settings_model.*`) have unit tests in `scene_settings_tests.cpp`.
 
-## Graphics settings window
+## Graphics settings page
 
-Panels > Graphics opens a window with the graphics settings a run of the project starts with, the keys
+File > Graphics Settings... opens the **Graphics** page of the Settings window
+([The Settings window](EDITOR_SETUP.md#the-settings-window)), with the graphics settings a run of the project starts with, the keys
 `render.graphicsPreset`, `render.upscaler` (`mode`, `quality`, `sharpness`), `render.dynamicResolution` (`enabled`,
 `targetMs`, `minScale`, `maxScale`), `render.latency` (`mode`, `boost`) and `render.frameGeneration` (`mode`,
 `minBaseFps`), `render.rayTracing` and `render.pathTracer` of `factoria.json` ([UPSCALING.md](../UPSCALING.md),
 "Graphics presets"; [LATENCY.md](../LATENCY.md); [FRAME_GENERATION.md](../FRAME_GENERATION.md);
-[RAY_TRACING.md](../RAY_TRACING.md)). It is a form over a working copy, like Platform settings: **Preset** and the
+[RAY_TRACING.md](../RAY_TRACING.md)). It is a form over a working copy, like the platform pages: **Preset** and the
 upscaler's **Mode** and **Quality** are combos of the engine's own names, **Sharpness** a slider (greyed out while the
 mode is `stretch`), each with its doc as a tooltip. The **Dynamic resolution** group is a checkbox (**Enabled**), a
-**Target (ms)** drag (0 shows "display refresh") and the **Min scale** and **Max scale** sliders, greyed out while it is
+**Target (ms)** number (0 shows "display refresh") and the **Min scale** and **Max scale** sliders, greyed out while it is
 off; the editor's own viewport never uses it, only a run of the game does. The **Low latency** group is the **Mode**
 combo (off, auto, reflex, antilag2, xell) and a **Boost** checkbox; a mode the renderer's `render.supports` table says
 cannot run on this machine is greyed out in the combo with its reason as the tooltip, **Boost** is greyed out for the
@@ -278,7 +279,7 @@ renderer's reason and says that `graphics.backend` chooses a backend that traces
 window cannot show the effect but the settings are saved in `factoria.json`. The **Path tracer** group has the
 **Enabled** switch, **Samples per frame** and **Max samples** (0 = never stops), editable the same way. Every tooltip is
 the field's own doc string (the schema of `project.graphics`), and the values go through the same checks as the rest of
-the window. The `render.supports` table is read again when the window opens, on Revert and at most every 10 seconds, not
+the page. The `render.supports` table is read again when the page opens, on Revert and at most every 10 seconds, not
 on every frame.
 
 - **Low resolution and Display screen.** The **Low resolution** group (`render.lowRes`, [UPSCALING.md](../UPSCALING.md),
@@ -287,14 +288,16 @@ on every frame.
   the **Pixel aspect** and the **HUD** (low or native). The **Display screen** group (`render.screen`,
   [RENDERING_SCREENS.md](../rendering/RENDERING_SCREENS.md)) is the **Mode** combo (none, crt, lcd, composite, vhs,
   text) and below it only the settings of the chosen mode; a mode the `render.supports` table says this renderer cannot
-  draw gets a note, and both groups stay editable, like the ray tracing ones. Like the rest of the window they edit the
+  draw gets a note, and both groups stay editable, like the ray tracing ones. Like the rest of the page they edit the
   working copy: Save writes only the keys that differ from their defaults.
 - **Checks.** The values go through the code that loads the project and the `render.upscaler` and `graphics.preset`
   commands, so a wrong one is marked in red with its JSON pointer (`/render/upscaler/mode`,
   `/render/dynamicResolution/minScale`) and the engine's sentence with a "did you mean", and **Save** stays disabled. A
-  `factoria.json` whose values are wrong when the window opens shows the error at the top.
+  `factoria.json` whose values are wrong when the page opens shows the error at the top.
 - **Save / Revert.** **Save** writes only the keys of these groups (the text of the file is patched: every other key,
-  the order and the formatting stay); a value at its default (`custom`, `stretch`/`native`/0.5, latency `off` with no
+  the order and the formatting stay). When something else writes `factoria.json` while the page is open, the page takes
+  the file's values; with edits not saved yet it keeps them and says so (Save would put them on top, Revert takes the
+  file's). A value at its default (`custom`, `stretch`/`native`/0.5, latency `off` with no
   boost, frame generation `off` at 60, ray tracing and path tracer at their defaults) removes its key and an empty
   `render` object goes with; a block that differs writes only the keys that differ from their defaults (`"rayTracing":
   {"enabled": true, "ao": true}`), so the file says what the project changed them. **Revert** reads the file again. If
@@ -303,7 +306,7 @@ on every frame.
   see them. The player's own choice at run time is the menu kit's Graphics tab ([MENUS.md](../MENUS.md), the Graphics
   tab).
 
-**Autotest.** Section Q4 of `fa_editor_autotest` opens the window from the menu, picks a mode and a preset with real
+**Autotest.** Section Q4 of `fa_editor_autotest` opens the page from the menu, picks a mode and a preset with real
 clicks on the combos, Saves and reads `factoria.json` back with the engine's own reader, turns the dynamic resolution
 on, picks the Low latency mode (on a fixed `render.supports` table: the modes that cannot run are greyed out and a click
 on one is refused, auto and its boost are saved, off removes the key again), picks a Frame generation mode and a minimum

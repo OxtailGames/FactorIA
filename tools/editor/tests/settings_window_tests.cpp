@@ -1,0 +1,473 @@
+// The Settings window built headless with its pages: every setting of the catalog is found and reached, what was typed as
+// a password stays nowhere, what a still or hidden page costs, the narrow window, and what an agent may press.
+#include <doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/core/log.h"
+#include "fa/editor/agent_ui.h"
+#include "fa/platform/clipboard.h"
+#include "fa/tooling/scaffold.h"
+#include "platform_settings.h"
+#include "settings_graphics_page.h"
+#include "settings_interface_page.h"
+#include "settings_platform_dialogs.h"
+#include "settings_platform_page.h"
+#include "settings_trust_page.h"
+#include "settings_window.h"
+#include "shell.h"
+
+namespace stdfs = std::filesystem;
+namespace toolui = fa::toolui;
+using fa::Json;
+using fa::editor::SettingsForm;
+using fa::editor::SettingsRow;
+using toolui::InputEvent;
+
+namespace {
+
+constexpr const char* kPlatformPages[] = {"general", "windows", "macos", "linux", "android", "ios"};
+
+struct Window {
+    stdfs::path root, dir, machine;
+    fa::editor::Shell shell;
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    fa::editor::PlatformSettings settings;
+    fa::editor::PlatformView view;
+    fa::editor::IconViews::View noIcon;
+    fa::editor::PlatformPage platform;
+    fa::editor::InterfacePage look;
+    fa::ProjectTrustStatus trust;
+    fa::GraphicsSettings graphics, saved;
+    fa::editor::GraphicsPageLines lines;
+    Json support = Json::object();
+    std::string none;
+    fa::editor::SettingsWindow window;
+    fa::editor::KeystoreForm keystore;
+    bool keystoreOpen = false;
+    std::string keystoreId;
+    fa::editor::DialogNodes dialogNodes;
+    int icons = 0;  // icons asked for: only a platform page on screen asks
+    float width = 1024.0f;
+    double time = 1.0;
+
+    static stdfs::path make_project(const stdfs::path& root) {
+        fa::ScaffoldOptions options;
+        options.name = "Settings Window";
+        options.id = "com.example.settingswindow";
+        const auto made = fa::create_project((root / "game").string(), "2d-empty", options);
+        REQUIRE(made.ok());
+        return stdfs::weakly_canonical(made->dir);
+    }
+
+    Window()
+        : root(fa::fs::make_temp_dir("fa_editor_settings_window").value()), dir(make_project(root)),
+          machine(root / "home" / "export.json"), shell(root / "layout.json", root / "missing.ini", {}),
+          platform{settings, view, [this](const std::string&, int) -> const fa::editor::IconViews::View& {
+                       ++icons;
+                       return noIcon;
+                   }} {
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        settings.env = [](const std::string&) { return std::string(); };
+        settings.load(dir.string(), machine.string());
+        for (const char* id : kPlatformPages)
+            window.set_page(
+                id, [this, id](SettingsForm& form) { fa::editor::declare_platform_page(form, id, platform); },
+                [this](SettingsForm& form) { fa::editor::declare_platform_footer(form, platform); });
+        window.set_page("graphics", [this](SettingsForm& form) {
+            fa::editor::GraphicsPage page{
+                graphics, saved, support, none,
+                none,     lines, Json(),  [](const char*, const char*) { return std::string(); }};
+            page.project = true;
+            fa::editor::declare_graphics_page(form, page);
+        });
+        window.set_page("interface", [this](SettingsForm& form) { fa::editor::declare_interface_page(form, look); });
+        window.set_page("trust", [this](SettingsForm& form) {
+            const fa::editor::TrustView view_{trust, false, true, false, {}};
+            std::vector<std::pair<std::string, std::string>> marks;
+            form.row("trust.state", [&] { fa::editor::declare_trust_state(form.ui, view_); });
+            fa::editor::declare_trust_body(form.ui, view_, marks);
+        });
+        settle();
+    }
+    ~Window() {
+        std::error_code ec;
+        stdfs::remove_all(root, ec);
+    }
+
+    void frame() {
+        shell.sync(flags);
+        shell.begin(int(width), 900, 1.0f, 0.0f);
+        toolui::Ui& ui = shell.ui();
+        toolui::NodeDesc area;
+        area.layout.height = 800.0f;
+        area.layout.shrink = 0.0f;
+        ui.open("host", area);
+        window.declare(ui);
+        ui.close();
+        dialogNodes.clear();
+        if (keystoreOpen) {
+            fa::editor::KeystoreDialog dialog{keystore};
+            (void)fa::editor::declare_keystore_dialog(ui, dialog, dialogNodes, keystoreId);
+        } else if (!keystoreId.empty()) {
+            ui.forget_within(keystoreId);
+            keystoreId.clear();
+        }
+        shell.end(flags);
+        window.after_layout(ui);
+        CHECK(ui.errors().empty());
+    }
+    void settle() {
+        for (int i = 0; i < 6; ++i) frame();
+    }
+    void send(const InputEvent& event) {
+        (void)shell.ui().feed(event);
+        settle();
+    }
+    void key(toolui::UiKey k, std::uint8_t mods = 0) {
+        time += 0.1;
+        send(InputEvent::key_down(k, mods, time));
+        send(InputEvent::key_up(k, mods, time));
+    }
+    const toolui::Node* node(const std::string& name) {
+        for (const auto* nodes : {&window.nodes(), &std::as_const(dialogNodes)})
+            for (const auto& [at, id] : *nodes)
+                if (at == name) return shell.ui().find(id);
+        return nullptr;
+    }
+    void click(const toolui::Node& n) {
+        time += 1.0;
+        const float x = n.rect.x + n.rect.w * 0.5f, y = n.rect.y + n.rect.h * 0.5f;
+        send(InputEvent::move(x, y, time));
+        send(InputEvent::down(x, y, time, toolui::PointerButton::Primary));
+        send(InputEvent::up(x, y, time + 0.05, toolui::PointerButton::Primary));
+    }
+    // Every string the registry of nodes holds: what an agent can read.
+    std::string registry() {
+        std::string out;
+        for (const toolui::Node& n : shell.ui().nodes()) {
+            out += n.name + '\n' + n.text + '\n' + n.tooltip + '\n' + n.reason + '\n' + n.value.dump() + '\n';
+            if (n.valueOnRequest) out += n.valueOnRequest().dump() + '\n';
+        }
+        return out;
+    }
+};
+
+bool finds(const toolui::Strings& strings, std::string_view query, std::string_view row) {
+    const std::vector<const SettingsRow*> found = fa::editor::settings_search(strings, query);
+    return std::any_of(found.begin(), found.end(), [&](const SettingsRow* r) { return r->id == row; });
+}
+
+}  // namespace
+
+TEST_CASE("settings window: every setting is found by its name, its key and the window it was in") {
+    Window w;
+    const toolui::Strings& strings = w.shell.ui().strings();
+    for (const SettingsRow& row : fa::editor::settings_rows()) {
+        CAPTURE(std::string(row.id));
+        CHECK(finds(strings, strings.resolve(row.name), row.id));
+        if (!row.json.empty()) CHECK(finds(strings, row.json, row.id));
+        const fa::editor::SettingsPage* page = fa::editor::settings_page(row.page);
+        REQUIRE(page);
+        if (!page->before.key().empty()) CHECK(finds(strings, strings.resolve(page->before), row.id));
+    }
+}
+
+TEST_CASE("settings window: a search goes to any setting, on a page never opened too") {
+    Window w;
+    for (const SettingsRow& row : fa::editor::settings_rows()) {
+        if (row.page == "setup") continue;  // the editor's own page: autotest section J walks its rows
+        CAPTURE(std::string(row.id));
+        w.window.show("interface");
+        w.settle();
+        // The knobs of a display screen are only there for that screen: without it, the search goes to the choice of it.
+        const std::string_view by = fa::editor::settings_shown_by(row.id);
+        w.graphics.screen.mode = fa::render::ScreenMode::None;
+        w.window.go_to(row.id);
+        w.settle();
+        CHECK(w.window.page() == row.page);
+        CHECK(w.window.lit() == (by.empty() ? row.id : by));
+        if (!by.empty()) {
+            using fa::render::ScreenMode;
+            w.graphics.screen.mode = row.id.starts_with("graphics.crt")    ? ScreenMode::Crt
+                                     : row.id.starts_with("graphics.lcd")  ? ScreenMode::Lcd
+                                     : row.id.starts_with("graphics.comp") ? ScreenMode::Composite
+                                                                           : ScreenMode::Vhs;
+            w.window.show("interface");
+            w.settle();
+            w.window.go_to(row.id);
+            w.settle();
+            CHECK(w.window.lit() == row.id);
+        }
+        const std::string node = w.window.row_node(row.id);
+        CHECK(!node.empty());
+        CHECK(w.shell.ui().find(node) != nullptr);
+    }
+}
+
+TEST_CASE("settings window: the log limits change when the drag ends, and Escape leaves them as they were") {
+    Window w;
+    w.window.show("interface");
+    w.settle();
+    for (const char* mark : {"set:user:logLines", "set:user:logMemory"}) {
+        CAPTURE(std::string(mark));
+        const toolui::Node* field = w.node(mark);
+        REQUIRE(field);
+        const float x = field->rect.x + field->rect.w * 0.5f, y = field->rect.y + field->rect.h * 0.5f;
+        const auto limits = [&] { return std::pair(w.look.settings.logLines, w.look.settings.logMemoryMb); };
+        const auto start = limits();
+        const auto drag = [&] {
+            w.time += 1.0;
+            w.send(InputEvent::move(x, y, w.time));
+            w.send(InputEvent::down(x, y, w.time, toolui::PointerButton::Primary));
+            w.send(InputEvent::move(x + 40.0f, y, w.time + 0.1));
+            w.send(InputEvent::move(x + 80.0f, y, w.time + 0.2));
+        };
+        const auto release = [&] {
+            w.send(InputEvent::up(x + 80.0f, y, w.time + 0.3, toolui::PointerButton::Primary));
+        };
+        drag();
+        CHECK(limits() == start);  // still being dragged
+        w.key(toolui::UiKey::Escape);
+        release();
+        CHECK(limits() == start);
+        drag();
+        release();
+        CHECK(limits() != start);
+    }
+}
+
+TEST_CASE("settings window: a still window asks for no frame and a page not shown costs nothing") {
+    Window w;
+    const auto draw = toolui::DrawSize{1024, 900, 1.0f};
+    w.shell.ui().next_frame(100.0, draw);
+    w.frame();
+    w.frame();
+    const toolui::FrameNeed need = w.shell.ui().next_frame(200.0, draw);
+    CHECK_FALSE(need.build);
+    CHECK_FALSE(need.animate);
+    CHECK(need.wakeIn < 0.0);
+
+    w.settings.project.icon = "icon.png";  // a picture to show on the platform pages
+    w.window.show("interface");
+    w.settle();
+    w.icons = 0;
+    w.settle();
+    CHECK(w.icons == 0);  // the platform pages' pictures are not looked at
+    const std::size_t fewest = w.shell.ui().nodes().size();
+    w.window.show("android");
+    w.settle();
+    CHECK(w.icons > 0);
+    w.window.show("interface");
+    w.settle();
+    CHECK(w.shell.ui().nodes().size() == fewest);
+}
+
+TEST_CASE("settings window: a narrow window lists the pages in a drop-down, and the keyboard goes about it") {
+    Window w;
+    CHECK_FALSE(w.window.narrow());
+    CHECK(w.node("set:page:trust"));
+    CHECK_FALSE(w.node("set:pages"));
+    w.width = 600.0f;
+    w.settle();
+    CHECK(w.window.narrow());
+    CHECK(w.node("set:pages"));
+    CHECK_FALSE(w.node("set:page:trust"));
+    w.width = 1024.0f;
+    w.settle();
+
+    const toolui::Node* search = w.node("set:search");
+    REQUIRE(search);
+    w.click(*search);
+    w.time += 0.1;
+    w.send(InputEvent::typed("sharpness", w.time));
+    CHECK(w.node("set:results"));
+    w.key(toolui::UiKey::Enter);
+    CHECK(w.window.page() == "graphics");
+    CHECK(w.window.lit() == "graphics.sharpness");
+
+    // Tab leaves the control the search went to: the keyboard is not caught anywhere.
+    const std::string at = w.shell.ui().focus();
+    w.key(toolui::UiKey::Tab);
+    CHECK(w.shell.ui().focus() != at);
+}
+
+TEST_CASE("settings window: a password typed in is not listed, logged, copied, undone or kept") {
+    const std::string secret = "made-up-pass-7Qz";
+    for (const char* mark : {"platform:keystore-store-password", "platform:keystore-key-password"}) {
+        CAPTURE(std::string(mark));
+        Window w;
+        w.shell.ui().clipboard().set("untouched");
+        const std::uint64_t logged = fa::log_last_seq();
+        w.window.go_to(std::string_view(mark).ends_with("store-password") ? "android.storePassword"
+                                                                          : "android.keyPassword");
+        w.settle();
+        const toolui::Node* field = w.node(mark);
+        REQUIRE(field);
+        w.click(*field);
+        w.time += 0.1;
+        w.send(InputEvent::typed(secret, w.time));
+        CHECK(w.registry().find(secret) == std::string::npos);  // while it is typed
+
+        const std::uint8_t command = w.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+        w.key(toolui::UiKey::A, command);
+        w.key(toolui::UiKey::C, command);
+        w.key(toolui::UiKey::X, command);
+        CHECK(w.shell.ui().clipboard().get() == "untouched");
+
+        // Typed again (the cut may have emptied it), kept, and saved.
+        w.time += 0.1;
+        w.send(InputEvent::typed(secret, w.time));
+        w.key(toolui::UiKey::Enter);
+        w.key(toolui::UiKey::Tab);
+        w.settings.rememberPasswords = true;
+        REQUIRE(w.settings.save().ok());
+        w.settle();
+        CHECK(w.registry().find(secret) == std::string::npos);
+        for (const fa::LogEntry& entry : fa::recent_logs(4096))
+            if (entry.seq > logged) CHECK(entry.message.find(secret) == std::string::npos);
+
+        // Back on the field, undo brings nothing back.
+        const toolui::Node* again = w.node(mark);
+        REQUIRE(again);
+        w.click(*again);
+        w.key(toolui::UiKey::Z, command);
+        w.key(toolui::UiKey::A, command);
+        w.key(toolui::UiKey::C, command);
+        CHECK(w.shell.ui().clipboard().get() == "untouched");
+        CHECK(w.registry().find(secret) == std::string::npos);
+    }
+}
+
+TEST_CASE("settings window: the passwords of a new keystore are not listed, copied or kept once it closes") {
+    const std::string secret = "made-up-new-4Kp";
+    Window w;
+    w.shell.ui().clipboard().set("untouched");
+    w.keystoreOpen = true;
+    w.settle();
+    const std::uint8_t command = w.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    for (const char* mark : {"platform:keystore-password", "platform:keystore-repeat"}) {
+        CAPTURE(std::string(mark));
+        const toolui::Node* field = w.node(mark);
+        REQUIRE(field);
+        w.click(*field);
+        w.time += 0.1;
+        w.send(InputEvent::typed(secret, w.time));
+        w.key(toolui::UiKey::A, command);
+        w.key(toolui::UiKey::C, command);
+        CHECK(w.shell.ui().clipboard().get() == "untouched");
+        CHECK(w.registry().find(secret) == std::string::npos);
+        w.key(toolui::UiKey::Tab);
+    }
+    CHECK(w.keystore.password == secret);
+    CHECK(w.keystore.repeat == secret);
+
+    // Closed as the editor closes it: the form is emptied and the fields are forgotten.
+    w.keystore = fa::editor::KeystoreForm{};
+    w.keystoreOpen = false;
+    w.settle();
+    w.keystoreOpen = true;
+    w.settle();
+    const toolui::Node* field = w.node("platform:keystore-password");
+    REQUIRE(field);
+    w.click(*field);
+    w.key(toolui::UiKey::Z, command);
+    CHECK(w.keystore.password.empty());
+    CHECK(w.registry().find(secret) == std::string::npos);
+}
+
+TEST_CASE("settings window: what an agent may press") {
+    using fa::editor::agent_node_access;
+    for (const char* name : {"set:search", "set:pages", "set:results", "set:page:trust", "set:page:setup",
+                             "set:page:general", "gfx:preset", "gfx:save", "platform:save", "setup:cancel"}) {
+        CAPTURE(std::string(name));
+        CHECK_FALSE(agent_node_access("editor/x", name, true, false).person);
+    }
+    for (const char* name : {"set:user:theme", "set:user:trackpad", "set:user:logLines"}) {
+        CAPTURE(std::string(name));
+        const auto access = agent_node_access("editor/x", name, true, false);
+        CHECK_FALSE(access.person);
+        CHECK(access.need == fa::Capability::WriteAnywhere);
+    }
+    for (const char* name : {"trust:version",
+                             "trust:folder",
+                             "trust:record",
+                             "trust:forget",
+                             "trust:later",
+                             "setup:install:android",
+                             "setup:license-accept",
+                             "setup:license-check",
+                             "setup:license-decline",
+                             "setup:license-retry",
+                             "setup:show-folder",
+                             "platform:keystore-store-password",
+                             "platform:keystore-key-password",
+                             "platform:keystore-create",
+                             "platform:keystore-create-confirm",
+                             "platform:keystore-store-clear",
+                             "platform:remember",
+                             "platform:choose:jdk",
+                             "platform:close-discard",
+                             "gfx:revert"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/x", name, true, false).person);
+    }
+    // The JDK and SDK folders are written to this computer's settings and an export runs their programs: typing one is
+    // the person's as much as pressing is (a text field is not "pressable").
+    for (const char* name :
+         {"platform:field:android.jdk", "platform:field:android.sdk", "platform:clear:jdk", "platform:clear:sdk"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/x", name, false, false).person);
+    }
+    CHECK_FALSE(agent_node_access("editor/dock/panel/settings/area/settings/split/main/results/rows/trust.state", {},
+                                  true, false)
+                    .person);
+}
+
+TEST_CASE("settings window: the error of a list's item is under that item, and whatever keeps Save off is said") {
+    Window w;
+    w.settings.project.android.permissions = {"  ", "NOT A NAME"};  // Save drops the blank one: the error is item 0's
+    w.settings.project.linux.categories = {"Game", "bad;name"};
+    w.window.show("android");
+    w.settle();
+    const toolui::Node* wrong = w.node("platform:item:permissions:1");
+    REQUIRE(wrong);
+    CHECK(w.shell.ui().find(std::string(wrong->id) + "/error") != nullptr);
+    CHECK(w.shell.ui().find(std::string(w.node("platform:item:permissions:0")->id) + "/error") == nullptr);
+    CHECK(w.registry().find("is not a permission name") != std::string::npos);
+
+    // From another page: the footer names the first error and goes to it.
+    w.window.show("linux");
+    w.settle();
+    const toolui::Node* bad = w.node("platform:item:linux-categories:1");
+    REQUIRE(bad);
+    CHECK(w.shell.ui().find(std::string(bad->id) + "/error") != nullptr);
+    w.settings.project.linux.categories = {"Game"};
+    w.settle();
+    CHECK(w.registry().find("is not a permission name") != std::string::npos);
+    const toolui::Node* show = w.node("platform:show-error");
+    REQUIRE(show);
+    w.click(*show);
+    CHECK(w.platform.act == fa::editor::PlatformAct::ShowError);
+    CHECK(std::string(w.platform.arg) == "android.permissions");
+}
+
+TEST_CASE("settings window: every pointer the export settings report has a row to go to") {
+    using fa::editor::settings_row_of;
+    CHECK(std::string(settings_row_of("/icon")) == "general.icon");
+    CHECK(std::string(settings_row_of("/export/windows/msix/identityName")) == "windows.identityName");
+    CHECK(std::string(settings_row_of("/export/linux/categories/3")) == "linux.categories");
+    CHECK(std::string(settings_row_of("/export/android/permissions/0")) == "android.permissions");
+    CHECK(std::string(settings_row_of("/export/android/adaptiveIcon/foreground")) == "android.foreground");
+    CHECK(std::string(settings_row_of("/export/android/signing/keystore")) == "android.keystore");
+    CHECK(std::string(settings_row_of("/export/ios/teamId")) == "ios.teamId");
+    CHECK(settings_row_of("/export/steam/appId").empty());
+    CHECK(settings_row_of("/name").empty());
+}

@@ -521,6 +521,7 @@ void Editor::on_init() {
         // editor's setup context cannot download or run anything, so no click of the autotest can install a thing (the one
         // exception is FA_EDITOR_AUTOTEST_REAL_CMAKE=1, a manual end-to-end check of the CMake button; ctest never sets it).
         {
+            platformReadInline_ = true;
             const stdfs::path home = base / "factoria_home";
             fs::remove_tree(home, ec);
             // That home would hide the shader compiler installed in the real one (`factoria setup shaders`, as CI does):
@@ -633,6 +634,7 @@ void Editor::on_cleanup() {
     queue_.close();
     deviceConsole_.cancel();
     wall_release_textures();
+    release_held_textures();
     drop_shell();
     if (uiUp_) {
         ui::shutdown();
@@ -769,11 +771,6 @@ bool Editor::boot(const std::string& dirIn) {
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
         free_retired_textures(true);
-        for (auto& [path, p] : iconPreviews_) {
-            (void)path;
-            if (p.tex.view || p.tex.image) ui::destroy_texture(p.tex.image, p.tex.view);
-        }
-        iconPreviews_.clear();
         image_release_textures();
         vector_release_textures();
         voxel_release_textures();
@@ -2869,6 +2866,7 @@ void Editor::build_ui() {
     modeler_poll_command();   // ...and its Save and Check
     poll_platform_settings();
     poll_setup();
+    trust_check_poll();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
     draw_main_menu();
 
@@ -2944,7 +2942,7 @@ void Editor::build_ui() {
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_ai_revert_dialog();
         declare_review_pick_dialog();
-        declare_interface_dialog();
+        declare_settings_dialogs();
         shell_->end(flags);
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
@@ -2974,9 +2972,7 @@ void Editor::build_ui() {
         track_graph();
         track_modeler();
         at_track_node("ask:field", "editor/status/ask");
-        if (at_recording() && showInterface_)
-            for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
-                at_track_node("settings:names", std::string(node->id));
+        update_settings_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})
@@ -3002,7 +2998,6 @@ void Editor::build_ui() {
         if (showPostFx_) draw_postfx_panel();
         if (showLevelGen_) draw_level_gen_panel();
         if (showSceneSettings_) draw_scene_settings_panel();
-        if (showGraphics_) draw_graphics_settings_panel();
         if (showLightmap_) draw_lightmap_panel();
         if (showCells_) draw_cells_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
@@ -3031,17 +3026,14 @@ void Editor::build_ui() {
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
-    draw_platform_settings_window();
     draw_ai_settings_window();
     draw_ai_memory_window();
-    draw_setup_window();
     draw_docs_window();
     draw_toasts();
     draw_mark_popup();
     feedback_share_tick();
     draw_share_settings_window();
     draw_update_popup();
-    draw_trust_window();
     draw_share_consent();
     draw_send_window();
     draw_disk_update_notice();

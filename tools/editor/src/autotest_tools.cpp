@@ -311,8 +311,8 @@ void Editor::at_build_tools_script() {
             at_section_begin(id);
             stop();
             select_id("");
-            showExport_ = showPlatformSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
-            showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showProfiler_ = false;
+            showExport_ = showSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
+            showSettings_ = setupLicenseOpen_ = showProjectDialog_ = showProfiler_ = false;
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over
@@ -347,7 +347,7 @@ void Editor::at_build_tools_script() {
             graph_release_textures();
             showGraph_ = false;
             showSceneSettings_ = false;  // section Q3: the Scene settings panel is not carried over
-            showGraphics_ = false;       // section Q4: the Graphics settings window is not carried over
+            showSettings_ = false;       // section Q4: the Settings window is not carried over
             lightmap_cancel();
             lightmap_ = LightmapUi{};  // section L4: the Lightmap panel and its job are not carried over
             showLightmap_ = false;

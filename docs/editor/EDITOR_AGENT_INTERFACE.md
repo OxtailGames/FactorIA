@@ -102,7 +102,8 @@ The person's controls are listed with `needsPerson` and its reason, and a call o
 - What leaves the computer: publishing and uploading an export, the consent and settings of feedback sharing, sending
   a report.
 - Keys, passwords and sign-in.
-- Installing and updating, and running a program on the computer.
+- Installing and updating, and running a program on the computer. That includes the JDK and Android SDK folders of
+  the Android page: an export runs the programs in them.
 - Whatever opens a file or folder dialog of the system (it would stop the editor until somebody closed it).
 - Deleting for good, discarding unsaved work, replacing or overwriting a file. That includes a save or run button
   while the panel is set to write over one (an overwrite box ticked, a CSV import that replaces the table).

@@ -490,7 +490,7 @@ panel that is ported, comes or goes changes both.
 | Scene settings | ImGui panel | right panel, on the level's name |
 | Lightmap | ImGui panel | right panel, on the level's name |
 | Cells | ImGui panel | right panel, with the selection |
-| Graphics | ImGui panel | Settings |
+| Settings | toolkit panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
@@ -501,13 +501,14 @@ panel that is ported, comes or goes changes both.
 | Devices | ImGui panel | try and publish |
 | Export | ImGui window | try and publish |
 | Play sessions | ImGui window | try and publish |
-| Interface settings | toolkit dialog | Settings |
-| Platform settings | ImGui window | Settings |
+| Graphics | toolkit page | Settings |
+| Interface settings | toolkit page | Settings |
+| Platform settings | toolkit pages | Settings |
 | AI Settings | ImGui window | Settings |
 | Memory | ImGui window | Settings |
 | Feedback Settings | ImGui window | Settings |
-| Set Up This Computer | ImGui window | Settings |
-| Project Trust | ImGui dialog | Settings |
+| Set Up This Computer | toolkit page | Settings |
+| Project Trust | toolkit page, and a dialog on opening | Settings |
 | Documentation | ImGui window | Help |
 | Audio | toolkit view | Log |
 | Validation report | toolkit view | Log |
@@ -525,4 +526,4 @@ panel that is ported, comes or goes changes both.
 | Soft body tool | toolkit view | Inspector |
 | Dress-up | toolkit view | Inspector |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 33 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 37 of the 55.

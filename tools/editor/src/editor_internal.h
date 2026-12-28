@@ -80,6 +80,7 @@
 #include "frame_policy.h"
 #include "frame_toolbar.h"
 #include "interface_settings.h"
+#include "settings_graphics_page.h"
 #include "quick_field.h"
 #include "frame_probe.h"
 #include "ai_chat.h"
@@ -149,6 +150,8 @@ struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
 struct VoxelDock;        // voxel_editor.cpp
 struct LevelDock;        // level_editor.cpp
+struct SettingsDock;     // settings_dock.h
+class SettingsForm;      // settings_window.h
 struct LevelHost;        // level_panel.h
 class LevelPanel;
 struct VoxelHost;  // voxel_panel.h
@@ -310,6 +313,14 @@ enum class AiAnswer : std::uint8_t;
 
 class Editor {
 public:
+    // The panels hand the textures they hold to these as they go, so they are declared first: destroyed last.
+    struct RetiredTexture {
+        std::uint64_t frame = 0;
+        std::uint32_t image = 0, view = 0;
+    };
+    std::vector<RetiredTexture> retiredTextures_;  // replaced or let go: freed two frames later
+    std::uint64_t uiFrame_ = 0;
+
     explicit Editor(EditorOptions options);
     ~Editor();
 
@@ -596,11 +607,18 @@ public:
     // The theme and the scale are the person's (interface_settings.h): the file, what it holds now, reading it.
     std::filesystem::path person_settings_file() const;
     void read_person_interface(std::vector<std::string>& warnings);
-    std::pair<ThemeChoice, double> savedPerson_{InterfaceSettings{}.theme, InterfaceSettings{}.scale};
-    bool showInterface_ = false;  // the dialog of those settings is open
+    InterfaceSettings savedPerson_;  // what the person's file was last told
     void apply_interface();
-    void declare_interface_dialog();
-    void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }
+    // ---- The Settings window (settings_window.h, settings_editor.cpp)
+    std::shared_ptr<SettingsDock> settings_;
+    bool showSettings_ = false;
+    SettingsDock& settings_dock();
+    void declare_settings_panel();
+    void update_settings_panel();
+    void open_settings(std::string_view page);
+    void open_interface_settings() { open_settings("interface"); }
+    void settings_interface_page(SettingsForm& form);
+    void settings_graphics_page(SettingsForm& form, bool footer);
     // ---- The field at the bottom (quick_field_editor.cpp)
     std::vector<toolui::menus::Item> quick_actions();
     std::vector<QuickFixed> quick_fixed();
@@ -1133,13 +1151,14 @@ public:
     TimeOfDayUi todUi_;
     TimeOfDayPreview todPreview_;
 
-    // Graphics settings window (graphics_settings_panel.cpp; Panels > Graphics): the project's render.graphicsPreset,
+    // Graphics page of the Settings window (settings_graphics_page.cpp): the project's render.graphicsPreset,
     // render.upscaler {mode, quality, sharpness}, render.dynamicResolution, render.latency {mode, boost} and render.frameGeneration {mode, minBaseFps} in factoria.json, a working copy with Save and Revert, checked by the
     // engine's own parsers (fa/tooling/graphics_settings.h). The autotest drives the same functions and widgets.
-    void draw_graphics_settings_panel();
     void graphics_settings_reload();                            // reads factoria.json again (opening, Revert)
     bool graphics_settings_save(std::string* error = nullptr);  // Save: false and a message when refused
-    bool showGraphics_ = false;
+    void graphics_settings_check_disk();  // factoria.json written by another: take it, or say so when there are edits
+    double graphicsPolled_ = -10;
+    std::uint64_t graphicsSeen_ = 0;
     GraphicsSettings graphicsWork_, graphicsSaved_;
     std::string graphicsDir_;  // the project the working copy was read for
     std::string graphicsLoadError_, graphicsMessage_;
@@ -1151,11 +1170,7 @@ public:
     double graphicsSupportAt_ = 0.0;
     bool graphicsSupportStale_ = true;
     bool graphicsSupportPinned_ = false;
-    std::string graphicsLatencyLine_, graphicsFrameGenLine_, graphicsFrameGenHint_, graphicsFrameGenState_;
-    std::string graphicsRayTracingLine_, graphicsRayTracingCannotShow_,
-        graphicsRayTracingPresetNote_;  // what the ray tracing group says (the autotest reads them)
-    std::string
-        graphicsScreenNote_;  // what the display screen group says of the chosen mode on this renderer (empty: nothing)
+    GraphicsPageLines graphicsLines_;  // what the Graphics page says of each choice (the autotest reads it)
 
     // Lightmap panel (lightmap_panel.cpp; Panels > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
     // Cancel (lightmap.bake_cancel), the result of the last bake (pages, texels, time) and its errors with the hint. The bake runs on a
@@ -1714,26 +1729,26 @@ public:
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
-    // Project trust (trust_dialog.cpp, docs/editor/EDITOR_SETUP.md "Project trust"): the modal "This project wants to run code on your computer".
+    // Project trust (trust_dialog.cpp, docs/editor/EDITOR_SETUP.md "Project trust"): the page "Project trust" of the Settings
+    // window, and the question asked over the editor when a project is opened.
     // boot() reads the status once (trust_check_after_boot); a project that is not trusted and has plugins, or tools and tests that
-    // ask for more than {read, state}, opens the modal over the editor. Trust this version / this folder records it and reopens the
-    // project (the plugins are loaded by the engine's init, which runs before this window exists: the reopen is what makes the grant
-    // count); Not now leaves the project open as it is. File > Project Trust... shows the same window for any project.
+    // ask for more than {read, state}, opens the question. Trust this version / this folder records it and reopens the
+    // project so the engine loads what was held back; Not now leaves the project open as it is. File > Project Trust... opens
+    // the page for any project.
     // The check hashes what the project would run, so it runs on a worker thread (trust_check_start): "Checking the project's
-    // code..." shows meanwhile and the modal opens when it is done. trust_check_join (boot, before the old project goes;
+    // code..." shows meanwhile and the question opens when it is done. trust_check_join (boot, before the old project goes;
     // ~Editor) waits for it and drops its result. trust_check_pending(): a check runs or waits to run; what acts on trust_
     // (the autotest, a plugin's or a test's gate) waits until it is false.
-    enum class TrustCheck {
-        Menu,
-        Boot,
-        Quiet
-    };  // open the window / open the modal if it must ask / only refresh trust_
+    enum class TrustCheck { Menu, Boot, Quiet };  // the menu's / ask if it must / only refresh trust_
     void trust_check_after_boot();
     void trust_check_start(TrustCheck why);
-    void trust_check_poll();  // every frame (draw_trust_window): takes a finished check's status
+    void trust_check_poll();  // every frame (build_ui): takes a finished check's status
     void trust_check_join();
     bool trust_check_pending() const { return trustChecking_; }
-    void draw_trust_window();  // trust_dialog.cpp
+    void settings_trust_page(SettingsForm& form);
+    // The "checking" note and the question of an opened project, over the editor; {name, node id} of their widgets.
+    void declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes);
+    void run_trust_act();  // after the build: what a button of either asked for
     void trust_grant(TrustMode mode);
     // "Not now" of the record question (trust_prompt_state.h): the editor's own folder for it ("" when it has none to
     // use), and the answer for the project of trust_.
@@ -1756,7 +1771,7 @@ public:
     TrustCheck trustWhy_ = TrustCheck::Quiet;        // UI thread: why the running check was started
     std::optional<TrustCheck> trustNext_;            // UI thread: asked while one ran, started when it ends
     ProjectTrustStatus trust_;  // the status read when the project opened (or after a grant / forget)
-    bool trustShown_ = false;   // the window is open (asked by boot, or by the menu)
+    bool trustShown_ = false;   // the question is up (asked when the project opened)
     bool trustAsked_ =
         false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
     std::string trustError_;  // a grant or forget that failed, shown in the window
@@ -1842,31 +1857,39 @@ public:
     const ReviewTextureSlot& review_texture(const std::string& key, const std::filesystem::path& file, int maxSide,
                                             bool projectFile);
 
-    // Platform settings window (platform_settings_panel.cpp; File > Platform Settings..., the Export window's Settings...
-    // buttons): the game icon and what each platform's export needs, as a working copy that Save writes with
-    // fa::save_export_settings (platform_settings.h has the logic).
+    // The platform pages of the Settings window (settings_platform_editor.cpp; File > Platform Settings..., the Export
+    // window's Settings... buttons): the game icon and what each platform's export needs, as a working copy that Save
+    // writes with fa::save_export_settings (platform_settings.h has the logic).
     void open_platform_settings(SettingsTab tab = SettingsTab::General);
-    void draw_platform_settings_window();
-    void
-    poll_platform_settings();  // every frame: factoria.json changed on disk, icon pictures, a keystore being created
-    void reset_platform_settings_state();    // project switch: forgets the working copy
-    void request_close_platform_settings();  // closes now, or asks first when there are unsaved changes
+    bool platform_settings_shown() const;
+    void settings_platform_page(SettingsForm& form, std::string_view id, bool footer);
+    void search_toolchain();  // aside: the JDK and SDK the machine settings find
+    void settings_setup_buttons(SettingsForm& form, std::string_view platform);
+    void settings_panel_closed();
+    void declare_settings_dialogs();  // the keystore and the unsaved question, at the window's level
+    void run_platform_acts();         // after the build: what they and the pages asked for
+    void poll_platform_settings();    // every frame: factoria.json changed on disk, what was read aside, keytool
+    void reread_platform_project();   // factoria.json changed on disk: read again, rows and icons with it
+    void read_platform_settings();    // both files, on a thread: nothing on screen waits for the disk
+    void take_platform_settings(PlatformSettings&& read);  // what that brought, unless it came late
+    void reset_platform_settings_state();                  // project switch: forgets the working copy
+    void request_close_platform_settings();                // closes now, or asks first when there are unsaved changes
     void set_windows_format(
         const std::string& format);  // the Export window's Windows format combo: saves export.windows.format
     void
     set_android_format(const std::string& format);  // the Export window's format combo: saves export.android.format
-    // A project picture scaled down for a preview (<project>/<relPath>, at most 256 px a side), loaded again when the file
-    // changes; nullptr when it cannot be read.
-    const TextureEntry* icon_preview(const std::string& relPath);
 
-    // Set Up This Computer window (setup_panel.cpp; File > Set Up This Computer..., the "Set up" buttons of the Export and
-    // Platform settings windows): the five components fa::setup_status looks at and fa::setup_install on a worker thread
-    // (setup_job.h has the logic). Nothing is installed without a click; the Android SDK license is shown first.
+    // The page "Set up this computer" of the Settings window (setup_panel.cpp; File > Set Up This Computer..., the
+    // "Set up" buttons of the Export window and the platform pages): the components fa::setup_status looks at and
+    // fa::setup_install on a worker thread (setup_job.h has the logic). Nothing is installed without a click; the
+    // Android SDK license is shown first.
     void open_setup_window();
-    void draw_setup_window();
-    void draw_setup_license_dialog();  // the modal that shows the Android SDK license before its install
-    void poll_setup();  // every frame: takes a finished install, status and license text in; keeps the status fresh
-    // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set Up window.
+    void settings_setup_page(SettingsForm& form);
+    // The dialog that shows a license before its install, over the editor; {name, node id} of its widgets.
+    void declare_setup_license(std::vector<std::pair<std::string, std::string>>& nodes);
+    void run_setup_act();  // after the build: the answer to it
+    void poll_setup();     // every frame: takes a finished install, status and license text in; keeps the status fresh
+    // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set up this computer page.
     void request_setup(const SetupAction& action);
     // The "Set up" buttons of `platform`'s row (Export window, Platform settings tabs); idPrefix names them for the autotest.
     // `explain`: say why the row is not ready above them (the tabs do not show the row's own error).
@@ -2080,7 +2103,6 @@ public:
     double time_ = 0.0;
     double fps_ = 60.0;
     std::uint64_t skippedTurns_ = 0;  // app_skipped_turns() at the last frame
-    std::uint64_t uiFrame_ = 0;
     int scriptErrors_ = 0;
     std::string iniPath_;
     bool resetLayout_ = false;
@@ -2437,55 +2459,39 @@ public:
     bool phoneAllowMismatch_ =
         false;  // ServeWebOptions::allowPlayerMismatch; the autotest's stand-in has no build fingerprint
 
-    // Platform settings window
-    bool showPlatformSettings_ = false, platformFocus_ = false, platformCloseAsk_ = false, platformDiskChanged_ = false;
+    // Platform pages of the Settings window
+    bool platformCloseAsk_ = false;  // the panel was closed, or Close pressed, with unsaved changes
     PlatformSettings platformSettings_;
-    SettingsTab platformTab_ = SettingsTab::General;  // the tab shown (platformTabSet_: select it next frame)
-    bool platformTabSet_ = false;
-    int platformBgMode_ = -1;      // Android adaptive background: -1 = by its value, 0 colour, 1 image
-    std::string platformMessage_;  // what the last Save said when it failed
     double platformPolled_ = -10;
+    bool platformReadInline_ = false;  // the autotest: its checks do not wait for a thread
     std::uint64_t platformSeen_ = 0;
-    IconChecks iconChecks_;  // the icon files the window shows, checked when they change
-    struct IconPreview {
-        TextureEntry tex;
-        std::int64_t mtime = -2;
-        double checkedAt = -1e9;
-        std::uint64_t seen = 0;
-    };
-    std::map<std::string, IconPreview> iconPreviews_;          // the pictures the window shows (icon_preview)
-    bool keystoreOpen_ = false, keystoreOpenRequest_ = false;  // the Create keystore... popup
+    bool keystoreOpen_ = false;  // the Create keystore... dialog
     KeystoreForm keystoreForm_;
     std::string keystoreError_;
     KeystoreJob keystoreJob_;
     KeystoreRequest keystoreRunning_;  // what the job in flight creates
     KeystoreForm keystoreRunningForm_;
 
-    // Set Up This Computer window
-    bool showSetup_ = false, setupFocus_ = false;
-    int setupScroll_ = 0;             // frames left to scroll the Set up window to its report
-    SetupJob setupJob_;               // the install that runs (one at a time)
-    SetupStatusCache setupStatus_;    // what each component says now; refreshed on a worker, never downloads
-    bool setupRefreshAgain_ = false;  // an install finished: look again when the refresh in flight is done
+    // Set up this computer (a page of the Settings window)
+    bool setupScrollToReport_ = false;  // an install started or ended: the page scrolls to it once it is declared
+    SetupJob setupJob_;                 // the install that runs (one at a time)
+    SetupStatusCache setupStatus_;      // what each component says now; refreshed on a worker, never downloads
+    bool setupRefreshAgain_ = false;    // an install finished: look again when the refresh in flight is done
     std::shared_ptr<SetupCache> setupCache_ =
         std::make_shared<SetupCache>();      // one Android listing for the license and the install
-    std::optional<SetupOutcome> setupLast_;  // the last install's report (or error), shown in the window
+    std::optional<SetupOutcome> setupLast_;  // the last install's report (or error), shown in the page
     SetupLicenseLoad setupLicense_;          // the Android SDK license text, loaded when the dialog opens
-    bool setupLicenseOpen_ = false, setupLicenseRequest_ = false,
-         setupLicenseTick_ = false;  // the dialog; the "I accept" checkbox
-    SetupAction setupPending_;       // what the license dialog installs when it is accepted
+    bool setupLicenseOpen_ = false, setupLicenseTick_ = false;  // the dialog; its "I accept" checkbox
+    SetupAction setupPending_;                                  // what the license dialog installs when it is accepted
     std::optional<SetupContext>
         setupTestContext_;  // tests: a fake downloader and process runner instead of the real ones
 
     // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
-    // Pictures texture_for replaced because their file changed: freed two frames later (this frame's draw list may still name them).
-    struct RetiredTexture {
-        std::uint64_t frame = 0;
-        std::uint32_t image = 0, view = 0;
-    };
-    std::vector<RetiredTexture> retiredTextures_;
+    // Frees retiredTextures_ once this frame's draw list cannot name them; all: now.
     void free_retired_textures(bool all = false);
+    // Lets go of the pictures the Settings window holds and frees what waits: on closing, while the GPU is still up.
+    void release_held_textures();
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;
@@ -3185,7 +3191,7 @@ inline void first_floating_window(ImVec2 pos, ImVec2 wanted) {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + x, vp->WorkPos.y + y), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
 }
-// Status colours of the Export and Platform settings windows.
+// Status colours of the Export window and the platform pages.
 inline const ImVec4 kStatusReady(0.5f, 0.9f, 0.55f, 1), kStatusFailed(1, 0.45f, 0.4f, 1),
     kStatusWarn(1, 0.8f, 0.35f, 1);
 inline const ImVec4 kProjectBlue(0.55f, 0.75f, 1.0f, 1.0f);  // "This project" in the AI settings rows
