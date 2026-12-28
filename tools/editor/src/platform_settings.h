@@ -1,4 +1,4 @@
-// The Platform settings window's logic (File > Platform Settings..., the Export window's Settings... buttons): a working copy
+// The platform settings pages' logic (File > Platform Settings..., the Export window's Settings... buttons): a working copy
 // of what an export needs besides the game (factoria.json's `icon` and `export`, and this computer's ~/.factoria/export.json),
 // its validation, saving, the icon files it points at, the Android toolchain, and the keystore the editor can create.
 //

@@ -168,7 +168,7 @@ is set in two places:
 - **`factoria.json`** (committed with the game): a top-level `icon` and an `export` object with one object per
   platform. Everything is optional and every field has a default; the file is documented field by field in
   `schemas/project.schema.json` (`factoria api --schema project` prints it; its descriptions are the reference for AIs).
-  The editor's [Platform settings window](../editor/EDITOR_SETUP.md#platform-settings) edits exactly these keys.
+  The editor's [platform pages of the Settings window](../editor/EDITOR_SETUP.md#platform-settings) edits exactly these keys.
 - **`~/.factoria/export.json`** (this computer only, never in a project): where the Android SDK and JDK are, and the
   keystore passwords.
 
@@ -320,7 +320,7 @@ redirects may only lead to `https` addresses; the signed list, not the host, is 
 The DLLs of `setup streamline`, `setup xess` and `setup fidelityfx` are not part of FactorIA: they are the vendors' own
 redistributable files, downloaded when you ask and checked against a SHA-256 FactorIA's maintainers pinned (no vendor
 publishes checksums). Each comes with a license between you and the vendor. The install shows its text first (the same text
-`setup.status` lists under `components[].licenses`), in a terminal asks `[y/N]` (the editor's Set Up This Computer window opens
+`setup.status` lists under `components[].licenses`), in a terminal asks `[y/N]` (the editor's Set up this computer page opens
 a dialog with an "I accept" checkbox), and refuses with the code `license_required` until you pass `--accept-licenses`
 (`setup.install` `acceptLicenses: true`) after reading it. An AI must ask you before it does. Nothing is downloaded before
 you accept. `--force` installs again, so it asks again too: `factoria setup streamline --force` in a terminal shows the license

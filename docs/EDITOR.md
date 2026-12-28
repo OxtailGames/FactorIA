@@ -105,7 +105,7 @@ of them:
 
 A save that fails keeps the editor on the open project with the work intact, and a message says why (a Graph material that
 changed on disk, or whose snippet was edited by hand, is saved from the Graph panel, which asks about it; graphics settings
-that factoria.json cannot take are fixed or reverted in the Graphics window). Create project
+that factoria.json cannot take are fixed or reverted on the Graphics page of the Settings window). Create project
 writes the new project's folder before the question, so it is there after Cancel.
 
 In Edit mode, `scene.load` and `scene.reload` run by the AI, an MCP client or the Console are refused while the scene has

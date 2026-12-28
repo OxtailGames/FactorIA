@@ -969,6 +969,15 @@ void Editor::at_section_J(AtScript& at) {
                  "Android and players can always be installed");
         at_check(at_visible("setup:refresh"), "the window can check the computer again");
         at_check(!setupJob_.running() && !setupLast_, "nothing is installed until a button is pressed");
+        std::string missing;
+        for (const SettingsRow& row : settings_rows()) {
+            if (row.page != "setup") continue;
+            const std::string node = settings_->window.row_node(row.id);
+            // Under the id the agent's rules name (agent_ui_person.cpp: its search results are its "results").
+            if (!node.starts_with("editor/dock/panel/settings/area/settings/split/main/") || !shell_->ui().find(node))
+                missing += std::string(row.id) + " ";
+        }
+        at_check(missing.empty(), "every row the search finds on this page is on it (" + missing + ")");
     });
     snap("editor_setup_window.png");
     step(2, [this] { showSettings_ = false; });

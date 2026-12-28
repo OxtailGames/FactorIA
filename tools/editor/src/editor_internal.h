@@ -1883,7 +1883,7 @@ public:
     void declare_setup_license(std::vector<std::pair<std::string, std::string>>& nodes);
     void run_setup_act();  // after the build: the answer to it
     void poll_setup();  // every frame: takes a finished install, status and license text in; keeps the status fresh
-    // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set Up window.
+    // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set up this computer page.
     void request_setup(const SetupAction& action);
     // The "Set up" buttons of `platform`'s row (Export window, Platform settings tabs); idPrefix names them for the autotest.
     // `explain`: say why the row is not ready above them (the tabs do not show the row's own error).
@@ -2470,7 +2470,7 @@ public:
     KeystoreRequest keystoreRunning_;  // what the job in flight creates
     KeystoreForm keystoreRunningForm_;
 
-    // Set Up This Computer window
+    // Set up this computer (a page of the Settings window)
     bool setupScrollToReport_ = false;  // an install started or ended: the page scrolls to it once it is declared
     SetupJob setupJob_;               // the install that runs (one at a time)
     SetupStatusCache setupStatus_;    // what each component says now; refreshed on a worker, never downloads
@@ -3192,7 +3192,7 @@ inline void first_floating_window(ImVec2 pos, ImVec2 wanted) {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + x, vp->WorkPos.y + y), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
 }
-// Status colours of the Export and Platform settings windows.
+// Status colours of the Export window and the platform pages.
 inline const ImVec4 kStatusReady(0.5f, 0.9f, 0.55f, 1), kStatusFailed(1, 0.45f, 0.4f, 1),
     kStatusWarn(1, 0.8f, 0.35f, 1);
 inline const ImVec4 kProjectBlue(0.55f, 0.75f, 1.0f, 1.0f);  // "This project" in the AI settings rows

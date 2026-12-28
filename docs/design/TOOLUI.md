@@ -490,7 +490,7 @@ panel that is ported, comes or goes changes both.
 | Terrain tool | ImGui panel | right panel, with the selection |
 | Cells | ImGui panel | right panel, with the selection |
 | Foliage tool | ImGui panel | right panel, with the selection |
-| Graphics | ImGui panel | Settings |
+| Settings | toolkit panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
 | Model compare | ImGui panel | Model |
 | Tilemap tool | ImGui panel | right panel, with the selection |
@@ -507,13 +507,14 @@ panel that is ported, comes or goes changes both.
 | Vehicle | ImGui panel | right panel, with the selection |
 | Export | ImGui window | try and publish |
 | Play sessions | ImGui window | try and publish |
-| Interface settings | toolkit dialog | Settings |
-| Platform settings | ImGui window | Settings |
+| Graphics | toolkit page | Settings |
+| Interface settings | toolkit page | Settings |
+| Platform settings | toolkit pages | Settings |
 | AI Settings | ImGui window | Settings |
 | Memory | ImGui window | Settings |
 | Feedback Settings | ImGui window | Settings |
-| Set Up This Computer | ImGui window | Settings |
-| Project Trust | ImGui dialog | Settings |
+| Set Up This Computer | toolkit page | Settings |
+| Project Trust | toolkit page, and a dialog on opening | Settings |
 | Documentation | ImGui window | Help |
 | Audio | toolkit view | Log |
 | Validation report | toolkit view | Log |
@@ -523,4 +524,4 @@ panel that is ported, comes or goes changes both.
 | Animation sheets | toolkit view | Animation |
 | Review | toolkit view | AI Assistant |
 
-25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 24 of the 56.
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 28 of the 56.

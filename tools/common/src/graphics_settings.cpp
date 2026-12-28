@@ -592,7 +592,7 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
         "factoria.json (docs/UPSCALING_PRESETS.md, \"Graphics presets\"; docs/UPSCALING.md, \"Low-resolution "
         "rendering\"; docs/LATENCY.md; "
         "docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run "
-        "starts with, the ones the editor's Panels > Graphics window edits. With no argument it only reads and writes "
+        "starts with, the ones the editor's File > Graphics Settings... page edits. With no argument it only reads and writes "
         "nothing. The keys you give replace those of the file, the others stay. A value at its default removes its "
         "key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is "
         "checked by the code that loads the project, so a wrong one is named with its JSON pointer and a \"did you "

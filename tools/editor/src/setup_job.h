@@ -1,4 +1,4 @@
-// The Set Up This Computer window's logic (File > Set Up This Computer..., the "Set up" buttons of the Export and Platform
+// The logic of the Set up this computer page (File > Set Up This Computer..., the "Set up" buttons of the Export and Platform
 // settings windows): which setup fixes which export row, one install on a worker thread with its progress, the license
 // text of the Android SDK, and the cached status the UI shows.
 //

@@ -7,8 +7,8 @@ Part of [EDITOR.md](../EDITOR.md): The editor autotest: sections, environment va
 - `fa_test_editor` (ctest `editor`): the GPU-free logic: the Audio feed and the Profiler view (`tools/editor/src/editor_tools.*`), picking geometry
   (`pick.cpp`), the Project panel's tree, filter and sort (`project_browser_model.*`), the reflected fields the AI edits, the Particles panel's curve and gradient key edits, document edits and undo steps and its seeded preview (`particle_*.cpp`), what Save writes, the window title, the program icon (`app_icon.*`: every window size and the Dock icon decode), and the Export window's logic
   (`export_job.*`: the options each platform's button exports with, the rows' checks, the export on its worker thread, its
-  progress lines and cancelling), the Platform settings window's logic (`platform_settings.*`: the working copy, Save and
-  Revert, validation, icons, the Android toolchain, the keystore command and creation) and the Set Up This Computer window's
+  progress lines and cancelling), the platform settings pages' logic (`platform_settings.*`: the working copy, Save and
+  Revert, validation, icons, the Android toolchain, the keystore command and creation) and the Set up this computer page's
   logic (`setup_job.*`: which setup fixes which Export row, an install on its worker thread with its progress, cancelling,
   the license loader and the cached status), all with an injected `fa::SetupContext` (a fake downloader and process runner and
   a temporary home): no test touches the network or your `~/.factoria`.
@@ -16,9 +16,9 @@ Part of [EDITOR.md](../EDITOR.md): The editor autotest: sections, environment va
   clicks the viewport and the View button with injected mouse events, edits through Console commands, checks undo and redo, saved
   files, play / pause / step / stop, keyboard input reaching the game, a scripted AI session, and the fake Claude Code of the AI
   tests (`tools/ai/tests/fixtures`, needs curl) editing the scene through the editor's MCP endpoint, the Export window
-  (it exports the game for the machine it runs on and checks the report) and the Platform settings window (tabs, edits,
-  Save / Revert, closing with unsaved changes, the Create keystore window) and the Set Up This Computer window (it lists
-  the five components, the Export rows show the right Set up button, a setup that cannot download shows its report, "I accept" of
+  (it exports the game for the machine it runs on and checks the report) and the Settings window's platform pages (edits,
+  Save / Revert, closing with unsaved changes, the Create keystore dialog) and its Set up this computer page (it lists
+  the components, the Export rows show the right Set up button, a setup that cannot download shows its report, "I accept" of
   the Android license waits for its checkbox) and the Project panel (filter, search, a prefab dropped on the Viewport and Ctrl+Z, a picture dropped on a texture field, Delete, the Meaning search listing the blue picture first with its reason) and a custom material (needs sokol-shdc, `SOKOL_SHDC`; without it that part records a SKIP, or fails with `FA_REQUIRE_SHDC=1` as on CI):
   a `materialParams` edit from the Console changes the viewport and Undo brings the picture back, a snippet rewritten on disk
   changes it without a reload (in edit mode and while playing), and a broken snippet keeps the last picture and logs one

@@ -1,7 +1,8 @@
 // The switches of the editor's interface: the theme, the scale, whether buttons keep their names, motion, Play in the
 // whole window and drawing on demand. The theme and the scale are the person's, kept in the user's folder; the others
 // are the project's, kept with the frame's layout (toolui::LayoutStore::settings). A value out of range in either file
-// goes to its default. The dialog that changes them is declared here, with the toolkit.
+// goes to its default. The Interface page of the Settings window
+// changes them (settings_interface_page.h).
 #pragma once
 
 #include <cstdint>

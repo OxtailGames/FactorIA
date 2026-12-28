@@ -71,7 +71,7 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"vehicle", "right panel, with the selection"},
     {"sceneSettings", "right panel, on the level's name"},
     {"lightmap", "right panel, on the level's name"},
-    {"graphics", kSettings},
+    {"settings", kSettings},
     {"feedback", kHelp},
     {"modelCompare", "Model"},
 };
@@ -86,13 +86,15 @@ struct Loose {
 const Loose kLoose[] = {
     {"Export", "export_panel.cpp", "ImGui window", kPublish},
     {"Play sessions", "play_sessions_panel.cpp", "ImGui window", kPublish},
-    {"Interface settings", "shell_editor.cpp", "toolkit dialog", kSettings},
-    {"Platform settings", "platform_settings_panel.cpp", "ImGui window", kSettings},
+    // Pages of the Settings window.
+    {"Graphics", "settings_graphics_page.cpp", "toolkit page", kSettings},
+    {"Interface settings", "settings_interface_page.cpp", "toolkit page", kSettings},
+    {"Platform settings", "settings_platform_page.cpp", "toolkit pages", kSettings},
     {"AI Settings", "ai_settings.cpp", "ImGui window", kSettings},
     {"Memory", "ai_memory_panel.cpp", "ImGui window", kSettings},
     {"Feedback Settings", "feedback_share_ui.cpp", "ImGui window", kSettings},
-    {"Set Up This Computer", "setup_panel.cpp", "ImGui window", kSettings},
-    {"Project Trust", "trust_dialog.cpp", "ImGui dialog", kSettings},
+    {"Set Up This Computer", "setup_panel.cpp", "toolkit page", kSettings},
+    {"Project Trust", "trust_dialog.cpp", "toolkit page, and a dialog on opening", kSettings},
     {"Documentation", "dialogs.cpp", "ImGui window", kHelp},
     {"Audio", "log_views.cpp", "toolkit view", "Log"},
     {"Validation report", "log_views.cpp", "toolkit view", "Log"},
@@ -113,12 +115,9 @@ const std::map<std::string, int> kBegins = {
     {"feedback_panel.cpp", 1},  // one ticket of Engine Feedback in a window of its own
     {"feedback_share_ui.cpp", 1},
     {"phone_panel.cpp", 1},
-    {"platform_settings_panel.cpp", 1},
     {"play_sessions_panel.cpp", 1},
-    {"setup_panel.cpp", 1},
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
     {"shell_editor.cpp", 1},  // the time bar of the viewport
-    {"trust_dialog.cpp", 1},  // the notice while the project's code is looked at
 };
 
 }  // namespace
@@ -143,6 +142,7 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
     int kept = 0, joined = 0, toolkit = 0;
     const auto row = [&](std::string_view name, std::string_view today, std::string_view place) {
         table += "| " + std::string(name) + " | " + std::string(today) + " | " + std::string(place) + " |\n";
+        if (name == "Settings") return;  // the window the Settings rows join: one of the places, counted below
         const bool own = place == kAlways || place == kWithFile || place == kPublish;
         if (own)
             ++kept;
