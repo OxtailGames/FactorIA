@@ -380,8 +380,7 @@ void Editor::at_build_tools_script() {
             sound_release();
             sound_ = SoundUi{};
             music_close_document();  // section M3: the Music panel, its song and its playback are not carried over
-            music_.preview.reset();
-            music_.model.reset();
+            music_release();
             music_ = MusicUi{};
             modeler_cancel_variants();
             modeler_cancel_tree();

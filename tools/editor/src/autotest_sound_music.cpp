@@ -12,6 +12,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "music_panel.h"
 #include "sound_panel.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
@@ -418,7 +419,7 @@ void Editor::at_section_M3(AtScript& at) {
         };
         // The note of the roll's track/pattern that starts near `tick` at `pitch`, or null.
         auto note_at = [this](std::int64_t tick, int pitch) -> std::optional<SongRollNote> {
-            for (const SongRollNote& n : music_.model->notes(music_.track, music_.pattern))
+            for (const SongRollNote& n : music_.model->notes(music_.panel->track(), music_.panel->pattern()))
                 if (n.pitch == pitch && std::llabs(n.tick - tick) <= 40) return n;
             return std::nullopt;
         };
@@ -446,15 +447,15 @@ void Editor::at_section_M3(AtScript& at) {
                      "the panel opened the song with its pitched and drum tracks");
             at_check(m.source() && m.source()->layered && m.source()->stems.size() == 3,
                      "...rendered it for playing, as three layers");
-            at_check(!music_.track.empty() && !music_.pattern.empty() &&
-                         !music_.model->notes(music_.track, music_.pattern).empty(),
-                     "...and the roll shows the notes of " + music_.track + "/" + music_.pattern);
+            at_check(!music_.panel->track().empty() && !music_.panel->pattern().empty() &&
+                         !music_.model->notes(music_.panel->track(), music_.panel->pattern()).empty(),
+                     "...and the roll shows the notes of " + music_.panel->track() + "/" + music_.panel->pattern());
             at_check(at_visible("mus:save") && at_visible("mus:intensity") && at_visible("mus:tab_mixer") &&
                          at_visible("mus:velocity_lane"),
                      "...with its transport, tabs and Save");
             ms->undo = undo_depth();
-            ms->notes = music_.model->notes(music_.track, music_.pattern).size();
-            ms->pitch = music_.pitchTop - 3;  // a row above the chords
+            ms->notes = music_.model->notes(music_.panel->track(), music_.panel->pattern()).size();
+            ms->pitch = music_.panel->pitch_top() - 3;  // a row above the chords
         });
         snap("editor_music_panel.png");
 
@@ -468,7 +469,7 @@ void Editor::at_section_M3(AtScript& at) {
         step(3, [this, ms, note_at] {
             const auto n = note_at(960, ms->pitch);
             at_check(n.has_value() && n->duration == 960, "a drag on the empty roll drew a note one beat long");
-            at_check(music_.model->notes(music_.track, music_.pattern).size() == ms->notes + 1 &&
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes + 1 &&
                          undo_depth() == ms->undo + 1,
                      "...as one undo step");
         });
@@ -482,7 +483,7 @@ void Editor::at_section_M3(AtScript& at) {
             const auto n = note_at(1920, ms->pitch + 2);
             at_check(n.has_value() && n->duration == 960 && !note_at(960, ms->pitch),
                      "dragging the note moved it a beat later and two semitones up");
-            at_check(music_.model->notes(music_.track, music_.pattern).size() == ms->notes + 1 &&
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes + 1 &&
                          undo_depth() == ms->undo + 2,
                      "...as one undo step");
         });
@@ -492,7 +493,7 @@ void Editor::at_section_M3(AtScript& at) {
         wait_until(settled);
         step(3, [this, ms, note_at] {
             at_check(!note_at(1920, ms->pitch + 2) &&
-                         music_.model->notes(music_.track, music_.pattern).size() == ms->notes,
+                         music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes,
                      "a right click deleted the note");
             at_check(undo_depth() == ms->undo + 3, "...as one undo step");
         });
@@ -506,7 +507,7 @@ void Editor::at_section_M3(AtScript& at) {
         step(2, [this] { undo(); });
         wait_until(settled);
         step(3, [this, ms] {
-            at_check(music_.model->notes(music_.track, music_.pattern).size() == ms->notes && undo_depth() == ms->undo,
+            at_check(music_.model->notes(music_.panel->track(), music_.panel->pattern()).size() == ms->notes && undo_depth() == ms->undo,
                      "two more Undos took the drawn note out again");
         });
         step(2, [this] { redo(); });
@@ -519,10 +520,10 @@ void Editor::at_section_M3(AtScript& at) {
 
         // ---- the drum grid
         click_widget("mus:tab_drums");
-        wait_until([this] { return at_visible("mus:drumgrid") && !music_.gridLanes.empty(); });
+        wait_until([this] { return at_visible("mus:drumgrid") && !music_.panel->drum_lanes().empty(); });
         step(2, [this, ms] {
             ms->undo = undo_depth();
-            const auto g = music_drum_grid(*music_.model->pattern(music_.drumTrack, music_.drumPattern));
+            const auto g = music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
             at_check(g.has_value() && g->at("snare", 1, music_.model->doc()->meter) == '.',
                      "the drum grid shows the groove with an empty snare cell");
         });
@@ -531,7 +532,7 @@ void Editor::at_section_M3(AtScript& at) {
         step(4, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, music_drum_cell_pos("snare", 1)); });
         wait_until(settled);
         step(3, [this, ms] {
-            const auto g = music_drum_grid(*music_.model->pattern(music_.drumTrack, music_.drumPattern));
+            const auto g = music_drum_grid(*music_.model->pattern(music_.panel->drum_track(), music_.panel->drum_pattern()));
             at_check(g.has_value() && g->at("snare", 1, music_.model->doc()->meter) == 'x',
                      "a click on the grid put a snare hit on step 2");
             at_check(undo_depth() == ms->undo + 1, "...as one undo step");
@@ -561,7 +562,7 @@ void Editor::at_section_M3(AtScript& at) {
         wait_until(settled);
         step(3, [this, ms] {
             const SongTrack* t = music_.model->track("arp");
-            at_check(t && t->mute && undo_depth() == ms->undo + 1, "the M button muted the arp track as one undo step");
+            at_check(t && t->mute && undo_depth() == ms->undo + 1, "the Mute button muted the arp track as one undo step");
         });
         step(2, [this] { undo(); });
         wait_until(settled);
@@ -603,9 +604,16 @@ void Editor::at_section_M3(AtScript& at) {
         click_widget("mus:play");
         step(3, [this] { at_check(!music_.preview->playing(), "Stop stopped it"); });
         // a section, looped
+        click_widget("mus:section");
+        wait_until([this] { return at_visible("mus:section:" + music_.model->doc()->sections.at(1).name); });
+        auto pick = [this] { return at_widget("mus:section:" + music_.model->doc()->sections.at(1).name); };
+        step(2, [this, pick] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, pick()); });
+        step(2, [this, pick] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, pick()); });
+        step(4, [this, pick] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, pick()); });
+        click_widget("mus:loop");
         step(2, [this] {
-            music_.section = 1;
-            music_.loopSection = true;
+            at_check(music_.panel->section() == 1 && music_.panel->loop_section(),
+                     "the section list and the Loop box chose what Play section plays");
         });
         click_widget("mus:play_section");
         wait_until(
@@ -617,8 +625,8 @@ void Editor::at_section_M3(AtScript& at) {
         click_widget("mus:play");
         step(3, [this] {
             at_check(!music_.preview->playing(), "Stop stopped the section");
-            music_.loopSection = false;
         });
+        click_widget("mus:loop");
 
         // ---- Save bakes the mix and the layers
         click_widget("mus:save");
