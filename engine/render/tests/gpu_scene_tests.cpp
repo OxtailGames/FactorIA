@@ -2293,7 +2293,7 @@ std::vector<FoliageInstance> garden() {
             f.scale = 0.4f + 0.1f * float((i + 3 * j) % 5);
             f.yaw = float(i + j) * 0.7f;
             if (i % 7 == 0) f.up = normalize(Vec3{0.3f, 1.0f, 0.1f});
-            f.mesh = std::uint32_t((i + j) % 2);
+            f.mesh = std::uint16_t((i + j) % 2);
             in.push_back(f);
         }
     return in;
