@@ -434,6 +434,40 @@ TEST_CASE("gpu scene: twenty thousand cubes are the CPU path's picture") {
     CHECK(g.renderer.stats().meshes == meshes);
 }
 
+TEST_CASE("gpu scene: a still mesh that starts to cast, or takes a bigger mesh, is shadowed as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    write_sheet();
+    World w;
+    const Entity cam = make(w, "cam", {0, 8, 12});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-32, 0, 0};
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    auto& light = w.add<Light>(sun);
+    light.type = LightType::Directional;
+    light.castShadows = true;
+    const Entity ground = add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0x909090), 40.0f);
+    w.get<MeshRenderer>(ground)->castShadows = false;
+    // The only mesh that can cast: it does not at first.
+    const Entity e = add_mesh(w, kSheet, {0, 1.5f, 0}, Color::hex(0xc06040), 2.0f);
+    w.get<MeshRenderer>(e)->castShadows = false;
+    if (!supported(g, w)) return;
+    // Each change is made with the GPU path on and the mesh still, then held against the CPU path's picture.
+    const auto after = [&](auto&& change) {
+        g.renderer.set_gpu_driven(true);
+        frames(g, w);
+        change();
+        const Image driven = frames(g, w);
+        CHECK(g.renderer.stats().gpuInstances == 2);
+        check_same(shot(g, w, false), driven);
+    };
+    after([&] { w.get<MeshRenderer>(e)->castShadows = true; });
+    after([&] { w.get<MeshRenderer>(e)->mesh = "capsule"; });
+}
+
 TEST_CASE("gpu scene: a wall hides what is behind it, and nothing is missing when the view changes") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

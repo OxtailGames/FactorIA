@@ -839,12 +839,9 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         if (kept) {
             Slot& slot = slots_[s];
             if (variant != slot.variant || mirrored != slot.mirrored) layoutDirty_ = true;
-            if (std::memcmp(sm.model.m, slot.model.m, sizeof(sm.model.m)) != 0) {
-                boxesDirty_ = true;
-                if (!slot.changed) {
-                    slot.changed = true;
-                    changed_.push_back(s);
-                }
+            if (std::memcmp(sm.model.m, slot.model.m, sizeof(sm.model.m)) != 0 && !slot.changed) {
+                slot.changed = true;
+                changed_.push_back(s);
             }
         } else {
             if (!free_.empty()) {
@@ -870,6 +867,8 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             layoutDirty_ = boxesDirty_ = true;
         }
         Slot& slot = slots_[s];
+        const Vec3 lo = slot.lo, hi = slot.hi;
+        const bool cast = slot.casts, received = slot.receives;
         slot.variant = variant;
         slot.seen = build_;
         slot.lifted = false;
@@ -880,6 +879,10 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
+        // The boxes of the casters and the receivers are kept: a mesh, a matrix or a shadow switch changes them.
+        if (std::memcmp(&lo, &slot.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &slot.hi, sizeof(hi)) != 0 ||
+            cast != slot.casts || received != slot.receives)
+            boxesDirty_ = true;
         ++variants_[variant].users[mirrored ? 1 : 0];
         touch(s);
         sm.mr = nullptr;  // taken
