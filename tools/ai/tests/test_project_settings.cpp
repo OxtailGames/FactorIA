@@ -427,7 +427,7 @@ TEST_CASE("project settings: the writer keeps only what differs from the inherit
 TEST_CASE("project settings: a save made from a file that another writer changed since leaves it alone") {
     Setup s;
     const Json mine = Json::parse(R"({"limits": {"maxCostUsd": 2}})");
-    const std::string none;  // the draft was read when there was no file
+    const std::string none;                                            // the draft was read when there was no file
     REQUIRE(s.save(Json::parse(R"({"limits": {"maxCostUsd": 5}})")));  // the other writer
     const std::string theirs = read_file(s.settings_path());
     bool changed = false;

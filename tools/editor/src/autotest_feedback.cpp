@@ -282,7 +282,8 @@ void Editor::at_section_E2(AtScript& at) {
         click("fb:row:FB-0002");
         step(1, [this] { atMods_ = 0; });
         step(3, [this] {
-            at_check(at_shown("fb:detail:title") && at_shown("fb:detail:title:beside") && at_visible("fb:status:beside"),
+            at_check(at_shown("fb:detail:title") && at_shown("fb:detail:title:beside") &&
+                         at_visible("fb:status:beside"),
                      "with two rows selected their entries are shown side by side");
         });
         click("fb:row:FB-0001");

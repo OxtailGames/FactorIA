@@ -338,8 +338,10 @@ TableEditResult Editor::table_write(const std::shared_ptr<TableWrite>& write, bo
     table_.loading.cancel();  // a read holds a file open, and Windows does not replace an open file
     table_.viewing.cancel();
     table_.usedByHoldUntil = time_ + 0.5;
-    AsideCommand c{"data.set", write->calls.front(),
-                   [this, write](const CommandResult& r) { return table_written(write, r); }, {}};
+    AsideCommand c{"data.set",
+                   write->calls.front(),
+                   [this, write](const CommandResult& r) { return table_written(write, r); },
+                   {}};
     if (first) return run_aside(std::move(c));
     aside_.push_front(std::move(c));
     return {true, {}, {}};
@@ -350,8 +352,7 @@ TableEditResult Editor::table_written(const std::shared_ptr<TableWrite>& write, 
     TableWrite& w = *write;
     TableEditResult out{true, {}, {}};
     if (r.ok) {
-        if (w.undo.is_null() && r.result.is_object() && r.result.contains("undo") &&
-            r.result["undo"].contains("args"))
+        if (w.undo.is_null() && r.result.is_object() && r.result.contains("undo") && r.result["undo"].contains("args"))
             w.undo = r.result["undo"]["args"];
         w.calls.pop_front();
         if (!w.calls.empty()) return table_write(write, false);

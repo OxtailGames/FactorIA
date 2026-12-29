@@ -260,7 +260,7 @@ Editor::Editor(EditorOptions options) : options_(std::move(options)) {
 
 Editor::~Editor() {
     (void)finish_aside_writes();  // never lost (a test's editor may go without on_cleanup)
-    trust_check_join();  // the project's trust check (trust_dialog.cpp)
+    trust_check_join();           // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
     if (aiToolTestCancel_) aiToolTestCancel_->store(true);
@@ -633,7 +633,7 @@ void Editor::on_cleanup() {
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
     (void)finish_aside_writes();  // cells on their way to disk, while the engine and the folder are there
-    dressup_bake_settle();  // while the world and the folder it was asked in are there
+    dressup_bake_settle();        // while the world and the folder it was asked in are there
     vehicle_report_settle();
     drop_sliced_job();
     queue_.close();
@@ -757,7 +757,7 @@ bool Editor::boot(const std::string& dirIn) {
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
     (void)finish_aside_writes();  // cells on their way to disk land in the project they were typed in
-    dressup_bake_settle();  // a bake ends, or is taken back, in the project it was asked in
+    dressup_bake_settle();        // a bake ends, or is taken back, in the project it was asked in
     vehicle_report_settle();
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first

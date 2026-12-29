@@ -94,8 +94,8 @@ public:
 
 private:
     void rebuild();
-    void run_slice();  // one bounded share of the steps a seek still owes
-    long step_once();  // returns the work it cost (see kPreviewStepCost)
+    void run_slice();                   // one bounded share of the steps a seek still owes
+    long step_once();                   // returns the work it cost (see kPreviewStepCost)
     void snapshot() { dirty_ = true; }  // the world moved: what was gathered is old
     void fresh() const;
 

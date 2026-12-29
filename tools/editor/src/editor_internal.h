@@ -1577,8 +1577,9 @@ public:
     void level_adopt(std::shared_ptr<const LevelDoc> doc);
     bool level_add_brush(const Json& args);  // level.add_brush, and the new brush selected
     void level_refused_stale();
-    bool level_run(const char* command, const Json& args,
-                   std::function<void(const Json&)> done = {});  // runs a level.* command; its result is in level_.lastResult
+    bool level_run(
+        const char* command, const Json& args,
+        std::function<void(const Json&)> done = {});  // runs a level.* command; its result is in level_.lastResult
     // level_run for an edit that writes numbers of `basis` (the document the edit started from): refused, with a toast and a reload,
     // when the file no longer holds `basis` (something else wrote it meanwhile). The tool's drags, the grid size and the guides use it.
     bool level_run_from(const char* command, const Json& args, const LevelDoc& basis);

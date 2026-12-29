@@ -221,8 +221,7 @@ void Editor::restart_ai_roles(const ai::AiConfig& cfg) {
             const auto typed = aiRolesEdit_.find(name);
             if (typed == aiRolesEdit_.end()) continue;
             const ai::RoleConfig before = aiRolesBase_->role(name), now = cfg.role(name);
-            const bool filesChanged =
-                hash != aiRolesProjectHash_ || !ai_same_role(user.role(name), aiRolesRead_[name]);
+            const bool filesChanged = hash != aiRolesProjectHash_ || !ai_same_role(user.role(name), aiRolesRead_[name]);
             collided = collided || (filesChanged && !ai_same_role(typed->second, before) &&
                                     !ai_same_role(now, before) && !ai_same_role(now, typed->second));
         }
@@ -262,7 +261,8 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
         return false;
     }
     if (!over && aiRolesOutside_) {
-        notify("The roles were not saved: another program changed the same ones. The Roles page offers Save anyway.", 2);
+        notify("The roles were not saved: another program changed the same ones. The Roles page offers Save anyway.",
+               2);
         return false;
     }
     // The project's file is compared before anything is written (Save as my defaults writes ai.json first).

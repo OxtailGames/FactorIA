@@ -65,7 +65,7 @@ void Editor::declare_music_panel() {
     const std::string from = std::exchange(music_.saveFrom, {});
     music_.panel->declare(ui, music_host());
     if (!from.empty()) {
-        music_save();  // the field has kept its text
+        music_save();        // the field has kept its text
         ui.set_focus(from);  // the person goes on where they were
     }
 }

@@ -356,9 +356,9 @@ bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
         ai_project_invalidate();
         (void)ai_settings_reload_keeping_edits(false);  // the rows not typed show the file, the typed ones stay
         d.assetsOutside = true;
-        d.saveError =
-            "Nothing was saved: this project's AI settings file changed outside. Save anyway writes yours over it, Read "
-            "the file again takes the file's.";
+        d.saveError = "Nothing was saved: this project's AI settings file changed outside. Save anyway writes yours "
+                      "over it, Read "
+                      "the file again takes the file's.";
         return false;
     }
     if (project && over) ai_project_invalidate();  // written over the file as it is now

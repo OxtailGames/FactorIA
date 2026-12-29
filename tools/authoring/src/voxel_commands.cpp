@@ -613,7 +613,6 @@ Json cmd_boolean(const Json& a) {
 // An import reads other files: within the project's limits, the default ones without a world.
 ImportLimits limits_of(const World* world) { return world ? world->import_limits() : ImportLimits{}; }
 
-
 Json cmd_from_heightmap(const Json& a, const World* world) {
     return edit_grid(a, "voxel.from_heightmap", [&](VoxelDoc& doc, VoxelGrid& g, Json&) {
         const std::string imgPath = project_path(a, "image", "voxel.from_heightmap", "assets/maps/hill.png");
@@ -1573,29 +1572,29 @@ void register_voxel_commands(CommandRegistry& registry, const World* world) {
     // Declared for what they do by default (a dry run, or the file's own checks); a call that writes a file asks for writeProject itself
     // (resolve_caller_project_path), so `dryRun` needs none.
     declare_command_capabilities(registry, {{"voxel.create", capability_sets::changes_state()},
-                                              {"voxel.info", capability_sets::reads()},
-                                              {"voxel.check", capability_sets::reads()},
-                                              {"voxel.set", capability_sets::changes_state()},
-                                              {"voxel.replace_color", capability_sets::changes_state()},
-                                              {"voxel.box", capability_sets::changes_state()},
-                                              {"voxel.sphere", capability_sets::changes_state()},
-                                              {"voxel.fill", capability_sets::changes_state()},
-                                              {"voxel.extrude_face", capability_sets::changes_state()},
-                                              {"voxel.mirror", capability_sets::changes_state()},
-                                              {"voxel.paint", capability_sets::changes_state()},
-                                              {"voxel.boolean", capability_sets::changes_state()},
-                                              {"voxel.from_heightmap", capability_sets::changes_state()},
-                                              {"voxel.from_model", capability_sets::changes_state()},
-                                              {"voxel.set_palette", capability_sets::changes_state()},
-                                              {"voxel.add_layer", capability_sets::changes_state()},
-                                              {"voxel.add_frame", capability_sets::changes_state()},
-                                              {"voxel.resize", capability_sets::changes_state()},
-                                              {"voxel.set_layer", capability_sets::changes_state()},
-                                              {"voxel.set_frame", capability_sets::changes_state()},
-                                              {"voxel.remove_layer", capability_sets::changes_state()},
-                                              {"voxel.remove_frame", capability_sets::changes_state()},
-                                              {"voxel.set_info", capability_sets::changes_state()},
-                                              {"voxel.restore", capability_sets::changes_state()}});
+                                            {"voxel.info", capability_sets::reads()},
+                                            {"voxel.check", capability_sets::reads()},
+                                            {"voxel.set", capability_sets::changes_state()},
+                                            {"voxel.replace_color", capability_sets::changes_state()},
+                                            {"voxel.box", capability_sets::changes_state()},
+                                            {"voxel.sphere", capability_sets::changes_state()},
+                                            {"voxel.fill", capability_sets::changes_state()},
+                                            {"voxel.extrude_face", capability_sets::changes_state()},
+                                            {"voxel.mirror", capability_sets::changes_state()},
+                                            {"voxel.paint", capability_sets::changes_state()},
+                                            {"voxel.boolean", capability_sets::changes_state()},
+                                            {"voxel.from_heightmap", capability_sets::changes_state()},
+                                            {"voxel.from_model", capability_sets::changes_state()},
+                                            {"voxel.set_palette", capability_sets::changes_state()},
+                                            {"voxel.add_layer", capability_sets::changes_state()},
+                                            {"voxel.add_frame", capability_sets::changes_state()},
+                                            {"voxel.resize", capability_sets::changes_state()},
+                                            {"voxel.set_layer", capability_sets::changes_state()},
+                                            {"voxel.set_frame", capability_sets::changes_state()},
+                                            {"voxel.remove_layer", capability_sets::changes_state()},
+                                            {"voxel.remove_frame", capability_sets::changes_state()},
+                                            {"voxel.set_info", capability_sets::changes_state()},
+                                            {"voxel.restore", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

@@ -1185,19 +1185,19 @@ void register_level_doc_commands(CommandRegistry& registry) {
     // Editing commands declare writes_project even for a dryRun (which writes nothing): a caller that may not write the project
     // cannot call them at all, and resolve_caller_project_path checks the path again at the call.
     declare_command_capabilities(registry, {{"level.create", capability_sets::writes_project()},
-                                              {"level.info", capability_sets::reads()},
-                                              {"level.add_brush", capability_sets::writes_project()},
-                                              {"level.set_brush", capability_sets::writes_project()},
-                                              {"level.remove_brush", capability_sets::writes_project()},
-                                              {"level.move", capability_sets::writes_project()},
-                                              {"level.group", capability_sets::writes_project()},
-                                              {"level.set_material", capability_sets::writes_project()},
-                                              {"level.set_materials", capability_sets::writes_project()},
-                                              {"level.clip", capability_sets::writes_project()},
-                                              {"level.hollow", capability_sets::writes_project()},
-                                              {"level.mirror", capability_sets::writes_project()},
-                                              {"level.array", capability_sets::writes_project()},
-                                              {"level.restore", capability_sets::writes_project()}});
+                                            {"level.info", capability_sets::reads()},
+                                            {"level.add_brush", capability_sets::writes_project()},
+                                            {"level.set_brush", capability_sets::writes_project()},
+                                            {"level.remove_brush", capability_sets::writes_project()},
+                                            {"level.move", capability_sets::writes_project()},
+                                            {"level.group", capability_sets::writes_project()},
+                                            {"level.set_material", capability_sets::writes_project()},
+                                            {"level.set_materials", capability_sets::writes_project()},
+                                            {"level.clip", capability_sets::writes_project()},
+                                            {"level.hollow", capability_sets::writes_project()},
+                                            {"level.mirror", capability_sets::writes_project()},
+                                            {"level.array", capability_sets::writes_project()},
+                                            {"level.restore", capability_sets::writes_project()}});
 }
 
 namespace authoring {

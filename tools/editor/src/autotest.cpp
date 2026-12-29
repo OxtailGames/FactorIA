@@ -611,8 +611,8 @@ void Editor::autotest_pre_frame() {
         on_event(&wheel);
     } else if (f == 82) {
         const auto title = atWidgets_.find("fb:detail:title");
-        const bool moved = !at_shown("fb:detail:title") ||
-                           (title != atWidgets_.end() && title->second.y < atDetailTextAt_.y - 1.0f);
+        const bool moved =
+            !at_shown("fb:detail:title") || (title != atWidgets_.end() && title->second.y < atDetailTextAt_.y - 1.0f);
         at_check(moved && at_shown("fb:table") && std::abs(at_widget("fb:table").y - atTableAt_.y) < 0.5f,
                  "the detail scrolls and the table above it stays");
         showFeedback_ = false;  // Help is over the scene, which the next steps click

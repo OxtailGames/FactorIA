@@ -22,7 +22,7 @@
 namespace fa {
 class CommandRegistry;
 struct LevelDoc;
-}
+}  // namespace fa
 
 namespace fa::authoring {
 

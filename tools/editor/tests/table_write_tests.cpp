@@ -80,7 +80,9 @@ struct Rig {
         ed->engine_.reset();
         ed.reset();
     }
-    void write(const std::string& path, const std::string& text) { std::ofstream(dir / path, std::ios::binary) << text; }
+    void write(const std::string& path, const std::string& text) {
+        std::ofstream(dir / path, std::ios::binary) << text;
+    }
     std::string text() const {
         std::ifstream in(dir / kTable, std::ios::binary);
         std::ostringstream out;
@@ -112,7 +114,7 @@ TEST_CASE("table writes: the press on a big table returns before the file is wri
     CHECK(r.text() == before);  // nothing was written in the press
     CHECK(r.ed->aside_.size() == 1);
     CHECK(r.ed->undo_.size() == 1);  // the step is there from the press, in its order
-    r.ed->poll_aside_writes();      // a frame: the write ends
+    r.ed->poll_aside_writes();       // a frame: the write ends
     CHECK(r.ed->aside_.empty());
     CHECK(r.cell("r3", "n") == 500);
     r.ed->undo();
@@ -355,8 +357,7 @@ TEST_CASE("voxel writes: an edit of a model of many cells is written aside, and 
     r.ed->voxel_reload(true);
     REQUIRE(r.ed->voxel_.doc);
     const auto cell = [&] { return int(r.ed->voxel_.doc->grid(0, 0).get(1, 2, 3)); };
-    REQUIRE(r.ed->voxel_run("voxel.set",
-                            Json{{"path", kVoxel}, {"cells", Json::array({Json::array({1, 2, 3, 5})})}}));
+    REQUIRE(r.ed->voxel_run("voxel.set", Json{{"path", kVoxel}, {"cells", Json::array({Json::array({1, 2, 3, 5})})}}));
     CHECK(r.ed->aside_.size() == 1);
     CHECK(cell() == 0);
     r.ed->poll_aside_writes();

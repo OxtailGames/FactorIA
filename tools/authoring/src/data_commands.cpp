@@ -977,7 +977,6 @@ void register_table_set_command(CommandRegistry& registry, std::function<void()>
             commit_files(written, {change});
             return Json::object({{"path", path}, {"changed", int(cells.size())}, {"undo", undo_of({change})}});
         });
-
 }
 
 }  // namespace authoring

@@ -18,7 +18,7 @@ FileCommandDone run_file_command(const std::string& projectDir, const std::strin
         CommandRegistry registry;
         register_asset_commands(registry, projectDir);
         authoring::register_table_set_command(registry, [] {});  // the Table panel's cells (table_editor.cpp)
-        authoring::register_document_commands(registry);                  // a big level or voxel model (aside_writes.cpp)
+        authoring::register_document_commands(registry);         // a big level or voxel model (aside_writes.cpp)
         if (const std::string why = hooks.refuse ? hooks.refuse() : std::string(); !why.empty()) {
             out.result.ok = false;
             out.result.error = Json{{"message", why}};
