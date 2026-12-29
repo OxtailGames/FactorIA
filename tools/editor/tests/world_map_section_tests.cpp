@@ -9,6 +9,7 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -20,7 +21,11 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/toolui/draw_list.h"
+#include "fa/toolui/icons.h"
+#include "fa/toolui/paint.h"
 #include "shell.h"
+#include "ui_backend.h"
 #include "world_map_tiles.h"
 
 namespace stdfs = std::filesystem;
@@ -41,6 +46,7 @@ struct Rig {
     std::unique_ptr<Editor> ed;
     ImGuiContext* imgui = nullptr;
     int width = 1024, height = 1400;
+    double inputTime = 0.0;
 
     Rig() {
         dir = stdfs::temp_directory_path() / ("fa_world_map_section_" + std::to_string(std::random_device{}()));
@@ -92,6 +98,8 @@ struct Rig {
 
     void frame() {
         ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        ++ed->uiFrame_;  // as the editor's frame does, before it builds
+        ed->free_retired_textures();
         auto flags = ed->panel_flags();
         ed->shell_->sync(flags);
         ed->shell_->begin(width, height, 1.0f, 0.0f);
@@ -128,6 +136,35 @@ struct Rig {
         ed->atWidgets_.clear();
         ed->track_inspector();
         return ed->atWidgets_.count(name) != 0;
+    }
+    // The mouse on the control of that name: the press, its frames, and the release with NO frame after it.
+    void press_and_release(const std::string& name) {
+        REQUIRE_MESSAGE(has(name), name);
+        const Vec2 p = ed->atWidgets_[name];
+        inputTime += 1.0;
+        (void)ui().feed(toolui::InputEvent::move(p.x, p.y, inputTime));
+        (void)ui().feed(toolui::InputEvent::down(p.x, p.y, inputTime, toolui::PointerButton::Primary));
+        frame();
+        (void)ui().feed(toolui::InputEvent::up(p.x, p.y, inputTime, toolui::PointerButton::Primary));
+    }
+    // The pictures the draw list of the last build names, of those make_texture() made (from `first` up).
+    std::set<std::uint32_t> drawn_views(std::uint32_t first) {
+        toolui::IconAtlas icons(1.5f, true);
+        icons.attach(1);
+        render::UiGlyphAtlas glyphs;
+        std::vector<render::UiGlyphQuad> scratch;
+        toolui::DrawList list;
+        glyphs.begin_frame();
+        icons.begin_frame();
+        list.begin({width, height, 1.0f}, icons.white());
+        toolui::paint(ui(), list, icons, glyphs, scratch);
+        list.resolve_pages([](int) { return std::uint32_t(2); });
+        std::set<std::uint32_t> out;
+        const render::UiFrame& frame = list.frame();
+        for (int l = 0; l < frame.listCount; ++l)
+            for (int c = 0; c < frame.lists[l].commandCount; ++c)
+                if (frame.lists[l].commands[c].view >= first) out.insert(frame.lists[l].commands[c].view);
+        return out;
     }
     // Of the level's sections and `ground`'s: the values of the Scene settings and of components are drawn by the
     // Inspector's drawers, whose fields keep their width, and are not this test's.
@@ -183,7 +220,7 @@ TEST_CASE("world map tiles: the level follows the zoom and the tiles in view com
 
 TEST_CASE("world map tiles: the worker makes what is asked, a change makes it old and closing joins it") {
     const MapPyramid pyramid{300};
-    MapTileCache cache;
+    MapTileCache cache([](std::uint32_t, std::uint32_t) {});  // no painter: there are no textures to free
     MapTileWorker worker;
     const std::uint64_t first = worker.set_paint(flat_paint(300, 20000));
     cache.touched(pyramid, MapArea{}, first);
@@ -296,6 +333,52 @@ TEST_CASE("world map section: a build is cancelled, and another selection or Pla
     CHECK_FALSE(rig.map().paint3d);
     CHECK_FALSE(rig.has("wm:view"));
     rig.ed->play_ = PlayState::Edit;
+}
+
+TEST_CASE("world map section: an answer that closes the map frees no picture that the same frame draws") {
+    constexpr std::uint32_t kFirst = 1000;
+    std::uint32_t last = kFirst;
+    std::set<std::uint32_t> alive;
+    struct Painterless {
+        ~Painterless() { ui::set_test_textures({}, {}); }
+    } painterless;  // before the editor: its pictures go to these until it is gone
+    ui::set_test_textures(
+        [&](std::uint32_t& image, std::uint32_t& view) {
+            image = view = ++last;
+            alive.insert(view);
+            return true;
+        },
+        [&](std::uint32_t, std::uint32_t view) { alive.erase(view); });
+
+    Rig rig;
+    rig.height = 4200;  // the whole section on screen: the canvas draws only there
+    REQUIRE(rig.ed->open_level_section("worldMap"));
+    rig.create_map();
+    rig.finish();
+    rig.ed->worldmap_stroke_begin(Vec2{256.0f, 256.0f}, false);
+    rig.ed->worldmap_stroke_end();
+    REQUIRE(rig.map().model->unsaved());
+    rig.finish();
+    const std::set<std::uint32_t> before = rig.drawn_views(kFirst);
+    REQUIRE_FALSE(before.empty());  // the canvas is in sight and draws its tiles
+
+    rig.press_and_release("wm:open");
+    rig.settle();
+    REQUIRE(rig.map().confirm == WorldMapAsk::DiscardOpen);
+    rig.press_and_release("wm:confirm:yes");
+    for (int i = 0; i < 6; ++i) {
+        rig.frame();  // the first one answers: it declares the canvas and then closes the map
+        for (const std::uint32_t view : rig.drawn_views(kFirst)) {
+            CAPTURE(view);
+            CHECK(alive.count(view) == 1);
+        }
+    }
+    REQUIRE_FALSE(rig.map().model->unsaved());  // the map was closed and opened again, without the stroke
+
+    // And nothing is kept for good: what the closed map had goes a few frames later.
+    rig.finish();
+    CHECK(rig.ed->retiredTextures_.empty());
+    CHECK(alive.size() <= rig.map().tiles->size());
 }
 
 }  // namespace fa::editor

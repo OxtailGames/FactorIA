@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -133,6 +134,8 @@ private:
 };
 
 // The textures of the tiles made, on the UI thread. A tile is current while it shows the newest change that touched it.
+// A texture it no longer wants (replaced, evicted, all of them at the end) is handed to `drop` and never freed here: the
+// picture of the frame that is being built can still name it.
 class MapTileCache {
 public:
     struct Entry {
@@ -144,7 +147,8 @@ public:
         bool made = false;
     };
 
-    MapTileCache() = default;
+    using Drop = std::function<void(std::uint32_t image, std::uint32_t view)>;
+    explicit MapTileCache(Drop drop) : drop_(std::move(drop)) {}
     MapTileCache(const MapTileCache&) = delete;
     MapTileCache& operator=(const MapTileCache&) = delete;
     ~MapTileCache() { clear(); }
@@ -153,10 +157,9 @@ public:
     void touched(const MapPyramid& pyramid, const MapArea& area, std::uint64_t serial);
     // Of `keys`, those that are missing or old, in order. Marks every one of them as used.
     std::vector<MapTileKey> missing(const std::vector<MapTileKey>& keys, std::uint64_t draw);
-    // Takes an image the worker made: a texture of it. The textures it replaces stay until retire().
+    // Takes an image the worker made: a texture of it.
     void put(const MapTileImage& image, std::uint64_t draw);
-    // Frees the replaced textures (after the picture that may still name them was built again) and the oldest tiles past
-    // kMapTilesKept.
+    // Drops the oldest tiles past kMapTilesKept.
     void retire();
     void clear();
     const Entry* find(const MapTileKey& key) const;
@@ -164,8 +167,8 @@ public:
     std::uint64_t revision() const { return revision_; }  // moves when a texture changes
 
 private:
+    Drop drop_;
     std::map<MapTileKey, Entry> entries_;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> old_;
     std::uint64_t newest_ = 0;  // of the changes that touched all of the map
     std::uint64_t revision_ = 0;
 };

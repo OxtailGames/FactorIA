@@ -89,7 +89,7 @@ void Editor::worldmap_close_map() {
     W.undoSerials.clear();
     W.redoSerials.clear();
     W.worker.reset();  // joins its thread
-    W.tiles.reset();   // frees the textures
+    W.tiles.reset();   // drops its textures: the frame being built may still draw them
     W.pyramid = MapPyramid{};
     W.rainWidth = W.rainHeight = 0;
     W.hasHover = W.hover3d = false;
@@ -126,7 +126,10 @@ bool Editor::worldmap_open(
     W.openPath = path;
     W.path = path;
     W.worker = std::make_unique<MapTileWorker>();
-    W.tiles = std::make_unique<MapTileCache>();
+    W.tiles = std::make_unique<MapTileCache>([this](std::uint32_t image, std::uint32_t view) {
+        retiredTextures_.push_back({uiFrame_, image, view});  // this frame may still draw it
+        if (shell_) shell_->ui().invalidate();                // and no later one does: its picture is made again
+    });
     W.view = toolui::CanvasView{};
     W.fitted = true;
     worldmap_send_whole();

@@ -342,7 +342,7 @@ void MapTileCache::put(const MapTileImage& image, std::uint64_t draw) {
     if (at == entries_.end()) return;  // dropped since it was asked for
     Entry& e = at->second;
     if (e.made && image.serial < e.shows) return;
-    if (e.view != 0) old_.emplace_back(e.image, e.view);
+    if (e.view != 0) drop_(e.image, e.view);
     e.image = e.view = 0;
     if (!image.rgba.empty() && !ui::make_texture(image.width, image.height, image.rgba.data(), e.image, e.view))
         e.image = e.view = 0;
@@ -355,23 +355,19 @@ void MapTileCache::put(const MapTileImage& image, std::uint64_t draw) {
 }
 
 void MapTileCache::retire() {
-    for (const auto& [image, view] : old_) ui::destroy_texture(image, view);
-    old_.clear();
     while (entries_.size() > kMapTilesKept) {
         const auto oldest = std::min_element(entries_.begin(), entries_.end(), [](const auto& a, const auto& b) {
             return a.second.used < b.second.used;
         });
-        if (oldest->second.view != 0) ui::destroy_texture(oldest->second.image, oldest->second.view);
+        if (oldest->second.view != 0) drop_(oldest->second.image, oldest->second.view);
         entries_.erase(oldest);
         ++revision_;
     }
 }
 
 void MapTileCache::clear() {
-    for (const auto& [image, view] : old_) ui::destroy_texture(image, view);
-    old_.clear();
     for (const auto& [key, e] : entries_)
-        if (e.view != 0) ui::destroy_texture(e.image, e.view);
+        if (e.view != 0) drop_(e.image, e.view);
     entries_.clear();
     newest_ = 0;
     ++revision_;
