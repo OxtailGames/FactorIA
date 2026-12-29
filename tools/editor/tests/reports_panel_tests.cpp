@@ -93,6 +93,7 @@ struct Window {
     int made = 0, dropped = 0;
     static constexpr float kWidth = 1024.0f, kHeight = 642.0f;
     float width = 0.0f;  // of the panel; 0: the window's
+    float height = 600.0f;
 
     explicit Window(const char* name)
         : dir(stdfs::temp_directory_path() / name), sessions(dir / ".factoria" / "sessions"),
@@ -130,7 +131,7 @@ struct Window {
         shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
         toolui::Ui& ui = shell.ui();
         toolui::NodeDesc area;
-        area.layout.height = 600.0f;
+        area.layout.height = height;
         if (width > 0.0f) area.layout.width = width;
         area.layout.shrink = 0.0f;
         area.input.keepsKeyboard = true;  // as Editor registers the panel: a press leaves it the keyboard
@@ -454,6 +455,32 @@ TEST_CASE("the Reports panel: the saved reviews, their report and its way to the
     window.click("rep:tab:sessions");
     CHECK(window.panel.tab() == "sessions");
     CHECK(window.at("rep:run"));
+}
+
+TEST_CASE("the Reports panel: a short dock and a narrow one keep the report's buttons in sight") {
+    Window window("fa_reports_short");
+    fa::ai::Review one;
+    one.role = "reviewer";
+    one.persona = "all-rounder";
+    one.time = "2026-10-28T21:03:01";
+    one.text = "Clear and quick.";
+    one.score = 7.5;
+    REQUIRE(fa::ai::save_review(window.host.project, one));
+    window.panel.open("reviews");
+    for (const auto [width, height] :
+         {std::pair{480.0f, 200.0f}, std::pair{300.0f, 200.0f}, std::pair{300.0f, 600.0f}}) {
+        CAPTURE(width);
+        CAPTURE(height);
+        window.width = width;
+        window.height = height;
+        window.settle();
+        REQUIRE(window.at("rep:review:send"));
+        const auto send = window.at("rep:review:send")->rect;
+        CHECK(send.w > 0.0f);
+        CHECK(send.x + send.w <= width);
+        CHECK(send.y + send.h <= height);
+        CHECK(window.still());
+    }
 }
 
 TEST_CASE("the Reports panel: \"Attach last play session\" takes yours, and says when it is the bot's") {

@@ -81,7 +81,8 @@ private:
 
 class ReportsPanel {
 public:
-    static constexpr double kNarrow = 560.0;  // narrower than this (logical units) the list stands over the report
+    // Narrower than kNarrow and at least kStackedHeight tall (logical units), the list stands over the report.
+    static constexpr double kNarrow = 560.0, kStackedHeight = 360.0;
     static constexpr float kPictureWidth = 240.0f, kPictureHeight = 160.0f;
     static constexpr std::uintmax_t kPictureBytes = 32u << 20;  // a picture's file larger than this is not read
 
@@ -139,7 +140,7 @@ private:
     };
     void declare_sessions(toolui::Ui& ui, const ReportsHost& host);
     void declare_bot(toolui::Ui& ui, const ReportsHost& host);
-    void declare_list(toolui::Ui& ui, const ReportsHost& host, bool narrow);
+    void declare_list(toolui::Ui& ui, const ReportsHost& host, bool stacked, float listWidth);
     void declare_report(toolui::Ui& ui, const ReportsHost& host);
     void declare_actions(toolui::Ui& ui, const ReportsHost& host, const SessionReport& r);
     void declare_compare(toolui::Ui& ui, const SessionReport& r);

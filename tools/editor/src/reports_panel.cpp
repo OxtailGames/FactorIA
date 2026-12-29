@@ -31,6 +31,23 @@ namespace {
 constexpr float kRow = 26.0f;  // of a table's row, about
 constexpr float kListWide = 280.0f, kListNarrow = 180.0f, kReviewsNarrow = 140.0f;
 
+// The list stands over the report in a panel that is narrow and tall; otherwise beside it, and in a narrow one with less
+// than half of the width, so that a short dock still shows the report and its buttons.
+struct Split {
+    bool stacked = false;
+    float listWidth = kListWide;
+};
+
+Split split_for(const Rect& body, float scale) {
+    Split out;
+    if (body.w <= 0.0f) return out;
+    const double w = static_cast<double>(body.w / scale), h = static_cast<double>(body.h / scale);
+    if (w >= ReportsPanel::kNarrow) return out;
+    out.stacked = h >= ReportsPanel::kStackedHeight;
+    out.listWidth = static_cast<float>(std::clamp(w * 0.42, 100.0, static_cast<double>(kListWide)));
+    return out;
+}
+
 // Words on as many lines as they take.
 void say(Ui& ui, std::string_view key, const toolui::Text& text, toolui::ColorRole ink = toolui::ColorRole::Text,
          std::optional<toolui::Icon> icon = std::nullopt) {
@@ -404,10 +421,10 @@ void ReportsPanel::declare(Ui& ui, const ReportsHost& host) {
 void ReportsPanel::declare_sessions(Ui& ui, const ReportsHost& host) {
     declare_bot(ui, host);
     const std::string body = ui.child_id("body");
-    const Rect last = ui.last_rect(body);
-    const bool narrow = last.w > 0.0f && static_cast<double>(last.w) < kNarrow * static_cast<double>(ui.scale());
-    ui.open("body", toolui::NodeDesc{.layout = filling(narrow ? toolui::Direction::Column : toolui::Direction::Row)});
-    declare_list(ui, host, narrow);
+    const Split split = split_for(ui.last_rect(body), ui.scale());
+    ui.open("body",
+            toolui::NodeDesc{.layout = filling(split.stacked ? toolui::Direction::Column : toolui::Direction::Row)});
+    declare_list(ui, host, split.stacked, split.listWidth);
     declare_report(ui, host);
     ui.close();
     const Rect now = ui.last_rect(body);
@@ -481,17 +498,15 @@ void ReportsPanel::declare_bot(Ui& ui, const ReportsHost& host) {
     }
 }
 
-void ReportsPanel::declare_list(Ui& ui, const ReportsHost& host, bool narrow) {
+void ReportsPanel::declare_list(Ui& ui, const ReportsHost& host, bool stacked, float listWidth) {
     toolui::Layout column;
     column.gap = Space::X4;
     column.minWidth = column.minHeight = 0.0f;
-    if (narrow) {
+    if (stacked)
         column.height = kListNarrow;
-        column.shrink = 0.0f;
-    } else {
-        column.width = kListWide;
-        column.shrink = 0.0f;
-    }
+    else
+        column.width = listWidth;
+    column.shrink = 0.0f;
     ui.column("sessionColumn", column);
 
     ui.open("head", toolui::NodeDesc{.layout = wrapping_row()});
@@ -806,10 +821,9 @@ void ReportsPanel::declare_reviews(Ui& ui, const ReportsHost& host) {
         return;
     }
     const std::string body = ui.child_id("reviewBody");
-    const Rect last = ui.last_rect(body);
-    const bool narrow = last.w > 0.0f && static_cast<double>(last.w) < kNarrow * static_cast<double>(ui.scale());
+    const Split split = split_for(ui.last_rect(body), ui.scale());
     ui.open("reviewBody",
-            toolui::NodeDesc{.layout = filling(narrow ? toolui::Direction::Column : toolui::Direction::Row)});
+            toolui::NodeDesc{.layout = filling(split.stacked ? toolui::Direction::Column : toolui::Direction::Row)});
 
     toolui::ListProps list;
     list.name = "editor.reports.reviewList"_k;
@@ -819,10 +833,10 @@ void ReportsPanel::declare_reviews(Ui& ui, const ReportsHost& host) {
     list.panelKeys = true;
     list.layout.shrink = 0.0f;
     list.layout.minHeight = 0.0f;
-    if (narrow)
+    if (split.stacked)
         list.layout.height = kReviewsNarrow;
     else
-        list.layout.width = kListWide;
+        list.layout.width = split.listWidth;
     const std::string view = ui.child_id("list");
     const toolui::ListResult result = toolui::list(ui, "list", list);
     for (std::size_t i = result.first; i < result.first + result.declared && i < reviewList_.count(); ++i)
@@ -839,11 +853,25 @@ void ReportsPanel::declare_reviews(Ui& ui, const ReportsHost& host) {
 }
 
 void ReportsPanel::declare_review(Ui& ui, const ReportsHost& host, const ai::Review& r) {
-    toolui::Layout column = filling(toolui::Direction::Column);
-    column.gap = Space::X4;
-    ui.column("review", column);
+    toolui::ScrollAreaProps area;
+    area.name = "editor.reports.report"_k;
+    area.layout = filling(toolui::Direction::Column);
+    area.layout.gap = Space::X4;
+    toolui::scroll_area_begin(ui, "review", area);
+    // The score and what can be done with the report first: in sight however short the panel is
+    ui.open("actions", toolui::NodeDesc{.layout = wrapping_row()});
     node("rep:review:score", ui.child_id("score"));
     say(ui, "score", toolui::Text("editor.reports.score"_k, Json::object({{"score", score_text(r.score)}})));
+    toolui::ButtonProps send = button_props("editor.reports.send"_k, "editor.reports.sendTip"_k);
+    send.enabled = !host.sendBusy && !host.gameRuns;
+    send.reason =
+        host.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.reports.sendBusy"_k);
+    node("rep:review:send", ui.child_id("send"));
+    if (toolui::button(ui, "send", send).clicked && host.send)
+        later([act = host.send, review = r] { act(review); });  // a copy: sending may read the list again
+    node("rep:review:copy", ui.child_id("copy"));
+    if (toolui::button(ui, "copy", button_props("editor.ai.block.copy"_k)).clicked) ui.clipboard().set(r.text);
+    ui.close();
     const Json meta = Json::object({{"persona", r.persona}, {"time", r.time}, {"model", r.model}});
     say(ui, "meta",
         r.model.empty() ? toolui::Text("editor.reports.meta"_k, meta)
@@ -891,27 +919,16 @@ void ReportsPanel::declare_review(Ui& ui, const ReportsHost& host, const ai::Rev
     text.lineNumbers = text.currentLine = text.monospace = text.tabIndents = false;
     text.layout.grow = 1.0f;
     text.layout.shrink = 1.0f;
-    text.layout.minHeight = 60.0f;
+    text.layout.minHeight = 120.0f;
     node("rep:review:text", ui.child_id("text"));
     toolui::text_editor(ui, "text", text_, text);
 
-    ui.open("actions", toolui::NodeDesc{.layout = wrapping_row()});
-    toolui::ButtonProps send = button_props("editor.reports.send"_k, "editor.reports.sendTip"_k);
-    send.enabled = !host.sendBusy && !host.gameRuns;
-    send.reason =
-        host.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.reports.sendBusy"_k);
-    node("rep:review:send", ui.child_id("send"));
-    if (toolui::button(ui, "send", send).clicked && host.send)
-        later([act = host.send, review = r] { act(review); });  // a copy: sending may read the list again
-    node("rep:review:copy", ui.child_id("copy"));
-    if (toolui::button(ui, "copy", button_props("editor.ai.block.copy"_k)).clicked) ui.clipboard().set(r.text);
-    ui.close();
     toolui::LabelProps path;
     path.text = literal_text(r.path);
     path.tooltip = literal_text(r.path);
     path.dim = true;
     toolui::label(ui, "path", path);
-    ui.close();
+    toolui::scroll_area_end(ui);
 }
 
 }  // namespace fa::editor
