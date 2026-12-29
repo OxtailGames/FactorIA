@@ -21,9 +21,10 @@ using toolui::Text;
 namespace {
 
 constexpr float kOutputHeight = 140.0f;  // of the run's output, logical units
-constexpr float kCodeSide = 220.0f;      // of the QR code with its quiet zone, logical units
-constexpr float kBesideWidth = 240.0f;   // the least room beside the code, else what goes there is under it
-constexpr int kQuietModules = 4;         // the spec's minimum of white around a code: a phone camera needs it
+// Of the QR code with its quiet zone, logical units: with what is beside it, it is whole in the dock of a 1024x642 window.
+constexpr float kCodeSide = 200.0f;
+constexpr float kBesideWidth = 200.0f;  // the least room beside the code, else what goes there is under it
+constexpr int kQuietModules = 4;        // the spec's minimum of white around a code: a phone camera needs it
 constexpr std::size_t kShownWarnings = 3;
 constexpr std::size_t kShownNotSent = 10;
 
@@ -464,17 +465,7 @@ void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view)
                                                              : toolui::ColorRole::Ok;
     mark("dev:phone:state", note(ui, "state", literal_text(phone_state_line(web)), ink));
     if (web.state == "failed" && !web.hint.empty()) plain(ui, "failedHint", literal_text(web.hint));
-    // A long list of warnings must not push the address and the buttons away: a few lines, the rest folded.
     declare_server_button(ui, view);  // beside the code, where Stop is at hand with it
-    for (std::size_t i = 0; i < web.warnings.size() && i < kShownWarnings; ++i)
-        plain(ui, "warning" + std::to_string(i), literal_text(web.warnings[i]));
-    if (web.warnings.size() > kShownWarnings) {
-        std::string rest;
-        for (std::size_t i = kShownWarnings; i < web.warnings.size(); ++i)
-            rest += (rest.empty() ? "" : "\n") + web.warnings[i];
-        mark("dev:phone:warnings_folded",
-             plain(ui, "more", "editor.devicesPanel.moreWarnings"_k, literal_text(std::move(rest))));
-    }
     if (web.lanUrls.size() > 1) {
         std::vector<toolui::DropOption> options;
         options.reserve(web.lanUrls.size());
@@ -513,6 +504,16 @@ void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view)
               "editor.devicesPanel.openHereTip"_k))
         act(DevicesAct::PhoneOpen);
     ui.close();
+    // After the address and its buttons, which a long list of warnings must not push away: a few lines, the rest folded.
+    for (std::size_t i = 0; i < web.warnings.size() && i < kShownWarnings; ++i)
+        plain(ui, "warning" + std::to_string(i), literal_text(web.warnings[i]));
+    if (web.warnings.size() > kShownWarnings) {
+        std::string rest;
+        for (std::size_t i = kShownWarnings; i < web.warnings.size(); ++i)
+            rest += (rest.empty() ? "" : "\n") + web.warnings[i];
+        mark("dev:phone:warnings_folded",
+             plain(ui, "more", "editor.devicesPanel.moreWarnings"_k, literal_text(std::move(rest))));
+    }
     mark("dev:phone:stats",
          dim(ui, "stats",
              Text("editor.devicesPanel.stats"_k,

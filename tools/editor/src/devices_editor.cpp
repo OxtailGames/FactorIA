@@ -90,10 +90,13 @@ void Editor::poll_phone() {
         phoneError_ = done->error;
         phoneHint_ = done->hint;
         notify("Play on phone: " + done->error, 2);
-    } else if (done->wasStart) {
-        phoneError_.clear();
-        phoneHint_.clear();
-        devicesPanel_.show_phone();  // the code is what the person waits for
+    } else {
+        if (done->wasStart) {
+            phoneError_.clear();
+            phoneHint_.clear();
+        }
+        // The code is what the person waits for after a start; after a stop, the Start button that is above where it was.
+        devicesPanel_.show_phone();
     }
 }
 
