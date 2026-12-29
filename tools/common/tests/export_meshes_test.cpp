@@ -529,8 +529,10 @@ TEST_CASE("export displacement: the files of the displaced meshes are packed, an
         }
         return *displacement::settings_of(m);
     };
-    const std::string drawn = displacement::packed_path(displacement::name_of(add("rock", "assets/rock_height.png", false)));
-    const std::string solid = displacement::packed_path(displacement::name_of(add("wall", "assets/shared_height.png", true)));
+    const std::string drawn =
+        displacement::packed_path(displacement::name_of(add("rock", "assets/rock_height.png", false)));
+    const std::string solid =
+        displacement::packed_path(displacement::name_of(add("wall", "assets/shared_height.png", true)));
     const Entity poster = w.create("poster");
     w.add<Sprite>(poster).texture = "assets/shared_height.png";  // something else reads it
     REQUIRE(save_scene_file(w, "scenes/relief.scene.json").ok());

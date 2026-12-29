@@ -73,7 +73,8 @@ std::string reference_sphere(World& w, float scale, int cuts) {
         for (int i = 0; i < cuts; ++i)
             for (int j = 0; j < cuts - i; ++j) {
                 in.indices.insert(in.indices.end(), {at(i, j), at(i + 1, j), at(i, j + 1)});
-                if (j + 1 < cuts - i) in.indices.insert(in.indices.end(), {at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
+                if (j + 1 < cuts - i)
+                    in.indices.insert(in.indices.end(), {at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
             }
     }
     const auto id = w.meshes().create(in);
@@ -158,7 +159,8 @@ float ridge(float u, float) { return std::max(0.0f, 1.0f - std::fabs(u - 0.5f) /
 
 }  // namespace
 
-TEST_CASE("displacement: the silhouette of a displaced sphere is that of the height function, with and without clusters") {
+TEST_CASE(
+    "displacement: the silhouette of a displaced sphere is that of the height function, with and without clusters") {
     Gfx& g = gfx();
     REQUIRE_MESSAGE(g.ok, g.error);
     const Restore restore;

@@ -21,11 +21,11 @@ namespace fa::render {
 
 namespace {
 
-constexpr int kDisplacementJobs = 2;               // pairs made at once
+constexpr int kDisplacementJobs = 2;                // pairs made at once
 constexpr std::uint64_t kCoarseTriangles = 60'000;  // the first version of a mesh with fewer
-constexpr std::uint64_t kRecentFrames = 2;         // a pair no frame asked for since is not worked on
-constexpr std::uint64_t kCancelFrames = 30;        // its job is cancelled (a value being dragged in the editor)
-constexpr std::uint64_t kUnloadFrames = 600;       // its buffers go
+constexpr std::uint64_t kRecentFrames = 2;          // a pair no frame asked for since is not worked on
+constexpr std::uint64_t kCancelFrames = 30;         // its job is cancelled (a value being dragged in the editor)
+constexpr std::uint64_t kUnloadFrames = 600;        // its buffers go
 
 enum class Step { First, Fine, Done, Failed };
 
@@ -183,8 +183,8 @@ Result<DisplacedCut> make_cut(const DisplaceJob& job) {
         if (!height) return height.error();
         const auto source = displacement::read_source(job.settings.mesh, job.options.limits);
         if (!source) return source.error();
-        const std::uint64_t limit = std::min(
-            job.options.maxTriangles, std::max<std::uint64_t>(source->indices.size() / 3, kCoarseTriangles));
+        const std::uint64_t limit =
+            std::min(job.options.maxTriangles, std::max<std::uint64_t>(source->indices.size() / 3, kCoarseTriangles));
         const auto moved = displacement::displace(*source, *height, job.settings, limit, nullptr, job.options.cancel);
         if (!moved) return moved.error();
         return cut_of(*moved);

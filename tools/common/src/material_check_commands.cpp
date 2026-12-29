@@ -33,8 +33,8 @@ constexpr std::size_t kMaxWarnings = 200;
 constexpr std::size_t kMaxEntityIds = 5;  // entities named in a scene warning
 constexpr std::size_t kMaxGltfJson = 16u << 20;
 
-const std::vector<std::string> kCodes = {"too_dark",          "too_bright",          "metal_too_dark",
-                                         "partial_metalness", "value_out_of_range",  "ior_out_of_range",
+const std::vector<std::string> kCodes = {"too_dark",          "too_bright",           "metal_too_dark",
+                                         "partial_metalness", "value_out_of_range",   "ior_out_of_range",
                                          "ior_on_metal",      "coloured_reflectance", "displacement_ignored"};
 
 double round3(double v) { return std::floor(v * 1000.0 + 0.5) / 1000.0; }
@@ -538,7 +538,8 @@ void check_displacement(const Reader& reader, const Json& mr, const Surface& s, 
     } else {
         std::string mesh = member_string(mr, "mesh");
         if (mesh.empty()) mesh = "cube";
-        const auto fit = displacement::can_displace(mesh, assets_detail::project_import_limits_or_default(reader.projectDir));
+        const auto fit =
+            displacement::can_displace(mesh, assets_detail::project_import_limits_or_default(reader.projectDir));
         if (!fit) why = fit.error().message + ". " + fit.error().hint;
     }
     if (!why.empty())

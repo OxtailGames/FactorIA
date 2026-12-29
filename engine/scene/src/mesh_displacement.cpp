@@ -26,8 +26,7 @@
 namespace fa::displacement {
 namespace {
 
-constexpr std::array<std::string_view, 7> kPrimitives{"cube", "sphere",  "plane", "quad",
-                                                      "cylinder", "capsule", "cone"};
+constexpr std::array<std::string_view, 7> kPrimitives{"cube", "sphere", "plane", "quad", "cylinder", "capsule", "cone"};
 constexpr std::uint32_t kNone = 0xffffffffu;
 // A triangle that spans more texels than this is judged by the range of heights under it, a smaller one by samples.
 constexpr float kSampledSpan = 32.0f;
@@ -363,7 +362,8 @@ private:
         if (count == 0 || source_.indices.empty())
             return make_error(settings_.mesh + ": it has no triangles to displace", "Use a mesh made of triangles.");
         if (source_.uv0.size() != count)
-            return make_error(settings_.mesh + ": it has no texture coordinates, so a displacement map has no place on it",
+            return make_error(settings_.mesh +
+                                  ": it has no texture coordinates, so a displacement map has no place on it",
                               "Export the model with UVs (the ones its texture uses).");
         Vec3 low = source_.positions[0], high = low;
         for (const Vec3& p : source_.positions) {
@@ -437,8 +437,7 @@ private:
         std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> grid;
         grid.reserve(count);
         auto cell_key = [](std::int64_t x, std::int64_t y, std::int64_t z) {
-            return std::uint64_t(x & 0x1fffff) | std::uint64_t(y & 0x1fffff) << 21 |
-                   std::uint64_t(z & 0x1fffff) << 42;
+            return std::uint64_t(x & 0x1fffff) | std::uint64_t(y & 0x1fffff) << 21 | std::uint64_t(z & 0x1fffff) << 42;
         };
         posOf_.resize(count);
         for (std::size_t i = 0; i < count; ++i) {
@@ -501,14 +500,12 @@ private:
             for (std::uint32_t i = start[p]; i < start[p + 1]; ++i) {
                 const std::uint32_t v = list[i];
                 const Vec2 uv = uv0_[v];
-                if (std::none_of(seenUvs.begin(), seenUvs.end(),
-                                 [&](Vec2 o) { return o.x == uv.x && o.y == uv.y; })) {
+                if (std::none_of(seenUvs.begin(), seenUvs.end(), [&](Vec2 o) { return o.x == uv.x && o.y == uv.y; })) {
                     seenUvs.push_back(uv);
                     heights += own(v);
                 }
                 const Vec3 n = normalize(normals_[v]);
-                if (std::none_of(seenNormals.begin(), seenNormals.end(),
-                                 [&](Vec3 o) { return dot(o, n) > 0.9999f; })) {
+                if (std::none_of(seenNormals.begin(), seenNormals.end(), [&](Vec3 o) { return dot(o, n) > 0.9999f; })) {
                     seenNormals.push_back(n);
                     sum += n;
                 }
@@ -604,8 +601,7 @@ private:
         const auto [at, fresh] = vertexMids_.insert(PairMap::key(a, b), std::uint32_t(posOf_.size()));
         if (!fresh) return at;
         const std::uint32_t pa = posOf_[a], pb = posOf_[b];
-        const auto [position, added] =
-            positionMids_.insert(PairMap::key(pa, pb), std::uint32_t(positions_.size()));
+        const auto [position, added] = positionMids_.insert(PairMap::key(pa, pb), std::uint32_t(positions_.size()));
         if (added) positions_.push_back((positions_[std::min(pa, pb)] + positions_[std::max(pa, pb)]) * 0.5f);
         posOf_.push_back(position);
         const Vec3 n = normals_[a] + normals_[b];
@@ -634,8 +630,8 @@ private:
         std::vector<std::uint32_t> edgeOf(triangles_.size() * 3), head, next(triangles_.size() * 3), onEdge;
         for (std::size_t c = 0; c < triangles_.size() * 3; ++c) {
             const Triangle& t = triangles_[c / 3];
-            const auto [e, added] = edges.insert(
-                PairMap::key(posOf_[t.v[c % 3]], posOf_[t.v[(c + 1) % 3]]), std::uint32_t(head.size()));
+            const auto [e, added] =
+                edges.insert(PairMap::key(posOf_[t.v[c % 3]], posOf_[t.v[(c + 1) % 3]]), std::uint32_t(head.size()));
             if (added) {
                 head.push_back(kNone);
                 onEdge.push_back(0);
@@ -849,9 +845,10 @@ Result<Model> open_model(const std::string& mesh, const ImportLimits& limits, bo
     model.data.reset(parsed);
     const clusters::detail::Reason reason = clusters::detail::reason_of(*parsed);
     if (!reason.why.empty())
-        return make_error(mesh + " cannot be displaced: " + reason.why,
-                          "Displacement maps are for static meshes. Remove the map from its MeshRenderer, or use a mesh "
-                          "that stands still.");
+        return make_error(
+            mesh + " cannot be displaced: " + reason.why,
+            "Displacement maps are for static meshes. Remove the map from its MeshRenderer, or use a mesh "
+            "that stands still.");
     if (!buffers) return model;
     if (auto sizes = gltf_check_buffer_sizes(parsed, mesh); !sizes) return sizes.error();
     if (cgltf_load_buffers(&options, parsed, mesh.c_str()) != cgltf_result_success)
@@ -862,7 +859,8 @@ Result<Model> open_model(const std::string& mesh, const ImportLimits& limits, bo
 
 Result<std::vector<std::uint8_t>> read_map(const Settings& settings, const ImportLimits& limits) {
     if (!fs::exists(settings.map))
-        return make_error("there is no displacement map '" + settings.map + "' (displacementMap of " + settings.mesh + ")",
+        return make_error("there is no displacement map '" + settings.map + "' (displacementMap of " + settings.mesh +
+                              ")",
                           "Give the project path of a picture, or clear displacementMap.");
     const std::int64_t size = fs::file_size(settings.map);
     if (size > 0)
@@ -1089,9 +1087,7 @@ Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters
             local.clear();
             for (std::size_t i = 0; i < d->positions.size(); ++i) {
                 key.clear();
-                auto add = [&](const auto& value) {
-                    key.append(reinterpret_cast<const char*>(&value), sizeof value);
-                };
+                auto add = [&](const auto& value) { key.append(reinterpret_cast<const char*>(&value), sizeof value); };
                 add(d->part);
                 add(d->positions[i]);
                 add(d->normals[i]);

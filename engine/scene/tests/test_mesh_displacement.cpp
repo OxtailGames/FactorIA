@@ -96,8 +96,10 @@ std::size_t open_edges(const clusters::Source& s) {
         for (std::size_t k = 0; k < 3; ++k) {
             const P a = at(s.indices[i + k]), b = at(s.indices[i + (k + 1) % 3]);
             if (a == b) continue;
-            if (a < b) ++edges[{a, b}];
-            else --edges[{b, a}];
+            if (a < b)
+                ++edges[{a, b}];
+            else
+                --edges[{b, a}];
         }
     std::size_t open = 0;
     for (const auto& [edge, count] : edges) open += count != 0;

@@ -2906,9 +2906,10 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "Metres of the model (before Transform scale) between the values 0 and 1 of displacementMap. Negative "
                "digs where the map is bright; 0 = no displacement.")
         .range(-100, 100)
-        .field("displacementMiddle", &MeshRenderer::displacementMiddle,
-               "The value of displacementMap that leaves the surface where it is: 0.5 (default) moves both ways, 0 only "
-               "outwards.")
+        .field(
+            "displacementMiddle", &MeshRenderer::displacementMiddle,
+            "The value of displacementMap that leaves the surface where it is: 0.5 (default) moves both ways, 0 only "
+            "outwards.")
         .range(0, 1)
         .field("displacementError", &MeshRenderer::displacementError,
                "How far the built geometry may be from the map, in metres of the model. 0 (default): a hundredth of "
@@ -4786,12 +4787,11 @@ static void register_physics3d(TypeRegistry& r) {
             "scenes and prefabs give a meshError; one set only by a script has it in a desktop export with "
             "render.meshClusters true. When the cut cannot be made the source mesh collides and a warning says why.")
         .range(0, 1000)
-        .field(
-            "displaced", &Collider3D::displaced,
-            "convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws "
-            "(the same `mesh`), no further than 2 cm plus meshError from it and the same on every platform. false "
-            "(default) collides with the mesh without the relief. When the geometry cannot be made the plain mesh "
-            "collides and a warning says why.")
+        .field("displaced", &Collider3D::displaced,
+               "convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws "
+               "(the same `mesh`), no further than 2 cm plus meshError from it and the same on every platform. false "
+               "(default) collides with the mesh without the relief. When the geometry cannot be made the plain mesh "
+               "collides and a warning says why.")
         .field(
             "offset", &Collider3D::offset,
             "Shape center offset [x, y, z] from the entity origin, scaled and rotated with the entity (for convex and "

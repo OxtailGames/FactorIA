@@ -649,7 +649,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // MeshRenderer.materials draws the parts as items of their own (renderer_draw.cpp, split_by_material).
         const bool split = mr.materials.is_object() && !mr.materials.empty();
         if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split &&
-            !displacement::is_name(sm.mesh->key)) {  // a bake knows only the flat mesh
+            !displacement::is_name(sm.mesh->key)) {   // a bake knows only the flat mesh
             static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
             assets.lightmap_use(*lightmaps, world.id_of(sm.entity), *sm.mesh, mr.mesh.empty() ? kCube : mr.mesh, sm.lm);
         }

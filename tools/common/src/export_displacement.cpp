@@ -56,8 +56,7 @@ std::map<std::string, Pair> displaced_pairs(const std::vector<std::string>& file
             Pair& pair = out[displacement::name_of(*settings)];
             pair.settings = *settings;
             const Collider3D* col = world.get<Collider3D>(e);
-            if (col && col->displaced &&
-                (col->shape == ColliderShape3D::Mesh || col->shape == ColliderShape3D::Convex))
+            if (col && col->displaced && (col->shape == ColliderShape3D::Mesh || col->shape == ColliderShape3D::Convex))
                 pair.collides = true;
         });
     }
@@ -78,9 +77,8 @@ bool names(const Json& j, const std::string& file, bool underMap) {
 
 // The maps of `maps` that a shipped file reads for something other than displacement. By file name, so a doubt keeps one.
 std::set<std::string> read_elsewhere(const std::vector<std::string>& files, const std::set<std::string>& maps) {
-    static const std::set<std::string> kText = {".json", ".gltf", ".glb",  ".js",   ".mjs",  ".ts",
-                                                ".glsl", ".html", ".css",  ".txt",  ".csv",  ".tmx",
-                                                ".tsx",  ".xml",  ".atlas"};
+    static const std::set<std::string> kText = {".json", ".gltf", ".glb", ".js",  ".mjs", ".ts",  ".glsl", ".html",
+                                                ".css",  ".txt",  ".csv", ".tmx", ".tsx", ".xml", ".atlas"};
     std::set<std::string> out;
     for (const std::string& f : files) {
         const std::string ext = fs::extension(f);
@@ -166,8 +164,8 @@ Result<void> convert_displacement(ExportAssets& ea, bool server) {
         if (server && !pair.collides) continue;
         if (command_cancelled()) return err("export: cancelled");
         const bool whole = pair.collides || (!server && drawsClusters);
-        options.maxTriangles = std::uint64_t(whole ? project->renderDisplacementTriangles
-                                                   : project->renderDisplacementFallbackTriangles);
+        options.maxTriangles =
+            std::uint64_t(whole ? project->renderDisplacementTriangles : project->renderDisplacementFallbackTriangles);
         Result<stdfs::path> file = stdfs::path();
         if (whole) {
             const auto made = displacement::bake_to_cache(pair.settings, options);

@@ -1579,7 +1579,7 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         !material || (material->ok && !material->full && material->buffers.empty() && material->uv1);
     LightmapUse lm;
     if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart &&
-        !displacement::is_name(mesh->key)) {  // as render_scene.cpp: a bake knows only the flat mesh
+        !displacement::is_name(mesh->key)) {      // as render_scene.cpp: a bake knows only the flat mesh
         static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
         assets.lightmap_use(*lightmaps, world.id_of(entity), *mesh, mr->mesh.empty() ? kCube : mr->mesh, lm);
     }
@@ -2506,7 +2506,9 @@ void Renderer::set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t
     if (impl_ && impl_->assets) impl_->assets->set_displacement_limits(maxTriangles, fallbackTriangles);
 }
 
-bool Renderer::displacements_loading() const { return impl_ && impl_->assets && impl_->assets->displacements_loading(); }
+bool Renderer::displacements_loading() const {
+    return impl_ && impl_->assets && impl_->assets->displacements_loading();
+}
 
 void Renderer::wait_displacements() {
     if (impl_ && impl_->assets) impl_->assets->wait_displacements();

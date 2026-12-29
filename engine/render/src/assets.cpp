@@ -1260,7 +1260,7 @@ void Assets::set_geometry_cache_wait(bool wait) {
 
 void Assets::clear() {
     ++meshEpoch_;
-    clear_displacements();  // before the flat meshes and their textures go
+    clear_displacements();            // before the flat meshes and their textures go
     if (virtual_) virtual_->close();  // its jobs hold names of files of this project
     if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)

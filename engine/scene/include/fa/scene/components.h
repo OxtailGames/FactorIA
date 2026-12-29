@@ -1637,7 +1637,7 @@ struct MeshRenderer {
     bool unlit = false;  // ignore lighting
     bool castShadows = true;
     bool receiveShadows = true;
-    Vec2 uvScale{1, 1};    // texture tiling
+    Vec2 uvScale{1, 1};  // texture tiling
     // M129.5a: a height map that builds real geometry on a static mesh (fa/scene/mesh_displacement.h); "" = none.
     std::string displacementMap;
     DisplacementChannel displacementChannel = DisplacementChannel::R;

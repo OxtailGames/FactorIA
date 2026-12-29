@@ -376,8 +376,8 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
             displacement::Options options;
             options.limits = world.import_limits();
             options.maxTriangles = world.displacement_triangles();
-            const auto made = displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options,
-                                                     world.exported_game());
+            const auto made =
+                displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options, world.exported_game());
             if (made) {
                 auto data = make_shape_data(made.value(), !bvh, bvh);
                 shapes_[key] = data;

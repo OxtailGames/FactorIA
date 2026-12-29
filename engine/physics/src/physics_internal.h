@@ -1203,8 +1203,7 @@ private:
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
     std::uint64_t shapesLimitsGen_ = 0;  // World::import_limits_generation() the shapes of glTF files were read under
     std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, float meshError,
-                                                std::string& problem,
-                                                const MeshRenderer* displaced = nullptr);
+                                                std::string& problem, const MeshRenderer* displaced = nullptr);
     void prune_procedural_shapes(
         const World& world);  // drops the shapes of procedural meshes that were destroyed or updated
     // ---- VoxelVolume colliders (voxel_collider.cpp): one static mesh body per volume whose shape is made of one piece per chunk

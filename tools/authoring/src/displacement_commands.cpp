@@ -113,8 +113,10 @@ void register_displacement_commands(Engine&, Engine::Impl& I) {
         {"assets.bake_displacement",
          "Make the geometry of the meshes with a displacement map now, and report its triangles and size.",
          "Subdivides and moves every mesh of the scene whose MeshRenderer has a displacementMap (or of `entity` only) "
-         "and writes its cluster file into .factoria/cache/displacement/. A file that is current is kept. The renderer, "
-         "Collider3D.displaced and export make the same files by themselves: use this to see the numbers, or to pay the "
+         "and writes its cluster file into .factoria/cache/displacement/. A file that is current is kept. The "
+         "renderer, "
+         "Collider3D.displaced and export make the same files by themselves: use this to see the numbers, or to pay "
+         "the "
          "time beforehand." FA_COMMAND_DETAILS
          "Result: {baked: [{entities, mesh, displacementMap, file, built, fileBytes, triangles, seconds, and when "
          "built sourceTriangles, displacementError, errorReached (metres), limited}], skipped: [{entity or entities, "
@@ -122,7 +124,7 @@ void register_displacement_commands(Engine&, Engine::Impl& I) {
          "triangles is render.displacementTriangles of factoria.json. Docs: docs/assets/ASSETS_DISPLACEMENT.md.",
          parse_schema(R"({"type":"object","properties":{
              "entity":{"type":"string","description":"Only this entity's mesh (id or name). Omitted: every one of the scene."}}})"),
-         false, "world"},
+         false, "assets"},
         [&I](const Json& a) { return do_bake(I, a); });
     declare_command_capabilities(I.commands, {{"assets.bake_displacement", capability_sets::edits_project()}});
 }
