@@ -2339,8 +2339,12 @@ enum class ClusterProgram : int {
     Debug,
     Vis,
     Resolve,
+    Counting,  // the counting debug views: the prepass's vertex stage with mesh.glsl's debug_fs (Gpu::cluster_count_pipeline)
     Count
 };
+// How a counting view's draw of clusters meets the depth: Add counts every fragment (overdraw, cost), AddVisible only the
+// ones at the depth already there, DepthOnly writes that depth and no colour, Nearest keeps the nearest surface's (uvDensity).
+enum class CountDraw : std::uint32_t { Add, AddVisible, DepthOnly, Nearest };
 // What a cluster is drawn with: the indices 0 .. this - 1 (128 triangles; the ones it does not have are degenerate).
 inline constexpr int kClusterIndices = 384;
 
@@ -2375,6 +2379,8 @@ public:
                                                                            ClusterProgram) = nullptr);
     // No vertex buffers: cluster_indices() is all the input assembly reads.
     gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c);
+    // The pipeline of ClusterProgram::Counting (made by cluster_program) for a counting debug view.
+    gpu::Pipeline cluster_count_pipeline(const TargetFormat& format, bool doubleSided, CountDraw draw);
     gpu::Buffer cluster_indices();
 
     class MirroredDraw {

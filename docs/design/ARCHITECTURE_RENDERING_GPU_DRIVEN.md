@@ -155,15 +155,23 @@ draw of its own behind the solid instances of its bucket), the wind of a mesh wi
 `windMask` and the actors of `pushRadius`. Differences: an `Occluder` does not cull them (the depth pyramid does, with
 `occlusionMode` `gpu` or `auto`); every caster a shadow map needs is in it, not only those within 24 m of the view; and
 there is no limit of 262,144 instances *handed to a camera* by distance, only the limit of records below. A change of
-the instances file (`foliage.paint`, `foliage.erase`, a tool or script that writes it) makes the whole field's records
-anew, one upload, since the rank of an instance is its place in the file, as on the CPU path.
+the instances file (`foliage.paint`, `foliage.erase`, a tool or script that writes it) makes that field's records
+anew, since the rank of an instance is its place in the file, as on the CPU path. Each field keeps a range of records of
+its own while it lives, so the upload is that range only; a chunk that streams remakes its own field, which is accepted.
 
 A field stays on the CPU path, whole, when a card of `impostorDistance` exists for one of its meshes; when it has wind
 (its own or the scene's) and a mesh without the wind channel (that sway is a shear made on the CPU); when a mesh or its
 `.lod1` is blended or uses a virtual texture; when more than 4 different groups of pushers are in play; past 128 fields
-or 262,144 instances over all of them, or the variant and row limits below; and while ray tracing or `softwareRays` is on,
+or 262,144 instances over all of them, or the variant and row limits below (a field left out for room is tried again
+once there is room, without walking its instances before that); and while ray tracing or `softwareRays` is on,
 in a capture, or on a device whose indirect draws cannot start at a given row. `renderStats.foliageInstances` comes from
 the GPU's count, a few frames late.
+
+That count is not the CPU path's to the last instance. In the wind, the CPU grows each instance's box by one bound for
+the whole field and ignores `windStiffness`; the kernel's bound is per mesh and tighter. Both hold every vertex, so they
+differ only in plants outside the picture: 18,956 against 18,945 in a forest of 100,000 with `windStrength` 0.3, and the
+same pictures. With `occlusionMode` `gpu` or `auto` the difference is large and meant: the kernel leaves out the plants
+hidden behind others (1,192 drawn in that forest, under dense tree crowns), which the CPU path draws.
 
 **The CPU path keeps**, in the same frame:
 
@@ -181,9 +189,10 @@ the GPU's count, a few frames late.
 | highlighted or flashing, `Shells`, `Crowd` | drawn apart |
 
 **The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, in a render
-debug view, or when a camera (a render target's
-and a `CameraView`'s included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 and rows of one view at
-524,288: what does not fit is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the
+debug view other than the cluster ones and the counting ones (`overdraw`, `cost`, `uvDensity`), or when a camera (a render target's
+and a `CameraView`'s included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 for the entities
+and 512 more for the Foliage fields (one for each mesh of each field), and rows of one view at 524,288: what does not fit
+is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the
 CPU draws the static meshes from the next frame until the renderer starts again.
 
 **What reads the list of visible meshes** works from an estimate that costs little: `meshes`, `meshesCulled`,

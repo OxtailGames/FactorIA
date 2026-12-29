@@ -180,7 +180,7 @@ const RayProxies::Proxy& RayProxies::ask(const MeshAsset& mesh, const ImportLimi
     e.source = &mesh;
     e.version = mesh.geometryVersion;
     std::erase(queue_, &mesh);
-    if (mesh.hasWind || !may_have_clusters(mesh)) return e;
+    if (!may_have_clusters(mesh)) return e;
     for (const SubMesh& p : mesh.parts)
         if (p.skinVb.id || p.morph) return e;
 

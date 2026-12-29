@@ -260,6 +260,9 @@ dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_l
   a steady wind) dirties nothing. A change of the scene's wind logs the boxes of the records it moves, before and after,
   and counts the cells anew; static geometry keeps its pages. The CPU path redraws every mesh with a wind channel every
   frame, whatever its wind.
+- **Foliage records** are listed by the chunks of each field, not walked: those of a field that sways, near the camera;
+  those where `lodDistance` or the end of the fade passed as the camera moved; and all of them when the graphics preset's
+  `foliageDensity` or `foliageDistance` changes, the camera still.
 
 - **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
   `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler

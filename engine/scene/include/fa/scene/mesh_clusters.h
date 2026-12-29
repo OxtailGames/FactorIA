@@ -31,7 +31,9 @@ inline constexpr std::uint32_t kHasTangents = 1u << 0;
 inline constexpr std::uint32_t kHasUv0 = 1u << 1;
 inline constexpr std::uint32_t kHasUv1 = 1u << 2;
 inline constexpr std::uint32_t kHasColors = 1u << 3;
-inline constexpr std::uint32_t kAttributeMask = kHasTangents | kHasUv0 | kHasUv1 | kHasColors;
+// The second colour set, COLOR_1: the wind weights of a plant (r trunk, g branch, b leaf, a phase of the branch).
+inline constexpr std::uint32_t kHasColors1 = 1u << 4;
+inline constexpr std::uint32_t kAttributeMask = kHasTangents | kHasUv0 | kHasUv1 | kHasColors | kHasColors1;
 
 // One material range of the source mesh: a cluster never mixes two of them.
 struct SourcePart {
@@ -49,7 +51,8 @@ struct Source {
     std::vector<Vec3> normals;   // empty: made from the triangles
     std::vector<Vec4> tangents;  // w is the side of the bitangent, -1 or 1
     std::vector<Vec2> uv0, uv1;
-    std::vector<std::uint32_t> colors;  // RGBA8, red in the low byte
+    std::vector<std::uint32_t> colors;   // RGBA8, red in the low byte
+    std::vector<std::uint32_t> colors1;  // the same; 0 = a vertex the wind does not move
     std::vector<std::uint32_t> indices;
     std::vector<SourcePart> parts;  // in order, covering every index; empty: one part with all of them
 };
@@ -72,8 +75,10 @@ struct Vertex {
     std::array<std::int32_t, 2> uv1{};
     std::uint32_t color = 0;
     std::uint32_t part = 0;  // two parts never share a vertex: a material border is a seam
+    // The second colour (the wind weights), 0 without one. Last, so a mesh without it hashes the bytes it always had.
+    std::uint32_t color1 = 0;
 };
-static_assert(sizeof(Vertex) == 44, "Vertex has no padding: it is compared and hashed as bytes");
+static_assert(sizeof(Vertex) == 48, "Vertex has no padding: it is compared and hashed as bytes");
 
 struct Sphere {
     Vec3 center;
@@ -94,7 +99,8 @@ struct Cluster {
     std::int32_t parent = -1;  // the group that replaces it; -1 for a root (always drawn when its own error is)
     Sphere bounds;             // of its own triangles, for culling
     std::array<std::int8_t, 3> coneAxis{};
-    std::int8_t coneCutoff = 127;                        // meshopt's s8 normal cone: 127 never culls
+    std::int8_t coneCutoff = 127;  // meshopt's s8 normal cone: 127 never culls
+    std::uint8_t wind = 0;  // the largest wind weight of its vertices (COLOR_1 r, g or b): how far the wind may move it
     std::uint32_t firstVertex = 0, vertexCount = 0;      // into Built::clusterVertices
     std::uint32_t firstTriangle = 0, triangleCount = 0;  // into Built::triangles (3 bytes each)
 };

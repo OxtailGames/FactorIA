@@ -52,6 +52,7 @@ struct Shape {
     bool doubleSided = false;
     bool twoParts = false;    // the lower half has a material of its own: a clip mask, both faces
     bool attributes = false;  // tangents, vertex colours and a normal map on the upper half
+    bool wind = false;        // wind weights (COLOR_1): the higher a vertex, the more it follows the trunk's sway
 };
 
 void write_textures() {
@@ -76,7 +77,7 @@ void write_textures() {
 
 // Writes assets/<name>.gltf and its cluster file in the project's cache; returns the asset's path.
 std::string write_model(const std::string& name, const Shape& shape, bool clusters = true) {
-    std::vector<float> pos, nrm, uv, tan, col;
+    std::vector<float> pos, nrm, uv, tan, col, sway;
     std::vector<std::uint32_t> upper, lower;
     for (int r = 0; r <= shape.rings; ++r) {
         const float v = float(r) / float(shape.rings), phi = v * kHalfTurn;
@@ -92,6 +93,8 @@ std::string write_model(const std::string& name, const Shape& shape, bool cluste
             uv.insert(uv.end(), {u * 4.0f, v * 2.0f});
             tan.insert(tan.end(), {-std::sin(theta), 0.0f, -std::cos(theta), 1.0f});
             col.insert(col.end(), {0.5f + 0.5f * u, 0.7f, 1.0f - 0.5f * v, 1.0f});
+            const float height = 0.5f + 0.5f * n.y;
+            sway.insert(sway.end(), {height, 0.6f * height, 0.5f, float(s % shape.sectors) / float(shape.sectors)});
         }
     }
     const std::uint32_t row = std::uint32_t(shape.sectors) + 1;
@@ -122,6 +125,10 @@ std::string write_model(const std::string& name, const Shape& shape, bool cluste
     if (shape.attributes) {
         attributes["TANGENT"] = add(tan.data(), tan.size() * 4, 5126, vertices, "VEC4");
         attributes["COLOR_0"] = add(col.data(), col.size() * 4, 5126, vertices, "VEC4");
+    }
+    if (shape.wind) {
+        if (!shape.attributes) attributes["COLOR_0"] = add(col.data(), col.size() * 4, 5126, vertices, "VEC4");
+        attributes["COLOR_1"] = add(sway.data(), sway.size() * 4, 5126, vertices, "VEC4");
     }
     Json first{{"pbrMetallicRoughness",
                 Json{{"baseColorFactor", {0.3, 0.8, 0.4, 1}}, {"metallicFactor", 0.1}, {"roughnessFactor", 0.6}}},
@@ -2636,4 +2643,180 @@ TEST_CASE("mesh clusters: a camera that stops drawing after its shadow pages ask
     w.destroy(shown);
     w.flush();
     CHECK(rests());
+}
+
+// ---------------------------------------------------------------- wind (COLOR_1 weights in the cluster pages)
+
+namespace {
+
+// Trees of one model in a wind, on a floor that takes their shadows.
+struct WindScene {
+    World w;
+    Entity cam{};
+    explicit WindScene(const std::string& name, const Shape& shape) {
+        const std::string mesh = write_model(name, shape);
+        cam = add_camera(w, {0, 1.2f, 7.0f});
+        w.get<Transform>(cam)->rotation = {-10, 0, 0};
+        add_sun(w, {-35, 40, 0});
+        w.settings().wind = {15.0f, 0.0f, 0.0f};
+        add_mesh(w, mesh, {-2.2f, 0, 0});
+        const Entity mirrored = add_mesh(w, mesh, {2.2f, 0, 0});
+        w.get<Transform>(mirrored)->scale = {-1.0f, 1.0f, 1.0f};
+        add_mesh(w, mesh, {0, 0.6f, -4.0f}, 1.8f);
+        add_mesh(w, mesh, {0.2f, -0.6f, 1.5f}, 0.5f);
+        const Entity floor = add_mesh(w, "cube", {0, -2.4f, -1});
+        w.get<Transform>(floor)->scale = {14, 0.3f, 10};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("mesh clusters: a model with wind weights sways in its clusters as the whole mesh does") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    Shape swaying;
+    swaying.wind = true;
+    WindScene s("wind_ball", swaying);
+    g.renderer.set_cluster_visibility("off");
+    for (const float z :
+         {7.0f, 14.0f, 40.0f}) {  // near, mixed levels and coarse ones: the borders between them move alike
+        s.w.get<Transform>(s.cam)->position = {0, 1.2f, z};
+        const Image want = whole(g, s.w);
+        const Image got = clustered(g, s.w);
+        CHECK(g.renderer.stats().clusterInstances == 4);
+        CHECK(g.renderer.stats().clusterTriangles > 0);
+        INFO("camera at " << z);
+        CHECK(holes(want, got) == 0);
+        CHECK(off_pixels(want, got, 24) <= covered(want) / 100);
+        if (z == 7.0f) {
+            s.w.settings().wind = {0.0f, 0.0f, 0.0f};
+            const Image calm = clustered(g, s.w);
+            CHECK(differing(calm, got, 16) > covered(want) / 20);  // it did move
+            s.w.settings().wind = {15.0f, 0.0f, 0.0f};
+        }
+    }
+    s.w.get<Transform>(s.cam)->position = {0, 1.2f, 7.0f};
+    if (!resolves(g)) return;
+    g.renderer.set_cluster_visibility("off");
+    const Image forward = clustered(g, s.w);
+    g.renderer.set_cluster_visibility("on");
+    const Image resolved = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved >= 1);
+    CHECK(holes(forward, resolved) == 0);
+    CHECK(differing(forward, resolved, 16) <= covered(forward) / 500);
+}
+
+namespace {
+
+// The counting views (M88) of the shared renderer, their counts read back; it goes back to the picture at the end.
+struct CountingViews {
+    Renderer& r = gfx().renderer;
+    CountingViews() { RendererTestAccess::force_debug_probe(r, true); }
+    ~CountingViews() {
+        r.set_debug_view(DebugView::None);
+        RendererTestAccess::force_debug_probe(r, false);
+    }
+    // The red channel (the counts, or the texel density) of the view's image after a few frames of `w`.
+    std::vector<float> of(World& w, DebugView view) {
+        r.set_debug_view(view);
+        frames(gfx(), w, 4);
+        std::vector<float> rgba;
+        int width = 0, height = 0;
+        std::string err;
+        const bool read = RendererTestAccess::read_debug_view(r, rgba, width, height, &err);
+        INFO("read_debug_view: " << err);
+        REQUIRE(read);
+        std::vector<float> red(rgba.size() / 4);
+        for (std::size_t i = 0; i < red.size(); ++i) red[i] = rgba[i * 4];
+        return red;
+    }
+};
+
+double sum_of(const std::vector<float>& v) {
+    double s = 0;
+    for (float x : v) s += double(x);
+    return s;
+}
+
+// Pixels of `got` that are not within `tolerance` (a share of the value) of `want`.
+std::size_t apart(const std::vector<float>& want, const std::vector<float>& got, float tolerance) {
+    REQUIRE(want.size() == got.size());
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < want.size(); ++i)
+        n += std::abs(want[i] - got[i]) > tolerance * std::max(want[i], 1.0f) ? 1u : 0u;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("mesh clusters: the counting debug views count what the GPU scene and the clusters draw") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    ClustersOff off;
+    VisibilityBack back;
+    CountingViews views;
+    write_checker();
+    Shape mapped;
+    mapped.attributes = true;
+    const std::string bumpy = write_model("count_clusters", mapped);
+    World w;
+    add_camera(w, {0, 0, 5.0f});
+    add_sun(w);
+    // Two that overlap, the far one partly hidden (never wholly: occlusion culling must keep it), a textured one and a
+    // cube of the GPU scene that is not cut in clusters.
+    add_mesh(w, bumpy, {-0.8f, 0, 0});
+    const Entity behind = add_mesh(w, bumpy, {0.1f, 0.3f, -1.5f});
+    w.get<MeshRenderer>(behind)->texture = "assets/mc_checker.png";
+    add_mesh(w, "cube", {1.9f, -0.9f, 0});
+
+    g.renderer.set_cluster_visibility("off");
+    g.renderer.set_gpu_driven(false);
+    const std::vector<float> overdraw = views.of(w, DebugView::Overdraw);
+    const std::vector<float> cost = views.of(w, DebugView::Cost);
+    const std::vector<float> density = views.of(w, DebugView::UvDensity);
+    REQUIRE(g.renderer.stats().clusterInstances == 0);
+    const std::size_t some = overdraw.size() / 200;  // edges: the pages hold quantised positions
+    REQUIRE(sum_of(overdraw) > double(overdraw.size()) / 20.0);
+
+    // The same scene from the GPU scene's lists, the two models as clusters at their finest.
+    views.r.set_debug_view(DebugView::None);
+    clustered(g, w, 0.01f);
+    const std::vector<float> overdrawClusters = views.of(w, DebugView::Overdraw);
+    CHECK(g.renderer.stats().gpuOff.empty());
+    CHECK(g.renderer.stats().clusterInstances == 2);
+    CHECK(apart(overdraw, overdrawClusters, 0.0f) < some);
+    CHECK(sum_of(overdrawClusters) == doctest::Approx(sum_of(overdraw)).epsilon(0.02));
+    const std::vector<float> costClusters = views.of(w, DebugView::Cost);
+    CHECK(apart(cost, costClusters, 0.0f) < some);
+    const std::vector<float> densityClusters = views.of(w, DebugView::UvDensity);
+    CHECK(apart(density, densityClusters, 0.1f) < some);
+
+    // The whole meshes of the GPU scene (indirect draws, no clusters).
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    const std::vector<float> overdrawGpu = views.of(w, DebugView::Overdraw);
+    CHECK(g.renderer.stats().gpuOff.empty());
+    CHECK(g.renderer.stats().clusterInstances == 0);
+    CHECK(apart(overdraw, overdrawGpu, 0.0f) == 0);
+
+    if (!resolves(g)) return;
+    // Through the visibility buffer: the id raster rasterises the same layers, the resolve shades each pixel once.
+    views.r.set_debug_view(DebugView::None);
+    g.renderer.set_cluster_visibility("on");
+    clustered(g, w, 0.01f);
+    const std::vector<float> overdrawIds = views.of(w, DebugView::Overdraw);
+    REQUIRE(g.renderer.stats().clusterMaterialsResolved > 0);
+    CHECK(apart(overdrawClusters, overdrawIds, 0.0f) == 0);
+    const std::vector<float> costResolved = views.of(w, DebugView::Cost);
+    CHECK(sum_of(costResolved) < sum_of(costClusters) * 0.95);
+    std::size_t dearer = 0, lost = 0;
+    for (std::size_t i = 0; i < costResolved.size(); ++i) {
+        dearer += costResolved[i] > costClusters[i] ? 1u : 0u;
+        lost += costClusters[i] > 0 && costResolved[i] <= 0 ? 1u : 0u;
+    }
+    CHECK(dearer == 0);
+    CHECK(lost == 0);
 }

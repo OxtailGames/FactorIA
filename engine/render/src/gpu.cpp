@@ -1304,6 +1304,10 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
         case ClusterProgram::Debug: vertexOf = mesh_cluster_color_shader_desc; break;
         case ClusterProgram::Vis: vertexOf = mesh_visbuf_vis_shader_desc; break;
         case ClusterProgram::Resolve: vertexOf = mesh_visbuf_resolve_shader_desc; break;
+        case ClusterProgram::Counting:
+            vertexOf = mesh_cluster_prepass_shader_desc;
+            fragmentOf = mesh_debugview_shader_desc;
+            break;
         default: break;
     }
     const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
@@ -1373,6 +1377,29 @@ gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram w
         d.depth.writeEnabled = false;
         d.cullMode = gpu::CullMode::None;
     }
+    return find_or_make(key, format, d);
+}
+
+gpu::Pipeline Gpu::cluster_count_pipeline(const TargetFormat& format, bool doubleSided, CountDraw draw) {
+    const MaterialProgram& prog = clusterPrograms_[int(ClusterProgram::Counting)];
+    if (!prog.shader.id) return {};
+    PipelineKey key{0x2100u | (doubleSided ? 2u : 0u) | (std::uint32_t(draw) << 4), prog.shader.id};
+    gpu::PipelineDesc d{};
+    d.shader = prog.shader;
+    d.indexType = gpu::IndexType::Uint32;
+    d.depth.compare = draw == CountDraw::Add ? gpu::CompareFunc::Always : gpu::CompareFunc::LessEqual;
+    d.depth.writeEnabled = draw == CountDraw::DepthOnly || draw == CountDraw::Nearest;
+    if (draw == CountDraw::DepthOnly) d.colors[0].writeMask = gpu::ColorMask::None;
+    if (draw == CountDraw::Add || draw == CountDraw::AddVisible) {
+        d.colors[0].blend.enabled = true;
+        d.colors[0].blend.srcFactorRgb = gpu::BlendFactor::One;
+        d.colors[0].blend.dstFactorRgb = gpu::BlendFactor::One;
+        d.colors[0].blend.srcFactorAlpha = gpu::BlendFactor::One;
+        d.colors[0].blend.dstFactorAlpha = gpu::BlendFactor::One;
+    }
+    d.cullMode = doubleSided ? gpu::CullMode::None : gpu::CullMode::Back;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "debug-view-cluster";
     return find_or_make(key, format, d);
 }
 

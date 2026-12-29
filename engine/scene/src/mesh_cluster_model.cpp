@@ -81,9 +81,6 @@ Reason reason_of(const cgltf_data& data) {
             if (prim.targets_count > 0)
                 return {std::format("it has morph targets (mesh '{}')", mesh),
                         "Remove the morph targets in the tool that made it if the mesh does not change shape."};
-            if (attribute(prim, cgltf_attribute_type_color, 1))
-                return {std::format("it has wind weights, COLOR_1 (mesh '{}')", mesh),
-                        "Export the model without the second colour set if it should not move in the wind."};
             if (prim.material && prim.material->alpha_mode == cgltf_alpha_mode_blend)
                 return {std::format("it has a blended material ('{}')",
                                     prim.material->name ? prim.material->name : "unnamed"),
@@ -104,7 +101,7 @@ Source source_of(const cgltf_data& data) {
         std::vector<std::uint32_t> indices;
     };
     std::vector<Gathered> gathered;
-    bool anyUv0 = false, anyUv1 = false, anyColor = false, anyTangent = false;
+    bool anyUv0 = false, anyUv1 = false, anyColor = false, anyColor1 = false, anyTangent = false;
     for (cgltf_size n = 0; n < data.nodes_count; ++n) {
         const cgltf_mesh* mesh = data.nodes[n].mesh;
         if (!mesh) continue;
@@ -114,6 +111,7 @@ Source source_of(const cgltf_data& data) {
             anyUv0 = anyUv0 || attribute(prim, cgltf_attribute_type_texcoord, 0);
             anyUv1 = anyUv1 || attribute(prim, cgltf_attribute_type_texcoord, 1);
             anyColor = anyColor || attribute(prim, cgltf_attribute_type_color, 0);
+            anyColor1 = anyColor1 || attribute(prim, cgltf_attribute_type_color, 1);
             anyTangent = anyTangent || attribute(prim, cgltf_attribute_type_tangent, 0);
         }
     }
@@ -137,7 +135,9 @@ Source source_of(const cgltf_data& data) {
             const cgltf_accessor* uv0 = attribute(prim, cgltf_attribute_type_texcoord, 0);
             const cgltf_accessor* uv1 = attribute(prim, cgltf_attribute_type_texcoord, 1);
             const cgltf_accessor* color = attribute(prim, cgltf_attribute_type_color, 0);
+            const cgltf_accessor* color1 = attribute(prim, cgltf_attribute_type_color, 1);
             const cgltf_accessor* tangent = attribute(prim, cgltf_attribute_type_tangent, 0);
+            if (color1 && color1->type != cgltf_type_vec3 && color1->type != cgltf_type_vec4) color1 = nullptr;
             if (tangent && tangent->type != cgltf_type_vec4) tangent = nullptr;
             if (color && color->type != cgltf_type_vec3 && color->type != cgltf_type_vec4) color = nullptr;
             const std::size_t count = position->count;
@@ -196,16 +196,20 @@ Source source_of(const cgltf_data& data) {
                     if (uv1 && i < uv1->count) cgltf_accessor_read_float(uv1, i, t, 2);
                     s.uv1.push_back({t[0], t[1]});
                 }
-                if (anyColor) {
+                // RGBA8 as the plain path packs it; `missing` for a vertex past the end of a short accessor.
+                const auto packed_color = [i](const cgltf_accessor* from) {
                     float c[4] = {1, 1, 1, 1};
-                    if (color && i < color->count)
-                        cgltf_accessor_read_float(color, i, c, color->type == cgltf_type_vec3 ? 3 : 4);
+                    if (from && i < from->count)
+                        cgltf_accessor_read_float(from, i, c, from->type == cgltf_type_vec3 ? 3 : 4);
                     std::uint32_t packed = 0;
                     for (int k = 0; k < 4; ++k)
                         packed |= std::uint32_t(std::lround(std::fmin(std::fmax(c[k], 0.0f), 1.0f) * 255.0f))
                                   << (8 * k);
-                    s.colors.push_back(packed);
-                }
+                    return packed;
+                };
+                if (anyColor) s.colors.push_back(packed_color(color));
+                // A primitive without COLOR_1 stands still: weights of 0.
+                if (anyColor1) s.colors1.push_back(color1 ? packed_color(color1) : 0u);
                 if (!tangents) continue;
                 if (tangent) {
                     float t[4] = {1, 0, 0, 1};

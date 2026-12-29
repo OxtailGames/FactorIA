@@ -19,6 +19,15 @@ inline float speckle(int x, int y) {
     return float(h & 0xFFFFu) / 65535.0f;
 }
 
+// Wind weights (COLOR_1) that depend only on the position: branch weight that changes from one vertex to the next on a
+// grid of 0.1 m, a leaf weight that grows along z.
+inline std::uint32_t windy_weights(const Vec3& p) {
+    const int x = int(p.x * 10.0f + 0.5f), z = int(p.z * 10.0f + 0.5f);
+    const std::uint32_t branch = ((x / 2 + z / 2) % 2) != 0 ? 255u : 0u;
+    const std::uint32_t leaf = std::uint32_t(z % 64) * 3u;
+    return (branch << 8) | (leaf << 16) | (std::uint32_t((x + z) % 4) * 64u << 24);
+}
+
 // The quads of a grid of (w+1) * (h+1) vertices, row by row from `first`.
 inline void grid_indices(clusters::Source& s, int w, int h, std::uint32_t first) {
     for (int y = 0; y < h; ++y)

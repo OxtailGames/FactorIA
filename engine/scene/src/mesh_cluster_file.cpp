@@ -104,7 +104,7 @@ struct Cursor {
 
 std::size_t stride_of(std::uint32_t attributes) {
     std::size_t words = 4;  // position and normal
-    for (const std::uint32_t bit : {kHasTangents, kHasUv0, kHasUv1, kHasColors})
+    for (const std::uint32_t bit : {kHasTangents, kHasUv0, kHasUv1, kHasColors, kHasColors1})
         if (attributes & bit) ++words;
     return words * 4;
 }
@@ -157,6 +157,7 @@ std::vector<std::uint8_t> encode_cluster(const Built& b, std::uint32_t id) {
         if (b.attributes & kHasUv0) words.push_back(uv_offset(v.uv0, uv0));
         if (b.attributes & kHasUv1) words.push_back(uv_offset(v.uv1, uv1));
         if (b.attributes & kHasColors) words.push_back(v.color);
+        if (b.attributes & kHasColors1) words.push_back(v.color1);
     }
     std::vector<std::uint8_t> vertices(meshopt_encodeVertexBufferBound(c.vertexCount, stride));
     vertices.resize(
@@ -359,7 +360,8 @@ Result<std::vector<std::uint8_t>> write_cluster_file(const Built& b, const Key& 
         tables.put(std::uint16_t(c.vertexCount));
         for (const std::int8_t v : c.coneAxis) tables.put(v);
         tables.put(c.coneCutoff);
-        tables.put(std::uint16_t(0));
+        tables.put(c.wind);  // was padding, written as 0: a file without the wind stream has these bytes
+        tables.put(std::uint8_t(0));
         tables.put_vec(c.bounds.center);
         tables.put(c.bounds.radius);
     }
@@ -522,7 +524,8 @@ Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, 
         c.vertexCount = t.get<std::uint16_t>();
         for (std::int8_t& v : c.coneAxis) v = t.get<std::int8_t>();
         c.coneCutoff = t.get<std::int8_t>();
-        (void)t.get<std::uint16_t>();
+        c.wind = t.get<std::uint8_t>();
+        (void)t.get<std::uint8_t>();
         c.bounds.center = t.get_vec();
         c.bounds.radius = t.get<float>();
         const auto in_groups = [&](std::int32_t g) { return g == -1 || (g >= 0 && std::uint32_t(g) < groups); };
@@ -651,6 +654,7 @@ Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::
         if (info.attributes & kHasUv0) v.uv0 = uv(uv0);
         if (info.attributes & kHasUv1) v.uv1 = uv(uv1);
         if (info.attributes & kHasColors) v.color = *w++;
+        if (info.attributes & kHasColors1) v.color1 = *w++;
         v.part = c.part;
     }
     return out;
@@ -671,6 +675,7 @@ Result<DecodedCluster> decode_cluster(const FileInfo& info, std::span<const std:
         if (info.attributes & kHasUv0) out.uv0.push_back({float(v.uv0[0]) * step, float(v.uv0[1]) * step});
         if (info.attributes & kHasUv1) out.uv1.push_back({float(v.uv1[0]) * step, float(v.uv1[1]) * step});
         if (info.attributes & kHasColors) out.colors.push_back(v.color);
+        if (info.attributes & kHasColors1) out.colors1.push_back(v.color1);
     }
     return out;
 }

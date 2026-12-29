@@ -169,6 +169,23 @@ TEST_CASE("mesh cluster model: auto starts at its triangle count, and on takes a
     CHECK(clusters_of(dense, Mode::Auto, Make::Reasons).why.empty());
 }
 
+TEST_CASE("mesh cluster model: a model with wind weights gets clusters that keep them") {
+    TempProject project;
+    // The second primitive alone has COLOR_1 (its positions, as three floats): the others stand still.
+    const std::string path = write_model("windy", torus(160, 40),
+                                         [](Json& d) { d["meshes"][0]["primitives"][1]["attributes"]["COLOR_1"] = 0; });
+    const ModelClusters made = clusters_of(path, Mode::On);
+    CHECK_MESSAGE(made.built, made.why);
+    const Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(made.file, offset, n); };
+    auto info = read_cluster_info(read, fs::file_size(made.file), made.file);
+    REQUIRE_MESSAGE(info.ok(), (info.ok() ? std::string() : info.error().message));
+    CHECK((info->attributes & kHasColors1) != 0);
+    int moved = 0, still = 0;
+    for (const Cluster& c : info->clusters) ++(c.wind > 0 ? moved : still);
+    CHECK(moved > 0);
+    CHECK(still > 0);
+}
+
 TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clusters, and says why") {
     TempProject project;
     const Source shape = torus(40, 20);
@@ -186,8 +203,6 @@ TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clu
     CHECK(why([](Json& d) {
               d["meshes"][0]["primitives"][0]["targets"] = Json::array({Json{{"POSITION", 0}}});
           }).find("morph") != std::string::npos);
-    CHECK(why([](Json& d) { d["meshes"][0]["primitives"][1]["attributes"]["COLOR_1"] = 0; }).find("wind") !=
-          std::string::npos);
     CHECK(why([](Json& d) { d["materials"][2]["alphaMode"] = "BLEND"; }).find("blended material ('mat2')") !=
           std::string::npos);
     CHECK(why([](Json& d) {

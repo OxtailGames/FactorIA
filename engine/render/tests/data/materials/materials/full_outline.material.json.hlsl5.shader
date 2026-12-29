@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.81.0",
-  "template": "946395062a046a1aaf771f870c19bb19213cabaaa848232d6a139c48f523d9a8",
+  "template": "d466573ff9832619777097fa6639177353b10ae6cba78804608e2e19ac865088",
   "slang": "hlsl5",
   "params": [
     "bodyColor",

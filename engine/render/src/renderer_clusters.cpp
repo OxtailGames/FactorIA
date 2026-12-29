@@ -257,6 +257,7 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         u.mc_outputs_i[3] = std::bit_cast<std::int32_t>(camera.nearDistance);
         u.mc_model_i[0] = int(cut.model->base);
         u.mc_model_i[1] = int(cut.wantBase);
+        u.mc_model_i[2] = std::bit_cast<std::int32_t>(cut.sway);
         u.pyramid[0] = in.pyramidSize[0];
         u.pyramid[1] = in.pyramidSize[1];
         u.pyramid[2] = in.pyramidSize[2];

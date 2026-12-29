@@ -71,6 +71,14 @@ the game's own picture is unchanged.
   A magenta and grey checker marks a mesh with no texture coordinates (a glTF without `TEXCOORD_0`), plain grey a mesh with no
   texture. `MeshRenderer.uvScale` counts: a texture tiled 4 times has 4 times the density.
 
+**What the GPU draws.** With `render.gpuDriven` the views count what the GPU scene draws, from the lists its culling left (a mesh it
+culled is not counted), and mesh clusters (`render.meshClusters`) at the levels they are drawn at; `clusters` and `clusterLevels` show
+which those are. With the visibility buffer (`render.clusterVisibility`) `overdraw` counts the raster of ids, the same layers as forward,
+and `cost` counts a part the buffer resolves once a pixel, where it is the front-most of the resolved parts: the raster of ids shades
+nothing. A render test measures two overlapping clustered meshes: the counts from the GPU equal the CPU path's pixel for pixel but for
+edges, and resolving brings `cost` down where they overlap while `overdraw` stays. Nothing sways in these views: a mesh with wind
+weights is drawn at rest.
+
 **What is left out:** the layers of a `Shells` (M111; each layer is the mesh drawn again as a cutout, so a furry mesh does cost
 `layers` times its fragments in the frame but the views do not count them; docs/OUTDOORS.md, "Shells"), terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,
 built-in 2D effects and clipped quads. A custom material is drawn with the engine's vertex stage, so its `vertex()` does not run.

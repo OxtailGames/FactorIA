@@ -16,8 +16,8 @@ and the file are CPU work in `engine/scene`; `engine/render` draws them ("Drawin
 
 ## The builder
 
-`build(source)` takes positions, normals, optional tangents, two texture coordinates and colours, and triangles split
-into parts (one per material).
+`build(source)` takes positions, normals, optional tangents, two texture coordinates, colours and wind weights (a second
+colour set, `COLOR_1`: trunk, branch, leaf, branch phase), and triangles split into parts (one per material).
 
 1. Every vertex goes onto one grid for the whole mesh. Equal vertices merge; triangles with two corners on one grid point
    are dropped. A position on an edge that one triangle uses, or that does not pair up, is on the source's boundary.
@@ -32,6 +32,12 @@ into parts (one per material).
 
 The clusters of a level are clustered and simplified as jobs; results are taken in order, so the thread count does not
 show in them.
+
+**Wind weights** stay with their vertices: vertices whose weights differ are not merged, the seam protection counts them,
+the simplifier weighs them (`kWindWeight`), and a step's error is also measured with the surface in two reference poses of
+the sway (a tenth of the model's largest side for a weight of 1), so what is flat at rest is not simplified as if the wind
+could not bend it. Each cluster keeps the largest trunk, branch or leaf weight of its vertices. A vertex that two groups
+share is locked with its weights, so both sides of a border between levels move it alike.
 
 ## Invariants
 
@@ -61,13 +67,15 @@ Little-endian. Version `kFileVersion` (1).
 | Part | Content |
 |---|---|
 | Header, 160 bytes | `FCLU`, version, header plus table bytes, page size, attribute flags, counts (parts, groups, clusters, pages, resident pages, levels, page links), source and coarsest triangles, grid (origin, position step, uv step), bounds, bytes of the names, key (32 bytes), hash of the tables, hash of the header before this field. |
-| Tables | Parts (material, flags, triangles, name), groups (sphere, error, level), clusters (part, group, parent, page, slot, triangle and vertex counts, normal cone, sphere), page directory (bytes, clusters, hash, links), the links. |
+| Tables | Parts (material, flags, triangles, name), groups (sphere, error, level), clusters (part, group, parent, page, slot, triangle and vertex counts, wind weight, normal cone, sphere), page directory (bytes, clusters, hash, links), the links. |
 | Pages, from the next multiple of 16 | 128 KB each; only the last may be shorter. |
 
 A page starts with `FCPG`, its number, its cluster count and its size, then one offset per cluster and the cluster
 blocks. A block is a 36-byte header (cluster, counts, the texture coordinate bases and shifts, stream sizes) and two
 compressed streams: the vertices (meshoptimizer's vertex codec) and the triangles (its meshlet codec). A vertex is, in
-32-bit words: position x, y, z, the octahedral normal, then as the flags say the tangent, uv0, uv1 and the colour.
+32-bit words: position x, y, z, the octahedral normal, then as the flags say the tangent, uv0, uv1, the colour and the
+wind weights (four bytes). The wind stream is a flag and the cluster's weight a byte that was padding: a file without the
+stream is byte for byte what it was, so the version did not change.
 
 Packing: the clusters that one group replaces are in one page, so that they can be swapped for their parents at once.
 Roots come first (in groups of at most 16), so the first `residentPages` pages hold everything a far view needs and can
@@ -127,7 +135,8 @@ twice the budget for that frame), and what goes to the GPU passes through stagin
 game runs, up to 32 MB a copy in a capture, released once recorded).
 The tables are words: header, parts, levels, root clusters, 12 words a cluster (sorted by level, stable in file order),
 7 a group. A vertex is 3 floats of position, the normal and the tangent in an octahedral word each, 2 floats of UV and an
-RGBA8 colour. The second UV set is not uploaded: the GPU-driven path takes no material that reads it. The bounds and the
+RGBA8 colour, and the wind weights when the file has them. The second UV set is not uploaded: the GPU-driven path takes
+no material that reads it. The bounds and the
 materials of the file are compared with the loaded mesh, so a file of another version of the model is refused. A cluster
 part is bound to the first `SubMesh` of its material; the others of that material draw nothing, since their geometry is
 in the part.
@@ -230,6 +239,18 @@ fragment stage of the mesh program (or of the clip programs), so the plain meshe
 draw per part and pass: depth prepass, G-buffer, main and each shadow map. Motion vectors come from the previous matrix
 of the GPU scene's records.
 
+**Wind.** A part with wind weights sways in the cluster vertex stage of every pass, and in the visibility resolve (which
+has its own time, since the engine's fragment programs get none), by the function the plain meshes use
+(`fa_wind_offset`), at the level those are drawn with. The cull grows a cluster's sphere by the instance's sway bound
+times the cluster's weight, and does not test the normal cone of a cluster that can move. An alpha-cut part does not
+sway, on any path.
+
+Measured (Apple M5, Release, 1280 x 720, 2000 trees of 20,000 triangles with wind weights, sun with shadows): drawn
+whole, 28.2 million triangles a frame; as clusters, 7.0 million (5.6 million for the same tree without weights, since the
+error of a level counts the sway). The tree's cluster file is 1,035 KB (865 KB without weights) and its resident pages
+with those of the other two plants 3.0 MB (2.7 MB). The frame times of the two paths overlap on a loaded machine (35 to
+51 ms as clusters, 51 to 53 ms whole): the leaves' fill is most of the frame.
+
 **Cached shadow pages.** Virtual shadow maps draw clusters into the pages with the camera's cut. A page's key does not
 hold what picks the cut; pages are made old instead: those a model's instances touch when its file is read again or pages
 of it arrive, those of an instance the camera comes to see about twice as near or as far, and all of them when the pixel
@@ -282,13 +303,16 @@ GPU scene can hold). Custom materials, graph materials included, blended and tra
 ([the user's table](../assets/ASSETS_MESH_CLUSTERS.md#how-it-is-drawn)).
 
 The whole camera draws forward with MSAA (an id per sample would need a resolve per sample), a viewport smaller than the
-picture (split screen), both eyes in one pass, a variable shading rate, a debug view other than `clusterTiles`, and in
+picture (split screen), both eyes in one pass, a variable shading rate, a debug view other than `clusterTiles` and the counting ones (`overdraw`, `cost`,
+`uvDensity`), and in
 the captures of reflection probes and realtime GI. A camera with a render target resolves like the screen's. Headsets,
 In those captures the clustered meshes are drawn whole; headsets and camera tag masks keep the whole scene off the
 GPU-driven path.
 
 **Measured** (Apple M5, Release, 1920 x 1080, each frame waited for on the GPU, load average 5 to 8; medians of six
 blocks of 60 frames a path, taken off, on, on, off). The overdraw is the one the `overdraw` debug view counts.
+How the counting views treat the visibility buffer is with the other counting debug views, in
+[Rendering, post](ARCHITECTURE_RENDERING_POST.md).
 
 | Scene | Overdraw | Forward | Visibility buffer |
 |---|---|---|---|
@@ -322,9 +346,12 @@ parts of that material are not traced. A hit is shaded as a hit on the model is.
 
 **The whole mesh** is traced with `meshClusterRayDetail` 1, while `render.pathTracer` is on (the reference), for a
 lightmapped instance (a proxy has no second UVs), for an instance scaled until its cut could lie more than 10 cm off
-(`kRayProxyMaxWorldError`), for skinned, morphed and wind-swayed meshes, for one node of a file and for a model with no
+(`kRayProxyMaxWorldError`), for skinned and morphed meshes, for one node of a file and for a model with no
 cluster file that can be read (looked at again when the file changes). The software rays' distance fields do not use
 proxies.
+
+A model with wind weights is traced at rest, as a proxy like any other: its ray-traced shadows and reflections do not
+sway with it.
 
 **The contact.** The drawn surface and the proxy may lie apart by the cut's error. Rays that leave a drawn surface start
 `max(0.02 m, min(error, 0.1 m))` off it along its normal (`Renderer::Impl::ray_offset`), the error being the largest of

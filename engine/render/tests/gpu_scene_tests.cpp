@@ -2338,6 +2338,8 @@ Image garden_shot(Gfx& g, World& w, bool driven) {
 }
 
 std::uint64_t plants_made(Gfx& g) { return RendererTestAccess::gpu_scene(g.renderer)->plants_made(); }
+// Records held now: a field that was made and then refused counts in plants_made() and not here.
+std::uint32_t plants_held(Gfx& g) { return RendererTestAccess::gpu_scene(g.renderer)->plants(); }
 
 // Both paths' pictures and counts of instances; true when the records drew the Foliage.
 bool same_plants(Gfx& g, World& w, const char* what, bool records = true) {
@@ -2349,6 +2351,7 @@ bool same_plants(Gfx& g, World& w, const char* what, bool records = true) {
     check_same(cpu, driven);
     CHECK(g.renderer.stats().foliageInstances == drawn);
     CHECK((plants_made(g) > made) == records);
+    if (records) CHECK(plants_held(g) > 0);
     return plants_made(g) > made;
 }
 
@@ -2401,6 +2404,90 @@ TEST_CASE("gpu scene: Foliage drawn from records is the CPU path's picture, and 
     frames(g, w, 3);
     w.rebase(Vec3{256.0f, 0.0f, 0.0f});
     same_plants(g, w, "an origin shift");
+
+    // A second field: each keeps its own range of the records, and only the one that changed is copied.
+    const Entity other = make(w, "other", {-256.0f, 1.0f, 0.0f});
+    w.add<Foliage>(other) = *w.get<Foliage>(e);
+    same_plants(g, w, "a second field over the first");
+    const std::uint32_t both = plants_held(g);
+    const auto sent = [&] { return RendererTestAccess::gpu_scene(g.renderer)->plants_sent(); };
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 3);
+    std::uint64_t before = sent();
+    w.get<Foliage>(other)->instances = erased;
+    garden_shot(g, w, true);
+    CHECK(sent() - before == both / 2 - 1);
+    same_plants(g, w, "the second field changed");
+    // The first one leaves a hole (after the frames it takes its records to be let go), then fills it again.
+    const Foliage first = *w.get<Foliage>(e);
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 3);
+    before = sent();
+    w.remove<Foliage>(e);
+    frames(g, w, 12);
+    CHECK(plants_held(g) == both / 2 - 1);
+    w.add<Foliage>(e) = first;
+    garden_shot(g, w, true);
+    CHECK(sent() - before == both / 2);
+    same_plants(g, w, "the hole filled");
+    w.remove<Foliage>(e);
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 12);
+    same_plants(g, w, "a hole before the second");
+}
+
+// M129.4c1c: what a limit refused is tried again when there is room, and fields and entities have variants of their own.
+TEST_CASE("gpu scene: a refused Foliage field comes back, and fields do not take the entities' variants") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity cam = make(w, "cam", {0, 3, 0});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    add_mesh(w, "cube", {0, 0, -5}, Color::hex(0x808080), 1.0f);
+    if (!supported(g, w) || !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance) return;
+    const DrivenOff off;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 2);
+    render::GpuScene* records = RendererTestAccess::gpu_scene(g.renderer);
+    render::MeshAsset* cube = RendererTestAccess::assets(g.renderer)->mesh("cube");
+    REQUIRE(records);
+    REQUIRE(cube);
+    MeshRenderer mr;
+    const auto field = [&](Entity e, std::uint64_t key, std::size_t count, std::size_t meshes) {
+        return records->plant_field(e, key, {}, ~std::uint64_t(0), [&](render::GpuPlantField& from) {
+            from.meshes.assign(meshes, render::GpuPlantMesh{cube, nullptr, &mr, "cube", ""});
+            from.plants.assign(count, render::GpuPlant{});
+            for (std::size_t i = 0; i < count; ++i) from.plants[i].mesh = std::uint16_t(i % meshes);
+            from.chunks = {{Vec3{0.0f, 0.0f, 0.0f}, Vec3{1.0f, 1.0f, 1.0f}}};
+            from.radius = 1.0f;
+        });
+    };
+    const Entity a = make(w, "a", {0, 0, 0}), b = make(w, "b", {0, 0, 0});
+    CHECK(field(a, 1, 200000, 1) >= 0);
+    CHECK(field(b, 1, 100000, 1) < 0);  // over kMaxPlants beside a
+    std::uint64_t made = records->plants_made();
+    CHECK(field(b, 1, 100000, 1) < 0);
+    CHECK(records->plants_made() == made);  // not walked again while there is no room
+    CHECK(field(a, 2, 1000, 1) >= 0);
+    made = records->plants_made();
+    CHECK(field(b, 1, 100000, 1) >= 0);
+    CHECK(records->plants_made() == made + 100000);
+    CHECK(records->plants() == 101000);
+
+    // 512 variants of fields: an entity of a new content still has one.
+    CHECK(field(a, 3, 4, 4) >= 0);
+    CHECK(field(b, 3, 4, 4) >= 0);
+    std::vector<Entity> more;
+    for (int i = 0; i < 126; ++i) {
+        more.push_back(make(w, ("f" + std::to_string(i)).c_str(), {0, 0, 0}));
+        CHECK(field(more.back(), 1, 4, 4) >= 0);
+    }
+    CHECK(records->plants() == 512);
+    const Entity late = add_mesh(w, "sphere", {2, 0, -5}, Color::hex(0x808080), 1.0f);
+    w.get<MeshRenderer>(late)->roughness = 0.25f;
+    frames(g, w, 1);
+    CHECK(g.renderer.stats().gpuInstances == 2);
 }
 
 TEST_CASE("gpu scene: Foliage records with the wind channel, a lower level and pushers are the CPU path's picture") {
@@ -2471,6 +2558,7 @@ TEST_CASE("gpu scene: virtual shadow maps draw the Foliage records and follow th
     const Image driven = loaded(true);
     check_same(cpu, driven);
     REQUIRE(plants_made(g) > 0);
+    REQUIRE(plants_held(g) > 0);
     for (int i = 0; i < 3; ++i) {
         g.render(w);
         CHECK(g.renderer.stats().shadowPagesDrawn == 0);
@@ -2486,4 +2574,48 @@ TEST_CASE("gpu scene: virtual shadow maps draw the Foliage records and follow th
     w.bump_scene_generation();
     check_same(paged(g, w, true), kept);
     check_same(paged(g, w, false), kept);  // and no shadow of an erased instance stays behind
+
+    // M129.4c1c: with the camera still, another density or distance of the preset draws the fields' pages again.
+    paged(g, w, true);
+    render::GpuScene* records = RendererTestAccess::gpu_scene(g.renderer);
+    const render::GpuRayLens lens{{0, 3, 0}, 1.0f, {}};
+    render::GpuPageSync sync;
+    render::GpuPlantView view;
+    std::vector<Vec3> boxes;
+    const auto changes = [&] {
+        boxes.clear();
+        CHECK(records->page_changes(sync, lens, 540, false, boxes, true, &view));
+        return boxes.size();
+    };
+    changes();  // the first: every page is drawn
+    CHECK(changes() == 0);
+    view.density = 0.5f;
+    CHECK(changes() > 0);
+    CHECK(changes() == 0);
+    view.distanceScale = 0.5f;
+    CHECK(changes() > 0);
+    CHECK(changes() == 0);
+
+    // A lean that stands still (no swing, no gusts) is one shape for every frame; a swing is not.
+    write_wind_bar_gltf("assets/gpu_leaning.gltf", true);
+    w.get<Foliage>(e)->meshes = Json::array({"assets/gpu_leaning.gltf", "assets/gpu_leaning.gltf"});  // as the file
+    w.get<Foliage>(e)->windStrength = 0.5f;
+    w.get<Foliage>(e)->windFrequency = 0.0f;
+    const auto settled = [&] {
+        g.render(w);
+        g.renderer.wait_foliage_loaded();
+        paged(g, w, true);
+        changes();
+    };
+    const std::uint64_t made = plants_made(g);
+    settled();
+    REQUIRE(plants_made(g) > made);
+    CHECK(changes() == 0);
+    for (int i = 0; i < 3; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
+    w.get<Foliage>(e)->windFrequency = 0.5f;
+    settled();
+    CHECK(changes() > 0);
 }

@@ -56,6 +56,7 @@ struct ClusterCut {
     std::uint32_t rowBase = 0, prevBase = 0;
     std::uint32_t countWord = 0;  // the word of the arguments that says how many it holds
     std::uint32_t twoSided = 0;   // a bit a part
+    float sway = 0;               // how far the wind can move a vertex of weight 1, in world units (cluster_cull.glsl)
     Mat4 viewProj;
     std::array<float, 4> sphere{0, 0, 0, -1};  // the range of a local light
     std::array<float, 4> eye{0, 0, 0, 1};      // w = 1 perspective

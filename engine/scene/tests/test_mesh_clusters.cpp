@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -214,7 +215,9 @@ void check_distance(const Built& b) {
 std::string digest(const Built& b) {
     std::string bytes;
     auto put = [&](const void* data, std::size_t size) { bytes.append(static_cast<const char*>(data), size); };
-    put(b.vertices.data(), b.vertices.size() * sizeof(Vertex));
+    for (const Vertex& v : b.vertices) put(&v, offsetof(Vertex, color1));
+    if (b.attributes & kHasColors1)
+        for (const Vertex& v : b.vertices) put(&v.color1, sizeof v.color1);
     put(b.clusterVertices.data(), b.clusterVertices.size() * sizeof(std::uint32_t));
     put(b.triangles.data(), b.triangles.size());
     for (const Cluster& c : b.clusters) {
@@ -259,6 +262,40 @@ TEST_CASE("mesh clusters: a noisy terrain keeps its border while it simplifies")
 }
 
 TEST_CASE("mesh clusters: an open sheet with a hole opens nowhere else") { check_all(built_of(sheet(90))); }
+
+// M129.4c1c: clusters of a mesh the wind moves. A vertex of a coarser level is a vertex of the source with its weights, so
+// two levels that meet move their border the same way, and the error of a group counts the sway.
+TEST_CASE("mesh clusters: wind weights stay with their vertices and count in the error") {
+    Source still = sheet(90);
+    Source windy = still;
+    for (const Vec3& p : windy.positions) windy.colors1.push_back(windy_weights(p));
+    const Built a = built_of(still), b = built_of(windy);
+    CHECK((a.attributes & kHasColors1) == 0);
+    CHECK((b.attributes & kHasColors1) != 0);
+    check_all(b);
+    for (const Cluster& c : a.clusters) CHECK(c.wind == 0);
+    float step = b.grid.step;
+    std::uint8_t most = 0;
+    for (const Cluster& c : b.clusters) {
+        std::uint8_t wind = 0;
+        for (std::size_t i = 0; i < c.vertexCount; ++i) {
+            const Vertex& v = b.vertices[b.vertex_of(c, i)];
+            const Vec3 p = b.grid.origin +
+                           Vec3{float(v.position[0]) * step, float(v.position[1]) * step, float(v.position[2]) * step};
+            REQUIRE(v.color1 == windy_weights(p));
+            for (int k = 0; k < 3; ++k) wind = std::max(wind, std::uint8_t((v.color1 >> (8 * k)) & 255u));
+        }
+        CHECK(int(c.wind) == int(wind));
+        most = std::max(most, wind);
+    }
+    CHECK(int(most) == 255);
+    // The sheet is flat at rest: only the sway can make a simplified group differ from the source.
+    float stillError = 0, windyError = 0;
+    for (const Group& g : a.groups) stillError = std::max(stillError, g.error);
+    for (const Group& g : b.groups) windyError = std::max(windyError, g.error);
+    CHECK(windyError > 0.05f);
+    CHECK(windyError > stillError * 4.0f);
+}
 
 TEST_CASE("mesh clusters: texture seams and three materials never share a cluster") {
     const Built b = built_of(torus(150, 60));

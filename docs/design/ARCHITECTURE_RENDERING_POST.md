@@ -141,6 +141,13 @@ each.
   for the counts, a depth test for the density) and "prepass-view" with modes 8-10 of `prepass_view.glsl`, which decode the count
   (`mode.y` = 1 / unit), paint the heat map and draw the legend (bitmap digits in the shader; `mode.z` flips it on GL). The pass binds
   the white image in the slots of the graph's images (shadow map, prepass, refraction atlas, lightmap) so it declares no read of them.
+  The counting views keep `render.gpuDriven` on: a batch of the GPU scene is drawn from the lists its cull left for the camera (indirect
+  draws), a clustered one with `ClusterProgram::Counting` (the prepass's vertex-pulling stage with `debug_fs`) and the pipelines of
+  `Gpu::cluster_count_pipeline`. The visibility buffer also runs: its raster of ids draws the same layers, so `overdraw` counts them as
+  forward. For `cost`, `draw_visibility` hands the parts it resolves to the pass (`DrawContext::countResolved`), which first writes their
+  depth alone and then adds each with a LessEqual test and no depth write, so a resolved part costs one fragment a pixel where it is the
+  nearest of them; the raster of ids shades nothing and adds nothing. With a prepass the frame resolves less than that (other meshes hide
+  pixels), so it is an upper bound like the rest of the view.
   In RGBA8 one count is 8/255 (`kDebugViewByteCap` = 31) and one texel per pixel 1/8; `Renderer::debug_view_precision` and
   `render.debug_view`'s `counts` report it, `Gpu::set_debug_view_force_rgba8` / `RendererTestAccess::force_debug_rgba8` force it. The
   tests read the counts through `RendererTestAccess::read_debug_view` (the probe pass "debug-view-probe" copies the image with mode 7

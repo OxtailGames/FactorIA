@@ -19,6 +19,8 @@ void surface(in SurfaceInput i, inout Surface s) {}
 @include mesh_cluster_data.glsl
 
 @vs vs_cluster
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 @include_block fa_vs_common
 @include_block fa_mc_vs
 @include_block fa_extra_attrs
@@ -33,11 +35,15 @@ void main() {
 
 // The shadow maps. Without a surface the stage writes the position alone.
 @vs shadow_vs_cluster
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 @include_block fa_vs_common
 @include_block fa_mc_vs
 void main() {
     fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
-    gl_Position = fa_light_vp * (FA_INST_MODEL * vec4(fa_mc_position, 1.0));
+    vec4 world = FA_INST_MODEL * vec4(fa_mc_position, 1.0);
+    world.xyz += fa_wind_offset(FA_INST_MODEL, fa_mc_position);
+    gl_Position = fa_light_vp * world;
 }
 @end
 
@@ -70,6 +76,8 @@ void main() {
 
 @vs prepass_vs_cluster
 #define FA_PREPASS_VS
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 @include_block fa_vs_common
 @include_block fa_mc_vs
 @include_block fa_extra_attrs
@@ -90,6 +98,8 @@ void main() {
 
 // The debug views "clusters" and "clusterLevels": each cluster, or each level, in a colour of its own.
 @vs color_vs_cluster
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 @include_block fa_vs_common
 @include_block fa_mc_vs
 out vec4 fa_mc_out;
@@ -118,7 +128,9 @@ void main() {
                 fa_mc_out = vec4(0.9, 0.1, 0.1, 1.0);
         }
     }
-    gl_Position = fa_view_proj * (FA_INST_MODEL * vec4(fa_mc_position, 1.0));
+    vec4 world = FA_INST_MODEL * vec4(fa_mc_position, 1.0);
+    world.xyz += fa_wind_offset(FA_INST_MODEL, fa_mc_position);
+    gl_Position = fa_view_proj * world;
 }
 @end
 
