@@ -837,6 +837,13 @@ void Editor::declare_world_map_view(toolui::Ui& ui, InspectorHost& host) {
     const double fit = static_cast<double>(std::min(width, height)) / static_cast<double>(mapSize);
 
     // What is under the pointer: before the canvas, which draws the ring there.
+    // A press on the map leaves the keyboard on it (Escape takes a stroke back, the brackets change the brush): the
+    // Inspector itself takes none.
+    toolui::NodeDesc keys;
+    keys.kind = "mapKeys";
+    keys.input.keepsKeyboard = true;
+    keys.layout.shrink = 0.0f;
+    ui.open("view-keys", keys);
     const std::string node = ui.child_id("view");
     {
         const toolui::Response response = ui.response(node);
@@ -969,6 +976,7 @@ void Editor::declare_world_map_view(toolui::Ui& ui, InspectorHost& host) {
     };
     mark("wm:view", "view");
     const toolui::CanvasViewResult result = toolui::canvas_view(ui, "view", p);
+    ui.close();
     if (result.viewChanged) W.fitted = false;
     if (result.size.x > 0.0f && std::fabs(result.size.x - W.viewWidth) > 0.5f) {
         W.viewWidth = result.size.x;  // the height follows the width

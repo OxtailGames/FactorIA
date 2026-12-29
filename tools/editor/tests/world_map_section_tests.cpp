@@ -330,6 +330,33 @@ TEST_CASE("world map section: a build is cancelled, and another selection or Pla
     rig.ed->play_ = PlayState::Edit;
 }
 
+TEST_CASE("world map section: a press on the map leaves the keys on it: Escape takes the stroke back") {
+    Rig rig;
+    rig.height = 2200;  // the whole map is in sight: the press is on its middle
+    rig.ed->selection_.set({"ground"}, "ground");
+    REQUIRE(rig.ed->open_level_section("worldMap"));
+    rig.create_map();
+    rig.finish();
+    REQUIRE_MESSAGE(rig.has("wm:view"), "the map");
+    const Vec2 p = rig.ed->atWidgets_["wm:view"];
+    (void)rig.ui().feed(toolui::InputEvent::move(p.x, p.y, 1.0));
+    rig.frame();
+    (void)rig.ui().feed(toolui::InputEvent::down(p.x, p.y, 1.0, toolui::PointerButton::Primary));
+    rig.frame();
+    CHECK(rig.map().stroke.active());
+    const float radius = rig.map().brush.radius;
+    (void)rig.ui().feed(toolui::InputEvent::key_down(toolui::UiKey::RightBracket));
+    (void)rig.ui().feed(toolui::InputEvent::key_up(toolui::UiKey::RightBracket));
+    rig.frame();
+    CHECK(rig.map().brush.radius > radius);
+    (void)rig.ui().feed(toolui::InputEvent::key_down(toolui::UiKey::Escape));
+    (void)rig.ui().feed(toolui::InputEvent::key_up(toolui::UiKey::Escape));
+    rig.frame();
+    CHECK_FALSE(rig.map().stroke.active());
+    (void)rig.ui().feed(toolui::InputEvent::up(p.x, p.y, 1.0, toolui::PointerButton::Primary));
+    rig.finish();
+}
+
 TEST_CASE("world map section: an answer that closes the map frees no picture that the same frame draws") {
     constexpr std::uint32_t kFirst = 1000;
     std::uint32_t last = kFirst;

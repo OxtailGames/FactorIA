@@ -20,7 +20,7 @@ constexpr float kSliderMin = 110.0f, kSliderMax = 360.0f, kPopupSlider = 280.0f;
 constexpr float kBarHeight = 22.0f, kBarInset = 8.0f, kWhenWidth = 56.0f;
 constexpr float kCompactBelow = 420.0f;  // the room under which the toolbar has one button instead of the bar
 
-// The id of a node, as at_track_node takes it.
+// The id of a node, as timebar_note takes it.
 std::string id_of(toolui::Ui& ui, toolui::NodeIndex node) { return std::string(ui.node(node).id); }
 
 }  // namespace
@@ -131,6 +131,21 @@ void Editor::timebar_keep_moment() {
 // ------------------------------------------------------------------------------------------
 // Declaring
 
+void Editor::timebar_note(std::string name, std::string node, std::optional<Rect> px) {
+    if (at_recording()) timebarNodes_.push_back({std::move(name), std::move(node), px});
+}
+
+// After the build: during it a node has no rectangle yet.
+void Editor::track_timebar() {
+    for (const TimebarNode& noted : timebarNodes_) {
+        if (noted.px)
+            at_track_rect(noted.name, *noted.px, noted.node);
+        else
+            at_track_node(noted.name, noted.node);
+    }
+    timebarNodes_.clear();
+}
+
 const TimebarModel::Figures& Editor::timebar_figures() {
     const std::vector<TimebarMark>& marks = timebar_.marks();
     TimebarModel::Figures& out = timebarFigures_;
@@ -157,7 +172,7 @@ void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
         off.layout.minWidth = kSliderMin;
         off.layout.maxWidth = kSliderMax;
         const toolui::WidgetResult shown = toolui::label(ui, "why", off);
-        at_track_node("timebar:why", id_of(ui, shown.node));
+        timebar_note("timebar:why", id_of(ui, shown.node));
         return;
     }
 
@@ -289,16 +304,16 @@ void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
         point.placed = toolui::Placed{Vec2{(static_cast<float>(x_of(m.at))) / s - 4.0f, 0.0f}, 1.0f};
         const toolui::NodeIndex pointed = ui.open(markKey, point);
         ui.close();
-        if (at_recording()) at_track_node("timebar:mark:" + m.name, id_of(ui, pointed));
+        if (at_recording()) timebar_note("timebar:mark:" + m.name, id_of(ui, pointed));
     }
     ui.close();
     if (!at_recording()) return;
-    at_track_node("timebar:bar", id_of(ui, node));
+    timebar_note("timebar:bar", id_of(ui, node));
     // Its two ends and its middle: where a script drags from and to.
     const Rect now = ui.last_rect(id);
     const float mid = now.y + now.h * 0.5f;
     const auto point = [&](const char* name, float px) {
-        at_track_rect(name, Rect{now.x + px - 1.0f, mid - 1.0f, 2.0f, 2.0f}, id);
+        timebar_note(name, id, Rect{now.x + px - 1.0f, mid - 1.0f, 2.0f, 2.0f});
     };
     point("timebar:oldest", x0);
     point("timebar:middle", (x0 + x1) * 0.5f);
@@ -319,7 +334,7 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
         toolui::ButtonProps props;
         props.name = name;
         const toolui::ToggleResult r = toolui::button(ui, key, props);
-        if (!track.empty()) at_track_node(track, id_of(ui, r.node));
+        if (!track.empty()) timebar_note(track, id_of(ui, r.node));
         return r.clicked;
     };
     if (timebarRename_ == m.name) {
@@ -331,7 +346,7 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
         field.reportsEdits = false;
         const toolui::TextFieldResult typed = toolui::text_field(ui, "name", field);
         if (typed.changed || typed.committed || typed.submitted) timebarRenameText_ = typed.value;
-        at_track_node(tag + "rename-text", id_of(ui, typed.node));
+        timebar_note(tag + "rename-text", id_of(ui, typed.node));
         const bool ok = press("ok", "editor.app.time.ok"_k, tag + "rename-ok");
         if (press("cancel", "editor.app.cancel"_k, tag + "rename-cancel")) timebarRename_.clear(), ui.invalidate();
         if ((typed.submitted || ok) && !timebarRename_.empty()) {
@@ -410,7 +425,7 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
             keep.name = "editor.app.time.keep"_k;
             keep.tooltip = "editor.app.time.keepTip"_k;
             const toolui::ToggleResult r = toolui::button(ui, "keep", keep);
-            at_track_node("timebar:keep", id_of(ui, r.node));
+            timebar_note("timebar:keep", id_of(ui, r.node));
             if (r.clicked) timebar_keep_moment(), ui.invalidate();
             toolui::Layout across;
             across.direction = toolui::Direction::Row;
@@ -445,7 +460,7 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
         keepPast.name = "editor.app.time.keepPast"_k;
         keepPast.value = timebarPrefs_.keep ? toolui::CheckState::On : toolui::CheckState::Off;
         const toolui::CheckResult kept = toolui::checkbox(ui, "keep-past", keepPast);
-        at_track_node("timebar:keep-past", id_of(ui, kept.node));
+        timebar_note("timebar:keep-past", id_of(ui, kept.node));
         if (kept.changed) timebarPrefs_.keep = kept.checked, ui.invalidate();
         const auto number = [&](std::string_view key, const toolui::Text& name, double& value, double lo, double hi,
                                 const char* track) {
@@ -463,7 +478,7 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
             field.layout.width = 100.0f;
             field.reportsEdits = false;
             const toolui::NumberFieldResult r = toolui::number_field(ui, key, field);
-            at_track_node(track, id_of(ui, r.node));
+            timebar_note(track, id_of(ui, r.node));
             toolui::LabelProps says;
             says.text = name;
             toolui::label(ui, "name", says);
@@ -512,7 +527,7 @@ void Editor::declare_timebar(toolui::Ui& ui) {
         props.layout.shrink = 0.0f;
         const toolui::ToggleResult r = toolui::button(ui, key, props);
         anchor = id_of(ui, r.node);
-        at_track_node(track, anchor);
+        timebar_note(track, anchor);
         if (r.clicked) timebarPopup_ = !timebarPopup_, ui.invalidate();
     };
     if (compact) {
@@ -526,7 +541,7 @@ void Editor::declare_timebar(toolui::Ui& ui) {
         keep.tooltip = "editor.app.time.keepTip"_k;
         keep.layout.shrink = 0.0f;
         const toolui::ToggleResult r = toolui::button(ui, "keep", keep);
-        at_track_node("timebar:keep", id_of(ui, r.node));
+        timebar_note("timebar:keep", id_of(ui, r.node));
         if (r.clicked) timebar_keep_moment(), ui.invalidate();
         declare_timebar_slider(ui, 0.0f);
         toolui::LabelProps when;

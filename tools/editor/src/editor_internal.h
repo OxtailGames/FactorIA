@@ -427,6 +427,9 @@ public:
     // What the bar's list and tooltips say in numbers. While the game runs they change at every step: they are said
     // again ten times a second.
     const TimebarModel::Figures& timebar_figures();
+    // What the autotest and editor.ui name: noted by the build, recorded by track_timebar() once it has been laid out.
+    void timebar_note(std::string name, std::string node, std::optional<Rect> px = std::nullopt);
+    void track_timebar();
     void declare_timebar(toolui::Ui& ui);
     void declare_timebar_slider(toolui::Ui& ui, float width);  // 0: the room there is
     void declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bool withBar);
@@ -2214,6 +2217,11 @@ public:
     std::string timebarMenu_;  // the moment whose right click menu is open
     Vec2 timebarMenuAt_{};     // framebuffer px
     bool timebarPopup_ = false;
+    struct TimebarNode {
+        std::string name, node;
+        std::optional<Rect> px;  // a place inside the node, in framebuffer pixels
+    };
+    std::vector<TimebarNode> timebarNodes_;
     // The bar's picture, drawn again only when what it shows changes.
     std::shared_ptr<const toolui::Canvas> timebarPicture_;
     std::uint64_t timebarPictureOf_ = 0;

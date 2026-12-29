@@ -2967,6 +2967,7 @@ void Editor::build_ui(int width, int height) {
         shell_->end(flags);
         track_main_menu();
         track_app_dialogs();
+        track_timebar();
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())
