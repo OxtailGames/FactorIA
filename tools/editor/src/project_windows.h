@@ -138,8 +138,8 @@ private:
     void start(Window& w);
     void close(Window& w);
     void log_mistakes(Window& w);
-    bool verified() const;           // the project is known to be trusted
-    std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
+    bool verified() const;                    // the project is known to be trusted
+    std::uint64_t revision() const;           // another one when a file of the project may have changed; never 0
     bool needs_allow(const Window& w) const;  // its file changed, and it asks for more than an agent gets
     void allow(Window& w);                    // the person's press on the bar
     void declare_allow(Window& w);

@@ -452,9 +452,9 @@ TEST_CASE("project windows: an import does not leave the project through a link,
     const std::filesystem::path base = made.value(), root = base / "project";
     std::filesystem::create_directories(root / "tools" / "windows");
     REQUIRE(fa::fs::write_text(fa::fs::path_to_utf8(base / "outside.js"), "export const word = 'outside';").ok());
-    REQUIRE(fa::fs::write_text(fa::fs::path_to_utf8(root / "tools" / "windows" / "lib.js"),
-                               "export const word = 'inside';")
-                .ok());
+    REQUIRE(
+        fa::fs::write_text(fa::fs::path_to_utf8(root / "tools" / "windows" / "lib.js"), "export const word = 'inside';")
+            .ok());
     const char* text = "import { word } from './lib.js';\n"
                        "export default { view() { return { kind: 'text', id: 't', props: { text: word } }; } };";
     const auto run = [&](std::shared_ptr<const std::map<std::string, std::string>> modules) {

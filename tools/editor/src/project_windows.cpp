@@ -31,7 +31,7 @@ constexpr std::uintmax_t kMaxWindowFile = std::uintmax_t(1) << 20;
 constexpr std::uintmax_t kMaxUndoBytes = std::uintmax_t(4) << 20;
 constexpr std::size_t kMaxUndoFiles = 256;
 constexpr std::size_t kMaxImports = 64;  // files one window imports, all of them
-constexpr double kStillWorking = 0.5;                               // seconds before the window says so
+constexpr double kStillWorking = 0.5;    // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
 
@@ -621,14 +621,12 @@ void ProjectWindows::declare_allow(Window& w) {
     for (const std::string& name : w.asks.missing_from(capability_sets::agent()).names()) {
         const bool outside = name == capability_name(Capability::WriteAnywhere);
         const bool publish = name == capability_name(Capability::Publish);
-        en += std::string(en.empty() ? "" : ", ") +
-              (outside   ? "write files outside the project"
-               : publish ? "publish or upload builds"
-                         : name.c_str());
-        es += std::string(es.empty() ? "" : ", ") +
-              (outside   ? "escribir archivos fuera del proyecto"
-               : publish ? "publicar o subir builds"
-                         : name.c_str());
+        en += std::string(en.empty() ? "" : ", ") + (outside   ? "write files outside the project"
+                                                     : publish ? "publish or upload builds"
+                                                               : name.c_str());
+        es += std::string(es.empty() ? "" : ", ") + (outside   ? "escribir archivos fuera del proyecto"
+                                                     : publish ? "publicar o subir builds"
+                                                               : name.c_str());
     }
     toolui::LabelProps says;
     says.text = toolui::Text::localized(Json{

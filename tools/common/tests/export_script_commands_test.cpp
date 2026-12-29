@@ -284,7 +284,8 @@ TEST_CASE("export: no example game of this repository calls a command its player
 
 TEST_CASE("export: a window of the project is not read as a tool, however its folder is written") {
     testing::TempDir tmp;
-    testing::write_all(tmp.path / "tools" / "Windows" / "notes.js", "export default { name: 'notes', title: 'Notes' };");
+    testing::write_all(tmp.path / "tools" / "Windows" / "notes.js",
+                       "export default { name: 'notes', title: 'Notes' };");
     testing::write_all(tmp.path / "tools" / "real.js", "export default { name: 'real', run() {} };");
     const auto commands = tool_commands(tmp.path);
     CHECK(commands.contains("real"));

@@ -231,7 +231,7 @@ struct WindowRuntime::Shared {
     std::mutex mutex;
     std::condition_variable cv, idleCv;
     std::deque<Message> queue;
-    bool running = false;  // a message
+    bool running = false;        // a message
     bool runningCommit = false;  // ...which is a "commit"
     bool saidDropped = false;    // the log was told of events not run since the last load
     std::string path;            // of the file, for that line
@@ -1097,7 +1097,8 @@ bool word_char(char c) {
 
 std::optional<std::string> window_import_path(std::string_view base, std::string_view spec) {
     if (!spec.starts_with("./") && !spec.starts_with("../")) return std::nullopt;
-    const std::filesystem::path path = (fs::path_from_utf8(base).parent_path() / fs::path_from_utf8(spec)).lexically_normal();
+    const std::filesystem::path path =
+        (fs::path_from_utf8(base).parent_path() / fs::path_from_utf8(spec)).lexically_normal();
     const std::string rel = fs::path_to_utf8(path);
     if (rel.empty() || rel.starts_with("..") || path.is_absolute()) return std::nullopt;
     return rel;

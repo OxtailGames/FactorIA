@@ -1712,11 +1712,11 @@ public:
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
     std::uint64_t waitingGroup_ = 0;  // the group of the move being undone or redone: the rest follows it
-    bool deferMove_ = false;         // the assets.move being called only starts its job
-    bool replayingHistory_ = false;  // undo or redo is running commands
-    void declare_files_panel();      // the toolkit's panel, in its room in the dock
-    void declare_files_dialogs();    // "Delete file?" and an art action: over the whole window, after the dock
-    void track_files();              // the autotest's and the agents' handles on it, once the frame is built
+    bool deferMove_ = false;          // the assets.move being called only starts its job
+    bool replayingHistory_ = false;   // undo or redo is running commands
+    void declare_files_panel();       // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();     // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();               // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
@@ -3154,7 +3154,7 @@ public:
     bool agentPressInTest_ = false;
     std::optional<CapabilitySet> heldCaps_;  // inside agent_held: that caller's set...
     std::string heldRun_;                    // ...and the chat of its run ("" = none)
-    void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
+    void agent_build_ui();                   // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
     void agent_reap();  // answers the calls given up
