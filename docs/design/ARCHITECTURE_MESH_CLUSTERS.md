@@ -304,7 +304,7 @@ With `meshClusters` on and ray tracing on, a clustered model is traced as a coar
 proxy* (`ray_proxy.{h,cpp}`, held by `RtScene`), with or without `gpuDriven`. The cut is read from the pages of the
 file, never from what the GPU holds, so it does not change while pages stream. A job makes it the first time the model
 is traced (it reads the pages, chooses the cut and lays out the vertices); the render thread only uploads it, at most
-8 MiB a frame (`kRayProxyUploadBytes`; one model at least). Until then the model is traced whole if its whole structure
+1 MiB a frame (`kRayProxyUploadBytes`; one model at least). Until then the model is traced whole if its whole structure
 is already built, and otherwise not at all, like a mesh that still loads; `Renderer::clusters_loading()` says so. The
 proxy is kept until the model is released or `meshClusterRayDetail` changes, also while the path tracer is on. A model
 loaded again meanwhile drops the late result.

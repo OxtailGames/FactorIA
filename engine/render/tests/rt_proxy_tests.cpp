@@ -30,7 +30,7 @@ namespace {
 constexpr int kCells = 200;  // 80,000 triangles: four times what its proxy may hold
 
 // A floor of 12 x 12 m with bumps of `bump` metres, as a glTF with its cluster file; returns the asset's path.
-std::string write_floor(float bump = 0.01f) {
+std::string write_floor(float bump = 0.01f, const std::string& name = "rp_floor") {
     std::vector<float> pos, nrm;
     std::vector<std::uint32_t> indices;
     for (int z = 0; z <= kCells; ++z)
@@ -73,11 +73,11 @@ std::string write_floor(float bump = 0.01f) {
                                                                       {"metallicFactor", 0},
                                                                       {"roughnessFactor", 0.9}}}}})},
         {"meshes", Json::array({Json{{"primitives", Json::array({primitive})}}})},
-        {"buffers", Json::array({Json{{"byteLength", bin.size()}, {"uri", "rp_floor.bin"}}})},
+        {"buffers", Json::array({Json{{"byteLength", bin.size()}, {"uri", name + ".bin"}}})},
         {"bufferViews", views},
         {"accessors", accessors}};
-    const std::string path = "assets/rp_floor.gltf";
-    REQUIRE(fs::write_text("assets/rp_floor.bin", bin).ok());
+    const std::string path = "assets/" + name + ".gltf";
+    REQUIRE(fs::write_text("assets/" + name + ".bin", bin).ok());
     REQUIRE(fs::write_text(path, gltf.dump()).ok());
     auto made = clusters::cluster_model(path, clusters::Mode::On, ImportLimits{});
     REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
@@ -385,6 +385,33 @@ TEST_CASE("ray proxies: the cut is made on the job threads, and a model waits fo
     CHECK(meanwhile.instances == 3);
     CHECK(g.renderer.clusters_loading());
     CHECK(settled().proxyInstances == 1);
+}
+
+TEST_CASE("ray proxies: what one frame uploads of the cuts is bounded") {
+    Gfx g;
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!RendererTestAccess::device(g.renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    // No job threads: the three cuts are made in the frame that asks, and are all there for the next one to upload.
+    World w;
+    build_scene(w, write_floor());
+    for (const char* name : {"rp_second", "rp_third"}) {
+        const Entity e = make(w, name, {0, -1, 0});
+        w.add<MeshRenderer>(e).mesh = write_floor(0.01f, name);
+    }
+    g.renderer.set_ray_tracing(hard_rays());
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    const auto proxied = [&] {
+        g.render(w);
+        return RendererTestAccess::rt_scene(g.renderer)->stats().proxyInstances;
+    };
+    CHECK(proxied() == 0);
+    CHECK(proxied() == 2);  // the second starts under the budget, the third would be over it
+    CHECK(g.renderer.clusters_loading());
+    CHECK(proxied() == 3);
+    CHECK_FALSE(g.renderer.clusters_loading());
 }
 
 TEST_CASE("ray proxies: a model whose cluster file was bad gets its cut when the file changes") {

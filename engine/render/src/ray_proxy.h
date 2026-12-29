@@ -31,7 +31,7 @@ inline constexpr float kRayProxyMaxError = 0.05f;
 // a ray is lifted off the surface it leaves (past it a contact shows).
 inline constexpr float kRayProxyMaxWorldError = 0.1f;
 // What one frame uploads of the proxies jobs have made (the first one whatever its size).
-inline constexpr std::size_t kRayProxyUploadBytes = std::size_t(8) << 20;
+inline constexpr std::size_t kRayProxyUploadBytes = std::size_t(1) << 20;
 
 // The smallest error whose cut holds at most `budget` triangles; `maxError` when no smaller one does. Cluster c is in the
 // cut of error t when its own error is at most t and the error of the group that replaces it is above t, as on the GPU.
