@@ -319,19 +319,24 @@ void Shell::begin(int width, int height, float scale, float top, const std::func
 void Shell::declare_dock() {
     toolui::DockProps props;
     props.layout.grow = 1.0f;
+    props.unsaved = unsavedTab_;
     props.body = [this](const toolui::PanelTab& tab) {
         const std::size_t i = shell_panel_index(tab.panel);
         if (i >= kShellPanels) {
             const auto found = runTimeBodies_.find(tab.panel);
-            if (found == runTimeBodies_.end()) return;
+            const auto ofFile = fileBodies_.find(tab.panel);
+            if (found == runTimeBodies_.end() && ofFile == fileBodies_.end()) return;
             toolui::NodeDesc area;
-            area.name = toolui::Text::literal(found->first);
+            area.name = toolui::Text::literal(ofFile != fileBodies_.end() ? tab.file : found->first);
             area.kind = "panelBody";
             area.layout.grow = 1.0f;
             area.layout.minWidth = area.layout.minHeight = 0.0f;
             area.input.keepsKeyboard = true;
             ui_.open("area", area);
-            found->second();
+            if (ofFile != fileBodies_.end())
+                ofFile->second(tab.file);
+            else
+                found->second();
             ui_.close();
             return;
         }
@@ -361,6 +366,17 @@ void Shell::declare_dock() {
         ui_.close();
     };
     const toolui::DockResult r = toolui::dock(ui_, "dock", layout(), panels_, props);
+    if (r.refused) {
+        refusedClose_ = r.refused;
+        ui_.invalidate();  // the question is declared after the dock
+    }
+    if (!r.focusedPanel.empty()) {
+        if (fileBodies_.contains(r.focusedPanel))
+            focusedFile_ = toolui::PanelTab{r.focusedPanel, r.focusedFile};
+        else
+            focusedFile_.reset();
+    }
+    if (focusedFile_ && !layout().contains(focusedFile_->panel, focusedFile_->file)) focusedFile_.reset();
     if (r.focusedPanel != dockFocus_) {
         dockFocus_ = r.focusedPanel;
         // A tab picked in the dock takes the keyboard to its panel. The view's own header (the buttons over the scene)
@@ -390,10 +406,24 @@ void Shell::set_run_time_panel(toolui::PanelDef def, std::function<void()> body)
 }
 
 void Shell::drop_run_time_panel(std::string_view id) {
-    const auto found = runTimeBodies_.find(id);
-    if (found == runTimeBodies_.end() || layout().contains(id)) return;
-    runTimeBodies_.erase(found);
+    const bool there = runTimeBodies_.contains(id) || fileBodies_.contains(id);
+    if (!there || layout().contains(id)) return;
+    if (const auto found = runTimeBodies_.find(id); found != runTimeBodies_.end()) runTimeBodies_.erase(found);
+    if (const auto found = fileBodies_.find(id); found != fileBodies_.end()) fileBodies_.erase(found);
     panels_.remove(id);
+}
+
+void Shell::set_file_panel(toolui::PanelDef def, std::function<void(const std::string&)> body) {
+    const std::string id = def.id;
+    if (shell_panel_index(id) < kShellPanels) return;
+    if (const Result<void> set = panels_.set(std::move(def)); !set) return;
+    fileBodies_[id] = std::move(body);
+}
+
+void Shell::open_file_panel(std::string_view id, const std::string& file) {
+    layout().open(panels_, id, file);
+    layout().activate(id, file);
+    ui_.invalidate();
 }
 
 bool Shell::take_keys(std::string_view id) {

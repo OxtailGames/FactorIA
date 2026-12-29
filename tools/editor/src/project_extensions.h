@@ -4,6 +4,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,11 @@ struct ExtensionHead {
 // The head of a file of tools/inspector (`control`) or tools/actions. A script a `for` names is checked by the caller
 // (script_exists), which has the project's folder.
 ExtensionHead scan_extension_head(const std::string& source, bool control);
+
+// The properties of the `export default {` of a file whose names are in `wanted`, read without running it:
+// {name: value}. `computed` gets the names of those written as something else than a literal. False: no such object.
+bool scan_literal_properties(const std::string& source, std::span<const std::string_view> wanted, Json& out,
+                             std::string& computed);
 
 // What a `for` or `when` names, as the engine writes its mistakes ("... did you mean ...?").
 ControlTarget parse_control_target(std::string_view text, std::string& problem);

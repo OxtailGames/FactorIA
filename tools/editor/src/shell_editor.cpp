@@ -97,6 +97,9 @@ void Editor::build_shell() {
     apply_interface();
     keep_log_history();  // as the person's file says
     shell_->set_view_header([this] { declare_view_header(); });
+    shell_->set_unsaved_tabs([this](const toolui::PanelTab& tab) {
+        return projectWindows_ && tab.panel.starts_with(kEditorPanelPrefix) && projectWindows_->has_unsaved(tab.file);
+    });
     shell_->set_panel_body("hierarchy", [this] { declare_hierarchy_panel(); });
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });

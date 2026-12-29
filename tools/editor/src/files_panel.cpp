@@ -431,6 +431,21 @@ void Editor::declare_files_panel() {
         if (toolui::button(ui, "regenerate", again).clicked)
             regenerate_assets(canSel ? Json::object({{"path", pb.selected}}) : Json::object({{"stale", true}}));
 
+        // A new file of a project's own editor, in the folder shown.
+        if (projectWindows_ && !projectWindows_->new_files().empty()) {
+            toolui::ButtonProps fresh;
+            fresh.name = toolui::Text::localized(Json{{"en", "New"}, {"es", "Nuevo"}});
+            fresh.icon = toolui::Icon::Add;
+            note("proj:new", ui.child_id("new"));
+            const std::string newId = ui.child_id("new");
+            if (toolui::button(ui, "new", fresh).clicked) {
+                panel.menu = new_file_items(q.folder);
+                panel.menuAt = {};
+                panel.menuAt.rect = ui.last_rect(newId);
+                panel.menuKeyboard = false;
+            }
+        }
+
         if (panel.typesRevision != file_kinds_revision() + 1) {
             panel.typesRevision = file_kinds_revision() + 1;
             panel.types.clear();
@@ -497,6 +512,12 @@ void Editor::declare_files_panel() {
     const std::string meaningQuery(trim(q.search));
     const bool meaningOn = pb.byMeaning && !meaningQuery.empty();
 
+    static const std::set<std::string, std::less<>> kNoMarks;
+    const std::set<std::string, std::less<>>& marks = projectWindows_ ? projectWindows_->unsaved_files() : kNoMarks;
+    if (panel.rows.unsaved != marks) {
+        panel.rows.unsaved = marks;
+        ++panel.rows.changes;
+    }
     panel.rows.answer(meaningOn);  // only when the read or the question changed
     std::string hitsFor = pb.meaningKey + (pb.meaningReady ? "+" : "-");
     if (hitsFor != panel.hitsFor) {
@@ -773,6 +794,8 @@ void Editor::declare_files_panel() {
         open_menu(gridId, *files.context);
     } else if (folders.context && !folders.context->empty() && panel.folders.can_rename(*folders.context)) {
         panel.menu = {rename_menu_item(*folders.context, true)};
+        std::vector<menus::Item> fresh = new_file_items(*folders.context);
+        std::move(fresh.begin(), fresh.end(), std::back_inserter(panel.menu));
         open_menu(treeId, *folders.context);
     }
     if (!panel.menu.empty()) {
@@ -792,6 +815,23 @@ void Editor::declare_files_panel() {
     }
     panel.thumbs.end_build();                  // tiles that no longer show (a grid left out, a folder left) let go
     if (panel.thumbs.pump()) ui.invalidate();  // what this build asked for is read now, not a frame later
+}
+
+std::vector<menus::Item> Editor::new_file_items(const std::string& folder) {
+    std::vector<menus::Item> out;
+    if (!projectWindows_) return out;
+    const std::string into = folder == kRootFolder ? std::string() : folder;
+    for (const auto& [editor, kind] : projectWindows_->new_files()) {
+        menus::Item item = files_item("", "New " + kind, [this, name = editor, into] {
+            if (!projectWindows_) return;
+            if (const std::string refused = projectWindows_->create_file(name, into); !refused.empty())
+                notify(refused, 2);
+            shell_->ui().invalidate();
+        });
+        item.key = item.atName = "proj:new:" + editor;
+        out.push_back(std::move(item));
+    }
+    return out;
 }
 
 menus::Item Editor::rename_menu_item(const std::string& key, bool folder) {

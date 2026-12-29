@@ -66,6 +66,10 @@ public:
     bool valid() const { return state_ != nullptr; }
     bool running() const { return state_ && !state_->done.load(std::memory_order_acquire); }
     bool ready() const { return state_ && state_->done.load(std::memory_order_acquire); }
+    // Until the run in flight ends: for what must be done before going on (a file being written at close).
+    void wait() const {
+        while (running()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     // The finished result (ready() is true); the handle is empty afterwards.
     Result take() {
         if (!state_) return Result{};

@@ -110,6 +110,9 @@ void Editor::check_asset_move(const AssetMove& move) {
         }
     }
     if (has_unsaved_dialogue() && touches(dialogue_.model.path())) unsaved("dialogue", dialogue_.model.path());
+    if (projectWindows_)
+        for (const ProjectWindows::DirtyTab& tab : projectWindows_->dirty_tabs())
+            if (touches(tab.file)) unsaved("file", tab.file);
     if (has_unsaved_world_map() && touches(worldMap_.openPath)) unsaved("world map", worldMap_.openPath);
     if (graph_ && graph_->dirty() && touches(graph_->path())) unsaved("graph material", graph_->path());
     const bool platformDirty = platformSettings_.loaded() && platformSettings_.dirty();
@@ -137,6 +140,7 @@ void Editor::check_asset_move(const AssetMove& move) {
 // What the editor itself holds by path, once the files are written.
 void Editor::follow_moved_documents(const AssetMove& move) {
     const auto to = [&](const std::string& path) { return now_at(move, path); };
+    if (projectWindows_) projectWindows_->follow_moved(to);  // the tabs of a project's file editors
     if (const std::string now = to(scenePath_); !now.empty()) {
         scenePath_ = now;
         world().set_scene_path(now);

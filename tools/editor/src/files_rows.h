@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,7 @@ public:
     std::vector<std::uint32_t> shown;  // into the listing's files
     std::vector<std::uint32_t> row;    // of each file of the listing, or kNone
     std::uint64_t changes = 0;
+    std::set<std::string, std::less<>> unsaved;  // files with changes open in a project's editors
 
     static constexpr std::uint32_t kNone = ~std::uint32_t(0);
 

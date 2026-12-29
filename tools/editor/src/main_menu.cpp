@@ -2,6 +2,7 @@
 // the system menu bar on macOS (native_menu_apple.mm), a bar of the window elsewhere (menu_bar.cpp). See menu_model.h.
 #include "fa/core/engine_version.h"
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "menu_bar.h"
 #include "fa/core/build_info.h"
 #include "fa/tooling/docs.h"
@@ -134,11 +135,14 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- Edit
     std::vector<Item> edit;
-    Item undoItem = menu::action("Undo", [this] { undo(); }, editing && !undo_.empty());
+    // A tab of a project's file editor that has the keyboard answers for its own document.
+    const std::optional<bool> fileUndo = projectWindows_ ? projectWindows_->focused_can_undo(false) : std::nullopt;
+    const std::optional<bool> fileRedo = projectWindows_ ? projectWindows_->focused_can_undo(true) : std::nullopt;
+    Item undoItem = menu::action("Undo", [this] { undo(); }, fileUndo ? *fileUndo : editing && !undo_.empty());
     undoItem.shortcut = "Ctrl+Z";
     undoItem.yieldsToText = true;
     edit.push_back(with(std::move(undoItem), "menu:undo"));
-    Item redoItem = menu::action("Redo", [this] { redo(); }, editing && !redo_.empty());
+    Item redoItem = menu::action("Redo", [this] { redo(); }, fileRedo ? *fileRedo : editing && !redo_.empty());
     redoItem.shortcut = "Ctrl+Y";
     redoItem.macShortcut = "Ctrl+Shift+Z";  // the Mac's redo
     redoItem.yieldsToText = true;

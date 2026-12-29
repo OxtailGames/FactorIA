@@ -1788,6 +1788,7 @@ public:
     void track_files();               // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
+    std::vector<toolui::menus::Item> new_file_items(const std::string& folder);  // of the project's own editors
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
