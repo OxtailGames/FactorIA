@@ -1304,16 +1304,21 @@ public:
     // undo step.
     ModelPaintTool& model_paint_tool();      // makes it on first use
     void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
-    void draw_model_paint_controls(const std::string& doc);  // the Model paint window's
     // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
     // `watching` = the cursor is over it (or a drag that began there goes on).
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
     void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
     void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
-    // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity.
+    // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity,
+    // armed in its Model paint section.
     void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
-    void draw_scene_paint_panel();
-    bool scene_paint_active();  // the window is open and the selected entity can be painted (edit mode)
+    void scene_paint_target();
+    void set_scene_paint(bool armed);
+    bool scene_paint_stroking() const;
+    std::size_t scene_paint_shown();  // of what the section says
+    void declare_scene_paint_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void declare_scene_brush(toolui::Ui& ui, const std::string& document, InspectorHost& inspector);
+    bool scene_paint_active();  // the brush is armed and the selected entity can be painted (edit mode)
     bool scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
@@ -2304,7 +2309,7 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
+    bool showAnimation_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
     DressupUi dressup_;
     ProjectBrowser projBrowser_;

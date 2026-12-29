@@ -98,8 +98,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("voxel", kFile,
              "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
-    FA_ABOUT("scenePaint", kSelection,
-             "Paint on the selected model in the viewport, when its .glb was baked from a model document"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
 };
@@ -143,7 +141,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
-        {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
     }};
     return panels;

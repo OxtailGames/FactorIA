@@ -1,4 +1,4 @@
-// The Terrain, Foliage, Tilemap, Spline, Bone, Vehicle and Soft body sections of the Inspector built headless with a
+// The Terrain, Foliage, Tilemap, Spline, Bone, Vehicle, Soft body and Model paint sections of the Inspector built headless with a
 // fake host: a still one asks for no frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
 // view, picks by click and drag, zooms with Ctrl and the wheel and takes the height its grip is dragged to.
 #include <doctest.h>
@@ -25,6 +25,7 @@
 #include "foliage_section.h"
 #include "level_sections.h"
 #include "shell.h"
+#include "scene_paint_section.h"
 #include "soft_body_section.h"
 #include "spline_section.h"
 #include "terrain_section.h"
@@ -48,6 +49,8 @@ using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
 using fa::editor::FoliageUi;
+using fa::editor::ScenePaintHost;
+using fa::editor::ScenePaintSection;
 using fa::editor::SoftBodyHost;
 using fa::editor::SoftBodySection;
 using fa::editor::SoftBodyUi;
@@ -1107,6 +1110,60 @@ TEST_CASE("the Soft body section: still, it asks for no frame; Delete waits for 
     changed();
     CHECK(w.node("sb:playing"));
     CHECK_FALSE(w.node("sb:edit"));
+}
+
+TEST_CASE("the Model paint section: folded it asks for nothing; armed it shows the brush, still and whole at 240 px") {
+    Window w;
+    ScenePaintSection section;
+    ScenePaintHost host;
+    std::vector<bool> armed;
+    int controls = 0;
+    host.name = "a crate with a rather long name of its own, painted";
+    host.document = "assets/models/a_rather_long_folder_name/a_crate_of_many_planks.model.json";
+    host.notes = {{"texture", toolui::literal_text("MeshRenderer.texture is set and is drawn instead of the model's."),
+                   true}};
+    host.setArmed = [&](bool on) {
+        armed.push_back(on);
+        host.armed = on;
+    };
+    host.controls = [&](toolui::Ui&) { ++controls; };
+    host.named = w.named();
+    w.body = [&](toolui::Ui& ui) { section.declare(ui, host); };
+    w.settle();
+    CHECK(w.node("scenepaint:section"));
+    CHECK_FALSE(w.node("scenepaint:paint"));  // folded
+    CHECK(w.still());
+
+    section.open();
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("scenepaint:target"));
+    CHECK(controls == 0);  // the brush's controls come with the arming
+    w.click("scenepaint:paint");
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(armed == std::vector<bool>{true});
+    CHECK(controls > 0);
+    CHECK(w.still());
+    w.width = 240.0f;
+    w.shell->ui().invalidate();
+    w.settle();
+    w.check_nothing_cut();
+
+    host.document.clear();
+    host.why = "Nothing made this mesh from a model document. Bake one with model.bake.";
+    w.names.clear();
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("scenepaint:why"));
+    w.check_nothing_cut();
+
+    host.playing = true;
+    w.names.clear();
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("scenepaint:playing"));
+    CHECK_FALSE(w.node("scenepaint:paint"));
 }
 
 namespace {

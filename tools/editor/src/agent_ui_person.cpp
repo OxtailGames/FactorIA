@@ -332,6 +332,7 @@ constexpr Rule kRules[] = {
     {"mod:overwrite", kReplace},
     {"mod:paint:remove", nullptr},
     {"mod:paint:remove_yes", kDelete},
+    {"mod:paint:stamp-over", kReplace},
     {"mod:reload", kDiscard},
     {"mod:remove", nullptr},
     {"mod:variants:overwrite", kReplace},

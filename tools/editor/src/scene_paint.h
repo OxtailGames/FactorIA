@@ -36,13 +36,13 @@ struct ScenePaintHit {
 std::optional<ScenePaintHit> raycast_painted(const PaintCanvas& canvas, const MeshData& mesh,
                                              const PaintPlacement& placement, Vec3 origin, Vec3 direction);
 
-// What the window says about the radius (metres of the model) on an entity with this world matrix; "" when the entity is
+// What the section says about the radius (metres of the model) on an entity with this world matrix; "" when the entity is
 // not scaled.
 std::string paint_radius_note(const Mat4& world, float radius);
 
 struct ScenePaintUi {
-    bool wasOpen = false, modelerWasPainting = false;
-    bool tabShown = false;  // the window is in front of the tabs it shares a place with: behind them the brush is off
+    bool armed = false;  // "Paint in the viewport" of the selected entity's section
+    bool wasArmed = false, modelerWasPainting = false;  // wasArmed: given up, a stroke may still be written
     // the target: the selected entity when it has a MeshRenderer ("" = none)
     std::string target, mesh, scene;
     std::string doc;  // the model document `mesh` was baked from ("" = `why` says why the brush is off)

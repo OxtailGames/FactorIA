@@ -42,7 +42,7 @@ struct ShellPanel {
     int width, height;  // what it asks for where it opens a new group, logical units
 };
 
-inline constexpr std::size_t kShellPanels = 25;
+inline constexpr std::size_t kShellPanels = 24;
 // In the order of the bits the ImGui editor kept (read_imgui_switches migrates them).
 const std::array<ShellPanel, kShellPanels>& shell_panels();
 // kShellPanels: none has that id (or that window).

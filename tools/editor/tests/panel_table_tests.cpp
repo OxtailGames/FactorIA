@@ -62,7 +62,6 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"profiler", kPublish},
     {"devices", kPublish},
     {"worldMap", "right panel, with the selection"},
-    {"scenePaint", "right panel, with the selection"},
     {"settings", kSettings},
     {"feedback", kHelp},
 };
@@ -107,6 +106,7 @@ const Loose kLoose[] = {
     {"Post-processing", "postfx_panel.cpp", "toolkit view", "right panel, with the selection"},
     {"Cells", "cells_panel.cpp", "toolkit view", "right panel, with the selection"},
     {"Level generator", "level_gen_panel.cpp", "toolkit view", "right panel, with the selection"},
+    {"Model paint", "scene_paint_section.cpp", "toolkit view", "right panel, with the selection"},
 };
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,

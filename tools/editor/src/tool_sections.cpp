@@ -49,6 +49,7 @@ const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries() {
         {"vehicle", "vehicle", "editor.vehicle.title"_k, "editor.vehicle.about"_k, toolui::Icon::Settings},
         {"softTool", "softbody", "editor.softbody.title"_k, "editor.softbody.about"_k, toolui::Icon::Entity},
         {"dressup", "dressup", "editor.dressup.title"_k, "editor.dressup.about"_k, toolui::Icon::Image},
+        {"scenePaint", "modelpaint", "editor.scenepaint.title"_k, "editor.scenepaint.about"_k, toolui::Icon::Image},
     }};
     return entries;
 }
@@ -65,6 +66,7 @@ bool Editor::tool_applies(ToolKind kind, Entity e) {
         case ToolKind::Bone: return bone_rig(e);
         case ToolKind::Vehicle: return !vehicle_of(e).is_null();
         case ToolKind::SoftBody: return world().has<SoftBody2D>(e);
+        case ToolKind::ScenePaint: return world().has<MeshRenderer>(e);
         // (and an entity that wears nothing yet, when the section was opened by name for it)
         case ToolKind::DressUp:
             return world().has<CharacterAppearance>(e) ||
@@ -83,6 +85,7 @@ bool Editor::tool_armed(ToolKind kind) const {
         case ToolKind::Vehicle: return false;
         case ToolKind::SoftBody: return softTool_.editing;
         case ToolKind::DressUp: return false;
+        case ToolKind::ScenePaint: return scenePaint_.armed;
     }
     return false;
 }
@@ -119,6 +122,10 @@ void Editor::disarm_tool(ToolKind kind) {
             softTool_.editing = false;
             break;
         case ToolKind::DressUp: break;
+        case ToolKind::ScenePaint:  // a stroke already let go is still written (scene_paint_tick)
+            if (scenePaint_.armed && modeler_.paint && modeler_.paint->stroking()) modeler_.paint->cancel();
+            scenePaint_.armed = false;
+            break;
     }
     if (toolSections_) toolSections_->armedFor[index_of(kind)].clear();
 }
@@ -145,7 +152,6 @@ std::uint32_t Editor::other_viewport_tools() {
     if (voxel_.toolMode != VoxelToolMode::Off) bits |= 1u;
     if (level_.toolMode != LevelToolMode::Off) bits |= 2u;
     if (worldmap_tool_active()) bits |= 4u;
-    if (scene_paint_active()) bits |= 8u;
     return bits;
 }
 
@@ -227,6 +233,7 @@ void Editor::cancel_strokes_on_focus_loss() {
     soft_tool_end_drag(true);
     bone_end_gesture(true);
     vehicle_tune_end(false);
+    if (scenePaint_.armed && modeler_.paint && modeler_.paint->stroking()) modeler_.paint->cancel();
 }
 
 void Editor::update_tool_sections() {
@@ -239,7 +246,8 @@ void Editor::update_tool_sections() {
     s.otherTools = others;
 
     const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
-                           spline_.drag.active || softTool_.drag.active || bone_.gesture.active;
+                           spline_.drag.active || softTool_.drag.active || bone_.gesture.active ||
+                           scene_paint_stroking();
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
@@ -271,12 +279,14 @@ void Editor::update_tool_sections() {
                 softTool_.selected = -1;
             else if (kind == ToolKind::Bone && !bone_.chain.empty())
                 bone_cancel_chain();  // the first Escape forgets the chain being drawn
+            else if (kind == ToolKind::ScenePaint && (modeler_.paintPicking || modeler_.paintPlacing))
+                modeler_.paintPicking = modeler_.paintPlacing = false;  // the first Escape lets go of the click
             else
                 disarm_tool(kind);
         }
     }
     s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
-                   spline_.drag.active || softTool_.drag.active || bone_.gesture.active;
+                   spline_.drag.active || softTool_.drag.active || bone_.gesture.active || scene_paint_stroking();
     note_foliage_instances();
     // A number of a point being typed or dragged ends with what it was for, and is one undo step however long it rests.
     if (spline_.typed.active) {
@@ -376,6 +386,7 @@ void Editor::update_tool_sections() {
         mix(shown, static_cast<std::size_t>(w.entity_revision(e)));
         mix(shown, static_cast<std::size_t>(files_revision()));
     }
+    mix(shown, scene_paint_shown());
     const bool changed = shown != s.shown;
     s.shown = shown;
 
@@ -418,6 +429,7 @@ bool Editor::open_tool_section(std::string_view id) {
         if (kind == ToolKind::Foliage) why = "Stop the game to paint foliage: the brush changes the scene.";
         if (kind == ToolKind::Spline) why = "Stop the game to edit the spline: the tool changes the scene.";
         if (kind == ToolKind::SoftBody) why = "Stop the game to edit the outline: the tool changes the scene.";
+        if (kind == ToolKind::ScenePaint) why = "Stop the game to paint: the brush is off while it runs.";
         notify(why, 1);
         return true;
     }
@@ -447,6 +459,7 @@ bool Editor::open_tool_section(std::string_view id) {
             case ToolKind::DressUp:
                 w.each<CharacterAppearance>([&](Entity e, CharacterAppearance&) { with.push_back(e); });
                 break;
+            case ToolKind::ScenePaint: w.each<MeshRenderer>([&](Entity e, MeshRenderer&) { with.push_back(e); }); break;
         }
         if (with.size() != 1) {
             const char* what = "a Tilemap component (a layer of a map). The tool paints the selected layer in "
@@ -468,6 +481,9 @@ bool Editor::open_tool_section(std::string_view id) {
                        "the viewport.";
             if (kind == ToolKind::DressUp)
                 what = "a CharacterAppearance component. To dress another entity, select it and open Dress-up again.";
+            if (kind == ToolKind::ScenePaint)
+                what = "a MeshRenderer whose .glb was baked from a model document (model.create, then model.bake). The "
+                       "brush works in the viewport on the selected model.";
             notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
             return true;
         }
@@ -500,6 +516,10 @@ bool Editor::open_tool_section(std::string_view id) {
         case ToolKind::SoftBody:
             s.softBody.open();
             set_soft_editing(true);
+            break;
+        case ToolKind::ScenePaint:
+            s.scenePaint.open();
+            set_scene_paint(true);
             break;
     }
     shell_->ui().invalidate();
@@ -542,7 +562,8 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
                          std::function<void(toolui::Ui&, InspectorHost&, const InspectorSelection&)> draw) {
         InspectorSection section;
         section.id = id;
-        section.order = -1;
+        // above the components; every mesh has the brush's, which goes after them
+        section.order = kind == ToolKind::ScenePaint ? 1 : -1;
         section.applies = [this, kind](const InspectorSelection& selection) {
             if (selection.ids.size() != 1 || !engine_) return false;
             const Entity e = world().find_by_id(selection.ids.front());
@@ -592,6 +613,9 @@ void Editor::add_tool_sections(InspectorDrawers& drawers) {
     });
     add("dressup", ToolKind::DressUp, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
         declare_dressup_section(ui, host, sel.ids.front(), sel.playing);
+    });
+    add("modelpaint", ToolKind::ScenePaint, [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& sel) {
+        declare_scene_paint_section(ui, host, sel.ids.front(), sel.playing);
     });
 }
 
