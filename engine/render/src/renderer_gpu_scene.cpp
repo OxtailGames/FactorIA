@@ -410,7 +410,7 @@ void GpuScene::log_box(const Vec3& lo, const Vec3& hi) {
 void GpuScene::set_sway(Variant& v) const {
     v.sway = 0.0f;
     v.swaying = false;
-    if (!v.windy || !v.mr->material.empty()) return;  // a material of its own is still in the wind
+    if (!v.windy || !v.mr->material.empty()) return;  // with a material of its own nothing sways
     float f[6];  // what the shader reads: strength, frequency, stiffness, scene, branch, leaf
     unpack_instance_wind(pack_instance_wind(*v.mr), f);
     const float lean = f[3] > 0.0f ? std::min(needs_.windSpeed * f[3] * 0.04f, 3.0f) : 0.0f;
@@ -438,7 +438,8 @@ void GpuScene::sync_sway() {
         std::uint64_t cell = 0;
         if (sways) {
             const auto at = [](float x) {
-                return std::uint32_t(std::int32_t(std::floor(std::clamp(x / kCell, -1.0e8f, 1.0e8f))));
+                const float c = std::floor(std::clamp(x / kCell, -1.0e8f, 1.0e8f));
+                return std::uint32_t(std::isfinite(c) ? std::int32_t(c) : 0);
             };
             cell = (std::uint64_t(at((slot.lo.x + slot.hi.x) * 0.5f)) << 32) | at((slot.lo.z + slot.hi.z) * 0.5f);
         }
