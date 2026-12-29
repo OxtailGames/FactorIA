@@ -10,6 +10,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "editor_internal.h"
@@ -52,7 +53,8 @@ struct Rig {
     std::unique_ptr<Editor> ed;
     ImGuiContext* imgui = nullptr;
     double clock = 10.0;
-    static constexpr int kWidth = 1500, kHeight = 2400;  // tall: every platform is in sight
+    int width = 1500;
+    static constexpr int kHeight = 2400;  // tall: every platform is in sight
     std::atomic<int> looks{0};
 
     explicit Rig(bool project = true) {
@@ -108,7 +110,7 @@ struct Rig {
         auto flags = ed->panel_flags();
         ed->shell_->sync(flags);
         ed->update_export_panel();
-        ed->shell_->begin(kWidth, kHeight, 1.0f, 0.0f);
+        ed->shell_->begin(width, kHeight, 1.0f, 0.0f);
         ed->shell_->declare_dock();
         ed->shell_->end(flags);
         if (ed->pendingFocus_) {  // as the editor's frame does: once the panel is in the layout
@@ -126,8 +128,21 @@ struct Rig {
         for (int i = 0; i < 8; ++i) frame();
     }
     bool still() {
-        const toolui::FrameNeed need = ui().next_frame(ui().now() + 100.0, {kWidth, kHeight, 1.0f});
+        const toolui::FrameNeed need = ui().next_frame(ui().now() + 100.0, {width, kHeight, 1.0f});
         return !need.build && !need.draw && need.wakeIn < 0.0;
+    }
+    // No node of the panel reaches past the sides of the window.
+    void check_fits() {
+        int seen = 0;
+        for (const toolui::Node& n : ui().nodes()) {
+            if (std::string_view(n.id).find("/panel/export/") == std::string_view::npos) continue;
+            if (!n.shown || n.rect.w <= 0.0f) continue;
+            ++seen;
+            INFO(std::string(n.id));
+            CHECK(n.rect.x >= -0.5f);
+            CHECK(n.rect.x + n.rect.w <= float(width) + 0.5f);
+        }
+        CHECK(seen > 10);
     }
     const toolui::Node* node(const std::string& name) {
         for (const auto& [at, id] : ed->exportPanel_.nodes())
@@ -208,6 +223,13 @@ TEST_CASE("the Export panel: what a problem names, and the time an export took")
     CHECK(export_time_text(0.85) == "850 ms");
     CHECK(export_time_text(12.34) == "12.3 s");
     CHECK(export_time_text(245.0) == "4m 05s");
+}
+
+TEST_CASE("the Export panel: it fits a window 300 px wide") {
+    Rig r;
+    r.width = 300;
+    r.settle();
+    r.check_fits();
 }
 
 }  // namespace fa::editor

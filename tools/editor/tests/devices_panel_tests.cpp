@@ -10,6 +10,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "editor_internal.h"
@@ -44,7 +45,8 @@ struct Rig {
     std::shared_ptr<Machine> machine = std::make_shared<Machine>();
     ImGuiContext* imgui = nullptr;
     double clock = 10.0;
-    static constexpr int kWidth = 1500, kHeight = 2400;  // tall: every part is in sight
+    int width = 1500;
+    static constexpr int kHeight = 2400;  // tall: every part is in sight
 
     explicit Rig(bool project = true) {
         dir = stdfs::temp_directory_path() / ("fa_devices_panel_" + std::to_string(std::random_device{}()));
@@ -109,7 +111,7 @@ struct Rig {
         ed->poll_devices();
         ed->poll_phone();
         ed->update_devices_panel();
-        ed->shell_->begin(kWidth, kHeight, 1.0f, 0.0f);
+        ed->shell_->begin(width, kHeight, 1.0f, 0.0f);
         ed->shell_->declare_dock();
         ed->shell_->end(flags);
         if (ed->pendingFocus_) {  // as the editor's frame does: once the panel is in the layout
@@ -128,8 +130,21 @@ struct Rig {
         return done();
     }
     bool still() {
-        const toolui::FrameNeed need = ui().next_frame(ui().now() + 100.0, {kWidth, kHeight, 1.0f});
+        const toolui::FrameNeed need = ui().next_frame(ui().now() + 100.0, {width, kHeight, 1.0f});
         return !need.build && !need.draw && need.wakeIn < 0.0;
+    }
+    // No node of the panel reaches past the sides of the window.
+    void check_fits() {
+        int seen = 0;
+        for (const toolui::Node& n : ui().nodes()) {
+            if (std::string_view(n.id).find("/panel/devices/") == std::string_view::npos) continue;
+            if (!n.shown || n.rect.w <= 0.0f) continue;
+            ++seen;
+            INFO(std::string(n.id));
+            CHECK(n.rect.x >= -0.5f);
+            CHECK(n.rect.x + n.rect.w <= float(width) + 0.5f);
+        }
+        CHECK(seen > 10);
     }
     const toolui::Node* node(const std::string& name) {
         for (const auto& [at, id] : ed->devicesPanel_.nodes())
@@ -231,6 +246,20 @@ TEST_CASE("the Devices panel: on the start screen it says there is no project an
     CHECK_FALSE(r.node("dev:phone:start"));
     CHECK_FALSE(r.ed->devices_.attached().contains("devices"));
     CHECK(r.still());
+}
+
+TEST_CASE("the Devices panel: it fits a window 300 px wide, with the game served to the phone") {
+    Rig r;
+    {
+        const std::lock_guard<std::mutex> lock(r.machine->mutex);
+        r.machine->web.running = r.machine->web.lan = true;
+        r.machine->web.state = "ready";
+        r.machine->web.lanUrls = {std::string("http://192.168.100.100:8787/t/0123456789abcdef0123456789abcdef/") +
+                                  kCode};
+    }
+    r.width = 300;
+    REQUIRE(r.wait([&] { return r.node("dev:phone:qr") != nullptr && r.node("dev:run:emulator-5554") != nullptr; }));
+    r.check_fits();
 }
 
 }  // namespace fa::editor

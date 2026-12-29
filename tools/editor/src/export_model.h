@@ -28,7 +28,8 @@ ExportCheck look_at_exports(const std::string& projectDir, const ExportSettings&
 
 class ExportModel {
 public:
-    static constexpr double kRecheckSeconds = 2.0;  // while the panel is in sight: a player built meanwhile shows up
+    static constexpr double kRecheckSeconds =
+        2.0;  // at most this often, when the panel is built: no frame is asked for it
 
     ExportSettings settings;
     ExportJob job;
