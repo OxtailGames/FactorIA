@@ -262,9 +262,13 @@ bool ReportsPanel::poll(const ReportsHost& host) {
     }
     if (listJob_.ready()) {
         Listed got = listJob_.take();
-        sessionRows_ = std::move(got.rows);
         listed_ = true;
-        sessionList_.set(std::move(got.shown));
+        if (got.error.empty()) {
+            sessionRows_ = std::move(got.rows);
+            sessionList_.set(std::move(got.shown));
+        } else if (host.notify) {  // the rows it had stay
+            host.notify("The play sessions could not be read: " + got.error + ". Press Refresh to try again.", 2);
+        }
         if (!picked_.empty() && !sessionList_.index_of(picked_)) pick("");
         if (picked_.empty() && !sessionRows_.empty()) pick(sessionRows_.front().name);
         reportStale_ = true;
@@ -332,15 +336,16 @@ bool ReportsPanel::poll(const ReportsHost& host) {
                                        shown.push_back({row.name, play_session_label(row), std::move(tip)});
                                    }
                                    out.shown = ReportRows::prepare(std::move(shown));
-                               } catch (const std::exception&) {
+                               } catch (const std::exception& e) {
                                    out = {};
+                                   out.error = e.what();
                                }
                                return out;
                            });
             changed = true;
         }
         const bool have = report_ && report_->name == picked_;
-        if (!picked_.empty() && !listJob_.valid() && (reportStale_ || (!have && loading_ != picked_))) {
+        if (!picked_.empty() && (listed_ || !listJob_.valid()) && (reportStale_ || (!have && loading_ != picked_))) {
             reportStale_ = false;
             loading_ = picked_;
             reportJob_.start("reports: session", [folder = folder_, name = picked_](const std::atomic<bool>&) {

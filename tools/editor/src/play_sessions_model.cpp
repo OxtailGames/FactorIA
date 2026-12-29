@@ -207,8 +207,17 @@ std::string delete_play_session(const std::filesystem::path& folder, const std::
     const std::filesystem::path dir = folder / fs::path_from_utf8(name);
     std::error_code ec;
     if (!std::filesystem::exists(dir / "session.json", ec)) return "there is no session '" + name + "'";
-    std::filesystem::remove_all(dir, ec);
-    return ec ? "'" + name + "' could not be removed: " + ec.message() : std::string();
+    // session.json goes last: a folder that could only be emptied in part stays in the list and can be removed again.
+    const std::string left = "'" + name + "' could not be removed: ";
+    const char* hint = ". Close what has its files open and try again.";
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().filename() == "session.json") continue;
+        std::error_code failed;
+        std::filesystem::remove_all(it->path(), failed);
+        if (failed) return left + failed.message() + hint;
+    }
+    if (!ec) std::filesystem::remove_all(dir, ec);
+    return ec ? left + ec.message() + hint : std::string();
 }
 
 const PlaySessionRow* session_to_attach(const std::vector<PlaySessionRow>& rows, bool& fellBack) {

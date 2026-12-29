@@ -92,7 +92,7 @@ public:
     const PerfCut& cut() const { return cut_; }  // what is chosen; frames 0: nothing
     const PerfCut& pinned() const { return pinned_; }
     void choose(std::size_t first, std::size_t last);  // of the frames shown; holds the graph still
-    const PerfHistory& shown() const { return shown_; }
+    const PerfHistory& shown() const { return drawn_.history; }
     const std::string& tab() const { return tab_; }
     void open_tab(std::string tab);  // "systems", "threads", "post", "network"
     bool network_offered() const;    // there is a session, one just ended, or a device to measure
@@ -113,8 +113,8 @@ private:
     void declare_network(toolui::Ui& ui, const PerfHost& host);
     void node(std::string name, std::string id) { nodes_.emplace_back(std::move(name), std::move(id)); }
 
-    // What is drawn: a copy of the view's frames, taken kEvery seconds at most, not while held still.
-    PerfHistory shown_;
+    // What is drawn, the graph and every figure: a copy of the view, taken kEvery seconds at most, not while held still.
+    ProfilerView drawn_;
     std::vector<PerfScriptName> names_;
     std::vector<float> gameLine_, editorLine_;
     std::uint64_t graphRevision_ = 0, taken_ = 0;

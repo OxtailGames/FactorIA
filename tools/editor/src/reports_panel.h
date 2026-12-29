@@ -176,6 +176,7 @@ private:
     struct Listed {
         std::vector<PlaySessionRow> rows;
         ReportRows::Prepared shown;  // the same, as the list shows them
+        std::string error;           // it could not be read
     };
     BackgroundJob<Listed> listJob_;
     BackgroundJob<SessionReport> reportJob_;

@@ -151,6 +151,12 @@ struct Window {
         REQUIRE(n);
         click_at(n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f);
     }
+    std::string all_text() const {
+        std::string out;
+        for (const toolui::Node& n : const_cast<fa::editor::Shell&>(shell).ui().nodes())
+            out.append(n.name).append("\n");
+        return out;
+    }
     bool says(const std::string& text) const {
         for (const toolui::Node& n : const_cast<fa::editor::Shell&>(shell).ui().nodes())
             if (std::string_view(n.name).find(text) != std::string_view::npos) return true;
@@ -236,6 +242,33 @@ TEST_CASE("the Performance panel: while the game runs the numbers are taken ten 
     window.frames(2);
     window.settle();
     CHECK(window.panel.shown().size() == 8);
+}
+
+TEST_CASE("the Performance panel: every figure follows the same clock as the graph, and stands still while held") {
+    Window window("fa_perf_panel_figures");
+    window.host.playing = true;
+    window.frames(5);
+    window.settle();
+    const std::string first = window.all_text();
+    window.frames(20, 45.0);
+    window.time += 0.05;
+    window.settle();
+    CHECK(window.all_text() == first);
+    window.time += 0.06;
+    window.settle();
+    CHECK(window.all_text() != first);
+
+    window.click("perf:freeze");
+    const std::string held = window.all_text();
+    CHECK(held != first);
+    window.frames(20, 3.0);
+    window.time += 1.0;
+    window.settle();
+    CHECK(window.all_text() == held);
+    window.click("perf:freeze");
+    window.time += 1.0;
+    window.settle();
+    CHECK(window.all_text() != held);
 }
 
 TEST_CASE("the Performance panel: a spike is held, looked at and compared") {

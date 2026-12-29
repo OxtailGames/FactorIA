@@ -91,19 +91,19 @@ PerfPanel::PerfPanel() {
 }
 
 void PerfPanel::choose(std::size_t first, std::size_t last) {
-    if (shown_.size() == 0) return;
-    last = std::min(last, shown_.size() - 1);
+    if (drawn_.history.size() == 0) return;
+    last = std::min(last, drawn_.history.size() - 1);
     first = std::min(first, last);
     frozen_ = true;
     selection_ = toolui::PlotRange{first, last};
-    cut_ = perf_cut(shown_, names_, first, last);
-    average_ = perf_cut(shown_, names_, 0, shown_.size() - 1);
+    cut_ = perf_cut(drawn_.history, names_, first, last);
+    average_ = perf_cut(drawn_.history, names_, 0, drawn_.history.size() - 1);
     stale_ = true;
 }
 
 void PerfPanel::freeze_worst() {
-    if (shown_.size() == 0) return;
-    const std::size_t at = shown_.worst();
+    if (drawn_.history.size() == 0) return;
+    const std::size_t at = drawn_.history.worst();
     choose(at, at);
 }
 
@@ -139,7 +139,7 @@ bool PerfPanel::network_offered() const {
 void PerfPanel::forget_project() {
     resume();
     unpin();
-    shown_.clear();
+    drawn_ = {};
     names_.clear();
     gameLine_.clear();
     editorLine_.clear();
@@ -179,22 +179,32 @@ void PerfPanel::take(const PerfHost& host) {
     const ProfilerView& v = *host.view;
     if (v.frames < taken_) stale_ = true;  // another run
     // The first frames show at once; after them, ten times a second at most while the game runs.
-    const bool soon = host.playing && shown_.size() > 0 && takenAt_ >= 0 && host.now - takenAt_ < kEvery;
-    if (!stale_ && (v.frames == taken_ || soon)) return;
-    stale_ = false;
-    taken_ = v.frames;
-    takenAt_ = host.now;
-    if (frozen_ || (hovering_ && shown_.size() > 0)) return;
-    shown_ = v.history;
+    const bool soon = host.playing && drawn_.history.size() > 0 && takenAt_ >= 0 && host.now - takenAt_ < kEvery;
+    // Stopped, the figures that change with no frame (the editor's own time) still follow.
+    const bool sameFrames = !stale_ && v.frames == taken_;
+    if (!stale_ && (soon || (sameFrames && host.playing))) return;
+    if (!sameFrames) {
+        stale_ = false;
+        taken_ = v.frames;
+        takenAt_ = host.now;
+    }
+    if (frozen_ && drawn_.history.size() > 0) return;  // held: every figure, not only the graph
+    if (sameFrames || (hovering_ && drawn_.history.size() > 0)) {
+        PerfHistory graph = std::move(drawn_.history);
+        drawn_ = v;
+        drawn_.history = std::move(graph);
+        return;
+    }
+    drawn_ = v;
     if (names_.size() != v.scripts.size() ||
         (!names_.empty() &&
          (names_.back().className != v.scripts.back().className || names_.back().path != v.scripts.back().path)))
         names_ = v.scripts;
     gameLine_.clear();
     editorLine_.clear();
-    for (std::size_t i = 0; i < shown_.size(); ++i) {
-        gameLine_.push_back(shown_.at(i).totalMs);
-        editorLine_.push_back(shown_.at(i).editorMs);
+    for (std::size_t i = 0; i < drawn_.history.size(); ++i) {
+        gameLine_.push_back(drawn_.history.at(i).totalMs);
+        editorLine_.push_back(drawn_.history.at(i).editorMs);
     }
     ++graphRevision_;
 }
@@ -239,7 +249,7 @@ void PerfPanel::declare_toolbar(toolui::Ui& ui) {
     toolui::ButtonProps worst;
     worst.name = "editor.perf.worst"_k;
     worst.tooltip = "editor.perf.worstTip"_k;
-    worst.enabled = shown_.size() > 0;
+    worst.enabled = drawn_.history.size() > 0;
     worst.reason = "editor.perf.noFrame"_k;
     node("perf:worst", area + "worst");
     if (toolui::button(ui, "worst", worst).clicked) {
@@ -281,9 +291,9 @@ void PerfPanel::declare_toolbar(toolui::Ui& ui) {
 }
 
 void PerfPanel::declare_frames(toolui::Ui& ui, const PerfHost& host) {
-    const ProfilerView& v = *host.view;
+    const ProfilerView& v = drawn_;
     const std::string area = ui.child_id("");
-    if (shown_.size() == 0) {
+    if (drawn_.history.size() == 0) {
         hovering_ = false;
         toolui::EmptyStateProps empty;
         empty.name = "editor.perf.emptyTitle"_k;
@@ -408,7 +418,7 @@ void PerfPanel::declare_chosen(toolui::Ui& ui) {
 }
 
 void PerfPanel::declare_numbers(toolui::Ui& ui, const PerfHost& host) {
-    const ProfilerView& v = *host.view;
+    const ProfilerView& v = drawn_;
     const std::string area = ui.child_id("");
     if (v.framesOverScriptBudget > 0) {
         ui.row("over", toolui::Layout{.gap = toolui::Space::X4, .align = toolui::Align::Center, .wrap = true});
@@ -480,7 +490,7 @@ void PerfPanel::declare_numbers(toolui::Ui& ui, const PerfHost& host) {
 }
 
 void PerfPanel::declare_tabs(toolui::Ui& ui, const PerfHost& host) {
-    const ProfilerView& v = *host.view;
+    const ProfilerView& v = drawn_;
     const bool network = network_offered();
     if (tab_ == "network" && !network && asked_) tab_ = "systems";
     static const std::vector<toolui::TabItem> items = {
@@ -542,7 +552,7 @@ void PerfPanel::declare_tabs(toolui::Ui& ui, const PerfHost& host) {
                             {},
                             static_cast<float>(std::round(ms / worst * 100.0) / 100.0)});
         }
-        if (!frozen_ || systems_.count() == 0) systems_.set(std::move(rows));
+        systems_.set(std::move(rows));
         std::vector<toolui::TableColumn> columns = {column("system", "editor.perf.system"_k, 130.0f),
                                                     column("ms", "editor.perf.ms"_k, 58.0f),
                                                     column("share", "editor.perf.share"_k, 80.0f)};
