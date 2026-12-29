@@ -578,6 +578,87 @@ export default {
     }
 }
 
+TEST_CASE("project scene: an agent gets no more through a handle than its own rights, and only a person allows") {
+    constexpr const char* kPublisher = R"js(
+export default {
+  title: "Publisher",
+  for: "Light",
+  capabilities: ["read", "state", "publish"],
+  draw(ctx) { return [{ kind: "handle", id: "go", at: [3, 0, 0], on: "go" }]; },
+  on: { go(drag, ctx) { try { ctx.call("test.publish", {}); } catch (refused) {} } },
+};
+)js";
+    // What is there at the first look is what the person trusted with the project: the text that asks comes after.
+    SceneRig rig(3, {{"tools/scene/pub.js", "export default { for: 'Light', draw() { return []; } };"}}, true, kLamp);
+    const auto runs = std::make_shared<int>(0);
+    CommandInfo info;
+    info.name = "test.publish";
+    info.summary = "Count a publication.";
+    info.description = "Counts its runs.";
+    info.capabilities = {Capability::Publish};
+    rig.ed->engine_->commands().add(std::move(info), [runs](const Json&) {
+        ++*runs;
+        return Json::object();
+    });
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    put_file(rig.dir / "tools/scene/pub.js", kPublisher);
+    rig.ed->projectWindows_->look_again();
+    rig.settle();
+    REQUIRE(rig.scene().entries().size() == 1);
+    CHECK(rig.scene().entries()[0].asks);
+    CHECK(rig.scene().hint().find("asks for more than an agent gets") != std::string::npos);
+
+    const auto move = [&rig](bool agent) {
+        const Json item = rig.item("/handle:pub:go@lamp");
+        REQUIRE(item.is_object());
+        if (agent) rig.ed->heldCaps_ = capability_sets::agent();
+        const auto set = toolui::registry_set(rig.ed->shell_->ui(), item.value("id", ""), Json::array({4.0, 0.0, 0.0}));
+        rig.ed->heldCaps_.reset();
+        CHECK(set.ok());
+        rig.settle();
+    };
+    // Nobody said yes: not even the person's drag publishes, and an agent cannot say it.
+    move(false);
+    CHECK(*runs == 0);
+    rig.ed->heldCaps_ = capability_sets::agent();
+    rig.scene().allow("scene/pub");
+    rig.ed->heldCaps_.reset();
+    CHECK(rig.scene().entries()[0].asks);
+    rig.scene().allow("scene/pub");
+    rig.settle();
+    CHECK_FALSE(rig.scene().entries()[0].asks);
+    move(true);
+    CHECK(*runs == 0);
+    move(false);
+    CHECK(*runs == 1);
+}
+
+TEST_CASE("project scene: a handler that never ends is stopped with a line, and the pointer is not stuck") {
+    constexpr const char* kHang = R"js(
+export default {
+  title: "Hang",
+  for: "Light",
+  draw(ctx) { return [{ kind: "handle", id: "go", at: [3, 0, 0], on: "go" }]; },
+  on: { go(drag, ctx) { for (;;) {} } },
+};
+)js";
+    SceneRig rig(3, {{"tools/scene/hang.js", kHang}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    const std::size_t steps = rig.ed->undo_.size();
+    const Vec2 at = rig.middle("/handle:hang:go@lamp");
+    rig.press(at);
+    CHECK(rig.scene().holding());
+    rig.move_to({at.x + 30.0f, at.y});
+    rig.release({at.x + 30.0f, at.y});
+    CHECK_FALSE(rig.scene().holding());
+    CHECK(rig.scene().hint().find("tools/scene/hang.js stopped") != std::string::npos);
+    CHECK(rig.ed->undo_.size() == steps);
+}
+
 TEST_CASE("project scene: a file saved in the middle of a drag, and the view's menu") {
     SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
     rig.look_at_lamp();
