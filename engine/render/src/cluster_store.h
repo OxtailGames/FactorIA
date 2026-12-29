@@ -24,7 +24,11 @@ struct MeshAsset;
 
 // The pool of a scene: what all its models take together. A model that does not fit is drawn as a plain mesh, and a
 // message says so.
+inline constexpr int kMeshClusterMinBudgetMB = 16, kMeshClusterMaxBudgetMB = 2047;  // 32-bit words
 inline constexpr std::size_t kClusterBudgetBytes = std::size_t(512) << 20;
+// What render.meshClusterBudget `mb` means on the platform this binary was built for: 0 (unwritten) is 512 MB, 256 MB
+// on Android and iOS; a written one is clamped to what the pool can be.
+std::size_t cluster_budget_bytes(int mb);
 // The builds a model nobody draws stays on the GPU: an instance drawn apart for a moment (a flash, a hover) does not read
 // it again. When the budget is short it leaves after the builds whose frames may still be in flight.
 inline constexpr std::uint64_t kClusterKeepBuilds = 120, kClusterInFlightBuilds = 3;
@@ -47,8 +51,8 @@ struct ClusterSegment {
 };
 // Copies the pieces of `data` (`bytes` long) into `dst` through one staging buffer, outside passes. False when that
 // failed.
-using ClusterCopy = std::function<bool(const void* data, std::size_t bytes, gpu::Buffer dst,
-                                       std::span<const ClusterSegment> pieces)>;
+using ClusterCopy =
+    std::function<bool(const void* data, std::size_t bytes, gpu::Buffer dst, std::span<const ClusterSegment> pieces)>;
 
 // The clusters of one model, on the GPU.
 struct ClusterModel {
@@ -64,8 +68,8 @@ struct ClusterModel {
 // The streaming of the pages, for game.render_stats and the tests.
 struct ClusterStreamStats {
     std::uint32_t pages = 0, residentPages = 0;  // of the models on the GPU
-    std::uint64_t bytes = 0;      // the slots in use: tables and resident pages
-    std::uint64_t poolBytes = 0;  // the buffer they lie in, never past the budget
+    std::uint64_t bytes = 0;                     // the slots in use: tables and resident pages
+    std::uint64_t poolBytes = 0;                 // the buffer they lie in, never past the budget
     std::uint32_t wantedPages = 0;               // that a view asks for, resident or not
     std::uint32_t missingPages = 0;              // of those, not resident
     std::uint32_t refusedPages = 0;              // wanted and left out at the last update: they do not fit the budget
@@ -94,6 +98,7 @@ public:
     // Waits for the jobs that read the files; update() still has to upload what they read.
     void wait_loaded() const;
     void set_budget(std::size_t bytes) { budget_ = bytes; }
+    std::size_t budget() const { return budget_; }
     // Off (a device that cannot read a buffer back without waiting): every page is wanted, as far as the budget goes.
     void set_streaming(bool on) { streaming_ = on; }
     // What the kernels wrote for the model of placement `serial`: a priority a file page, 0 none. They add to those of the
@@ -154,7 +159,7 @@ private:
     std::unique_ptr<Pool> pool_;
     std::uint64_t epoch_ = 0, frame_ = 0, build_ = 0, tick_ = 0;  // tick_: the updates so far
     std::uint64_t updated_ = 0;  // the last build a camera drew: without one nothing goes up
-    std::size_t budget_ = kClusterBudgetBytes;
+    std::size_t budget_ = cluster_budget_bytes(0);
     std::vector<std::unique_ptr<PageLoad>> loads_;
     const ClusterCopy* copy_ = nullptr;  // of the update or capture going on
     std::vector<std::uint8_t> staged_;

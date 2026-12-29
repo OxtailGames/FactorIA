@@ -165,8 +165,8 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     wants_.clear();
     std::uint32_t words = index * kCtrlWords;
     for (ClusterCut& cut : cuts) {
-        const auto found = std::find_if(wants_.begin(), wants_.end(),
-                                        [&](const Wants& w) { return w.serial == cut.model->serial; });
+        const auto found =
+            std::find_if(wants_.begin(), wants_.end(), [&](const Wants& w) { return w.serial == cut.model->serial; });
         if (found != wants_.end()) {
             cut.wantBase = found->base;
             continue;
@@ -430,6 +430,8 @@ void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours)
     }
     u.fa_mc_bi[3] = colours;
     u.fa_mc_mi[0] = int(d.base);
+    u.fa_mc_mi[1] = std::bit_cast<std::int32_t>(d.perPixel);
+    u.fa_mc_mi[2] = d.perspective ? 1 : 0;
     list.set_uniforms(UB_mesh_cluster_fa_mc_draw, gpu::Range{&u, sizeof u});
 }
 

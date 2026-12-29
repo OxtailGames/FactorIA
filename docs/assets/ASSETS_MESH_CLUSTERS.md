@@ -23,6 +23,7 @@ must also bind 11 storage buffers in a shader stage (OpenGL 4.3 only promises 8)
 |---|---|
 | `meshClusters` (false) | Make, ship and draw the clusters. |
 | `meshClusterError` (1) | How far, in pixels, the drawn surface may be from the model. Above 0, at most 64. 2 draws fewer triangles; 0.5 draws more. In a shadow map the same number counts in the map's texels. |
+| `meshClusterBudget` (512; 256 on Android and iOS) | Megabytes of GPU memory the clusters of all models take at most, 16 to 2047. See [Memory and streaming](#memory-and-streaming). |
 
 Per model, the import setting `clusters` in `assets.json` (an entry's `import`):
 
@@ -120,7 +121,7 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 | Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
 | `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
 | An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
-| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures, ray tracing or a headset; a render debug view other than `clusters`, `clusterLevels` and `clusterTiles`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
+| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures, ray tracing or a headset; a render debug view other than `clusters`, `clusterLevels`, `clusterTiles` and `clusterStreaming`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
 
 **Shading once a pixel.** The engine can first draw which triangle each pixel of the camera shows and then run the
 material once a pixel, so overlapping clustered meshes stop paying for the layers behind. The picture is the same within
@@ -134,14 +135,30 @@ the layers a scene has (it draws the meshes whole).
 
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 
-**Loading.** The file is read and decoded on a worker thread and copied to the GPU in pieces of 4 MB a frame. Until it
-is there, the mesh is drawn whole; a capture waits for it. If it cannot be used (missing, damaged, made from other
-materials or another size of model) the mesh stays whole and one warning says why and what to do; a file that
-`assets.import` makes later is picked up by itself. All the models on the GPU together take at most 512 MiB: a model
-nothing draws any more leaves after a while (sooner when another needs the room), and one that does not fit beside the
-models in use is drawn whole until there is room. A model changed on disk is drawn whole until its new clusters are up.
-In a package only `<model>.fclu` is read, so a package without it (web and mobile exports) draws the mesh whole and says
-nothing.
+## Memory and streaming
+
+A model's file is cut into pages. Its coarsest pages (the roots) are on the GPU whenever the model is drawn; the others
+come in as the views need them and leave when something else needs the room, so a scene may hold far more geometry than
+`meshClusterBudget`. While a page is on its way the surface is drawn one level coarser: no hole and no crack. Pages are
+read and decoded on worker threads, one at a time from the file, and at most 2 MB a frame are copied to the GPU. A camera
+that stands still ends with nothing loading and nothing leaving. A capture or a `play.snapshot` waits for the pages of its
+view, so it is the same whatever was drawn before; when the view does not fit the budget it holds the most important ones.
+
+- Until a model's roots are up, it is drawn whole. If its file cannot be used (missing, damaged, made from other materials
+  or another size of model) the mesh stays whole and one warning says why and what to do; a file that `assets.import`
+  makes later is picked up by itself. A page found damaged while the game runs leaves its model as detailed as it is then.
+- A model whose roots do not fit beside those in use is drawn whole until there is room. The warning says to raise
+  `meshClusterBudget` or use fewer clustered models at once.
+- A model nothing draws any more leaves after a while, sooner when another needs the room. A model changed on disk is
+  drawn whole until its new clusters are up.
+- In a package only `<model>.fclu` is read, a piece at a time (from a folder or a `.fapak`), so a package without it, as
+  web and mobile exports are, draws the mesh whole and says nothing.
+
+`game.render_stats` answers in `meshClusters`: `budgetBytes`, `residentBytes`, `pages`, `residentPages`, `wantedPages`
+(past the roots), `missingPages` (wanted and not there yet), `refusedPages` (wanted and left out because the budget is
+full), `loads` and `evictions` (of the last 60 frames). The `clusterStreaming` view of `render.debug_view` paints a
+cluster green, or red where finer ones are wanted and not resident. If it stays red, raise the budget or
+`meshClusterError`.
 
 **Limits.** Up to 32 materials and 32 levels per model. One list of chosen clusters (a material of a mesh, in a view)
 holds 262,144, and all the lists of a frame share 4,194,304 entries, the camera's before the shadow maps'. A view that

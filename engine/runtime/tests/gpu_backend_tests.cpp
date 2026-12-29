@@ -543,6 +543,32 @@ TEST_CASE("mesh clusters: render.meshClusters is off by default, round-trips and
     CHECK((b.error().message + " " + b.error().hint).find("/render/meshClusters") != std::string::npos);
 }
 
+TEST_CASE("mesh clusters: render.meshClusterBudget is unwritten by default, round-trips, is clamped and teaches") {
+    TempProject plain("budget-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK(s->renderMeshClusterBudget == 0);
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject on("budget-on", R"(, "render": { "meshClusterBudget": 128 })");
+    auto t = load_project(on.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderMeshClusterBudget == 128);
+    CHECK(t->to_json()["render"]["meshClusterBudget"] == 128);
+    t->renderMeshClusterBudget = 0;
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject low("budget-low", R"(, "render": { "meshClusterBudget": 1 })");
+    auto l = load_project(low.path());
+    REQUIRE_MESSAGE(l.ok(), l.error().message);
+    CHECK(l->renderMeshClusterBudget == 16);
+
+    TempProject bad("budget-bad", R"(, "render": { "meshClusterBudget": "lots" })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    CHECK((b.error().message + " " + b.error().hint).find("/render/meshClusterBudget") != std::string::npos);
+}
+
 TEST_CASE("cluster visibility: render.clusterVisibility is auto by default, round-trips and teaches when wrong") {
     TempProject plain("clustervis-plain");
     auto s = load_project(plain.path());

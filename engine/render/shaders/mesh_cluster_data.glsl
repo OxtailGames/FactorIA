@@ -12,6 +12,7 @@ layout(binding=5) uniform fa_mc_draw {
     ivec4 fa_mc_ai;  // x = first list entry, y = the list's counter in fa_mc_ctrl, z = the list's capacity, w = first instance row
     ivec4 fa_mc_bi;  // x = first previous row, y = first word of the part's root clusters, z = root clusters, w = debug colours
     ivec4 fa_mc_mi;  // x = the word the model's tables start at, in the pool that holds every model's
+                     // y = (float bits) the camera's pixels per unit over the error allowed, z = 1: perspective
 };
 #define fa_mc_a uvec4(fa_mc_ai)
 #define fa_mc_b uvec4(fa_mc_bi)
@@ -21,6 +22,7 @@ vec4 fa_inst_m1;
 vec4 fa_inst_m2;
 vec4 fa_inst_m3;
 uint fa_mc_instance;
+uint fa_mc_record;  // the word of the drawn cluster's record
 vec3 fa_mc_position;
 vec3 fa_mc_normal;
 vec4 fa_mc_tangent;
@@ -65,6 +67,7 @@ void fa_mc_fetch_at(uint draw, uint corner) {
     uint stride = fa_mc_data.w[model + 4u].v;
     uint attributes = fa_mc_data.w[model + 5u].v;
     uint at = model + fa_mc_data.w[model + 6u].v + cluster * 12u;
+    fa_mc_record = at;
     uint vertices = fa_mc_data.w[at + 7u].v;
     uint indices = fa_mc_data.w[at + 8u].v;
     uint triangles = fa_mc_data.w[at + 9u].v >> 16;

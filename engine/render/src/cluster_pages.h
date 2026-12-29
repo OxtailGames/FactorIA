@@ -30,7 +30,8 @@ inline constexpr std::uint32_t kGroupErrorWord = 4, kGroupTrueErrorWord = 5, kGr
 
 struct ClusterPart {
     std::int32_t material = -1;  // of the model file, -1 none (SubMesh::gltfMaterial)
-    std::uint32_t rootsOffset = 0, rootsCount = 0, leafClusters = 0, clusters = 0;  // rootsOffset: from the tables' start
+    std::uint32_t rootsOffset = 0, rootsCount = 0, leafClusters = 0,
+                  clusters = 0;  // rootsOffset: from the tables' start
 };
 
 // Where a cluster's data is within its sub page.
@@ -58,8 +59,8 @@ struct ClusterTables {
     std::vector<std::uint32_t> recordPage;  // the file page of each record
     std::vector<std::uint32_t> recordId;    // the file's cluster of each record
     std::vector<ClusterFilePage> pages;
-    std::vector<std::uint32_t> groupPage;   // the file page of the clusters each group replaces
-    std::vector<std::uint32_t> groupOrder;  // coarse first
+    std::vector<std::uint32_t> groupPage;           // the file page of the clusters each group replaces
+    std::vector<std::uint32_t> groupOrder;          // coarse first
     std::vector<std::uint32_t> parentsAt, parents;  // the groups that replace the clusters each group made (CSR)
     std::shared_ptr<const clusters::FileInfo> info;
     std::string file;      // what info was read from

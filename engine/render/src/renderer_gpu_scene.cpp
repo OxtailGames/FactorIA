@@ -275,13 +275,14 @@ std::uint32_t GpuScene::complete_clusters(Gpu& gpu) {
             j->passes.read_wants_now(gpu, [&](std::uint64_t serial, std::span<const std::uint32_t> wants) {
                 g.clusters.take_wants(serial, wants, true);
             });
-    return g.clusters.complete(gpu, [&](const void* data, std::size_t bytes, gpu::Buffer dst,
-                                        std::span<const ClusterSegment> pieces) {
-        return g.copy(gpu, clusterFrame_, data, bytes, dst, pieces);
-    });
+    return g.clusters.complete(
+        gpu, [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::span<const ClusterSegment> pieces) {
+            return g.copy(gpu, clusterFrame_, data, bytes, dst, pieces);
+        });
 }
 void GpuScene::wait_clusters_loaded() const { buffers_->clusters.wait_loaded(); }
 void GpuScene::set_cluster_budget(std::size_t bytes) { buffers_->clusters.set_budget(bytes); }
+std::uint64_t GpuScene::cluster_budget() const { return buffers_->clusters.budget(); }
 std::size_t GpuScene::cluster_model_bytes() const { return buffers_->clusters.bytes(); }
 std::uint32_t GpuScene::cluster_models() const { return buffers_->clusters.models(); }
 
@@ -977,11 +978,11 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     if (clustersOn_) {
         g.clusters.set_streaming(device.async_read_supported());
         clusterFrame_ = frameSerial;
-        g.clusters.update(gpu, frameSerial,
-                          [&](const void* data, std::size_t bytes, gpu::Buffer dst,
-                              std::span<const ClusterSegment> pieces) {
-                              return g.copy(gpu, frameSerial, data, bytes, dst, pieces);
-                          });
+        g.clusters.update(
+            gpu, frameSerial,
+            [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::span<const ClusterSegment> pieces) {
+                return g.copy(gpu, frameSerial, data, bytes, dst, pieces);
+            });
         refresh_clusters(gpu);
     } else if (clustered_ || g.clusters.bytes()) {
         refresh_clusters(gpu);
@@ -1369,6 +1370,8 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         GpuClusterDraw& d = s.cluster;
         d.data = cut.model->view;
         d.base = cut.model->base;
+        d.perPixel = job.cutCamera.pixelsPerUnit / std::max(job.cutCamera.pixelError, 1e-3f);
+        d.perspective = job.cutCamera.perspective;
         d.list = job.passes.list();
         d.ctrl = job.passes.ctrl();
         d.rows = job.rows.view;

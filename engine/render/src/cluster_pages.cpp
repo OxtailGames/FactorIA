@@ -95,8 +95,7 @@ ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& 
     ClusterTables out;
     out.attributes = info->attributes;
     out.stride = 4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) +
-                 ((out.attributes & clusters::kHasUv0) ? 2u : 0u) +
-                 ((out.attributes & clusters::kHasColors) ? 1u : 0u);
+                 ((out.attributes & clusters::kHasUv0) ? 2u : 0u) + ((out.attributes & clusters::kHasColors) ? 1u : 0u);
     out.clusters = std::uint32_t(clusterCount);
     out.sourceTriangles = info->sourceTriangles;
     out.boundsMin = info->boundsMin;

@@ -1648,7 +1648,9 @@ Decoded decode(const std::string& mesh) {
     REQUIRE_MESSAGE(out.t.why.empty(), out.t.why);
     const clusters::FileInfo& info = *out.t.info;
     const std::string file = out.t.file;
-    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
     std::vector<std::vector<std::uint8_t>> pages;
     for (std::uint32_t p = 0; p < info.pages.size(); ++p) {
         auto page = clusters::read_cluster_page(read, info, p, file);
@@ -1691,8 +1693,8 @@ int open_edges(const Decoded& d, const std::vector<std::uint32_t>& cut) {
 }
 
 // The choice of the CPU over these resident pages: a group whose finer clusters cannot be drawn says it is small enough.
-std::vector<std::uint32_t> cut_of(const Decoded& d, const std::vector<std::uint8_t>& resident, const clusters::View& view,
-                                  float pixelError) {
+std::vector<std::uint32_t> cut_of(const Decoded& d, const std::vector<std::uint8_t>& resident,
+                                  const clusters::View& view, float pixelError) {
     std::vector<std::uint8_t> usable;
     render::usable_groups(d.t, resident, usable);
     std::vector<clusters::Group> groups = d.t.info->groups;
@@ -1806,7 +1808,8 @@ TEST_CASE("mesh cluster streaming: the GPU's cut over the resident pages is the 
         const auto coarser = cut_of(d, resident, view, kPixels * 1.001f);
         std::vector<std::uint32_t> differ;
         std::set_symmetric_difference(got.begin(), got.end(), want.begin(), want.end(), std::back_inserter(differ));
-        for (const std::uint32_t c : differ) CHECK_FALSE((in(want, c) == in(finer, c) && in(want, c) == in(coarser, c)));
+        for (const std::uint32_t c : differ)
+            CHECK_FALSE((in(want, c) == in(finer, c) && in(want, c) == in(coarser, c)));
         fewest = std::min(fewest, got.size());
         most = std::max(most, got.size());
     };
@@ -1894,9 +1897,7 @@ Image at_rest(Gfx& g, World& w, render::GpuScene& scene, std::size_t budget) {
     return img;
 }
 
-std::vector<Vec3> stops() {
-    return {{0, 0, 2.2f}, {10, 0.4f, 2.2f}, {5, 0, 12}, {2.5f, 0, 1.6f}, {0, 0, 2.2f}};
-}
+std::vector<Vec3> stops() { return {{0, 0, 2.2f}, {10, 0.4f, 2.2f}, {5, 0, 12}, {2.5f, 0, 1.6f}, {0, 0, 2.2f}}; }
 
 }  // namespace
 
@@ -2142,4 +2143,85 @@ TEST_CASE("mesh cluster streaming: off takes no memory, and models come and go w
     CHECK(scene.cluster_models() == meshes.size());
     CHECK(holes(want, got) == 0);
     CHECK(holes(got, want) == 0);
+}
+
+TEST_CASE("mesh cluster streaming: a budget too small for the roots refuses the model, and the debug view shows what "
+          "is missing") {
+    // The setting: unwritten is the platform's default, a written one is clamped to what the pool can be.
+    CHECK(render::cluster_budget_bytes(0) == render::kClusterBudgetBytes);
+    CHECK(render::cluster_budget_bytes(1) == std::size_t(render::kMeshClusterMinBudgetMB) << 20);
+    CHECK(render::cluster_budget_bytes(64) == std::size_t(64) << 20);
+    CHECK(render::cluster_budget_bytes(100000) == std::size_t(render::kMeshClusterMaxBudgetMB) << 20);
+
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const BudgetBack back{scene};
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_view", dense(0.04f));
+    const Sizes size = sizes_of({mesh});
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 30});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0});
+
+    // Not even the roots fit: the mesh stays whole, one message says what to do, and a larger budget takes it.
+    clear_recent_logs();
+    scene.set_cluster_budget(render::kClusterSlotBytes);
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    settle(g, w);
+    CHECK(covered(frames(g, w)) > 0);
+    CHECK(scene.cluster_models() == 0);
+    CHECK(has(warnings(), "coarsest clusters and tables"));
+    CHECK(has(warnings(), "render.meshClusterBudget"));
+    scene.set_cluster_budget(render::kClusterBudgetBytes);
+    for (int i = 0; i < 3000 && g.renderer.stats().clusterInstances == 0; ++i) {
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(g.renderer.stats().clusterInstances == 1);
+
+    // Near, with every page: the view is green and nothing is missing.
+    w.get<Transform>(cam)->position = {0, 0, 2.2f};
+    const auto count = [](const Image& img, bool red) {
+        int n = 0;
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x) {
+                const Color c = img.pixel(x, y);
+                const bool is =
+                    red ? c.r > 2 * c.g && c.r > 2 * c.b && c.r > 0.25f : c.g > 2 * c.r && c.g > 2 * c.b && c.g > 0.25f;
+                n += is ? 1 : 0;
+            }
+        return n;
+    };
+    g.renderer.set_debug_view(DebugView::ClusterStreaming);
+    frames(g, w, 2);
+    served(g, w);
+    const Image whole_view = frames(g, w, 4);
+    CHECK(count(whole_view, false) > 500);
+    CHECK(count(whole_view, true) == 0);
+    RenderStats stats = g.renderer.stats();
+    CHECK(stats.clusterMissingPages == 0);
+    CHECK(stats.clusterResidentPages <= stats.clusterPages);
+    CHECK(stats.clusterResidentBytes <= stats.clusterBudgetBytes);
+    CHECK(stats.clusterBudgetBytes == static_cast<long long>(render::kClusterBudgetBytes));
+
+    // With room for the roots only: red where finer clusters are wanted, and the statistics say so.
+    g.renderer.clear_asset_cache();
+    scene.set_cluster_budget(size.roots);
+    settle(g, w);
+    for (int i = 0; i < 100; ++i) {
+        g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const Image short_view = g.render(w);
+    stats = g.renderer.stats();
+    g.renderer.set_debug_view(DebugView::None);
+    CHECK(count(short_view, true) > 500);
+    CHECK(stats.clusterMissingPages > 0);
+    CHECK(stats.clusterRefusedPages > 0);
+    CHECK(stats.clusterResidentBytes <= static_cast<long long>(size.roots));
 }

@@ -117,23 +117,72 @@ compute passes), `renderer_gpu_scene.cpp` (which instances, which lists), `shade
 `shaders/mesh_cluster.glsl`. Which entities are eligible is written on the user's page.
 
 **The store.** `ClusterStore` finds a model's file (the project cache, or the package entry `<model>.fclu`) and, on a job
-worker, reads it, decodes every page and packs one buffer of 32-bit words: header, parts, levels, root clusters, 12 words
-a cluster (sorted by level, stable in file order), 5 a group, the vertices and one word a triangle. The main thread only
-copies it, `kClusterUploadBytes` (4 MiB) a frame. A vertex is 3 floats of position, the normal and the tangent in an
-octahedral word each, 2 floats of UV and an RGBA8 colour. The second UV set is not uploaded: the GPU-driven path takes
-no material that reads it. The bounds and the materials of the file are compared with the loaded mesh, so a file of
-another version of the model is refused. A cluster part is bound to the first `SubMesh` of its material; the others of
-that material draw nothing, since their geometry is in the part. Every model has a buffer of its own, under one budget
-(`kClusterBudgetBytes`, 512 MiB); a shared pool of pages comes with streaming.
+worker, reads its header and tables and decodes its root pages. Every model lies in one storage buffer, the *pool*: slots
+of 32 KB (`kClusterSlotBytes`), a model's tables in a run of slots and each page of its file cut into as many slots as it
+needs (a cluster is never split). The pool starts at 16 MB, doubles as it is needed and never passes
+`render.meshClusterBudget` (512 MB unwritten, 256 MB on Android and iOS), the largest storage buffer of the device or 2 GB.
+The tables are words: header, parts, levels, root clusters, 12 words a cluster (sorted by level, stable in file order),
+7 a group. A vertex is 3 floats of position, the normal and the tangent in an octahedral word each, 2 floats of UV and an
+RGBA8 colour. The second UV set is not uploaded: the GPU-driven path takes no material that reads it. The bounds and the
+materials of the file are compared with the loaded mesh, so a file of another version of the model is refused. A cluster
+part is bound to the first `SubMesh` of its material; the others of that material draw nothing, since their geometry is
+in the part.
 
 **What stays.** An entry belongs to one loaded mesh (its address and `geometryVersion`): another mesh of the same path, or
-an edit, drops it and reads again, and the mesh is drawn whole until the new buffer is complete, so no frame reads old
-tables with new pages. A reload of anything else drops nothing. A model nobody draws leaves after `kClusterKeepBuilds`
-(120) builds of the scene, or after `kClusterInFlightBuilds` (the frames that may still read it) when another needs the
-room. A model refused for the budget is asked again once it fits, and one whose cluster file was missing, damaged or
-stale when the file in the cache changes (looked at every 30 builds). `clear_asset_cache` empties the store, and
-`Renderer::clusters_loading` / `wait_clusters_loaded` let a capture wait for it (`Engine`, at most 200 rounds). In a
-package, and on web and mobile, only `<model>.fclu` is read: without it nothing is loaded and nothing is said.
+an edit, drops it and reads again, and the mesh is drawn whole until the roots are up, so no frame reads old tables with
+new pages. A reload of anything else drops nothing. A model nobody draws leaves after `kClusterKeepBuilds` (120) builds of
+the scene; when another needs the room, the finer pages of every model go first and then models nobody draws now. A model
+whose tables and roots do not fit is drawn whole, with one warning, and is asked again once it fits; one whose cluster
+file was missing, damaged or stale, when the file in the cache changes (looked at every 30 builds). `clear_asset_cache`
+empties the store. In a package, and on web and mobile, only `<model>.fclu` is read: without it nothing is loaded and
+nothing is said.
+
+## Streaming
+
+Roots are resident while the model is in the pool; every other page comes and goes. Code: `cluster_store.cpp` (the
+pool, the jobs, the order), `cluster_pages.cpp` (the tables and which groups can be drawn), `mc_want` in
+`cluster_cull.glsl` and `ClusterPasses` (the wants).
+
+**A cut over what is resident has no hole.** A group `g` replaces the clusters whose `parent` is `g` (finer) by those
+whose `group` is `g` (coarser); the finer ones are all in one page, `page(g)`. Let `parents(g)` be the groups that
+replace the clusters `g` made. The CPU computes, coarse groups first:
+
+    usable(g) = page(g) is resident and every h in parents(g) is usable
+
+and writes into the group's record the error the kernels test: `error(g)` when usable, 0 when not. A group with error 0
+is "small enough" everywhere, so nothing is refined through it. The test stays monotone: if `h` in `parents(g)` is small
+(by its error, or because it is not usable), so is `g` (by monotone error, or because `usable(g)` needs `usable(h)`).
+Parent and children read the same record in the same frame, for every view and both occlusion halves, so they always
+agree. A cluster taken has a `parent` that is not small, so that parent is usable and the page of the cluster, which is
+`page(parent)`, is resident (a root's page always is). So any set of resident pages that holds the roots gives a closed
+cut. `mesh cluster streaming: any set of resident pages ...` checks it on random sets on the CPU, and the next test
+checks the GPU's cut against the CPU's.
+
+**Wants.** For each visible cluster it tests, the kernel marks the page of the group that would replace it by finer ones
+when that group's *real* error is too large, resident or not: what is in use stays wanted, and one round asks for every
+level at once. The value is 1024 times the base 2 logarithm of the error on screen over the error allowed, plus 32768 (a
+shadow view's is 2048 less), one word a page of the file, `atomicMax` over the views; probes and thumbnails write none.
+It is read back without a wait. A want lasts `kClusterWantKeep` (30) updates, and a page is wanted at least as much as
+every page that hangs from it.
+
+**Loading.** Each update takes what the jobs have read, at most `kClusterUploadBytes` (2 MB) to the GPU, and submits the
+most wanted pages that are missing, the coarser of two alike first, at most `kClusterPagesInFlight` (16) at a time. A job
+reads one page (`fs::read_range`), checks its hash and turns it into words; the main thread copies. A page that fails the
+check marks its model: it keeps what it has, asks for nothing more and says so once.
+
+**Leaving.** A page leaves only for one wanted more than `kClusterWantMargin` (600, half as much again on screen) above
+it, so a still camera reaches a point where nothing moves. The least wanted page from which no resident page hangs goes
+first; pages that hang from each other (a page holds groups of several levels) go when nothing else is left. A slot that
+was freed is not written again while a frame in flight may read it. A lowered budget moves what is in use into a smaller
+pool, the models drawn last first.
+
+**Captures.** A capture (and `play.snapshot`) draws until the roots are up (`clusters_loading`), then repeats: draw, read
+the wants at once, load every page they ask for, until a round loads none (64 rounds at most). When a view does not fit
+the budget, every page but the roots leaves first and the most wanted ones are loaded, so the picture does not depend on
+what was resident before.
+
+**Devices.** A device that cannot read a buffer back without waiting wants every page. A scene with virtual shadow maps
+or ray tracing keeps the CPU path and draws nothing as clusters, so no cached shadow page holds them.
 
 **What can draw them.** `cluster_storage_bindings` (`render_features.h`) is the storage buffers a shader stage must bind:
 8, and on OpenGL the highest slot the programs name plus one (11), because sokol checks the slot there. The same function
@@ -238,8 +287,8 @@ and the tile list).
 
 ## Not done
 
-Nothing streams the pages at run time, there is no mesh shader path, and there is no displacement.
-Skinned and morphed meshes are not clustered. Collision and ray tracing geometry are the model's own.
+There is no mesh shader path and no displacement. Skinned and morphed meshes are not clustered. Collision and ray
+tracing geometry are the model's own.
 
 The fixed count of 384 sequential indices gives no vertex reuse: the vertex stage runs three times a triangle. A
 compacted index buffer written by a kernel reuses a cluster's vertices and was faster in a standalone Metal test, but

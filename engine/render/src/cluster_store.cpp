@@ -21,6 +21,16 @@
 
 namespace fa::render {
 
+std::size_t cluster_budget_bytes(int mb) {
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    constexpr int kDefaultMB = 256;
+#else
+    constexpr int kDefaultMB = int(kClusterBudgetBytes >> 20);
+#endif
+    const int chosen = mb <= 0 ? kDefaultMB : std::clamp(mb, kMeshClusterMinBudgetMB, kMeshClusterMaxBudgetMB);
+    return std::size_t(chosen) << 20;
+}
+
 namespace {
 
 // Whether this build of the engine can import a model (and so write its cluster file).
@@ -39,6 +49,7 @@ float span(const Vec3& a, const Vec3& b) {
 // What a load job makes.
 struct Loaded {
     ClusterTables tables;
+    std::uint64_t tooBig = 0;  // the bytes of the tables and the root pages, when they alone pass the budget
     std::vector<std::vector<std::vector<std::uint32_t>>> pages;  // the words of each sub page of each file page
 };
 
@@ -55,26 +66,27 @@ struct ClusterStore::Entry {
     std::shared_ptr<Loaded> loaded;
     jobs::Handle handle;
     std::shared_ptr<ClusterModel> model;
-    bool placed = false;                     // it has its slots
-    std::vector<std::uint32_t> words;        // the tables as they are in the pool: the records point at its pages' slots
-    std::uint32_t tableSlot = 0;             // the first of the run of slots of its tables
-    std::vector<std::vector<std::uint32_t>> pageSlots;  // of the sub pages of each file page
+    bool placed = false;               // it has its slots
+    std::vector<std::uint32_t> words;  // the tables as they are in the pool: the records point at its pages' slots
+    std::uint32_t tableSlot = 0;       // the first of the run of slots of its tables
+    std::vector<std::vector<std::uint32_t>> pageSlots;             // of the sub pages of each file page
     std::vector<std::pair<std::uint32_t, std::uint32_t>> uploads;  // (page, sub) still to go up after the tables
-    std::size_t upload = 0, uploadAt = 0;    // the piece being copied (0: the tables) and how far it is
-    std::uint64_t used = 0;                  // the last build that drew it
-    std::uint32_t need = 0;                  // the slots its tables and root pages take
+    std::size_t upload = 0, uploadAt = 0;  // the piece being copied (0: the tables) and how far it is
+    std::uint64_t used = 0;                // the last build that drew it
+    std::uint32_t need = 0;                // the slots its tables and root pages take
     std::uint64_t serial = 0;
     std::vector<std::uint8_t> resident;  // one a file page: in the pool and in the tables
     std::vector<std::uint8_t> usable;    // one a group (usable_groups)
     std::vector<std::uint8_t> reading;   // one a file page: a job is reading it
     std::vector<std::uint16_t> want;     // one a file page: the priority a view gave it last
     std::vector<std::uint64_t> wantTick;
-    bool damaged = false;                // a page could not be read: the model stays with what it has
-    std::vector<std::uint32_t> dirty;    // words of the tables that changed and are not on the GPU yet
+    bool damaged = false;              // a page could not be read: the model stays with what it has
+    std::vector<std::uint32_t> dirty;  // words of the tables that changed and are not on the GPU yet
     // The cluster file in the project's cache, and its time when it was asked for (-1: it was not there).
     std::string file;
     std::int64_t fileTime = -1;
-    bool watched = false;  // no model came of the file: asked again when it changes
+    bool watched = false;                   // no model came of the file: asked again when it changes
+    std::uint32_t wanted = 0, missing = 0;  // pages the views ask for past the roots, as of the last stream()
 };
 
 // A page of a model being read by a job.
@@ -94,8 +106,8 @@ struct ClusterStore::Pool {
     enum : std::uint8_t { kFree, kUsed, kRetiring };
     gpu::Buffer buffer{};
     gpu::View view{};
-    std::vector<std::uint8_t> state;                                 // one a slot
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> retiring;   // (the update from which it is free, slot)
+    std::vector<std::uint8_t> state;                                // one a slot
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> retiring;  // (the update from which it is free, slot)
     std::uint32_t used = 0;
 
     std::uint32_t slots() const { return std::uint32_t(state.size()); }
@@ -363,10 +375,11 @@ bool ClusterStore::compact(Gpu& gpu, std::uint32_t slots) {
             e.placed = false;  // its old slots go with the old pool
             drop(e);
             e.state = Entry::State::NoRoom;
-            FA_WARN("render",
-                    "render.meshClusters: {} is drawn as a plain mesh: the clusters of the models in use fill their GPU "
-                    "budget of {} MB. Use fewer or smaller clustered models at once.",
-                    *key, budget_ >> 20);
+            FA_WARN(
+                "render",
+                "render.meshClusters: {} is drawn as a plain mesh: the clusters of the models in use fill their GPU "
+                "budget of {} MB. Raise render.meshClusterBudget or use fewer clustered models at once.",
+                *key, budget_ >> 20);
             continue;
         }
         for (std::uint32_t s = 0; s < tableSlots; ++s) next.take(*table + s);
@@ -419,7 +432,7 @@ bool ClusterStore::place(Gpu& gpu, const std::string& key, Entry& e) {
     const auto refuse = [&] {
         FA_WARN("render",
                 "render.meshClusters: {} is drawn as a plain mesh: the clusters of the models in use fill their "
-                "GPU budget of {} MB. Use fewer or smaller clustered models at once.",
+                "GPU budget of {} MB. Raise render.meshClusterBudget or use fewer clustered models at once.",
                 key, budget_ >> 20);
         e.loaded.reset();
         e.state = Entry::State::NoRoom;
@@ -583,7 +596,7 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
     e.fileTime = fs::modified_time(e.file);
     e.state = Entry::State::Loading;
     e.loaded = std::make_shared<Loaded>();
-    e.handle = jobs::submit("mesh-clusters", [out = e.loaded, key, limits] {
+    e.handle = jobs::submit("mesh-clusters", [out = e.loaded, key, limits, budget = budget_] {
         out->tables = load_cluster_tables(key, limits);
         ClusterTables& t = out->tables;
         if (!t.why.empty()) return;
@@ -591,10 +604,8 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
         std::uint64_t least = t.words.size();
         for (std::uint32_t p = 0; p < t.residentPages && p < t.pages.size(); ++p)
             for (const std::uint32_t n : t.pages[p].subWords) least += n;
-        if (least * 4 > kClusterBudgetBytes) {
-            t.why = std::format("its coarsest clusters and tables take {} MB of GPU memory, more than the budget of {} MB",
-                                (least * 4) >> 20, kClusterBudgetBytes >> 20);
-            t.fix = "Split the model, or reduce its triangles.";
+        if (least * 4 > budget) {
+            out->tooBig = least * 4;
             return;
         }
         out->pages.resize(t.pages.size());
@@ -620,13 +631,19 @@ std::vector<std::uint16_t> ClusterStore::priorities(const Entry& e) const {
         else if (e.want[p] && tick_ - e.wantTick[p] <= kClusterWantKeep)
             out[p] = e.want[p];
     }
-    // A page is no use without the pages above it: they are wanted at least as much.
-    for (std::size_t i = t.groupOrder.size(); i > 0; --i) {
-        const std::uint32_t g = t.groupOrder[i - 1];
-        const std::uint16_t here = out[t.groupPage[g]];
-        for (std::uint32_t k = t.parentsAt[g]; k < t.parentsAt[g + 1]; ++k) {
-            std::uint16_t& above = out[t.groupPage[t.parents[k]]];
-            above = std::max(above, here);
+    // A page is no use without the pages above it: they are wanted at least as much. A page holds groups of more than one
+    // level, so the pass is repeated until nothing rises.
+    for (bool rose = true; rose;) {
+        rose = false;
+        for (std::size_t i = t.groupOrder.size(); i > 0; --i) {
+            const std::uint32_t g = t.groupOrder[i - 1];
+            const std::uint16_t here = out[t.groupPage[g]];
+            for (std::uint32_t k = t.parentsAt[g]; k < t.parentsAt[g + 1]; ++k) {
+                std::uint16_t& above = out[t.groupPage[t.parents[k]]];
+                if (above >= here) continue;
+                above = here;
+                rose = true;
+            }
         }
     }
     return out;
@@ -695,25 +712,53 @@ void ClusterStore::evict(std::uint32_t below, const std::function<bool()>& enoug
     struct Victim {
         std::uint16_t priority;
         std::uint32_t page;
-        Entry* entry;
+        std::size_t model;  // in `models`
     };
+    struct Model {
+        Entry* entry;
+        std::vector<std::uint32_t> hanging;  // per page, the resident pages that need it
+    };
+    // Adds `step` to the pages above page `q` of a model.
+    const auto count = [](Model& m, std::uint32_t q, std::uint32_t step) {
+        const ClusterTables& t = m.entry->loaded->tables;
+        for (const std::uint32_t g : t.pages[q].groups)
+            for (std::uint32_t k = t.parentsAt[g]; k < t.parentsAt[g + 1]; ++k)
+                if (const std::uint32_t p = t.groupPage[t.parents[k]]; p != q) m.hanging[p] += step;
+    };
+    std::vector<Model> models;
     std::vector<Victim> victims;
     for (auto& [key, slot] : entries_) {
         Entry& e = *slot;
         if (e.state != Entry::State::Ready) continue;
         const std::vector<std::uint16_t> wanted = priorities(e);
+        Model m{&e, std::vector<std::uint32_t>(e.resident.size(), 0)};
+        for (std::uint32_t p = 0; p < e.resident.size(); ++p)
+            if (e.resident[p]) count(m, p, 1u);
         for (std::uint32_t p = e.loaded->tables.residentPages; p < e.resident.size(); ++p) {
             const std::uint16_t priority = e.used >= build_ ? wanted[p] : 0;
-            if (e.resident[p] && priority < below) victims.push_back({priority, p, &e});
+            if (e.resident[p] && priority < below) victims.push_back({priority, p, models.size()});
         }
+        models.push_back(std::move(m));
     }
     // Of two wanted alike, the later page of the file, which is the finer one.
     std::stable_sort(victims.begin(), victims.end(), [](const Victim& a, const Victim& b) {
         return a.priority != b.priority ? a.priority < b.priority : a.page > b.page;
     });
-    for (const Victim& v : victims) {
-        if (enough()) return;
-        evict_page(*v.entry, v.page);
+    // The least wanted page that no resident page needs, again and again. Pages that need each other (they hold groups of
+    // several levels) leave in the second round: the cut is closed over any set of pages.
+    for (const bool any : {false, true}) {
+        for (std::size_t i = 0; i < victims.size();) {
+            if (enough()) return;
+            const Victim& v = victims[i];
+            Model& m = models[v.model];
+            if (!m.entry->resident[v.page] || (!any && m.hanging[v.page])) {
+                ++i;
+                continue;
+            }
+            count(m, v.page, ~0u);  // one less
+            evict_page(*m.entry, v.page);
+            i = 0;
+        }
     }
 }
 
@@ -765,8 +810,14 @@ void ClusterStore::stream(Gpu& gpu) {
         Entry& e = *slot;
         if (e.state != Entry::State::Ready || e.damaged || e.used < build_) continue;
         const std::vector<std::uint16_t> priority = priorities(e);
-        for (std::uint32_t p = 0; p < e.resident.size(); ++p)
+        e.wanted = e.missing = 0;
+        for (std::uint32_t p = 0; p < e.resident.size(); ++p) {
+            if (p >= e.loaded->tables.residentPages && priority[p]) {
+                ++e.wanted;
+                e.missing += e.resident[p] ? 0u : 1u;
+            }
             if (priority[p] && !e.resident[p] && !e.reading[p]) wanted.push_back({priority[p], p, &key, &e});
+        }
     }
     // The most wanted first; of two alike, the earlier page of the file, which is the coarser one.
     std::stable_sort(wanted.begin(), wanted.end(), [](const Wanted& a, const Wanted& b) {
@@ -778,8 +829,8 @@ void ClusterStore::stream(Gpu& gpu) {
         const std::uint32_t need = std::uint32_t(w.entry->loaded->tables.page_slots(w.page));
         const std::uint32_t held = reserved();
         if (pool_->free() < std::uint64_t(held) + need && pool_->slots() < slots) {
-            const std::uint64_t to = std::max<std::uint64_t>(std::uint64_t(pool_->slots()) * 2,
-                                                             std::uint64_t(pool_->slots()) + held + need);
+            const std::uint64_t to =
+                std::max<std::uint64_t>(std::uint64_t(pool_->slots()) * 2, std::uint64_t(pool_->slots()) + held + need);
             (void)grow(gpu, std::uint32_t(std::min<std::uint64_t>(to, slots)));
         }
         if (pool_->free() < std::uint64_t(held) + need) {
@@ -796,10 +847,9 @@ void ClusterStore::stream(Gpu& gpu) {
         load->page = w.page;
         load->slots = need;
         w.entry->reading[w.page] = 1;
-        load->handle = jobs::submit("mesh-clusters-page",
-                                    [out = load->data, source = w.entry->loaded, page = w.page] {
-                                        out->words = load_cluster_page(source->tables, page, out->why);
-                                    });
+        load->handle = jobs::submit("mesh-clusters-page", [out = load->data, source = w.entry->loaded, page = w.page] {
+            out->words = load_cluster_page(source->tables, page, out->why);
+        });
         loads_.push_back(std::move(load));
     }
 }
@@ -865,10 +915,9 @@ std::uint32_t ClusterStore::complete(Gpu& gpu, const ClusterCopy& copy) {
         if (taken + need > slots) continue;
         taken += need;
         auto load = std::make_unique<PageLoad>();
-        load->handle = jobs::submit("mesh-clusters-page",
-                                    [out = load->data, source = w.entry->loaded, page = w.page] {
-                                        out->words = load_cluster_page(source->tables, page, out->why);
-                                    });
+        load->handle = jobs::submit("mesh-clusters-page", [out = load->data, source = w.entry->loaded, page = w.page] {
+            out->words = load_cluster_page(source->tables, page, out->why);
+        });
         reads.emplace_back(w, std::move(load));
     }
     if (taken > pool_->slots() && !grow(gpu, std::uint32_t(taken))) reads.clear();
@@ -898,14 +947,10 @@ ClusterStreamStats ClusterStore::stats() const {
     for (const auto& [key, slot] : entries_) {
         const Entry& e = *slot;
         if (e.state != Entry::State::Ready) continue;
-        const std::vector<std::uint16_t> priority = priorities(e);
-        for (std::uint32_t p = 0; p < e.resident.size(); ++p) {
-            ++s.pages;
-            s.residentPages += e.resident[p] ? 1u : 0u;
-            if (p < e.loaded->tables.residentPages || !priority[p]) continue;
-            ++s.wantedPages;
-            s.missingPages += e.resident[p] ? 0u : 1u;
-        }
+        s.pages += std::uint32_t(e.resident.size());
+        for (const std::uint8_t r : e.resident) s.residentPages += r ? 1u : 0u;
+        s.wantedPages += e.wanted;
+        s.missingPages += e.missing;
     }
     for (const std::uint32_t n : loaded_) s.loads += n;
     for (const std::uint32_t n : evicted_) s.evictions += n;
@@ -961,6 +1006,17 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
             std::uint64_t need = t.table_slots();
             for (std::uint32_t p = 0; p < t.residentPages && p < t.pages.size(); ++p) need += t.page_slots(p);
             e.need = std::uint32_t(std::min<std::uint64_t>(need, 0xffffffffu));
+            if (e.loaded->tooBig) {
+                // Asked again when a larger budget would take it (sweep).
+                FA_WARN("render",
+                        "render.meshClusters: {} is drawn as a plain mesh: its coarsest clusters and tables take {} MB "
+                        "of GPU memory, more than the whole GPU budget of {} MB. Raise render.meshClusterBudget, "
+                        "split the model or reduce its triangles.",
+                        key, (e.loaded->tooBig + (1u << 20) - 1) >> 20, budget_ >> 20);
+                e.loaded.reset();
+                e.state = Entry::State::NoRoom;
+                continue;
+            }
             e.state = Entry::State::Waiting;
         }
         if (e.state == Entry::State::Waiting && !place(gpu, key, e)) continue;
@@ -971,8 +1027,8 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
         e.uploads.clear();
         e.state = Entry::State::Ready;
         ++epoch_;
-        FA_INFO("render", "render.meshClusters: {} is on the GPU: {} clusters, {} MB of {} resident", key,
-                e.model->clusters, (std::size_t(e.need) * kClusterSlotBytes) >> 20, e.model->pages);
+        FA_INFO("render", "render.meshClusters: {} is on the GPU: {} clusters, {} MB resident ({} pages in its file)",
+                key, e.model->clusters, (std::size_t(e.need) * kClusterSlotBytes) >> 20, e.model->pages);
     }
     if (!capturing_) stream(gpu);
     flush();
