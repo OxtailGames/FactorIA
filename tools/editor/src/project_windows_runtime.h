@@ -49,9 +49,9 @@ struct WindowReply {
 };
 // Runs a command for the window and waits for it. `cause` is the one of the message that runs. It returns soon after
 // `cancel` turns true.
-using WindowCall = std::function<WindowReply(const std::string& name, const Json& args,
-                                             const std::shared_ptr<const void>& cause, std::uint64_t load,
-                                             std::atomic<bool>& cancel)>;
+using WindowCall =
+    std::function<WindowReply(const std::string& name, const Json& args, const std::shared_ptr<const void>& cause,
+                              std::uint64_t load, std::atomic<bool>& cancel)>;
 
 struct WindowSource {
     std::string path;            // "tools/windows/x.js", UTF-8, from the project

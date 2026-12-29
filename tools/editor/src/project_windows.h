@@ -108,7 +108,7 @@ private:
         CapabilitySet asks;  // of `declared`
         std::string key;
         std::shared_ptr<const Modules> modules;
-        std::map<std::uint64_t, Loaded> loaded;  // by WindowSource::load: the loads that may still ask
+        std::map<std::uint64_t, Loaded> loaded;   // by WindowSource::load: the loads that may still ask
         std::map<std::string, Actor> agentTyped;  // path -> the agent whose change there is not committed yet
         std::unique_ptr<WindowRuntime> runtime;
         std::shared_ptr<const Json> typed;  // kept while it has no runtime
@@ -147,15 +147,15 @@ private:
     void start(Window& w);
     void close(Window& w);
     void log_mistakes(Window& w);
-    bool verified() const;                    // the project is known to be trusted
-    std::uint64_t revision() const;           // another one when a file of the project may have changed; never 0
+    bool verified() const;           // the project is known to be trusted
+    std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
     bool needs_allow(const Window& w) const { return needs_allow(w.id, w.asks, w.key); }
     bool needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
-    void allow(Window& w);                    // the person's press on the bar
+    void allow(Window& w);  // the person's press on the bar
     void declare_allow(Window& w);
     std::optional<Actor> acting() const;  // the agent whose press is being fed
-    WindowSource source(Window& w);  // a new load, noted in w.loaded
+    WindowSource source(Window& w);       // a new load, noted in w.loaded
     std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);
 
     Editor& editor_;
