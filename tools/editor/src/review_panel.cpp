@@ -44,7 +44,6 @@ void Editor::open_review(const std::string& sheet, bool focus) {
     review_.show = true;
     if (focus) review_.focus = true;
     review_.listDirty = true;
-    aiReviewsShown_ = false;  // one view at a time in the panel
     if (!sheet.empty()) {
         review_show_sheet(sheet);
         review_.tab = 0;

@@ -631,22 +631,6 @@ Json frame_strings() {
               {"start", "Start"},
               {"back", "Back"},
               {"backTip", "Back to the chat"},
-              {"noReviews", "No reviews yet. Press Art critique or Game review in the AI Assistant: read-only agents "
-                            "look at and play "
-                            "the game and give an opinion with a score from 0 to 10. Every review is saved in "
-                            ".factoria/ai/reviews/."},
-              {"reviewList", "Saved reviews"},
-              {"kindArt", "art"},
-              {"kindGame", "game"},
-              {"score", "{score} / 10"},
-              {"meta", "{persona}, {time}"},
-              {"metaModel", "{persona}, {time}, {model}"},
-              {"pixel", "Pixel art: {rules}"},
-              {"report", "Report"},
-              {"send", "Send to orchestrator"},
-              {"sendTip", "Posts this report as your message to the orchestrator (the active chat, or a new one) so it "
-                          "can\ndecide what to fix and delegate it. Nothing is sent unless you press this."},
-              {"sendBusy", "A review or this chat is at work, or as many runs as the editor runs at once."},
               {"context", "Context {used}"},
               {"contextOf", "Context {used} / {window}"},
               {"contextTip",

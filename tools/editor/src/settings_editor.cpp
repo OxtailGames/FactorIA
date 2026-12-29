@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "editor_internal.h"
+#include "reports_panel.h"
 #include "fa/render/renderer.h"
 #include "settings_dock.h"
 #include "settings_graphics_page.h"
@@ -93,6 +94,7 @@ void Editor::release_painter_pictures() {
     if (settings_) settings_->icons.clear();
     worldMap_ = WorldMapUi{};  // the tiles of its map; its jobs join their threads
     files_.reset();
+    if (reports_) reports_->release_pictures();
     toolSections_
         .reset();  // the dress-up's thumbnails, the brushes' pictures; the next frame of the editor makes others
     free_retired_textures(true);

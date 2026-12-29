@@ -1846,6 +1846,7 @@ void Editor::on_frame(double dt) {
         console_poll_device();
         update_log_panel();
         update_perf_panel();
+        update_reports_panel();
         update_sound_panel();
         update_timeline_panel();
         update_table_panel();
@@ -2970,6 +2971,7 @@ void Editor::build_ui() {
         track_timeline();
         track_table();
         track_perf();
+        track_reports();
         track_particle();
         track_dialogue();
         track_music();
@@ -3033,7 +3035,6 @@ void Editor::build_ui() {
     draw_project_dialog();
     draw_export_window();
     draw_phone_window();
-    draw_play_sessions_window();
     draw_ai_settings_window();
     draw_ai_memory_window();
     draw_docs_window();

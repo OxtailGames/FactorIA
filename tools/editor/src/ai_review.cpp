@@ -15,6 +15,7 @@
 #include <ctime>
 
 #include "editor_internal.h"
+#include "reports_panel.h"
 
 namespace fa::editor {
 
@@ -57,7 +58,6 @@ void Editor::ai_review_request(const std::string& kind, int count, const std::st
     AiChat& chat =
         chat_.add(static_cast<i64>(std::time(nullptr)));  // its own tab: the orchestrator's chat is not touched
     chat.title = kind == "art" ? "Art critique" : "Game review";
-    aiReviewsShown_ = false;  // its conversation, until there is a report
     close_review();
     aiReview_ = AiReviewJob{};
     aiReview_.active = true;
@@ -148,7 +148,7 @@ void Editor::ai_review_tick() {
         chat->items.push_back(std::move(note));
         chat_.save(*chat);
         ai_review_abort(why);
-        aiReviewDirty_ = true;
+        reports_panel().reviews_changed();
         return;
     }
 
@@ -171,11 +171,10 @@ void Editor::ai_review_tick() {
     if (saved) {
         review = *saved;
         aiReview_.savedIds.push_back(review.id);
-        aiReviewSelected_ = review.id;
     } else {
         notify("The review could not be saved: " + saved.error().to_string(), 2);
     }
-    aiReviewDirty_ = true;
+    reports_panel().reviews_changed(saved ? review.id : std::string());
     ChatItem done;
     done.kind = ChatItem::Kind::Info;
     done.text = "review saved" + (saved ? ": " + review.id : std::string()) +
@@ -190,10 +189,7 @@ void Editor::ai_review_tick() {
     aiReview_.active = false;
     // The report, with its "Send to orchestrator" button; never over a message that is being written.
     const bool writing = !chat_.current().input.empty();
-    if (!writing) {
-        aiReviewsShown_ = true;
-        close_review();
-    }
+    if (!writing) open_reports("reviews");
     notify(std::string(aiReview_.kind == "art" ? "Art critique" : "Game review") +
                (writing ? " ready: press Reviews... in the AI Assistant to read it." : " ready."),
            0);
@@ -217,7 +213,6 @@ void Editor::ai_review_send(const ai::Review& review) {
     if (isReviewTab || cur.id == aiReview_.chatId) {
         chat_.add(static_cast<i64>(std::time(nullptr)));
     }
-    aiReviewsShown_ = false;  // the conversation it goes to
     close_review();
     ai_start(ai::review_as_message(review));
 }

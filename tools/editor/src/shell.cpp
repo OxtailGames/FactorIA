@@ -8,6 +8,7 @@
 #include "music_panel.h"
 #include "particle_panel.h"
 #include "perf_panel.h"
+#include "reports_panel.h"
 #include "cells_ui.h"
 #include "level_gen_ui.h"
 #include "postfx_ui.h"
@@ -98,6 +99,7 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("voxel", kFile,
              "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
+    FA_ABOUT("reports", kPublish, "What your play sessions and the AI's found, and the AI's reviews of the game"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
 };
@@ -140,6 +142,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
+        {"reports", "Reports", "Reports", "editor.panel.reports"_k, Icon::Eye, kBottom, 720, 420},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
     }};
     return panels;
@@ -218,6 +221,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", settings_strings(), "tools/editor/src/settings_catalog.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", perf_strings(), "tools/editor/src/perf_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", reports_strings(), "tools/editor/src/reports_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     const auto& panels = shell_panels();
     for (std::size_t i = 0; i < kShellPanels; ++i) {
