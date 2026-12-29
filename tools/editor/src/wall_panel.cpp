@@ -140,6 +140,10 @@ void Editor::declare_wall_tab() {
     const float scale = std::max(ui.scale(), 0.01f);
     int loadsLeft = kLoadsPerFrame;
     bool waiting = false;  // a picture in sight is still to be looked for
+    if (const float at = ui.scroll_offset(areaId).y; at != wallScroll_) {
+        wallScroll_ = at;  // the places below are those of before it moved
+        waiting = true;
+    }
     std::string chosen;
     bool start = false;
     for (std::size_t i = 0; i < wall_.size(); ++i) {

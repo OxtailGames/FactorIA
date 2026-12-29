@@ -159,4 +159,22 @@ TEST_CASE("menu bar: the keyboard opens a menu, chooses in it and goes back to w
     w.key(toolui::UiKey::Escape);
     CHECK(w.bar.open.empty());
     CHECK(w.ui().focus() == before);
+
+    // Right and Left show the menu beside it, round from the last to the first, and the arrows go on in there.
+    w.ui().set_focus(other);
+    w.frames();
+    w.key(toolui::UiKey::Down);
+    REQUIRE(w.bar.open == "menu:file");
+    w.key(toolui::UiKey::Right);
+    CHECK(w.bar.open == "menu:edit");
+    w.key(toolui::UiKey::Right);
+    CHECK(w.bar.open == "menu:file");
+    w.key(toolui::UiKey::Left);
+    CHECK(w.bar.open == "menu:edit");
+    w.key(toolui::UiKey::Left);
+    REQUIRE(w.bar.open == "menu:file");
+    w.key(toolui::UiKey::Enter);
+    CHECK(w.saved == 2);
+    CHECK(w.bar.open.empty());
+    CHECK(w.ui().focus() == other);
 }

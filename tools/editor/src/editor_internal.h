@@ -2719,6 +2719,7 @@ public:
     bool wallStale_ = true;
     std::map<std::string, std::int64_t> recentTimes_;  // when each recent project was opened (recent_projects.h)
     std::unordered_map<std::string, WallTile> wallTiles_;
+    float wallScroll_ = 0.0f;  // of its list, at the last build
     std::string playAfterOpen_;
     int playAfterOpenFrames_ = 0;
     int dlgSelectTab_ = -1;

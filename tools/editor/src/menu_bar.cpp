@@ -60,6 +60,7 @@ void declare_menu_bar(toolui::Ui& ui, MainMenu& menu, BarState& state) {
     Item* opened = nullptr;
     std::string anchor;
     bool stillThere = false;
+    std::vector<std::pair<std::string, std::string>> menus;  // key and node of those that can open, for Left and Right
     for (Item& item : menu.items) {
         const std::string key = key_of(item);
         const std::string id = ui.child_id(key);
@@ -104,6 +105,7 @@ void declare_menu_bar(toolui::Ui& ui, MainMenu& menu, BarState& state) {
         ui.close();
 
         if (state.record && !item.atName.empty()) state.named.emplace_back(item.atName, id);
+        if (isMenu && enabled) menus.emplace_back(key, id);
         if (isMenu && state.open == key && enabled) {
             opened = &item;
             anchor = id;
@@ -140,7 +142,19 @@ void declare_menu_bar(toolui::Ui& ui, MainMenu& menu, BarState& state) {
     if (state.record) state.shown = props.items;
     const std::string popup = "menu." + state.open;
     const toolui::MenuResult result = toolui::popup_menu(ui, popup, props);
-    if (!result.closed) return;
+    if (!result.closed) {
+        if (result.beside == 0 || menus.size() < 2) return;
+        const auto at = std::ranges::find(menus, state.open, &std::pair<std::string, std::string>::first);
+        const std::size_t n = menus.size();
+        const auto& [key, id] =
+            menus[(std::size_t(at - menus.begin()) + (result.beside > 0 ? std::size_t(1) : n - 1)) % n];
+        ui.set_focus(id);
+        state.open = key;
+        state.keyboard = true;
+        state.stirred = ui.pointer_stirred();
+        ui.invalidate();
+        return;
+    }
     // Unless what was chosen put the keyboard somewhere itself.
     if (ui.focus().empty() || on_the_bar()) ui.set_focus(state.before);
     state.open.clear();
