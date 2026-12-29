@@ -319,9 +319,10 @@ Vec3 posed(const Mesh& mesh, std::uint32_t v, int pose) {
     const auto weight = [w](int k) { return float((w >> (8 * k)) & 255u) / 255.0f; };
     const float trunk = weight(0) * mesh.windReach, branch = weight(1) * mesh.windReach * 0.4f,
                 leaf = weight(2) * mesh.windReach * 0.1f;
-    const float angle = weight(3) * 6.2831853f;
-    if (pose == 1) return p + Vec3{trunk + branch * std::cos(angle), leaf, branch * std::sin(angle)};
-    return p + Vec3{leaf - branch * std::sin(angle), 0.0f, trunk + branch * std::cos(angle)};
+    float s = 0.0f, c = 1.0f;
+    det::sin_cos(weight(3) * 6.2831853f, s, c);  // the built file is the same on every platform
+    if (pose == 1) return p + Vec3{trunk + branch * c, leaf, branch * s};
+    return p + Vec3{leaf - branch * s, 0.0f, trunk + branch * c};
 }
 
 std::vector<Triangle> triangles_of(const Mesh& mesh, const std::vector<std::uint32_t>& indices, int pose) {
