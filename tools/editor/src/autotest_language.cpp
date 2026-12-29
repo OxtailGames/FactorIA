@@ -5,6 +5,7 @@
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "log_panel.h"
 #include "fa/platform/app.h"
 #include "fa/toolui/tree.h"
 #include "sokol_app.h"
@@ -44,13 +45,6 @@ void Editor::at_section_EN(AtScript& at) {
         step(2, [this, option_at, key] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, option_at(key)); });
         step(6, [this, option_at, key] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, option_at(key)); });
     };
-    // Whether a field on screen holds `text`.
-    auto holds = [this](std::string_view text) {
-        for (const toolui::Node& node : shell_->ui().nodes())
-            if (node.shown && node.value.is_string() && node.value.get_ref<const std::string&>() == text) return true;
-        return false;
-    };
-
     // Typed and not entered in the console's command line, which stays on screen beside Settings.
     click("log:command");
     step(6, [this] {
@@ -63,9 +57,10 @@ void Editor::at_section_EN(AtScript& at) {
         at_check(says("Language") && !says("Idioma"), "Settings: English chosen says the row in English");
     });
     choose("es");
-    step(4, [this, says, holds] {
+    step(4, [this, says] {
         at_check(says("Idioma"), "...Spanish chosen says it in Spanish at once");
-        at_check(holds("half typed"), "...and what was typed elsewhere is still there");
+        // A small window shows Settings alone: the field is asked, not the screen.
+        at_check(log_ && log_->input() == "half typed", "...and what was typed elsewhere is still there");
         at_check(menu_words().resolve("editor.menu.item.file"_k) == "Archivo", "...the menus are in Spanish");
         if constexpr (!menu::kApple) at_check(says("Archivo"), "...and the menu bar shows it");
     });
