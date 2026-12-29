@@ -19,8 +19,11 @@ Result<std::shared_ptr<const MeshGeometry>> cluster_geometry(const std::string& 
         if (!fs::exists(file))
             return Error{
                 "the game's package has no '" + file + "'",
-                "Export the game again: an export packs the file of every model that a scene or a prefab gives "
-                "a meshError (one that only a script sets has it on desktop with render.meshClusters true)."};
+                "The command model.check on the model in the project says whether it can have clusters: one that "
+                "cannot "
+                "(few triangles, for example) always collides with its own mesh. If it can, export the game again: an "
+                "export packs the file of every model that a scene or a prefab gives a meshError (one that only a "
+                "script sets has it on desktop with render.meshClusters true)."};
     } else {
         const auto made = cluster_model(model, Mode::On, limits);
         if (!made) return made.error();

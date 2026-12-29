@@ -96,11 +96,12 @@ depend on the camera, `render.meshClusters` drawing or the GPU. The import setti
 `meshError` cuts its mesh whatever it says, `"off"` included.
 
 In a project, when the cache has no file for the model as it is, the collider's load makes it (once, with a log line),
-so the project and its export collide with the same triangles. An export packs the file of every model that a scene or a
-prefab gives a `meshError`, web and mobile ones included; a `meshError` that only a script sets has its file only where
-the export packs it anyway (a desktop export with `render.meshClusters` on). An exported game makes no file. When the cut
-cannot be made (a model that cannot have clusters, a package without the file, a damaged file), the source mesh collides
-and a warning says why.
+so the project and its export collide with the same triangles. The making happens inside that load and a very dense
+model can stop the project for seconds that first time; an import with `clusters` on makes the file beforehand. An
+export packs the file of every model that a scene or a prefab gives a `meshError`, web and mobile ones included; a
+`meshError` that only a script sets has its file only where the export packs it anyway (a desktop export with
+`render.meshClusters` on). An exported game makes no file. When the cut cannot be made (a model that cannot have
+clusters, a package without the file, a damaged file), the source mesh collides and a warning says why.
 
 ## The cache
 

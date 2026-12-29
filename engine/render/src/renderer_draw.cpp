@@ -6667,7 +6667,10 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         };
         // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
         render::GpuDrawSlice culled;
-        if (batch.gpu) culled = renderScene.gpu_scene()->slice(gpuJob ? *gpuJob : *ctx.gpuJob, batch.gpu, first, index);
+        if (batch.gpu) {
+            const render::GpuScene::Job* job = gpuJob ? gpuJob : ctx.gpuJob;
+            culled = renderScene.gpu_scene()->slice(*job, batch.gpu, first, index);
+        }
         // Mesh clusters: the engine takes no other material than its own there, so the programs are its own or the clip ones.
         if (culled.clustered) {
             const render::ClusterProgram which =
