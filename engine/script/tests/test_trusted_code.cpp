@@ -1213,10 +1213,9 @@ test("the scratch folder still works", () => {
 
 TEST_CASE("project tools: what is loaded is listed with the hash of its text, and fa.progress reaches the caller") {
     TestHost h("tool_progress");
-    h.file("tools/count.js",
-           "import { fa } from 'factoria';\n"
-           "export default { name: 'count', description: 'd', input: {}, "
-           "run() { fa.progress('1 of 2'); fa.progress(2); return true; } };");
+    h.file("tools/count.js", "import { fa } from 'factoria';\n"
+                             "export default { name: 'count', description: 'd', input: {}, "
+                             "run() { fa.progress('1 of 2'); fa.progress(2); return true; } };");
     REQUIRE(h.start());
     const auto loaded = h.scripts.loaded_tools();
     REQUIRE(loaded.size() == 1);

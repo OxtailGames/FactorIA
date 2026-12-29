@@ -93,6 +93,50 @@ event comes later (the `commit` of a field that loses the focus). Its commands a
 refused where another run holds a folder, that run's Revert undoes what they changed, and once the run ended they are
 refused.
 
+## A panel for every tool
+
+A command tool (`tools/<name>.js`, `factoria docs extending`) has a panel `project.<name>` with nothing to write. It
+opens from the Panels menu and the search field and shows the tool's name in words, its `summary`, its `description`
+behind the "?" button, a form made from `input`, **Run**, the result and the last 20 runs of the session, each of which
+can fill the form again. A window `tools/windows/<name>.js` of the same name takes the tool's place: the tool then has
+no form of its own.
+
+The schema says what each field is:
+
+| In `input` | In the form |
+| --- | --- |
+| `string` | a text box; long text with `"format": "text"` or a `maxLength` over 200 |
+| `"format": "path"` (or `"x-fa-path": true`) | a path of the project: a file picker, a drop from the Project panel, a button that shows the file |
+| `"format": "entity"` | the id of an entity of the scene: a picker, a drop from the Hierarchy, a button that selects it |
+| `"format": "color"` | a colour: `"#RRGGBB"` for a `string`, `[r, g, b, a]` for an `array` |
+| `"format": "password"` | a masked box. The value goes to one run: it is not kept, not listed, not given to an agent |
+| `number`, `integer` | a number box with `minimum`, `maximum`, `multipleOf`; a slider when both limits are at most 1000 apart |
+| `boolean` | a switch |
+| `enum`, `const` | a list to choose from |
+| `array` | rows that are added, removed and moved |
+| `object` with `properties` | a group that folds |
+| `anyOf`, `oneOf` | a choice of form, then its fields |
+| anything else | a box for JSON text, with the error under it |
+
+`title` names a field (else the property's name in words), `description` is its hint and `default` what it starts with
+and what its restore button gives back. A box left empty is a value not given. What is typed is checked by the call's
+own validator, and each error shows at the field it names. A form keeps what was typed while the project is open, also
+when the tool is saved and reloads; what no longer fits the new schema is dropped.
+
+- **Run** (Cmd+Enter or Ctrl+Enter) is one Undo step for everything the run changes, as for a window's event. The tool
+  runs on the editor's main thread: a long one holds the editor until it ends, so the panel says it is running before it
+  starts, and **Stop** cancels only before that. What it reported with `fa.progress` is listed with the result.
+- **Rights**: a person's Run has the rights the tool declares; one pressed through `editor.ui.*` has the agent's. A tool
+  whose file changed, or is new, and asks for more than an agent gets waits for the person's **Allow** ("What a changed
+  file may do" above). In a project nobody trusted, a tool that asks for no more than `["read", "state"]` runs; the
+  others are listed with the reason and **Review and trust...**.
+- **Result**: values as text or a table; ids of entities and paths of files are links that select or show them;
+  **Copy the result** copies it whole (up to 5 MB). An error shows its message, hint and place (`file:line`, which
+  opens), and marks the field it names.
+- **For agents**: every field, Run, the result and the runs are in `editor.ui.list`; `editor.ui.set` gives a number or a
+  choice, `editor.ui.type` types a text. A field the person typed in is theirs: an agent does not write over it.
+- **Sizes**: past 600 fields, 8 levels of nesting or 200 rows of a list, the rest is typed as JSON.
+
 ## Limits and mistakes
 
 - **Limits**: for one event 5 s of processor time, 128 MB of memory, a tree of 5,000 nodes, 32 deep, 64 KB a text. A

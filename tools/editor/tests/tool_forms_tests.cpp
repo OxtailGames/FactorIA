@@ -81,8 +81,8 @@ std::string content(const stdfs::path& file) {
 // A tool file: its schema's properties, what it asks for and the body of run(args).
 std::string tool(const std::string& name, const std::string& properties, const std::string& caps,
                  const std::string& body) {
-    return "import { fa } from 'factoria';\nexport default {\n  name: '" + name +
-           "',\n  summary: 'The tool " + name + ".',\n  description: 'Longer words about " + name +
+    return "import { fa } from 'factoria';\nexport default {\n  name: '" + name + "',\n  summary: 'The tool " + name +
+           ".',\n  description: 'Longer words about " + name +
            ".',\n  input: { type: 'object', properties: " + properties + " },\n  capabilities: " + caps +
            ",\n  run(args) {\n" + body + "\n  },\n};\n";
 }
@@ -155,9 +155,7 @@ struct Rig {
         stdfs::remove_all(dir, ignored);
     }
 
-    void file_of(const std::string& name, const std::string& text) const {
-        put(dir / "tools" / (name + ".js"), text);
-    }
+    void file_of(const std::string& name, const std::string& text) const { put(dir / "tools" / (name + ".js"), text); }
     toolui::Ui& ui() { return ed->shell_->ui(); }
     ToolForms& forms() { return *ed->toolForms_; }
 
@@ -301,10 +299,10 @@ TEST_CASE("tool forms: each keyword of a schema is its kind of field, and the ca
     using toolform::Kind;
     REQUIRE(form.kind == Kind::Group);
     const std::vector<std::pair<const char*, Kind>> kinds = {
-        {"name", Kind::Text},       {"notes", Kind::LongText}, {"body", Kind::LongText}, {"secret", Kind::Password},
-        {"count", Kind::Integer},   {"step", Kind::Number},    {"on", Kind::Toggle},     {"mode", Kind::Choice},
-        {"kind", Kind::Constant},   {"file", Kind::Path},      {"asset", Kind::Path},    {"who", Kind::Entity},
-        {"tint", Kind::Color},      {"tags", Kind::List},      {"opts", Kind::Group},    {"either", Kind::Variant},
+        {"name", Kind::Text},     {"notes", Kind::LongText}, {"body", Kind::LongText}, {"secret", Kind::Password},
+        {"count", Kind::Integer}, {"step", Kind::Number},    {"on", Kind::Toggle},     {"mode", Kind::Choice},
+        {"kind", Kind::Constant}, {"file", Kind::Path},      {"asset", Kind::Path},    {"who", Kind::Entity},
+        {"tint", Kind::Color},    {"tags", Kind::List},      {"opts", Kind::Group},    {"either", Kind::Variant},
         {"free", Kind::Json}};
     for (const auto& [name, kind] : kinds) {
         CAPTURE(name);
@@ -396,6 +394,8 @@ TEST_CASE("tool forms in the editor: a tool is a panel, its form runs it and one
 
     r.type_into("kit", "/name", "yz");
     CHECK_FALSE(r.node("kit", "/name:error"));
+    REQUIRE(r.node("kit", "/name"));
+    CHECK_FALSE(r.node("kit", "/name")->decor.error);  // a box with nothing wrong is not marked
     r.set_value("kit", "/count", 7);
     r.click("kit", "run");
     CHECK(content(r.dir / "made" / "a.txt") == "yz");
@@ -579,15 +579,15 @@ TEST_CASE("tool forms in the editor: a password is masked, kept for one run and 
     CHECK(r.said("login", "result:0") == "8");
     CHECK(r.said("login", "result:1") == "********");
     CHECK_FALSE(leaks());
-    for (const toolform::Run& run : r.state("login").runs) CHECK(run.values.dump().find("hunter22") == std::string::npos);
+    for (const toolform::Run& run : r.state("login").runs)
+        CHECK(run.values.dump().find("hunter22") == std::string::npos);
     CHECK_FALSE(r.state("login").values.contains("token"));
     r.click("login", "run");
     CHECK(r.said("login", "result:0") == "0");  // held for one run only
 }
 
 TEST_CASE("tool forms in the editor: 200 fields and a result of 6 MB stay light") {
-    const std::string many =
-        "Object.fromEntries(Array.from({ length: 200 }, (_, i) => ['f' + i, { type: 'string' }]))";
+    const std::string many = "Object.fromEntries(Array.from({ length: 200 }, (_, i) => ['f' + i, { type: 'string' }]))";
     Rig r({{"many", tool("many", many, "['read','state']", "return 1;")},
            {"big", tool("big", "{}", "['read','state']", "return { big: 'x'.repeat(6 * 1024 * 1024) };")}});
     r.ed->open_panel("project.many");

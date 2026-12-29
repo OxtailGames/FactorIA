@@ -116,12 +116,12 @@ struct Maker {
         const std::string format = text_of(s, "format");
         if (type == "string") {
             const std::size_t most = count_of(s, "maxLength", 0);
-            f.kind = format == "password"                          ? Kind::Password
+            f.kind = format == "password"                         ? Kind::Password
                      : format == "path" || member(s, "x-fa-path") ? Kind::Path
-                     : format == "entity"                          ? Kind::Entity
-                     : format == "color"                           ? Kind::Color
-                     : format == "text" || most > 200              ? Kind::LongText
-                                                                   : Kind::Text;
+                     : format == "entity"                         ? Kind::Entity
+                     : format == "color"                          ? Kind::Color
+                     : format == "text" || most > 200             ? Kind::LongText
+                                                                  : Kind::Text;
         } else if (type == "number" || type == "integer") {
             f.kind = type == "integer" ? Kind::Integer : Kind::Number;
             f.min = number_of(s, "minimum");
@@ -221,8 +221,8 @@ std::string words_of(std::string_view name) {
             continue;
         }
         // "maxHp" parts before the H; "HPMax" before the M; an acronym stays as it is written.
-        const bool starts =
-            upper(c) && i > 0 && (lower(name[i - 1]) || (upper(name[i - 1]) && i + 1 < name.size() && lower(name[i + 1])));
+        const bool starts = upper(c) && i > 0 &&
+                            (lower(name[i - 1]) || (upper(name[i - 1]) && i + 1 < name.size() && lower(name[i + 1])));
         if (starts && !out.empty() && out.back() != ' ') out += ' ';
         const bool acronym = upper(c) && ((i + 1 < name.size() && upper(name[i + 1])) || (i > 0 && upper(name[i - 1])));
         out += upper(c) && !acronym ? static_cast<char>(c - 'A' + 'a') : c;
@@ -250,11 +250,11 @@ Field make_form(const Json& input) {
 std::optional<Json> initial_value(const Field& field) {
     if (!field.required || field.fallback) return std::nullopt;
     switch (field.kind) {
-    case Kind::Toggle: return Json(false);
-    case Kind::Constant: return field.choices.front();
-    case Kind::List: return Json(Json::array());
-    case Kind::Group: return initial_values(field);
-    default: return std::nullopt;
+        case Kind::Toggle: return Json(false);
+        case Kind::Constant: return field.choices.front();
+        case Kind::List: return Json(Json::array());
+        case Kind::Group: return initial_values(field);
+        default: return std::nullopt;
     }
 }
 
@@ -269,20 +269,20 @@ Json initial_values(const Field& form) {
 Json new_item(const Field& item) {
     if (item.fallback) return *item.fallback;
     switch (item.kind) {
-    case Kind::Toggle: return false;
-    case Kind::Constant:
-    case Kind::Choice: return item.choices.front();
-    case Kind::Number: return item.min.value_or(0.0);
-    case Kind::Integer: {
-        const double least = std::clamp(std::ceil(item.min.value_or(0.0)), -9.0e15, 9.0e15);
-        return static_cast<std::int64_t>(least);
-    }
-    case Kind::Color: return item.colorAsList ? Json::array({1, 1, 1, 1}) : Json("#FFFFFF");
-    case Kind::List: return Json::array();
-    case Kind::Group: return initial_values(item);
-    case Kind::Variant: return item.children.empty() ? Json(nullptr) : new_item(item.children.front());
-    case Kind::Json: return Json::object();
-    default: return "";
+        case Kind::Toggle: return false;
+        case Kind::Constant:
+        case Kind::Choice: return item.choices.front();
+        case Kind::Number: return item.min.value_or(0.0);
+        case Kind::Integer: {
+            const double least = std::clamp(std::ceil(item.min.value_or(0.0)), -9.0e15, 9.0e15);
+            return static_cast<std::int64_t>(least);
+        }
+        case Kind::Color: return item.colorAsList ? Json::array({1, 1, 1, 1}) : Json("#FFFFFF");
+        case Kind::List: return Json::array();
+        case Kind::Group: return initial_values(item);
+        case Kind::Variant: return item.children.empty() ? Json(nullptr) : new_item(item.children.front());
+        case Kind::Json: return Json::object();
+        default: return "";
     }
 }
 
@@ -376,44 +376,45 @@ int variant_of(const Field& variant, const Json* value) {
 
 std::optional<Json> pruned(const Field& field, const Json& value) {
     switch (field.kind) {
-    case Kind::Text:
-    case Kind::LongText:
-    case Kind::Path:
-    case Kind::Entity: return value.is_string() ? std::optional<Json>(value) : std::nullopt;
-    case Kind::Password: return std::nullopt;
-    case Kind::Number: return value.is_number() ? std::optional<Json>(value) : std::nullopt;
-    case Kind::Integer: return value.is_number_integer() ? std::optional<Json>(value) : std::nullopt;
-    case Kind::Toggle: return value.is_boolean() ? std::optional<Json>(value) : std::nullopt;
-    case Kind::Choice:
-    case Kind::Constant:
-        return std::find(field.choices.begin(), field.choices.end(), value) != field.choices.end()
-                   ? std::optional<Json>(value)
-                   : std::nullopt;
-    case Kind::Color:
-        return (field.colorAsList ? value.is_array() : value.is_string()) ? std::optional<Json>(value) : std::nullopt;
-    case Kind::List: {
-        if (!value.is_array() || field.children.empty()) return std::nullopt;
-        Json out = Json::array();
-        for (const Json& one : value)
-            if (std::optional<Json> kept = pruned(field.children.front(), one))
-                out.push_back(std::move(*kept));
-            else
-                out.push_back(new_item(field.children.front()));
-        return out;
-    }
-    case Kind::Group: {
-        if (!value.is_object()) return std::nullopt;
-        Json out = initial_values(field);
-        for (const Field& c : field.children)
-            if (const Json* v = member(value, c.name.c_str()))
-                if (std::optional<Json> kept = pruned(c, *v)) out[c.name] = std::move(*kept);
-        return out;
-    }
-    case Kind::Variant:
-        for (const Field& form : field.children)
-            if (std::optional<Json> kept = pruned(form, value)) return kept;
-        return std::nullopt;
-    case Kind::Json: return value;
+        case Kind::Text:
+        case Kind::LongText:
+        case Kind::Path:
+        case Kind::Entity: return value.is_string() ? std::optional<Json>(value) : std::nullopt;
+        case Kind::Password: return std::nullopt;
+        case Kind::Number: return value.is_number() ? std::optional<Json>(value) : std::nullopt;
+        case Kind::Integer: return value.is_number_integer() ? std::optional<Json>(value) : std::nullopt;
+        case Kind::Toggle: return value.is_boolean() ? std::optional<Json>(value) : std::nullopt;
+        case Kind::Choice:
+        case Kind::Constant:
+            return std::find(field.choices.begin(), field.choices.end(), value) != field.choices.end()
+                       ? std::optional<Json>(value)
+                       : std::nullopt;
+        case Kind::Color:
+            return (field.colorAsList ? value.is_array() : value.is_string()) ? std::optional<Json>(value)
+                                                                              : std::nullopt;
+        case Kind::List: {
+            if (!value.is_array() || field.children.empty()) return std::nullopt;
+            Json out = Json::array();
+            for (const Json& one : value)
+                if (std::optional<Json> kept = pruned(field.children.front(), one))
+                    out.push_back(std::move(*kept));
+                else
+                    out.push_back(new_item(field.children.front()));
+            return out;
+        }
+        case Kind::Group: {
+            if (!value.is_object()) return std::nullopt;
+            Json out = initial_values(field);
+            for (const Field& c : field.children)
+                if (const Json* v = member(value, c.name.c_str()))
+                    if (std::optional<Json> kept = pruned(c, *v)) out[c.name] = std::move(*kept);
+            return out;
+        }
+        case Kind::Variant:
+            for (const Field& form : field.children)
+                if (std::optional<Json> kept = pruned(form, value)) return kept;
+            return std::nullopt;
+        case Kind::Json: return value;
     }
     return std::nullopt;
 }
@@ -516,8 +517,8 @@ Shown show_result(const Json& result, const std::vector<std::string>& secrets) {
     const Json& value = hide ? clean : result;
     Shown out;
     list_rows(value, std::string(), 0, out);
-    std::string whole = value.is_string() ? value.get<std::string>()
-                                          : value.dump(2, ' ', false, Json::error_handler_t::replace);
+    std::string whole =
+        value.is_string() ? value.get<std::string>() : value.dump(2, ' ', false, Json::error_handler_t::replace);
     out.cut = whole.size() > kMaxCopyBytes;
     out.copy = out.cut ? cut_text(whole, kMaxCopyBytes) : std::move(whole);
     return out;

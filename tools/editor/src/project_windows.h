@@ -161,7 +161,7 @@ private:
     std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
     bool needs_allow(const Window& w) const;
-    void allow(Window& w);  // the person's press on the bar
+    void allow(Window& w);                // the person's press on the bar
     std::optional<Actor> acting() const;  // the agent whose press is being fed
     WindowSource source(Window& w);       // a new load, noted in w.loaded
     std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);

@@ -17,7 +17,7 @@
 
 namespace fa::editor::toolform {
 
-inline constexpr int kMaxFormDepth = 8;            // a value nested deeper is typed as JSON
+inline constexpr int kMaxFormDepth = 8;             // a value nested deeper is typed as JSON
 inline constexpr std::size_t kMaxFormFields = 600;  // and so is what comes after this many fields
 inline constexpr std::size_t kMaxListRows = 200;    // a longer list is typed as JSON
 inline constexpr std::size_t kMaxResultRows = 100;
@@ -49,12 +49,12 @@ struct Field {
     std::string title;  // what a person reads: the schema's "title", else the name in words
     std::string hint;   // "description"
     bool required = false;
-    std::optional<fa::Json> fallback;     // "default"
+    std::optional<fa::Json> fallback;      // "default"
     fa::Json schema = fa::Json::object();  // of this value, with a "$ref" at its top resolved
     std::optional<double> min, max;
-    double step = 0.0;               // "multipleOf", or 1 of an integer
-    std::vector<fa::Json> choices;   // Choice, Constant
-    bool colorAsList = false;        // Color: [r,g,b,a] rather than "#RRGGBB"
+    double step = 0.0;              // "multipleOf", or 1 of an integer
+    std::vector<fa::Json> choices;  // Choice, Constant
+    bool colorAsList = false;       // Color: [r,g,b,a] rather than "#RRGGBB"
     std::vector<Field> children;
     std::size_t minItems = 0, maxItems = static_cast<std::size_t>(-1);
 };
@@ -99,12 +99,12 @@ struct Run {
 // What is kept of a tool's form while the project is open.
 struct State {
     fa::Json values = fa::Json::object();
-    std::set<std::string> byPerson;              // pointers the person typed and has not run yet
-    std::map<std::string, int> picked;           // of a Variant: the form chosen
-    std::map<std::string, std::string> broken;   // JSON boxes whose text does not parse: the text
-    std::vector<Run> runs;                       // the newest last
-    int count = 0;                               // runs ever
-    bool seeded = false;                         // initial_values() is in
+    std::set<std::string> byPerson;             // pointers the person typed and has not run yet
+    std::map<std::string, int> picked;          // of a Variant: the form chosen
+    std::map<std::string, std::string> broken;  // JSON boxes whose text does not parse: the text
+    std::vector<Run> runs;                      // the newest last
+    int count = 0;                              // runs ever
+    bool seeded = false;                        // initial_values() is in
 };
 
 // Whether the person typed something at `pointer` or inside it.

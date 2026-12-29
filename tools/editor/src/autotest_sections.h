@@ -120,6 +120,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"DR", "Draw on demand: a still editor draws almost nothing, a command queued from another thread runs at once, a running game draws"},
     {"FR", "The frame: the Panels button opens a panel by name and closes it from its row, the View button switches Show colliders, the field at the bottom (Cmd/Ctrl+K and a click) selects an object, asks the AI Assistant without sending and Escape gives the keys back, and the interface settings hide and show the names of the buttons"},
     {"PW", "A window the project makes: opened from the list of panels, seen, filled and pressed by an agent and by hand, one Undo step for a press, no more than the caller may, and a sentence when its file goes"},
+    {"PF", "The form of a project tool: its panel opened by name, filled with mouse and keys, run with Mod+Enter and undone, and filled and run by an agent through editor.ui.*"},
     {"AU", "An agent's hands: editor.ui.* alone, from another thread, opens a panel by name, fills its field and reads it back, takes its picture, is told the name it meant, and a wait on a still window draws next to nothing"},
 };
 // clang-format on

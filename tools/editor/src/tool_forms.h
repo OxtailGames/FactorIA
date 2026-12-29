@@ -71,7 +71,7 @@ private:
     struct Tool {
         std::string name, panel, file;
         std::string summary, description;
-        std::string hash;  // of the text that is loaded
+        std::string hash;    // of the text that is loaded
         std::string reason;  // why it is not loaded
         CapabilitySet asks;
         Json input;
@@ -80,7 +80,7 @@ private:
         bool loaded = false;  // and it can run
         bool describing = false;
         bool typing = false;  // a number is being typed, in the build that goes on
-        std::string note;  // why the last press did nothing
+        std::string note;     // why the last press did nothing
         std::vector<toolform::FieldError> errors;
         std::vector<bool> claimed;  // which of them a field said, in the build that goes on
         std::optional<Outcome> last;

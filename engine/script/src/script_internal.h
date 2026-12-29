@@ -188,7 +188,7 @@ struct ScriptSystem::Impl {
     // directory walk and a stat per code file, not a new hash of the project).
     std::optional<bool> trustCache;
     std::optional<bool>
-        toolsLoadedTrusted;  // the answer reload_tools loaded the tools under (refresh_modules compares it)
+        toolsLoadedTrusted;           // the answer reload_tools loaded the tools under (refresh_modules compares it)
     std::uint64_t toolsRevision = 0;  // of reload_tools
     std::vector<SkippedTool> skippedTools;  // reload_tools: tools not evaluated because the project is not trusted
     SkippedTool* stub_for(const std::string& commandName);  // the skipped tool whose stub command is `commandName`

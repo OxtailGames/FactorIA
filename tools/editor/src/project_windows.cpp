@@ -169,7 +169,7 @@ private:
 // What the file `path` of the project imports, and what that imports: path from the project -> SHA-256 of its text. The
 // names are resolved as the loader does it (window_import_path).
 ScriptModules project_imports(const stdfs::path& root, const std::string& path, const std::string& text,
-                                              const std::atomic<bool>& cancel) {
+                              const std::atomic<bool>& cancel) {
     ScriptModules out;
     std::vector<std::pair<std::string, std::string>> todo{{path, text}};
     while (!todo.empty() && !cancel.load()) {

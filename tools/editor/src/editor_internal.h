@@ -694,9 +694,9 @@ public:
     std::uint64_t viewItemsKey_ = 0;
     std::array<std::uint64_t, 3> flatKey_{};
     bool flat_ = true;
-    std::array<std::string, 3> viewIds_;   // the nodes of the row's camera, place and View buttons
+    std::array<std::string, 3> viewIds_;          // the nodes of the row's camera, place and View buttons
     void show_in_files(const std::string& path);  // the Files panel, at that file
-    void open_panel(std::string_view id);  // opens it or brings it to the front
+    void open_panel(std::string_view id);         // opens it or brings it to the front
     // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
     bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }
     void declare_play_overlay();
@@ -1101,7 +1101,7 @@ public:
     bool file_needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
     // The bar that says so, with the person's Allow; true when they pressed it.
     bool declare_file_allow_bar(toolui::Ui& ui, const std::string& path, const CapabilitySet& asks);
-    void image_collect_steps();                                     // drops the undo steps no stack entry points to
+    void image_collect_steps();  // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
     toolui::ColorAt color_dropper();
@@ -3096,6 +3096,7 @@ public:
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
     void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
+    void at_section_PF(AtScript& at);  // autotest_tool_forms.cpp
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);

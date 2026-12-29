@@ -40,7 +40,8 @@ toolui::Text words(const char* en, const char* es) { return toolui::Text::locali
 toolui::Text said(std::string en, std::string es) {
     return toolui::Text::localized(Json{{"en", std::move(en)}, {"es", std::move(es)}});
 }
-toolui::Text plain(std::string text) { return toolui::Text::literal(std::move(text)); }
+// No text is no text: an empty literal would still mark a box as wrong or open an empty tooltip.
+toolui::Text plain(std::string text) { return text.empty() ? toolui::Text() : toolui::Text::literal(std::move(text)); }
 
 toolui::Layout grow() {
     toolui::Layout layout;
@@ -116,7 +117,8 @@ std::string as_text(const Json& value) {
 class AllowHint final : public CapabilityHintProvider {
 public:
     std::string hint(const CapabilityDenial&) const override {
-        return "The tool's file changed and asks for more than it was let to do: the person presses Allow on its panel.";
+        return "The tool's file changed and asks for more than it was let to do: the person presses Allow on its "
+               "panel.";
     }
 };
 
@@ -203,8 +205,8 @@ void ToolForms::scan() {
         Scanned found;
         try {
             std::error_code ec;
-            for (stdfs::recursive_directory_iterator it(root / "tools", ec), end;
-                 !ec && it != end && !cancel.load(); it.increment(ec)) {
+            for (stdfs::recursive_directory_iterator it(root / "tools", ec), end; !ec && it != end && !cancel.load();
+                 it.increment(ec)) {
                 std::error_code fec;
                 if (!it->is_regular_file(fec) || it->path().extension() != stdfs::path(".js")) continue;
                 const std::string path = fs::path_to_utf8(it->path().lexically_relative(root));
@@ -545,8 +547,7 @@ void ToolForms::record(Tool& t, const CommandResult& r, const Json& values, cons
         const auto data = r.error.is_object() ? r.error.find("data") : r.error.end();
         error_place(data != r.error.end() ? *data : Json(), out.message, out.at, out.line, out.pointer);
         if (!out.pointer.empty()) t.errors = {{out.pointer, out.message}};
-        if (!out.at.empty())
-            t.place.show(fs::path_from_utf8(editor_.projectDir_), out.at, std::string(), out.line, 0);
+        if (!out.at.empty()) t.place.show(fs::path_from_utf8(editor_.projectDir_), out.at, std::string(), out.line, 0);
     }
     toolform::State& s = state(t.name);
     s.runs.push_back({++s.count, values, r.ok, toolform::cut_text(out.message, 120)});
@@ -712,8 +713,8 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 const std::string pickId = ui.child_id("pick");
                 t.nodes[pointer + ":pick"] = pickId;
                 const toolui::Response on = ui.response(pickId);
-                const bool looked = t.openLists.contains(pointer) || on.hovered || on.clicked() || on.setValue ||
-                                    !on.input.empty();
+                const bool looked =
+                    t.openLists.contains(pointer) || on.hovered || on.clicked() || on.setValue || !on.input.empty();
                 if (looked) {
                     editor_.projBrowser_.wanted = true;
                     if (fileOptionsOf_ != editor_.projBrowser_.revision) {
@@ -796,9 +797,9 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 }
                 if (!now.empty()) {
                     t.nodes[pointer + ":show"] = ui.child_id("show");
-                    if (toolui::button(ui, "show",
-                                       icon_button(words("Select the entity", "Seleccionar la entidad"),
-                                                   toolui::Icon::Search))
+                    if (toolui::button(
+                            ui, "show",
+                            icon_button(words("Select the entity", "Seleccionar la entidad"), toolui::Icon::Search))
                             .clicked)
                         editor_.select_id(now);
                 }
@@ -814,6 +815,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 const double number = given ? from->get<double>() : 0.0;
                 double typed = number;
                 bool changed = false;
+                ui.row("n", box(toolui::Space::X2).layout);  // in a row a number gives up width in a narrow panel
                 t.nodes[pointer] = ui.child_id("v");
                 if (field.min && field.max && *field.max > *field.min && *field.max - *field.min <= kWidestSlider) {
                     toolui::SliderProps props;
@@ -852,6 +854,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                     changed = r.changed;
                     typed = r.value;
                 }
+                ui.close();
                 if (changed && (!given || typed != number || !value) && std::isfinite(typed)) {
                     // A whole number goes as one; 2.5 in a field for integers goes as typed, and the check says it.
                     if (whole && std::floor(typed) == typed && std::fabs(typed) < 9e18)
@@ -936,8 +939,8 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                         const auto byte = [](float c) {
                             return static_cast<int>(std::lround(std::clamp(c, 0.0f, 1.0f) * 255.0f));
                         };
-                        std::string hex = std::format("#{:02X}{:02X}{:02X}", byte(r.value.r), byte(r.value.g),
-                                                      byte(r.value.b));
+                        std::string hex =
+                            std::format("#{:02X}{:02X}{:02X}", byte(r.value.r), byte(r.value.g), byte(r.value.b));
                         if (byte(r.value.a) != 255) hex += std::format("{:02X}", byte(r.value.a));
                         write(t, pointer, Json(hex));
                     }
@@ -952,8 +955,8 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 std::string text = now;
                 if (json)
                     text = broken != s.broken.end() ? broken->second
-                           : value ? value->dump(2, ' ', false, Json::error_handler_t::replace)
-                                   : std::string();
+                           : value                  ? value->dump(2, ' ', false, Json::error_handler_t::replace)
+                                                    : std::string();
                 toolui::TextAreaProps props;
                 props.name = plain(title);
                 props.value = text;
@@ -963,8 +966,12 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 props.enabled = free;
                 props.reason = why;
                 props.layout = grow();
+                // As wide as the other fields (an area's own width is its text's), and in a row so it gives some up.
+                props.layout.width = ui.theme().size(toolui::Size::Field);
+                ui.row("a", box(toolui::Space::X2).layout);
                 t.nodes[pointer] = ui.child_id("v");
                 const toolui::TextAreaResult r = toolui::text_area(ui, "v", props);
+                ui.close();
                 if (r.submitted) pressed_ = Request{t.name, by_agent(), 0};
                 if (!r.changed || r.value == text) break;
                 if (!json) {
@@ -1005,8 +1012,7 @@ void ToolForms::declare_variant(Tool& t, const Field& field, const std::string& 
     const Json* value = at_pointer(s.values, pointer);
     const auto held = s.picked.find(pointer);
     const int found = held != s.picked.end() ? held->second : toolform::variant_of(field, value);
-    const std::size_t picked =
-        std::min(std::size_t(std::max(found, 0)), field.children.size() - 1);
+    const std::size_t picked = std::min(std::size_t(std::max(found, 0)), field.children.size() - 1);
     const std::string key = node_key(pointer) + ":form";
     toolui::FormRowProps row;
     row.name = plain(title);
@@ -1015,8 +1021,8 @@ void ToolForms::declare_variant(Tool& t, const Field& field, const std::string& 
         std::vector<toolui::DropOption> options;
         for (std::size_t i = 0; i < field.children.size(); ++i) {
             const std::string& name = field.children[i].title;
-            options.push_back({.key = std::to_string(i),
-                               .name = plain(name.empty() ? "Form " + std::to_string(i + 1) : name)});
+            options.push_back(
+                {.key = std::to_string(i), .name = plain(name.empty() ? "Form " + std::to_string(i + 1) : name)});
         }
         toolui::DropDownProps props;
         props.name = plain(title);
@@ -1104,8 +1110,7 @@ void ToolForms::declare_list(Tool& t, const Field& field, const std::string& poi
         add.enabled = free && count < field.maxItems;
         add.reason = free ? words("The list is full.", "La lista está llena.") : why;
         t.nodes[pointer + ":add"] = ui.child_id("add");
-        if (toolui::button(ui, "add", add).clicked)
-            changes_.push_back({pointer, count, RowChange::Op::Add, &field});
+        if (toolui::button(ui, "add", add).clicked) changes_.push_back({pointer, count, RowChange::Op::Add, &field});
     });
     declare_errors(t, pointer, false);
 }
@@ -1408,8 +1413,8 @@ void ToolForms::declare(const std::string& name) {
         if (!t.claimed[i]) {
             const std::string key = "error" + std::to_string(i);
             t.nodes[t.errors[i].pointer + ":error"] = ui.child_id(key);
-            sentence(ui, key, plain((t.errors[i].pointer.empty() ? "" : t.errors[i].pointer + ": ") +
-                                    t.errors[i].message));
+            sentence(ui, key,
+                     plain((t.errors[i].pointer.empty() ? "" : t.errors[i].pointer + ": ") + t.errors[i].message));
         }
     declare_result(t);
     declare_runs(t);
