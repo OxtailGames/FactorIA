@@ -1866,11 +1866,34 @@ TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the 
     check_same(away[0], away[1]);
 }
 
-TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the records that wear it") {
+namespace {
+
+// A flat card of 1 x 1 m whose glTF material has alphaMode MASK: its shadow is cut by the alpha of the texture it wears.
+void write_masked_card(const char* path) {
+    const float data[20] = {-0.5f, 0, -0.5f, 0.5f, 0, -0.5f, 0.5f, 0, 0.5f, -0.5f, 0, 0.5f,  // positions
+                            0,     0, 1,     0,    1, 1,     0,    1};                       // texture coordinates
+    const std::uint16_t ix[6] = {0, 2, 1, 0, 3, 2};
+    std::string bin(reinterpret_cast<const char*>(data), sizeof(data));
+    bin.append(reinterpret_cast<const char*>(ix), sizeof(ix));
+    REQUIRE(fs::write_text("assets/swap_card.bin", bin).ok());
+    REQUIRE(fs::write_text(path, R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "materials":[{"alphaMode":"MASK","alphaCutoff":0.5,"doubleSided":true}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+        "buffers":[{"byteLength":92,"uri":"swap_card.bin"}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},
+                       {"buffer":0,"byteOffset":80,"byteLength":12}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.5,0,-0.5],"max":[0.5,0,0.5]},
+                     {"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},
+                     {"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}]})")
+                .ok());
+}
+
+// What streaming does with a finer mip level: the same TextureAsset, another view with another alpha. `cut`: the record
+// that wears it is a masked card, whose shadow is that alpha; else an opaque box.
+void swap_worn_texture(bool cut) {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     g.renderer.clear_asset_cache();
-    // What streaming does with a finer mip level: the same TextureAsset, another view with another alpha.
     Image image;
     image.width = image.height = 64;
     image.rgba.assign(64 * 64 * 4, 255);
@@ -1879,6 +1902,7 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
         for (int x = 0; x < 64; ++x)
             if ((x / 16 + y / 16) % 2) image.set_pixel(x, y, Color{1, 1, 1, 0});
     REQUIRE(save_png(image, "assets/swap_holes.png").ok());
+    write_masked_card("assets/swap_card.gltf");
     World w;
     const Entity cam = make(w, "cam", {0, 6, 12});
     w.add<Camera>(cam).projection = Projection::Perspective;
@@ -1892,15 +1916,15 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
     l.type = LightType::Directional;
     l.castShadows = true;
     add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 40.0f);
-    const Entity card = add_mesh(w, "cube", {0, 2.0f, 0}, Color::white(), 3.0f);
-    w.get<Transform>(card)->scale.y = 0.05f;
+    const Entity card = add_mesh(w, cut ? "assets/swap_card.gltf" : "cube", {0, 2.0f, 0}, Color::white(), 3.0f);
+    if (!cut) w.get<Transform>(card)->scale.y = 0.05f;
     w.get<MeshRenderer>(card)->texture = "assets/swap_holes.png";
     w.get<MeshRenderer>(card)->cutoutShadow = CutoutShadow::Hard;
     if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
     const DrivenOff off;
 
     const Image before = paged(g, w, true);
-    REQUIRE(g.renderer.stats().gpuInstances > 0);
+    REQUIRE(g.renderer.stats().gpuInstances == 2);
     render::Assets* assets = RendererTestAccess::assets(g.renderer);
     render::TextureAsset* worn = assets->streamed_texture("assets/swap_holes.png");
     render::TextureAsset* other = assets->texture("assets/swap_full.png");
@@ -1910,7 +1934,10 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
     };
     swap();
     g.render(w);
-    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    if (cut)
+        CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    else
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
     const Image kept = paged(g, w, true);
     CHECK(diff_images(before, kept, 0.0f).maxError > 0.0);
     w.bump_scene_generation();
@@ -1918,6 +1945,14 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
     swap();
     g.renderer.clear_asset_cache();
 }
+
+}  // namespace
+
+TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the records that wear it") {
+    swap_worn_texture(true);
+}
+
+TEST_CASE("gpu scene: a texture swapped on an opaque record redraws no shadow page") { swap_worn_texture(false); }
 
 namespace {
 
@@ -2054,6 +2089,18 @@ TEST_CASE("gpu scene: the cached shadow pages of swaying plants are drawn again,
     fresh();
     g.render(w);
     CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    // vegetationQuality off: once more, without the sway, then never.
+    render::QualityLimits still;
+    still.vegetationQuality = render::VegetationQuality::Off;
+    g.renderer.set_quality(still);
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    fresh();
+    w.advance_clock(0.1);
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    g.renderer.set_quality(render::QualityLimits{});
+    fresh();
     // Past the distance their shadow keeps the shape it was drawn with.
     for (const Entity e : plants) w.get<Transform>(e)->position.z -= render::GpuScene::kSwayRedrawDistance + 30.0f;
     paged(g, w, true);

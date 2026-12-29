@@ -2232,10 +2232,17 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
         if (v.live) {
             now = {v.serial, v.clusters ? v.clusters->serial : 0, v.clusters ? v.clusters->loads : 0};
             // By variant, not by record: there are few of them.
-            now.views = v.tex ? v.tex->view.id : 0u;
-            for (std::uint32_t k = 0; k < v.levels; ++k)
-                for (const SubMesh& p : v.mesh[k]->parts)
-                    now.views = mix(now.views, p.texture ? p.texture->view.id : 0u);
+            // Only a cut part's shadow samples its textures (the engine's clip program; a custom material with a
+            // shadow program of its own stays on the CPU path): another mip of an opaque one changes no page.
+            bool cut = false;
+            for (std::uint32_t k = 0; k < v.levels && !v.material; ++k)
+                for (const SubMesh& p : v.mesh[k]->parts) cut = cut || p.alphaClip;
+            if (cut) {
+                now.views = v.tex ? v.tex->view.id : 0u;
+                for (std::uint32_t k = 0; k < v.levels; ++k)
+                    for (const SubMesh& p : v.mesh[k]->parts)
+                        now.views = mix(now.views, p.texture ? p.texture->view.id : 0u);
+            }
         }
         GpuPageSync::Model& was = sync.models[i];
         if (!fresh && was.variant == now.variant &&
@@ -2283,7 +2290,8 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
             }
         }
     }
-    if (sway) {
+    // Once more after sway is switched off, so those pages lose the shape they had.
+    if (sway || (!fresh && sync.sway)) {
         for (const auto& [key, c] : swayCells_) {
             const Vec3& p = lens.position;
             const Vec3 closest{std::clamp(p.x, c.lo.x, c.hi.x), std::clamp(p.y, c.lo.y, c.hi.y),
@@ -2293,6 +2301,7 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
             boxes.push_back(c.hi);
         }
     }
+    sync.sway = sway;
     sync.started = true;
     sync.cursor = end;
     sync.content = rayContent_;

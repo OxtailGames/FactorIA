@@ -137,6 +137,7 @@ struct GpuPageSync {
     int pixelHeight = 0;
     bool alphaToCoverage = false;
     float pixelError = 0;
+    bool sway = false;  // the swaying records' boxes were listed
     struct Level {
         std::uint32_t generation = 0;
         std::int16_t level = 0;
@@ -147,7 +148,8 @@ struct GpuPageSync {
     struct Model {
         std::uint32_t variant = 0;
         std::uint64_t serial = 0, loads = 0;
-        std::size_t views = 0;  // of its textures: streaming swaps them in place, and a cutout's shadow is their alpha
+        std::size_t views =
+            0;  // of a cut variant's textures (streaming swaps them in place; its shadow is their alpha)
     };
     std::vector<Model> models;  // by variant: what its shadow is drawn from
 };
