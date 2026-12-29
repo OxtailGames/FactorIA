@@ -3172,6 +3172,7 @@ public:
     void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
     void at_section_EX(AtScript& at);  // autotest_extensions.cpp: a project's control and action
     void at_section_PF(AtScript& at);  // autotest_tool_forms.cpp
+    void at_section_EY(AtScript& at);  // autotest_scene_scripts.cpp: a project's drawings in the scene
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);

@@ -118,7 +118,7 @@ struct Item {
                 std::vector<std::string> names;
                 for (std::size_t i = 0; i < toolui::kColorRoles; ++i)
                     names.emplace_back(toolui::role_name(ColorRole(i)));
-                fail(key, "not " + hint + "." + did_you_mean(s, names));
+                fail(key, "not " + hint + ". " + did_you_mean(s, names));
                 return out;
             }
             out.themed = false;
@@ -140,7 +140,7 @@ struct Item {
         for (const std::string_view k : own) known.emplace_back(k);
         for (const auto& [key, value] : json.items())
             if (std::find(known.begin(), known.end(), key) == known.end()) {
-                fail(key, "unknown key." + did_you_mean(key, known));
+                fail(key, "unknown key. " + did_you_mean(key, known));
                 return;
             }
     }
@@ -215,9 +215,7 @@ void Builder::item(Item& in) {
     static const std::vector<std::string> kinds = {"line", "polyline", "circle", "arc",  "disc", "rect",
                                                    "box",  "sphere",   "cone",   "text", "icon", "handle"};
     if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end()) {
-        in.fail("kind", "not a shape." + did_you_mean(kind, kinds) +
-                            " The shapes: line, polyline, circle, arc, disc, rect, box, sphere, cone, text, icon, "
-                            "handle.");
+        in.fail("kind", "not a shape. " + did_you_mean(kind, kinds));
         return;
     }
     // Whose space the numbers are in.
@@ -388,7 +386,7 @@ void Builder::item(Item& in) {
             const std::string name = in.word("icon", "");
             const auto icon = toolui::icon_from_name(name);
             if (!icon) {
-                in.fail("icon", "no icon has that name." + did_you_mean(name, toolui::icon_names()));
+                in.fail("icon", "no icon has that name. " + did_you_mean(name, toolui::icon_names()));
                 return;
             }
             label.icon = int(*icon);
@@ -438,7 +436,7 @@ void Builder::item(Item& in) {
         const std::string look = in.word("shape", "dot");
         const auto found = std::find(looks.begin(), looks.end(), look);
         if (found == looks.end())
-            in.fail("shape", "not a handle's shape." + did_you_mean(look, looks) + " dot, square, diamond or arrow.");
+            in.fail("shape", "not a handle's shape. " + did_you_mean(look, looks));
         else
             handle.look = HandleLook(found - looks.begin());
         if (in.ok() && !ids.emplace(handle.entity, handle.id).second)
