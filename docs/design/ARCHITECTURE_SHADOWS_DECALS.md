@@ -242,6 +242,16 @@ dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_l
 - **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
 - **Upload.** The table is appended to the light data texture; a paged job's texture is kept between frames
   (`Gpu::write_kept_light_image`, one image per job) and only the rows that differ are copied into it.
+- **The records of the GPU scene** (`render.gpuDriven`). Their shadows are drawn by the GPU: each rectangle of pages (of a
+  level of the sun or of a face of a lamp) that the box of some casting bucket reaches is one view of the culling dispatch,
+  which lists the casters inside its box. The views of a frame go in batches (`GpuScene::page_batch`: 48 MB of rows, at
+  most 32 views, and with mesh clusters no more than the cluster list holds whole), each culled right before its pass
+  `shadow-pages-gpu`, which draws over the CPU casters in the scratch target. A still camera and still casters ask for no
+  rectangle. What changed comes from `GpuScene::page_changes`, asked once a frame by each camera: the boxes of records
+  that came, went, moved or changed (from a log), of records drawn at another level of detail or, of clustered ones, seen
+  about twice as near or as far, and of the records of a model whose file was read again or had pages arrive. They dirty
+  pages as the CPU casters' boxes do, so the frame's bound on rectangles bounds the redraws. When the log was cut, or the
+  pixel error or alpha to coverage changed, every page of the view is drawn again.
 
 - **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
   `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler
