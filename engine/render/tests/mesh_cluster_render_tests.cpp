@@ -2551,17 +2551,25 @@ TEST_CASE("mesh clusters: virtual shadow pages are drawn from the cut, left alon
     const render::GpuRayLens lens{{0, 3, 40}, 1.0f, {}};
     render::GpuPageSync sync;
     std::vector<Vec3> boxes;
-    CHECK(records->page_changes(sync, lens, false, boxes));
-    CHECK(records->page_changes(sync, lens, false, boxes));
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
     CHECK(boxes.empty());
     const int resident = g.renderer.stats().clusterResidentPages;
     w.get<Transform>(cam)->position = {-1.5f, 0.4f, 2.4f};
     served(g, w);
     frames(g, w, 6);
     REQUIRE(g.renderer.stats().clusterResidentPages > resident);
-    CHECK(records->page_changes(sync, lens, false, boxes));
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
     CHECK(boxes.size() == 4);  // the two instances: a pair of corners each
     boxes.clear();
-    CHECK(records->page_changes(sync, lens, false, boxes));
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
+    CHECK(boxes.empty());
+    // Seen from much nearer the clusters are cut finer, with no page of the file arriving.
+    render::GpuRayLens nearer = lens;
+    nearer.position = {-1.5f, 0.4f, 2.4f};
+    CHECK(records->page_changes(sync, nearer, 540, false, boxes));
+    CHECK(boxes.size() == 4);
+    boxes.clear();
+    CHECK(records->page_changes(sync, nearer, 540, false, boxes));
     CHECK(boxes.empty());
 }

@@ -2102,7 +2102,8 @@ std::uint32_t GpuScene::level_of(const Variant& v, const Mat4& model, const GpuR
     return std::max(pick(dist, screen), std::min(before, pick(dist * 1.05f, screen * 0.95f)));
 }
 
-bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alphaToCoverage, std::vector<Vec3>& boxes) {
+bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixelHeight, bool alphaToCoverage,
+                            std::vector<Vec3>& boxes) {
     logAsked_ = build_;
     const std::uint64_t end = logBase_ + log_.size() / 2;
     const bool all = sync.started && (sync.cursor < logBase_ || sync.cursor > end ||
@@ -2126,13 +2127,13 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alph
         if (!fresh && was.variant == now.variant && (was.serial != now.serial || was.loads != now.loads))
             arrived[i] = 1, any = true;
         was = now;
-        pickable = pickable || (v.live && v.levels > 1 && !v.clusters);
+        pickable = pickable || (v.live && (v.levels > 1 || v.clusters));
     }
     const bool lensMoved =
         lens.position.x != sync.lens.position.x || lens.position.y != sync.lens.position.y ||
         lens.position.z != sync.lens.position.z || lens.lodDistanceScale != sync.lens.lodDistanceScale ||
         lens.view.perspective != sync.lens.view.perspective || lens.view.fovY != sync.lens.view.fovY ||
-        lens.view.halfHeight != sync.lens.view.halfHeight;
+        lens.view.halfHeight != sync.lens.view.halfHeight || pixelHeight != sync.pixelHeight;
     const bool pick = pickable && (fresh || lensMoved || sync.content != rayContent_);
     if (pick || any) {
         sync.levels.resize(slots_.size());
@@ -2144,10 +2145,18 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alph
             if (pick) {
                 GpuPageSync::Level& was = sync.levels[s];
                 const bool same = was.generation == slot.generation;
-                const std::uint32_t level =
-                    v.levels > 1 && !v.clusters ? level_of(v, slot.model, lens, same ? was.level : 0u) : 0u;
+                int level = 0;
+                if (v.clusters) {
+                    const Vec3& p = lens.position;
+                    const Vec3 closest{std::clamp(p.x, slot.lo.x, slot.hi.x), std::clamp(p.y, slot.lo.y, slot.hi.y),
+                                       std::clamp(p.z, slot.lo.z, slot.hi.z)};
+                    const float pixel = lod_view_height(lens.view, length(p - closest)) / float(std::max(pixelHeight, 1));
+                    level = int(std::floor(std::log2(std::clamp(pixel, 1.0e-6f, 1.0e9f))));
+                } else if (v.levels > 1) {
+                    level = int(level_of(v, slot.model, lens, same ? std::uint32_t(was.level) : 0u));
+                }
                 changed = changed || (!fresh && same && level != was.level);
-                was = {slot.generation, std::uint8_t(level)};
+                was = {slot.generation, std::int16_t(level)};
             }
             if (changed && slot.casts) {
                 boxes.push_back(slot.lo);
@@ -2159,6 +2168,7 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alph
     sync.cursor = end;
     sync.content = rayContent_;
     sync.lens = lens;
+    sync.pixelHeight = pixelHeight;
     sync.alphaToCoverage = alphaToCoverage;
     sync.pixelError = pixelError_;
     return !all;

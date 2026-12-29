@@ -129,13 +129,16 @@ struct GpuPageSync {
     std::uint64_t cursor = 0;   // in the log of the boxes that changed
     std::uint64_t content = 0;  // of the records when their levels were last picked
     GpuRayLens lens;            // ... and from where
+    int pixelHeight = 0;
     bool alphaToCoverage = false;
     float pixelError = 0;
     struct Level {
         std::uint32_t generation = 0;
-        std::uint8_t level = 0;
+        std::int16_t level = 0;
     };
-    std::vector<Level> levels;  // by record: the level its shadow is drawn at
+    // By record: the level its shadow is drawn at; of a clustered one, the power of two of a pixel's size at its box,
+    // which says how finely its clusters are cut.
+    std::vector<Level> levels;
     struct Model {
         std::uint32_t variant = 0;
         std::uint64_t serial = 0, loads = 0;
@@ -257,9 +260,11 @@ public:
 
     // ---- cached shadow pages (virtual shadow maps) ----
     // Appends to `boxes` (pairs of minimum and maximum) where the shadows of the records changed since `sync` last asked:
-    // records that came, went, moved or changed, that took another level of detail from `lens`, or whose mesh clusters
-    // arrived or changed. False: more than is kept, every page has to be drawn again.
-    bool page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alphaToCoverage, std::vector<Vec3>& boxes);
+    // records that came, went, moved or changed, that took another level of detail from `lens`, whose mesh clusters
+    // arrived or changed, or that `lens` (in a picture `pixelHeight` high) now sees about twice as near or as far, where
+    // their clusters are cut otherwise. False: more than is kept, every page has to be drawn again.
+    bool page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixelHeight, bool alphaToCoverage,
+                      std::vector<Vec3>& boxes);
     // Whether a record of the bucket of MeshBatch::gpu = `batchGpu` can be in `view`.
     // `batchGpu` 0: any bucket that casts.
     bool page_reaches(std::uint32_t batchGpu, const GpuCullView& view, bool depthZeroToOne);
