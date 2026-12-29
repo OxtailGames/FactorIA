@@ -133,8 +133,6 @@
 #include "modeler_ui.h"
 #include "scene_paint.h"
 #include "music_ui.h"
-#include "imgui.h"
-#include "imgui_stdlib.h"
 #include "inspector_model.h"
 #include "menu_bar.h"
 #include "menu_model.h"
@@ -261,7 +259,7 @@ struct TextureEntry {
     bool failed = false;
     std::int64_t mtime = 0;  // the file's time when it was read (Editor::texture_for reads it again when it changes)
     double checkedAt =
-        0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
+        0;  // time_ of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
 // A picture of the review sheets (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
@@ -288,7 +286,7 @@ struct PickOutline {
     std::array<Vec2, 4> box{}, hull{};
 };
 
-// pick.cpp: pure functions over a World (no window, renderer or ImGui), so they can be tested headless.
+// pick.cpp: pure functions over a World (no window or renderer), so they can be tested headless.
 PickBounds pick_bounds(const World& w, Entity e, const VisualMeasure& measure);
 std::vector<PickOutline> pick_outlines(const World& w, Entity e, const PickBounds& b, Vec2 designSize);
 Vec2 pick_origin(const World& w, Entity e, const PickBounds& b, Vec2 designSize);
@@ -1785,7 +1783,7 @@ public:
     // True when Ctrl+C, X and V (Cmd on macOS) are the entity clipboard's: in Edit mode, with the Hierarchy or the Viewport holding
     // the keyboard (the Animation, Image... panels use those keys for their own) and no text box.
     bool entity_clipboard_keys_active() const;
-    // True while a text field has the keyboard, ImGui's or the toolkit's: no shortcut of the editor or of a tool acts.
+    // True while a text field has the keyboard: no shortcut of the editor or of a tool acts.
     bool typing() const;
     void hierarchy_destroy_selection();  // every selected entity, one undo step
     // Moves `dragged` under `parentId` ("" = the top level); when `dragged` is selected the whole selection moves, in tree order,
@@ -2255,7 +2253,7 @@ public:
     std::string oldIniPath_;
     const char* pendingFocus_ = nullptr;
 
-    // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
+    // viewport (design points; sokol event coordinates / dpi match them)
     Vec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
     float vpScale_ = 1.0f;               // the zoom the game view is shown at in the Scene panel
@@ -2606,7 +2604,7 @@ public:
     std::optional<SetupContext>
         setupTestContext_;  // tests: a fake downloader and process runner instead of the real ones
 
-    // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
+    // pictures of the project's files (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
     // Frees retiredTextures_ once this frame's draw list cannot name them; all: now.
     void free_retired_textures(bool all = false);
@@ -3033,7 +3031,7 @@ public:
     };
     void at_hold(const std::shared_ptr<AtStill>& still, double seconds);
     Vec2 at_widget(const std::string& name);  // centre of a widget drawn in the last frames (fails the test otherwise)
-    // Where the dock put a panel, by the name of its window: what a section asks instead of ImGui's windows. Nothing:
+    // Where the dock put a panel, by the name of its window: what a section asks. Nothing:
     // it is closed, behind another tab or out of sight.
     std::optional<Rect> at_panel_rect(std::string_view window) const;
     float at_panel_width(std::string_view window) const;  // 0: not on screen
@@ -3270,7 +3268,7 @@ bool system_clipboard_has_text();
 Clipboard& toolkit_clipboard();
 // The editor's text clipboard (clipboard.cpp): the system clipboard, except under the editor autotest, which switches
 // to a clipboard that lives in this process (clipboard_use_private) so that other programs cannot change what it copies
-// and pastes. Every copy and paste of the editor, ImGui's included, goes through these two.
+// and pastes. Every copy and paste of the editor goes through these two.
 // clipboard_get_text returns a pointer valid until the next clipboard call; never null.
 void clipboard_use_private(bool on);
 bool clipboard_is_private();

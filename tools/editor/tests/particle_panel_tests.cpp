@@ -12,7 +12,6 @@
 
 #include "editor_internal.h"
 #include "fa/tooling/asset_import.h"
-#include "imgui.h"
 
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
@@ -29,7 +28,6 @@ constexpr const char* kPath = "assets/vfx/effect.vfx.json";
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     double clock = 10.0;
     static constexpr int kWidth = 1500, kHeight = 2400;  // tall: every field of the emitter is in sight
 
@@ -56,7 +54,6 @@ struct Rig {
         ed->projectDir_ = dir.generic_string();
         register_asset_commands(ed->engine_->commands(), c.projectDir);  // vfx.create and vfx.edit
         ed->install_command_overrides();
-        imgui = ImGui::CreateContext();
         ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
         ed->shell_->set_panel_body("particle", [this] { ed->declare_particle_panel(); });
@@ -70,7 +67,6 @@ struct Rig {
         ed->shell_.reset();
         ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }

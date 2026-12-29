@@ -11,7 +11,6 @@
 #include "doctest.h"
 #include "editor_internal.h"
 #include "fa/runtime/engine.h"
-#include "imgui.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -26,7 +25,6 @@ using toolui::UiKey;
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     std::array<bool, kShellPanels> on{};
     std::array<bool*, kShellPanels> flags{};
     double time = 0.0;
@@ -73,7 +71,6 @@ struct Rig {
         ed->install_command_overrides();
         REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
         ed->sync_scene_path();
-        imgui = ImGui::CreateContext();
         ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
@@ -86,7 +83,6 @@ struct Rig {
         ed->shell_.reset();
         ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }

@@ -14,7 +14,6 @@
 #include <thread>
 
 #include "editor_internal.h"
-#include "imgui.h"
 #include "settings_dock.h"
 
 namespace stdfs = std::filesystem;
@@ -51,7 +50,6 @@ ExportCheck fake_look(const std::string&, const ExportSettings&, const std::atom
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     double clock = 10.0;
     int width = 1500;
     static constexpr int kHeight = 2400;  // tall: every platform is in sight
@@ -83,7 +81,6 @@ struct Rig {
             ++looks;
             return fake_look(d, s, cancel);
         };
-        imgui = ImGui::CreateContext();
         ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
         ed->shell_->set_panel_body("export", [this] { ed->declare_export_panel(); });
@@ -98,7 +95,6 @@ struct Rig {
         ed->shell_.reset();
         if (ed->engine_) ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }
