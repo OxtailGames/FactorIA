@@ -383,7 +383,8 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
         if (coarse) key += "!" + std::to_string(std::bit_cast<std::uint32_t>(meshError));
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
         if (coarse) {
-            if (auto cut = clusters::cluster_geometry(mesh, meshError, world.import_limits()); cut)
+            if (auto cut = clusters::cluster_geometry(mesh, meshError, world.import_limits(), world.exported_game());
+                cut)
                 geometry = cut.value();
             else
                 unused(cut.error().message + ".", cut.error().hint);

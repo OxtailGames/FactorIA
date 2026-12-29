@@ -56,9 +56,11 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
                                     const BuildOptions& options = {}, Make make = Make::File);
 
 // The cut of `model`'s clusters within `maxError` metres of it (cut_at) as collision geometry, with the vertices that
-// clusters share made one. Read from <model>.fclu beside it, else from the project's cache: the same bytes on every
-// platform. Fails, saying how to get the file, when there is none for the model as it is.
+// clusters share made one: the same bytes on every platform. In a project the file is the cache's, made here first when
+// the cache does not hold the model as it is (on the calling thread and the job workers, whatever the import setting,
+// with a log line). In an exported game it is <model>.fclu beside the model and nothing is made. Fails, saying why, when
+// the cut cannot be made: a model that cannot have clusters, a package without the file, a damaged file.
 Result<std::shared_ptr<const MeshGeometry>> cluster_geometry(const std::string& model, float maxError,
-                                                             const ImportLimits& limits);
+                                                             const ImportLimits& limits, bool exportedGame);
 
 }  // namespace fa::clusters

@@ -5,19 +5,28 @@
 #include <map>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/scene/mesh_cluster_model.h"
 
 namespace fa::clusters {
 
 Result<std::shared_ptr<const MeshGeometry>> cluster_geometry(const std::string& model, float maxError,
-                                                             const ImportLimits& limits) {
-    // An export packs the file beside its model, which it may have packed in another form.
+                                                             const ImportLimits& limits, bool exportedGame) {
+    // An export packs the file beside its model, which it may have packed in another form. A project's own file is the
+    // one an export of it would pack, whatever lies beside the model there.
     std::string file = model + kClusterExtension;
-    if (!fs::exists(file)) {
-        const auto made = cluster_model(model, Mode::On, limits, {}, Make::Cached);
+    if (exportedGame) {
+        if (!fs::exists(file))
+            return Error{"the game's package has no '" + file + "'",
+                         "Export the game again: an export packs the file of every model that a scene or a prefab gives "
+                         "a meshError (one that only a script sets has it on desktop with render.meshClusters true)."};
+    } else {
+        const auto made = cluster_model(model, Mode::On, limits);
         if (!made) return made.error();
         if (made->file.empty()) return Error{made->why, made->fix};
         file = made->file;
+        if (made->built)
+            FA_INFO("physics", "Collider3D.meshError made the cluster file of '{}' for its collider ({})", model, file);
     }
     const std::int64_t size = fs::file_size(file);
     const Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };

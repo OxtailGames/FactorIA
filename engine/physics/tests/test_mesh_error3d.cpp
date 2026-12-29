@@ -109,10 +109,20 @@ TEST_CASE("physics mesh error: a coarser collider of the model's clusters, with 
     TempProject project;
     const std::string model = write_ground();
 
-    SUBCASE("without a cluster file the source mesh collides") {
+    SUBCASE("a project makes the cluster file when the collider loads") {
+        CHECK_FALSE(fs::exists(clusters::cache_path(model)));
         Ground g(model, kError);
         g.step();
+        CHECK(g.triangles() < kTriangles / 4);
+        CHECK(fs::exists(clusters::cache_path(model)));
+    }
+
+    SUBCASE("an exported game without the packed file keeps the source mesh and makes nothing") {
+        Ground g(model, kError);
+        g.world.set_exported_game(true);
+        g.step();
         CHECK(g.triangles() == kTriangles);
+        CHECK_FALSE(fs::exists(clusters::cache_path(model)));
     }
 
     const auto made = clusters::cluster_model(model, clusters::Mode::On, ImportLimits{});
@@ -120,8 +130,8 @@ TEST_CASE("physics mesh error: a coarser collider of the model's clusters, with 
     REQUIRE(!made->file.empty());
 
     SUBCASE("the cut is coarser, near the source, closed, and the same each time") {
-        const auto cut = clusters::cluster_geometry(model, kError, ImportLimits{});
-        const auto again = clusters::cluster_geometry(model, kError, ImportLimits{});
+        const auto cut = clusters::cluster_geometry(model, kError, ImportLimits{}, false);
+        const auto again = clusters::cluster_geometry(model, kError, ImportLimits{}, false);
         REQUIRE(cut.ok());
         REQUIRE(again.ok());
         CHECK((*cut)->indices == (*again)->indices);

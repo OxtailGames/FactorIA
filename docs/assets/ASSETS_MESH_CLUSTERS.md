@@ -92,11 +92,15 @@ to the source, with no crack between clusters:
 ```
 
 The cut is made on the CPU from the cluster file, so a simulation gives the same result on every platform. It does not
-depend on the camera, `render.meshClusters` drawing or the GPU. When there is no file for the model as it is, the source
-mesh collides and a warning says why. The import setting `clusters` is about drawing: a `meshError` cuts its mesh
-whatever it says, `"off"` included. An export packs the file of every model that a scene or a prefab gives a
-`meshError`, web and mobile ones included; a `meshError` that only a script sets has its file only where the export
-packs it anyway (a desktop export with `render.meshClusters` on).
+depend on the camera, `render.meshClusters` drawing or the GPU. The import setting `clusters` is about drawing: a
+`meshError` cuts its mesh whatever it says, `"off"` included.
+
+In a project, when the cache has no file for the model as it is, the collider's load makes it (once, with a log line),
+so the project and its export collide with the same triangles. An export packs the file of every model that a scene or a
+prefab gives a `meshError`, web and mobile ones included; a `meshError` that only a script sets has its file only where
+the export packs it anyway (a desktop export with `render.meshClusters` on). An exported game makes no file. When the cut
+cannot be made (a model that cannot have clusters, a package without the file, a damaged file), the source mesh collides
+and a warning says why.
 
 ## The cache
 

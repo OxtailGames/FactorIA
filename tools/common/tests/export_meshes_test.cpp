@@ -7,8 +7,10 @@
 #include <cstring>
 #include <filesystem>
 
+#include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/scene/gltf_mesh.h"
+#include "fa/scene/mesh_cluster_model.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "test_helpers.h"
@@ -447,11 +449,30 @@ TEST_CASE("export clusters: a collider's meshError packs the .fclu of its model 
         R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"clusters": "off"}}}})");
     testing::write_all(stdfs::path(f.proj) / "assets/prefabs/rock.json",
                        R"({"components": {"Collider3D": {"mesh": "assets/models/grid.glb", "meshError": 0.05}}})");
+    const auto cut = [](const stdfs::path& root, bool exportedGame) {
+        const stdfs::path saved = fs::project_root();
+        fs::set_project_root(root);
+        auto r = clusters::cluster_geometry("assets/models/grid.glb", 0.05f, ImportLimits{}, exportedGame);
+        fs::set_project_root(saved);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        return *r;
+    };
+    // The setting is "off" and nothing is in the cache: the project makes the file itself.
+    CHECK_FALSE(stdfs::exists(stdfs::path(f.proj) / ".factoria/cache/clusters"));
+    const auto own = cut(f.proj, false);
+    CHECK(stdfs::exists(stdfs::path(f.proj) / ".factoria/cache/clusters"));
+    CHECK(own->indices.size() / 3 < std::size_t(kGrid - 1) * (kGrid - 1) * 2);
+    std::error_code ec;
+    stdfs::remove_all(stdfs::path(f.proj) / ".factoria/cache", ec);  // the export makes its own, as on a fresh clone
     for (const char* platform : {"linux", "android"}) {
         CAPTURE(platform);
         const auto r = f.export_to(platform);
         REQUIRE(r->meshClusters.size() == 1);
         CHECK(r->meshClusters[0].file == "assets/models/grid.glb");
         CHECK(stdfs::exists(f.game(platform) / "assets/models/grid.glb.fclu"));
+        const auto packed = cut(f.game(platform), true);
+        CHECK(packed->indices == own->indices);
+        REQUIRE(packed->positions.size() == own->positions.size());
+        CHECK(std::memcmp(packed->positions.data(), own->positions.data(), own->positions.size() * sizeof(Vec3)) == 0);
     }
 }
