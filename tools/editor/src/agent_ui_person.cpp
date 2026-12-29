@@ -115,6 +115,8 @@ constexpr Rule kRules[] = {
     {"menu:cut", nullptr},
     {"menu:duplicate", nullptr},
     {"menu:edit", nullptr},
+    {"menu:documentation", nullptr},
+    {"menu:engine-feedback", nullptr},
     {"menu:export", nullptr},
     {"menu:feedback-settings", nullptr},
     {"menu:file", nullptr},
@@ -415,6 +417,7 @@ constexpr Rule kRules[] = {
     {"vox:remove-frame", nullptr},
     {"vox:remove-layer", nullptr},
     {"wall:*", nullptr},
+    {"welcome:*", nullptr},  // the ways back from what is alone over the start screen
     {"wm:*", nullptr},
     {"wm:confirm:yes", kReplace},
 };
