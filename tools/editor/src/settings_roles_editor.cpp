@@ -203,6 +203,12 @@ bool Editor::settings_ai_replace_question(SettingsForm& form, std::string_view f
 void Editor::restart_ai_roles(const ai::AiConfig& cfg) {
     std::set<std::string> stillTyping;
     std::map<std::string, ai::RoleConfig> restarted;
+    std::string hash;
+    if (ai_project_open()) {
+        if (const AiProjectUi& p = ai_project_refresh(); p.have) hash = p.resolved.fileHash;
+    }
+    // A role the person changed that the files have changed since to something else: Save asks before writing over it.
+    bool collided = false;
     if (aiRolesKeepEdits_ && aiRolesBase_) {  // the files changed under the page: the rows the person changed stay
         restarted = ai_roles_keep_edits(aiRolesEdit_, *aiRolesBase_, cfg);
         for (const std::string& name : aiRolesTyping_) {
@@ -210,12 +216,24 @@ void Editor::restart_ai_roles(const ai::AiConfig& cfg) {
             if (was != aiRolesEdit_.end() && !ai_same_role(was->second, aiRolesBase_->role(name)))
                 stillTyping.insert(name);
         }
+        const ai::AiConfig user = ai_user_config();
+        for (const char* name : ai::kAllRoles) {
+            const auto typed = aiRolesEdit_.find(name);
+            if (typed == aiRolesEdit_.end()) continue;
+            const ai::RoleConfig before = aiRolesBase_->role(name), now = cfg.role(name);
+            const bool filesChanged =
+                hash != aiRolesProjectHash_ || !ai_same_role(user.role(name), aiRolesRead_[name]);
+            collided = collided || (filesChanged && !ai_same_role(typed->second, before) &&
+                                    !ai_same_role(now, before) && !ai_same_role(now, typed->second));
+        }
+        collided = collided || (aiRolesOutside_ && ai_roles_edited(restarted, cfg));
     } else {
         for (const char* name : ai::kAllRoles) restarted[name] = cfg.role(name);
     }
     aiRolesEdit_ = std::move(restarted);
     for (const char* name : ai::kAllRoles) aiRolesRead_[name] = ai_user_config().role(name);
-    aiRolesOutside_ = false;
+    aiRolesOutside_ = collided;
+    aiRolesProjectHash_ = hash;
     aiRolesTyping_ = std::move(stillTyping);
     aiRolesBase_ = cfg;
     aiRolesKeepEdits_ = false;
@@ -243,6 +261,22 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
         notify("The roles were not saved: accept or ignore the project's AI settings file first.", 2);
         return false;
     }
+    if (!over && aiRolesOutside_) {
+        notify("The roles were not saved: another program changed the same ones. The Roles page offers Save anyway.", 2);
+        return false;
+    }
+    // The project's file is compared before anything is written (Save as my defaults writes ai.json first).
+    if (project && !over && ai::read_project_settings_file(projectDir_).hash != aiRolesProjectHash_) {
+        ai_project_invalidate();
+        (void)ai_settings_reload_keeping_edits(false);  // the rows not changed show the file, the changed ones stay
+        restart_ai_roles(ai_window_config());
+        aiRolesOutside_ = true;
+        notify("The roles were not saved: this project's AI settings file changed outside. The Roles page offers Save "
+               "anyway.",
+               2);
+        return false;
+    }
+    if (project && over) ai_project_invalidate();  // written over the file as it is now
     std::optional<ai::ResolvedAiConfig> res;
     if (project) {
         if (const AiProjectUi& p = ai_project_refresh(); p.have) res = p.resolved;
@@ -261,7 +295,10 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
             notify(overrides.error().to_string(), 2);
             return false;
         }
-        if (auto saved = ai_project_save(*overrides); !saved) {
+        bool outside = false;
+        const std::string from = aiRolesProjectHash_;
+        if (auto saved = ai_project_save(*overrides, over ? nullptr : &from, &outside); !saved) {
+            aiRolesOutside_ = outside;
             notify(saved.error().to_string(), 2);
             return false;
         }

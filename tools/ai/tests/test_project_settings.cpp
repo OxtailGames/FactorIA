@@ -424,6 +424,28 @@ TEST_CASE("project settings: the writer keeps only what differs from the inherit
     CHECK(s.load()->role("worker").model == "sonnet");
 }
 
+TEST_CASE("project settings: a save made from a file that another writer changed since leaves it alone") {
+    Setup s;
+    const Json mine = Json::parse(R"({"limits": {"maxCostUsd": 2}})");
+    const std::string none;  // the draft was read when there was no file
+    REQUIRE(s.save(Json::parse(R"({"limits": {"maxCostUsd": 5}})")));  // the other writer
+    const std::string theirs = read_file(s.settings_path());
+    bool changed = false;
+    auto refused = save_project_settings(s.proj.str(), mine, s.ai, kNoEnv, true, &none, &changed);
+    CHECK_FALSE(refused);
+    CHECK(changed);
+    CHECK(has(refused.error().message, "changed outside"));
+    CHECK(read_file(s.settings_path()) == theirs);
+    // An invalid draft is not "changed outside", and removing the file is guarded too.
+    CHECK_FALSE(save_project_settings(s.proj.str(), Json::object(), s.ai, kNoEnv, true, &none, &changed));
+    CHECK(changed);
+    CHECK(read_file(s.settings_path()) == theirs);
+    const std::string read = read_project_settings_file(s.proj.str()).hash;
+    REQUIRE(save_project_settings(s.proj.str(), mine, s.ai, kNoEnv, true, &read, &changed));
+    CHECK_FALSE(changed);
+    CHECK(Json::parse(read_file(s.settings_path())) == mine);
+}
+
 TEST_CASE("project settings: project_overrides_from gives the difference, and reset removes one override") {
     Setup s;
     auto user = load_config(s.ai, kNoEnv);

@@ -816,7 +816,11 @@ public:
     // the copy could not be made. Nothing to do (ok) when no ignored file would be replaced. Called before anything else is written.
     Result<void> ai_project_keep_replaced_copy();
     Result<void>
-    ai_project_save(const Json& overrides);  // save_project_settings(..., recordTrust=true): what the user chose here
+    ai_project_save(const Json& overrides, const std::string* expectedHash = nullptr,
+                    bool* changed = nullptr);  // save_project_settings(..., recordTrust=true): what the user chose here
+    // The editor's own write of the project's file: the drafts made from the file as it was (`before`, its hash) now come
+    // from it as it is. A draft made from another one keeps its hash, so its Save still finds the change.
+    void ai_project_file_written(const std::string& before);
     // Save over a file the user ignored (it came with the project and was never accepted) replaces it: first ask. True = go ahead; false =
     // the page was told to ask (`from` is the Save that asked).
     bool ai_project_replace_allowed(const char* from);
@@ -2846,6 +2850,7 @@ public:
     std::set<std::string> aiRolesTyping_;                // roles whose model is a text box (Other... picked)
     std::map<std::string, ai::RoleConfig> aiRolesRead_;  // the user's roles as the rows were made from
     bool aiRolesOutside_ = false;                        // Save found them changed: the page offers to save anyway
+    std::string aiRolesProjectHash_;                     // hash of the project's file the rows were made from
     std::uint64_t aiTrustGen_ = 0;  // what is read aside about a project's trust holds until this moves
     struct AiSettingsDraft {  // the AI pages' working copy (dropped when Settings closes: a typed key must not linger)
         bool loaded = false;
@@ -2865,6 +2870,7 @@ public:
         // now, and then offers to save anyway (assetsOutside, limOutside, ext.changedOutside).
         ai::AssetSettings read;
         bool assetsOutside = false, limOutside = false;
+        std::string projectHash;  // hash of the project's settings file the draft was made from ("" = there was none)
         // "Spending limits" (Assets page): limits.maxAssetCostUsd.perRun / perDay and limits.askAboveUsd of ai.json, with their own Save.
         double limRun = 0, limDay = 0, limAsk = 0.5;
         std::array<double, 3> limWas{};  // limRun, limDay, limAsk as ai.json has them
@@ -2917,6 +2923,9 @@ public:
     void ai_tool_test(
         const ai::ToolServer& server);  // Test button: connects off the main thread, writes the draft's ToolTests
     void ai_settings_discard();         // closes the draft (stops a running Test)
+    // After the draft `was` was made again from the files: a value the person had typed that another program also changed
+    // flags assetsOutside (`assets`) or limOutside, so that Save asks before writing over it.
+    void ai_mark_collisions(const AiSettingsDraft& was, bool assets);
     // Loads what the files say now into the open draft without losing what the person typed (ai_project_edit.h, ai_*_keep_edits): the
     // rows they changed stay, the others show the new values. userChanged: ai.json changed too, so the providers' programs, the tool
     // servers and the extensions show the file again. true when something unsaved was kept.
