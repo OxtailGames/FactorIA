@@ -249,3 +249,55 @@ TEST_CASE("displacement: a ridge casts its shadow, with and without clusters") {
     CHECK(brightness(clustered, x, y) < brightness(flat, x, y) * 0.7f);
     CHECK(brightness(clustered, lit, y) > brightness(flat, lit, y) * 0.85f);
 }
+
+// The traced world is made of distance fields, which a mesh with no file to read gets from the triangles of its own job.
+// The debug view shows the light the surfaces give back, so the sun's shadow there is the software one.
+TEST_CASE("displacement: the software rays see the relief, and its ridge shades the light they give back") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!g.renderer.supports("softwareRays")) {
+        MESSAGE("skipped: this backend does not run softwareRays (render.supports)");
+        return;
+    }
+    const Restore restore;
+    struct View {
+        ~View() { gfx().renderer.set_debug_view(DebugView::None); }
+    } const view;
+    g.renderer.clear_asset_cache();
+    write_picture("assets/dp_ridge.png", 256, 16, ridge);
+
+    World w;
+    add_camera(w, {0, 0, 6}, {0, 0, 0});
+    w.settings().ambientLight = w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1};
+    w.settings().softwareRays = SoftwareRays::On;
+    const Entity sun = make(w, "sun", {0, 0, 4});
+    w.get<Transform>(sun)->rotation = {0, 75, 0};  // from the right, 15 degrees above the wall
+    w.add<Light>(sun).type = LightType::Directional;
+    const Entity wall = make(w, "wall", {0, 0, 0});
+    w.get<Transform>(wall)->scale = {4, 4, 0.2f};
+    auto& m = w.add<MeshRenderer>(wall);
+    m.mesh = "cube";
+    m.color = Color{0.8f, 0.8f, 0.8f, 1};
+
+    g.renderer.set_debug_view(DebugView::SoftwareCache);
+    const auto traced = [&] {
+        Image img = g.render(w);
+        g.renderer.wait_displacements();
+        for (int i = 0; i < 90; ++i) img = g.render(w);
+        return img;
+    };
+    const Image flat = traced();
+    const int y = flat.height / 2, x = flat.width / 2 - flat.height / 6, lit = flat.width / 2 + flat.height / 4;
+    MESSAGE("flat: " << brightness(flat, x, y) << " beside " << brightness(flat, lit, y));
+    REQUIRE(brightness(flat, lit, y) > 100.0f);
+    CHECK(brightness(flat, x, y) > brightness(flat, lit, y) * 0.85f);
+
+    m.displacementMap = "assets/dp_ridge.png";
+    m.displacementScale = 3.2f;  // of the cube's own size: 0.32 m over the wall's face
+    m.displacementError = 0.004f;
+    const Image moved = traced();
+    MESSAGE("relief: " << brightness(moved, x, y) << " beside " << brightness(moved, lit, y));
+    CHECK(brightness(moved, x, y) < brightness(flat, x, y) * 0.5f);
+    CHECK(brightness(moved, lit, y) > brightness(flat, lit, y) * 0.85f);
+    CHECK(g.renderer.software_rays_stats().fields == 1);
+}

@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -297,6 +298,76 @@ TEST_CASE("mesh clusters: wind weights stay with their vertices and count in the
     CHECK(windyError > stillError * 4.0f);
 }
 
+// The mesh in a pose: the upper joint of arm() turned a quarter about its own place, every vertex by its own weights. The
+// positions are replaced by the bits of the posed floats, so the checks of cracks read the surface as it is drawn.
+Built bent_arm(const Built& b) {
+    Built posed = b;
+    for (Vertex& v : posed.vertices) {
+        const Vec3 p = decode_position(b.grid, v.position);
+        Vec3 at{0, 0, 0};
+        for (std::size_t k = 0; k < 4; ++k) {
+            const float weight = float(v.weights[k]) / 65535.0f;
+            if (v.joints[k] == 1) {
+                const Vec3 d = p - Vec3{0, 2, 0};
+                at += (Vec3{0, 2, 0} + Vec3{-d.y, d.x, d.z}) * weight;
+            } else {
+                at += p * weight;
+            }
+        }
+        v.position = {std::bit_cast<std::int32_t>(at.x), std::bit_cast<std::int32_t>(at.y),
+                      std::bit_cast<std::int32_t>(at.z)};
+    }
+    return posed;
+}
+
+// M129.4c2: a skinned mesh is cut from its bind pose. A vertex of a coarser level is a vertex of the source with its joints
+// and weights, so the two sides of a border between levels move together.
+TEST_CASE("mesh clusters: a bent arm has no crack between levels") {
+    const Built b = built_of(arm(160, 64));
+    CHECK((b.attributes & kHasSkin) != 0);
+    CHECK(b.joints == 2);
+    CHECK(b.levels > 3);
+    check_hierarchy(b);
+    check_cuts(b);
+    const Built posed = bent_arm(b);
+    std::map<Position, std::uint32_t> ids;
+    const std::set<std::uint32_t> boundary = source_boundary(posed, ids);
+    std::set<std::vector<std::uint32_t>> seen;
+    int mixed = 0;
+    for (const View& view : viewpoints(b))
+        for (const float e : pixel_errors()) {
+            const std::vector<std::uint32_t> cut = choose_clusters(b.clusters, b.groups, view, e);
+            if (!seen.insert(cut).second) continue;
+            std::set<std::uint32_t> levels;
+            for (const std::uint32_t id : cut)
+                levels.insert(b.clusters[id].group < 0 ? 0 : b.groups[std::size_t(b.clusters[id].group)].level);
+            if (levels.size() > 1) ++mixed;
+            REQUIRE(cracks(posed, cut, ids, boundary) == 0);
+        }
+    CHECK(mixed > 0);
+}
+
+// A sheet is flat at rest: only its joints can make a simplified group differ from the source, and the error says so.
+TEST_CASE("mesh clusters: the error of a skinned group counts how it bends") {
+    Source still = sheet(90);
+    Source skinned = still;
+    skinned.jointCount = 2;
+    skinned.pivots = {{2, 0, 4.5f}, {7, 0, 4.5f}};
+    for (const Vec3& p : skinned.positions) {
+        const auto high = std::uint16_t(std::fmin(std::fmax((p.x - 3.0f) / 3.0f, 0.0f), 1.0f) * 65535.0f + 0.5f);
+        skinned.joints.push_back({0, 1, 0, 0});
+        skinned.weights.push_back({std::uint16_t(65535 - high), high, 0, 0});
+    }
+    const Built a = built_of(still), b = built_of(skinned);
+    CHECK((a.attributes & kHasSkin) == 0);
+    check_all(b);
+    float stillError = 0, skinError = 0;
+    for (const Group& g : a.groups) stillError = std::max(stillError, g.error);
+    for (const Group& g : b.groups) skinError = std::max(skinError, g.error);
+    CHECK(skinError > 0.05f);
+    CHECK(skinError > stillError * 4.0f);
+}
+
 TEST_CASE("mesh clusters: texture seams and three materials never share a cluster") {
     const Built b = built_of(torus(150, 60));
     check_all(b);
@@ -348,6 +419,30 @@ TEST_CASE("mesh clusters: hostile input is refused with the place, or gives a so
         const auto r = build(s);
         REQUIRE_FALSE(r.ok());
         CHECK(r.error().message.find("indices[4]") != std::string::npos);
+    }
+    SUBCASE("a skin that does not fit its mesh") {
+        const auto refused = [](const Source& bad) {
+            const auto r = build(bad);
+            REQUIRE_FALSE(r.ok());
+            CHECK_FALSE(r.error().hint.empty());
+            return r.error().message;
+        };
+        Source skinned = arm(8, 8);
+        skinned.joints[3] = {0, 9, 0, 0};
+        skinned.weights[3] = {1, 65534, 0, 0};
+        CHECK(refused(skinned).find("joints[3] names joint 9 of 2") != std::string::npos);
+        skinned = arm(8, 8);
+        skinned.weights[5] = {100, 100, 0, 0};
+        CHECK(refused(skinned).find("vertex 5") != std::string::npos);
+        skinned = arm(8, 8);
+        skinned.weights.pop_back();
+        CHECK(refused(skinned).find("joints and weights") != std::string::npos);
+        skinned = arm(8, 8);
+        skinned.jointCount = 0;
+        CHECK(refused(skinned).find("0 joints") != std::string::npos);
+        skinned = arm(8, 8);
+        skinned.pivots[1].y = std::nanf("");
+        CHECK(refused(skinned).find("joint 1") != std::string::npos);
     }
     SUBCASE("parts that do not cover the indices") {
         s.parts = {{"a", 0, false, false, 0, 3}};

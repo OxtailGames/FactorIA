@@ -44,13 +44,14 @@ model of 100,000 triangles takes about 1.5 MB as clusters and a fraction of a se
 
 ## Which models can have them
 
-A still, opaque (or alpha-masked) glTF model (`.glb`, `.gltf`). The report says why a model has none, and what to
+An opaque (or alpha-masked) glTF model (`.glb`, `.gltf`), still or skinned. The report says why a model has none, and what to
 change:
 
 | `why` | What to do |
 |---|---|
 | Too few triangles | Set `clusters` to `"on"` (more than 128 triangles), or leave it. |
-| Skinned, morph targets, an animation moves it | These shapes change, so they are drawn as ordinary meshes. |
+| Morph targets, an animation moves a node | These shapes change, so they are drawn as ordinary meshes. |
+| Skinned with more than four joints per vertex, or more than 512 joints | Export with four weights per vertex, or split the rig. |
 | A blended material | Make the material opaque or masked, or move the see-through surfaces to a model of their own. |
 | `EXT_mesh_gpu_instancing` | Export each copy as its own node, or place the copies as entities. |
 | More than 8,000,000 triangles | Split it into several models. |
@@ -149,7 +150,8 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 | Blended, `transmission` or `subsurface` materials | Drawn in order, or in a pass of their own. |
 | A custom material of any kind (`MeshRenderer.material`, or `materials` per slot), with or without a `vertex()` | A custom material has no cluster variant of its programs. A glTF material's own alpha mask is drawn as clusters. |
 | One node of a file (`model.glb#node`), or `instances` | The cluster file is of the whole model, placed once per entity. Use the whole file, or export the node as a model of its own. |
-| Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
+| Morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
+| A skinned model with no `Animator`, or with the wind channel | The GPU-driven path leaves it to the ordinary draw. |
 | `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
 | An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
 | A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures or a headset; a render debug view other than `clusters`, `clusterLevels`, `clusterTiles`, `clusterStreaming`, `overdraw`, `cost` and `uvDensity`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |

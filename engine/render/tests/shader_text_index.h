@@ -31,6 +31,7 @@
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/mesh_clip.glsl.h"
+#include "shaders/mesh_clip_wind.glsl.h"
 #include "shaders/mesh_cluster.glsl.h"
 #include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/motion_blur.glsl.h"
@@ -104,6 +105,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &mesh_glsl430_pack_texts,
     &mesh_clip_glsl300es_pack_texts,
     &mesh_clip_glsl430_pack_texts,
+    &mesh_clip_wind_glsl300es_pack_texts,
+    &mesh_clip_wind_glsl430_pack_texts,
     &mesh_cluster_glsl430_pack_texts,
     &mesh_visbuf_glsl430_pack_texts,
     &motion_blur_glsl300es_pack_texts,
@@ -181,7 +184,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &bloom_composite_shader_desc,
     &bloom_down_shader_desc,
     &cluster_cull_cluster_cull_shader_desc,
+    &cluster_cull_cluster_cull_skin_shader_desc,
     &cluster_cull_cluster_expand_shader_desc,
+    &cluster_cull_cluster_expand_skin_shader_desc,
     &cluster_cull_cluster_finish_shader_desc,
     &colorfilter_colorfilter_shader_desc,
     &debug_quads_debug_quads_shader_desc,
@@ -264,11 +269,19 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &mesh_clip_shadow_morph_shader_desc,
     &mesh_clip_shadow_skin_shader_desc,
     &mesh_clip_shadow_skin_morph_shader_desc,
+    &mesh_clip_wind_mesh_shader_desc,
+    &mesh_clip_wind_prepass_shader_desc,
+    &mesh_clip_wind_shadow_shader_desc,
     &mesh_cluster_color_shader_desc,
+    &mesh_cluster_color_skin_shader_desc,
     &mesh_cluster_main_shader_desc,
+    &mesh_cluster_main_skin_shader_desc,
     &mesh_cluster_prepass_shader_desc,
+    &mesh_cluster_prepass_skin_shader_desc,
     &mesh_cluster_shadow_shader_desc,
     &mesh_cluster_shadow_clip_shader_desc,
+    &mesh_cluster_shadow_clip_skin_shader_desc,
+    &mesh_cluster_shadow_skin_shader_desc,
     &mesh_visbuf_resolve_shader_desc,
     &mesh_visbuf_tiles_shader_desc,
     &mesh_visbuf_vis_shader_desc,

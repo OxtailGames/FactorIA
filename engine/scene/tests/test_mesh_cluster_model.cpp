@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
 
 #include "fa/core/fs.h"
@@ -57,6 +58,18 @@ write_model(const std::string& name, const Source& s, const std::function<void(J
     Json attributes = {{"POSITION", position}};
     if (!s.normals.empty()) attributes["NORMAL"] = add(s.normals.data(), n * 12, 5126, "VEC3", n);
     if (!s.uv0.empty()) attributes["TEXCOORD_0"] = add(s.uv0.data(), n * 8, 5126, "VEC2", n);
+    // A skinned source brings its attributes and, for a test that animates a node, the keys of a small translation.
+    int times = -1, moves = -1;
+    if (!s.joints.empty()) {
+        attributes["JOINTS_0"] = add(s.joints.data(), n * 8, 5123, "VEC4", n);
+        attributes["WEIGHTS_0"] = add(s.weights.data(), n * 8, 5123, "VEC4", n);
+        accessors.back()["normalized"] = true;
+        const float seconds[2] = {0.0f, 1.0f}, keys[6] = {0, 0, 0, 0, 1, 0};
+        times = add(seconds, sizeof seconds, 5126, "SCALAR", 2);
+        accessors.back()["min"] = {0.0f};
+        accessors.back()["max"] = {1.0f};
+        moves = add(keys, sizeof keys, 5126, "VEC3", 2);
+    }
     Json primitives = Json::array(), materials = Json::array();
     std::vector<SourcePart> parts = s.parts;
     if (parts.empty()) {
@@ -72,6 +85,7 @@ write_model(const std::string& name, const Source& s, const std::function<void(J
     }
     Json doc = Json::object();
     doc["asset"]["version"] = "2.0";
+    if (times >= 0) doc["extras"] = {{"times", times}, {"moves", moves}};
     doc["scene"] = 0;
     doc["scenes"] = Json::array({Json{{"nodes", Json::array({0})}}});
     doc["nodes"] = Json::array({Json{{"mesh", 0}}});
@@ -196,10 +210,12 @@ TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clu
         CHECK_FALSE(r.fix.empty());
         return r.why;
     };
+    // A skin is no reason by itself (skinned models have clusters); more than four joints per vertex is.
     CHECK(why([](Json& d) {
               d["nodes"][0]["skin"] = 0;
               d["skins"] = Json::array({Json{{"joints", Json::array({0})}}});
-          }).find("skinned") != std::string::npos);
+              d["meshes"][0]["primitives"][0]["attributes"]["JOINTS_1"] = 0;
+          }).find("skinned with more than four joints") != std::string::npos);
     CHECK(why([](Json& d) {
               d["meshes"][0]["primitives"][0]["targets"] = Json::array({Json{{"POSITION", 0}}});
           }).find("morph") != std::string::npos);
@@ -216,6 +232,59 @@ TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clu
     const ModelClusters masked =
         clusters_of(write_model("m", shape, [](Json& d) { d["materials"][0]["alphaMode"] = "MASK"; }), Mode::On);
     CHECK(masked.built);
+}
+
+// M129.4c2: a skinned model's clusters are its bind pose, with the joints of all its skins numbered together; a mesh an
+// animated node carries follows one of its own.
+TEST_CASE("mesh cluster model: a skinned model gets clusters of its bind pose") {
+    TempProject project;
+    const Source shape = arm(80, 32);
+    const std::string path = write_model("arm", shape, [](Json& d) {
+        // Node 0 is the skinned mesh (its own transform is ignored), 1 and 2 the joints, 3 a mesh an animation carries.
+        d["nodes"] = Json::array({Json{{"mesh", 0}, {"skin", 0}, {"translation", {100, 0, 0}}}, Json{{"name", "low"}},
+                                  Json{{"name", "high"}, {"translation", {0, 2, 0}}},
+                                  Json{{"mesh", 0}, {"translation", {10, 0, 0}}}});
+        d["scenes"] = Json::array({Json{{"nodes", Json::array({0, 1, 2, 3})}}});
+        d["skins"] = Json::array({Json{{"joints", Json::array({1, 2})}}});
+        Json channel = {{"sampler", 0}, {"target", {{"node", 3}, {"path", "translation"}}}};
+        Json sampler = {{"input", d["extras"]["times"]}, {"output", d["extras"]["moves"]}};
+        d["animations"] =
+            Json::array({Json{{"channels", Json::array({channel})}, {"samplers", Json::array({sampler})}}});
+    });
+    const ModelClusters made = clusters_of(path, Mode::On);
+    REQUIRE_MESSAGE(made.built, made.why);
+    const std::uint64_t size = fs::file_size(made.file);
+    const Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(made.file, offset, n); };
+    auto info = read_cluster_info(read, size, made.file);
+    REQUIRE_MESSAGE(info.ok(), (info.ok() ? std::string() : info.error().message));
+    CHECK((info->attributes & kHasSkin) != 0);
+    CHECK(info->joints == 3);  // the skin's two and the carried mesh's one
+    CHECK(info->boundsMin.x == doctest::Approx(-0.3f).epsilon(0.01));
+    CHECK(info->boundsMax.x == doctest::Approx(10.3f).epsilon(0.01));
+    std::set<std::uint16_t> joints;
+    for (std::uint32_t c = 0; c < info->clusters.size(); ++c) {
+        auto page = read_cluster_page(read, *info, info->slots[c].page, made.file);
+        REQUIRE(page.ok());
+        auto decoded = decode_cluster(*info, *page, c);
+        REQUIRE(decoded.ok());
+        REQUIRE(decoded->joints.size() == decoded->positions.size());
+        for (std::size_t v = 0; v < decoded->positions.size(); ++v) {
+            std::uint32_t sum = 0;
+            for (std::size_t k = 0; k < 4; ++k) {
+                sum += decoded->weights[v][k];
+                if (decoded->weights[v][k] != 0) joints.insert(decoded->joints[v][k]);
+            }
+            REQUIRE(sum == 65535u);
+            // The carried copy is on its own joint, where its node puts it.
+            REQUIRE((decoded->positions[v].x > 5.0f) ==
+                    (decoded->joints[v][0] == 2 && decoded->weights[v][0] == 65535));
+        }
+    }
+    CHECK(joints == std::set<std::uint16_t>{0, 1, 2});
+    // Collision reads a mesh where it stands, and a skinned one stands where its pose puts it.
+    const auto collision = cluster_geometry(path, 0.01f, ImportLimits{}, false);
+    REQUIRE_FALSE(collision.ok());
+    CHECK(collision.error().message == "it is skinned");
 }
 
 TEST_CASE("mesh cluster model: a mirrored node keeps its faces outward, and a broken file is an error") {

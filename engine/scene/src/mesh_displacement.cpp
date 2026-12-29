@@ -831,6 +831,19 @@ struct Model {
     std::vector<std::uint8_t> bytes;
 };
 
+// What of a model moves its vertices: a skin or morph targets. Empty for one that stands still.
+std::string moves(const cgltf_data& data) {
+    for (cgltf_size n = 0; n < data.nodes_count; ++n) {
+        const cgltf_node& node = data.nodes[n];
+        if (!node.mesh) continue;
+        const char* const name = node.mesh->name ? node.mesh->name : "?";
+        if (node.skin) return std::format("it is skinned (mesh '{}')", name);
+        for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p)
+            if (node.mesh->primitives[p].targets_count > 0) return std::format("it has morph targets (mesh '{}')", name);
+    }
+    return {};
+}
+
 Result<Model> open_model(const std::string& mesh, const ImportLimits& limits, bool buffers = true) {
     Model model;
     auto bytes = fs::read_bytes(mesh);
@@ -843,10 +856,12 @@ Result<Model> open_model(const std::string& mesh, const ImportLimits& limits, bo
     if (cgltf_parse(&options, model.bytes.data(), model.bytes.size(), &parsed) != cgltf_result_success)
         return make_error("cannot parse '" + mesh + "'", "The file must be a valid glTF 2.0 (.gltf or .glb) file.");
     model.data.reset(parsed);
-    const clusters::detail::Reason reason = clusters::detail::reason_of(*parsed);
-    if (!reason.why.empty())
+    // Clusters take a skinned model, and a relief does not: its vertices are moved once, in one pose.
+    std::string why = moves(*parsed);
+    if (why.empty()) why = clusters::detail::reason_of(*parsed).why;
+    if (!why.empty())
         return make_error(
-            mesh + " cannot be displaced: " + reason.why,
+            mesh + " cannot be displaced: " + why,
             "Displacement maps are for static meshes. Remove the map from its MeshRenderer, or use a mesh "
             "that stands still.");
     if (!buffers) return model;
@@ -983,7 +998,7 @@ Result<clusters::Source> read_source(const std::string& mesh, const ImportLimits
     cgltf_data* data = model->data.get();
     if (auto packed = gltf_decode_compressed(data, mesh, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data, mesh); !sound) return sound.error();
-    return clusters::detail::source_of(*data);
+    return clusters::detail::source_of(*data, nullptr);
 }
 
 Result<GrayImage16> read_height(const Settings& settings, const ImportLimits& limits) {
@@ -1095,6 +1110,8 @@ Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters
                 if (!d->uv1.empty()) add(d->uv1[i]);
                 if (!d->colors.empty()) add(d->colors[i]);
                 if (!d->colors1.empty()) add(d->colors1[i]);
+                if (!d->joints.empty()) add(d->joints[i]);
+                if (!d->weights.empty()) add(d->weights[i]);
                 const auto [at, fresh] = seen.try_emplace(key, std::uint32_t(out.positions.size()));
                 if (fresh) {
                     out.positions.push_back(d->positions[i]);
@@ -1104,6 +1121,8 @@ Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters
                     if (!d->uv1.empty()) out.uv1.push_back(d->uv1[i]);
                     if (!d->colors.empty()) out.colors.push_back(d->colors[i]);
                     if (!d->colors1.empty()) out.colors1.push_back(d->colors1[i]);
+                    if (!d->joints.empty()) out.joints.push_back(d->joints[i]);
+                    if (!d->weights.empty()) out.weights.push_back(d->weights[i]);
                 }
                 local.push_back(at->second);
             }
@@ -1117,6 +1136,7 @@ Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters
         out.indices.insert(out.indices.end(), byPart[p].begin(), byPart[p].end());
         out.parts.push_back(std::move(part));
     }
+    out.jointCount = info.joints;
     if (out.indices.empty()) return make_error(std::string(name) + ": the file is empty", "Bake it again.");
     return out;
 }

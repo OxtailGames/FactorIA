@@ -256,6 +256,11 @@ struct Renderer::Impl::DrawContext {
     // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`. The palettes of all the
     // skins of an animator are one after the other (skin s is skin_texel_offset after skin 0), or none of them is there.
     gpu::View skinPalView{};
+    // The images of the skinned and morphed records of the GPU scene (renderer_gpu_skin.h), this frame's and the one
+    // before: what their items (MeshItem::gpuSkin) read instead of skinPalView and prevPalView.
+    gpu::View gpuSkinView{}, gpuPrevSkinView{};
+    // After GpuScene::append: the items of skinned records, from `first`, find their palettes in those images.
+    void place_gpu_skins(const render::GpuScene& scene, const std::vector<MeshItem>& items, std::size_t first);
     // upload_water_ripples (M109 W2d): the height field of the ripples (water_ripples.h) as an RGBA32F image the water's shader reads at the third
     // material texture (empty = none: the white texture is bound and the draws' fa_w14.w is 0).
     gpu::View rippleView{};
@@ -658,6 +663,9 @@ static_assert(VIEW_mesh_fa_morph_tex == kMorphView,
 // DrawContext::morph_base of a geometry cache that plays from the GPU: the header is in the instance data, not in the
 // draw's block (mesh_common.glsl, fa_morph_header).
 constexpr int kMorphPerInstance = std::numeric_limits<int>::max();
+// ... and of a record of the GPU scene: kMorphRelative + the texels from the record's first, which the instance data
+// holds (fa_morph_at: -3 and below).
+constexpr int kMorphRelative = 1 << 28;
 
 // A part of such a cache: it has a delta image and no morph targets of its own (a LOD or an impostor card drawn in its
 // place has neither).
@@ -682,7 +690,10 @@ mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Ani
     // the palettes before it on every draw; an animator drawn in bind pose (no base) reads nothing, so its offset is 0.
     const int base0 = a ? ctx.skin_base(*a, 0) : -1, baseSkin = a ? ctx.skin_base(*a, skin) : -1;
     u.fa_skin_info[0] = base0 >= 0 && baseSkin >= 0 ? float(baseSkin - base0) : 0.0f;
-    const auto texel = [](int base) { return base == kMorphPerInstance ? -2.0f : float(base); };
+    const auto texel = [](int base) {
+        if (base == kMorphPerInstance) return -2.0f;
+        return base >= kMorphRelative ? float(-3 - (base - kMorphRelative)) : float(base);
+    };
     u.fa_skin_info[1] = texel(morphBase);
     u.fa_skin_info[2] = morphBase >= 0 ? texel(prevMorphBase) : -1.0f;
     u.fa_skin_info[3] = a ? float(ctx.skin_base(*a, 0)) : -1.0f;
@@ -691,21 +702,12 @@ mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Ani
 
 // Binds the palette image to a skinned program (vertex view 30, nearest sampler 11) when it declares them. `prog` null is the engine's own
 // skinned shadow program, which always does. Without an image the white one stands in (never read: the block says -1).
-void bind_skin_palette(const Renderer::Impl::DrawContext& ctx, Gpu& gpu, gpu::Bindings& b,
-                       const MaterialProgram* prog) {
+void bind_skin_palette(const Renderer::Impl::DrawContext& ctx, Gpu& gpu, gpu::Bindings& b, const MaterialProgram* prog,
+                       const MeshItem& mi) {
     if (prog && !((prog->viewMask >> VIEW_mesh_fa_pal_tex) & 1u)) return;
-    b.views[VIEW_mesh_fa_pal_tex] = ctx.skinPalView.id ? ctx.skinPalView : ctx.white->view;
+    const gpu::View palettes = mi.gpuSkin ? ctx.gpuSkinView : ctx.skinPalView;
+    b.views[VIEW_mesh_fa_pal_tex] = palettes.id ? palettes : ctx.white->view;
     b.samplers[SMP_mesh_fa_pal_smp] = gpu.sampler(SamplerKind::Nearest);
-}
-
-// One palette as the image holds it (skin_palette_texels(palette.size()) RGBA32F texels from `out`: 3 per joint, at most kMaxSkinJoints joints, an
-// empty palette is one identity joint): joint j is texels 3j .. 3j+2, texel r of its 3x4 matrix holds m.at(c, r) in component c.
-void pack_palette_texels(const std::vector<Mat4>& palette, float* out) {
-    for (int j = 0, joints = skin_palette_texels(palette.size()) / 3; j < joints; ++j) {
-        const Mat4 m = std::size_t(j) < palette.size() ? palette[std::size_t(j)] : Mat4::identity();
-        for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
-    }
 }
 
 // The most rows a palette image gets: kPrevPaletteMaxRows, the test cap `capSet` (Impl::paletteRowCap) when lower, and never more than the device's
@@ -3396,7 +3398,9 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
         if (!views.empty()) pages = scene->stage_pages(gpu, *ctx.gpuJob, views, frameSerial);
         if (pages) {
             std::vector<render::ShadowRun> runs;  // unused: a rectangle is a view of its batch
-            scene->append(*pages, {0u}, records, recordBatches, runs);
+            const bool calm = scene_wind_field(ctx.world.settings(), double(ctx.world.time())).calm();
+            scene->append(*pages, {0u}, calm, records, recordBatches, runs);
+            ctx.place_gpu_skins(*scene, records, 0);
         }
     }
 
@@ -3755,7 +3759,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                                   pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0, capture ? &later : nullptr);
     if (!ctx.gpuJob) return;
     ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
-    gpuRecords->append(*ctx.gpuJob, shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    const bool calm = scene_wind_field(ctx.world.settings(), double(ctx.world.time())).calm();
+    const std::size_t cpuItems = opaque.size();
+    gpuRecords->append(*ctx.gpuJob, shadowViews, calm, opaque, opaqueBatches, ctx.shadowRuns);
+    ctx.place_gpu_skins(*gpuRecords, opaque, cpuItems);
     if (capture) {
         GraphPass p;
         p.name = ctx.plan.name + "/gpu-cull";
@@ -4090,8 +4097,27 @@ int Renderer::Impl::DrawContext::skin_base(const Animator& a, int skin) const {
     return it == skinPalBase.end() ? -1 : it->second;
 }
 
+void Renderer::Impl::DrawContext::place_gpu_skins(const render::GpuScene& scene, const std::vector<MeshItem>& items,
+                                                  std::size_t first) {
+    for (std::size_t i = first; i < items.size(); ++i) {
+        const render::GpuSkinDraw* skin = items[i].gpuSkin;
+        if (!skin) continue;
+        gpuSkinView = scene.skin_view();
+        gpuPrevSkinView = scene.skin_previous_view();
+        // From the record's first texel, which its instance rows carry: the palettes of its skins one after another.
+        for (int s = 0, offset = 0; skin->jointed && s < int(skin->shape.skinPalettes.size()); ++s) {
+            skinPalBase[skin_palette_key(skin->shape, s)] = offset;
+            offset += render::skin_palette_texels(render::palette_of(skin->shape, s).size());
+        }
+    }
+}
+
 int Renderer::Impl::DrawContext::morph_base(const MeshItem& mi, const SubMesh& part) const {
     if (mi.geoAnim) return plays_from_image(mi, part) ? kMorphPerInstance : -1;
+    if (mi.gpuSkin) {
+        const render::GpuSkinDraw::Morph* m = mi.gpuSkin->morph(&part);
+        return m ? kMorphRelative + int(m->cur) : -1;
+    }
     if (!mi.morph || morphBase.empty()) return -1;
     const auto it = morphBase.find({mi.entity.bits(), &part});
     return it == morphBase.end() ? -1 : it->second;
@@ -4099,6 +4125,10 @@ int Renderer::Impl::DrawContext::morph_base(const MeshItem& mi, const SubMesh& p
 
 int Renderer::Impl::DrawContext::morph_prev_base(const MeshItem& mi, const SubMesh& part) const {
     if (mi.geoAnim) return plays_from_image(mi, part) ? kMorphPerInstance : -1;
+    if (mi.gpuSkin) {
+        const render::GpuSkinDraw::Morph* m = mi.gpuSkin->morph(&part);
+        return m && prevHistory ? kMorphRelative + int(m->prev) : -1;
+    }
     if (!mi.morph || morphPrevBase.empty()) return -1;
     const auto it = morphPrevBase.find({mi.entity.bits(), &part});
     return it == morphPrevBase.end() ? -1 : it->second;
@@ -4483,6 +4513,7 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
 // build_batches wrote the matrices and after both palette images gave their places, so it walks the items the way build_batches did: the
 // visible items of each batch fill mainMats[mainFirst ..), the casters of each shadow view of a group fill shadowMats[run.first ..).
 void Renderer::Impl::DrawContext::write_instance_rows() {
+    const bool calm = scene_wind_field(world.settings(), double(world.time())).calm();
     auto fill = [&](Mat4& m, const std::vector<MeshItem>& items, std::size_t i, bool opaqueItems) {
         const MeshItem& mi = items[i];
         int prev = -1;
@@ -4507,11 +4538,20 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
         else
             set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
     };
-    auto walk = [&](const std::vector<MeshItem>& items, const std::vector<MeshBatch>& batches, bool opaqueItems) {
+    auto walk = [&](const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches, bool opaqueItems) {
+        // From the last batch back: the first batch of a shadow group casts for the whole group (its shadowEnd reaches past the next
+        // batch), so it takes what the later ones found and no item is looked at twice.
+        for (std::size_t bi = batches.size(); bi-- > 0;) {
+            MeshBatch& b = batches[bi];
+            const bool more = bi + 1 < batches.size();
+            const std::size_t end = more ? batches[bi + 1].rep : items.size();
+            if (more && end < b.shadowEnd) b.sways = b.sways || batches[bi + 1].sways;
+            for (std::size_t i = b.rep; i < end && !b.sways; ++i) b.sways = wind_moves(items[i], calm);
+        }
         for (std::size_t bi = 0; bi < batches.size(); ++bi) {
             const MeshBatch& b = batches[bi];
-            if (b.gpu) continue;  // its rows are the culling kernel's: mainFirst and its runs name the rows of others
             const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
+            if (b.gpu) continue;  // its rows are the culling kernel's: mainFirst and its runs name the rows of others
             std::size_t k = b.mainFirst;
             for (std::size_t i = b.rep; i < end; ++i)
                 if (items[i].visible && k < mainMats.size()) fill(mainMats[k++], items, i, opaqueItems);
@@ -5731,9 +5771,10 @@ void Renderer::Impl::note_missing_channel(const MeshItem& mi, const SubMesh& par
 }
 
 // The level of the wind of a part (mesh_common.glsl fa_wind_a.w, M111.2b): 0 = still, 1 = the trunk only (vegetationQuality cheap), 2 = the
-// trunk, the branches and the leaves. Only a part with the wind channel moves, and only when the engine's own program draws it as it comes:
-// not skinned or morphed, not lightmapped (its parts are the lightmap's, which have no channel), not drawn with a material (a clip leaf
-// card included), and not one of an Animator's meshes. Every pass takes the level from here, so the shadow, the depth and the colour agree.
+// trunk, the branches and the leaves. Only a part with the wind channel moves, and only when an engine program draws it: not skinned or
+// morphed, not lightmapped (its parts are the lightmap's, which have no channel), not drawn with a material of its own (`hasMaterial`; an
+// alphaMode "clip" part is not one, its leaf cards sway with their trunk), and not one of an Animator's meshes. Every pass takes the level
+// from here, so the shadow, the depth and the colour agree.
 static int wind_level(render::VegetationQuality vq, const MeshItem& mi, const SubMesh& part, bool hasMaterial,
                       bool skinned, bool morphed) {
     if (!part.windVb.id || hasMaterial || skinned || morphed || mi.anim || mi.lm.mesh) return 0;
@@ -5759,6 +5800,22 @@ static float cluster_wind_level(const render::Gpu& gpu, render::VegetationQualit
             break;
         }
     return float(wind_level(vq, mi, *with, hasMaterial, false, false));
+}
+
+int Renderer::Impl::part_wind(PartDraw& d, const MeshItem& mi, const SubMesh& part, bool sways, bool skinned,
+                              bool morphed) {
+    if (gpu.wind_failed()) return 0;
+    const int level = wind_level(quality.vegetationQuality, mi, part, d.mat && !d.clip, skinned, morphed);
+    if (level == 0 || !d.clip) return level;
+    // Where nothing moves the leaf cards keep their programs without wind: a still scene costs what it did.
+    if (!sways) return 0;
+    MaterialAsset* windy = clipMaterial.wind(gpu.device());
+    if (!windy) {
+        gpu.fail_wind();  // trunk and leaves stay joined: neither moves
+        return 0;
+    }
+    d.mat = windy;
+    return level;
 }
 
 // The material layers of one part (fa_layers_a..d): the glTF material's factors, replaced field by field by the MeshRenderer's
@@ -6708,7 +6765,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         if (glass > 0 && index < 64 && (glassParts >> index & 1u)) casters -= int(glass);
         if (casters <= 0) continue;
         const bool skinned = rep.anim && p.skinVb.id;
-        const PartDraw pd = part_draw(ctx, rep, p);
+        PartDraw pd = part_draw(ctx, rep, p);
         const auto shadow_params = [&](const MaterialProgram& of) {
             if (of.has_ub(UB_mesh_fa_mesh_fs_params)) {
                 mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
@@ -6731,10 +6788,13 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         if (culled.clustered) {
             const render::ClusterProgram which =
                 pd.clip ? render::ClusterProgram::ShadowClip : render::ClusterProgram::Shadow;
-            const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
+            const MaterialProgram* of =
+                gpu.cluster_program(which, culled.cluster.skinned, &render::ClipMaterial::fragment_desc);
             if (!of || !culled.cluster.data.id) continue;
-            u.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat != nullptr);
-            cl.set_pipeline(gpu.cluster_pipeline(gpu.shadow_target_format(), which, true, false));
+            u.fa_wind_a[3] =
+                cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat && !(pd.clip && batch.sways));
+            cl.set_pipeline(
+                gpu.cluster_pipeline(gpu.shadow_target_format(), which, culled.cluster.skinned, true, false));
             gpu::Bindings b;
             if (pd.clip) bind_textures(ctx, b, pd, of, inputs, true);
             render::bind_cluster(gpu, b, culled.cluster, false);
@@ -6762,9 +6822,9 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         }
         const bool morphed = morphBase >= 0;
         // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
-        const int windLvl =
-            prog || mbu.active ? 0 : wind_level(quality.vegetationQuality, rep, p, pd.mat != nullptr, skinned, morphed);
+        const int windLvl = mbu.active ? 0 : part_wind(pd, rep, p, batch.sways, skinned, morphed);
         const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
+        if (pd.clip && windLvl > 0) prog = &pd.mat->programs[slot];  // the leaf cards' wind program
         u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
         // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
         // draws; a material's own may (gl_FrontFacing).
@@ -6777,11 +6837,11 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         b.vertexBuffers[1] = batch.gpu ? culled.rows : inst;
         b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : first * kMeshInstanceBytes);
         if (skinned) b.vertexBuffers[2] = p.skinVb;
-        if (wind) bind_wind_stream(b, p);
         if (prog) bind_extras(b, *pd.mat, p, extraBuf, extra);
+        if (wind) bind_wind_stream(b, p);  // after the extras: the channel takes the uv1 slot
         b.indexBuffer = p.ib;
         b.indexBufferOffset = batch.gpu ? 0 : p.ibOffset;
-        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, rep);
         if (morphed) b.views[kMorphView] = p.morphView;
         if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
         if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
@@ -7251,7 +7311,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         if (mbu.skip) continue;
         for (const SubMesh& part : mi.mesh->parts) {
             const bool skinned = mi.anim && part.skinVb.id;
-            const PartDraw pd0 = part_draw(ctx, mi, part);
+            PartDraw pd0 = part_draw(ctx, mi, part);
             // A full shader that keeps out of the image, a draw from buffers the engine's program cannot place: not drawn (the per-pixel GI of
             // such a part is off, gi_pixel_receiver_for asks the same question).
             if (!prepass_draws_part(mi, part, pd0, mbu)) continue;
@@ -7270,14 +7330,19 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     morphBase = -1;
             }
             const bool morphed = morphBase >= 0;
+            // The wind (M111.2b): the same level as the main pass; the wind program moves the vertex at this frame's time and, for the
+            // motion vectors, at the previous one. A part drawn whole takes its level here (part_wind), before its program is picked; one
+            // drawn as clusters takes it below.
+            const bool clustered = batch.gpu && renderScene.gpu_scene()
+                                                    ->slice(*ctx.gpuJob, batch.gpu,
+                                                            late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
+                                                            std::size_t(&part - mi.mesh->parts.data()))
+                                                    .clustered;
+            const int windLvl = clustered || mbu.active ? 0 : part_wind(pd0, mi, part, batch.sways, skinned, morphed);
+            if (windLvl > 0 && pd0.clip) custom = &pd0.mat->programs[slot];  // the leaf cards' wind program
             const MaterialProgram* prog = custom ? custom : &gpu.prepass_program(skinned, morphed);
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
-            // The wind (M111.2b): the same level as the main pass (wind_level); the wind program moves the vertex at this frame's time and,
-            // for the motion vectors, at the previous one.
-            const int windLvl = custom || mbu.active ? 0
-                                                     : wind_level(quality.vegetationQuality, mi, part,
-                                                                  pd0.mat != nullptr, skinned, morphed);
             const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f) && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             // A material with "outline": the hull of the main pass is here too, or fog, depth of field, SSAO and TAA would give its
@@ -7296,10 +7361,14 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 if (culled.clustered) {
                     const render::ClusterProgram which =
                         pd0.clip ? render::ClusterProgram::PrepassClip : render::ClusterProgram::Prepass;
-                    const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
+                    const MaterialProgram* of =
+                        gpu.cluster_program(which, culled.cluster.skinned, &render::ClipMaterial::fragment_desc);
                     if (!of || !culled.cluster.data.id) continue;
-                    vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat != nullptr);
-                    cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, doubleSided, false));
+                    // With no frame before to go by, the pose of the frame before is this one (as bind_skin_palette's).
+                    if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
+                    vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
+                                                         pd0.mat && !(pd0.clip && batch.sways));
+                    cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, culled.cluster.skinned, doubleSided, false));
                     PartDraw own = pd0;
                     if (!pd0.clip) own.mat = nullptr;
                     gpu::Bindings b;
@@ -7350,9 +7419,13 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 bind_textures(ctx, b, bind, prog, inputs, true);
                 // The previous palettes of the skinned programs (vertex stage). The slot is declared by every skinned prepass program, so a
                 // pass without velocity binds the white image (never read: fa_vel_on.x is 0).
-                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
-                    b.views[VIEW_mesh_fa_prev_pal_tex] = vel && ctx.prevPalView.id ? ctx.prevPalView : ctx.white->view;
-                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of every image
+                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u)) {
+                    // After a cut a record's pose of the frame before does not count: it reads this frame's.
+                    const gpu::View before =
+                        mi.gpuSkin ? (ctx.prevHistory ? ctx.gpuPrevSkinView : ctx.gpuSkinView) : ctx.prevPalView;
+                    b.views[VIEW_mesh_fa_prev_pal_tex] = vel && before.id ? before : ctx.white->view;
+                }
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);  // the sampler 11 of every image
                 if (morphed) b.views[kMorphView] = part.morphView;
                 if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
                 cl.set_bindings(b);
@@ -7439,8 +7512,9 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
             // The wind (M111.2b): the plant is where the depth image has it.
-            const int windLvl =
-                custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat != nullptr, skinned, morphed);
+            const int windLvl = custom ? 0
+                                       : wind_level(quality.vegetationQuality, mi, part,
+                                                    pd0.mat && !(pd0.clip && batch.sways), skinned, morphed);
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
@@ -7449,10 +7523,13 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                 culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
                                                         std::size_t(&part - mi.mesh->parts.data()));
             if (culled.clustered) {
-                const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Gbuffer);
+                const MaterialProgram* of =
+                    gpu.cluster_program(render::ClusterProgram::Gbuffer, culled.cluster.skinned);
                 if (!of || !culled.cluster.data.id) continue;
-                vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat != nullptr);
-                cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer,
+                if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
+                vu.fa_wind_a[3] =
+                    cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat && !(pd0.clip && batch.sways));
+                cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer, culled.cluster.skinned,
                                                      part.doubleSided || (pd0.mat && pd0.mat->doubleSided), false));
                 gpu::Bindings b;
                 bind_textures(ctx, b, bind, of, inputs, true);
@@ -7502,7 +7579,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             if ((prog->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = pre.texView;
             if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
                 b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
-            if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of every image
+            if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);  // the sampler 11 of every image
             if (morphed) b.views[kMorphView] = part.morphView;
             cl.set_bindings(b);
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
@@ -7542,7 +7619,10 @@ void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     if (debugView != DebugView::UvDensity) gpu.debug_quads_ready();
     // Mesh clusters (only the GPU scene draws them).
     const render::GpuScene* records = renderScene.gpu_scene();
-    if (records && !records->empty()) gpu.cluster_program(render::ClusterProgram::Counting);
+    if (records && !records->empty()) {
+        gpu.cluster_program(render::ClusterProgram::Counting, false);
+        gpu.cluster_program(render::ClusterProgram::Counting, true);
+    }
     ctx.doDebugView = true;
 }
 
@@ -7579,10 +7659,10 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     const auto draw_clusters = [&](const MeshItem& mi, const SubMesh& part, const PartDraw& pd0,
                                    const MeshBufferUse& mbu, const render::GpuDrawSlice& culled, bool doubleSided,
                                    render::CountDraw how, const mesh_fa_debug_params_t& du) {
-        const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Counting);
+        const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Counting, culled.cluster.skinned);
         if (!of || !culled.cluster.data.id) return;
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-        cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, doubleSided, how));
+        cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, culled.cluster.skinned, doubleSided, how));
         PartDraw bind = pd0;
         bind.mat = nullptr;
         gpu::Bindings b;
@@ -7683,7 +7763,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 if ((prog->viewMask >> VIEW_mesh_fa_lightmap) & 1u) b.views[VIEW_mesh_fa_lightmap] = ctx.white->view;
                 if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
                     b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
-                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);
                 if (morphed) b.views[kMorphView] = part.morphView;
                 cl.set_bindings(b);
                 apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
@@ -7819,7 +7899,7 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
                     if ((prog->viewMask >> slot) & 1u) b.views[slot] = ctx.white->view;
                 if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
                     b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
-                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);
                 if (morphed) b.views[kMorphView] = part.morphView;
                 cl.set_bindings(b);
                 apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
@@ -7937,7 +8017,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             bind.indexBuffer = part.ib;
             bind.indexBufferOffset = part.ibOffset;
             bind_textures(ctx, bind, d, &prog, MaterialInputs{}, false, true);
-            if (skinned || morphed) bind_skin_palette(ctx, gpu, bind, &prog);
+            if (skinned || morphed) bind_skin_palette(ctx, gpu, bind, &prog, mi);
             if (morphed) bind.views[kMorphView] = part.morphView;
             bind.views[VIEW_mesh_fa_screen_tex] =
                 pre.texView;  // the shader's visibility test, always (contact shadows read it too)
@@ -8720,7 +8800,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
             if (visDraws.size() >= render::kVisSlots) break;
             const render::GpuDrawSlice slice = renderScene.gpu_scene()->slice(
                 *ctx.gpuJob, batch.gpu, ctx.gpuView, std::size_t(&part - mi.mesh->parts.data()));
-            if (!slice.clustered || !slice.cluster.data.id || part.alphaClip) continue;
+            // A skinned model's clusters are drawn forward: the resolve rebuilds a triangle from its vertices at rest.
+            if (!slice.clustered || !slice.cluster.data.id || slice.cluster.skinned || part.alphaClip) continue;
             // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit
             // (as many instances as the bucket can hold: how many are visible is known on the GPU only). More goes forward.
             const std::uint64_t most = std::max<std::uint64_t>(std::uint64_t(std::max(slice.cluster.a[2], 0)),
@@ -8734,12 +8815,12 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         }
     }
     if (visDraws.empty()) return;
-    bool built =
-        gpu.cluster_program(render::ClusterProgram::Vis) && gpu.cluster_program(render::ClusterProgram::Resolve);
+    bool built = gpu.cluster_program(render::ClusterProgram::Vis, false) &&
+                 gpu.cluster_program(render::ClusterProgram::Resolve, false);
     // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
-                                                             false, false)) == gpu::ResourceState::Valid;
+                                                             false, false, false)) == gpu::ResourceState::Valid;
     // The job's size: a view's image is not the game target's.
     built = built && visibility.prepare(gpu, physW, physH);
     gpu::PassDesc vp;
@@ -8747,8 +8828,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         vp = visibility.pass(mp.depth, mp.format.depth);
         for (const VisDraw& d : visDraws)
             built =
-                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided,
-                                                                 false)) == gpu::ResourceState::Valid;
+                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false,
+                                                                 d.doubleSided, false)) == gpu::ResourceState::Valid;
     }
     if (!built) {
         if (!clusterVisibilityWarned)
@@ -8769,7 +8850,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided, false));
+        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false, d.doubleSided, false));
         gpu::Bindings b;
         render::bind_cluster(gpu, b, d.slice.cluster, false);
         cl.set_bindings(b);
@@ -8792,7 +8873,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
 }
 
 void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs) {
-    const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve);
+    const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve, false);
     gpu::CommandList& cl = gpu.commands();
     const float width = float(physW), height = float(physH);
     const bool bottomUp = !gpu.device().features().originTopLeft;  // row 0 of the image is NDC -1 (OpenGL)
@@ -8800,7 +8881,8 @@ void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const PartDraw pd = part_draw(ctx, mi, *d.part);
-        cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false));
+        cl.set_pipeline(
+            gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false, false));
         gpu::Bindings b;
         // The material's textures first: bind_textures drops every slot the fragment program has no texture at.
         bind_textures(ctx, b, pd, prog, MaterialInputs{}, false, true);
@@ -9108,14 +9190,6 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         }
                     }
                     const bool morphed = morphBase >= 0;
-                    // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
-                    // The same readiness as the shadow, depth and G-buffer passes (Gpu::wind_failed: one of their wind variants did not build):
-                    // then no pass moves the plant, so it never moves in the colour and holds still in the depth image or the shadow.
-                    const int windLvl =
-                        mbu.active || gpu.wind_failed()
-                            ? 0
-                            : wind_level(quality.vegetationQuality, mi, part, pd.mat != nullptr, skinned, morphed);
-                    vu.fa_wind_a[3] = float(windLvl);
                     if (pd.error && mi.material && mi.material->ok &&
                         std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(), mi.material->path) ==
                             stats.materialFallbacks.end())
@@ -9164,13 +9238,22 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                     const MaterialProgram* clusterProg = nullptr;
                     if (culled.clustered && !isBlend && resolved(batch, part)) continue;  // drawn by its tiles
                     if (culled.clustered) {
-                        clusterProg = gpu.cluster_program(clusterKind, &render::ClipMaterial::fragment_desc);
+                        clusterProg = gpu.cluster_program(clusterKind, culled.cluster.skinned,
+                                                          &render::ClipMaterial::fragment_desc);
                         if (!clusterProg || !culled.cluster.data.id) continue;
                     }
-                    if (culled
-                            .clustered)  // by the material's parts together (a cut-out has a material: it never sways)
-                        vu.fa_wind_a[3] =
-                            cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd.mat != nullptr);
+                    // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
+                    // The same readiness as the shadow, depth and G-buffer passes (Gpu::wind_failed: one of their wind variants did not build):
+                    // then no pass moves the plant, so it never moves in the colour and holds still in the depth image or the shadow. A part
+                    // drawn as clusters sways by the material's parts together.
+                    int windLvl = 0;
+                    if (culled.clustered)
+                        vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
+                                                             pd.mat && !(pd.clip && batch.sways));
+                    else {
+                        windLvl = mbu.active ? 0 : part_wind(pd, mi, part, batch.sways, skinned, morphed);
+                        vu.fa_wind_a[3] = float(windLvl);
+                    }
                     for (int pass = 0; pass < passCount; ++pass) {
                         const bool hull = outlined && pass == 1;
                         const MaterialProgram* prog =
@@ -9181,6 +9264,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
                         if (clusterProg)
                             cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), clusterKind,
+                                                                 culled.cluster.skinned,
                                                                  part.doubleSided || (pd.mat && pd.mat->doubleSided),
                                                                  pd.clip && gpu.scene_a2c(isBlend)));
                         else if (pd.mat && pd.mat->full)
@@ -9205,10 +9289,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                                        ? int(culled.rowOffset)
                                                        : int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
                         if (skinned) b.vertexBuffers[2] = part.skinVb;
-                        if (pd.mat)
+                        if (pd.mat) {
                             bind_extras(b, *pd.mat, part, doubled ? ctx.stereoExtra : ctx.mainExtra,
                                         batch.mainExtra * (doubled ? 2 : 1));
-                        else if (!skinned) {  // the engine's program always reads uv1
+                            if (windLvl > 0) bind_wind_stream(b, part);  // the leaf cards' wind program
+                        } else if (!skinned) {                           // the engine's program always reads uv1
                             if (windLvl > 0) {
                                 bind_wind_stream(b, part);
                             } else if (part.uv1Vb.id && mi.lm.mesh) {  // the lightmap UV
@@ -9221,7 +9306,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         b.indexBuffer = part.ib;
                         b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
                         bind_textures(ctx, b, pd, prog, inputs, false, !isBlend);
-                        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);
                         if (morphed) b.views[kMorphView] = part.morphView;
                         if (mbu.active && prog) bind_mesh_buffers(b, mbu, *prog);
                         if (clusterProg) render::bind_cluster(gpu, b, culled.cluster, false);

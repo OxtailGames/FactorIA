@@ -14,6 +14,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/skeleton.h"
 #include "mesh_attributes.h"
 #include "mesh_cluster_source.h"
 
@@ -62,23 +63,37 @@ bool animated(const cgltf_data& data, const cgltf_node* node) {
     return false;
 }
 
+// A model with a skin on any of its meshes.
+bool skinned(const cgltf_data& data) {
+    for (cgltf_size n = 0; n < data.nodes_count; ++n)
+        if (data.nodes[n].mesh && data.nodes[n].skin) return true;
+    return false;
+}
+
 }  // namespace
 
 namespace detail {
 
-// What keeps a model from being drawn as still clusters, from its JSON alone.
+// What keeps a model from being drawn as clusters, from its JSON alone.
 Reason reason_of(const cgltf_data& data) {
+    const bool skin = skinned(data);
     for (cgltf_size n = 0; n < data.nodes_count; ++n) {
         const cgltf_node& node = data.nodes[n];
         if (!node.mesh) continue;
         const std::string mesh = node.mesh->name ? node.mesh->name : "?";
-        if (node.skin) return {std::format("it is skinned (mesh '{}')", mesh), std::string(kNever)};
+        if (node.skin && node.skin->joints_count > std::size_t(kSkinMaxJoints))
+            return {std::format("its skin has {} joints, more than the {} that are drawn skinned (mesh '{}')",
+                                node.skin->joints_count, kSkinMaxJoints, mesh),
+                    "Export the model with fewer joints."};
         if (node.has_mesh_gpu_instancing)
             return {std::format("it uses EXT_mesh_gpu_instancing (mesh '{}')", mesh),
                     "Export the model with each copy as a node of its own, or place the copies as entities."};
         for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
             const cgltf_primitive& prim = node.mesh->primitives[p];
             if (!drawn(prim)) continue;
+            if (node.skin && attribute(prim, cgltf_attribute_type_joints, 1))
+                return {std::format("it is skinned with more than four joints per vertex (mesh '{}')", mesh),
+                        "Limit each vertex to four joints in the tool that made it."};
             if (prim.targets_count > 0)
                 return {std::format("it has morph targets (mesh '{}')", mesh),
                         "Remove the morph targets in the tool that made it if the mesh does not change shape."};
@@ -88,15 +103,73 @@ Reason reason_of(const cgltf_data& data) {
                         "Set the material's alphaMode to OPAQUE or MASK, or move the see-through surfaces to a model "
                         "of their own."};
         }
-        if (animated(data, &node))
+        // In a skinned model, a mesh an animated node carries follows it by a joint of its own, as when drawn whole.
+        if (!skin && animated(data, &node))
             return {std::format("an animation moves it (mesh '{}')", mesh),
                     "Export the model without animations if it stands still."};
     }
     return {};
 }
 
-// The geometry of every node, one part per material.
-Source source_of(const cgltf_data& data) {
+// The joints of the model's skins, all together and in the order of SkeletonAsset::skins, as the pose's palettes are laid
+// out (a skin without joints takes one place, as its palette does).
+struct Joints {
+    const SkeletonAsset* skeleton = nullptr;
+    std::vector<std::uint32_t> first;  // of each skin
+
+    // The four heaviest weights of a vertex as unorm16 that add up to 65535, all 0 when no joint moves it.
+    void of(const SkinVertices& from, std::size_t v, std::array<std::uint16_t, 4>& joints,
+            std::array<std::uint16_t, 4>& weights) const {
+        joints = {};
+        weights = {};
+        const std::size_t count = skeleton->skins[std::size_t(from.skin)].joints.size();
+        double total = 0;
+        for (std::size_t k = 0; k < 4; ++k)
+            if (from.weights[v][k] > 0 && from.joints[v][k] < count) total += double(from.weights[v][k]);
+        if (!(total > 0)) return;
+        std::int64_t sum = 0;
+        std::size_t heaviest = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            if (!(from.weights[v][k] > 0) || from.joints[v][k] >= count) continue;
+            const long q = std::lround(double(from.weights[v][k]) / total * 65535.0);
+            weights[k] = std::uint16_t(std::clamp(q, 0L, 65535L));
+            sum += weights[k];
+            if (weights[k] > weights[heaviest]) heaviest = k;
+        }
+        weights[heaviest] = std::uint16_t(std::clamp<std::int64_t>(weights[heaviest] + 65535 - sum, 0, 65535));
+        for (std::size_t k = 0; k < 4; ++k)
+            if (weights[k] != 0) joints[k] = std::uint16_t(first[std::size_t(from.skin)] + from.joints[v][k]);
+    }
+};
+
+// Fills the joint count and the joints' places in the bind pose.
+Result<Joints> joints_of(const SkeletonAsset& skeleton, Source& s) {
+    Joints out;
+    out.skeleton = &skeleton;
+    std::size_t total = 0;
+    for (const SkelSkin& skin : skeleton.skins) {
+        out.first.push_back(std::uint32_t(total));
+        const std::size_t places = std::max<std::size_t>(1, skin.joints.size());
+        if (total + places > kMaxMeshJoints)
+            return Error{std::format("its skins have more than {} joints together", kMaxMeshJoints),
+                         "Split the model into smaller ones."};
+        for (std::size_t j = 0; j < places; ++j) {
+            Vec3 pivot{0, 0, 0};
+            if (j < skin.inverseBind.size()) {
+                const Mat4 bind = skin.inverseBind[j].inverse();
+                pivot = {bind.at(0, 3), bind.at(1, 3), bind.at(2, 3)};
+                if (!std::isfinite(pivot.x) || !std::isfinite(pivot.y) || !std::isfinite(pivot.z)) pivot = {0, 0, 0};
+            }
+            s.pivots.push_back(pivot);
+        }
+        total += places;
+    }
+    s.jointCount = std::uint32_t(total);
+    return out;
+}
+
+// The geometry of every node, one part per material. With a skeleton, a skinned model in its bind pose.
+Result<Source> source_of(const cgltf_data& data, const SkeletonAsset* skeleton) {
     struct Gathered {
         const cgltf_material* material = nullptr;
         std::vector<std::uint32_t> indices;
@@ -119,11 +192,19 @@ Source source_of(const cgltf_data& data) {
     const bool tangents = anyUv0 || anyTangent;
 
     Source s;
+    Joints joints;
+    if (skeleton) {
+        auto made = joints_of(*skeleton, s);
+        if (!made) return made.error();
+        joints = std::move(*made);
+    }
     for (cgltf_size n = 0; n < data.nodes_count; ++n) {
         const cgltf_node& node = data.nodes[n];
         if (!node.mesh) continue;
         Mat4 world;
         cgltf_node_transform_world(&node, world.m);
+        // glTF ignores the transform of a skinned mesh node: the joints place the mesh.
+        if (node.skin) world = Mat4::identity();
         const Mat4 normalMat = world.inverse().transposed();
         const bool mirrored = dot(cross(Vec3{world.at(0, 0), world.at(0, 1), world.at(0, 2)},
                                         Vec3{world.at(1, 0), world.at(1, 1), world.at(1, 2)}),
@@ -142,6 +223,13 @@ Source source_of(const cgltf_data& data) {
             if (tangent && tangent->type != cgltf_type_vec4) tangent = nullptr;
             if (color && color->type != cgltf_type_vec3 && color->type != cgltf_type_vec4) color = nullptr;
             const std::size_t count = position->count;
+            const SkinVertices* skin = nullptr;
+            if (skeleton)
+                for (const SkinVertices& sv : skeleton->skinVertices)
+                    if (sv.node == int(n) && sv.primitive == int(p) && sv.joints.size() == count &&
+                        sv.weights.size() == count && sv.skin >= 0 && std::size_t(sv.skin) < skeleton->skins.size() &&
+                        skeleton->skins[std::size_t(sv.skin)].joints.size() <= std::size_t(kSkinMaxJoints))
+                        skin = &sv;
 
             std::vector<std::uint32_t> idx;
             const std::size_t corners = (prim.indices ? prim.indices->count : count) / 3 * 3;
@@ -191,6 +279,12 @@ Source source_of(const cgltf_data& data) {
                 placed[i] = std::uint32_t(s.positions.size());
                 s.positions.push_back({pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]});
                 s.normals.push_back({nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]});
+                if (skeleton) {
+                    std::array<std::uint16_t, 4> from{}, weight{};
+                    if (skin) joints.of(*skin, i, from, weight);
+                    s.joints.push_back(from);
+                    s.weights.push_back(weight);
+                }
                 if (anyUv0) s.uv0.push_back({uv[i * 2], uv[i * 2 + 1]});
                 if (anyUv1) {
                     float t[2] = {0, 0};
@@ -245,7 +339,7 @@ Source source_of(const cgltf_data& data) {
         s.indices.insert(s.indices.end(), g.indices.begin(), g.indices.end());
         s.parts.push_back(std::move(part));
     }
-    return s;
+    return Result<Source>(std::move(s));
 }
 
 // What the file is made from: the builder, the format and every byte of the model.
@@ -377,10 +471,17 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
     }
     if (auto packed = gltf_decode_compressed(data.get(), model, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data.get(), model); !sound) return sound.error();
-    Source source = detail::source_of(*data);
-    auto built = build(source, options);
+    std::shared_ptr<const SkeletonAsset> skeleton;
+    if (skinned(*data)) {
+        auto loaded = load_skeleton(model, limits);
+        if (!loaded) return loaded.error();
+        skeleton = std::move(*loaded);
+    }
+    auto source = detail::source_of(*data, skeleton.get());
+    if (!source) return Error{std::format("{}: {}", model, source.error().message), source.error().hint};
+    auto built = build(*source, options);
     if (!built) return Error{std::format("{}: {}", model, built.error().message), built.error().hint};
-    source = {};
+    *source = {};
     auto written = write_cluster_file(*built, key);
     if (!written) return Error{std::format("{}: {}", model, written.error().message), written.error().hint};
     if (make == Make::File) {

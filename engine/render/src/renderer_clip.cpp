@@ -4,6 +4,7 @@
 #include "gpu/sokol_shaders.h"
 #include "shader_cache.h"
 #include "shaders/mesh_clip.glsl.h"
+#include "shaders/mesh_clip_wind.glsl.h"
 
 namespace fa::render {
 
@@ -38,6 +39,32 @@ static_assert(ATTR_mesh_clip_prepass_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_
               "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
 static_assert(ATTR_mesh_clip_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_skin_fa_prev_r0,
               "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+
+// The wind stages keep the locations of the programs they vary, and read the channel where a material's uv1 goes (the pipelines of the
+// wind material are those of a material with uv1).
+static_assert(ATTR_mesh_clip_wind_mesh_fa_inst_m0 == ATTR_mesh_clip_mesh_fa_inst_m0,
+              "vs has the attributes of the clip vs");
+static_assert(ATTR_mesh_clip_wind_shadow_fa_texcoord0 == ATTR_mesh_clip_shadow_fa_texcoord0,
+              "shadow_vs_clip_wind has the attributes of shadow_vs");
+static_assert(ATTR_mesh_clip_wind_mesh_fa_attr_uv1 == kExtraAttrBase &&
+                  ATTR_mesh_clip_wind_shadow_fa_attr_uv1 == kExtraAttrBase &&
+                  ATTR_mesh_clip_wind_prepass_fa_attr_uv1 == kExtraAttrBase,
+              "the wind channel is the first extra attribute");
+static_assert(ATTR_mesh_clip_wind_prepass_fa_prev_r0 == kExtraAttrBase + 1,
+              "the previous model follows the wind channel");
+
+// An in-memory material of the engine's cut-outs, without programs yet.
+std::unique_ptr<MaterialAsset> clip_asset(const char* path) {
+    auto m = std::make_unique<MaterialAsset>();
+    m->path = path;
+    m->kind = MaterialKind::Mesh;
+    m->lighting = "pbr";
+    m->alphaMode = "clip";
+    m->doubleSided = false;  // the part's own doubleSided decides
+    m->generation = 1;
+    m->ok = true;
+    return m;
+}
 
 }  // namespace
 
@@ -77,12 +104,7 @@ MaterialAsset* ClipMaterial::get(gpu::Device& device) {
             "the graphics driver (Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
         return nullptr;
     }
-    auto m = std::make_unique<MaterialAsset>();
-    m->path = "<clip>";
-    m->kind = MaterialKind::Mesh;
-    m->lighting = "pbr";
-    m->alphaMode = "clip";
-    m->doubleSided = false;  // the part's own doubleSided decides
+    auto m = clip_asset("<clip>");
     m->programs[kProgMesh] = program_slots(shaders_[0], descs[0]);
     m->programs[kProgMeshSkin] = program_slots(shaders_[1], descs[1]);
     m->programs[kProgShadow] = program_slots(shaders_[2], descs[2]);
@@ -119,20 +141,58 @@ MaterialAsset* ClipMaterial::get(gpu::Device& device) {
             "Some morph target programs of the materials with alphaMode \"clip\" could not be built for this graphics "
             "backend (see the sokol log lines above): the cut-out parts of a morphed mesh keep their base shape in "
             "those passes. Hint: update the graphics driver (Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
-    m->generation = 1;
-    m->ok = true;
     material_ = std::move(m);
     state_ = 1;
     return material_.get();
 }
 
+MaterialAsset* ClipMaterial::wind(gpu::Device& device) {
+    if (windState_ != 0) return windState_ > 0 ? windMaterial_.get() : nullptr;
+    device_ = &device;
+    const gpu::GeneratedShader vertexOf[3] = {mesh_clip_wind_mesh_shader_desc, mesh_clip_wind_shadow_shader_desc,
+                                              mesh_clip_wind_prepass_shader_desc};
+    const gpu::GeneratedShader fragmentOf[3] = {mesh_clip_mesh_shader_desc, mesh_clip_shadow_shader_desc,
+                                                mesh_clip_prepass_shader_desc};
+    const int slots[3] = {kProgMesh, kProgShadow, kProgPrepass};
+    const char* labels[3] = {"mesh_clip_wind_mesh", "mesh_clip_wind_shadow", "mesh_clip_wind_prepass"};
+    auto m = clip_asset("<clip wind>");
+    m->uv1 = true;  // the wind channel: the pipelines lay it out, the draw binds it (bind_wind_stream)
+    for (int i = 0; i < 3; ++i) {
+        const gpu::ShaderDesc desc = with_vertex_stage(gpu::generated_shader_desc(device, fragmentOf[i]),
+                                                       gpu::generated_shader_desc(device, vertexOf[i]));
+        windShaders_[i] = make_shader(device, desc, labels[i]);
+        if (!windShaders_[i].id || device.state(windShaders_[i]) != gpu::ResourceState::Valid) {
+            for (gpu::Shader& s : windShaders_) {
+                if (s.id) device.destroy_shader(s);
+                s = {};
+            }
+            windState_ = -1;
+            FA_ERROR("render",
+                     "The wind program of the materials with alphaMode \"clip\" could not be built for this graphics "
+                     "backend (see the sokol log lines above), so no plant sways. Hint: update the graphics driver "
+                     "(Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
+            return nullptr;
+        }
+        m->programs[slots[i]] = program_slots(windShaders_[i], desc);
+    }
+    windMaterial_ = std::move(m);
+    windState_ = 1;
+    return windMaterial_.get();
+}
+
 void ClipMaterial::destroy() {
     material_.reset();
+    windMaterial_.reset();
     for (gpu::Shader& s : shaders_) {
         if (s.id && device_) device_->destroy_shader(s);
         s = {};
     }
+    for (gpu::Shader& s : windShaders_) {
+        if (s.id && device_) device_->destroy_shader(s);
+        s = {};
+    }
     state_ = 0;
+    windState_ = 0;
     device_ = nullptr;
 }
 

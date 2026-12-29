@@ -24,6 +24,9 @@ inline constexpr std::uint32_t kClusterSlotWords = 8192;
 inline constexpr std::size_t kClusterSlotBytes = std::size_t(kClusterSlotWords) * 4;
 // The words of a model's tables: header, 4 a part, 4 a level, one a root, 12 a cluster and 7 a group.
 inline constexpr std::uint32_t kClusterHeaderWords = 16, kClusterRecordWords = 12, kClusterGroupWords = 7;
+// Of a skinned model, the joints of one cluster: how many and the first, then the others two a word.
+inline constexpr std::uint32_t kClusterBoneWords = 8;
+static_assert(1 + (clusters::kMaxClusterBones - 1 + 1) / 2 <= kClusterBoneWords);
 // The words of a group record: the sphere (4), the error the kernels test (0 while its finer clusters are not resident),
 // its real error and the file page that holds the clusters it replaces.
 inline constexpr std::uint32_t kGroupErrorWord = 4, kGroupTrueErrorWord = 5, kGroupPageWord = 6;
@@ -52,6 +55,7 @@ struct ClusterTables {
     std::vector<std::uint32_t> words;
     std::vector<ClusterPart> parts;
     std::uint32_t clusters = 0, levels = 0, stride = 4, attributes = 0;
+    std::uint32_t joints = 0;         // of a skinned model's file, all its skins one after the other (0: not skinned)
     std::uint32_t residentPages = 0;  // the first pages of the file, which hold every root
     std::uint64_t sourceTriangles = 0;
     Vec3 boundsMin, boundsMax;

@@ -536,6 +536,7 @@ bool ClusterStore::place(Gpu& gpu, const std::string& key, Entry& e) {
     model->base = e.tableSlot * kClusterSlotWords;
     model->clusters = tables.clusters;
     model->levels = tables.levels;
+    model->joints = tables.joints;
     model->sourceTriangles = tables.sourceTriangles;
     model->parts = tables.parts;
     model->serial = e.serial;

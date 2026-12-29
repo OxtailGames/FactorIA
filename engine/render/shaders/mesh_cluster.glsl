@@ -18,6 +18,46 @@ void surface(in SurfaceInput i, inout Surface s) {}
 
 @include mesh_cluster_data.glsl
 
+// The palettes of a skinned cluster draw (renderer_gpu_skin.h), at the slots fa_skin_common and fa_prev_palette use: the
+// instance's row says where its own begin, and a vertex's joints count over all of them (mesh_clusters.h).
+@block fa_mc_skin
+layout(binding=30) uniform texture2D fa_mc_pal_tex;
+layout(binding=11) uniform sampler fa_mc_pal_smp;
+@image_sample_type fa_mc_pal_tex unfilterable_float
+@sampler_type fa_mc_pal_smp nonfiltering
+mat4 fa_mc_skin_matrix(int base) {
+    if (base < 0 || dot(fa_mc_weights, vec4(1.0)) == 0.0) return mat4(1.0);
+    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        int t = base + int(fa_mc_joints[i]) * 3;
+        float w = fa_mc_weights[i];
+        r0 += texelFetch(sampler2D(fa_mc_pal_tex, fa_mc_pal_smp), ivec2(t & 1023, t >> 10), 0) * w;
+        r1 += texelFetch(sampler2D(fa_mc_pal_tex, fa_mc_pal_smp), ivec2((t + 1) & 1023, (t + 1) >> 10), 0) * w;
+        r2 += texelFetch(sampler2D(fa_mc_pal_tex, fa_mc_pal_smp), ivec2((t + 2) & 1023, (t + 2) >> 10), 0) * w;
+    }
+    return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
+                vec4(r0.w, r1.w, r2.w, 1.0));
+}
+@end
+
+@block fa_mc_prev_skin
+layout(binding=29) uniform texture2D fa_mc_prev_pal_tex;
+@image_sample_type fa_mc_prev_pal_tex unfilterable_float
+mat4 fa_mc_prev_skin_matrix(int base) {
+    if (base < 0 || dot(fa_mc_weights, vec4(1.0)) == 0.0) return mat4(1.0);
+    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        int t = base + int(fa_mc_joints[i]) * 3;
+        float w = fa_mc_weights[i];
+        r0 += texelFetch(sampler2D(fa_mc_prev_pal_tex, fa_mc_pal_smp), ivec2(t & 1023, t >> 10), 0) * w;
+        r1 += texelFetch(sampler2D(fa_mc_prev_pal_tex, fa_mc_pal_smp), ivec2((t + 1) & 1023, (t + 1) >> 10), 0) * w;
+        r2 += texelFetch(sampler2D(fa_mc_prev_pal_tex, fa_mc_pal_smp), ivec2((t + 2) & 1023, (t + 2) >> 10), 0) * w;
+    }
+    return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
+                vec4(r0.w, r1.w, r2.w, 1.0));
+}
+@end
+
 @vs vs_cluster
 #define FA_WIND_VERTEX
 #define FA_MC_WIND
@@ -50,6 +90,8 @@ void main() {
 // The shadow maps of a material with alphaMode "clip": the outputs of shadow_vs of mesh_common.glsl under FA_ALPHA_CLIP.
 @vs shadow_clip_vs_cluster
 #define FA_ALPHA_CLIP
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 @include_block fa_vs_common
 @include_block fa_mc_vs
 @include_block fa_extra_attrs
@@ -134,6 +176,102 @@ void main() {
 }
 @end
 
+// The same stages for a skinned mesh: the model matrix of a vertex is the instance's times the blend of its joints' (the
+// instance's row says where its palettes are, fa_inst_m0.w, and those of the frame before, fa_inst_m1.w). No wind: a
+// skinned mesh in the wind is drawn by the CPU.
+@vs vs_skin_cluster
+#define FA_MC_SKIN
+@include_block fa_vs_common
+@include_block fa_mc_vs
+@include_block fa_mc_skin
+@include_block fa_extra_attrs
+@include_block fa_mesh_vs
+void main() {
+    fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
+    fa_inst_begin();
+    fa_shade_vertex(FA_INST_MODEL * fa_mc_skin_matrix(int(fa_inst_m0.w)), fa_mc_position, fa_mc_normal, fa_mc_tangent,
+                    fa_mc_uv, fa_mc_color);
+    fa_lm = vec3(0.0);
+}
+@end
+
+@vs shadow_vs_skin_cluster
+#define FA_MC_SKIN
+@include_block fa_vs_common
+@include_block fa_mc_vs
+@include_block fa_mc_skin
+void main() {
+    fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
+    gl_Position = fa_light_vp * (FA_INST_MODEL * fa_mc_skin_matrix(int(fa_inst_m0.w)) * vec4(fa_mc_position, 1.0));
+}
+@end
+
+@vs shadow_clip_vs_skin_cluster
+#define FA_ALPHA_CLIP
+#define FA_MC_SKIN
+@include_block fa_vs_common
+@include_block fa_mc_vs
+@include_block fa_mc_skin
+@include_block fa_extra_attrs
+@include_block fa_inst_out
+out vec3 fa_world_pos;
+out vec3 fa_world_normal;
+out vec4 fa_world_tangent;
+out vec2 fa_uv;
+out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;
+void main() {
+    fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
+    fa_inst_begin();
+    VertexData v = fa_vertex_data(FA_INST_MODEL * fa_mc_skin_matrix(int(fa_inst_m0.w)), fa_mc_position, fa_mc_normal,
+                                  fa_mc_tangent, fa_mc_uv, fa_mc_color);
+    fa_world_pos = v.world_pos;
+    fa_world_normal = v.world_normal;
+    fa_world_tangent = v.world_tangent;
+    fa_uv = v.uv;
+    fa_vertex_color = v.color;
+    fa_hash_pos = fa_mc_position;
+    gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
+}
+@end
+
+@vs prepass_vs_skin_cluster
+#define FA_PREPASS_VS
+#define FA_MC_SKIN
+@include_block fa_vs_common
+@include_block fa_mc_vs
+@include_block fa_mc_skin
+@include_block fa_mc_prev_skin
+@include_block fa_extra_attrs
+@include_block fa_prepass_vs
+struct fa_mc_prev { vec4 r0; vec4 r1; vec4 r2; };
+layout(binding=10) readonly buffer fa_mc_prev_buf { fa_mc_prev item[]; } fa_mc_prevs;
+mat4 fa_prev_model() {
+    fa_mc_prev p = fa_mc_prevs.item[fa_mc_b.x + fa_mc_instance];
+    return fa_rows_to_mat4(p.r0, p.r1, p.r2) * fa_mc_prev_skin_matrix(int(fa_inst_m1.w));
+}
+void main() {
+    fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
+    fa_inst_begin();
+    fa_prepass_vertex(FA_INST_MODEL * fa_mc_skin_matrix(int(fa_inst_m0.w)), fa_mc_position, fa_mc_normal,
+                      fa_mc_tangent, fa_mc_uv, fa_mc_color, int(fa_inst_m1.w) >= 0);
+}
+@end
+
+@vs color_vs_skin_cluster
+#define FA_MC_SKIN
+@include_block fa_vs_common
+@include_block fa_mc_vs
+@include_block fa_mc_skin
+out vec4 fa_mc_out;
+void main() {
+    fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
+    // "clusterStreaming" shows a skinned mesh green: its levels are not judged at the groups' spheres.
+    fa_mc_out = fa_mc_b.w == 3u ? vec4(0.1, 0.7, 0.2, 1.0) : fa_mc_color;
+    gl_Position = fa_view_proj * (FA_INST_MODEL * fa_mc_skin_matrix(int(fa_inst_m0.w)) * vec4(fa_mc_position, 1.0));
+}
+@end
+
 @fs color_fs
 in vec4 fa_mc_out;
 layout(location=0) out vec4 fa_frag_color;
@@ -198,3 +336,8 @@ void main() {
 @program shadow_clip shadow_clip_vs_cluster clip_link_fs
 @program prepass prepass_vs_cluster prepass_link_fs
 @program color color_vs_cluster color_fs
+@program main_skin vs_skin_cluster mesh_link_fs
+@program shadow_skin shadow_vs_skin_cluster shadow_link_fs
+@program shadow_clip_skin shadow_clip_vs_skin_cluster clip_link_fs
+@program prepass_skin prepass_vs_skin_cluster prepass_link_fs
+@program color_skin color_vs_skin_cluster color_fs

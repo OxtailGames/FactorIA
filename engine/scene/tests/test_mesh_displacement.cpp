@@ -305,3 +305,30 @@ TEST_CASE("displacement: what a component displaces, and what a mesh or a pictur
     CHECK_FALSE(material_moves_vertices("m/still.material.json"));
     CHECK_FALSE(material_moves_vertices(""));
 }
+
+// Clusters take a skinned model; a relief does not, whatever the cluster builder accepts.
+TEST_CASE("displacement: a skinned model and one with morph targets are refused") {
+    TempProject project;
+    const Json still = Json::parse(R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}, {"name": "joint"}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 3, "min": [0, 0, 0],
+                       "max": [1, 1, 0]}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}], "buffers": [{"byteLength": 36, "uri": "m.bin"}]})");
+    auto refused = [&](const char* file, const Json& doc, std::string_view why) {
+        REQUIRE(fs::write_text(file, doc.dump()).ok());
+        const auto fit = can_displace(file, ImportLimits{});
+        REQUIRE_FALSE(fit.ok());
+        CHECK(fit.error().message.find(why) != std::string::npos);
+        CHECK_FALSE(fit.error().hint.empty());
+        const auto read = read_source(file, ImportLimits{});
+        REQUIRE_FALSE(read.ok());
+        CHECK(read.error().message.find(why) != std::string::npos);
+    };
+    Json skinned = still;
+    skinned["nodes"][0]["skin"] = 0;
+    skinned["skins"] = Json::array({Json{{"joints", Json::array({1})}}});
+    refused("assets/skinned.gltf", skinned, "it is skinned");
+    Json morph = still;
+    morph["meshes"][0]["primitives"][0]["targets"] = Json::array({Json{{"POSITION", 0}}});
+    refused("assets/morph.gltf", morph, "it has morph targets");
+}

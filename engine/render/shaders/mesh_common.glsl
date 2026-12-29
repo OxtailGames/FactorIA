@@ -290,7 +290,7 @@ float fa_wind_inst_a = -1.0, fa_wind_inst_b = -1.0;  // the instance's packed va
 // fa_time, fa_wind_a and fa_wind_b.
 @block fa_wind_sway
 // The wind of the plants (M111.2b), three levels the engine's own vertex stages apply (FA_WIND_VERTEX: `vs`, the shadow and the prepass variants
-// of mesh_wind.glsl; a material's programs and the clip programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
+// of mesh_wind.glsl, the alphaMode "clip" programs of mesh_clip_wind.glsl and the cluster programs; a material's programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
 // r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch) comes in the uv1 slot, packed by the renderer
 // into two floats (r + 256 g, b + 256 a: exact integers); the instance's values (windStrength, windFrequency, windStiffness, sceneWind,
 // branchWind, leafWind) come packed in the 4th row of its matrix (render_internal.h, pack_instance_wind). The gust noise is the twin of
@@ -652,13 +652,17 @@ vec4 fa_morph_texel(int t, int width) {
 }
 // A GeometryCache that plays from the GPU is a morphed mesh whose entities draw instanced, each at its own time:
 // fa_skin_info.y (and .z) = -2 says the header texel is in the INSTANCE data, where the palettes of a skinned instance
-// are. The vertex shader's main sets these two from it before anything reads them.
+// are. The vertex shader's main sets these two from it before anything reads them. The records of the GPU scene draw
+// instanced too, and carry the first texel of their palettes and headers there (renderer_gpu_skin.h).
 int fa_anim_header = -1;
 int fa_anim_prev = -1;
-int fa_morph_header() {
-    int h = int(fa_skin_info.y);
-    return h == -2 ? fa_anim_header : h;
+// fa_skin_info.y or .z as a texel: -1 none, -2 the instance's own, -3 and below that many texels (-3 - h) past the
+// instance's (a record of the GPU scene, whose headers follow its palettes).
+int fa_morph_at(int h) {
+    if (h == -2) return fa_anim_header;
+    return h <= -3 ? fa_anim_header + (-3 - h) : h;
 }
+int fa_morph_header() { return fa_morph_at(int(fa_skin_info.y)); }
 void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
     int h = fa_morph_header();
     if (h < 0) return;

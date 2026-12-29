@@ -664,6 +664,8 @@ struct DisplacedCut {
     std::vector<DisplacedPart> parts;
     Vec3 bmin{}, bmax{};  // of every level, not only of this one
     bool file = false;    // the pair's cluster file is the one this was cut from
+    // The same triangles for whoever needs them on the CPU (the software rays' distance field).
+    std::shared_ptr<const MeshGeometry> rays;
 };
 struct DisplaceJob;  // assets_displacement.cpp
 
@@ -671,6 +673,10 @@ struct MeshAsset {
     std::string key;
     // A "displaced:" mesh whose cluster file is current: the clusters and the ray tracing proxies may read it.
     bool displacedFile = false;
+    // A "displaced:" mesh: its triangles (no name of a file gives them) and the flat mesh that stands for it wherever
+    // something made of them is not ready yet.
+    std::shared_ptr<const MeshGeometry> rayGeometry;
+    const MeshAsset* flat = nullptr;
     std::vector<SubMesh> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool placeholder = false;
@@ -1943,8 +1949,9 @@ public:
     // store): the ray tracing scene frees the BLASes it built from them. Main thread; empty = none.
     void set_mesh_release_hook(std::function<void(const MeshAsset*)> hook) { meshRelease_ = std::move(hook); }
     // Called when a mesh is uploaded with a part whose material has alphaMode "clip" (glTF MASK, a procedural mesh's submesh): the renderer builds
-    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. Main thread; empty = none.
-    void set_clip_part_hook(std::function<void()> hook) { clipPartHook_ = std::move(hook); }
+    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. `wind` = the part has the wind
+    // channel, so it can sway (at any later moment): the swaying programs and their pipelines too. Main thread; empty = none.
+    void set_clip_part_hook(std::function<void(bool wind)> hook) { clipPartHook_ = std::move(hook); }
     // The same for a mesh with a part of more than four skin influences a vertex: its pipelines have their own vertex layout.
     void set_wide_skin_hook(std::function<void()> hook) { wideSkinHook_ = std::move(hook); }
     void reload(const std::string& path);
@@ -2108,7 +2115,7 @@ private:
     void reload_meshes();                                // every uploaded model and primitive, in place
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
-    std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::function<void(bool)> clipPartHook_;             // set_clip_part_hook
     std::function<void()> wideSkinHook_;                 // set_wide_skin_hook
     std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
     bool geoWait_ = true;                  // set_geometry_cache_wait
@@ -2375,6 +2382,11 @@ gpu::PixelFormat pick_ldr_cut_format(gpu::PixelFormat display, bool hdrOutput, b
 // from a model's cluster buffer with the fragment stage of the engine's program of that pass. Debug is a whole program of
 // its own, for the views "clusters" and "clusterLevels". Vis and Resolve are the whole programs of the visibility buffer
 // (mesh_visbuf.glsl; only where cluster_visibility_supported() says so).
+// A program from two generated ones: the fragment stage of `fragment` with its slots, and the vertex stage of `vertex` with its
+// attributes and slots in place of the other's. So a program that only changes where the vertex goes keeps the fragment shader it had
+// (mesh clusters, the clip leaf cards that sway), which must have been compiled from the same template with the same varyings.
+gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc fragment, const gpu::ShaderDesc& vertex);
+
 enum class ClusterProgram : int {
     Main,
     MainClip,
@@ -2420,14 +2432,16 @@ public:
     // matrix mirrors, or a camera that does, not both), so its front faces wind the other way round. The variant is made by
     // the first such draw: a scene without a mirror makes none. Put one around the getter of a mesh draw.
     // nullptr when it could not be made. `clipFragment`: the engine's alphaMode "clip" program of the pass, for the
-    // three programs that cut.
-    const MaterialProgram* cluster_program(ClusterProgram which,
+    // three programs that cut. `skinned`: the vertex stage that blends the palettes of a skinned model's clusters (none
+    // for Vis and Resolve: the visibility buffer leaves those to the forward pass).
+    const MaterialProgram* cluster_program(ClusterProgram which, bool skinned,
                                            gpu::ShaderDesc (*clipFragment)(const gpu::Device&,
                                                                            ClusterProgram) = nullptr);
     // No vertex buffers: cluster_indices() is all the input assembly reads.
-    gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c);
+    gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool skinned, bool doubleSided,
+                                   bool a2c);
     // The pipeline of ClusterProgram::Counting (made by cluster_program) for a counting debug view.
-    gpu::Pipeline cluster_count_pipeline(const TargetFormat& format, bool doubleSided, CountDraw draw);
+    gpu::Pipeline cluster_count_pipeline(const TargetFormat& format, bool skinned, bool doubleSided, CountDraw draw);
     gpu::Buffer cluster_indices();
 
     class MirroredDraw {
@@ -2622,6 +2636,8 @@ public:
     // True once any of the wind variants above was asked for and could not be made (or was set so by a test): from then on no pass moves a
     // plant, so a plant never moves in one pass (its shadow, its depth, its colour) and holds still in another. Ask it AFTER the *_wind_ready
     // of the pass, which may be the one that fails.
+    // A wind program made outside of Gpu did not build (the clip leaf cards', renderer_clip.cpp): every pass holds still.
+    void fail_wind() { windFailed_ = true; }
     bool wind_failed() const { return windFailed_; }
     void set_wind_failed_for_test(bool failed) { windFailed_ = failed; }
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the
@@ -3045,9 +3061,9 @@ private:
     };
     std::map<PipelineKey, PipelineEntry> pipelines_;
     bool layoutProbe_ = false;
-    bool mirrored_ = false;  // MirroredDraw
-    MaterialProgram clusterPrograms_[int(ClusterProgram::Count)];
-    std::uint32_t clusterTried_ = 0;  // a bit per program
+    bool mirrored_ = false;                                            // MirroredDraw
+    MaterialProgram clusterPrograms_[2 * int(ClusterProgram::Count)];  // the static ones, then the skinned ones
+    std::uint32_t clusterTried_ = 0;                                   // a bit per program
     gpu::Buffer clusterIndices_{};
     gpu::VertexLayout probedLayout_{};
     std::unordered_set<std::uint32_t>

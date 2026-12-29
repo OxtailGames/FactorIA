@@ -138,6 +138,18 @@ clusters::Reader file_reader(const std::string& file) {
     return [&file](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
 }
 
+std::shared_ptr<const MeshGeometry> geometry_of(const DisplacedCut& cut) {
+    auto out = std::make_shared<MeshGeometry>();
+    for (const DisplacedPart& part : cut.parts) {
+        const std::uint32_t first = std::uint32_t(out->positions.size());
+        for (const MeshVertex& v : part.vertices) out->positions.push_back({v.px, v.py, v.pz});
+        for (const std::uint32_t i : part.indices) out->indices.push_back(first + i);
+    }
+    out->bmin = cut.bmin;
+    out->bmax = cut.bmax;
+    return out;
+}
+
 // The cut of the file that is drawn without clusters.
 Result<DisplacedCut> cut_from_file(const std::string& file, std::uint64_t budget) {
     const std::int64_t size = fs::file_size(file);
@@ -198,6 +210,7 @@ void run_displacement(DisplaceJob& job) {
     try {
         auto cut = make_cut(job);
         if (cut) {
+            cut->rays = geometry_of(*cut);
             job.cut = std::move(*cut);
         } else {
             job.error = cut.error().message;
@@ -286,6 +299,8 @@ void Assets::poll_displacement(Displaced& d) {
     }
     MeshAsset* const base = mesh(d.baseName);
     upload_displaced(*d.asset, *job->cut, *base);
+    d.asset->rayGeometry = job->cut->rays;
+    d.asset->flat = base;
     d.base = base;
     d.ready = true;
     d.step = job->cut->file ? Step::Done : Step::Fine;

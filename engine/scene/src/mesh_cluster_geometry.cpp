@@ -36,6 +36,9 @@ Result<std::shared_ptr<const MeshGeometry>> cluster_geometry(const std::string& 
     const Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
     auto info = read_cluster_info(read, size < 0 ? 0 : std::uint64_t(size), file);
     if (!info) return Error{"its cluster file is damaged: " + info.error().message, kImportAgain};
+    // A skinned model's clusters are its bind pose, which is not where it stands when it is drawn.
+    if (info->attributes & kHasSkin)
+        return Error{"it is skinned", "Leave meshError at 0: a skinned model collides with its own mesh."};
 
     std::vector<std::vector<std::uint32_t>> byPage(info->pages.size());
     for (const std::uint32_t c : cut_at(*info, maxError))
