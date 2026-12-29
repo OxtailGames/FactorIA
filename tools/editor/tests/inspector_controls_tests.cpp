@@ -393,10 +393,10 @@ export default {
   view(ctx) {
     return { kind: "column", id: "root", children: [
       { kind: "text", id: "rough", props: { text: "rough " + ctx.values.roughness + " " + ctx.ids.join(",") } },
-      { kind: "slider", id: "loose", name: "Loose", value: ctx.values.roughness, props: { min: 0, max: 1 } },
-      { kind: "slider", id: "eager", name: "Eager", value: ctx.values.roughness, props: { min: 0, max: 1 } },
-      { kind: "slider", id: "breaks", name: "Breaks", value: ctx.values.roughness, props: { min: 0, max: 1 } },
-      { kind: "input", id: "typed", name: "Typed", value: "" },
+      { kind: "slider", id: "loose", name: "Loose", props: { value: ctx.values.roughness, min: 0, max: 1 } },
+      { kind: "slider", id: "eager", name: "Eager", props: { value: ctx.values.roughness, min: 0, max: 1 } },
+      { kind: "slider", id: "breaks", name: "Breaks", props: { value: ctx.values.roughness, min: 0, max: 1 } },
+      { kind: "textField", id: "typed", name: "Typed", props: { value: "" } },
     ] };
   },
   on: {
@@ -431,13 +431,13 @@ void type_and_leave(Rig& rig, const std::string& next) {
     rig.click(kLooseTree + "typed");
     rig.send(InputEvent::typed("0.25"));
     rig.settle();
-    // The press that takes the keyboard away is the one that selects something else.
+    // The press that takes the keyboard away selects something else, as one in the scene does a frame later.
     const toolui::Node* rough = rig.node(kLooseTree + "rough");
     REQUIRE(rough);
     const Vec2 at{rough->rect.x + 2.0f, rough->rect.y + 2.0f};
     rig.clock += 2.0;
-    rig.ed->select_id(next);
-    rig.send(InputEvent::down(at.x, at.y, rig.clock));
+    rig.send(InputEvent::down(at.x, at.y, rig.clock));  // ends the edit
+    rig.ed->select_id(next);                            // while the control has not answered it
     rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.05));
     rig.settle();
 }
@@ -454,7 +454,7 @@ TEST_CASE("inspector controls: a drag that is cancelled, that breaks or that nev
     // Escape, with a handler that writes whatever the event is.
     Vec2 at = hold(rig, "eager");
     CHECK(rig.mesh("e0").roughness != first);
-    rig.send(InputEvent::key_down(UiKey::Escape, 0));
+    rig.send(InputEvent::key_down(toolui::UiKey::Escape, 0));
     rig.settle();
     CHECK_FALSE(rig.has("/ctl-loose-MeshRenderer/fault"));
     CHECK(rig.mesh("e0").roughness == first);
@@ -472,6 +472,7 @@ TEST_CASE("inspector controls: a drag that is cancelled, that breaks or that nev
 
     // In Play, where nothing is a step of Undo, too.
     rig.ed->play_ = PlayState::Playing;
+    rig.settle();
     at = hold(rig, "loose");
     CHECK(rig.mesh("e0").roughness != first);
     rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
@@ -485,7 +486,10 @@ TEST_CASE("inspector controls: a drag that is cancelled, that breaks or that nev
     CHECK(rig.mesh("e0").roughness == first);
     CHECK(rig.ed->undo_depth() == depth);
     rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
+    rig.settle();
     rig.click("/ctl-loose-MeshRenderer/restart");
+    CHECK_FALSE(rig.has("/ctl-loose-MeshRenderer/fault"));
+    INFO("after the restart: " << rig.said("/ctl-loose-MeshRenderer/fault"));
 
     // The file goes while the preview is on.
     (void)hold(rig, "loose");
