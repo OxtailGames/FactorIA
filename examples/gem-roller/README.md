@@ -65,7 +65,7 @@ under a hard shot.
 
 ## What this project adds to the editor
 
-Small files under `tools/` that the editor runs and no export carries (`factoria docs editor-extensions` and
+Small files under `tools/` that the editor runs and no export carries (`factoria docs extending-editor` and
 `factoria docs project-windows`). Each does one job a person making this level does by hand:
 
 - `tools/windows/course.js`: the **Course** window (Panels, under the project's name): the gap of every jump from the
