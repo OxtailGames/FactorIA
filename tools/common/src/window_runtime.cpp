@@ -730,8 +730,8 @@ struct WindowRuntime::Shared {
         JS_SetPropertyStr(ctx, object.get(), "state", initial.release());
         JS_SetPropertyStr(ctx, object.get(), "values", values.release());
         if (control || scene) {
-            const char* const prelude = control ? kControlPrelude : kScenePrelude;
-            Val define(ctx, JS_Eval(ctx, prelude, std::strlen(prelude), "<control prelude>", JS_EVAL_TYPE_GLOBAL));
+            const char* const helpers = control ? kControlPrelude : kScenePrelude;
+            Val define(ctx, JS_Eval(ctx, helpers, std::strlen(helpers), "<control prelude>", JS_EVAL_TYPE_GLOBAL));
             if (JS_IsException(define.get())) return take_exception();
             JSValue of[] = {object.get(), call_.get()};
             Val done(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
@@ -966,17 +966,17 @@ struct WindowRuntime::Shared {
     // A handle's drag or a batch of a stroke: on.<name>(event, ctx), and on.stroke(ctx, dabs).
     std::optional<WindowFault> dispatch_scene(const WindowEvent& e) {
         const bool stroke = e.event == "stroke";
-        const bool posted = e.event == "post";  // ctx.post(id, value): on.<id>(event, ctx)
+        const bool isPost = e.event == "post";  // ctx.post(id, value): on.<id>(event, ctx)
         const auto failed = [&]() -> std::optional<WindowFault> {
-            if (!posted && !e.value.is_object()) return std::nullopt;
+            if (!isPost && !e.value.is_object()) return std::nullopt;
             const Val on = prop(ctx, def, "on");
             if (!present(on)) return std::nullopt;
-            std::string name = posted ? e.path : std::string("stroke");
-            if (posted && !present(prop(ctx, on.get(), name.c_str()))) {
+            std::string name = isPost ? e.path : std::string("stroke");
+            if (isPost && !present(prop(ctx, on.get(), name.c_str()))) {
                 warn_unhandled(e, name);
                 return std::nullopt;
             }
-            if (!stroke && !posted) {
+            if (!stroke && !isPost) {
                 const auto at = e.value.find("on");
                 if (at == e.value.end() || !at->is_string()) return std::nullopt;
                 name = at->get<std::string>();
@@ -988,7 +988,7 @@ struct WindowRuntime::Shared {
             if (!JS_IsFunction(ctx, fn.get()))
                 return WindowFault{source.path, "`on." + name + "` is not a function",
                                    "Write on: { " + name + "(event, ctx) { ... } }."};
-            const Json given = posted   ? Json{{"id", name}, {"path", e.path}, {"event", e.event}, {"value", e.value}}
+            const Json given = isPost   ? Json{{"id", name}, {"path", e.path}, {"event", e.event}, {"value", e.value}}
                                : stroke ? e.value.value("dabs", Json::array())
                                         : e.value;
             if (stroke)

@@ -137,11 +137,11 @@ const std::vector<menus::Item>& Editor::view_items() {
     }
     // The project's own (tools/scene): each one on and off, for this person.
     if (drawings && drawings->any()) {
-        menus::Item own;
-        own.kind = menus::Item::Kind::Menu;
-        own.key = "projectDrawings";
-        own.label = say("editor.view.projectDrawings"_k);
-        own.atName = "menu:project-drawings";
+        menus::Item projectMenu;
+        projectMenu.kind = menus::Item::Kind::Menu;
+        projectMenu.key = "projectDrawings";
+        projectMenu.label = say("editor.view.projectDrawings"_k);
+        projectMenu.atName = "menu:project-drawings";
         const bool all = drawings->all_shown();
         menus::Item every;
         every.key = "all";
@@ -151,10 +151,10 @@ const std::vector<menus::Item>& Editor::view_items() {
         every.action = [this, all] {
             if (projectWindows_) projectWindows_->scene().show_all(!all);
         };
-        own.children.push_back(std::move(every));
+        projectMenu.children.push_back(std::move(every));
         menus::Item rule;
         rule.kind = menus::Item::Kind::Separator;
-        own.children.push_back(std::move(rule));
+        projectMenu.children.push_back(std::move(rule));
         for (const ProjectScene::Entry& entry : drawings->entries()) {
             menus::Item i;
             i.key = entry.id;
@@ -166,7 +166,7 @@ const std::vector<menus::Item>& Editor::view_items() {
             i.action = [this, id = entry.id, on = entry.on] {
                 if (projectWindows_) projectWindows_->scene().show(id, !on);
             };
-            own.children.push_back(std::move(i));
+            projectMenu.children.push_back(std::move(i));
             if (!entry.asks) continue;
             menus::Item allow;
             allow.key = "allow:" + entry.id;
@@ -175,9 +175,9 @@ const std::vector<menus::Item>& Editor::view_items() {
             allow.action = [this, id = entry.id] {
                 if (projectWindows_) projectWindows_->scene().allow(id);
             };
-            own.children.push_back(std::move(allow));
+            projectMenu.children.push_back(std::move(allow));
         }
-        viewItems_.push_back(std::move(own));
+        viewItems_.push_back(std::move(projectMenu));
     }
     return viewItems_;
 }
