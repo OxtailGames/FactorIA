@@ -3270,6 +3270,10 @@ void draw_play_banner(const Editor& ed);
 std::string lower_str(std::string s);
 std::string home_dir();           // HOME, else USERPROFILE (Windows sets no HOME), else ""
 Key engine_key(int sappKeycode);  // the engine's key of a sokol one; Key::Unknown: none
+// shell_editor.cpp: the window's event as the toolkit's; none for one the toolkit does not take.
+std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time);
+// The same for the tools of the scene, which also hear a modifier key pressed or released on its own.
+std::optional<toolui::InputEvent> to_scene_tools(const sapp_event& e, double time);
 bool contains_ci(const std::string& hay, const std::string& needle);
 
 // folder_picker.cpp: the system's folder dialog, opened at `start` (blocks until it closes). "" when cancelled, or

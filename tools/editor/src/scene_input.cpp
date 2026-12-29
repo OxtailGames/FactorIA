@@ -1,6 +1,7 @@
 #include "scene_input.h"
 
 #include <cmath>
+#include <utility>
 
 namespace fa::editor {
 
@@ -28,10 +29,21 @@ void SceneInput::push(const toolui::InputEvent& event, float scale) {
         default: return;
     }
     const float s = scale > 0.0f ? scale : 1.0f;
-    queue_.push_back({event, Vec2{event.x / s, event.y / s}, false});
+    Event queued{event, Vec2{event.x / s, event.y / s}, false};
+    // macOS: a click with Control held is the secondary one, until that press ends.
+    if (mac && event.button == toolui::PointerButton::Primary) {
+        if (event.type == EventType::PointerDown) controlClick_ = (event.modifiers & toolui::mods::kCtrl) != 0;
+        if (controlClick_ && (event.type == EventType::PointerDown || event.type == EventType::PointerUp))
+            queued.in.button = toolui::PointerButton::Secondary;
+        if (event.type == EventType::PointerUp) controlClick_ = false;
+    }
+    queue_.push_back(std::move(queued));
 }
 
-void SceneInput::abandon() { queue_.push_back({toolui::InputEvent{}, Vec2{}, true}); }
+void SceneInput::abandon() {
+    controlClick_ = false;
+    queue_.push_back({toolui::InputEvent{}, Vec2{}, true});
+}
 
 void SceneInput::modifiers(std::uint8_t mods) {
     ctrl = (mods & (mac ? toolui::mods::kSuper : toolui::mods::kCtrl)) != 0;

@@ -2,7 +2,9 @@
 #include <initializer_list>
 
 #include "doctest.h"
+#include "editor_internal.h"
 #include "scene_input.h"
+#include "sokol_app.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -112,6 +114,58 @@ TEST_CASE("scene input: a move, the wheel and a modifier on its own say which mo
     in.next(0.016f);
     CHECK(in.alt);
     CHECK_FALSE(in.shift);
+}
+
+TEST_CASE("scene input: a modifier pressed or released alone comes from the window's own event") {
+    SceneInput in;
+    sapp_event e{};
+    e.type = SAPP_EVENTTYPE_KEY_DOWN;
+    e.key_code = SAPP_KEYCODE_LEFT_SHIFT;
+    e.modifiers = SAPP_MODIFIER_SHIFT;
+    CHECK_FALSE(to_toolkit(e, 0.0));
+    auto held = to_scene_tools(e, 0.0);
+    REQUIRE(held);
+    in.push(*held, 1.0f);
+    in.next(0.016f);
+    CHECK(in.shift);
+    e.type = SAPP_EVENTTYPE_KEY_UP;
+    e.modifiers = 0;
+    held = to_scene_tools(e, 0.0);
+    REQUIRE(held);
+    in.push(*held, 1.0f);
+    in.next(0.016f);
+    CHECK_FALSE(in.shift);
+
+    e.type = SAPP_EVENTTYPE_KEY_DOWN;
+    e.key_code = SAPP_KEYCODE_MENU;
+    held = to_toolkit(e, 0.0);
+    REQUIRE(held);
+    CHECK(held->key == UiKey::Menu);
+    e.type = SAPP_EVENTTYPE_RESIZED;
+    CHECK_FALSE(to_scene_tools(e, 0.0));
+}
+
+TEST_CASE("scene input: on macOS a click with Control held is the secondary one until it ends") {
+    for (const bool mac : {true, false}) {
+        CAPTURE(mac);
+        SceneInput in;
+        in.mac = mac;
+        const std::size_t button = mac ? 1 : 0;
+        send(in, {InputEvent::down(5, 5, 0.0, PointerButton::Primary, mods::kCtrl)});
+        in.next(0.016f);
+        CHECK(in.clicked[button]);
+        CHECK_FALSE(in.clicked[1 - button]);
+        // Control let go before the button: the release is of the button that was pressed.
+        send(in, {InputEvent::move(9, 5), InputEvent::up(9, 5)});
+        in.next(0.016f);
+        CHECK(in.released[button]);
+        CHECK_FALSE(in.released[1 - button]);
+        CHECK_FALSE(in.down[button]);
+        send(in, {InputEvent::down(9, 5)});
+        in.next(0.016f);
+        CHECK(in.clicked[0]);
+        CHECK_FALSE(in.clicked[1]);
+    }
 }
 
 TEST_CASE("scene input: a key is pressed once, repeats only when asked, and is seen even if it came and went") {

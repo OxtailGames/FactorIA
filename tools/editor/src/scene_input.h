@@ -69,6 +69,7 @@ private:
     void modifiers(std::uint8_t mods);
 
     std::deque<Event> queue_;
+    bool controlClick_ = false;  // macOS: the press under way of the primary button counts as the secondary one
     std::bitset<std::size_t(toolui::UiKey::Count)> keys_, went_, again_;
 };
 
