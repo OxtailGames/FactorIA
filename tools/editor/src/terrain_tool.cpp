@@ -180,12 +180,11 @@ bool Editor::terrain_stroke_active() const { return terrain_.stroke.active(); }
 
 void Editor::terrain_stroke_begin(Entity e, Vec2 at) {
     TerrainUi& t = terrain_;
-    const ImGuiIO& io = ImGui::GetIO();
     t.strokeEntity = world().id_of(e);
     t.strokeBrush = t.brush;
     t.strokeMode = t.mode;
     t.strokeSculpt = t.sculpt;
-    t.strokeInvert = io.KeyCtrl;
+    t.strokeInvert = sceneInput_.ctrl;
     t.strokeCut = t.cut;
     t.strokeLayer = t.layer;
     t.strokeAmount = t.amount;
@@ -286,7 +285,6 @@ bool Editor::terrain_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovere
     TerrainUi& t = terrain_;
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     if (t.stroke.active() && (e.is_null() || w.id_of(e) != t.strokeEntity || play_ != PlayState::Edit))
         terrain_stroke_end();
@@ -302,28 +300,28 @@ bool Editor::terrain_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovere
         const Terrain3D* tc = w.get<Terrain3D>(e);
         const std::shared_ptr<TerrainHeights> known = w.terrain().find(e);
         const float maxR = terrain_max_radius(tc->size, known ? terrain_edited_plane_side(t.mode, *known) : 1);
-        auto steps = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, true) ? 1 : 0; };
-        const int up = steps(ImGuiKey_RightBracket), down = steps(ImGuiKey_LeftBracket);
+        auto steps = [&](toolui::UiKey k) { return sceneInput_.pressed(k, true) ? 1 : 0; };
+        const int up = steps(toolui::UiKey::RightBracket), down = steps(toolui::UiKey::LeftBracket);
         if (up || down) {
-            if (io.KeyShift)
+            if (sceneInput_.shift)
                 brush_step_strength(t.brush, up - down);
             else
                 brush_step_radius(t.brush, up - down, maxR);
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && t.stroke.active()) {
-            terrain_stroke_cancel();
-            return true;
-        }
+    }
+    if (t.stroke.active() && (sceneInput_.abandoned || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        terrain_stroke_cancel();
+        return true;
     }
 
     // The ground under the mouse (while the mouse is down the stroke follows it even outside the image).
     Vec3 hit{};
     const bool over = hovered || t.stroke.active();
-    t.hasHit = over && terrain_under_mouse(w, e, map, vec2(io.MousePos), hit);
+    t.hasHit = over && terrain_under_mouse(w, e, map, sceneInput_.mouse, hit);
     if (t.hasHit) t.hit = hit;
 
     if (t.stroke.active()) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             terrain_stroke_end();
             return true;
         }
@@ -334,8 +332,8 @@ bool Editor::terrain_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovere
             terrain_stroke_end();
         return true;
     }
-    if (hovered && t.hasHit && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (t.pickingHeight || io.KeyAlt) {  // the eyedropper: the ground's height becomes the flatten height
+    if (hovered && t.hasHit && sceneInput_.clicked[0]) {
+        if (t.pickingHeight || sceneInput_.alt) {  // the eyedropper: the ground's height becomes the flatten height
             t.flattenHeight = std::round(hit.y * 1000.0f) / 1000.0f;
             t.flattenAuto = false;
             t.pickingHeight = false;

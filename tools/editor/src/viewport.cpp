@@ -348,6 +348,24 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
     return out;
 }
 
+void Editor::give_up_scene_drags() {
+    gizmo_end_drag(true);
+    joint_end_drag(true);
+    canvas_end_drag(true);
+    spline_end_drag(true);
+    soft_tool_end_drag(true);
+    if (bone_.gesture.active) bone_end_gesture(true);
+    voxel_tool_cancel();
+    tilemap_stroke_cancel();
+    foliage_stroke_cancel();
+    terrain_stroke_cancel();
+    worldmap_stroke_cancel();
+    if (level_.gesture.holdsButton) level_tool_cancel();
+    model_paint_tool().cancel();
+    modeler_.paintArmed = false;
+    marquee_ = {};
+}
+
 void Editor::draw_viewport() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     if (vpFocusNext_) ImGui::SetNextWindowFocus();
@@ -427,13 +445,12 @@ void Editor::draw_viewport() {
     // While the right button looks around, W A S D Q E fly: they are not the tools' keys.
     if (viewCam_.drag == ViewportCameraUi::Drag::Look) vpHovered_ = vpFocused_ = false;
     {
-        const ImVec2 m = ImGui::GetIO().MousePos;
+        const Vec2 m = sceneInput_.mouse;
         viewport_accept_drop(*r, Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th});
     }
     SceneOverlay& dl = overlay_;
-    const ImGuiIO& io = ImGui::GetIO();
 
-    auto design_of = [&](ImVec2 m) { return Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th}; };
+    auto design_of = [&](Vec2 m) { return Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th}; };
     auto to_vp = [&](Vec2 d) { return Vec2{imgMin.x + d.x / tw * sz.x, imgMin.y + d.y / th * sz.y}; };
     World& w = world();
     // The camera of the picture, as what puts a world point on the editor's screen: read once for all that is drawn.
@@ -567,9 +584,9 @@ void Editor::draw_viewport() {
         }
         // A click on an entity selects it (Ctrl/Cmd toggles it, Shift adds it); a press on empty space starts a marquee, which a
         // release without a drag turns into the old "click on nothing" (clears the selection unless Ctrl or Shift is held).
-        const SelectMods mods{io.KeyCtrl, io.KeyShift};
-        if (toolHover && !onHandle && !gizmoDrag_.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            const Entity hit = pick_at(design_of(io.MousePos));
+        const SelectMods mods{sceneInput_.ctrl, sceneInput_.shift};
+        if (toolHover && !onHandle && !gizmoDrag_.active && sceneInput_.clicked[0]) {
+            const Entity hit = pick_at(design_of(sceneInput_.mouse));
             if (!hit.is_null()) {
                 click_in_space(selection_, w.id_of(hit), mods);
             } else if (terrain_tool_active() || foliage_tool_active() || tilemap_tool_active() ||
@@ -579,18 +596,18 @@ void Editor::draw_viewport() {
             } else {
                 marquee_.pending = true;
                 marquee_.active = false;
-                marquee_.start = marquee_.now = io.MousePos;
+                marquee_.start = marquee_.now = sceneInput_.mouse;
                 marquee_.mods = mods;
             }
         }
         if (marquee_.pending) {
-            marquee_.now = io.MousePos;
+            marquee_.now = sceneInput_.mouse;
             const float dx = marquee_.now.x - marquee_.start.x, dy = marquee_.now.y - marquee_.start.y;
             if (!marquee_.active && dx * dx + dy * dy > 16.0f)
                 marquee_.active = true;  // 4 px: a click is not a marquee
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || gizmoDrag_.active) {
+            if (sceneInput_.cancelled() || gizmoDrag_.active) {
                 marquee_ = Marquee{};
-            } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            } else if (sceneInput_.released[0]) {
                 std::vector<std::string> hits;
                 if (marquee_.active) hits = marquee_hits(design_of(marquee_.start), design_of(marquee_.now));
                 apply_marquee(selection_, hits, marquee_.mods);
@@ -642,7 +659,7 @@ void Editor::draw_viewport() {
     if (showNav_) {
         // Walkable cells of the NavMesh3D (docs/NAVIGATION.md). While the user drags something the previous cells are kept:
         // the mesh rebakes by itself when the colliders move and that is not wanted on every mouse move.
-        if (!(io.MouseDown[0] && play_ != PlayState::Playing)) {
+        if (!(sceneInput_.down[0] && play_ != PlayState::Playing)) {
             if (play_ != PlayState::Playing) engine_->physics().sync(w);
             navCells_ = engine_->physics().nav_cells(w, 20000);
             navLinks_ = engine_->physics().nav_links(w);

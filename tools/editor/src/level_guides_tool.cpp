@@ -242,9 +242,8 @@ void Editor::level_guides_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 
     if (hovered && any && !u.gesture.active) {
         const Entity lg = level_geometry_entity();
         if (!lg.is_null()) {
-            const ImGuiIO& io = ImGui::GetIO();
             Vec3 wo, wd;
-            r.view_screen_ray(map.design(vec2(io.MousePos)), wo, wd);
+            r.view_screen_ray(map.design(sceneInput_.mouse), wo, wd);
             wd = unit3(wd, Vec3{0, 0, -1});
             // the cells are collected again only when the document, the hierarchy or a cell changed (not on every frame)
             std::uint64_t key = 1469598103934665603ull;
@@ -349,8 +348,8 @@ void Editor::level_guides_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 
                     float w = 0.0f;
                     for (const std::string& t : text) w = std::max(w, dl.text_size(t).x);
                     const float lh = dl.text_height() + 2.0f;
-                    Vec2 p(std::min(io.MousePos.x + 18.0f, imgMax.x - w - 12.0f),
-                           std::min(io.MousePos.y + 18.0f, imgMax.y - lh * float(text.size()) - 8.0f));
+                    Vec2 p(std::min(sceneInput_.mouse.x + 18.0f, imgMax.x - w - 12.0f),
+                           std::min(sceneInput_.mouse.y + 18.0f, imgMax.y - lh * float(text.size()) - 8.0f));
                     p.x = std::max(p.x, imgMin.x + 4.0f);
                     p.y = std::max(p.y, imgMin.y + 4.0f);
                     dl.rect_filled(Vec2(p.x - 4, p.y - 3), Vec2(p.x + w + 4, p.y + lh * float(text.size()) + 1),

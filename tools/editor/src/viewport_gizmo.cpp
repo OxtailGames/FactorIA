@@ -234,17 +234,16 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     gizmoShapes_.clear();
     gizmoHover_ = {};
     GizmoDrag& d = gizmoDrag_;
-    ImGuiIO& io = ImGui::GetIO();
     World& w = world();
     const bool editing = play_ != PlayState::Playing;
 
     // Keys: Q select, W move, E rotate, R scale. Only with the viewport in use, no text box typing, no modifier held.
-    if (editing && (vpHovered_ || vpFocused_) && !typing() && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+    if (editing && (vpHovered_ || vpFocused_) && !typing() && !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super) {
         GizmoMode m = gizmoMode_;
-        if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) m = GizmoMode::Select;
-        if (ImGui::IsKeyPressed(ImGuiKey_W, false)) m = GizmoMode::Move;
-        if (ImGui::IsKeyPressed(ImGuiKey_E, false)) m = GizmoMode::Rotate;
-        if (ImGui::IsKeyPressed(ImGuiKey_R, false)) m = GizmoMode::Scale;
+        if (sceneInput_.pressed(toolui::UiKey::Q)) m = GizmoMode::Select;
+        if (sceneInput_.pressed(toolui::UiKey::W)) m = GizmoMode::Move;
+        if (sceneInput_.pressed(toolui::UiKey::E)) m = GizmoMode::Rotate;
+        if (sceneInput_.pressed(toolui::UiKey::R)) m = GizmoMode::Scale;
         if (m != gizmoMode_) {
             gizmo_end_drag(true);
             gizmoMode_ = m;
@@ -296,11 +295,11 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     for (const GizmoShape& s : gizmoShapes_)
         at_track_at("gizmo:" + gizmo_handle_name(s.handle), gizmo_grab_point(s), true);
 
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) gizmoHover_ = gizmo_hit(gizmoShapes_, mouse, kHitPx);
 
     bool tookClick = false;
-    if (!d.active && gizmoHover_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (!d.active && gizmoHover_ && sceneInput_.clicked[0]) {
         tookClick = true;
         d = GizmoDrag{};
         d.active = true;
@@ -352,12 +351,12 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
 
     if (d.active && !tookClick) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step, however long the mouse rests
-        if (!io.MouseDown[0]) {
-            gizmo_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             gizmo_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            gizmo_end_drag(false);
         } else {
-            const bool snap = io.KeyCtrl;
+            const bool snap = sceneInput_.ctrl;
             Vec3 value = d.last;
             const char* field = "position";
             const Vec2 p0 = space.project(d.pivot);

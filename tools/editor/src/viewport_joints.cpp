@@ -196,7 +196,7 @@ std::vector<Editor::JointView> Editor::joint_views(Renderer& r, Vec2 imgMin, Vec
     // scene, a step while paused). Not with the mouse down, as the NavMesh overlay (a sync may rebake it).
     const std::array<std::uint64_t, 4> now{w.scene_generation(), w.revision(), w.entity_count(),
                                            engine_->fixed_step_index()};
-    if (play_ != PlayState::Playing && !ImGui::GetIO().MouseDown[0] && now != jointSynced_) {
+    if (play_ != PlayState::Playing && !sceneInput_.down[0] && now != jointSynced_) {
         engine_->physics().sync(w);
         jointSynced_ = now;
         ++jointSyncs_;
@@ -244,9 +244,8 @@ void Editor::joint_end_drag(bool cancel) {
 
 bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     JointDrag& d = jointDrag_;
-    ImGuiIO& io = ImGui::GetIO();
     World& w = world();
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     jointHover_.clear();
     jointViews_ = joint_views(r, imgMin, size);
     jointViewsFrame_ = uiFrame_;
@@ -298,7 +297,7 @@ bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
             ImGui::SetItemTooltip("Drag to set %s of %s (hold Ctrl to snap, Esc cancels)%s", what, view->id.c_str(),
                                   problem.c_str());
         }
-        if (view && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (view && sceneInput_.clicked[0]) {
             const Entity e = w.find_by_id(view->id);
             const Joint3D* jt = w.get<Joint3D>(e);
             if (!jt) return false;
@@ -366,12 +365,12 @@ bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     if (d.active) jointHover_ = d.id + ":" + joint_handle_name(d.handle);
     if (d.active && !tookClick) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step, however long the mouse rests
-        if (!io.MouseDown[0]) {
-            joint_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             joint_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            joint_end_drag(false);
         } else if (mouse.x != d.mouseStart.x || mouse.y != d.mouseStart.y || d.wrote) {
-            const bool snap = io.KeyCtrl;
+            const bool snap = sceneInput_.ctrl;
             const JointFrame& f = d.frame;
             Json fields = Json::object();
             if (d.handle == JointHandle::Anchor || d.handle == JointHandle::ConnectedAnchor) {
@@ -474,7 +473,7 @@ void Editor::joints_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) 
     else
         std::snprintf(text, sizeof text, "%s %.2f %s", d.field.c_str(), value.get<double>(),
                       d.frame.type == JointType3D::Slider ? "m" : "deg");
-    const Vec2 mouse = vec2(ImGui::GetIO().MousePos), at(mouse.x + 16.0f, mouse.y - 24.0f);
+    const Vec2 mouse = sceneInput_.mouse, at(mouse.x + 16.0f, mouse.y - 24.0f);
     const Vec2 ts = dl.text_size(text);
     dl.rect_filled(Vec2(at.x - 4, at.y - 2), Vec2(at.x + ts.x + 4, at.y + ts.y + 2), Color::rgba8(0, 0, 0, 190), 3.0f);
     dl.text(at, kNow, text);

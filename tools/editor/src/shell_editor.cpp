@@ -637,6 +637,11 @@ bool Editor::route_event(const sapp_event& e) {
     }
     const bool inField = quick_ && quick_->focused(shell_->ui());
     const Routed to = shell_->router().route(shell_->ui(), *event, side);
+    // ImGui and the tools of the scene are told the same things.
+    const auto to_panels = [this](const sapp_event& s) {
+        ui::handle_event(&s);
+        if (const auto t = to_toolkit(s, clock_now())) sceneInput_.push(*t, dpi_);
+    };
     // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
     // Tab can bring the keyboard to it as well: a panel's field of an earlier visit is not the one to go back to.
     const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
@@ -648,14 +653,14 @@ bool Editor::route_event(const sapp_event& e) {
         button.type = to.pressPanels ? SAPP_EVENTTYPE_MOUSE_DOWN : SAPP_EVENTTYPE_MOUSE_UP;
         button.mouse_button = SAPP_MOUSEBUTTON_LEFT;
         button.mouse_x = button.mouse_y = -1.0e7f;
-        ui::handle_event(&button);
+        to_panels(button);
     }
     if (to.leavePanels) {
         sapp_event away = e;
         away.mouse_x = away.mouse_y = -1.0e7f;
-        ui::handle_event(&away);
+        to_panels(away);
     } else if (to.toPanels) {
-        ui::handle_event(&e);
+        to_panels(e);
     }
     return to.toPanels;
 }

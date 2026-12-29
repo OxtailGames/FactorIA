@@ -153,20 +153,19 @@ void Editor::level_tool_keys() {
             ImGui::SetKeyOwner(ImGuiKey_Tab, ImGuiKeyOwner_NoOwner);
     }
     if (!level_tool_available() || u.gesture.active) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
+    if (!(vpHovered_ || vpFocused_) || typing() || sceneInput_.ctrl || sceneInput_.alt || sceneInput_.super) return;
     if (u.toolMode != LevelToolMode::Off &&
-        (ImGui::IsKeyPressed(ImGuiKey_W, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ||
-         ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
+        (sceneInput_.pressed(toolui::UiKey::W) || sceneInput_.pressed(toolui::UiKey::E) ||
+         sceneInput_.pressed(toolui::UiKey::R) || sceneInput_.pressed(toolui::UiKey::Q))) {
         u.toolMode = LevelToolMode::Off;
         u.toolStatus.clear();
         return;
     }
     if (voxel_tool_available()) return;
-    static const ImGuiKey numberKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5,
-                                          ImGuiKey_6, ImGuiKey_7, ImGuiKey_8, ImGuiKey_9, ImGuiKey_0};
+    static const toolui::UiKey numberKeys[] = {toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3, toolui::UiKey::Num4, toolui::UiKey::Num5,
+                                          toolui::UiKey::Num6, toolui::UiKey::Num7, toolui::UiKey::Num8, toolui::UiKey::Num9, toolui::UiKey::Num0};
     for (int i = 0; i < 10; ++i)
-        if (ImGui::IsKeyPressed(numberKeys[i], false)) {
+        if (sceneInput_.pressed(numberKeys[i])) {
             u.toolMode = level_tool_mode_for_key(i + 1);
             u.toolStatus.clear();
         }
@@ -689,7 +688,6 @@ bool Editor::level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
         u.hover.reset();
         return false;
     }
-    ImGuiIO& io = ImGui::GetIO();
     const ViewMap map{&r, imgMin, size};
     const Mat4 inv = level_space_matrix().inverse();
     auto ray = [&](Vec2 m, Vec3& o, Vec3& d) {
@@ -699,10 +697,10 @@ bool Editor::level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
         d = inv.transform_dir(wd);
     };
     Vec3 o, d;
-    ray(vec2(io.MousePos), o, d);
+    ray(sceneInput_.mouse, o, d);
     {  // how big a pixel is, for the pick tolerances, and where the camera looks
         Vec3 o2, d2;
-        ray(Vec2(io.MousePos.x + 1.0f, io.MousePos.y), o2, d2);
+        ray(Vec2(sceneInput_.mouse.x + 1.0f, sceneInput_.mouse.y), o2, d2);
         u.pixelWorld = length(o2 - o);
         u.pixelAngle = std::acos(std::clamp(dot(unit(d, Vec3{0, 0, -1}), unit(d2, Vec3{0, 0, -1})), -1.0f, 1.0f));
         Vec3 co, cd;
@@ -710,37 +708,38 @@ bool Editor::level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
         u.camForward = unit(cd, Vec3{0, 0, -1});
     }
     const bool keys = (vpHovered_ || vpFocused_) && !typing();
-    u.modShift = io.KeyShift;
-    u.modAlt = io.KeyAlt;
-    u.modCtrl = io.KeyCtrl;
+    u.modShift = sceneInput_.shift;
+    u.modAlt = sceneInput_.alt;
+    u.modCtrl = sceneInput_.ctrl;
     u.modAxis = !keys                          ? -1
-                : ImGui::IsKeyDown(ImGuiKey_X) ? 0
-                : ImGui::IsKeyDown(ImGuiKey_Y) ? 1
-                : ImGui::IsKeyDown(ImGuiKey_Z) ? 2
+                : sceneInput_.key_down(toolui::UiKey::X) ? 0
+                : sceneInput_.key_down(toolui::UiKey::Y) ? 1
+                : sceneInput_.key_down(toolui::UiKey::Z) ? 2
                                                : -1;
     LevelGesture& g = u.gesture;
     if (g.active && g.path != u.openPath) level_tool_cancel();
+    // (a dialog or the window losing the keyboard give a drag up, not a polygon being clicked out)
+    if (g.active && ((sceneInput_.abandoned && g.holdsButton) || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        level_tool_cancel();
+        return true;
+    }
     if (keys) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && g.active) {
-            level_tool_cancel();
-            return true;
-        }
-        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        if (sceneInput_.pressed(toolui::UiKey::Enter))
             level_tool_confirm();
-        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) level_tool_flip();
-        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) level_tool_back();
+        if (sceneInput_.pressed(toolui::UiKey::Tab)) level_tool_flip();
+        if (sceneInput_.pressed(toolui::UiKey::Backspace)) level_tool_back();
     }
 
     if (u.gesture.active) {
         if (u.gesture.holdsButton) {
-            if (!io.MouseDown[0]) {
+            if (!sceneInput_.down[0]) {
                 level_tool_release();
                 return true;
             }
             level_tool_move(o, d);
         } else {
             if (hovered) level_tool_move(o, d);
-            if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) level_tool_press(o, d);
+            if (hovered && sceneInput_.clicked[0]) level_tool_press(o, d);
         }
         return true;
     }
@@ -766,7 +765,7 @@ bool Editor::level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
                     u.hasWork = true;
                 }
         }
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (sceneInput_.clicked[0]) {
             level_tool_press(o, d);
             return true;
         }

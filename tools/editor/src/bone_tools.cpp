@@ -257,22 +257,21 @@ bool Editor::bone_paint_at(Vec2 localPoint, bool firstOfStroke) {
 bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     if (!bone_tools_active() || !engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const VpMap map{&r, imgMin, size};
     bone_.ikHandles = 0;
     if (bone_.gesture.active) {  // Esc takes the whole stroke or drag back; the release ends it
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             bone_end_gesture(true);
             return true;
         }
-        if (!io.MouseDown[0]) bone_end_gesture(false);
+        if (!sceneInput_.down[0]) bone_end_gesture(false);
     }
 
     if (bone_.tool == BoneTool::Chain) {
         const bool keys = (vpHovered_ || vpFocused_) && !typing();
-        if (keys && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+        if (keys && sceneInput_.pressed(toolui::UiKey::Enter))
             bone_finish_chain();
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (hovered && sceneInput_.clicked[0]) {
             Entity parent = bone_.chainParent.empty() ? selected() : w.find_by_id(bone_.chainParent);
             if (parent.is_null() || !w.alive(parent)) {
                 bone_.error =
@@ -281,7 +280,7 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
                 return true;
             }
             bone_.chainParent = w.id_of(parent);
-            const Vec2 p = local_point(w, parent, map.to_world(vec2(io.MousePos), w.world_position(parent).z));
+            const Vec2 p = local_point(w, parent, map.to_world(sceneInput_.mouse, w.world_position(parent).z));
             if (bone_.chain.empty() || std::hypot(p.x - bone_.chain.back().x, p.y - bone_.chain.back().y) > 0.5f)
                 bone_.chain.push_back(p);
             bone_.error.clear();
@@ -293,16 +292,16 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
     if (bone_.tool == BoneTool::Weights) {
         const Entity e = bone_skin_entity();
         if (e.is_null()) return false;
-        if (bone_.painting && !io.MouseDown[0]) bone_end_gesture(false);  // (a stroke that has painted nothing)
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (bone_.painting && !sceneInput_.down[0]) bone_end_gesture(false);  // (a stroke that has painted nothing)
+        if (hovered && sceneInput_.clicked[0]) {
             bone_end_gesture(false);
             bone_.painting = true;
-            const Vec2 p = local_point(w, e, map.to_world(vec2(io.MousePos), w.world_position(e).z));
+            const Vec2 p = local_point(w, e, map.to_world(sceneInput_.mouse, w.world_position(e).z));
             (void)bone_paint_at(p, true);
             return true;
         }
-        if (bone_.painting && io.MouseDown[0]) {
-            const Vec2 p = local_point(w, e, map.to_world(vec2(io.MousePos), w.world_position(e).z));
+        if (bone_.painting && sceneInput_.down[0]) {
+            const Vec2 p = local_point(w, e, map.to_world(sceneInput_.mouse, w.world_position(e).z));
             (void)bone_paint_at(p, false);
             return true;
         }
@@ -329,7 +328,7 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
                 return false;
             }
             if (lastEditKey_ == bone_.ikKey) lastEditTime_ = time_;
-            const Vec3 world = map.to_world(vec2(io.MousePos), w.world_position(target).z);
+            const Vec3 world = map.to_world(sceneInput_.mouse, w.world_position(target).z);
             const Entity parent = w.parent(target);
             Vec3 local = world;
             if (!parent.is_null()) local = w.world_matrix(parent).inverse().transform_point(world);
@@ -359,11 +358,11 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
         for (const H& h : handles) {
             at_track_at("bone:ik:" + w.info(h.target).name, Vec2{h.pos.x, h.pos.y});
         }
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (hovered && sceneInput_.clicked[0]) {
             const H* best = nullptr;
             float bd = kHandlePx * 1.6f;
             for (const H& h : handles) {
-                const float d = std::hypot(h.pos.x - io.MousePos.x, h.pos.y - io.MousePos.y);
+                const float d = std::hypot(h.pos.x - sceneInput_.mouse.x, h.pos.y - sceneInput_.mouse.y);
                 if (d < bd) {
                     bd = d;
                     best = &h;
@@ -389,7 +388,7 @@ void Editor::bone_tools_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
     if (!bone_tools_active() || !engine_ || r.target_width() <= 0) return;
     World& w = world();
     const VpMap map{&r, imgMin, size};
-    const Vec2 mouse = vec2(ImGui::GetIO().MousePos);
+    const Vec2 mouse = sceneInput_.mouse;
     const char* status = "Bones: click to place joints; Enter finishes, Esc cancels";
     if (bone_.tool == BoneTool::Weights) status = "Bones: drag over the sprite to paint weights; Esc leaves";
     if (bone_.tool == BoneTool::Ik) status = "Bones: drag the IK targets; Esc leaves";

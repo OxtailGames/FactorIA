@@ -666,28 +666,28 @@ bool Editor::worldmap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hover
     if (!engine_ || !W.model || r.target_width() <= 0) return false;
     const Entity e = worldmap_target();
     if (e.is_null()) return false;
-    ImGuiIO& io = ImGui::GetIO();
     const bool mine = W.stroke.active() && W.strokeFrom3d;
     if (vpHovered_ || vpFocused_) {
         if (!typing()) {
-            auto steps = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, true) ? 1 : 0; };
-            const int up = steps(ImGuiKey_RightBracket), down = steps(ImGuiKey_LeftBracket);
+            auto steps = [&](toolui::UiKey k) { return sceneInput_.pressed(k, true) ? 1 : 0; };
+            const int up = steps(toolui::UiKey::RightBracket), down = steps(toolui::UiKey::LeftBracket);
             if (up || down) {
-                if (io.KeyShift)
+                if (sceneInput_.shift)
                     brush_step_strength(W.brush, up - down);
                 else
                     brush_step_radius(W.brush, up - down, std::max(kBrushMinRadius, 0.5f * W.model->size()));
             }
-            if (mine && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                worldmap_stroke_cancel();
-                return true;
-            }
         }
+    }
+    if (mine && (sceneInput_.abandoned ||
+                 ((vpHovered_ || vpFocused_) && !typing() && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        worldmap_stroke_cancel();
+        return true;
     }
     const ViewMap map{&r, imgMin, size};
     Vec3 hit{};
     const bool over = hovered || mine;
-    const bool has = over && terrain_under_mouse(world(), e, map, vec2(io.MousePos), hit);
+    const bool has = over && terrain_under_mouse(world(), e, map, sceneInput_.mouse, hit);
     if (has || W.hover3d) {  // over the canvas the hover is the canvas's
         W.hasHover = has;
         W.hover3d = has;
@@ -697,7 +697,7 @@ bool Editor::worldmap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hover
         W.hover = ground_to_map(world(), e, hit, W.model->size());
     }
     if (mine) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             worldmap_stroke_end();
             return true;
         }
@@ -707,7 +707,7 @@ bool Editor::worldmap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hover
         return true;
     }
     if (W.stroke.active()) return false;  // the 2D view has the brush
-    if (hovered && has && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && has && sceneInput_.clicked[0]) {
         worldmap_stroke_begin(W.hover, true);
         worldmap_stroke_flush();
         return true;

@@ -115,12 +115,11 @@ bool Editor::foliage_stroke_active() const { return foliage_.stroke.active(); }
 
 void Editor::foliage_stroke_begin(Entity e, Vec2 at) {
     FoliageUi& t = foliage_;
-    const ImGuiIO& io = ImGui::GetIO();
     t.strokeEntity = world().id_of(e);
     t.strokeBrush = t.brush;
     t.strokeMode = t.mode;
     t.strokeInvert =
-        io.KeyCtrl;  // Dear ImGui swaps Cmd and Ctrl on a Mac: Cmd there, so no Ctrl+click (a right click on a Mac)
+        sceneInput_.ctrl;  // Dear ImGui swaps Cmd and Ctrl on a Mac: Cmd there, so no Ctrl+click (a right click on a Mac)
     // A stamp of this radius must fit the command's work budget: the slider's density is held under it (the panel shows the limit).
     t.strokeDensity = float(std::min(double(t.density), foliage_max_density(t.strokeBrush.radius)));
     t.strokeRuleDensity = t.ruleDensity;
@@ -252,7 +251,6 @@ bool Editor::foliage_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovere
     FoliageUi& t = foliage_;
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     if (t.stroke.active() && (e.is_null() || w.id_of(e) != t.strokeEntity || play_ != PlayState::Edit))
         foliage_stroke_end();
@@ -268,23 +266,23 @@ bool Editor::foliage_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovere
     if (keys) {
         const Terrain3D* tc = w.get<Terrain3D>(ground);
         const float maxR = foliage_max_brush(*tc);
-        const int up = ImGui::IsKeyPressed(ImGuiKey_RightBracket, true) ? 1 : 0;
-        const int down = ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true) ? 1 : 0;
+        const int up = sceneInput_.pressed(toolui::UiKey::RightBracket, true) ? 1 : 0;
+        const int down = sceneInput_.pressed(toolui::UiKey::LeftBracket, true) ? 1 : 0;
         if (up || down) brush_step_radius(t.brush, up - down, maxR);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && t.stroke.active()) {
-            foliage_stroke_cancel();
-            return true;
-        }
+    }
+    if (t.stroke.active() && (sceneInput_.abandoned || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        foliage_stroke_cancel();
+        return true;
     }
 
     // The ground under the mouse (while the mouse is down the stroke follows it even outside the image).
     Vec3 hit{};
     const bool over = hovered || t.stroke.active();
-    t.hasHit = over && terrain_under_mouse(w, ground, map, vec2(io.MousePos), hit);
+    t.hasHit = over && terrain_under_mouse(w, ground, map, sceneInput_.mouse, hit);
     if (t.hasHit) t.hit = hit;
 
     if (t.stroke.active()) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             foliage_stroke_end();
             return true;
         }
@@ -295,7 +293,7 @@ bool Editor::foliage_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovere
             foliage_stroke_end();
         return true;
     }
-    if (hovered && t.hasHit && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && t.hasHit && sceneInput_.clicked[0]) {
         foliage_stroke_begin(e, Vec2{hit.x, hit.z});
         if (!foliage_stroke_flush(false)) foliage_stroke_end();
         return true;

@@ -165,16 +165,15 @@ void Editor::soft_tool_keys() {
     if (!showInspector_ || !engine_ || play_ != PlayState::Edit) return;
     const Entity e = selected();
     if (e.is_null() || !world().has<SoftBody2D>(e)) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || io.KeyCtrl || io.KeyAlt ||
-        io.KeySuper)
+    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || sceneInput_.ctrl || sceneInput_.alt ||
+        sceneInput_.super)
         return;
-    if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+    if (sceneInput_.pressed(toolui::UiKey::P)) {
         set_soft_editing(!softTool_.editing);
         return;
     }
-    if (softTool_.editing && (ImGui::IsKeyPressed(ImGuiKey_W, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ||
-                              ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
+    if (softTool_.editing && (sceneInput_.pressed(toolui::UiKey::W) || sceneInput_.pressed(toolui::UiKey::E) ||
+                              sceneInput_.pressed(toolui::UiKey::R) || sceneInput_.pressed(toolui::UiKey::Q))) {
         set_soft_editing(false);
     }
 }
@@ -185,7 +184,6 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
     u.hover = SoftToolHit{};
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     const SoftBody2D* body = e.is_null() ? nullptr : w.get<SoftBody2D>(e);
     if (!body) {
@@ -204,20 +202,20 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
         at_track_at("sb:point:" + std::to_string(i), screen[i], true);
         at_track_at("sb:edge:" + std::to_string(i), (screen[i] + screen[(i + 1) % screen.size()]) * 0.5f, true);
     }
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) u.hover = soft_tool_hit(screen, mouse, kHitPx);
 
-    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() && !io.KeyCtrl &&
-                      !io.KeyAlt && !io.KeySuper;
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() && !sceneInput_.ctrl &&
+                      !sceneInput_.alt && !sceneInput_.super;
     if (u.selected >= 0) u.pickedFrame = uiFrame_;
     if (keys && !d.active && u.selected >= 0) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+        if (sceneInput_.pressed(toolui::UiKey::Delete) || sceneInput_.pressed(toolui::UiKey::Backspace)) {
             soft_tool_delete_point(e);
             return true;
         }
     }
 
-    if (!d.active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (!d.active && hovered && sceneInput_.clicked[0]) {
         const SoftToolHit h = u.hover;
         const Mat4 inverse = visual_world_matrix(w, e).inverse();
         if (h.kind == SoftToolHitKind::Point) {
@@ -235,7 +233,7 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
             d.dirtyBefore = dirty_;
             return true;
         }
-        if (h.kind == SoftToolHitKind::Edge && io.KeyCtrl) {  // a new point where the edge was clicked
+        if (h.kind == SoftToolHitKind::Edge && sceneInput_.ctrl) {  // a new point where the edge was clicked
             const Vec2 at = view.to_world(h.at);
             const Vec3 local = inverse.transform_point({at.x, at.y, 0.0f});
             const Vec2 authored = Vec2{local.x, local.y} + soft_tool_mean(points);
@@ -250,10 +248,10 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
 
     if (d.active) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step, however long the mouse rests
-        if (!io.MouseDown[0]) {
-            soft_tool_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             soft_tool_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            soft_tool_end_drag(false);
         } else if (d.wrote || length(mouse - d.mouseStart) >= kDragPx) {
             const Vec2 at = view.to_world(mouse + d.grab);
             const Vec3 local = d.inverse.transform_point({at.x, at.y, 0.0f});

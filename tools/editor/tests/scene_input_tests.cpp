@@ -1,0 +1,173 @@
+// What the tools of the scene read of the pointer and the keyboard (scene_input.h): one test per rule.
+#include <initializer_list>
+
+#include "doctest.h"
+#include "scene_input.h"
+
+using namespace fa;
+using namespace fa::editor;
+using toolui::InputEvent;
+using toolui::PointerButton;
+using toolui::UiKey;
+namespace mods = toolui::mods;
+
+namespace {
+
+void send(SceneInput& in, std::initializer_list<InputEvent> events, float scale = 1.0f) {
+    for (const InputEvent& e : events) in.push(e, scale);
+}
+
+}  // namespace
+
+TEST_CASE("scene input: positions are logical points, and a press with its release in one frame are two frames") {
+    SceneInput in;
+    send(in, {InputEvent::move(200, 100), InputEvent::down(200, 100), InputEvent::up(200, 100)}, 2.0f);
+    in.next(0.016f);
+    CHECK(in.mouse.x == 100.0f);
+    CHECK(in.mouse.y == 50.0f);
+    CHECK(in.left_clicked());
+    CHECK(in.left_down());
+    CHECK_FALSE(in.released[0]);
+    CHECK(in.pending());
+    in.next(0.016f);
+    CHECK_FALSE(in.left_clicked());
+    CHECK_FALSE(in.left_down());
+    CHECK(in.released[0]);
+    CHECK_FALSE(in.pending());
+    in.next(0.016f);
+    CHECK_FALSE(in.released[0]);
+}
+
+TEST_CASE("scene input: the pointer does not leave the place of a press before the press is seen") {
+    SceneInput in;
+    send(in, {InputEvent::move(10, 10), InputEvent::down(10, 10), InputEvent::move(90, 70)});
+    in.next(0.016f);
+    CHECK(in.left_clicked());
+    CHECK(in.mouse.x == 10.0f);
+    in.next(0.016f);
+    CHECK(in.mouse.x == 90.0f);
+    CHECK(in.delta.x == 80.0f);
+    CHECK(in.delta.y == 60.0f);
+    CHECK(in.left_down());
+}
+
+TEST_CASE("scene input: moves of one frame add up, and there is no travel from or to outside the window") {
+    SceneInput in;
+    send(in, {InputEvent::move(10, 10)});
+    in.next(0.016f);
+    CHECK(in.delta.x == 0.0f);  // it came from nowhere
+    send(in, {InputEvent::move(14, 10), InputEvent::move(30, 40)});
+    in.next(0.016f);
+    CHECK(in.delta.x == 20.0f);
+    CHECK(in.delta.y == 30.0f);
+    in.next(0.016f);
+    CHECK(in.delta.x == 0.0f);
+    send(in, {InputEvent::move(-1.0e7f, -1.0e7f)});
+    in.next(0.016f);
+    CHECK(in.delta.x == 0.0f);
+}
+
+TEST_CASE("scene input: the wheel counts notches away from the user as positive, and adds up within a frame") {
+    SceneInput in;
+    send(in, {InputEvent::move(10, 10)});
+    in.next(0.016f);
+    send(in, {InputEvent::wheel(10, 10, 0, -1), InputEvent::wheel(10, 10, 2, -1)});
+    in.next(0.016f);
+    CHECK(in.wheel == 2.0f);
+    CHECK(in.wheelH == -2.0f);
+    in.next(0.016f);
+    CHECK(in.wheel == 0.0f);
+}
+
+TEST_CASE("scene input: Cmd is the command modifier on macOS and Ctrl elsewhere") {
+    for (const bool mac : {false, true}) {
+        SceneInput in;
+        in.mac = mac;
+        send(in, {InputEvent::key_down(UiKey::D, mods::kSuper | mods::kShift)});
+        in.next(0.016f);
+        CHECK(in.ctrl == mac);
+        CHECK(in.super == !mac);
+        CHECK(in.shift);
+        CHECK_FALSE(in.alt);
+        send(in, {InputEvent::key_up(UiKey::D, 0), InputEvent::key_down(UiKey::D, mods::kCtrl | mods::kAlt)});
+        in.next(0.016f);
+        in.next(0.016f);
+        CHECK(in.ctrl == !mac);
+        CHECK(in.super == mac);
+        CHECK(in.alt);
+    }
+}
+
+TEST_CASE("scene input: a key is pressed once, repeats only when asked, and is seen even if it came and went") {
+    SceneInput in;
+    send(in, {InputEvent::key_down(UiKey::F), InputEvent::key_up(UiKey::F)});
+    in.next(0.016f);
+    CHECK(in.pressed(UiKey::F));
+    CHECK(in.key_down(UiKey::F));
+    in.next(0.016f);
+    CHECK_FALSE(in.pressed(UiKey::F));
+    CHECK_FALSE(in.key_down(UiKey::F));
+
+    send(in, {InputEvent::key_down(UiKey::W)});
+    in.next(0.016f);
+    send(in, {InputEvent::key_down(UiKey::W, 0, 0.0, true)});
+    in.next(0.016f);
+    CHECK_FALSE(in.pressed(UiKey::W));
+    CHECK(in.pressed(UiKey::W, true));
+    CHECK(in.key_down(UiKey::W));
+}
+
+TEST_CASE("scene input: Escape, a lost window and a taken pointer give a drag up") {
+    SceneInput in;
+    send(in, {InputEvent::move(10, 10), InputEvent::down(10, 10)});
+    in.next(0.016f);
+    CHECK_FALSE(in.cancelled());
+    send(in, {InputEvent::key_down(UiKey::Escape)});
+    in.next(0.016f);
+    CHECK(in.cancelled());
+    CHECK_FALSE(in.abandoned);  // the button is still held: only the drag is over
+    CHECK(in.left_down());
+
+    send(in, {InputEvent::window_focus(false)});
+    in.next(0.016f);
+    CHECK(in.abandoned);
+    CHECK(in.cancelled());
+    CHECK_FALSE(in.left_down());
+    CHECK_FALSE(in.released[0]);  // no release: what is dragged is not committed
+    in.next(0.016f);
+    CHECK_FALSE(in.abandoned);
+
+    send(in, {InputEvent::down(10, 10)});
+    in.next(0.016f);
+    send(in, {InputEvent::cancel()});
+    in.next(0.016f);
+    CHECK(in.abandoned);
+    CHECK_FALSE(in.left_down());
+    // The release that may still arrive is of nothing held.
+    send(in, {InputEvent::up(10, 10)});
+    in.next(0.016f);
+    CHECK_FALSE(in.released[0]);
+
+    send(in, {InputEvent::window_focus(true)});
+    CHECK_FALSE(in.pending());
+}
+
+TEST_CASE("scene input: a press of the frame it is given up in is seen first") {
+    SceneInput in;
+    send(in, {InputEvent::move(10, 10), InputEvent::down(10, 10)});
+    in.abandon();
+    in.next(0.016f);
+    CHECK(in.left_clicked());
+    CHECK_FALSE(in.abandoned);
+    in.next(0.016f);
+    CHECK(in.abandoned);
+    CHECK_FALSE(in.left_down());
+}
+
+TEST_CASE("scene input: typed text is not the tools' to read") {
+    SceneInput in;
+    send(in, {InputEvent::typed("w")});
+    CHECK_FALSE(in.pending());
+    in.next(0.016f);
+    CHECK_FALSE(in.pressed(UiKey::W));
+}

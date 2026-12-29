@@ -83,8 +83,7 @@ bool Editor::canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     if (d.active && (!c || w.id_of(e) != d.id)) canvas_end_drag(false);
     if (!c) return false;
 
-    ImGuiIO& io = ImGui::GetIO();
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     const CanvasView view(r, imgMin, size);
     const std::function<Vec2(Vec3)> project = [&view](Vec3 p) { return view.project(p); };
 
@@ -99,7 +98,7 @@ bool Editor::canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
         if (canvasHover_)
             ImGui::SetItemTooltip("Drag to set the canvas %s (hold Ctrl to snap, Esc cancels)",
                                   canvasHover_ == 1 ? "width" : "height");
-        if (canvasHover_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (canvasHover_ && sceneInput_.clicked[0]) {
             const bool width = canvasHover_ == 1;
             const Vec2 px = handle_pixel(*c, width);
             const Vec2 inward{px.x - (width ? 1.0f : 0.0f), px.y + (width ? 0.0f : 1.0f)};
@@ -128,17 +127,17 @@ bool Editor::canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     if (d.active) canvasHover_ = d.width ? 1 : 2;
     if (d.active && !tookClick) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step
-        if (!io.MouseDown[0]) {
-            canvas_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             canvas_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            canvas_end_drag(false);
         } else if (mouse.x != d.mouseStart.x || mouse.y != d.mouseStart.y || d.wrote) {
             // The canvas is centred on its entity: an edge that moves one metre changes that side by two.
             const float moved = axis_drag_distance(project, d.pivot, d.axis, d.mouseStart, mouse) / d.scale;
             Vec2 next = d.start;
             float& side = d.width ? next.x : next.y;
             side += 2.0f * moved;
-            if (io.KeyCtrl) side = std::round(side / 0.05f) * 0.05f;
+            if (sceneInput_.ctrl) side = std::round(side / 0.05f) * 0.05f;
             const float most = float(kMaxCanvasSide) / std::max(c->pixelsPerMetre, 1.0f);
             side = std::clamp(side, kMinSide, std::max(most, kMinSide));
             side = std::round(side * 1000.0f) / 1000.0f;
@@ -201,7 +200,7 @@ void Editor::canvas_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) 
     if (canvasDrag_.active) {
         char text[64];
         std::snprintf(text, sizeof text, "%.2f x %.2f m", double(c->size.x), double(c->size.y));
-        const Vec2 mouse = vec2(ImGui::GetIO().MousePos);
+        const Vec2 mouse = sceneInput_.mouse;
         dl.text(Vec2(mouse.x + 16.0f, mouse.y - 24.0f), Color::rgba8(255, 255, 255, 235), text);
     }
 }

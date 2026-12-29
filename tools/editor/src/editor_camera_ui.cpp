@@ -360,7 +360,6 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         v.drag = Drag::None;
         return false;
     }
-    const ImGuiIO& io = ImGui::GetIO();
     const bool inText = typing();
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     const bool toolDrag =
@@ -371,7 +370,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const bool flat = scene_is_2d();
 
     // Every right click starts over, wherever it was: the menu of the viewport asks whether this one moved the camera.
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) v.usedRight = false;
+    if (sceneInput_.clicked[1]) v.usedRight = false;
 
     // `over`: the mouse is on the picture, a text field with the focus or not (`hovered` is false while one has it).
     if (v.drag == Drag::None && over && !popup && !toolDrag) {
@@ -380,24 +379,24 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                                  spline_tool_active() || level_tool_active();
         Drag start = Drag::None;
         int button = 0;
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        if (sceneInput_.clicked[1]) {
             start = Drag::Look;
-            button = ImGuiMouseButton_Right;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+            button = 1;
+        } else if (sceneInput_.clicked[2]) {
             start = Drag::Pan;
-            button = ImGuiMouseButton_Middle;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            if (ImGui::IsKeyDown(ImGuiKey_Space) && !inText)  // a space typed into a field is text
+            button = 2;
+        } else if (sceneInput_.clicked[0]) {
+            if (sceneInput_.key_down(toolui::UiKey::Space) && !inText)  // a space typed into a field is text
                 start = Drag::Pan;
-            else if (io.KeyAlt && !toolUsesAlt)
+            else if (sceneInput_.alt && !toolUsesAlt)
                 start = flat ? Drag::Pan : Drag::Orbit;
-            button = ImGuiMouseButton_Left;
+            button = 0;
         }
         if (start != Drag::None) {
             v.drag = start;
             v.button = button;
-            v.pressX = io.MousePos.x;
-            v.pressY = io.MousePos.y;
+            v.pressX = sceneInput_.mouse.x;
+            v.pressY = sceneInput_.mouse.y;
             v.moved = false;
             // The keys are the camera's from here on: a text field lets go of them.
             ImGui::ClearActiveID();
@@ -407,31 +406,31 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
 
     const bool owns = v.drag != Drag::None;
     if (owns) {
-        if (!ImGui::IsMouseDown(v.button)) {
+        if (!sceneInput_.down[std::size_t(v.button)]) {
             v.drag = Drag::None;
             view_camera_save();
             view_camera_rest();
         } else {
-            const float fromPress = std::hypot(io.MousePos.x - v.pressX, io.MousePos.y - v.pressY);
-            ImVec2 delta = io.MouseDelta;
+            const float fromPress = std::hypot(sceneInput_.mouse.x - v.pressX, sceneInput_.mouse.y - v.pressY);
+            Vec2 delta = sceneInput_.delta;
             if (!v.moved && fromPress >= kDragPixels) {
                 v.moved = true;
-                delta = ImVec2(io.MousePos.x - v.pressX, io.MousePos.y - v.pressY);
+                delta = Vec2(sceneInput_.mouse.x - v.pressX, sceneInput_.mouse.y - v.pressY);
             }
             if (v.drag == Drag::Look && !inText && !popup) {
-                auto key = [](ImGuiKey k) { return ImGui::IsKeyDown(k) ? 1.0f : 0.0f; };
-                const float ahead = key(ImGuiKey_W) - key(ImGuiKey_S);
-                const float side = key(ImGuiKey_D) - key(ImGuiKey_A);
-                const float rise = key(ImGuiKey_E) - key(ImGuiKey_Q);
+                auto key = [this](toolui::UiKey k) { return sceneInput_.key_down(k) ? 1.0f : 0.0f; };
+                const float ahead = key(toolui::UiKey::W) - key(toolui::UiKey::S);
+                const float side = key(toolui::UiKey::D) - key(toolui::UiKey::A);
+                const float rise = key(toolui::UiKey::E) - key(toolui::UiKey::Q);
                 if (ahead != 0.0f || side != 0.0f || rise != 0.0f) {
                     view_camera_begin_gesture(r);
                     v.usedRight = true;
                     if (flat && v.camera.orthographic) {
                         // A 2D view flies flat: the keys move across the picture, at a picture and a half a second.
-                        const float px = 1.5f * size.y * std::min(io.DeltaTime, 0.25f) * (io.KeyShift ? 4.0f : 1.0f);
+                        const float px = 1.5f * size.y * std::min(sceneInput_.dt, 0.25f) * (sceneInput_.shift ? 4.0f : 1.0f);
                         v.camera.pan(-side * px, std::clamp(ahead + rise, -1.0f, 1.0f) * px, size.y);
                     } else {
-                        v.camera.fly(ahead, side, rise, io.DeltaTime, io.KeyShift);
+                        v.camera.fly(ahead, side, rise, sceneInput_.dt, sceneInput_.shift);
                     }
                     view_camera_touched();
                 }
@@ -458,26 +457,26 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     }
 
     // The wheel and the trackpad's two fingers.
-    if (hovered && !popup && !toolDrag && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f) && size.x >= 1.0f &&
+    if (hovered && !popup && !toolDrag && (sceneInput_.wheel != 0.0f || sceneInput_.wheelH != 0.0f) && size.x >= 1.0f &&
         size.y >= 1.0f) {
         if (v.drag == Drag::Look) {
-            v.camera.change_speed(io.MouseWheel);
+            v.camera.change_speed(sceneInput_.wheel);
             v.usedRight = true;
             view_camera_touched();
-        } else if (v.trackpad && !io.KeyCtrl && !io.KeySuper) {
+        } else if (v.trackpad && !sceneInput_.ctrl && !sceneInput_.super) {
             view_camera_begin_gesture(r);
-            v.camera.pan(io.MouseWheelH * 30.0f, io.MouseWheel * 30.0f, size.y);
+            v.camera.pan(sceneInput_.wheelH * 30.0f, sceneInput_.wheel * 30.0f, size.y);
             view_camera_touched();
-        } else if (io.MouseWheel != 0.0f) {
+        } else if (sceneInput_.wheel != 0.0f) {
             view_camera_begin_gesture(r);
-            v.camera.zoom_at(io.MouseWheel, (io.MousePos.x - imgMin.x) / size.x * 2.0f - 1.0f,
-                             1.0f - (io.MousePos.y - imgMin.y) / size.y * 2.0f, size.x / size.y);
+            v.camera.zoom_at(sceneInput_.wheel, (sceneInput_.mouse.x - imgMin.x) / size.x * 2.0f - 1.0f,
+                             1.0f - (sceneInput_.mouse.y - imgMin.y) / size.y * 2.0f, size.x / size.y);
             view_camera_touched();
         }
     }
 
-    if ((hovered || vpFocused_) && !inText && !popup && !toolDrag && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
-        !io.KeyShift && v.drag == Drag::None && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+    if ((hovered || vpFocused_) && !inText && !popup && !toolDrag && !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super &&
+        !sceneInput_.shift && v.drag == Drag::None && sceneInput_.pressed(toolui::UiKey::F)) {
         view_camera_frame(true);
         view_camera_save();
         view_camera_rest();

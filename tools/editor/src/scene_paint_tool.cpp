@@ -338,9 +338,8 @@ bool Editor::scene_paint_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
     const ModelPaintSession* session = t.session();
     if (!s.ready || !session || session->path() != s.doc || !w.active_in_hierarchy(e)) return false;
 
-    const ImGuiIO& io = ImGui::GetIO();
     const ViewMap map{&r, imgMin, size};
-    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(vec2(io.MousePos))));
+    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(sceneInput_.mouse)));
     if (!mask.draws(w, e)) return false;  // the camera of the viewport does not draw it
     s.place = PaintPlacement::of(w.world_matrix(e), session->origin_offset());
 
@@ -379,12 +378,12 @@ bool Editor::scene_paint_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
         return mine->hit;
     };
 
-    const bool over = hovered && hit_at(io.MousePos.x, io.MousePos.y).has_value();
+    const bool over = hovered && hit_at(sceneInput_.mouse.x, sceneInput_.mouse.y).has_value();
     s.behind = behind;
-    bool pressed = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    bool pressed = hovered && sceneInput_.clicked[0];
     if (pressed && !over) {
         // a press beside the model may be dragged onto it; a press on another entity selects that one
-        const Entity other = pick_at(map.design(vec2(io.MousePos)));
+        const Entity other = pick_at(map.design(sceneInput_.mouse));
         pressed = other.is_null() || other == e;
     }
     model_paint_stroke_input(hit_at, pressed, hovered || t.stroking());
@@ -403,7 +402,7 @@ void Editor::scene_paint_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 s
         y = screen.y;
         return true;
     };
-    model_paint_draw_brush(project, imgMin.x, imgMin.y);
+    model_paint_draw_brush(dl, project, imgMin);
 }
 
 }  // namespace fa::editor

@@ -51,17 +51,16 @@ bool Editor::voxel_tool_active() { return voxel_.toolMode != VoxelToolMode::Off 
 void Editor::voxel_tool_keys() {
     VoxelUi& u = voxel_;
     if (!voxel_tool_available() || u.tool.active()) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
-    static const ImGuiKey modeKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5};
+    if (!(vpHovered_ || vpFocused_) || typing() || sceneInput_.ctrl || sceneInput_.alt || sceneInput_.super) return;
+    static const toolui::UiKey modeKeys[] = {toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3, toolui::UiKey::Num4, toolui::UiKey::Num5};
     for (int i = 0; i < 5; ++i)
-        if (ImGui::IsKeyPressed(modeKeys[i], false)) {
+        if (sceneInput_.pressed(modeKeys[i])) {
             u.toolMode = voxel_tool_mode_for_key(i + 1);
             u.toolStatus.clear();
         }
     const int last = std::min(255, voxel_palette_count(*u.doc));
-    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
-    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
+    if (sceneInput_.pressed(toolui::UiKey::LeftBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
+    if (sceneInput_.pressed(toolui::UiKey::RightBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
 }
 
 void Editor::voxel_tool_refresh() {
@@ -177,22 +176,19 @@ bool Editor::voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
         u.hasPick = false;
         return false;
     }
-    ImGuiIO& io = ImGui::GetIO();
     voxel_tool_refresh();
     const ViewMap map{&r, imgMin, size};
 
     // Esc takes a stroke back (the mode keys are voxel_tool_keys, which also runs while the mode is Off).
     const bool keys = (vpHovered_ || vpFocused_) && !typing();
-    if (keys) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && u.tool.active()) {
-            voxel_tool_cancel();
-            return true;
-        }
+    if (u.tool.active() && (sceneInput_.abandoned || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        voxel_tool_cancel();
+        return true;
     }
 
-    const bool opposite = io.KeyShift && voxel_tool_has_opposite(u.toolMode);
+    const bool opposite = sceneInput_.shift && voxel_tool_has_opposite(u.toolMode);
     Vec3 o, d;
-    r.view_screen_ray(map.design(vec2(io.MousePos)), o, d);
+    r.view_screen_ray(map.design(sceneInput_.mouse), o, d);
     u.hasPick = hovered || u.tool.active();
     if (u.hasPick) {
         u.pick = voxel_tool_pick(o, d);
@@ -203,12 +199,12 @@ bool Editor::voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
     }
 
     if (u.tool.active()) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             voxel_tool_release();
             return true;
         }
         // The mouse can move a long way in one frame: rays are cast along its path so the stroke leaves no holes.
-        const float dx = io.MousePos.x - u.lastMouseX, dy = io.MousePos.y - u.lastMouseY;
+        const float dx = sceneInput_.mouse.x - u.lastMouseX, dy = sceneInput_.mouse.y - u.lastMouseY;
         const int steps = std::clamp(int(std::ceil(std::hypot(dx, dy) / kDragStepPx)), 1, kMaxDragSteps);
         for (int i = 1; i <= steps; ++i) {
             const float t = float(i) / float(steps);
@@ -216,12 +212,12 @@ bool Editor::voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
             r.view_screen_ray(map.design(Vec2(u.lastMouseX + dx * t, u.lastMouseY + dy * t)), so, sd);
             voxel_tool_drag(so, sd);
         }
-        u.lastMouseX = io.MousePos.x;
-        u.lastMouseY = io.MousePos.y;
+        u.lastMouseX = sceneInput_.mouse.x;
+        u.lastMouseY = sceneInput_.mouse.y;
         return true;
     }
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (io.KeyAlt) {  // the eyedropper: the colour of the voxel under the mouse becomes the selected palette entry
+    if (hovered && sceneInput_.clicked[0]) {
+        if (sceneInput_.alt) {  // the eyedropper: the colour of the voxel under the mouse becomes the selected palette entry
             if (u.pick.valid && !u.pick.ground) {
                 const std::uint8_t v = u.preview.visible.get(u.pick.cell.x, u.pick.cell.y, u.pick.cell.z);
                 if (v != 0) u.sel.color = int(v);
@@ -229,8 +225,8 @@ bool Editor::voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
             return true;
         }
         voxel_tool_press(o, d, opposite);
-        u.lastMouseX = io.MousePos.x;
-        u.lastMouseY = io.MousePos.y;
+        u.lastMouseX = sceneInput_.mouse.x;
+        u.lastMouseY = sceneInput_.mouse.y;
         return true;
     }
     return false;
@@ -317,7 +313,7 @@ void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
     if (voxel_tool_active()) {
         const VoxelToolStroke& s = u.tool;
         const VoxelToolMode mode = s.active() ? s.mode() : u.toolMode;
-        const bool opp = s.active() ? s.opposite() : (ImGui::GetIO().KeyShift && voxel_tool_has_opposite(mode));
+        const bool opp = s.active() ? s.opposite() : (sceneInput_.shift && voxel_tool_has_opposite(mode));
         const bool fills = voxel_tool_fills(mode, opp);
         const Color col = fills ? Color::rgba8(110, 235, 110, 255)
                                 : (mode == VoxelToolMode::Paint     ? Color::rgba8(90, 190, 255, 255)
@@ -340,7 +336,7 @@ void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
             cube(lo, hi, col, 1.6f);
             char text[96];
             std::snprintf(text, sizeof text, "%d x %d x %d", hi.x - lo.x + 1, hi.y - lo.y + 1, hi.z - lo.z + 1);
-            const Vec2 mp = vec2(ImGui::GetIO().MousePos);
+            const Vec2 mp = sceneInput_.mouse;
             dl.text(Vec2(mp.x + 14, mp.y + 14), col, text);
         } else if (u.hasPick && u.hasTarget && !s.active()) {
             cube(u.target, u.target, col, 1.6f);
@@ -367,7 +363,7 @@ void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
             char text[96];
             std::snprintf(text, sizeof text, "%s  x %d  y %d  z %d%s", voxel_tool_mode_name(mode), u.target.x,
                           u.target.y, u.target.z, u.pick.ground ? "  (ground)" : "");
-            const Vec2 mp = vec2(ImGui::GetIO().MousePos);
+            const Vec2 mp = sceneInput_.mouse;
             dl.text(Vec2(mp.x + 14, mp.y + 14), col, text);
         }
         if (!u.toolStatus.empty())

@@ -41,6 +41,7 @@
 #include "fa/ai/session.h"
 #include "project_wall.h"
 #include "scene_overlay.h"
+#include "scene_input.h"
 #include "scene_world_layer.h"
 #include "shell.h"
 #include "fa/core/asset_manifest.h"
@@ -1382,7 +1383,7 @@ public:
     // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
     // `watching` = the cursor is over it (or a drag that began there goes on).
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
-    void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
+    void model_paint_draw_brush(SceneOverlay& dl, const PaintToScreen& project, Vec2 p0);  // ring, stencil; the note at p0
     void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
     // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity,
     // armed in its Model paint section.
@@ -2125,7 +2126,10 @@ public:
     std::shared_ptr<toolui::Canvas> sceneCanvas_ = std::make_shared<toolui::Canvas>();
     SceneOverlay overlay_;
     SceneWorldLayer worldLayer_;       // the outlines of the whole world's colliders, kept between frames
-    std::vector<Entity> dragScratch_;  // what the gizmo drag moves, of this frame
+    std::vector<Entity> dragScratch_;
+    SceneInput sceneInput_;  // what the tools of the scene read of the pointer and the keyboard
+    void give_up_scene_drags();  // every drag and stroke over the scene, leaving the scene as before it
+    bool sceneDialog_ = false, scenePlaying_ = false;  // as of the last frame: opening one gives a drag up  // what the gizmo drag moves, of this frame
     void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
@@ -2650,7 +2654,7 @@ public:
     // far enough, in panel pixels.
     struct Marquee {
         bool pending = false, active = false;
-        ImVec2 start{0, 0}, now{0, 0};
+        Vec2 start{0, 0}, now{0, 0};
         SelectMods mods;
     } marquee_;
     // The entities whose outline the rectangle (design pixels) covers, in scene order (viewport.cpp).

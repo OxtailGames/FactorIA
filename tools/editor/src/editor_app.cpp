@@ -1910,6 +1910,15 @@ void Editor::on_frame(double dt) {
 
     const int fbW = sapp_width(), fbH = sapp_height();
     const auto interfaceStart = std::chrono::steady_clock::now();
+    // A dialog that opens and Play that starts take a drag over the scene away.
+    const bool dialog = ImGui::GetTopMostPopupModal() != nullptr ||
+                        (shell_ && shell_->ui().blocking_modal(0) != toolui::kNoNode);
+    const bool playing = play_ == PlayState::Playing;
+    if ((dialog && !sceneDialog_) || (playing && !scenePlaying_)) sceneInput_.abandon();
+    sceneDialog_ = dialog;
+    scenePlaying_ = playing;
+    sceneInput_.next(float(step.ui));
+    if (sceneInput_.pending()) wake_in(0.0, "scene");
     ui::new_frame(fbW, fbH, step.ui, dpi_, shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt);
     ++uiFrame_;
     free_retired_textures();
@@ -2426,6 +2435,7 @@ void Editor::play() {
     }
     if (play_ == PlayState::Edit) {
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
+        give_up_scene_drags();  // before the snapshot: a drag in the middle is not what Play starts from
         fx_preview_stop();
         timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
         tod_close();        // the game runs its own clock: the Time of day preview ends
