@@ -2766,26 +2766,27 @@ void Editor::step_history(bool forward) {
         Apply apply;
     };
     static const Special kSpecials[] = {
-        {"$clip", &Editor::anim_apply_clip_undo},            // anim_panel.cpp
-        {"$clip3d", &Editor::anim3d_apply_undo},             // anim3d_editor.cpp
-        {"$rig2d", &Editor::rig2d_apply_undo},               // bone_autorig.cpp
-        {"$kit", &Editor::kit_apply_undo},                   // dressup_edit.cpp
-        {"$image", &Editor::image_apply_undo},               // image_editor.cpp
-        {"$vector", &Editor::vector_apply_undo},             // vector_editor.cpp
-        {"$sound", &Editor::sound_apply_undo},               // sound_editor.cpp
-        {"$particle", &Editor::particle_apply_undo},         // particle_editor.cpp
-        {"$graph", &Editor::graph_apply_undo},               // material_graph_editor.cpp
-        {"$music", &Editor::music_apply_undo},               // music_editor.cpp
-        {"$modeler", &Editor::modeler_apply_undo},           // modeler_editor.cpp
-        {"$modelpaint", &Editor::model_paint_apply_undo},    // model_paint_panel.cpp
-        {"$timeline", &Editor::timeline_apply_undo},         // timeline_panel.cpp
-        {"$table", &Editor::table_apply_undo},               // table_editor.cpp
-        {"$dialogue", &Editor::dialogue_apply_undo},         // dialogue_editor.cpp
-        {"$worldmap", &Editor::worldmap_apply_undo},         // world_map_panel.cpp
-        {"$voxel", &Editor::voxel_apply_undo},               // voxel_panel.cpp
-        {"$level", &Editor::level_apply_undo},               // level_panel.cpp
-        {"$animgraph", &Editor::anim_graph_apply_undo},      // anim_graph_panel.cpp
-        {"$windowFiles", &Editor::window_files_apply_undo},  // project_windows.cpp
+        {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
+        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_editor.cpp
+        {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
+        {"$kit", &Editor::kit_apply_undo},                 // dressup_edit.cpp
+        {"$image", &Editor::image_apply_undo},             // image_editor.cpp
+        {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
+        {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
+        {"$particle", &Editor::particle_apply_undo},       // particle_editor.cpp
+        {"$graph", &Editor::graph_apply_undo},             // material_graph_editor.cpp
+        {"$music", &Editor::music_apply_undo},             // music_editor.cpp
+        {"$modeler", &Editor::modeler_apply_undo},         // modeler_editor.cpp
+        {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
+        {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
+        {"$table", &Editor::table_apply_undo},             // table_editor.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_editor.cpp
+        {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
+        {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
+        {"$level", &Editor::level_apply_undo},             // level_panel.cpp
+        {"$animgraph", &Editor::anim_graph_apply_undo},    // anim_graph_panel.cpp
+        // The files a project's window wrote (project_windows.cpp).
+        {"$windowFiles", &Editor::window_files_apply_undo},
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
