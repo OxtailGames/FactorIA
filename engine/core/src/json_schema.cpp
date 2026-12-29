@@ -128,6 +128,19 @@ const Json* resolve_ref(const Ctx& ctx, const Json& schema) {
 void validate_at(Ctx& ctx, const Json& schemaIn, const Json& value, const std::string& ptr,
                  std::vector<SchemaError>& errors);
 
+// The characters (code points) of a UTF-8 text: what "maxLength" counts.
+std::size_t code_points(const std::string& s) {
+    return static_cast<std::size_t>(
+        std::count_if(s.begin(), s.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0u) != 0x80u; }));
+}
+
+// "multipleOf": `v` over `step` is a whole number, up to what a double keeps of the two.
+bool is_multiple(double v, double step) {
+    const double q = v / step;
+    if (!std::isfinite(q)) return false;
+    return std::fabs(q - std::round(q)) <= 1e-9 * std::max(1.0, std::fabs(q));
+}
+
 void add(std::vector<SchemaError>& errors, const std::string& ptr, std::string message, std::string hint = {}) {
     errors.push_back({ptr, std::move(message), std::move(hint)});
 }
@@ -298,6 +311,10 @@ void validate_at(Ctx& ctx, const Json& schemaIn, const Json& value, const std::s
         if (auto it = schema.find("maximum"); it != schema.end() && it->is_number() && v > it->get<double>())
             add(errors, ptr, "value " + value.dump() + " is above the maximum " + it->dump(),
                 "Use a value <= " + it->dump() + ".");
+        if (auto it = schema.find("multipleOf");
+            it != schema.end() && it->is_number() && it->get<double>() > 0.0 && !is_multiple(v, it->get<double>()))
+            add(errors, ptr, "value " + value.dump() + " is not a multiple of " + it->dump(),
+                "Use a multiple of " + it->dump() + ".");
     }
 
     if (value.is_string()) {
@@ -306,6 +323,10 @@ void validate_at(Ctx& ctx, const Json& schemaIn, const Json& value, const std::s
             it != schema.end() && it->is_number_unsigned() && s.size() < it->get<std::size_t>())
             add(errors, ptr, "string is too short (minimum length " + it->dump() + ")",
                 "Provide at least " + it->dump() + " characters.");
+        if (auto it = schema.find("maxLength");
+            it != schema.end() && it->is_number_unsigned() && code_points(s) > it->get<std::size_t>())
+            add(errors, ptr, "string is too long (maximum length " + it->dump() + ")",
+                "Use at most " + it->dump() + " characters.");
         if (auto it = schema.find("pattern"); it != schema.end() && it->is_string()) {
             const std::string& pattern = it->get_ref<const std::string&>();
             if (auto re = compiled_pattern(pattern)) {
@@ -465,8 +486,11 @@ struct Body {
     bool hasMinimum = false, hasMaximum = false;
     double minimum = 0, maximum = 0;
     Json minimumJson, maximumJson;  // dumped into the message as the schema wrote them (5 or 5.0)
-    bool hasMinLength = false, hasMinItems = false, hasMaxItems = false;
-    std::size_t minLength = 0, minItems = 0, maxItems = 0;
+    bool hasMinLength = false, hasMaxLength = false, hasMinItems = false, hasMaxItems = false;
+    std::size_t minLength = 0, maxLength = 0, minItems = 0, maxItems = 0;
+    bool hasMultipleOf = false;
+    double multipleOf = 0;
+    Json multipleOfJson;
     bool hasPattern = false;
     std::string pattern;
     std::shared_ptr<const std::regex> regex;  // null: the pattern does not compile
@@ -593,6 +617,15 @@ private:
         if (auto it = j.find("minLength"); it != j.end() && it->is_number_unsigned()) {
             b.hasMinLength = true;
             b.minLength = it->get<std::size_t>();
+        }
+        if (auto it = j.find("maxLength"); it != j.end() && it->is_number_unsigned()) {
+            b.hasMaxLength = true;
+            b.maxLength = it->get<std::size_t>();
+        }
+        if (auto it = j.find("multipleOf"); it != j.end() && it->is_number() && it->get<double>() > 0.0) {
+            b.hasMultipleOf = true;
+            b.multipleOf = it->get<double>();
+            b.multipleOfJson = *it;
         }
         if (auto it = j.find("pattern"); it != j.end() && it->is_string()) {
             b.hasPattern = true;
@@ -868,6 +901,9 @@ void cvalidate(VCtx& ctx, const Node& node, const Json& value, const Path* path,
         if (b.hasMaximum && v > b.maximum)
             add(errors, path, "value " + value.dump() + " is above the maximum " + b.maximumJson.dump(),
                 "Use a value <= " + b.maximumJson.dump() + ".");
+        if (b.hasMultipleOf && !is_multiple(v, b.multipleOf))
+            add(errors, path, "value " + value.dump() + " is not a multiple of " + b.multipleOfJson.dump(),
+                "Use a multiple of " + b.multipleOfJson.dump() + ".");
     }
 
     if (value.is_string()) {
@@ -875,6 +911,9 @@ void cvalidate(VCtx& ctx, const Node& node, const Json& value, const Path* path,
         if (b.hasMinLength && s.size() < b.minLength)
             add(errors, path, "string is too short (minimum length " + std::to_string(b.minLength) + ")",
                 "Provide at least " + std::to_string(b.minLength) + " characters.");
+        if (b.hasMaxLength && code_points(s) > b.maxLength)
+            add(errors, path, "string is too long (maximum length " + std::to_string(b.maxLength) + ")",
+                "Use at most " + std::to_string(b.maxLength) + " characters.");
         if (b.hasPattern) {
             if (b.regex) {
                 // std::regex_search can throw regex_error (error_complexity / error_stack) on a long value; validation runs

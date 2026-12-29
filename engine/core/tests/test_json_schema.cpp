@@ -86,6 +86,19 @@ TEST_CASE("schema: enum, const, pattern, length") {
     CHECK(!check(R"({"type":"string","minLength":3})", "\"ab\"").empty());
 }
 
+TEST_CASE("schema: maxLength counts characters and multipleOf takes what a double keeps") {
+    const char* s = R"({"type":"object","properties":{"name":{"type":"string","maxLength":3},
+        "cents":{"type":"number","multipleOf":0.01},"even":{"type":"integer","multipleOf":2}}})";
+    CHECK(check(s, "{\"name\":\"a\\u00f1\\u00e9\",\"cents\":0.29,\"even\":-4}").empty());
+    const auto e = check(s, R"({"name":"abcd","cents":0.005,"even":3})");
+    REQUIRE(e.size() == 3);
+    CHECK(e[0].pointer == "/name");
+    CHECK(e[0].message.find("too long (maximum length 3)") != std::string::npos);
+    CHECK(e[1].pointer == "/cents");
+    CHECK(e[1].message.find("not a multiple of 0.01") != std::string::npos);
+    CHECK(e[2].pointer == "/even");
+}
+
 TEST_CASE("schema: anyOf / oneOf") {
     const char* color = R"({"anyOf":[{"type":"array","items":{"type":"number"},"minItems":3},{"type":"string"}]})";
     CHECK(check(color, "[1,0,0]").empty());
