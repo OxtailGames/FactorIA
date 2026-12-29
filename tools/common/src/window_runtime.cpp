@@ -913,7 +913,8 @@ struct WindowRuntime::Shared {
 
     std::optional<WindowFault> apply_context(const Json& context) {
         if (!context.is_object()) return std::nullopt;
-        for (const char* name : {"component", "values", "mixed", "ids", "schema", "entities", "brush", "stroke"})
+        for (const char* name :
+             {"component", "values", "mixed", "ids", "schema", "entities", "brush", "stroke", "flat", "playing"})
             if (const auto it = context.find(name); it != context.end())
                 if (auto f = give(name, *it)) return f;
         if (const auto it = context.find("seq"); it != context.end() && it->is_number_unsigned())

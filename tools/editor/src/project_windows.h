@@ -170,6 +170,33 @@ public:
     bool declare_close_ask();  // a tab with changes is being closed
     const FileTab* tab_of(std::string_view file) const;
 
+    // ---- all of the project's extensions (project_list.cpp, docs/EXTENDING_EDITOR.md, "The list, and two for one")
+    struct Listed {
+        std::string id, path, title;  // "windows/course", "tools/windows/course.js"
+        std::string state;            // "on", "off", "failed", "untrusted", "needsAllow", "replaced"
+        std::string problem;          // of "failed"
+        SourceKind kind = SourceKind::Window;
+        std::vector<std::string> targets, rights;  // what it is for, and what its file asks to do
+    };
+    // Two files for one thing. `group` and `key` are those of factoria.json editor.chosenExtensions.
+    struct Conflict {
+        std::string group, key, used;
+        std::vector<std::string> names;  // the files, by name
+        bool chosen = false;             // `used` is what factoria.json names
+    };
+    std::vector<Listed> listed() const;
+    std::vector<Conflict> conflicts() const;  // among the files that are on
+    bool verified() const;                    // the project is known to be trusted
+    // Another one when what listed() says may have changed.
+    std::uint64_t list_revision() const { return extensionsRevision_; }
+    // What this person turned off, kept in the editor's settings, not in the project.
+    bool off(std::string_view id) const;
+    std::string set_off(const std::string& id, bool off);  // why not, "": done
+    // Writes the choice to factoria.json; false: it was not (and a message says why).
+    bool choose(const std::string& group, const std::string& key, const std::string& name);
+    void reload_file(const std::string& id);    // read again and run from the start
+    void open_source(const std::string& path);  // in the person's text editor; an agent gets nothing opened
+
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
@@ -198,12 +225,13 @@ private:
     struct Found {
         std::vector<File> windows, extensions;      // the ids of the latter are "inspector/<name>", "actions/<name>"
         std::vector<File> editors;                  // "editors/<name>"
-        std::map<std::string, std::string> chosen;  // factoria.json editor.inspectorControls: target -> file name
+        std::map<std::string, std::string> chosen;  // factoria.json editor.chosenExtensions: "group/key" -> file name
     };
     // The actions offered in one place, worked out when what `key` stands for changed.
     struct Offered {
         std::uint64_t key = 0;
         std::vector<std::string> ids;
+        std::map<std::string, std::vector<std::string>> rivals;  // by id: the names of others with its title, to choose
     };
     // One control as it is shown: a file for one component (or a field of it). It keeps its runtime while the selection
     // moves between entities that have the component.
@@ -345,8 +373,18 @@ private:
     void control_context(ControlSurface& surface, InspectorBlock& block, Window& w);
     Window& control_for(const std::string& component, const std::string& target, bool script,
                         const std::vector<const File*>& files);
-    void declare_choice(const std::string& target, const std::vector<const File*>& files);  // two files for one
-    void choose_control(const std::string& target, const std::string& name);
+    // project_list.cpp
+    // The file among `names` (sorted) that answers `key`: the one factoria.json names, or the first.
+    std::string winner(std::string_view group, std::string_view key, const std::vector<std::string>& names) const;
+    bool choice_made(std::string_view group, std::string_view key, const std::vector<std::string>& names) const;
+    // In the place where it is seen: which is used and a "Use <name>" button for each other, while none is chosen.
+    void declare_choice(const std::string& group, const std::string& key, const std::vector<std::string>& names,
+                        const toolui::Text& says);
+    static std::string title_key(const File& file);  // what two actions or two drawings may not share
+    bool usable(const File& file) const;             // it loads, and it is not turned off
+    // The names of the usable scene files, actions or editors that answer `key` (a title, an ending).
+    std::vector<std::string> claimants(std::string_view group, std::string_view key) const;
+    void reconcile();  // what was turned off, asked to reload or chosen: at the start of a frame
     // project_actions.cpp
     const std::vector<std::string>& offered(std::string_view where, const ActionTarget& target);
     std::string action_title(const Window& w) const;
@@ -358,7 +396,6 @@ private:
     void start(Window& w);
     void close(Window& w);
     void log_mistakes(Window& w);
-    bool verified() const;           // the project is known to be trusted
     std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
     bool needs_allow(const Window& w) const;
@@ -386,11 +423,15 @@ private:
     std::string kindsKey_;                                 // of what they say
     std::uint64_t tabIds_ = 0;
     std::map<std::string, std::string> kindProblems_;  // of an editor whose ending is taken, by File::id
+    std::map<std::string, std::vector<std::string>> claimed_;  // the endings each editor opens, by File::id
+    std::vector<std::pair<std::string, std::string>> reopen_;  // {tab, editor}: another editor was chosen for it
     std::vector<std::string> closing_;                 // tabs that go at the next frame
     std::string askClose_;                             // the tab whose close is being asked, "": none
     std::set<std::string, std::less<>> unsaved_;       // the files with changes
     std::uint64_t unsavedRevision_ = 1;
-    std::map<std::string, std::string> chosen_;            // editor.inspectorControls
+    std::map<std::string, std::string> chosen_;            // editor.chosenExtensions, "group/key" -> name
+    bool reconcile_ = false;
+    std::vector<std::string> reload_;  // the ids of Listed to run again
     std::map<std::string, Offered, std::less<>> offered_;  // by `where`
     std::set<std::string> ask_;                            // actions that ran and ask for more than an agent gets
     std::uint64_t extensionsRevision_ = 0;                 // another one when a control or an action changed

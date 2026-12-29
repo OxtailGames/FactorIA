@@ -166,12 +166,40 @@
       "description": "Settings of the editor that travel with the project. An exported game does not read them.",
       "additionalProperties": false,
       "properties": {
-        "inspectorControls": {
+        "chosenExtensions": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Which file of tools/inspector draws a component, a field, a script or a property when two name it: {\"Health\": \"dial\", \"scripts/enemy.js#patrol\": \"route\"}. The keys are what `for` names, the values the file's name without .js; with no entry the first by name is used. docs/EXTENDING_EDITOR.md."
+          "additionalProperties": false,
+          "description": "Which file of tools/ answers what two of them have, by the file's name without .js; with no entry the first by name is used. The editor writes it when a \"Use <name>\" button is pressed. docs/EXTENDING_EDITOR.md.",
+          "properties": {
+            "inspector": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "From a text of `for` (a component, a field, a script, a property) to a file of tools/inspector, such as {\"scripts/enemy.js#patrol\": \"route\"}."
+            },
+            "actions": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "From a title to a file of tools/actions, such as {\"Polish\": \"polish\"}."
+            },
+            "scene": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "From a title to a file of tools/scene, such as {\"Reach\": \"reach\"}."
+            },
+            "editors": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "From an ending to a file of tools/editors, such as {\".recipe.json\": \"recipes\"}."
+            }
+          }
         }
       }
     },

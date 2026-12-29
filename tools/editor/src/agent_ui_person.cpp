@@ -417,6 +417,13 @@ constexpr Rule kRules[] = {
     {"spl:*", nullptr},
     {"spl:delete", nullptr},
     {"sset:*", nullptr},
+    // Settings > Editor extensions. Turning one off or on writes the person's settings; choosing between two writes
+    // factoria.json, which the press itself checks.
+    {"xfiles:**", nullptr},
+    {"xfiles:open:**", kProgram},
+    {"xfiles:off:**", nullptr, kAnywhere},
+    {"xfiles:on:**", nullptr, kAnywhere},
+    {"action-use:*", nullptr},
     {"switch:*", nullptr},
     {"switch:discard", kDiscard},
     {"switch:save-setup", kAiSetup},

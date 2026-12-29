@@ -1107,7 +1107,7 @@ bool AgentUi::advance_screenshot(Job& job) {
     return true;
 }
 
-void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
+void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui, Editor* editor) {
     auto add = [&](const char* name, bool readOnly, const char* summary, const char* description, const char* schema) {
         CommandInfo info;
         info.name = name;
@@ -1194,6 +1194,7 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
                                             {"editor.ui.type", act},
                                             {"editor.ui.set", act},
                                             {"editor.ui.wait", look}});
+    register_editor_extensions_command(registry, editor);
 }
 
 }  // namespace fa::editor

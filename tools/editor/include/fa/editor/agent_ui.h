@@ -26,6 +26,8 @@ class Ui;
 
 namespace fa::editor {
 
+class Editor;
+
 // A widget of a panel still drawn with ImGui, as the panel recorded it in the last frame. Pixels of the framebuffer.
 struct PanelWidget {
     std::string panel;  // the shell's panel id ("inspector"), or the window's title
@@ -165,8 +167,10 @@ private:
     std::vector<std::unique_ptr<Job>> others_;  // list, wait, screenshot
 };
 
-// Registers editor.ui.list, press, type, set, wait and screenshot with their capabilities. `ui` null: they are
-// described but refuse to run (there is no window).
-void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui);
+// Registers editor.ui.list, press, type, set, wait and screenshot, and editor.extensions, with their capabilities.
+// `ui` and `editor` null: they are described but refuse to run (there is no window).
+void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui, Editor* editor = nullptr);
+// editor.extensions (project_list.cpp).
+void register_editor_extensions_command(CommandRegistry& registry, Editor* editor);
 
 }  // namespace fa::editor

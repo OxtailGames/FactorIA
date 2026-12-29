@@ -110,8 +110,8 @@ std::string missing_script(const stdfs::path& root, const std::string& script) {
     return out;
 }
 
-// factoria.json editor.inspectorControls: which file answers a `for` that two have.
-std::map<std::string, std::string> chosen_controls(const stdfs::path& root) {
+// factoria.json editor.chosenExtensions: which file answers what two have, by "group/key" (project_list.cpp).
+std::map<std::string, std::string> chosen_extensions(const stdfs::path& root) {
     std::map<std::string, std::string> out;
     bool tooBig = false;
     std::optional<std::string> text = read_bytes_of(root / "factoria.json", std::uintmax_t(4) << 20, tooBig);
@@ -119,9 +119,12 @@ std::map<std::string, std::string> chosen_controls(const stdfs::path& root) {
     const Json project = Json::parse(window_module_text(std::move(*text)), nullptr, false, true);
     if (!project.is_object() || !project.contains("editor") || !project["editor"].is_object()) return out;
     const Json& editor = project["editor"];
-    if (!editor.contains("inspectorControls") || !editor["inspectorControls"].is_object()) return out;
-    for (const auto& item : editor["inspectorControls"].items())
-        if (item.value().is_string()) out.emplace(item.key(), item.value().get<std::string>());
+    if (!editor.contains("chosenExtensions") || !editor["chosenExtensions"].is_object()) return out;
+    for (const auto& group : editor["chosenExtensions"].items())
+        if (group.value().is_object())
+            for (const auto& item : group.value().items())
+                if (item.value().is_string())
+                    out.emplace(group.key() + "/" + item.key(), item.value().get<std::string>());
     return out;
 }
 
@@ -340,8 +343,8 @@ void ProjectWindows::scan() {
             read_folder("scene", SourceKind::Scene, found.extensions);
             std::sort(found.extensions.begin(), found.extensions.end(), by_id);
             if (found.extensions.size() > kMaxWindows) found.extensions.resize(kMaxWindows);
-            if (!found.extensions.empty()) found.chosen = chosen_controls(root);
             read_folder("editors", SourceKind::Editor, found.editors);
+            if (!found.extensions.empty() || !found.editors.empty()) found.chosen = chosen_extensions(root);
             std::sort(found.editors.begin(), found.editors.end(), by_id);
             if (found.editors.size() > kMaxWindows) found.editors.resize(kMaxWindows);
         } catch (const std::exception&) {  // no memory, a folder that went: what was read so far
@@ -684,6 +687,7 @@ void ProjectWindows::frame() {
         scanning_ = false;
         take(job_.take());
     }
+    if (std::exchange(reconcile_, false)) reconcile();
     if (!openSoon_.empty() && editor_.shell_->panels().find(openSoon_)) {  // the window "New window..." made
         editor_.open_panel(openSoon_);
         openSoon_.clear();
@@ -837,6 +841,12 @@ void ProjectWindows::declare(const std::string& id) {
         sentence("missing",
                  toolui::Text::localized(Json{{"en", w.path + " is not there. The window comes back with the file."},
                                               {"es", "No está " + w.path + ". La ventana vuelve con el archivo."}}));
+    } else if (off("windows/" + w.id)) {
+        sentence("off", toolui::Text::localized(Json{{"en", w.path + " is turned off."},
+                                                     {"es", w.path + " está apagada."}}));
+        toolui::ButtonProps on;
+        on.name = words("Turn on", "Encender");
+        if (toolui::button(ui, "turnOn", on).clicked) set_off("windows/" + w.id, false);
     } else {
         if (!w.runtime) start(w);
         if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kStillWorking) {

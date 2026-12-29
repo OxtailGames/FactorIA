@@ -98,10 +98,25 @@ const std::vector<std::string>& ProjectWindows::offered(std::string_view where, 
     out.key = key;
     out.ids.clear();
     for (const auto& [id, file] : extensions_) {
-        if (file.kind != SourceKind::Action || !file.text || !file.problem.empty() || !file.extension) continue;
+        if (file.kind != SourceKind::Action || !usable(file)) continue;
         if (contains(file.extension->where, where) &&
             matches(file.extension->when, target, editor_.play_state() != PlayState::Edit, editor_.world()))
             out.ids.push_back(id);
+    }
+    // Of two with one title offered together, the chosen one, or the first by name.
+    std::map<std::string, std::vector<std::string>> titled;
+    for (const std::string& id : out.ids)
+        titled[title_key(extensions_.find(id)->second)].emplace_back(stem_of_action(id));
+    out.rivals.clear();
+    for (const auto& [title, names] : titled) {
+        if (names.size() < 2) continue;
+        const std::string used = winner("actions", title, names);
+        const bool chosen = choice_made("actions", title, names);
+        for (const std::string& name : names) {
+            if (name == used) continue;
+            std::erase(out.ids, "actions/" + name);
+            if (!chosen) out.rivals["actions/" + used].push_back(name);
+        }
     }
     return out.ids;
 }
@@ -124,13 +139,28 @@ std::vector<menus::Item> ProjectWindows::action_items(std::string_view where, co
             item.reason = std::string(editor_.shell_->strings().resolve(
                 words("The project is not trusted.", "El proyecto no es de confianza.")));
         out.push_back(std::move(item));
+        // Two with its title and none chosen: said under it, with an entry to take each other one instead.
+        const auto& rivals = offered_[std::string(where)].rivals;
+        const auto others = rivals.find(id);
+        if (others == rivals.end()) continue;
+        const std::string title = title_key(extensions_.find(id)->second);
+        for (const std::string& other : others->second) {
+            menus::Item use = menus::action(
+                std::string(editor_.shell_->strings().resolve(toolui::Text::localized(
+                    Json{{"en", "Two called \"" + title + "\": use " + other + ".js"},
+                         {"es", "Dos se llaman «" + title + "»: usar " + other + ".js"}}))),
+                [this, title, other] { choose("actions", title, other); });
+            use.key = use.atName = "action-use:" + other;
+            out.push_back(std::move(use));
+        }
     }
     return out;
 }
 
 void ProjectWindows::run_action(const std::string& id, ActionTarget target) {
     const auto file = extensions_.find(id);
-    if (file == extensions_.end() || !file->second.text || !file->second.problem.empty() || !verified()) return;
+    if (file == extensions_.end() || !file->second.text || !file->second.problem.empty() || !verified() || off(id))
+        return;
     Window& w = windows_[id];
     if (w.id.empty()) {
         w.id = w.file = id;

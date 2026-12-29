@@ -158,15 +158,32 @@ const std::vector<menus::Item>& Editor::view_items() {
         for (const ProjectScene::Entry& entry : drawings->entries()) {
             menus::Item i;
             i.key = entry.id;
-            i.label = entry.title;
+            // Two of one title are told apart by their files.
+            i.label = entry.twin ? entry.title + " (" + entry.name + ".js)" : entry.title;
             i.checked = entry.on;
-            i.enabled = all;
-            if (!all) i.reason = say("editor.view.projectDrawingsOff"_k);
+            i.enabled = all && entry.usedInstead.empty();
+            if (!all)
+                i.reason = say("editor.view.projectDrawingsOff"_k);
+            else if (!entry.usedInstead.empty())
+                i.reason = std::string(words.resolve(toolui::Text::localized(
+                    Json{{"en", entry.usedInstead + ".js has this title and is drawn instead."},
+                         {"es", entry.usedInstead + ".js tiene este título y se dibuja en su lugar."}})));
             i.atName = "menu:project-drawings:" + entry.id;
             i.action = [this, id = entry.id, on = entry.on] {
                 if (projectWindows_) projectWindows_->scene().show(id, !on);
             };
             projectMenu.children.push_back(std::move(i));
+            if (!entry.usedInstead.empty()) {
+                menus::Item use;
+                use.key = "use:" + entry.id;
+                use.label = std::string(words.resolve(toolui::Text::localized(
+                    Json{{"en", "Use " + entry.name + ".js"}, {"es", "Usar " + entry.name + ".js"}})));
+                use.atName = "menu:project-drawings:use:" + entry.id;
+                use.action = [this, id = entry.id] {
+                    if (projectWindows_) projectWindows_->scene().use(id);
+                };
+                projectMenu.children.push_back(std::move(use));
+            }
             if (!entry.asks) continue;
             menus::Item allow;
             allow.key = "allow:" + entry.id;

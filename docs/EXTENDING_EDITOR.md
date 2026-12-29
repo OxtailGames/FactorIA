@@ -83,12 +83,7 @@ is ended at the editor's next frame, and at most eight are kept.
 **Show the plain fields**, in the component's menu, turns a control off for you (not for the project), and **Show the
 project's control** brings it back.
 
-Two files for the same target: the first by name is used and the component says so, with a button for each. The choice
-is kept with the project, in `factoria.json`:
-
-```json
-{ "editor": { "inspectorControls": { "MeshRenderer": "surface" } } }
-```
+Two files for the same target: see "The list, and two for one" below.
 
 ## An action
 
@@ -156,7 +151,7 @@ export default {
   `brush` and `capabilities` are read without running the file, so write them as literal values.
 - **`ctx.entities`** lists up to 200 entities the file is for, the primary one first, each with `id`, `name`, `selected`,
   `component`, `position` (world) and `values`. `ctx.values`, `ctx.mixed`, `ctx.component`, `ctx.schema` and `ctx.ids`
-  are those of a control, and `ctx.flat` says the view is 2D.
+  are those of a control, `ctx.flat` says the view is 2D and `ctx.playing` that the game is running or paused.
 - **`draw(ctx)`** returns a list of shapes. It is asked when the values, the selection or the file change (ten times a
   second at most while the game runs), never because the camera moved: the editor keeps the points and projects them
   itself, and a shape follows its entity. It writes nothing with `ctx.set`.
@@ -237,7 +232,8 @@ a stroke still asks for after the scene is read again (another one opened, a rel
 
 ### What the person sees
 
-**View > Project drawings** turns each file on and off, or all of them, for you (not for the project). A file that
+**View > Project drawings** turns each file on and off, or all of them, for you (not for the project). Of two files with
+one title, the one that is not used is listed with its name and the reason, with an entry that uses it instead. A file that
 throws or runs too long stops, with a line in the scene's hint and in the Log; a drag it held is let go. It starts
 again when it is saved, when you turn it off and on in that menu, or after nothing it is for has been selected for half
 a minute. In a project that is not trusted no scene file runs. Capabilities are those of a control, and a file that
@@ -341,13 +337,40 @@ edit the file. A file may have 16 MB and 128 levels, and 32 files may be open.
 
 Nothing of `tools/` goes into an exported game; the documents travel as any file of the project does.
 
+## The list, and two for one
+
+**Settings > Editor extensions** (under Project) lists every file of `tools/` that adds to the editor: its kind, what it
+is for, what it asks to do and its state (on, turned off, failed with the mistake, waiting for trust, waiting for
+**Allow**, replaced by another file). Each has **Open file**, **Reload** (it is read and run again) and **Turn off** or
+**Turn on**, which is for you, not for the project. `editor.extensions` returns the same to an agent.
+
+Two files can answer the same thing. One of them is used, by one rule for every kind: among those that are on, the one
+the project chose, or else the first by name.
+
+| Two | that share | say so |
+|---|---|---|
+| controls | a target (`MeshRenderer`, `MeshRenderer.color`, `scripts/a.js#speed`) | in the component's section |
+| actions | a title, offered at once in one menu | in that menu: **Two called "Polish": use b.js** |
+| drawings | a title | in **View > Project drawings** |
+| file editors | an ending | in the panel of a file of that ending |
+
+Each can also be chosen in Settings > Editor extensions. The choice is kept with the project, in `factoria.json`, under
+`editor.chosenExtensions`, by group (`inspector`, `actions`, `scene`, `editors`) and by what is shared:
+
+```json
+{ "editor": { "chosenExtensions": {
+  "inspector": { "MeshRenderer": "surface" },
+  "editors": { ".quest.json": "quest" } } } }
+```
+
 ## Agents
 
-`editor.ui.list` (panel `inspector`) shows what a control draws, with ids that stay the same; `editor.ui.press`, `set`
+`editor.extensions` returns every file with its state, and the pairs with which one is used. `editor.ui.list` (panel `inspector`) shows what a control draws, with ids that stay the same; `editor.ui.press`, `set`
 and `type` work on it with the agent's rights, and never cut a person's edit. An action is pressed by its name,
 `action:<file name>`, in an open menu: `editor.ui.press` with `{"id": "tree:<entity id>", "button": "menu"}` opens a
-row's. The buttons that choose between two files for one target are the person's: an agent writes
-`editor.inspectorControls` with its own commands.
+row's. An agent chooses between two files with the **Use** buttons of Settings > Editor extensions, or the action menu's
+entry: that writes `factoria.json`, so it needs `writeProject`. Turning a file off or on there is the person's own
+setting and needs `writeAnywhere`; **Open file** is the person's.
 
 In the panel `viewport`, `editor.ui.list` shows the handles of the scene and the armed brush. `editor.ui.set` gives a
 handle a world point (an axis handle also takes the distance along its axis from its entity) and the brush the points of

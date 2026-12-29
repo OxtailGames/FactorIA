@@ -86,12 +86,16 @@ public:
         std::string id, title;
         bool on = true;
         bool asks = false;  // waits for Allow
+        std::string name;   // of its file, without .js
+        bool twin = false;  // another file has its title
+        std::string usedInstead;  // the one that is drawn in its place, "": it is this one
     };
     std::vector<Entry> entries() const;
     std::uint64_t menu_key() const;  // another one when what the menu says may have changed; 0: no scene file
     void show(const std::string& id, bool on);
     bool all_shown() const;
     void show_all(bool on);
+    void use(const std::string& id);  // of two with one title, this one from now on (factoria.json)
     void allow(const std::string& id);
 
     // ---- what a gesture writes
@@ -180,7 +184,8 @@ private:
     const ProjectWindows::File* file_of(std::string_view id) const;
     ProjectWindows::Window* window_of(std::string_view id) const;
     bool visible() const;
-    bool enabled(const std::string& id) const;
+    std::string replaced_by(const std::string& id) const;  // the file drawn instead of it, by name; "": none
+    bool enabled(const std::string& id) const;             // neither turned off nor replaced
     std::string title_of(const ProjectWindows::File& file) const;
     void match(const ProjectWindows::File& file, Live& live) const;
     void tell(const ProjectWindows::File& file, ProjectWindows::Window& w, Live& live);
