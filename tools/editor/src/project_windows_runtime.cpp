@@ -66,6 +66,20 @@ constexpr const char* kPrelude = R"js(
 })
 )js";
 
+// What a control has beside a window's ctx. A write shows in ctx.values at once; the next context has the truth.
+constexpr const char* kControlPrelude = R"js(
+(function (ctx, call) {
+  "use strict";
+  const write = (field, value, preview) => {
+    call("inspector.set", { field: String(field), value: value === undefined ? null : value, preview });
+    if (ctx.values) ctx.values[field] = value;
+    if (ctx.mixed) ctx.mixed = ctx.mixed.filter((f) => f !== field);
+  };
+  ctx.set = (field, value) => write(field, value, false);
+  ctx.preview = (field, value) => write(field, value, true);
+})
+)js";
+
 // A JSValue that is freed with its holder.
 class Val {
 public:
@@ -255,7 +269,9 @@ struct WindowRuntime::Shared {
     double cpuStart = 0;
     bool overTime = false;
     std::size_t calls = 0, modules = 0;
-    Json viewTree;  // what view(ctx) gave, before rows and typed values
+    bool handling = false;         // a function of `on` runs: a control writes only there
+    std::uint64_t contextSeq = 0;  // "seq" of the context a control has
+    Json viewTree;                 // what view(ctx) gave, before rows and typed values
     std::string published;
     std::map<std::string, Typed, std::less<>> typed;  // by path
     std::uint64_t typedOrder = 0;
@@ -311,8 +327,17 @@ struct WindowRuntime::Shared {
         } else if (args.is_discarded() || !args.is_object()) {
             reply.message = "the arguments of " + name + " are not an object";
             reply.hint = "Write call(\"" + name + "\", { ... }).";
+        } else if (name == "inspector.set" && (s->source.kind != SourceKind::Control || !s->handling)) {
+            reply.message = "only a control's `on` writes a field";
+            reply.hint = "Write in on: { id(event, ctx) { ctx.set(\"field\", event.value); } }; view(ctx) only shows.";
         } else if (!s->cancel.load()) {
-            reply = s->call(name, args, s->cause, s->source.load, s->cancel);
+            if (name == "inspector.set") {  // which context the code wrote for: the host drops one for a gone selection
+                Json of = args;
+                of["context"] = s->contextSeq;
+                reply = s->call(name, of, s->cause, s->source.load, s->cancel);
+            } else {
+                reply = s->call(name, args, s->cause, s->source.load, s->cancel);
+            }
         }
         if (s->cancel.load()) {  // stopped while it waited: the code gets no chance to catch it
             JS_ThrowInternalError(c, "stopped");
@@ -514,17 +539,32 @@ struct WindowRuntime::Shared {
         static constexpr const char* kShape =
             "A window is `export default { title: \"Name\", view(ctx) { return { kind: \"column\", id: \"root\" }; } }`"
             " (docs/PROJECT_WINDOWS.md).";
+        const bool action = source.kind == SourceKind::Action;
+        const bool control = source.kind == SourceKind::Control;
         if (!JS_IsObject(exported.get())) return shape("the file has no default export that is an object", kShape);
-        if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "view").get()))
+        if (action) {
+            if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "run").get()))
+                return shape("the default export has no run(ctx) function",
+                             "An action is `export default { title: \"Name\", where: [\"hierarchy\"], run(ctx) {} }` "
+                             "(docs/EXTENDING_EDITOR.md).");
+        } else if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "view").get())) {
+            if (control)
+                return shape("the default export has no view(ctx) function",
+                             "A control is `export default { for: \"Health\", view(ctx) { return { kind: \"column\", "
+                             "id: \"root\" }; } }` (docs/EXTENDING_EDITOR.md).");
             return shape(JS_IsFunction(ctx, prop(ctx, exported.get(), "run").get())
                              ? "the default export has run(args) and no view(ctx): this is a tool, not a window"
                              : "the default export has no view(ctx) function",
                          kShape);
+        }
         def = JS_DupValue(ctx, exported.get());
 
+        // ctx.values of a window is what was typed in it, by widget; of a control, the fields, which the context gives.
         Val values(ctx, JS_NewObject(ctx));
-        for (const auto& [at, t] : typed) set_value(values.get(), at, t.value);
-        valuesObject = JS_DupValue(ctx, values.get());
+        if (source.kind == SourceKind::Window) {
+            for (const auto& [at, t] : typed) set_value(values.get(), at, t.value);
+            valuesObject = JS_DupValue(ctx, values.get());
+        }
         Val object(ctx, JS_NewObject(ctx));
         Val initial = prop(ctx, def, "state");
         if (present(initial)) {  // a copy: what view(ctx) changes is this window's, not the module's
@@ -538,11 +578,43 @@ struct WindowRuntime::Shared {
         }
         JS_SetPropertyStr(ctx, object.get(), "state", initial.release());
         JS_SetPropertyStr(ctx, object.get(), "values", values.release());
+        if (control) {
+            Val define(ctx, JS_Eval(ctx, kControlPrelude, std::strlen(kControlPrelude), "<control prelude>",
+                                    JS_EVAL_TYPE_GLOBAL));
+            if (JS_IsException(define.get())) return take_exception();
+            JSValue of[] = {object.get(), call_.get()};
+            Val done(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
+            if (JS_IsException(done.get())) return take_exception();
+        }
         JS_SetPropertyStr(ctx, object.get(), "call", call_.release());
         ctxObject = JS_DupValue(ctx, object.get());
         read_head();
+        if (control && source.context)
+            if (auto f = apply_context(*source.context)) return f;
         if (auto f = run_method("open", nullptr)) return f;
+        if (action) return std::nullopt;
         return render(true);
+    }
+
+    // Puts `value` (data) at ctx.<name>.
+    std::optional<WindowFault> give(const char* name, const Json& value) {
+        const std::string text = value.dump(-1, ' ', false, Json::error_handler_t::replace);
+        const JSValue parsed = JS_ParseJSON(ctx, text.c_str(), text.size(), "<context>");
+        if (JS_IsException(parsed)) return take_exception();
+        JS_SetPropertyStr(ctx, ctxObject, name, parsed);
+        return std::nullopt;
+    }
+
+    std::optional<WindowFault> apply_context(const Json& context) {
+        if (!context.is_object()) return std::nullopt;
+        for (const char* name : {"component", "values", "mixed", "ids", "schema"})
+            if (const auto it = context.find(name); it != context.end())
+                if (auto f = give(name, *it)) return f;
+        if (const auto it = context.find("seq"); it != context.end() && it->is_number_unsigned())
+            contextSeq = it->get<std::uint64_t>();
+        // What was typed stands while the person's gesture goes; after it, the values are the truth.
+        if (const auto it = context.find("gesture"); it == context.end() || *it != true) typed.clear();
+        return std::nullopt;
     }
 
     void read_head() {
@@ -639,6 +711,7 @@ struct WindowRuntime::Shared {
         for (const auto& [at, t] : typed) values[at] = t.value;
         const std::lock_guard lock(mutex);
         state.typed = std::make_shared<const Json>(std::move(values));
+        state.context = contextSeq;
         if (text != published || !state.tree) {
             published = std::move(text);
             state.tree = std::make_shared<const Json>(std::move(tree));
@@ -807,6 +880,15 @@ struct WindowRuntime::Shared {
 
     // The function of `on` for an event: its path, its id or "*"; `on` itself when it is a function.
     std::optional<WindowFault> dispatch(const WindowEvent& e) {
+        if (source.kind == SourceKind::Action) {
+            if (e.event != "run") return std::nullopt;
+            if (auto f = give("selection", e.value)) return f;
+            return run_method("run", nullptr);
+        }
+        if (source.kind == SourceKind::Control && e.event == "context" && e.path.empty()) {
+            if (auto f = apply_context(e.value)) return f;
+            return render(true);
+        }
         remember(e);
         const bool list = rowLists.contains(e.path);
         if (e.event == "range") {  // the list's own question, never an event of the code
@@ -847,8 +929,11 @@ struct WindowRuntime::Shared {
         Val object(ctx, JS_ParseJSON(ctx, text.c_str(), text.size(), "<event>"));
         if (JS_IsException(object.get())) return take_exception();
         JSValue argv[] = {object.get(), ctxObject};
+        handling = true;
         Val result(ctx, JS_Call(ctx, fn.get(), def, 2, argv));
-        if (auto f = settle(result)) return f;
+        const auto failed = settle(result);  // (an async handler writes while it settles)
+        handling = false;
+        if (failed) return failed;
         return render(true);
     }
 
@@ -856,6 +941,7 @@ struct WindowRuntime::Shared {
         cpuStart = thread_cpu_seconds();
         overTime = false;
         calls = 0;
+        handling = false;
         cause = m.cause;
         std::optional<WindowFault> fault;
         try {
@@ -990,8 +1076,8 @@ WindowRuntime::~WindowRuntime() {
 void WindowRuntime::send(WindowEvent event) {
     const std::lock_guard lock(s_->mutex);
     if (s_->quit) return;
-    // A drag: only the latest value of it waits.
-    if (!s_->queue.empty() && (event.event == "change" || event.event == "range")) {
+    // A drag: only the latest value of it waits. A control's context too.
+    if (!s_->queue.empty() && (event.event == "change" || event.event == "range" || event.event == "context")) {
         WindowEvent& last = s_->queue.back().event;
         if (s_->queue.back().kind == Kind::Event && last.event == event.event && last.path == event.path) {
             last = std::move(event);

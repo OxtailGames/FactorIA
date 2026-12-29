@@ -53,7 +53,15 @@ using WindowCall =
     std::function<WindowReply(const std::string& name, const Json& args, const std::shared_ptr<const void>& cause,
                               std::uint64_t load, std::atomic<bool>& cancel)>;
 
+// What the file is: a window draws a tree, a control draws one in the Inspector from a context it is given (it writes
+// with ctx.set), an action has no tree and runs once (docs/EXTENDING_EDITOR.md).
+enum class SourceKind : std::uint8_t { Window, Control, Action };
+
 struct WindowSource {
+    SourceKind kind = SourceKind::Window;
+    // A control's: what it starts with: {seq, component, values, mixed, ids, schema, gesture}. A newer one is sent as
+    // the event "context".
+    std::shared_ptr<const Json> context;
     std::string path;            // "tools/windows/x.js", UTF-8, from the project
     std::string text;            // what the file holds
     std::filesystem::path root;  // the project's folder, for its imports
@@ -90,6 +98,7 @@ struct WindowState {
     std::optional<WindowFault> fault;  // the window stopped; reload() starts it again
     bool busy = false;                 // a message runs
     std::uint64_t ran = 0;             // messages run to their end
+    std::uint64_t context = 0;         // of a control: the "seq" of the context its tree was made from
 };
 
 class WindowRuntime {
