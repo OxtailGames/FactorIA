@@ -34,12 +34,6 @@ constexpr double kStillWorking = 0.5;    // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
 
-bool window_id_ok(std::string_view id) {
-    return !id.empty() && id.size() <= 64 && std::all_of(id.begin(), id.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
-               c == '.';
-    });
-}
 
 toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
 
@@ -688,10 +682,13 @@ void ProjectWindows::log_mistakes(Window& w) {
     if (!w.runtime || w.logged == w.state.revision + 1) return;
     const std::string under = w.node + "/";
     bool any = false;
+    int looked = 0;  // the file is searched for the first few only
     for (const toolui::UiError& e : editor_.shell_->ui().errors()) {
         if (!e.path.starts_with(under)) continue;
         any = true;
-        FA_WARN("editor", "{}: {}: {}. {}", w.path, e.path.substr(under.size()), e.message, e.hint);
+        const int line = w.text && w.state.tree && looked++ < 8 ? window_error_line(*w.text, *w.state.tree, e.pointer) : 0;
+        FA_WARN("editor", "{}{}: {}: {}. {}", w.path, line ? ":" + std::to_string(line) : std::string(),
+                e.path.substr(under.size()), e.message, e.hint);
     }
     if (any) w.logged = w.state.revision + 1;
 }

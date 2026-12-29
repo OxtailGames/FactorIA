@@ -35,6 +35,7 @@
 #include "fa/tooling/validator.h"
 #include "fa/tooling/ui_lint.h"
 #include "fa/tooling/video_check.h"
+#include "fa/tooling/window_test.h"
 #include "live_internal.h"
 #include "toon_material.h"
 #include "usd_export.h"
@@ -68,6 +69,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_ios_sim_commands(registry, projectDir);
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
+    register_window_test_commands(registry, projectDir);
     register_project_trust_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
     register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder

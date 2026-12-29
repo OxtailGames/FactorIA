@@ -1,8 +1,9 @@
-#include "project_windows_runtime.h"
+#include "fa/tooling/window_runtime.h"
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <format>
@@ -20,11 +21,91 @@
 #include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
+#include "fa/core/strings.h"
 #include "fa/core/thread_stack.h"
 #include "fa/script/window_support.h"
 #include "fa/tooling/project_keys.h"
 
-namespace fa::editor {
+namespace fa {
+
+bool window_id_ok(std::string_view id) {
+    return !id.empty() && id.size() <= 64 && std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+               c == '.';
+    });
+}
+
+namespace {
+
+// The first line of `source` from 1 that holds `token` as a quoted string, or as a key when `asKey`; of several, the one
+// closest to the line `near`. 0: none.
+int line_of(std::string_view source, const std::string& token, bool asKey, int closeTo) {
+    if (token.empty()) return 0;
+    const auto word = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$';
+    };
+    int best = 0, line = 1;
+    std::size_t counted = 0;
+    for (std::size_t at = source.find(token); at != std::string_view::npos; at = source.find(token, at + 1)) {
+        const char before = at > 0 ? source[at - 1] : ' ';
+        std::size_t end = at + token.size();
+        const char after = end < source.size() ? source[end] : ' ';
+        const bool quoted = (before == '"' || before == '\'' || before == '`') && after == before;
+        bool key = false;
+        if (asKey && !quoted && !word(before)) {
+            while (end < source.size() && source[end] == ' ') ++end;
+            key = end < source.size() && source[end] == ':';
+        }
+        if (!quoted && !key) continue;
+        line += int(std::count(source.begin() + std::ptrdiff_t(counted), source.begin() + std::ptrdiff_t(at), '\n'));
+        counted = at;
+        if (best == 0 || std::abs(line - closeTo) < std::abs(best - closeTo)) best = line;
+        if (closeTo <= 0 || line >= closeTo) break;  // what follows is further
+    }
+    return best;
+}
+
+}  // namespace
+
+int window_error_line(std::string_view source, const Json& tree, std::string_view pointer) {
+    std::vector<std::string> parts;
+    for (std::size_t at = 0; at < pointer.size() && pointer[at] == '/';) {
+        const std::size_t next = pointer.find('/', at + 1);
+        std::string part(pointer.substr(at + 1, next == std::string_view::npos ? next : next - at - 1));
+        for (std::size_t esc = part.find('~'); esc != std::string::npos && esc + 1 < part.size();
+             esc = part.find('~', esc + 1))
+            part.replace(esc, 2, part[esc + 1] == '1' ? "/" : "~");
+        parts.push_back(std::move(part));
+        at = next == std::string_view::npos ? pointer.size() : next;
+    }
+    const Json* node = &tree;
+    std::size_t i = 0;
+    while (i + 1 < parts.size() && parts[i] == "children" && node->is_object() && node->contains("children") &&
+           (*node)["children"].is_array()) {
+        const std::size_t n = std::size_t(std::strtoull(parts[i + 1].c_str(), nullptr, 10));
+        if (n >= (*node)["children"].size()) break;
+        node = &(*node)["children"][n];
+        i += 2;
+    }
+    if (!node->is_object()) return 0;
+    const auto text = [node](const char* key) {
+        const auto it = node->find(key);
+        return it != node->end() && it->is_string() ? it->get<std::string>() : std::string();
+    };
+    const std::string id = text("id"), kind = text("kind"), name = text("name");
+    const int anchor = line_of(source, id, false, 0);
+    const std::string first = i < parts.size() ? parts[i] : std::string();
+    int found = 0;
+    if (first == "props" && i + 1 < parts.size())
+        found = line_of(source, parts[i + 1], true, anchor);
+    else if (first == "kind" || first.empty())
+        found = line_of(source, kind, false, anchor);
+    else if (first == "id")
+        found = line_of(source, id.empty() ? (name.empty() ? kind : name) : id, false, 0);
+    else
+        found = line_of(source, first, true, anchor);
+    return found != 0 ? found : anchor;
+}
 
 std::string WindowFault::text() const {
     std::string out = where.empty() ? message : where + ": " + message;
@@ -41,6 +122,8 @@ constexpr std::int64_t kFirstRows = 200;  // asked before the list has said whic
 constexpr std::size_t kMaxModules = 64;
 constexpr std::size_t kMaxModuleBytes = std::size_t(1) << 20;
 constexpr auto kQuitWait = std::chrono::milliseconds(100);
+constexpr std::size_t kMaxHandlers = 1000;  // keys of `on` looked at for mistakes
+constexpr std::size_t kMaxWarnings = 8;
 
 // call(name, args) over the native one, and console. Its value is what ctx.call is.
 constexpr const char* kPrelude = R"js(
@@ -541,8 +624,88 @@ struct WindowRuntime::Shared {
         JS_SetPropertyStr(ctx, object.get(), "call", call_.release());
         ctxObject = JS_DupValue(ctx, object.get());
         read_head();
+        read_keys();
         if (auto f = run_method("open", nullptr)) return f;
         return render(true);
+    }
+
+    // The names of an object, as many as `most`; none: it is not one.
+    std::vector<std::string> keys_of(JSValueConst object, std::size_t most) {
+        std::vector<std::string> out;
+        if (!JS_IsObject(object) || JS_IsFunction(ctx, object)) return out;
+        JSPropertyEnum* names = nullptr;
+        std::uint32_t count = 0;
+        if (JS_GetOwnPropertyNames(ctx, &names, &count, object, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) != 0) {
+            Val ignored(ctx, JS_GetException(ctx));
+            return out;
+        }
+        for (std::uint32_t i = 0; i < count && out.size() < most; ++i)
+            if (const char* name = JS_AtomToCString(ctx, names[i].atom)) {
+                out.emplace_back(name);
+                JS_FreeCString(ctx, name);
+            }
+        JS_FreePropertyEnum(ctx, names, count);
+        return out;
+    }
+
+    // The handlers of `on`, and a key of the export that looks like a misspelled one.
+    void read_keys() {
+        const Val on = prop(ctx, def, "on");
+        std::vector<std::string> handlers = keys_of(on.get(), kMaxHandlers);
+        static const std::vector<std::string> kRead{"title", "minSize", "capabilities", "state",
+                                                    "open",  "view",    "rows",         "on"};
+        for (const std::string& key : keys_of(def, kMaxHandlers)) {
+            if (std::find(kRead.begin(), kRead.end(), key) != kRead.end()) continue;
+            const std::string meant = closest_match(key, kRead);
+            // A key of the file that is already there is not the one that was meant.
+            if (!meant.empty() && !present(prop(ctx, def, meant.c_str())))
+                warn(source.path + ": the key `" + key + "` of the window is not read. Did you mean `" + meant + "`?");
+        }
+        const std::lock_guard lock(mutex);
+        state.handlers = std::move(handlers);
+    }
+
+    void warn(std::string text) {
+        const std::lock_guard lock(mutex);
+        if (state.warnings.size() >= kMaxWarnings ||
+            std::find(state.warnings.begin(), state.warnings.end(), text) != state.warnings.end())
+            return;
+        FA_WARN("window", "{}", text);
+        state.warnings.push_back(std::move(text));
+    }
+
+    // Nothing answered what a person did: a handler whose key names no widget and is close to this one is a mistake.
+    void warn_unhandled(const WindowEvent& e, const std::string& id) {
+        if (e.event != "press" && e.event != "submit" && e.event != "choose" && e.event != "commit") return;
+        std::shared_ptr<const Json> tree;
+        std::vector<std::string> unmatched;
+        {
+            const std::lock_guard lock(mutex);
+            tree = state.tree;
+            unmatched = state.handlers;
+        }
+        if (!tree) return;
+        drop_matched(*tree, "", unmatched);
+        for (const std::string& want : {id, e.path}) {
+            const std::string meant = closest_match(want, unmatched);
+            if (meant.empty()) continue;
+            warn(source.path + ": `on[\"" + meant + "\"]` matches no widget, and the " + e.event + " of \"" + e.path +
+                 "\" ran no handler. Did you mean \"" + want + "\"?");
+            return;
+        }
+    }
+
+    // Takes out of `keys` those that name a node of the tree, by id or by path, and "*".
+    static void drop_matched(const Json& node, const std::string& under, std::vector<std::string>& keys) {
+        if (keys.empty() || !node.is_object()) return;
+        const std::string id = node_id(node, 0);
+        std::string path = under;
+        if (!path.empty()) path += "/";
+        append_key(path, id);
+        std::erase_if(keys, [&](const std::string& k) { return k == id || k == path || k == "*"; });
+        const auto children = node.find("children");
+        if (children == node.end() || !children->is_array()) return;
+        for (const Json& child : *children) drop_matched(child, path, keys);
     }
 
     void read_head() {
@@ -832,7 +995,10 @@ struct WindowRuntime::Shared {
                 if (present(fn)) break;
             }
         }
-        if (!present(fn)) return render(true);
+        if (!present(fn)) {
+            warn_unhandled(e, id);
+            return render(true);
+        }
         if (!JS_IsFunction(ctx, fn.get()))
             return WindowFault{source.path, "`on." + id + "` of the window is not a function",
                                "Write `on: { " + id + "(event, ctx) { ... } }`."};
@@ -865,6 +1031,8 @@ struct WindowRuntime::Shared {
                 {
                     const std::lock_guard lock(mutex);
                     state.fault.reset();
+                    state.warnings.clear();
+                    state.handlers.clear();
                 }
                 fault = open_js();
             } else if (ctx && JS_IsObject(def)) {
@@ -1191,4 +1359,4 @@ WindowHead scan_window_head(const std::string& source) {
     return head;
 }
 
-}  // namespace fa::editor
+}  // namespace fa

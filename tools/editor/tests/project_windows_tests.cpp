@@ -1,6 +1,6 @@
 // The windows a project makes in the editor (project_windows.h): panels of the dock, their events, their commands and
 // Undo, trust, the files that come and go. No window: the editor's frames are run by hand. The JavaScript itself is
-// project_windows_runtime_tests.cpp.
+// tools/common/tests/window_runtime_test.cpp.
 #include <doctest.h>
 #include <imgui.h>
 

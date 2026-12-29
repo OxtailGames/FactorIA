@@ -1,6 +1,6 @@
 // The windows a project makes (tools/windows/<id>.js, docs/PROJECT_WINDOWS.md) in the editor: the files are read
 // off the main thread, each one is a panel of the dock, and each open one has a runtime of its own
-// (project_windows_runtime.h). This host draws its tree, hands it what happened in it and runs the commands it asks for,
+// (fa/tooling/window_runtime.h). This host draws its tree, hands it what happened in it and runs the commands it asks for,
 // with the capabilities of a tool and as one step of Undo for each event.
 //
 // Everything here runs on the main thread. One lives as long as the project's frame (Shell).
@@ -22,7 +22,7 @@
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/js_capability_scan.h"
-#include "project_windows_runtime.h"
+#include "fa/tooling/window_runtime.h"
 
 namespace fa::editor {
 

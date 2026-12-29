@@ -1,6 +1,7 @@
 // The JavaScript of one window a project makes (tools/windows/<id>.js, docs/PROJECT_WINDOWS.md): a QuickJS
 // runtime on a thread of its own, apart from the game's. It is told what happens by messages, runs commands through the
-// function its host gives it, and answers with the window's tree as data. Nothing here touches the editor or the toolkit.
+// function its host gives it, and answers with the window's tree as data. Nothing here touches the editor or the toolkit:
+// the editor hosts it in a panel, window_test.* (fa/tooling/window_test.h) without the editor.
 #pragma once
 
 #include <array>
@@ -14,10 +15,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "fa/core/json.h"
 
-namespace fa::editor {
+namespace fa {
 
 // What one window may use. Every number is far above normal use.
 struct WindowLimits {
@@ -65,6 +67,13 @@ struct WindowSource {
     std::uint64_t load = 0;
 };
 
+// Whether `id` can be a window's: the name of its file without ".js" (letters, digits, "_", "-" and ".", at most 64).
+bool window_id_ok(std::string_view id);
+
+// Where in a window's file what a tree error is about is most likely written: a line, from 1; 0: it cannot be told.
+// `pointer` is toolui::UiError::pointer, into `tree`.
+int window_error_line(std::string_view source, const Json& tree, std::string_view pointer);
+
 // The text of a file a window runs, as it is run and hashed: its bytes without a UTF-8 BOM.
 std::string window_module_text(std::string bytes);
 
@@ -90,6 +99,10 @@ struct WindowState {
     std::optional<WindowFault> fault;  // the window stopped; reload() starts it again
     bool busy = false;                 // a message runs
     std::uint64_t ran = 0;             // messages run to their end
+    std::vector<std::string> handlers;  // the keys of `on`, when it is not one function
+    // What looks like a mistake without stopping the window: a handler whose key matches no widget. At most a few, each
+    // said once.
+    std::vector<std::string> warnings;
 };
 
 class WindowRuntime {
@@ -128,4 +141,4 @@ struct WindowHead {
 };
 WindowHead scan_window_head(const std::string& source);
 
-}  // namespace fa::editor
+}  // namespace fa

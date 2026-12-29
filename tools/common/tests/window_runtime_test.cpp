@@ -1,4 +1,4 @@
-// The JavaScript of a project's windows (project_windows_runtime.h): no editor, no toolkit.
+// The JavaScript of a project's windows (fa/tooling/window_runtime.h): no editor, no toolkit.
 #include <doctest.h>
 
 #include <atomic>
@@ -11,19 +11,19 @@
 #include <thread>
 #include <vector>
 
-#include "../src/project_windows_runtime.h"
+#include "fa/tooling/window_runtime.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 
 using fa::Json;
-using fa::editor::scan_window_head;
-using fa::editor::WindowCall;
-using fa::editor::WindowEvent;
-using fa::editor::WindowLimits;
-using fa::editor::WindowReply;
-using fa::editor::WindowRuntime;
-using fa::editor::WindowSource;
-using fa::editor::WindowState;
+using fa::scan_window_head;
+using fa::WindowCall;
+using fa::WindowEvent;
+using fa::WindowLimits;
+using fa::WindowReply;
+using fa::WindowRuntime;
+using fa::WindowSource;
+using fa::WindowState;
 
 namespace {
 

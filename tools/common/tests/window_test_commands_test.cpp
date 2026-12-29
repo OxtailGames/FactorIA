@@ -1,0 +1,297 @@
+// window_test.*: a project's window without the editor (fa/tooling/window_test.h), and the types of a window's file.
+#include <doctest.h>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "fa/core/capability.h"
+#include "fa/core/command.h"
+#include "fa/core/fs.h"
+#include "fa/runtime/engine.h"
+#include "fa/script/script.h"
+#include "fa/tooling/project_trust.h"
+#include "fa/tooling/scaffold.h"
+#include "fa/tooling/tooling.h"
+#include "fa/tooling/window_typings.h"
+#include "fa/toolui/data.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+constexpr const char* kChecker = R"js(const panel = {
+  title: "Checker",
+  state: { said: "nothing", names: [] },
+  view: (ctx) => ({ kind: "column", id: "root", children: [
+    { kind: "textField", id: "who", name: "Who", props: { value: "coin" } },
+    { kind: "button", id: "greet", name: "Greet" },
+    { kind: "button", id: "save", name: "Save" },
+    { kind: "button", id: "write", name: "Write" },
+    { kind: "text", id: "said", props: { text: ctx.state.said } },
+  ] }),
+  on: {
+    greet(event, ctx) {
+      const made = ctx.call("level.greet", { who: ctx.values.who || "coin" });
+      ctx.state.said = "Hello " + made.name;
+    },
+    save(event, ctx) {
+      try { ctx.call("scene.save", { path: "scenes/other.scene.json" }); ctx.state.said = "saved"; }
+      catch (e) { ctx.state.said = "refused: " + e.message; }
+    },
+    wrte(event, ctx) {},
+  },
+};
+export default panel;
+)js";
+
+struct Project {
+    testing::TempDir tmp;
+    testing::ScratchShareHome share;
+    stdfs::path dir;
+    Engine engine;
+
+    Project() {
+        dir = tmp.path / "game";
+        REQUIRE(create_project(fs::path_to_utf8(dir), "2d-empty", {}).ok());
+        EngineConfig cfg;
+        cfg.projectDir = fs::path_to_utf8(dir);
+        cfg.graphics = false;
+        cfg.headless = true;
+        cfg.audioDevice = false;
+        cfg.hotReload = false;
+        cfg.memoryStorage = true;
+        cfg.platformBackend = "fake";
+        std::string err;
+        REQUIRE_MESSAGE(engine.init(cfg, nullptr, &err), err);
+        register_project_commands(engine, cfg.projectDir);
+    }
+
+    void write(const std::string& path, const std::string& text) {
+        const stdfs::path file = dir / fs::path_from_utf8(path);
+        stdfs::create_directories(file.parent_path());
+        testing::write_all(file, text);
+    }
+
+    // As `factoria test` drives a window: with the rights of a test.
+    Json call(const std::string& name, const Json& args) {
+        const CommandCapabilityScope asATest(capability_sets::test_script());
+        const CommandResult r = engine.commands().call(name, args);
+        REQUIRE_MESSAGE(r.ok, name << ": " << r.error.dump());
+        return r.result;
+    }
+
+    Json refused(const std::string& name, const Json& args) {
+        const CommandCapabilityScope asATest(capability_sets::test_script());
+        const CommandResult r = engine.commands().call(name, args);
+        REQUIRE_MESSAGE(!r.ok, name << " was not refused: " << r.result.dump());
+        return r.error;
+    }
+
+    // The node with this id in a read of the window.
+    Json node(const std::string& window, const std::string& id) {
+        const Json read = call("window_test.read", Json{{"window", window}});
+        for (const Json& n : read["nodes"])
+            if (n["id"] == id) return n;
+        FAIL("no node " << id << " in " << read.dump());
+        return {};
+    }
+};
+
+Json greeting() { return Json{{"level.greet", Json{{"result", Json{{"name", "Ada"}}}}}}; }
+
+bool mentions(const Json& list, const std::string& what) {
+    return std::any_of(list.begin(), list.end(),
+                       [&what](const Json& s) { return s.get<std::string>().find(what) != std::string::npos; });
+}
+
+}  // namespace
+
+TEST_CASE("window test: a window is read by role and name, pressed and typed into") {
+    Project p;
+    p.write("tools/windows/checker.js", kChecker);
+    const Json open = p.call("window_test.open", Json{{"window", "checker"}, {"answers", greeting()}});
+    CHECK_MESSAGE(!open.contains("fault"), open.dump());
+    CHECK(open["title"] == "Checker");
+    CHECK(open["calls"].empty());
+    const Json buttons = p.call("window_test.read", Json{{"window", "checker"}, {"role", "button"}})["nodes"];
+    REQUIRE(buttons.size() == 3);
+    CHECK(buttons[0]["name"] == "Greet");
+    CHECK(buttons[0]["id"] == "root/greet");
+
+    Json done = p.call("window_test.press", Json{{"window", "checker"}, {"role", "button"}, {"name", "Greet"}});
+    REQUIRE(done["calls"].size() == 1);
+    CHECK(done["calls"][0]["command"] == "level.greet");
+    CHECK(done["calls"][0]["args"]["who"] == "coin");
+    CHECK(done["calls"][0]["standIn"] == true);
+    CHECK(p.node("checker", "root/said")["name"] == "Hello Ada");
+
+    // Typing replaces what the field held, and the next press sends it.
+    p.call("window_test.type", Json{{"window", "checker"}, {"role", "textField"}, {"name", "Who"}, {"text", "gem"}});
+    CHECK(p.node("checker", "root/who")["value"] == "gem");
+    done = p.call("window_test.press", Json{{"window", "checker"}, {"id", "root/greet"}});
+    REQUIRE(done["calls"].size() == 1);
+    CHECK(done["calls"][0]["args"]["who"] == "gem");
+
+    CHECK(p.call("window_test.close", Json{{"window", "checker"}})["closed"] == true);
+    const Json gone = p.refused("window_test.read", Json{{"window", "checker"}});
+    CHECK(gone["hint"].get<std::string>().find("window_test.open") != std::string::npos);
+}
+
+TEST_CASE("window test: a window's commands run for real, with the rights of who drives it") {
+    Project p;
+    p.write("tools/windows/checker.js", kChecker);
+    // The window declares no capabilities, so it asks for writeProject too: a test gives it nothing more than its own.
+    p.call("window_test.open", Json{{"window", "checker"}});
+    const Json done = p.call("window_test.press", Json{{"window", "checker"}, {"id", "root/save"}});
+    REQUIRE(done["calls"].size() == 1);
+    CHECK(done["calls"][0]["ok"] == false);
+    CHECK_MESSAGE(done["calls"][0]["error"].get<std::string>().find("writeProject") != std::string::npos, done.dump());
+    CHECK(p.node("checker", "root/said")["name"].get<std::string>().starts_with("refused: "));
+    CHECK_FALSE(stdfs::exists(p.dir / "scenes" / "other.scene.json"));
+}
+
+TEST_CASE("window test: mistakes teach, with the file and the line") {
+    Project p;
+    p.write("tools/windows/checker.js", kChecker);
+    p.write("tools/windows/wrong.js", R"js(export default {
+  view: () => ({ kind: "column", id: "root", children: [
+    { kind: "button", id: "go", name: "Go",
+      props: { primry: true } },
+    { kind: "buton", id: "two", name: "Two" },
+    { kind: "button", name: "No id" },
+  ] }),
+};
+)js");
+    const Json open = p.call("window_test.open", Json{{"window", "wrong"}});
+    REQUIRE_MESSAGE(open.contains("errors"), open.dump());
+    const auto error = [&open](const std::string& what) {
+        for (const Json& e : open["errors"])
+            if (e["message"].get<std::string>().find(what) != std::string::npos) return e;
+        FAIL("no error about " << what << ": " << open.dump());
+        return Json();
+    };
+    CHECK(error("primry")["at"] == "tools/windows/wrong.js:4");
+    CHECK(error("buton")["at"] == "tools/windows/wrong.js:5");
+    CHECK(error("buton")["hint"].get<std::string>().find("button") != std::string::npos);
+    CHECK(error("needs an \"id\"")["at"] == "tools/windows/wrong.js:6");
+
+    // A handler whose key names no widget, and a press that ran nothing.
+    p.call("window_test.open", Json{{"window", "checker"}});
+    const Json done = p.call("window_test.press", Json{{"window", "checker"}, {"id", "root/write"}});
+    REQUIRE_MESSAGE(done.contains("warnings"), done.dump());
+    CHECK_MESSAGE(mentions(done["warnings"], "`on[\"wrte\"]` matches no widget"), done.dump());
+    CHECK(mentions(done["warnings"], "Did you mean \"write\"?"));
+
+    const Json noName = p.refused("window_test.press", Json{{"window", "checker"}, {"role", "button"}, {"name", "Gret"}});
+    CHECK(noName["hint"].get<std::string>().find("Did you mean 'Greet'?") != std::string::npos);
+    const Json noWindow = p.refused("window_test.open", Json{{"window", "cheker"}});
+    CHECK(noWindow["hint"].get<std::string>().find("Did you mean 'checker'?") != std::string::npos);
+}
+
+TEST_CASE("window test: a key of the export that is nearly one that is read is told") {
+    Project p;
+    p.write("tools/windows/typo.js",
+            "export default { titel: 'x', view: () => ({ kind: 'column', id: 'root', children: [] }) };\n");
+    const Json open = p.call("window_test.open", Json{{"window", "typo"}});
+    REQUIRE_MESSAGE(open.contains("warnings"), open.dump());
+    CHECK(mentions(open["warnings"], "the key `titel` of the window is not read. Did you mean `title`?"));
+}
+
+TEST_CASE("window test: an untrusted project runs a window that asks for much only for who may do little") {
+    Project p;
+    p.write("tools/windows/wide.js",
+            "export default { capabilities: ['read', 'state', 'writeProject'],\n"
+            "  view: () => ({ kind: 'column', id: 'root', children: [] }) };\n");
+    REQUIRE_FALSE(project_trusted(p.dir));
+    // A person, or an agent that may write the project.
+    const CommandResult opened = p.engine.commands().call("window_test.open", Json{{"window", "wide"}});
+    REQUIRE_MESSAGE(opened.ok, opened.error.dump());
+    const Json& user = opened.result;
+    REQUIRE_MESSAGE(user.contains("fault"), user.dump());
+    CHECK(user["fault"].get<std::string>().find("not trusted") != std::string::npos);
+    const Json test = p.call("window_test.open", Json{{"window", "wide"}});
+    CHECK_MESSAGE(!test.contains("fault"), test.dump());
+}
+
+TEST_CASE("window test: a list given its count shows the rows the window makes for it") {
+    Project p;
+    p.write("tools/windows/things.js", R"js(export default {
+  state: { picked: -1 },
+  rows: { things: (first, count) => Array.from({ length: count }, (_, i) => "thing " + (first + i)) },
+  view: (ctx) => ({ kind: "column", id: "root", children: [
+    { kind: "list", id: "things", name: "Things", props: { count: 100000 } },
+    { kind: "text", id: "picked", props: { text: "picked " + ctx.state.picked } },
+  ] }),
+  on: { things(event, ctx) { if (event.event === "commit") ctx.state.picked = event.value; } },
+};
+)js");
+    const Json open = p.call("window_test.open", Json{{"window", "things"}});
+    CHECK_MESSAGE(!open.contains("fault"), open.dump());
+    const Json rows = p.call("window_test.read", Json{{"window", "things"}, {"role", "listItem"}})["nodes"];
+    REQUIRE_MESSAGE(rows.size() > 3, rows.dump());
+    CHECK(rows.size() < 200);
+    CHECK(rows[0]["name"] == "thing 0");
+    p.call("window_test.press", Json{{"window", "things"}, {"role", "listItem"}, {"name", "thing 3"}});
+    CHECK_MESSAGE(p.node("things", "root/picked")["name"] == "picked 3",
+                  p.call("window_test.read", Json{{"window", "things"}}).dump().substr(0, 2000));
+}
+
+TEST_CASE("window test: a test file of the project drives a window") {
+    Project p;
+    p.write("tools/windows/checker.js", kChecker);
+    p.write("tests/checker.test.js", R"js(import { test, expect } from "factoria:test";
+import { fa } from "factoria";
+test("greets", () => {
+  fa.call("window_test.open", { window: "checker", answers: { "level.greet": { result: { name: "Ada" } } } });
+  const done = fa.call("window_test.press", { window: "checker", role: "button", name: "Greet" });
+  expect(done.calls.length).toBe(1);
+  const said = fa.call("window_test.read", { window: "checker", role: "text" }).nodes;
+  expect(said.some((n) => n.name === "Hello Ada")).toBe(true);
+});
+)js");
+    const TestReport report = p.engine.scripts().run_tests({"tests/checker.test.js"}, "");
+    CHECK_MESSAGE(report.passed == 1, report.to_json().dump());
+    CHECK_MESSAGE(report.failed == 0, report.to_json().dump());
+}
+
+TEST_CASE("window typings: every kind and property of the toolkit's table is there, written from it") {
+    const std::string types = window_typings();
+    CHECK(types.find("declare module \"factoria:window\"") != std::string::npos);
+    for (const char* name : {"interface Window<", "interface Ctx<", "interface Event ", "type Node ="})
+        CHECK_MESSAGE(types.find(name) != std::string::npos, name);
+    for (const Json& kind : toolui::KindTable::standard().describe()) {
+        const std::string name = kind["kind"].get<std::string>();
+        const std::size_t at = types.find("    kind: \"" + name + "\";");
+        REQUIRE_MESSAGE(at != std::string::npos, name);
+        std::string pascal = name;
+        pascal[0] = char(std::toupper(static_cast<unsigned char>(pascal[0])));
+        const std::size_t props = types.find("interface " + pascal + "Props extends ");
+        REQUIRE_MESSAGE(props != std::string::npos, name);
+        const std::string body = types.substr(props, at - props);
+        const std::size_t from = types.find("interface CommonProps {");
+        const std::string common = types.substr(from, types.find("\n  }\n", from) - from);
+        for (const Json& prop : kind["props"]) {
+            const std::string member = "    " + prop["name"].get<std::string>() + "?: ";
+            CHECK_MESSAGE((body.find(member) != std::string::npos || common.find(member) != std::string::npos),
+                          name << "." << prop["name"].get<std::string>());
+        }
+    }
+    // A kind the toolkit does not have is written too: nothing here is a list by hand.
+    toolui::KindTable made = toolui::KindTable::core();
+    toolui::KindSpec gauge = *made.find("spacer");
+    gauge.name = "gauge";
+    made.add(gauge);
+    CHECK(window_typings(made).find("interface GaugeNode {") != std::string::npos);
+    CHECK(types.find("GaugeNode") == std::string::npos);
+}
+
+TEST_CASE("window typings: a project's types hold them") {
+    Project p;
+    const std::string types = testing::read_all(p.dir / "types" / "factoria.d.ts");
+    CHECK(types.find("declare module \"factoria:window\"") != std::string::npos);
+}
