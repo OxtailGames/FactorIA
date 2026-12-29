@@ -143,15 +143,24 @@ Result<void> Editor::ai_project_keep_replaced_copy() {
     return {};
 }
 
-Result<void> Editor::ai_project_save(const Json& overrides) {
+void Editor::ai_project_file_written(const std::string& before) {
+    const std::string now = ai::read_project_settings_file(projectDir_).hash;
+    if (aiSettings_.projectHash == before) aiSettings_.projectHash = now;
+    if (aiRolesProjectHash_ == before) aiRolesProjectHash_ = now;
+}
+
+Result<void> Editor::ai_project_save(const Json& overrides, const std::string* expectedHash, bool* changed) {
     const ai::AiConfig user = ai_user_config();
     const AiProjectUi& p = ai_project_refresh();
     const bool replacing = p.have && p.resolved.pendingTrust && p.resolved.fileHash == p.ignoredHash;
     if (auto kept = ai_project_keep_replaced_copy(); !kept) return kept;
-    auto saved = ai::save_project_settings(projectDir_, overrides, user.sourcePath, ai::system_env(), true);
+    const std::string before = ai::read_project_settings_file(projectDir_).hash;
+    auto saved = ai::save_project_settings(projectDir_, overrides, user.sourcePath, ai::system_env(), true,
+                                           expectedHash, changed);
     aiProj_.replaceOk = false;
     if (saved && replacing) aiProj_.ignoredHash.clear();
     ai_project_invalidate();
+    if (saved) ai_project_file_written(before);
     return saved;
 }
 
@@ -159,6 +168,7 @@ void Editor::ai_project_delete_file() {
     const std::string file = ai_project_settings_path();
     const ai::AiConfig user = ai_user_config();
     std::error_code ec;
+    const std::string before = ai::read_project_settings_file(projectDir_).hash;
     std::filesystem::remove(utf8_path(file), ec);
     aiProj_.ignoredHash.clear();
     aiProj_.actionError.clear();
@@ -172,6 +182,7 @@ void Editor::ai_project_delete_file() {
             "Deleted the file, but its acceptance could not be forgotten: " + forgot.error().to_string();
     }
     ai_project_invalidate();
+    ai_project_file_written(before);
     aiRolesOpen_ = true;
     aiRolesKeepEdits_ = false;  // deleting the file is a way back to the defaults: the roles start from them again
     if (!ec && aiSettings_.loaded) ai_settings_load(ai_user_config(), AiDraftKeep::OtherPages);
@@ -179,8 +190,10 @@ void Editor::ai_project_delete_file() {
 
 Result<void> Editor::ai_project_reset(const std::string& pointer) {
     const ai::AiConfig user = ai_user_config();
+    const std::string before = ai::read_project_settings_file(projectDir_).hash;
     auto done = ai::reset_project_setting(projectDir_, pointer, user.sourcePath);
     ai_project_invalidate();
+    if (done) ai_project_file_written(before);
     return done;
 }
 
@@ -229,7 +242,8 @@ void Editor::ai_settings_changed_elsewhere() {
     // The pages show what the files say now; what the person had typed and not saved stays, on top of it.
     if (ai_settings_reload_keeping_edits(user)) {
         notify("The AI settings changed on disk (an AI agent, an MCP client or another program). Settings shows the "
-               "new values and keeps what you had changed: Save writes it over the new ones.");
+               "new values and keeps what you had changed: Save writes it. Where both changed the same value, it asks "
+               "first (Save anyway).");
     }
 }
 

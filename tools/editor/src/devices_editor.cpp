@@ -199,6 +199,7 @@ void Editor::update_devices_panel() {
 void Editor::run_devices_act() {
     const DevicesAct act = devicesPanel_.take_act();
     if (act == DevicesAct::None || !engine_) return;
+    (void)finish_aside_writes();  // a run or a build packs what was typed
     const std::string arg = devicesPanel_.arg();
     auto shown = [this](const std::string& why) {
         if (!why.empty()) notify(why, 1);

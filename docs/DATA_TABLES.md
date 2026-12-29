@@ -301,6 +301,11 @@ The editor shows a table as a grid with a column per field, errors at the cell, 
 or a double click on a `*.table.json` in the Project panel ([Table panel](editor/EDITOR_PANELS.md#table-panel)). Every edit it makes is
 one of the commands above, so it has the same checks and one Undo step.
 
+In a project whose tables are over 32 KB together, a cell (or a paste of cells) typed in the panel is checked and written on a thread, one
+edit after another, so the window never waits: a refused value is told a moment later and the file is left as it was, and whatever must
+see the file (Undo, Play, Save, a command from the Console or an AI, closing) waits for the write first. Adding, removing and renaming
+rows and columns still write in the press.
+
 ## 10. Limits
 
 8 MiB per file, 64 columns, 20000 rows, 256 entries per list, 4000 bytes per text, 64 enum values, 8 levels of `row`

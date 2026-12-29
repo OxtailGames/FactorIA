@@ -42,7 +42,8 @@ geometry caches). Numbers are smoothed over a few frames. Then one part at a tim
   values cost, its path), the prediction corrections or rollbacks per second, and a table of what each entity, or on the
   server each field, costs. A click on an entity selects it in the Hierarchy. Rates are the average of the last two
   seconds, read twice a second from `net.info` and `net.stats`
-  ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
+  ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)). `net.stats` is asked only while this tab is open
+  (with another one, `net.info` alone says whether there is a session), so the traffic shown starts when you open it.
 
 ## Level generator
 The Inspector's **Level generator** section makes a new level from a small one you drew (the command `tilemap.generate`,

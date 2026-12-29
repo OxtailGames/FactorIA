@@ -250,11 +250,11 @@ bool ExportJob::start(ExportOptions options) {
     };
     platform_ = normalize_export_platform(options.platform);
     running_ = true;
-    thread_ = std::thread([this, o = std::move(options)] {
+    thread_ = std::thread([this, o = std::move(options), own = run] {
         const AppWakeOnExit wake("export");
         ExportOutcome out;
         try {
-            out = run_export(o);
+            out = own ? own(o) : run_export(o);
         } catch (const std::exception& e) {  // nothing may end a thread of its own: it would end the editor
             out = {};
             out.platform = normalize_export_platform(o.platform);

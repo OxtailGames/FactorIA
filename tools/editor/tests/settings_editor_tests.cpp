@@ -730,6 +730,103 @@ TEST_CASE("settings window: an AI page is not saved over a file that changed out
     }
 }
 
+TEST_CASE("settings window: a value typed and changed by another program is not written over after a later re-read") {
+    SettingsRig r;
+    ToolsFile file(r);
+    const auto theirs_limit = R"({"limits":{"maxAssetCostUsd":{"perRun":3}}})";
+
+    SUBCASE("limits: saving the token savers reads the file again and keeps asking") {
+        r.ed->open_settings("assets");
+        r.settle();
+        r.ed->aiSettings_.limRun = 7;
+        file.write(theirs_limit);
+        r.ed->aiSettings_.ext.savers.loopGuard = false;
+        REQUIRE(r.ed->save_ai_extensions());  // another page, which reads ai.json again
+        CHECK(r.ed->aiSettings_.limRun == 7);
+        CHECK(r.ed->aiSettings_.limOutside);
+        CHECK_FALSE(r.ed->save_ai_limits());
+        CHECK(file_of(file).limits.maxAssetCostPerRunUsd == 3);
+        CHECK(r.ed->save_ai_limits(true));
+        CHECK(file_of(file).limits.maxAssetCostPerRunUsd == 7);
+        CHECK_FALSE(r.ed->aiSettings_.limOutside);
+    }
+    SUBCASE("limits: another value of theirs is no collision") {
+        r.ed->open_settings("assets");
+        r.settle();
+        r.ed->aiSettings_.limDay = 7;
+        file.write(theirs_limit);
+        r.ed->aiSettings_.ext.savers.loopGuard = false;
+        REQUIRE(r.ed->save_ai_extensions());
+        CHECK_FALSE(r.ed->aiSettings_.limOutside);
+        CHECK(r.ed->save_ai_limits());
+        CHECK(file_of(file).limits.maxAssetCostPerRunUsd == 3);
+        CHECK(file_of(file).limits.maxAssetCostPerDayUsd == 7);
+    }
+    SUBCASE("sites") {
+        r.ed->open_settings("assets");
+        r.settle();
+        r.ed->aiSettings_.sources.images = {{"https://mine.example.test", ""}};
+        file.write(R"({"assetSources":{"images":[{"url":"https://theirs.example.test"}]}})");
+        r.ed->aiSettings_.ext.savers.loopGuard = false;
+        REQUIRE(r.ed->save_ai_extensions());
+        CHECK(r.ed->aiSettings_.assetsOutside);
+        CHECK_FALSE(r.ed->ai_settings_save_assets(false));
+        CHECK(file_of(file).assetSources.images.front().url == "https://theirs.example.test");
+        r.settle();
+        CHECK_FALSE(r.node("aiset:save-over").empty());
+    }
+}
+
+TEST_CASE("settings window: the project's AI settings are not written over a file another writer changed") {
+    SettingsRig r;
+    ToolsFile file(r);
+    const std::string project = fa::fs::path_to_utf8(r.dir);
+    // A second editor on this computer: it saves the file and accepts it.
+    const auto other = [&](const char* overrides) {
+        REQUIRE(ai::save_project_settings(project, Json::parse(overrides), file.path, ai::system_env(), true));
+    };
+    const std::string at = (r.dir / ".factoria" / "ai" / "settings.json").generic_string();
+    const auto bytes = [&] { return fa::fs::read_text(at).value_or(std::string()); };
+
+    SUBCASE("assets") {
+        r.ed->open_settings("assets");
+        r.settle();
+        r.ed->aiSettings_.sources.images = {{"https://mine.example.test", ""}};
+        other(R"({"limits":{"maxTurns":9}})");
+        const std::string theirs = bytes();
+        CHECK_FALSE(r.ed->ai_settings_save_assets(false));
+        CHECK(bytes() == theirs);
+        CHECK(r.ed->aiSettings_.assetsOutside);
+        CHECK(r.ed->aiSettings_.sources.images.size() == 1);  // what was typed stays
+        CHECK(r.ed->ai_settings_save_assets(false, true));
+        const Json now = Json::parse(bytes());
+        CHECK(now.value("limits", Json::object()).value("maxTurns", 0) == 9);  // theirs stays
+        CHECK(now.contains("assetSources"));
+    }
+    SUBCASE("roles") {
+        r.ed->open_settings("roles");
+        r.settle();
+        r.ed->aiRolesEdit_["worker"].model = "mine";
+        other(R"({"limits":{"maxTurns":9}})");
+        const std::string theirs = bytes();
+        CHECK_FALSE(r.ed->save_ai_roles(false));
+        CHECK(bytes() == theirs);
+        CHECK(r.ed->aiRolesOutside_);
+        CHECK(r.ed->save_ai_roles(false, true));
+        const Json now = Json::parse(bytes());
+        CHECK(now.value("limits", Json::object()).value("maxTurns", 0) == 9);
+        CHECK(now.value("roles", Json::object()).value("worker", Json::object()).value("model", "") == "mine");
+    }
+    SUBCASE("a reset of the editor's own is not a change from outside") {
+        other(R"({"limits":{"maxTurns":9},"assetSources":{"images":[{"url":"https://a.example.test"}]}})");
+        r.ed->open_settings("assets");
+        r.settle();
+        r.ed->aiSettings_.sources.audio = {{"https://mine.example.test", ""}};
+        REQUIRE(r.ed->ai_project_reset("/limits"));
+        CHECK(r.ed->ai_settings_save_assets(false));
+    }
+}
+
 TEST_CASE("settings window: a plugin installed with Settings closed is in the editor's config") {
     SettingsRig r;
     ToolsFile file(r);
