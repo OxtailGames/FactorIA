@@ -19,6 +19,8 @@
 #include "fa/core/reflect.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
+#include "fa/scene/components_world.h"
+#include "fa/scene/foliage.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
@@ -2275,4 +2277,213 @@ TEST_CASE("gpu scene: the camera's lists and draws go near to far") {
         }
         g.renderer.set_gpu_driven(false);
     }
+}
+
+namespace {
+
+std::string plant_file(const char* name) { return fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8(name)); }
+
+// Instances of two meshes, turned, leaning and of several sizes, in rows from 4 m to 50 m ahead of the camera.
+std::vector<FoliageInstance> garden() {
+    std::vector<FoliageInstance> in;
+    for (int j = 0; j < 30; ++j)
+        for (int i = 0; i < 24; ++i) {
+            FoliageInstance f;
+            f.position = {(float(i) - 11.5f) * 1.7f, 0.0f, -4.0f - float(j) * 1.6f};
+            f.scale = 0.4f + 0.1f * float((i + 3 * j) % 5);
+            f.yaw = float(i + j) * 0.7f;
+            if (i % 7 == 0) f.up = normalize(Vec3{0.3f, 1.0f, 0.1f});
+            f.mesh = std::uint32_t((i + j) % 2);
+            in.push_back(f);
+        }
+    return in;
+}
+
+void write_garden(const std::string& file, const std::vector<FoliageInstance>& in) {
+    const auto r = write_foliage(file, in, 2);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+}
+
+// A camera 3 m up looking down -z, a sun with shadows, a ground and the garden.
+Entity build_garden(World& w, const std::string& file) {
+    const Entity cam = make(w, "cam", {0, 3, 0});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    w.get<Transform>(cam)->rotation = {-12, 0, 0};
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.34f, 1};
+    const Entity sun = make(w, "sun", {0, 20, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    add_mesh(w, "plane", {0, 0, -20}, Color::hex(0x909090), 90.0f);
+    const Entity e = make(w, "garden", {0, 0, 0});
+    auto& f = w.add<Foliage>(e);
+    f.instances = file;
+    f.meshes = Json::array({"cube", "sphere"});
+    f.density = 0.8f;
+    f.fadeStart = 20.0f;
+    f.fadeEnd = 40.0f;
+    f.castShadows = true;
+    return e;
+}
+
+// The picture with the path `driven`, the Foliage files read.
+Image garden_shot(Gfx& g, World& w, bool driven) {
+    g.renderer.set_gpu_driven(driven);
+    g.render(w);
+    g.renderer.wait_foliage_loaded();
+    return frames(g, w, 4);
+}
+
+std::uint64_t plants_made(Gfx& g) { return RendererTestAccess::gpu_scene(g.renderer)->plants_made(); }
+
+// Both paths' pictures and counts of instances; true when the records drew the Foliage.
+bool same_plants(Gfx& g, World& w, const char* what, bool records = true) {
+    INFO(what);
+    const Image cpu = garden_shot(g, w, false);
+    const int drawn = g.renderer.stats().foliageInstances;
+    const std::uint64_t made = plants_made(g);
+    const Image driven = garden_shot(g, w, true);
+    check_same(cpu, driven);
+    CHECK(g.renderer.stats().foliageInstances == drawn);
+    CHECK((plants_made(g) > made) == records);
+    return plants_made(g) > made;
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: Foliage drawn from records is the CPU path's picture, and is walked only when it changes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const std::string file = plant_file("gpu_garden.foliage"), erased = plant_file("gpu_garden_erased.foliage");
+    std::vector<FoliageInstance> in = garden();
+    write_garden(file, in);
+    in.erase(in.begin() + 36);  // one near the camera
+    write_garden(erased, in);
+    World w;
+    const Entity e = build_garden(w, file);
+    if (!supported(g, w) || !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance) return;
+    const DrivenOff off;
+
+    same_plants(g, w, "near, far, density and fade");
+    const int drawn = g.renderer.stats().foliageInstances;
+    REQUIRE(drawn > 100);
+    CHECK(g.renderer.stats().foliageInstancesCulled > 0);
+
+    // Still, then the camera walking and the density and the distances changing: the records stand, no instance is walked.
+    const std::uint64_t made = plants_made(g);
+    frames(g, w, 5);
+    w.get<Transform>(w.find("cam"))->position.z = -6.0f;
+    w.get<Foliage>(e)->density = 0.5f;
+    w.get<Foliage>(e)->fadeEnd = 30.0f;
+    frames(g, w, 4);
+    CHECK(plants_made(g) == made);
+    CHECK(g.renderer.stats().foliageInstances != drawn);
+    same_plants(g, w, "walked, thinned and a shorter fade");
+
+    w.get<Foliage>(e)->instances = erased;
+    same_plants(g, w, "one instance erased");
+    w.get<Foliage>(e)->instances = file;
+    same_plants(g, w, "and brought back");
+
+    // Streamed out and in (the component goes with the entity of its chunk).
+    const Foliage kept = *w.get<Foliage>(e);
+    w.remove<Foliage>(e);
+    same_plants(g, w, "streamed out", false);
+    CHECK(g.renderer.stats().foliageInstances == 0);
+    w.add<Foliage>(e) = kept;
+    same_plants(g, w, "streamed in");
+
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 3);
+    w.rebase(Vec3{256.0f, 0.0f, 0.0f});
+    same_plants(g, w, "an origin shift");
+}
+
+TEST_CASE("gpu scene: Foliage records with the wind channel, a lower level and pushers are the CPU path's picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    write_wind_bar_gltf("assets/gpu_reed.gltf", true, 0.6f);
+    write_wind_bar_gltf("assets/gpu_reed.lod1.gltf", true, 1.2f);  // wider: the level a plant takes shows
+    const std::string file = plant_file("gpu_reeds.foliage");
+    std::vector<FoliageInstance> in = garden();
+    for (FoliageInstance& f : in) f.mesh = 0;
+    write_garden(file, in);
+    World w;
+    const Entity e = build_garden(w, file);
+    {
+        auto& f = *w.get<Foliage>(e);
+        f.meshes = Json::array({"assets/gpu_reed.gltf"});
+        f.lodDistance = 14.0f;
+        f.windStrength = 0.5f;
+        f.pushRadius = 4.0f;
+        f.pushStrength = 0.8f;
+        f.pushTag = "walker";
+    }
+    const Entity walker = make(w, "walker", {0.4f, 0, -8});
+    w.info(walker).tags = {"walker"};
+    if (!supported(g, w) || !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance) return;
+    const DrivenOff off;
+
+    same_plants(g, w, "wind, levels and a walker");
+    const std::uint64_t made = plants_made(g);
+    const Image before = frames(g, w, 2);
+    w.get<Transform>(walker)->position.x += 3.0f;
+    const Image after = frames(g, w, 2);
+    CHECK(diff_images(before, after, 0.0f).differingPixels > 0);
+    CHECK(plants_made(g) == made);  // the walker moves, no instance is walked
+    same_plants(g, w, "the walker moved");
+
+    // Sheared wind (no wind channel) stays on the CPU path: the same picture, no records.
+    w.get<Foliage>(e)->meshes = Json::array({"cube"});
+    same_plants(g, w, "sheared wind", false);
+}
+
+TEST_CASE("gpu scene: virtual shadow maps draw the Foliage records and follow their changes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const std::string file = plant_file("gpu_shadow_garden.foliage"), erased = plant_file("gpu_shadow_erased.foliage");
+    std::vector<FoliageInstance> in = garden();
+    write_garden(file, in);
+    in.erase(in.begin() + 36, in.begin() + 39);
+    write_garden(erased, in);
+    World w;
+    const Entity e = build_garden(w, file);
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 60;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows") ||
+        !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance)
+        return;
+    const DrivenOff off;
+
+    const auto loaded = [&](bool driven) {
+        g.renderer.set_gpu_driven(driven);
+        g.render(w);
+        g.renderer.wait_foliage_loaded();
+        return paged(g, w, driven);
+    };
+    const Image cpu = loaded(false);
+    const Image driven = loaded(true);
+    check_same(cpu, driven);
+    REQUIRE(plants_made(g) > 0);
+    for (int i = 0; i < 3; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
+    w.get<Foliage>(e)->instances = erased;
+    g.render(w);
+    int redrawn = g.renderer.stats().shadowPagesDrawn;
+    g.renderer.wait_foliage_loaded();
+    g.render(w);
+    redrawn += g.renderer.stats().shadowPagesDrawn;
+    CHECK(redrawn > 0);
+    const Image kept = paged(g, w, true);
+    w.bump_scene_generation();
+    check_same(paged(g, w, true), kept);
+    check_same(paged(g, w, false), kept);  // and no shadow of an erased instance stays behind
 }

@@ -11,6 +11,9 @@
 // not list also to a second list the prepass draws on top. An instance is only ever hidden by what this frame has drawn.
 // The camera's list of a level can be written near to far (order.y bins of view depth): a first pass culls and counts the
 // instances of each bin, a second writes their rows behind those of the nearer bins.
+// Foliage instances are records too (M129.4c1b), in a buffer of their own: a second dispatch of the same kernel thins,
+// fades and picks them by distance as renderer_foliage.cpp does. The instances in one of the eight fade steps are put
+// behind the solid ones of their bucket, each step drawn by arguments of its own with its share of dithered-out pixels.
 // No GLES3 / WebGL2 version (compute shaders).
 @module gpu_cull
 
@@ -22,14 +25,18 @@ struct gc_instance {
     vec4 m0; vec4 m1; vec4 m2;  // the model matrix's first three rows
     vec4 p0; vec4 p1; vec4 p2;  // the previous game frame's
     vec4 extra;                 // the values of the instance matrix's 4th row (set_instance_extra)
-    uvec4 info;                 // x = chain, y = flags (1 alive, 2 casts shadows), z = generation of the slot, w = 0
+    uvec4 info;                 // x = chain, y = flags (1 alive, 2 casts shadows), z = generation of the slot,
+                                // w = the thinning rank of a Foliage instance (0 otherwise)
 };
 struct gc_table { uvec4 a; uvec4 b; uvec4 c; };  // a chain of levels or a bucket (GpuTable, renderer_gpu_scene.cpp)
 // A chain: a = the bucket of each level, b = the distance or screen size of each (floats; level 0 has none),
 //          c = x 1 by screen size, y levels (1 to 4).
+// A chain of Foliage: a = the bucket of each level, b = x the field, y lodDistance, z fadeStart, w fadeEnd (floats),
+//          c = x 2, y levels (1 or 2), z the field's density (a float), w its group of pushers + 1 (0: none).
 // A bucket: a = bmin and b = bmax (floats: the culling box of the level's mesh, in model space), a.w = how far the wind
 //          moves a vertex (a float, metres in the world; the box is grown by it),
 //          c = x first instance row in a view's region, y first argument row, z parts, w rows.
+//          A Foliage bucket has nine groups of z argument rows: the solid instances, then the eight fade steps.
 struct gc_view_item {
     vec4 c0; vec4 c1; vec4 c2; vec4 c3;  // the view projection, by columns
     vec4 sphere;                // the range of a local light (w < 0: none)
@@ -47,8 +54,8 @@ layout(binding=3) readonly buffer gc_pyramid_buf { gc_depth item[]; } gc_pyramid
 layout(binding=4) writeonly buffer gc_rows_buf { gc_row item[]; } gc_rows;
 layout(binding=5) writeonly buffer gc_prevs_buf { gc_prev_row item[]; } gc_prevs;
 layout(binding=6) buffer gc_args_buf { gc_word item[]; } gc_args;  // 5 words a row: the second is instanceCount
-// generation << 8 | 128 and the bin << 3 when it is in the ordered list of this phase | 4 when the camera saw it the
-// frame before | the level of that frame
+// generation << 10 | 512 when it is in the ordered second list (a fading Foliage instance) | 256 when it is in the
+// ordered list of this phase | the bin << 3 of those | 4 when the camera saw it the frame before | the level of that frame
 layout(binding=7) buffer gc_state_buf { gc_word item[]; } gc_state;
 layout(binding=0) uniform gpu_cull_params {
     ivec4 counts;   // x = instance records, y = views a list is culled for, z = 1 when the previous matrices are good,
@@ -61,8 +68,12 @@ layout(binding=0) uniform gpu_cull_params {
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels, w = rows of a view (the second list's previous models)
     vec4 depth_size;  // x, y = the pixels of the depth image
     vec4 ahead;       // xyz = the way the camera looks
-    ivec4 order;      // x = the word of gc_args where the words of the bins begin (32 a bucket and list: 16 counts, 16 rows
-                      // taken), y = 1 when the camera's lists are written near to far, z = the pass, w = the buckets
+    ivec4 order;      // x = the word of gc_args where the words of the bins begin (48 a bucket and list: 16 bins of depth
+                      // and 8 fade steps counted, then the rows taken of each; the lists: the first phase's, the main one,
+                      // the second), y = 1 when the camera's lists are written near to far, z = the pass, w = the buckets
+    ivec4 foliage_mask;  // a bit for each Foliage field this camera draws (128)
+    vec4 foliage;        // x = what the fade and LOD distances are multiplied by, y = the share of the density
+    vec4 push[32];       // 4 groups of 8 actors that push plants: x, z, radius (0: none), strength
 };
 
 uint gc_pick(vec4 threshold, uint levels, bool by_size, float dist, float screen) {
@@ -169,30 +180,82 @@ void gc_write(gc_instance s, gc_table b, uint view, uint at, int prev_base) {
 
 void gc_append(gc_instance s, gc_table b, uint view, int prev_base) { gc_write(s, b, view, gc_take(b, view), prev_base); }
 
-// The words of the bins of a bucket in the list of this phase.
-uint gc_bins(uint bucket) { return uint(order.x) + ((occlusion.x == 2 ? uint(order.w) : 0u) + bucket) * 32u; }
+// The words of the bins of a bucket in list `list` (0 the first phase's, 1 the main one, 2 the second one).
+uint gc_bins(uint bucket, uint list) { return uint(order.x) + (list * uint(order.w) + bucket) * 48u; }
 
-// Counts the instance into its bin of the list of `view`: 16 bins of view depth, two to each doubling from 4 m.
-uint gc_count(gc_table b, uint bucket, uint view, vec3 centre) {
+// Counts the instance into its bin of the list of `view`: 16 bins of view depth, two to each doubling from 4 m. A fading
+// Foliage instance (`step` 1 to 8) goes to the bin of its step instead, whose draws the second pass counts.
+uint gc_count(gc_table b, uint bucket, uint list, uint view, vec3 centre, uint step) {
     float depth = dot(centre - camera.xyz, ahead.xyz);
     uint bin = uint(clamp(log2(max(depth, 4.0) * 0.25) * 2.0, 0.0, 15.0));
-    gc_take(b, view);
-    atomicAdd(gc_args.item[gc_bins(bucket) + bin].v, 1u);
+    if (order.y == 2)
+        bin = 0u;  // a camera that keeps the order (the pass is here for the fade steps of the Foliage)
+    if (step != 0u)
+        bin = 15u + step;
+    else
+        gc_take(b, view);
+    atomicAdd(gc_args.item[gc_bins(bucket, list) + bin].v, 1u);
     return bin;
+}
+
+// Plants step aside from the actors of their group (foliage_push_shear, fa/scene/foliage.h): a shear of the model that
+// grows with the height above the origin. Returns how far it moves a point one unit up, as a share of that unit.
+float gc_push(inout gc_instance s, uint group) {
+    vec2 k = vec2(0.0);
+    for (uint a = 0u; a < 8u; ++a) {
+        vec4 actor = push[(group - 1u) * 8u + a];
+        if (!(actor.z > 0.0)) continue;
+        vec2 d = vec2(s.m0.w, s.m2.w) - actor.xy;
+        float d2 = dot(d, d);
+        if (!(d2 < actor.z * actor.z)) continue;
+        float t = sqrt(d2) / actor.z;
+        float fall = (1.0 - t) * (1.0 - t) * (1.0 + 2.0 * t);
+        float ease = actor.z * 0.1;
+        k += d * (actor.w * fall / sqrt(d2 + ease * ease));
+    }
+    k = clamp(k, vec2(-2.0), vec2(2.0));
+    s.m0.xyz += k.x * s.m1.xyz;
+    s.m2.xyz += k.y * s.m1.xyz;
+    s.p0.xyz += k.x * s.p1.xyz;
+    s.p2.xyz += k.y * s.p1.xyz;
+    return max(abs(k.x), abs(k.y));
+}
+
+// Writes an instance the first pass counted into bin `bin` of list `list`, behind `base` rows and those of the earlier
+// bins. A fade step also gets its instance counts and the row its draws start at.
+void gc_put(gc_instance s, gc_table b, uint bucket, uint list, uint view, uint bin, uint base, int prev_base) {
+    uint bins = gc_bins(bucket, list);
+    uint start = base;
+    for (uint k = 0u; k < bin; ++k) start += gc_args.item[bins + k].v;
+    uint at = start + atomicAdd(gc_args.item[bins + 24u + bin].v, 1u);
+    if (bin >= 16u) {
+        uint row = gc_views.item[view].base.y + b.c.y + (bin - 15u) * b.c.z;
+        for (uint p = 0u; p < b.c.z; ++p) {
+            atomicAdd(gc_args.item[(row + p) * 5u + 1u].v, 1u);
+            atomicExchange(gc_args.item[(row + p) * 5u + 4u].v, start);  // the same from every instance of the step
+        }
+    }
+    gc_write(s, b, view, at, prev_base);
 }
 
 // The second pass: the row of an instance the first one listed, behind the rows of the nearer bins.
 void gc_place(uint i) {
     uint word = gc_state.item[i].v;
-    if ((word & 128u) == 0u) return;
+    if ((word & 768u) == 0u) return;
     gc_instance s = gc_instances.item[i];
-    uint bucket = gc_tables.item[s.info.x].a[word & 3u];
-    uint bin = (word >> 3u) & 15u;
-    uint bins = gc_bins(bucket);
-    uint at = atomicAdd(gc_args.item[bins + 16u + bin].v, 1u);
-    for (uint k = 0u; k < bin; ++k) at += gc_args.item[bins + k].v;
+    gc_table ch = gc_tables.item[s.info.x];
+    if (ch.c.x == 2u && ch.c.w != 0u) gc_push(s, ch.c.w);
+    uint bucket = ch.a[word & 3u];
+    uint bin = (word >> 3u) & 31u;
+    gc_table b = gc_tables.item[uint(occlusion.w) + bucket];
     bool second = occlusion.x == 2;
-    gc_write(s, gc_tables.item[uint(occlusion.w) + bucket], second ? uint(occlusion.z) : 0u, at, second ? -1 : 0);
+    if ((word & 256u) != 0u)
+        gc_put(s, b, bucket, second ? 1u : 0u, second ? uint(occlusion.z) : 0u, bin, 0u, second ? -1 : 0);
+    if ((word & 512u) != 0u) {
+        uint view = uint(occlusion.y);
+        uint solid = gc_args.item[(gc_views.item[view].base.y + b.c.y) * 5u + 1u].v;
+        gc_put(s, b, bucket, 2u, view, bin, solid, pyramid.w);
+    }
 }
 
 void main() {
@@ -204,19 +267,41 @@ void main() {
     }
     gc_instance s = gc_instances.item[i];
     if ((s.info.y & 1u) == 0u) {
-        if (order.y != 0) gc_state.item[i].v &= ~128u;  // nothing for the second pass to place
+        if (order.y != 0) gc_state.item[i].v &= ~768u;  // nothing for the second pass to place
         return;
     }
     gc_table ch = gc_tables.item[s.info.x];
+    bool plant = ch.c.x == 2u;  // a Foliage instance (renderer_foliage.cpp gather: the same rules)
+    uint step = 0u;             // its fade step, 1 to 8
+    uint plant_level = 0u;
+    float pushed = 0.0;
+    if (plant) {
+        uint field = ch.b.x;
+        float density = uintBitsToFloat(ch.c.z) * foliage.y;
+        uint below = !(density > 0.0) ? 0u : (density >= 1.0 ? 65536u : uint(density * 65536.0));
+        float dist = length(vec3(s.m0.w, s.m1.w, s.m2.w) - camera.xyz);
+        float from = uintBitsToFloat(ch.b.z) * foliage.x;
+        float to = uintBitsToFloat(ch.b.w) * foliage.x;
+        bool drawn = (uint(foliage_mask[int(field >> 5u)]) & (1u << (field & 31u))) != 0u;
+        if (!drawn || s.info.w >= below || !(dist < to)) {
+            gc_state.item[i].v &= ~768u;
+            return;
+        }
+        if (dist > from) step = uint(clamp(int(ceil((dist - from) / max(to - from, 1.0e-6) * 8.0)), 1, 8));
+        if (ch.c.y > 1u && dist >= uintBitsToFloat(ch.b.y) * foliage.x) plant_level = 1u;
+        if (ch.c.w != 0u) pushed = gc_push(s, ch.c.w);
+    }
     mat4 model = mat4(vec4(s.m0.x, s.m1.x, s.m2.x, 0.0), vec4(s.m0.y, s.m1.y, s.m2.y, 0.0),
                       vec4(s.m0.z, s.m1.z, s.m2.z, 0.0), vec4(s.m0.w, s.m1.w, s.m2.w, 1.0));
     float scale = max(max(length(model[0].xyz), length(model[1].xyz)), length(model[2].xyz));
-    uint generation = s.info.z & 0xffffffu;
+    uint generation = s.info.z & 0x3fffffu;
     uint before = gc_state.item[i].v;
-    if ((before >> 8u) != generation) before = 0u;  // another record had this slot
+    if ((before >> 10u) != generation) before = 0u;  // another record had this slot
     uint seen = before & 4u;
     uint level = before & 3u;
-    if (occlusion.x != 2) {  // phase 2 keeps the level phase 1 picked
+    if (plant) {
+        level = plant_level;
+    } else if (occlusion.x != 2) {  // phase 2 keeps the level phase 1 picked
         level = 0u;
         if (ch.c.y > 1u) {
             bool by_size = ch.c.x == 1u;
@@ -237,6 +322,11 @@ void main() {
     gc_table b = gc_tables.item[uint(occlusion.w) + ch.a[level]];
     vec3 bmin = uintBitsToFloat(b.a.xyz);
     vec3 bmax = uintBitsToFloat(b.b.xyz);
+    if (pushed > 0.0) {
+        float pad = pushed * max(bmax.y, 0.05);
+        bmin -= vec3(pad);
+        bmax += vec3(pad);
+    }
     float sway = uintBitsToFloat(b.a.w);  // metres the wind can move a vertex, in the world
     if (sway > 0.0) {
         // In model space: the rows of the inverse of the model matrix are these over its determinant.
@@ -261,13 +351,19 @@ void main() {
         }
         uint placed = 0u;  // the bit and the bin gc_place reads
         if (visible) {
+            vec3 centre = (model * vec4((bmin + bmax) * 0.5, 1.0)).xyz;
             if (order.y != 0)
-                placed = 128u | gc_count(b, ch.a[level], uint(occlusion.z), (model * vec4((bmin + bmax) * 0.5, 1.0)).xyz) << 3u;
+                placed = 256u | gc_count(b, ch.a[level], 1u, uint(occlusion.z), centre, step) << 3u;
             else
                 gc_append(s, b, uint(occlusion.z), -1);
-            if (seen == 0u) gc_append(s, b, uint(occlusion.y), pyramid.w);
+            if (seen == 0u) {
+                if (step != 0u)
+                    placed |= 512u | gc_count(b, ch.a[level], 2u, uint(occlusion.y), centre, step) << 3u;
+                else
+                    gc_append(s, b, uint(occlusion.y), pyramid.w);
+            }
         }
-        gc_state.item[i].v = (generation << 8u) | (visible ? 4u : 0u) | level | placed;
+        gc_state.item[i].v = (generation << 10u) | (visible ? 4u : 0u) | level | placed;
         return;
     }
 
@@ -286,11 +382,11 @@ void main() {
         if (gc_outside(mat4(view.c0, view.c1, view.c2, view.c3) * model, bmin, bmax, (view.base.z & 2u) != 0u)) continue;
         shadowed = shadowed || !camera_view;
         if (camera_view && order.y != 0)
-            placed = 128u | gc_count(b, ch.a[level], v, (model * vec4((bmin + bmax) * 0.5, 1.0)).xyz) << 3u;
+            placed = 256u | gc_count(b, ch.a[level], 0u, v, (model * vec4((bmin + bmax) * 0.5, 1.0)).xyz, step) << 3u;
         else
             gc_append(s, b, v, camera_view ? 0 : -1);
     }
-    gc_state.item[i].v = (generation << 8u) | seen | level | placed;
+    gc_state.item[i].v = (generation << 10u) | seen | level | placed;
     if (shadowed) atomicAdd(gc_args.item[uint(counts.w)].v, 1u);
 }
 @end

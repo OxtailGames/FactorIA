@@ -15,6 +15,7 @@
 #include "fa/scene/shells.h"
 #include "assets_virtual.h"
 #include "color_space.h"
+#include "foliage_chunks.h"
 #include "gpu/sokol_shaders.h"
 #include "render_internal.h"
 #include "render_features.h"
@@ -50,7 +51,10 @@ struct GpuView {
 static_assert(sizeof(GpuView) == 96);
 
 constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
-constexpr std::size_t kBins = 16, kBinWords = 2 * kBins;  // gpu_cull.glsl: counts and rows taken
+// gpu_cull.glsl: 16 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each.
+constexpr std::size_t kBins = 16, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps);
+constexpr std::uint32_t kStepShift = 20, kBucketMask = (1u << kStepShift) - 1;  // of MeshBatch::gpu
+static_assert(kFadeSteps == std::size_t(kFoliageFadeSteps));
 constexpr std::uint32_t kAlive = 1, kCasts = 2;
 
 void rows_of(float* out, const Mat4& m) {
@@ -154,6 +158,28 @@ struct GpuScene::Job {
     std::vector<ClusterCut> cuts;
     std::size_t firstCuts = 0;
     ClusterCutCamera cutCamera;
+    GpuPlantView plants;  // what this camera draws of the Foliage records
+};
+
+struct GpuScene::Plants {
+    Entity entity;
+    std::uint64_t key = 0, seen = 0;  // of what they were made from; the last build that declared it
+    GpuPlantParams params;
+    bool held = false;    // false: the CPU path draws it (a mesh the GPU scene does not take, or too much of it)
+    bool hidden = false;  // not declared this frame: its shadows leave the cached pages
+    bool casts = false, mirrored = false;
+    std::vector<GpuInstance> records;
+    std::vector<std::uint32_t> variants;        // by mesh (kNone: no instance of it)
+    std::vector<std::pair<Vec3, Vec3>> chunks;  // world boxes of the origins
+    Vec3 lo, hi;                                // around every instance
+    float radius = 0.0f, scale = 1.0f, sway = 0.0f;
+    std::uint32_t base = 0;  // its first record, from plantAt_
+
+    // Where the shadows of a chunk can be.
+    std::pair<Vec3, Vec3> reach(const std::pair<Vec3, Vec3>& chunk) const {
+        const float r = radius * (params.push ? 3.0f : 1.0f) + sway;  // a pusher leans a plant at most twice its height
+        return {chunk.first - Vec3{r, r, r}, chunk.second + Vec3{r, r, r}};
+    }
 };
 
 struct GpuScene::Gpu_ {
@@ -382,6 +408,10 @@ void GpuScene::forget(Gpu& gpu) {
     variants_.clear();
     variantByHash_.clear();
     paged_.clear();
+    plants_.clear();
+    plantCount_ = plantAt_ = 0;
+    plantsDirty_ = false;
+    pushed_ = {};
     buckets_ = {};
     swayPending_ = {};
     swayCells_.clear();
@@ -619,7 +649,7 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
     lifted_.clear();
     left_.clear();
     joined_.clear();
-    if (stale && live_) {
+    if (stale && (live_ || plantCount_)) {
         hand_over();  // the meshes are the same entities: their history goes on, through the CPU path's
         forget(gpu);
     }
@@ -657,6 +687,22 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
             if (reach > 0.0f && slot.casts)
                 log_box(slot.lo - Vec3{reach, reach, reach}, slot.hi + Vec3{reach, reach, reach});
         }
+        for (auto& p : plants_) {
+            if (!p) continue;
+            float sway = 0.0f;
+            for (const std::uint32_t v : p->variants)
+                if (v != kNone) sway = std::max(sway, variants_[v].sway);
+            const float was = p->sway;
+            p->sway = std::max(was, sway);  // the shadows it had, and those it has
+            if (p->casts && p->sway > 0.0f)
+                for (const auto& chunk : p->chunks) log_box(p->reach(chunk).first, p->reach(chunk).second);
+            p->sway = sway;
+            for (const auto& chunk : p->chunks) {
+                p->lo = min(p->lo, p->reach(chunk).first);
+                p->hi = max(p->hi, p->reach(chunk).second);
+            }
+            boxesDirty_ = true;
+        }
         // Once per change of the wind: every swaying record's box is of another shape.
         if (swayed) {
             unionsVersion_ = ~0ull;
@@ -677,6 +723,201 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
         if (v.live && !mr.texture.empty()) v.live = assets.streamed_texture(mr.texture) == v.tex;
         if (v.live && !mr.normalMap.empty()) v.live = assets.streamed_texture(mr.normalMap) == v.normalTex;
     }
+    // Foliage no camera declared for a while, or one of whose meshes changed, loses its records.
+    for (std::size_t f = 0; f < plants_.size(); ++f) {
+        if (!plants_[f]) continue;
+        bool gone = plants_[f]->seen + 8 < build_;
+        for (const std::uint32_t v : plants_[f]->variants) gone = gone || (v != kNone && !variants_[v].live);
+        if (gone) drop_plants(f);
+    }
+}
+
+std::uint32_t GpuScene::free_variant() {
+    const auto unused = [](const Variant& x) { return !x.users[0] && !x.users[1]; };
+    std::uint32_t index = 0;
+    while (index < variants_.size() && (variants_[index].live || !unused(variants_[index]))) ++index;
+    if (index >= kMaxVariants) {  // one a build's records have all left
+        index = 0;
+        while (index < variants_.size() && !unused(variants_[index])) ++index;
+        if (index >= kMaxVariants) return kNone;
+    }
+    if (index < variants_.size() && variants_[index].mr) {
+        drop_variant(index);
+        layoutDirty_ = true;
+    }
+    return index;
+}
+
+void GpuScene::hide_undeclared() {
+    for (auto& p : plants_) {
+        if (!p || !p->held || p->hidden == (p->seen != build_)) continue;
+        p->hidden = !p->hidden;
+        if (p->casts)
+            for (const auto& chunk : p->chunks) log_box(p->reach(chunk).first, p->reach(chunk).second);
+    }
+}
+
+int GpuScene::plant_field(Entity e, std::uint64_t key, const GpuPlantParams& params, std::uint64_t frameSerial,
+                          const std::function<void(GpuPlantField&)>& make) {
+    std::size_t at = 0, spare = plants_.size();
+    for (; at < plants_.size(); ++at) {
+        if (!plants_[at])
+            spare = std::min(spare, at);
+        else if (plants_[at]->entity == e)
+            break;
+    }
+    // Once a camera was culled this frame, its draws read the layout as it is: a change waits for the next one.
+    const bool culled = culledSerial_ == frameSerial;
+    if (at < plants_.size()) {
+        Plants& p = *plants_[at];
+        p.seen = build_;
+        if (p.key == key) {
+            if (!p.held) return -1;
+            if (!(p.params == params)) {
+                if (culled) return -1;
+                p.params = params;
+                ++layoutVersion_;  // the tables hold them
+                if (p.casts)
+                    for (const auto& chunk : p.chunks) log_box(p.reach(chunk).first, p.reach(chunk).second);
+            }
+            return int(at);
+        }
+        if (culled) return -1;
+        drop_plants(at);
+    } else {
+        if (culled || spare >= kMaxPlantFields) return -1;
+        at = spare;
+        if (at == plants_.size()) plants_.emplace_back();
+    }
+    if (at >= plants_.size()) plants_.resize(at + 1);
+    plants_[at] = std::make_unique<Plants>();
+    plants_[at]->entity = e;
+    plants_[at]->key = key;
+    plants_[at]->params = params;
+    plants_[at]->seen = build_;
+    GpuPlantField from;
+    make(from);
+    add_plants(at, from);
+    return plants_[at]->held ? int(at) : -1;
+}
+
+void GpuScene::add_plants(std::size_t field, const GpuPlantField& from) {
+    Plants& p = *plants_[field];
+    plantsMade_ += from.plants.size();
+    if (layoutDirty_) layout();
+    if (from.plants.size() > std::size_t(kMaxPlants - plantCount_)) return;
+    std::vector<std::uint32_t> users(from.meshes.size(), 0);
+    for (const GpuPlant& plant : from.plants)
+        if (plant.mesh < users.size()) ++users[plant.mesh];
+    const auto takes = [&](const MeshRenderer& mr, const MeshAsset* mesh) {
+        if (!mesh || !mesh_ok(*mesh, assets_->accel_input()) || mesh_is_blended(mr, *mesh, nullptr)) return false;
+        if (assets_->virtual_textures().any())
+            for (const SubMesh& part : mesh->parts)
+                for (const TextureAsset* map :
+                     {part.texture, part.normalTex, part.mrTex, part.occlusionTex, part.emissiveTex})
+                    if (paged(map)) return false;
+        return true;
+    };
+    std::uint64_t rows = rows_;
+    for (std::size_t i = 0; i < users.size(); ++i) {
+        if (!users[i]) continue;
+        const GpuPlantMesh& m = from.meshes[i];
+        if (!m.mr || !takes(*m.mr, m.mesh) || (m.lod && !takes(*m.mr, m.lod))) return;
+        rows += std::uint64_t((users[i] + 255u) & ~255u) * (m.lod ? 2u : 1u);
+    }
+    if (rows > kMaxRows) return;
+    if (!from.plants.empty()) {
+        const float* m = from.plants.front().model.m;
+        p.mirrored = dot(cross(Vec3{m[0], m[1], m[2]}, Vec3{m[4], m[5], m[6]}), Vec3{m[8], m[9], m[10]}) < 0.0f;
+    }
+    const std::size_t winding = p.mirrored ? 1 : 0;
+    p.variants.assign(from.meshes.size(), kNone);
+    for (std::size_t i = 0; i < users.size(); ++i) {
+        if (!users[i]) continue;
+        const std::uint32_t index = free_variant();
+        if (index == kNone) {
+            for (const std::uint32_t v : p.variants)
+                if (v != kNone) drop_variant(v);
+            p.variants.clear();
+            return;
+        }
+        const GpuPlantMesh& m = from.meshes[i];
+        Variant v;
+        v.field = std::int32_t(field);
+        v.levels = m.lod ? 2 : 1;
+        v.mesh[0] = m.mesh;
+        v.meshName[0] = m.name;
+        v.mesh[1] = m.lod;
+        v.meshName[1] = m.lodName;
+        for (std::uint32_t k = 0; k < v.levels; ++k) {
+            v.version[k] = v.mesh[k]->geometryVersion;
+            v.windy = v.windy || v.mesh[k]->hasWind;
+        }
+        v.live = true;
+        v.serial = ++variantSerial_;
+        v.mr = std::make_unique<MeshRenderer>(*m.mr);
+        v.users[winding] = users[i];
+        set_sway(v);
+        p.sway = std::max(p.sway, v.sway);
+        if (index == variants_.size())
+            variants_.push_back(std::move(v));
+        else
+            variants_[index] = std::move(v);
+        p.variants[i] = index;
+    }
+    p.held = true;
+    p.casts = from.casts;
+    p.radius = from.radius;
+    p.chunks = from.chunks;
+    p.lo = Vec3{1e30f, 1e30f, 1e30f};
+    p.hi = Vec3{-1e30f, -1e30f, -1e30f};
+    for (const auto& chunk : p.chunks) {
+        const auto box = p.reach(chunk);
+        p.lo = min(p.lo, box.first);
+        p.hi = max(p.hi, box.second);
+        if (p.casts) log_box(box.first, box.second);
+    }
+    const std::uint32_t generation = ++plantSerial_ & 0x3fffffu;
+    p.records.assign(from.plants.size(), GpuInstance{});
+    float scale = 0.0f;
+    for (std::size_t k = 0; k < from.plants.size(); ++k) {
+        const GpuPlant& plant = from.plants[k];
+        if (plant.mesh >= p.variants.size() || p.variants[plant.mesh] == kNone) continue;
+        const std::uint32_t variant = p.variants[plant.mesh];
+        const Variant& of = variants_[variant];
+        GpuInstance& r = p.records[k];
+        rows_of(r.m, plant.model);
+        std::memcpy(r.p, r.m, sizeof(r.p));
+        const InstanceWind wind = of.windy ? pack_instance_wind(*of.mr, plant.calm) : InstanceWind{};
+        r.extra[0] = wind.a;
+        r.extra[1] = wind.b;
+        r.extra[3] = 1.0f;
+        r.info[0] = variant * 2 + std::uint32_t(winding);
+        r.info[1] = kAlive | (p.casts ? kCasts : 0);
+        r.info[2] = generation;
+        r.info[3] = plant.rank;
+        scale = std::max(scale, length(Vec3{plant.model.m[0], plant.model.m[1], plant.model.m[2]}));
+    }
+    p.scale = scale;
+    plantCount_ += std::uint32_t(p.records.size());
+    ++layoutVersion_;
+    layoutDirty_ = plantsDirty_ = boxesDirty_ = true;
+    unionsVersion_ = ~0ull;
+}
+
+void GpuScene::drop_plants(std::size_t field) {
+    Plants& p = *plants_[field];
+    if (p.held) {
+        if (p.casts)
+            for (const auto& chunk : p.chunks) log_box(p.reach(chunk).first, p.reach(chunk).second);
+        for (const std::uint32_t v : p.variants)
+            if (v != kNone && v < variants_.size() && variants_[v].field == std::int32_t(field)) drop_variant(v);
+        plantCount_ -= std::uint32_t(p.records.size());
+        layoutDirty_ = plantsDirty_ = boxesDirty_ = true;
+        unionsVersion_ = ~0ull;
+        ++layoutVersion_;
+    }
+    plants_[field].reset();
 }
 
 bool GpuScene::take(Entity e, const MeshRenderer& mr) {
@@ -892,18 +1133,8 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
             v.threshold[k] = at->get<float>();
     }
     for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
-    const auto unused = [](const Variant& x) { return !x.users[0] && !x.users[1]; };
-    std::uint32_t index = 0;
-    while (index < variants_.size() && (variants_[index].live || !unused(variants_[index]))) ++index;
-    if (index >= kMaxVariants) {  // one a build's records have all left
-        index = 0;
-        while (index < variants_.size() && !unused(variants_[index])) ++index;
-        if (index >= kMaxVariants) return kNone;
-    }
-    if (index < variants_.size() && variants_[index].mr) {
-        drop_variant(index);
-        layoutDirty_ = true;
-    }
+    const std::uint32_t index = free_variant();
+    if (index == kNone) return kNone;
     v.clusterCapable = !sm.material && mr.material.empty() &&
                        std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
                                     [](const SubMesh& part) { return part.windVb.id != 0; });
@@ -1072,19 +1303,21 @@ void GpuScene::layout() {
             if (!v.users[m]) continue;
             for (std::uint32_t k = 0; k < v.levels; ++k) {
                 Bucket& b = next[i * 8 + m * 4 + k];
-                b.capacity = std::bit_ceil(std::max(v.users[m], 4u));
+                // Foliage fields are large and do not grow one by one: no power of two.
+                b.capacity = v.field < 0 ? std::bit_ceil(std::max(v.users[m], 4u)) : (v.users[m] + 255u) & ~255u;
                 b.firstRow = rows;
                 b.firstArg = args;
                 b.parts = std::uint32_t(v.mesh[k]->parts.size());
+                b.groups = v.field < 0 ? 1 : 1 + std::uint32_t(kFadeSteps);
                 rows += b.capacity;
-                args += b.parts;
+                args += b.parts * b.groups;
             }
         }
     }
     const bool same = next.size() == buckets_.size() && rows == rows_ && args == argRows_ &&
                       std::equal(next.begin(), next.end(), buckets_.begin(), [](const Bucket& a, const Bucket& b) {
                           return a.firstRow == b.firstRow && a.firstArg == b.firstArg && a.parts == b.parts &&
-                                 a.capacity == b.capacity;
+                                 a.capacity == b.capacity && a.groups == b.groups;
                       });
     if (same) return;
     buckets_ = std::move(next);
@@ -1326,10 +1559,37 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
     usage.storageBuffer = true;
     usage.copyDst = true;
     bool failed = false;
-    if (g.instances.fit(device, std::max<std::size_t>(slots_.size(), 1) * sizeof(GpuInstance), usage,
-                        "gpu-scene-instances", failed))
+    // Past the entities' slots, rounded up so that they can grow, the records of the Foliage fields.
+    if (plantCount_ && slots_.size() > plantAt_) {
+        plantAt_ = std::uint32_t(std::bit_ceil(std::max<std::size_t>(slots_.size(), 64)));
+        plantsDirty_ = true;
+    } else if (plantCount_ && !plantAt_) {
+        plantAt_ = 64;
+        plantsDirty_ = true;
+    }
+    const std::size_t records = plantCount_ ? std::size_t(plantAt_) + plantCount_ : slots_.size();
+    if (g.instances.fit(device, std::max<std::size_t>(records, 1) * sizeof(GpuInstance), usage, "gpu-scene-instances",
+                        failed))
         g.all = true;
     if (failed) return false;
+    if (plantCount_ && (g.all || plantsDirty_)) {
+        ++contentVersion_;
+        // Zeros from the last slot on, which may hold what a field had before, then every field's records.
+        g.scratch.assign(plantAt_ - slots_.size(), GpuInstance{});
+        if (!g.scratch.empty() && !g.copy(gpu, frameSerial, g.scratch.data(), g.scratch.size() * sizeof(GpuInstance),
+                                          g.instances.buffer, slots_.size() * sizeof(GpuInstance)))
+            return false;
+        std::uint32_t base = 0;
+        for (auto& p : plants_) {
+            if (!p || p->records.empty()) continue;
+            p->base = base;
+            if (!g.copy(gpu, frameSerial, p->records.data(), p->records.size() * sizeof(GpuInstance),
+                        g.instances.buffer, (std::size_t(plantAt_) + base) * sizeof(GpuInstance)))
+                return false;
+            base += std::uint32_t(p->records.size());
+        }
+        plantsDirty_ = false;
+    }
 
     const auto record = [&](std::uint32_t s) {
         const Slot& slot = slots_[s];
@@ -1406,6 +1666,15 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
                     b.c[2] = from.parts;
                     b.c[3] = from.capacity;
                 }
+                if (v.field < 0) continue;
+                const GpuPlantParams& params = plants_[std::size_t(v.field)]->params;
+                c.b[0] = std::uint32_t(v.field);
+                c.b[1] = std::bit_cast<std::uint32_t>(params.lodDistance);
+                c.b[2] = std::bit_cast<std::uint32_t>(params.fadeStart);
+                c.b[3] = std::bit_cast<std::uint32_t>(params.fadeEnd);
+                c.c[0] = 2;
+                c.c[2] = std::bit_cast<std::uint32_t>(params.density);
+                c.c[3] = params.push;
             }
         }
         g.tables.fit(device, tables.size() * sizeof(GpuTable), usage, "gpu-scene-tables", failed);
@@ -1421,8 +1690,34 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
                               const GpuCullCamera& camera, std::uint64_t frameSerial, std::uint64_t postSerial,
                               bool gameFrame, int depthW, int depthH, std::size_t* later) {
     Gpu_& g = *buffers_;
-    if (!live_ || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
+    if (layoutDirty_) layout();  // fields of Foliage came or went after the build
+    if ((!live_ && !plantCount_) || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
     gpu::Device& device = *g.device;
+    if (!later) {
+        culledSerial_ = frameSerial;
+        hide_undeclared();
+    }
+    // Plants that step aside: their shadows move with the actors, where one stood and where it stands.
+    if (!later && camera.plants && std::memcmp(pushed_.data(), camera.plants->push, sizeof(camera.plants->push)) != 0) {
+        float bottom = 1e30f, top = -1e30f, reach = 0.0f;
+        for (const auto& p : plants_)
+            if (p && p->held && p->params.push) {
+                bottom = std::min(bottom, p->lo.y);
+                top = std::max(top, p->hi.y);
+                reach = std::max(reach, 3.0f * p->radius);
+            }
+        const auto log_around = [&](const float* a) {
+            const float r = a[2] + reach;
+            if (a[2] > 0.0f && bottom < top) log_box({a[0] - r, bottom, a[1] - r}, {a[0] + r, top, a[1] + r});
+        };
+        for (std::size_t i = 0; i < kPushGroups * kPushActors; ++i) {
+            const float* now = camera.plants->push[i];
+            if (std::memcmp(&pushed_[i * 4], now, sizeof(float) * 4) == 0) continue;
+            log_around(&pushed_[i * 4]);
+            log_around(now);
+        }
+        std::memcpy(pushed_.data(), camera.plants->push, sizeof(camera.plants->push));
+    }
     g.owner = &gpu;
     if (gameFrame) step_history(postSerial);
     // Off, nothing of the clusters is looked at; turned off, what they held goes.
@@ -1481,18 +1776,20 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
             std::vector<std::uint32_t> a(words);
             std::memcpy(a.data(), bytes.data(), words * 4);
             GpuSceneCounts c;
-            for (const Bucket& b : buckets_)
-                for (std::uint32_t p = 0; p < b.parts; ++p) {
-                    const std::size_t at = std::size_t(job->ticketMain * argRows_ + b.firstArg + p) * 5;
-                    if (p == 0) c.visible += a[at + 1];
+            for (std::size_t i = 0; i < buckets_.size(); ++i) {
+                const Bucket& b = buckets_[i];
+                for (std::uint32_t k = 0; k < b.groups * b.parts; ++k) {
+                    const std::size_t at = std::size_t(job->ticketMain * argRows_ + b.firstArg + k) * 5;
+                    const Variant& v = variants_[i / 8];
+                    if (k % b.parts == 0) (v.field >= 0 ? c.plants : c.visible) += a[at + 1];
                     // A clustered bucket draws what its cut chose, not these.
-                    if (!variants_[std::size_t(&b - buckets_.data()) / 8].clusters)
-                        c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
+                    if (!v.clusters) c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
                 }
+            }
             const std::size_t tail = std::size_t(argRows_) * 5 * job->ticketViews;
             // The words of the bins (gpu_cull.glsl): the nearest one with an instance orders the draws.
             const std::size_t list = (job->ticketOcclusion ? buckets_.size() : 0) * kBinWords;
-            if (words >= tail + 2 + buckets_.size() * 2 * kBinWords) {
+            if (words >= tail + 2 + buckets_.size() * 3 * kBinWords) {
                 job->nearest.assign(buckets_.size(), std::uint8_t(kBins));
                 for (std::size_t i = 0; i < buckets_.size(); ++i)
                     for (std::size_t k = 0; k < kBins && job->nearest[i] == kBins; ++k)
@@ -1501,7 +1798,8 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
                 job->nearest.clear();
             }
             c.casters = a[tail];
-            if (job->ticketOcclusion && a[tail + 1] > c.visible) c.occluded = a[tail + 1] - c.visible;
+            if (job->ticketOcclusion && a[tail + 1] > c.visible + c.plants)
+                c.occluded = a[tail + 1] - c.visible - c.plants;
             job->last = c;
             job->counted = true;
         }
@@ -1512,7 +1810,13 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     const std::uint32_t viewCount = culled + (job->occlusion ? 2 : 0);
     // The draws' arguments, two counters, and the words of the bins of both of the camera's lists.
     const std::size_t tailAt = std::size_t(argRows_) * 5 * viewCount;
-    const std::size_t argWords = tailAt + 2 + (camera.nearFirst ? buckets_.size() * 2 * kBinWords : 0);
+    // Foliage takes the second pass whatever the order: the fade steps are placed behind the rest.
+    const bool fading = !later && plantCount_ && camera.plants;
+    const int order = camera.nearFirst ? 1 : fading ? 2 : 0;
+    const std::size_t argWords = tailAt + 2 + (order ? buckets_.size() * 3 * kBinWords : 0);
+    const std::size_t recordCount = plantCount_ ? std::size_t(plantAt_) + plantCount_ : slots_.size();
+    job->plants = !later && camera.plants ? *camera.plants : GpuPlantView{};
+    if (!later && camera.plants) plantDistance_ = camera.plants->distanceScale;
     // The pyramid: level 0 is half the depth image, each level half the one above, down to one texel.
     job->depthW = job->occlusion ? depthW : 0;
     job->depthH = job->occlusion ? depthH : 0;
@@ -1543,7 +1847,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
                    failed, true);
     job->args.fit(device, argWords * 4, argUsage, "gpu-scene-args", failed);
     job->views.fit(device, viewCount * sizeof(GpuView), viewUsage, "gpu-scene-views", failed);
-    job->state.fit(device, slots_.size() * 4, stateUsage, "gpu-scene-state", failed, true);
+    job->state.fit(device, recordCount * 4, stateUsage, "gpu-scene-state", failed, true);
     job->pyramid.fit(device, std::max<std::size_t>(texels, 4) * 4, stateUsage, "gpu-scene-pyramid", failed, true);
     if (failed) {
         give_up();
@@ -1571,7 +1875,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
 
     gpu_cull_gpu_cull_params_t& params = job->params;
     params = {};
-    params.counts[0] = int(slots_.size());
+    params.counts[0] = int(recordCount);
     params.counts[1] = int(culled);
     params.counts[2] = camera.prevValid ? 1 : 0;
     params.counts[3] = int(tailAt);
@@ -1579,8 +1883,14 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     params.ahead[1] = camera.forward.y;
     params.ahead[2] = camera.forward.z;
     params.order[0] = int(tailAt + 2);
-    params.order[1] = camera.nearFirst ? 1 : 0;
+    params.order[1] = order;
     params.order[3] = int(buckets_.size());
+    static_assert(sizeof(params.foliage_mask) == sizeof(job->plants.mask));
+    static_assert(sizeof(params.push) == sizeof(job->plants.push));
+    std::memcpy(params.foliage_mask, job->plants.mask, sizeof(params.foliage_mask));
+    params.foliage[0] = job->plants.distanceScale;
+    params.foliage[1] = job->plants.density;
+    std::memcpy(params.push, job->plants.push, sizeof(params.push));
     params.camera[0] = camera.position.x;
     params.camera[1] = camera.position.y;
     params.camera[2] = camera.position.z;
@@ -1644,6 +1954,11 @@ void GpuScene::update_unions() {
         lo = min(lo, s.lo - Vec3{s.pad, s.pad, s.pad});
         hi = max(hi, s.hi + Vec3{s.pad, s.pad, s.pad});
     }
+    for (const auto& p : plants_) {
+        if (!p || !p->held) continue;
+        for (const std::uint32_t v : p->variants)
+            if (v != kNone) unions_[std::size_t(v) * 2 + (p->mirrored ? 1 : 0)] = {p->lo, p->hi};
+    }
 }
 
 bool GpuScene::in_view(const std::pair<Vec3, Vec3>& box, const GpuCullView& view, bool depthZeroToOne) const {
@@ -1672,7 +1987,7 @@ bool GpuScene::page_reaches(std::uint32_t batchGpu, const GpuCullView& view, boo
     const auto reaches = [&](std::size_t i) {
         return in_view(unions_[(i / 8) * 2 + (i / 4) % 2], view, depthZeroToOne);
     };
-    if (batchGpu) return reaches(batchGpu - 1);
+    if (batchGpu) return reaches((batchGpu & kBucketMask) - 1);
     for (std::size_t i = 0; i < buckets_.size(); ++i)
         if (buckets_[i].parts && variants_[i / 8].mr->castShadows && reaches(i)) return true;
     return false;
@@ -1752,11 +2067,11 @@ void GpuScene::zero_args(Job& job, std::uint32_t viewCount, std::size_t argWords
         const Bucket& b = buckets_[i];
         if (!b.parts) continue;
         const MeshAsset& mesh = *variants_[i / 8].mesh[i % 4];
-        for (std::uint32_t p = 0; p < b.parts; ++p)
+        for (std::uint32_t k = 0; k < b.groups * b.parts; ++k)
             for (std::uint32_t v = 0; v < viewCount; ++v) {
-                std::uint32_t* a = &job.zero[std::size_t(v * argRows_ + b.firstArg + p) * 5];
-                a[0] = std::uint32_t(mesh.parts[p].indexCount);
-                a[2] = std::uint32_t(mesh.parts[p].ibOffset / 4);
+                std::uint32_t* a = &job.zero[std::size_t(v * argRows_ + b.firstArg + k) * 5];
+                a[0] = std::uint32_t(mesh.parts[k % b.parts].indexCount);
+                a[2] = std::uint32_t(mesh.parts[k % b.parts].ibOffset / 4);
             }
     }
     job.zeroViews = viewCount;
@@ -1785,7 +2100,7 @@ GpuScene::Job* GpuScene::stage_pages(Gpu& gpu, const Job& of, const std::vector<
                                      std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
     const std::size_t batch = page_batch();
-    if (!live_ || !rows_ || views.empty() || views.size() % batch != 0 || g.failed) return nullptr;
+    if ((!live_ && !plantCount_) || !rows_ || views.empty() || views.size() % batch != 0 || g.failed) return nullptr;
     gpu::Device& device = *g.device;
     const std::string name = of.name + "/pages";
     Job* job = nullptr;
@@ -1862,6 +2177,8 @@ GpuScene::Job* GpuScene::stage_pages(Gpu& gpu, const Job& of, const std::vector<
     gpu.commands().write_buffer(w);
 
     job->params = of.params;
+    job->plants = of.plants;
+    job->plants.steps.fill(0);  // a page takes its plants solid: no fade steps in a depth picture
     job->params.counts[1] = int(viewCount);
     job->params.counts[2] = 0;
     job->params.counts[3] = int(argWords - 2);
@@ -2007,6 +2324,7 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
     if (!job.counted) {  // no read-back yet: what was asked of the GPU
         c = {};
         c.visible = live_;
+        c.plants = plantCount_;
     }
     c.instances = live_;
     if (clustered_ || buffers_->clusters.bytes()) {
@@ -2021,6 +2339,7 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
             if (v.live && v.clusters) c.clusterInstances += v.users[0] + v.users[1];
     }
     c.visible = std::min(c.visible, live_);
+    c.plants = std::min(c.plants, plantCount_);
     c.casters = std::min(c.casters, live_);
     return c;
 }
@@ -2033,6 +2352,8 @@ void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowVi
         const Variant& v = variants_[i / 8];
         const std::uint64_t seen = i < job.seen.size() ? job.seen[i] : ~0ull;
         const bool mirrored = (i / 4) % 2 != 0;
+        const bool plant = v.field >= 0;
+        if (plant && !(job.plants.mask[v.field / 32] >> (v.field % 32) & 1u)) continue;  // not of this camera
         MeshBatch batch{};
         batch.rep = items.size();
         batch.mainCount = static_cast<std::uint32_t>(seen & 1u);  // view 0 is the camera
@@ -2066,6 +2387,24 @@ void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowVi
         if (mirrored) mi.model.m[0] = -1.0f;
         mi.mirrored = mirrored;
         mi.casts = batch.runCount != 0;
+        if (!plant) continue;
+        mi.foliage = true;
+        if (!(seen & 1u)) continue;
+        // The fade steps: the same instances' draws with their share of dithered-out pixels; their shadows are solid
+        // and already in the runs above.
+        const MeshItem solid = mi;
+        for (std::uint32_t step = 1; step <= kFadeSteps; ++step) {
+            if (!(job.plants.steps[std::size_t(v.field)] >> (step - 1) & 1u)) continue;
+            MeshBatch fade = batch;
+            fade.rep = items.size();
+            fade.shadowEnd = std::uint32_t(items.size()) + 1;
+            fade.gpu |= step << kStepShift;
+            fade.runCount = 0;
+            batches.push_back(fade);
+            MeshItem& faded = items.emplace_back(solid);
+            faded.casts = false;
+            faded.lodFade = foliage_fade_amount(int(step));
+        }
     }
 }
 
@@ -2139,6 +2478,8 @@ bool GpuScene::read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<st
 }
 
 GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const {
+    const std::uint32_t step = batchGpu >> kStepShift;
+    batchGpu &= kBucketMask;
     const Bucket& b = buckets_[batchGpu - 1];
     GpuDrawSlice s;
     s.rows = job.rows.buffer;
@@ -2148,7 +2489,7 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
     // Only the lists a prepass draws have previous models: the first (or only) one and, after it, the pyramid's second.
     const bool late = job.occlusion && view == late_view(job);
     s.prevOffset = (std::size_t(late ? job.rowsPerView : 0) + b.firstRow) * kPrevBytes;
-    s.argsOffset = (std::size_t(view) * job.argsPerView + b.firstArg + part) * kArgBytes;
+    s.argsOffset = (std::size_t(view) * job.argsPerView + b.firstArg + step * b.parts + part) * kArgBytes;
     const Variant& v = variants_[(batchGpu - 1) / 8];
     if (!v.clusters || job.whole) return s;
     s.clustered = true;
@@ -2203,6 +2544,17 @@ void GpuScene::shadow_boxes(Vec3& bmin, Vec3& bmax, bool& any, Vec3& dmin, Vec3&
                 anyReceiver_ = true;
             }
         }
+        for (const auto& p : plants_) {
+            if (!p || !p->held || p->records.empty()) continue;
+            if (p->casts) {
+                casterMin_ = min(casterMin_, p->lo);
+                casterMax_ = max(casterMax_, p->hi);
+                anyCaster_ = true;
+            }
+            receiverMin_ = min(receiverMin_, p->lo);
+            receiverMax_ = max(receiverMax_, p->hi);
+            anyReceiver_ = true;
+        }
     }
     if (anyCaster_) {
         bmin = min(bmin, casterMin_);
@@ -2230,6 +2582,11 @@ void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewH
         for (int c = 0; c < 3; ++c)
             span.scale =
                 std::max(span.scale, length(Vec3{s.model.m[c * 4], s.model.m[c * 4 + 1], s.model.m[c * 4 + 2]}));
+    }
+    for (const auto& p : plants_) {
+        if (!p || !p->held) continue;
+        for (const std::uint32_t v : p->variants)
+            if (v != kNone) spans[v] = {p->lo, p->hi, p->scale};
     }
     for (std::size_t i = 0; i < variants_.size(); ++i) {
         const Span& span = spans[i];
@@ -2287,6 +2644,7 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
                             std::vector<Vec3>& boxes, bool sway) {
     sync_sway();
     logAsked_ = build_;
+    hide_undeclared();
     const std::uint64_t end = logBase_ + log_.size() / 2;
     const bool all = sync.started && (sync.cursor < logBase_ || sync.cursor > end ||
                                       sync.alphaToCoverage != alphaToCoverage || sync.pixelError != pixelError_);
@@ -2385,6 +2743,37 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
             boxes.push_back(c.hi);
         }
     }
+    // Foliage: its sway near the lens, and the chunks where a distance it draws by (the next level, the end of the
+    // fade) passed as the lens moved. Its records are not walked.
+    const bool stepped = fresh || length(lens.position - sync.plantsAt) >= 1.0f;
+    for (const auto& p : plants_) {
+        if (!p || !p->held || !p->casts) continue;
+        const float scale = plantDistance_;
+        for (const auto& chunk : p->chunks) {
+            const auto box = p->reach(chunk);
+            const Vec3 closest{std::clamp(lens.position.x, box.first.x, box.second.x),
+                               std::clamp(lens.position.y, box.first.y, box.second.y),
+                               std::clamp(lens.position.z, box.first.z, box.second.z)};
+            const bool swaying = p->sway > 0.0f && (sway || (!fresh && sync.sway)) &&
+                                 length(lens.position - closest) <= kSwayRedrawDistance;
+            bool crossed = false;
+            if (stepped && !fresh) {
+                const auto passes = [&](const Vec3& from) {
+                    const Vec3 centre = (chunk.first + chunk.second) * 0.5f;
+                    const float half = length(chunk.second - chunk.first) * 0.5f, d = length(centre - from);
+                    for (const float ring : {p->params.lodDistance * scale, p->params.fadeEnd * scale})
+                        if (ring >= d - half && ring <= d + half) return true;
+                    return false;
+                };
+                crossed = passes(lens.position) || passes(sync.plantsAt);
+            }
+            if (swaying || crossed) {
+                boxes.push_back(box.first);
+                boxes.push_back(box.second);
+            }
+        }
+    }
+    if (stepped) sync.plantsAt = lens.position;
     sync.sway = sway;
     sync.started = true;
     sync.cursor = end;
