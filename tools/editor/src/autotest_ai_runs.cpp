@@ -1187,7 +1187,8 @@ void Editor::at_section_W(AtScript& at) {
             chat_.select(chat_.index_of(v->a));
         });
         step(3, [] {});
-        scroll_to("ai:revert", "AI Assistant");  // A's warnings push it below the fold of a small display
+        // The chat opens at its end, and A's warnings land after its Run item when B ends last: it is up then.
+        scroll_to("ai:revert", "AI Assistant", 6);
         click("ai:revert");
         step(4, [this] {
             at_check(at_visible("ai:revert:confirm") && at_visible("ai:revert:confirm-all"),
