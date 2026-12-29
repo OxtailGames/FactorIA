@@ -1106,6 +1106,9 @@ Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters
                 add(d->part);
                 add(d->positions[i]);
                 add(d->normals[i]);
+                // The two sides of a mirrored UV seam differ only in this. A source vertex that two clusters share
+                // decodes to the same bits.
+                if (!d->tangents.empty()) add(d->tangents[i]);
                 if (!d->uv0.empty()) add(d->uv0[i]);
                 if (!d->uv1.empty()) add(d->uv1[i]);
                 if (!d->colors.empty()) add(d->colors[i]);

@@ -384,3 +384,51 @@ TEST_CASE("displacement: the CPU surface of a displaced component is the relief"
     m.displacementMap = "nothing.png";
     CHECK_FALSE(relief_surface(world, m));  // drawn flat, with a warning
 }
+
+// Where a texture is mirrored, the two sides of the seam share position, normal and UV but not the tangent.
+TEST_CASE("displacement: a cut keeps the two tangents of a mirrored UV seam") {
+    TempProject project;
+    write_height("assets/height.png", flat(32, 65535));
+    std::vector<float> floats;
+    const float xs[8] = {-1, 0, 0, -1, 0, 1, 1, 0}, ys[8] = {0, 0, 1, 1, 0, 0, 1, 1};
+    for (int i = 0; i < 8; ++i) floats.insert(floats.end(), {xs[i], ys[i], 0.0f});
+    for (int i = 0; i < 8; ++i) floats.insert(floats.end(), {0.0f, 0.0f, 1.0f});
+    for (int i = 0; i < 8; ++i) floats.insert(floats.end(), {i < 4 ? xs[i] + 1.0f : 1.0f - xs[i], 1.0f - ys[i]});
+    const std::uint16_t indices[12] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    std::vector<std::uint8_t> bytes(floats.size() * sizeof(float) + sizeof indices);
+    std::memcpy(bytes.data(), floats.data(), floats.size() * sizeof(float));
+    std::memcpy(bytes.data() + floats.size() * sizeof(float), indices, sizeof indices);
+    REQUIRE(fs::write_bytes("assets/strip.bin", bytes.data(), bytes.size()).ok());
+    REQUIRE(fs::write_text("assets/strip.gltf", R"({"asset": {"version": "2.0"}, "scene": 0,
+        "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 8, "min": [-1, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5126, "type": "VEC3", "count": 8},
+            {"bufferView": 2, "componentType": 5126, "type": "VEC2", "count": 8},
+            {"bufferView": 3, "componentType": 5123, "type": "SCALAR", "count": 12}],
+        "bufferViews": [{"buffer": 0, "byteLength": 96}, {"buffer": 0, "byteOffset": 96, "byteLength": 96},
+            {"buffer": 0, "byteOffset": 192, "byteLength": 64}, {"buffer": 0, "byteOffset": 256, "byteLength": 24}],
+        "buffers": [{"byteLength": 280, "uri": "strip.bin"}]})")
+                .ok());
+    const auto made = bake_to_cache(settings("assets/strip.gltf", 0.1f), Options{});
+    REQUIRE(made.ok());
+    const auto cut = decode_cut_file(made->file, 0.0f);
+    REQUIRE(cut.ok());
+    REQUIRE(cut->tangents.size() == cut->positions.size());
+    std::size_t wrong = 0;
+    for (std::size_t i = 0; i + 2 < cut->indices.size(); i += 3) {
+        const std::uint32_t a = cut->indices[i], b = cut->indices[i + 1], c = cut->indices[i + 2];
+        const Vec3 e1 = cut->positions[b] - cut->positions[a], e2 = cut->positions[c] - cut->positions[a];
+        const Vec2 d1{cut->uv0[b].x - cut->uv0[a].x, cut->uv0[b].y - cut->uv0[a].y};
+        const Vec2 d2{cut->uv0[c].x - cut->uv0[a].x, cut->uv0[c].y - cut->uv0[a].y};
+        const float det = d1.x * d2.y - d2.x * d1.y;
+        REQUIRE(det != 0.0f);
+        const Vec3 dpdu = (e1 * d2.y - e2 * d1.y) * (1.0f / det);
+        for (const std::uint32_t v : {a, b, c}) {
+            const Vec4& t = cut->tangents[v];
+            wrong += dot(Vec3{t.x, t.y, t.z}, dpdu) <= 0.0f;
+        }
+    }
+    CHECK(wrong == 0);
+}
