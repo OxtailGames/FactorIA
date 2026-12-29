@@ -872,6 +872,29 @@ TEST_CASE("gpu scene: reflection probes are picked per mesh, the records pick wh
     check_same(cpu[1], driven[1]);
 }
 
+TEST_CASE("gpu scene: the capture lists of a frame share a staging buffer, however many faces it draws") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    build_scene(w);
+    if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    Own o(g);
+    REQUIRE(o.ok);
+    o.r.set_gpu_driven(true);
+    const Entity e = make(w, "gi", {0, 1.5f, 0});
+    auto& gi = w.add<RealtimeGI>(e);
+    gi.size = {12, 3, 12};
+    gi.spacing = 2.0f;
+    gi.probesPerFrame = 32;  // 192 capture faces a frame, each with its views and arguments to upload
+    o.frames(w, 6);
+    CHECK(o.r.stats().gpuInstances > 400);
+    render::GpuScene* scene = RendererTestAccess::gpu_scene(o.r);
+    REQUIRE(scene);
+    CHECK(scene->staging_buffers() < 16);
+}
+
 TEST_CASE("gpu scene: realtime GI and probe volumes light the records as they light the CPU path") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

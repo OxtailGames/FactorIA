@@ -154,6 +154,8 @@ struct GpuScene::Gpu_ {
         std::vector<std::uint32_t> zero;
         gpu_cull_gpu_cull_params_t params;
         std::uint64_t frameSerial;
+        gpu::Buffer staged{};  // the staging buffer `items` and then `zero` are in, from `at` on (run_later)
+        std::size_t at = 0;
     };
     std::vector<Pending> pending;
     gpu::Device* device = nullptr;
@@ -186,9 +188,8 @@ struct GpuScene::Gpu_ {
         const Segment whole{0, offset, bytes};
         return copy(gpu, frame, data, bytes, dst, std::span<const Segment>(&whole, 1));
     }
-    // The same for the pieces of `data` named by `pieces`.
-    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
-              std::span<const Segment> pieces) {
+    // A staging buffer of `bytes` that no other write of this frame holds; none when it cannot be made.
+    gpu::Buffer stage(std::uint64_t frame, std::size_t bytes) {
         Staging* pick = nullptr;
         for (Staging& s : staging)
             if (s.used != frame && s.bytes >= bytes && (!pick || s.bytes < pick->bytes)) pick = &s;
@@ -207,22 +208,29 @@ struct GpuScene::Gpu_ {
             d.label = "gpu-scene-staging";
             Staging s;
             s.buffer = device->make_buffer(d);
-            if (!s.buffer.id || device->state(s.buffer) != gpu::ResourceState::Valid) return false;
+            if (!s.buffer.id || device->state(s.buffer) != gpu::ResourceState::Valid) return {};
             s.bytes = d.size;
             staging.push_back(s);
             pick = &staging.back();
         }
         pick->used = frame;
+        return pick->buffer;
+    }
+    // The same for the pieces of `data` named by `pieces`.
+    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
+              std::span<const Segment> pieces) {
+        const gpu::Buffer from = stage(frame, bytes);
+        if (!from.id) return false;
         gpu.begin_transient_writes();
         gpu::CommandList& cl = gpu.commands();
         gpu::BufferWrite w;
         w.data = gpu::Range{data, bytes};
-        w.buffer = pick->buffer;
+        w.buffer = from;
         w.size = bytes;
         cl.write_buffer(w);
         for (const Segment& segment : pieces) {
             gpu::BufferCopy c;
-            c.src = pick->buffer;
+            c.src = from;
             c.srcOffset = segment.src;
             c.dst = dst;
             c.dstOffset = segment.dst;
@@ -317,6 +325,7 @@ std::uint32_t GpuScene::complete_clusters(Gpu& gpu) {
         });
 }
 void GpuScene::wait_clusters_loaded() const { buffers_->clusters.wait_loaded(); }
+std::size_t GpuScene::staging_buffers() const { return buffers_->staging.size(); }
 void GpuScene::set_cluster_budget(std::size_t bytes) { buffers_->clusters.set_budget(bytes); }
 std::uint64_t GpuScene::cluster_budget() const { return buffers_->clusters.budget(); }
 std::size_t GpuScene::cluster_model_bytes() const { return buffers_->clusters.bytes(); }
@@ -1491,14 +1500,55 @@ void GpuScene::find_seen(Job& job, const std::vector<GpuCullView>& views, bool d
 void GpuScene::run_later(Gpu& gpu, std::size_t ticket) {
     Gpu_& g = *buffers_;
     if (ticket >= g.pending.size()) return;
-    const Gpu_::Pending& p = g.pending[ticket];
-    if (!g.copy(gpu, p.frameSerial, p.items.data(), p.items.size() * sizeof(GpuView), p.job->views.buffer, 0) ||
-        !g.copy(gpu, p.frameSerial, p.zero.data(), p.zero.size() * 4, p.job->args.buffer, 0)) {
+    // The lists of every capture of the frame go up in one buffer: a buffer each would be hundreds of them with many
+    // faces a frame. It takes no write once it was copied from, so all are written at the first of them.
+    if (!g.pending[ticket].staged.id && !stage_pending(gpu, ticket)) {
         give_up();
         return;
     }
+    const Gpu_::Pending& p = g.pending[ticket];
+    const std::size_t items = p.items.size() * sizeof(GpuView);
+    gpu::BufferCopy c;
+    c.src = p.staged;
+    c.srcOffset = p.at;
+    c.dst = p.job->views.buffer;
+    c.size = items;
+    gpu.commands().copy_buffer_to_buffer(c);
+    c.srcOffset = p.at + items;
+    c.dst = p.job->args.buffer;
+    c.size = p.zero.size() * 4;
+    gpu.commands().copy_buffer_to_buffer(c);
+    gpu.note_work();
     p.job->params = p.params;
     run_kernel(gpu, *p.job);
+}
+
+// Writes the views and the zeroed arguments of the pending captures from `first` on into one staging buffer.
+bool GpuScene::stage_pending(Gpu& gpu, std::size_t first) {
+    Gpu_& g = *buffers_;
+    std::size_t bytes = 0;
+    for (std::size_t i = first; i < g.pending.size(); ++i) {
+        g.pending[i].at = bytes;
+        bytes += g.pending[i].items.size() * sizeof(GpuView) + g.pending[i].zero.size() * 4;
+    }
+    const gpu::Buffer to = g.stage(g.pending[first].frameSerial, bytes);
+    if (!to.id) return false;
+    gpu.begin_transient_writes();
+    for (std::size_t i = first; i < g.pending.size(); ++i) {
+        Gpu_::Pending& p = g.pending[i];
+        p.staged = to;
+        gpu::BufferWrite w;
+        w.buffer = to;
+        w.data = gpu::Range{p.items.data(), p.items.size() * sizeof(GpuView)};
+        w.size = w.data.size;
+        w.dstOffset = p.at;
+        gpu.commands().write_buffer(w);
+        w.dstOffset += w.size;
+        w.data = gpu::Range{p.zero.data(), p.zero.size() * 4};
+        w.size = w.data.size;
+        gpu.commands().write_buffer(w);
+    }
+    return true;
 }
 
 // Zeroes the draw arguments and runs the culling kernel for the first phase (or the only one).

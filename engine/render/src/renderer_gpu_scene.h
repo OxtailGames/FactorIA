@@ -163,6 +163,8 @@ public:
     // not been read back, pages the views ask for that can still be served. `frameSerial`: the renderer's next frame.
     bool clusters_pending(std::uint64_t frameSerial) const;
     void wait_clusters_loaded() const;
+    // The staging buffers it holds (tests): what a frame's uploads go through.
+    std::size_t staging_buffers() const;
     // A capture: between these two the pages of the cluster files do not stream by themselves; complete_clusters() loads
     // what the last picture asked for, waiting for the GPU and the disk, and returns how many pages that was (the picture
     // is drawn again while it is not 0). Outside frames.
@@ -251,6 +253,7 @@ public:
     GpuSceneCounts counts(const Job& job) const;
 
 private:
+    bool stage_pending(Gpu& gpu, std::size_t first);
     std::uint32_t listCap_ = 0;  // 0: the passes' own
     struct Variant {
         bool live = false;
