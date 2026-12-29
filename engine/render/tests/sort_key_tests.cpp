@@ -4,6 +4,7 @@
 #include "test_util.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <deque>
@@ -488,5 +489,49 @@ TEST_CASE(
             }
             CHECK(run(items).batches.size() == 1);
         }
+    }
+}
+
+TEST_CASE("sort key: the order near to far keeps every batch and draws the nearest first") {
+    Pool pool;
+    std::vector<MeshItem> items = random_items(pool, 7u, 700, 6);
+    std::uint32_t s = 99;
+    for (MeshItem& m : items) m.model = Mat4::translate({0, 0, -float(next(s) % 500)});
+    const NearFirst by{{0, 0, 0}, {0, 0, -1}};
+    const auto bin = [](const MeshItem& m) {
+        const float d = std::max(-m.model.transform_point({0, 0, 0}).z, 4.0f) * 0.25f;
+        return std::min(std::ilogb(d * d), 15);
+    };
+    for (const bool keyed : {false, true}) {
+        CAPTURE(keyed);
+        std::vector<MeshItem> plain = items, sorted = items;
+        SortKeyTable table;
+        if (keyed) {
+            REQUIRE(key_all(plain, table));
+            REQUIRE(key_all(sorted, table));
+        }
+        std::vector<MeshBatch> a, b;
+        std::vector<Mat4> mainA, mainB, shadowA, shadowB;
+        build_batches(plain, true, a, mainA, shadowA);
+        build_batches(sorted, true, b, mainB, shadowB, nullptr, nullptr, nullptr, &by);
+        CHECK(a.size() == b.size());
+        CHECK(mainA.size() == mainB.size());
+        CHECK(shadowA.size() == shadowB.size());
+        int last = 0;
+        std::size_t moved = 0;
+        for (std::size_t i = 0; i < b.size(); ++i) {
+            const std::size_t end = i + 1 < b.size() ? b[i + 1].rep : sorted.size();
+            int nearest = 16, inside = 0;
+            for (std::size_t k = b[i].rep; k < end; ++k) {
+                if (!sorted[k].visible) continue;
+                CHECK(bin(sorted[k]) >= inside);
+                inside = bin(sorted[k]);
+                nearest = std::min(nearest, inside);
+            }
+            CHECK(nearest >= last);  // no batch starts nearer than one drawn before it
+            last = nearest;
+        }
+        for (std::size_t i = 0; i < sorted.size(); ++i) moved += sorted[i].entity != plain[i].entity;
+        CHECK(moved > 100);
     }
 }

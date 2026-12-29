@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <span>
 #include <utility>
 
@@ -49,6 +50,7 @@ struct GpuView {
 static_assert(sizeof(GpuView) == 96);
 
 constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
+constexpr std::size_t kBins = 16, kBinWords = 2 * kBins;  // gpu_cull.glsl: counts and rows taken
 constexpr std::uint32_t kAlive = 1, kCasts = 2;
 
 void rows_of(float* out, const Mat4& m) {
@@ -133,6 +135,8 @@ struct GpuScene::Job {
     gpu::Buffer staged{};  // their views and then `zero`, of this frame
     std::size_t stagedZeroAt = 0;
     std::vector<std::uint64_t> seen;  // the captures' lists, by bucket: a bit a view that sees it (empty: all of them)
+    // By bucket, the nearest bin the camera listed an instance in, from the latest read-back (empty: none yet).
+    std::vector<std::uint8_t> nearest;
     int depthW = 0, depthH = 0, levels = 0;
     gpu_cull_gpu_cull_params_t params{};
     std::uint64_t layout = 0;  // the one `zero` was made for
@@ -1486,6 +1490,16 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
                         c.triangles += std::uint64_t(a[at] / 3) * a[at + 1];
                 }
             const std::size_t tail = std::size_t(argRows_) * 5 * job->ticketViews;
+            // The words of the bins (gpu_cull.glsl): the nearest one with an instance orders the draws.
+            const std::size_t list = (job->ticketOcclusion ? buckets_.size() : 0) * kBinWords;
+            if (words >= tail + 2 + buckets_.size() * 2 * kBinWords) {
+                job->nearest.assign(buckets_.size(), std::uint8_t(kBins));
+                for (std::size_t i = 0; i < buckets_.size(); ++i)
+                    for (std::size_t k = 0; k < kBins && job->nearest[i] == kBins; ++k)
+                        if (a[tail + 2 + list + i * kBinWords + k]) job->nearest[i] = std::uint8_t(k);
+            } else {
+                job->nearest.clear();
+            }
             c.casters = a[tail];
             if (job->ticketOcclusion && a[tail + 1] > c.visible) c.occluded = a[tail + 1] - c.visible;
             job->last = c;
@@ -1496,7 +1510,9 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     const std::uint32_t culled = std::uint32_t(views.size());
     job->occlusion = depthW > 0 && depthH > 0;
     const std::uint32_t viewCount = culled + (job->occlusion ? 2 : 0);
-    const std::size_t argWords = std::size_t(argRows_) * 5 * viewCount + 2;
+    // The draws' arguments, two counters, and the words of the bins of both of the camera's lists.
+    const std::size_t tailAt = std::size_t(argRows_) * 5 * viewCount;
+    const std::size_t argWords = tailAt + 2 + (camera.nearFirst ? buckets_.size() * 2 * kBinWords : 0);
     // The pyramid: level 0 is half the depth image, each level half the one above, down to one texel.
     job->depthW = job->occlusion ? depthW : 0;
     job->depthH = job->occlusion ? depthH : 0;
@@ -1510,6 +1526,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     gpu::BufferUsage rowUsage{};
     rowUsage.storageBuffer = true;
     rowUsage.vertexBuffer = true;
+    rowUsage.copySrc = true;  // read_camera_list
     gpu::BufferUsage argUsage{};
     argUsage.storageBuffer = true;
     argUsage.indirect = true;
@@ -1557,7 +1574,13 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     params.counts[0] = int(slots_.size());
     params.counts[1] = int(culled);
     params.counts[2] = camera.prevValid ? 1 : 0;
-    params.counts[3] = int(argWords - 2);
+    params.counts[3] = int(tailAt);
+    params.ahead[0] = camera.forward.x;
+    params.ahead[1] = camera.forward.y;
+    params.ahead[2] = camera.forward.z;
+    params.order[0] = int(tailAt + 2);
+    params.order[1] = camera.nearFirst ? 1 : 0;
+    params.order[3] = int(buckets_.size());
     params.camera[0] = camera.position.x;
     params.camera[1] = camera.position.y;
     params.camera[2] = camera.position.z;
@@ -1842,6 +1865,7 @@ GpuScene::Job* GpuScene::stage_pages(Gpu& gpu, const Job& of, const std::vector<
     job->params.counts[1] = int(viewCount);
     job->params.counts[2] = 0;
     job->params.counts[3] = int(argWords - 2);
+    job->params.order[1] = 0;  // shadow pages only
     job->params.occlusion[0] = job->params.occlusion[1] = job->params.occlusion[2] = 0;
     job->params.pyramid[0] = job->params.pyramid[1] = job->params.pyramid[2] = 0;
     job->params.pyramid[3] = int(rows_);
@@ -1897,9 +1921,14 @@ void GpuScene::run_kernel(Gpu& gpu, Job& job, const Job& stateOf) {
     b.views[VIEW_gpu_cull_gc_prevs_buf] = job.prevs.view;
     b.views[VIEW_gpu_cull_gc_args_buf] = job.args.view;
     b.views[VIEW_gpu_cull_gc_state_buf] = stateOf.state.view;  // the levels of the records (a page job: its camera's)
-    cl.set_bindings(b);
-    cl.set_uniforms(UB_gpu_cull_gpu_cull_params, gpu::Range{&job.params, sizeof(job.params)});
-    cl.dispatch(int((std::size_t(job.params.counts[0]) + 63) / 64), 1, 1);
+    gpu_cull_gpu_cull_params_t params = job.params;
+    // Near to far takes a second pass, which writes the rows the first one counted (bound again: the barrier).
+    for (int pass = 0; pass < (params.order[1] ? 2 : 1); ++pass) {
+        params.order[2] = pass;
+        cl.set_bindings(b);
+        cl.set_uniforms(UB_gpu_cull_gpu_cull_params, gpu::Range{&params, sizeof(params)});
+        cl.dispatch(int((std::size_t(params.counts[0]) + 63) / 64), 1, 1);
+    }
     cl.end_pass();
     gpu.note_work();
 }
@@ -1998,7 +2027,7 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
 
 void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
                       std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const {
-    for (std::size_t i = 0; i < buckets_.size(); ++i) {
+    for (const std::uint32_t i : draw_order(job)) {
         const Bucket& bucket = buckets_[i];
         if (!bucket.parts) continue;
         const Variant& v = variants_[i / 8];
@@ -2038,6 +2067,45 @@ void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowVi
         mi.mirrored = mirrored;
         mi.casts = batch.runCount != 0;
     }
+}
+
+std::vector<std::uint32_t> GpuScene::draw_order(const Job& job) const {
+    // By the nearest instance of each bucket (of an earlier frame), buckets of one bin in their own order.
+    std::vector<std::uint32_t> drawn(buckets_.size());
+    std::iota(drawn.begin(), drawn.end(), 0u);
+    if (job.params.order[1] && job.nearest.size() == buckets_.size())
+        std::stable_sort(drawn.begin(), drawn.end(),
+                         [&](std::uint32_t x, std::uint32_t y) { return job.nearest[x] < job.nearest[y]; });
+    return drawn;
+}
+
+bool GpuScene::read_camera_list(Gpu& gpu, std::vector<std::vector<Vec3>>& draws) const {
+    const Job* job = nullptr;
+    for (const auto& j : buffers_->jobs)
+        if (!j->pages && !j->whole && (!job || j->used > job->used)) job = j.get();
+    if (!job) return false;
+    gpu::Device& device = gpu.device();
+    std::vector<std::uint8_t> args, rows;
+    if (!device.read_buffer(job->args.buffer, 0, job->zero.size() * 4, args).ok()) return false;
+    const std::uint32_t view = main_view(*job);
+    draws.clear();
+    for (const std::uint32_t i : draw_order(*job)) {
+        const Bucket& b = buckets_[i];
+        if (!b.parts) continue;
+        std::uint32_t count = 0;
+        std::memcpy(&count, args.data() + (std::size_t(view * argRows_ + b.firstArg) * 5 + 1) * 4, 4);
+        count = std::min(count, b.capacity);
+        if (!count) continue;
+        if (!device
+                 .read_buffer(job->rows.buffer, (std::size_t(view) * rows_ + b.firstRow) * kRowBytes,
+                              std::size_t(count) * kRowBytes, rows)
+                 .ok())
+            return false;
+        auto& out = draws.emplace_back(count);
+        for (std::uint32_t k = 0; k < count; ++k)  // the 4th column of the row: the model's translation
+            std::memcpy(&out[k], rows.data() + std::size_t(k) * kRowBytes + 48, sizeof(Vec3));
+    }
+    return true;
 }
 
 ProbePick GpuScene::record_probes(Entity e) const {

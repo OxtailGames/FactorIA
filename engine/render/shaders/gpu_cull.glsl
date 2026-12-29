@@ -9,6 +9,8 @@
 // the frame before (the list the depth prepass draws first). The pyramid kernel below reduces that depth, and phase 2 tests
 // every instance in the camera's frustum against it: those in view go to the list the main pass draws, and those phase 1 did
 // not list also to a second list the prepass draws on top. An instance is only ever hidden by what this frame has drawn.
+// The camera's list of a level can be written near to far (order.y bins of view depth): a first pass culls and counts the
+// instances of each bin, a second writes their rows behind those of the nearer bins.
 // No GLES3 / WebGL2 version (compute shaders).
 @module gpu_cull
 
@@ -45,7 +47,8 @@ layout(binding=3) readonly buffer gc_pyramid_buf { gc_depth item[]; } gc_pyramid
 layout(binding=4) writeonly buffer gc_rows_buf { gc_row item[]; } gc_rows;
 layout(binding=5) writeonly buffer gc_prevs_buf { gc_prev_row item[]; } gc_prevs;
 layout(binding=6) buffer gc_args_buf { gc_word item[]; } gc_args;  // 5 words a row: the second is instanceCount
-// generation << 8 | 4 when the camera saw it the frame before | the level of that frame
+// generation << 8 | 128 and the bin << 3 when it is in the ordered list of this phase | 4 when the camera saw it the
+// frame before | the level of that frame
 layout(binding=7) buffer gc_state_buf { gc_word item[]; } gc_state;
 layout(binding=0) uniform gpu_cull_params {
     ivec4 counts;   // x = instance records, y = views a list is culled for, z = 1 when the previous matrices are good,
@@ -57,6 +60,9 @@ layout(binding=0) uniform gpu_cull_params {
                       // w = the first bucket in gc_tables
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels, w = rows of a view (the second list's previous models)
     vec4 depth_size;  // x, y = the pixels of the depth image
+    vec4 ahead;       // xyz = the way the camera looks
+    ivec4 order;      // x = the word of gc_args where the words of the bins begin (32 a bucket and list: 16 counts, 16 rows
+                      // taken), y = 1 when the camera's lists are written near to far, z = the pass, w = the buckets
 };
 
 uint gc_pick(vec4 threshold, uint levels, bool by_size, float dist, float screen) {
@@ -132,13 +138,17 @@ bool gc_hidden(mat4 m, vec3 bmin, vec3 bmax) {
     return near_w > farthest * (1.0 + 1.0 / 256.0);
 }
 
-// Takes the next row of the bucket in `view`'s list and writes the instance there. `prev_base`: where this list's previous
-// models begin, or -1 when it has none.
-void gc_append(gc_instance s, gc_table b, uint view, int prev_base) {
-    gc_view_item item = gc_views.item[view];
-    uint row = item.base.y + b.c.y;
+// Counts the instance into the bucket's list of `view`; its place in the order of the atomics.
+uint gc_take(gc_table b, uint view) {
+    uint row = gc_views.item[view].base.y + b.c.y;
     uint at = atomicAdd(gc_args.item[row * 5u + 1u].v, 1u);
     for (uint p = 1u; p < b.c.z; ++p) atomicAdd(gc_args.item[(row + p) * 5u + 1u].v, 1u);
+    return at;
+}
+
+// Writes the instance into row `at` of the bucket in `view`'s list. `prev_base`: where this list's previous models begin,
+// or -1 when it has none.
+void gc_write(gc_instance s, gc_table b, uint view, uint at, int prev_base) {
     if (at >= b.c.w) return;  // never: a bucket has a row for each of its instances
     uint slot = b.c.x + at;
     gc_row r;
@@ -146,7 +156,7 @@ void gc_append(gc_instance s, gc_table b, uint view, int prev_base) {
     r.c1 = vec4(s.m0.y, s.m1.y, s.m2.y, s.extra.y);
     r.c2 = vec4(s.m0.z, s.m1.z, s.m2.z, s.extra.z);
     r.c3 = vec4(s.m0.w, s.m1.w, s.m2.w, s.extra.w);
-    gc_rows.item[item.base.x + slot] = r;
+    gc_rows.item[gc_views.item[view].base.x + slot] = r;
     if (prev_base >= 0) {
         gc_prev_row prev;
         bool good = counts.z != 0;
@@ -157,16 +167,50 @@ void gc_append(gc_instance s, gc_table b, uint view, int prev_base) {
     }
 }
 
+void gc_append(gc_instance s, gc_table b, uint view, int prev_base) { gc_write(s, b, view, gc_take(b, view), prev_base); }
+
+// The words of the bins of a bucket in the list of this phase.
+uint gc_bins(uint bucket) { return uint(order.x) + ((occlusion.x == 2 ? uint(order.w) : 0u) + bucket) * 32u; }
+
+// Counts the instance into its bin of the list of `view`: 16 bins of view depth, two to each doubling from 4 m.
+uint gc_count(gc_table b, uint bucket, uint view, vec3 centre) {
+    float depth = dot(centre - camera.xyz, ahead.xyz);
+    uint bin = uint(clamp(log2(max(depth, 4.0) * 0.25) * 2.0, 0.0, 15.0));
+    gc_take(b, view);
+    atomicAdd(gc_args.item[gc_bins(bucket) + bin].v, 1u);
+    return bin;
+}
+
+// The second pass: the row of an instance the first one listed, behind the rows of the nearer bins.
+void gc_place(uint i) {
+    uint word = gc_state.item[i].v;
+    if ((word & 128u) == 0u) return;
+    gc_instance s = gc_instances.item[i];
+    uint bucket = gc_tables.item[s.info.x].a[word & 3u];
+    uint bin = (word >> 3u) & 15u;
+    uint bins = gc_bins(bucket);
+    uint at = atomicAdd(gc_args.item[bins + 16u + bin].v, 1u);
+    for (uint k = 0u; k < bin; ++k) at += gc_args.item[bins + k].v;
+    bool second = occlusion.x == 2;
+    gc_write(s, gc_tables.item[uint(occlusion.w) + bucket], second ? uint(occlusion.z) : 0u, at, second ? -1 : 0);
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= uint(counts.x)) return;
+    if (order.z != 0) {
+        gc_place(i);
+        return;
+    }
     gc_instance s = gc_instances.item[i];
-    if ((s.info.y & 1u) == 0u) return;
+    if ((s.info.y & 1u) == 0u) {
+        if (order.y != 0) gc_state.item[i].v &= ~128u;  // nothing for the second pass to place
+        return;
+    }
     gc_table ch = gc_tables.item[s.info.x];
     mat4 model = mat4(vec4(s.m0.x, s.m1.x, s.m2.x, 0.0), vec4(s.m0.y, s.m1.y, s.m2.y, 0.0),
                       vec4(s.m0.z, s.m1.z, s.m2.z, 0.0), vec4(s.m0.w, s.m1.w, s.m2.w, 1.0));
     float scale = max(max(length(model[0].xyz), length(model[1].xyz)), length(model[2].xyz));
-
     uint generation = s.info.z & 0xffffffu;
     uint before = gc_state.item[i].v;
     if ((before >> 8u) != generation) before = 0u;  // another record had this slot
@@ -189,7 +233,6 @@ void main() {
             uint farther = gc_pick(threshold, ch.c.y, by_size, dist * 1.05, screen * 0.95);
             if (before != 0u) level = max(level, min(before & 3u, farther));
         }
-        gc_state.item[i].v = (generation << 8u) | seen | level;
     }
     gc_table b = gc_tables.item[uint(occlusion.w) + ch.a[level]];
     vec3 bmin = uintBitsToFloat(b.a.xyz);
@@ -216,14 +259,20 @@ void main() {
             atomicAdd(gc_args.item[uint(counts.w) + 1u].v, 1u);
             visible = !gc_hidden(m, bmin, bmax);
         }
-        gc_state.item[i].v = (generation << 8u) | (visible ? 4u : 0u) | level;
-        if (!visible) return;
-        gc_append(s, b, uint(occlusion.z), -1);
-        if (seen == 0u) gc_append(s, b, uint(occlusion.y), pyramid.w);
+        uint placed = 0u;  // the bit and the bin gc_place reads
+        if (visible) {
+            if (order.y != 0)
+                placed = 128u | gc_count(b, ch.a[level], uint(occlusion.z), (model * vec4((bmin + bmax) * 0.5, 1.0)).xyz) << 3u;
+            else
+                gc_append(s, b, uint(occlusion.z), -1);
+            if (seen == 0u) gc_append(s, b, uint(occlusion.y), pyramid.w);
+        }
+        gc_state.item[i].v = (generation << 8u) | (visible ? 4u : 0u) | level | placed;
         return;
     }
 
     bool shadowed = false;
+    uint placed = 0u;
     for (uint v = 0u; v < uint(counts.y); ++v) {
         gc_view_item view = gc_views.item[v];
         bool camera_view = (view.base.z & 1u) != 0u;
@@ -236,8 +285,12 @@ void main() {
         }
         if (gc_outside(mat4(view.c0, view.c1, view.c2, view.c3) * model, bmin, bmax, (view.base.z & 2u) != 0u)) continue;
         shadowed = shadowed || !camera_view;
-        gc_append(s, b, v, camera_view ? 0 : -1);
+        if (camera_view && order.y != 0)
+            placed = 128u | gc_count(b, ch.a[level], v, (model * vec4((bmin + bmax) * 0.5, 1.0)).xyz) << 3u;
+        else
+            gc_append(s, b, v, camera_view ? 0 : -1);
     }
+    gc_state.item[i].v = (generation << 8u) | seen | level | placed;
     if (shadowed) atomicAdd(gc_args.item[uint(counts.w)].v, 1u);
 }
 @end

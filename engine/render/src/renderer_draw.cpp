@@ -3666,8 +3666,11 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             list->end());
     }
     if (ctx.collectPrev) fill_prev_models(ctx);
+    // Near to far only reorders what is drawn; a retro look or pixel art keeps the order it had.
+    const bool nearToFar = !ctx.retroScene.any() && scaleMode != ScaleMode::PixelPerfect;
+    const render::NearFirst nearFirst{ctx.fr.cam.position, ctx.fr.cam.forward};
     build_batches(opaque, true, opaqueBatches, mainMats, shadowMats, &ctx.shadowRuns,
-                  ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows);
+                  ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows, nearToFar ? &nearFirst : nullptr);
     build_batches(blended, false, blendedBatches, mainMats, shadowMats, &ctx.shadowRuns);
     ctx.mainExtraData.clear();
     ctx.shadowExtraData.clear();
@@ -3724,6 +3727,8 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     }
     const Camera* camera = ctx.fr.cam.entity != kNullEntity ? ctx.world.get<Camera>(ctx.fr.cam.entity) : nullptr;
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
+    cc.forward = ctx.fr.cam.forward;
+    cc.nearFirst = nearToFar;
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
     const bool pyramid = ctx.hiz != nullptr;

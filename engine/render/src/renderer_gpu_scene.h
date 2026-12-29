@@ -119,6 +119,8 @@ struct GpuCullCamera {
     bool prevValid = false;   // the previous matrices of the records are good (no camera cut)
     float viewHeight = 1.0f;  // of the picture, in pixels
     float nearPlane = 0.1f;
+    Vec3 forward{0.0f, 0.0f, -1.0f};  // the way the camera looks
+    bool nearFirst = true;            // the camera's lists are written near to far (16 bins of view depth)
 };
 
 // The camera whose levels of detail the structures rays walk hold.
@@ -228,6 +230,9 @@ public:
     // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
     // clustered model, in the order of the clusters on the GPU (by level). Waits for the GPU; false without a cut.
     bool read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const;
+    // Tests: where the instances of the newest camera list stand, one vector for each draw in the order they are drawn
+    // and in the order of the rows. Waits for the GPU; false without one.
+    bool read_camera_list(Gpu& gpu, std::vector<std::vector<Vec3>>& draws) const;
     // Makes the culling pipeline; false when it cannot be made or a buffer failed earlier (the CPU path then draws
     // everything). Outside passes.
     bool prepare(Gpu& gpu);
@@ -391,6 +396,7 @@ private:
         std::uint32_t firstRow = 0, firstArg = 0, parts = 0, capacity = 0;
     };
 
+    std::vector<std::uint32_t> draw_order(const Job& job) const;  // the buckets, as append() adds their draws
     void find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne);
     void release(std::uint32_t s);
     void drop_variant(std::uint32_t index);  // no record uses it

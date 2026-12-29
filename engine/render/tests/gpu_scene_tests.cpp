@@ -2228,3 +2228,51 @@ TEST_CASE("gpu scene: a rebase of the floating origin leaves no sway cell behind
     paged(g, w, true);
     for (int i = 0; i < 3; ++i) CHECK(pages_drawn(g, w) == 0);
 }
+
+namespace {
+
+// The bin of view depth the near-to-far order gives a point (gpu_cull.glsl).
+int view_bin(Vec3 p, Vec3 eye, Vec3 ahead) {
+    const float d = std::max(dot(p - eye, ahead), 4.0f) * 0.25f;
+    return std::clamp(std::ilogb(d * d), 0, 15);
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: the camera's lists and draws go near to far") {
+    Gfx& g = gfx();
+    for (const OcclusionMode occlusion : {OcclusionMode::Cpu, OcclusionMode::Gpu}) {
+        CAPTURE(int(occlusion));
+        World w;
+        const Entity cam = make(w, "cam", {0, 3, 2});
+        auto& c = w.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 55;
+        w.settings().occlusionMode = occlusion;
+        // Made far first; the spheres, a mesh of their own made after the cubes, stand in front of them all.
+        for (int i = 59; i >= 0; --i)
+            add_mesh(w, "cube", {float(i % 5 - 2) * 1.5f, float(i % 3), -10.0f - 3.0f * float(i)}, Color::white());
+        for (int i = 2; i >= 0; --i)
+            add_mesh(w, "sphere", {float(i - 1) * 1.5f, 3.0f, -1.0f - 0.5f * float(i)}, Color::white(), 0.5f);
+        if (!supported(g, w)) return;
+        g.renderer.set_gpu_driven(true);
+        frames(g, w, 6);
+        std::vector<std::vector<Vec3>> draws;
+        REQUIRE(
+            RendererTestAccess::gpu_scene(g.renderer)->read_camera_list(*RendererTestAccess::gpu(g.renderer), draws));
+        REQUIRE(draws.size() == 2);
+        CHECK(draws[0].size() == 3);   // the spheres' draw first: it holds the nearest instance
+        CHECK(draws[1].size() >= 15);  // every column's nearest cube at least: the pyramid hides some of the rest
+        const Vec3 eye{0, 3, 2}, ahead{0, 0, -1};
+        CHECK(view_bin(draws[1].back(), eye, ahead) >= view_bin(draws[1].front(), eye, ahead) + 3);
+        for (const std::vector<Vec3>& draw : draws) {
+            int last = 0;
+            for (const Vec3 p : draw) {
+                const int bin = view_bin(p, eye, ahead);
+                CHECK(bin >= last);
+                last = bin;
+            }
+        }
+        g.renderer.set_gpu_driven(false);
+    }
+}

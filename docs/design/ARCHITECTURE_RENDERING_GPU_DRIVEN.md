@@ -101,9 +101,20 @@ those of the CPU path: the kernel writes the same 64-byte instance rows.
 
 **Culling.** One dispatch for a camera: each record picks its level by the rule of `engine/scene/src/lod.cpp`, is
 tested against the camera and against every shadow map (a local light also by its range), and appends a row to the
-lists it is in. Order inside a bucket is the GPU's, not the scene's. `Occluder`s, areas and portals do not cull a
+lists it is in. `Occluder`s, areas and portals do not cull a
 record. A bucket is drawn in every view it can cast into, also when no row passed, so `drawCalls` follows the materials
 and the views, not the meshes.
+
+**Near to far.** What a camera draws is ordered roughly near to far, so that hidden surfaces are rejected before they
+are shaded: by 16 bins of view depth, two to each doubling from 4 m. For the records the kernel then runs twice: the
+first pass culls and counts the instances of each bin, the second writes each row behind those of the nearer bins
+(inside a bin the order is the GPU's, not the scene's), and the draws go by the nearest bin of each bucket, from counts
+read back a few frames later. The CPU path does the same with its opaque meshes, on either setting: the meshes of a
+batch by bin (those of one bin keep their order), then the batches by their nearest drawn mesh. No batch is split, so
+there are as many draws as before, and a terrain's nodes stay after the rest. Shadow maps and blended meshes (far to
+near) are ordered as before, and so is a scene with a retro look or pixel-perfect window scaling. Where surfaces of two
+materials lie at exactly the same depth the one drawn first stays: now that of the batch holding the nearer mesh. Two
+meshes at the same place are in one bin and keep the winner they had.
 
 **Occlusion.** With `occlusionMode` `gpu` or `auto`, on a camera the depth pyramid serves, the records are culled by it
 in the same frame, in two halves. The prepass draws the records seen the frame before; a compute pass makes a pyramid of
@@ -135,7 +146,7 @@ drawn every frame, so nothing cached can go stale. Virtual shadow maps keep thei
 are drawn into them too ([ARCHITECTURE_SHADOWS_DECALS.md](ARCHITECTURE_SHADOWS_DECALS.md), "The records of the GPU
 scene"); `render.stats.shadowCasters` then counts the CPU path's casters only.
 
-**The CPU path keeps**, in the same frame and in its usual order:
+**The CPU path keeps**, in the same frame:
 
 | Left out | Why |
 | --- | --- |

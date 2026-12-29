@@ -1,8 +1,10 @@
 #include "mesh_batch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
 #include <string_view>
 #include <tuple>
 
@@ -117,6 +119,62 @@ bool material_less(const MeshItem& a, const MeshItem& b) { return order_key(a) <
 constexpr std::size_t kParallelSortItems = 1024;
 constexpr std::size_t kSortGrain = 256;
 
+// The bins of view depth of the near-to-far order (those of gpu_cull.glsl): two to each doubling from 4 m.
+constexpr int kDepthBins = 16;
+
+int depth_bin(const MeshItem& m, const NearFirst& by) {
+    const float depth = dot(m.model.transform_point((m.bmin + m.bmax) * 0.5f) - by.eye, by.ahead);
+    const float doublings = std::max(depth, 4.0f) * 0.25f;
+    return std::clamp(std::ilogb(doublings * doublings), 0, kDepthBins - 1);
+}
+
+// Reorders `seq` (indices into `items` in batch order, equal materials adjacent) near to far and returns where each batch
+// begins in it: inside a batch by the bin of each instance, batches by their nearest drawn one. Batches that differ only
+// in what the shadow pass does not read stay together, and a terrain's stay after the rest.
+std::vector<std::uint8_t> order_near_first(const std::vector<MeshItem>& items, std::vector<std::uint32_t>& seq,
+                                           const NearFirst& by) {
+    struct Run {
+        std::uint32_t first, count;
+        int nearest, group;
+    };
+    std::vector<std::uint8_t> bin(items.size());
+    std::vector<Run> runs;
+    std::vector<int> groupNearest;
+    for (std::size_t i = 0; i < seq.size(); ++i) {
+        const MeshItem& m = items[seq[i]];
+        const int at = m.terrain ? kDepthBins : depth_bin(m, by);
+        bin[seq[i]] = std::uint8_t(at);
+        if (runs.empty() || !same_material(items[seq[runs.back().first]], m)) {
+            if (runs.empty() || !same_shadow_material(items[seq[runs.back().first]], m))
+                groupNearest.push_back(kDepthBins);
+            runs.push_back({std::uint32_t(i), 0, kDepthBins, int(groupNearest.size()) - 1});
+        }
+        Run& run = runs.back();
+        ++run.count;
+        if (!m.visible) continue;
+        run.nearest = std::min(run.nearest, at);
+        int& group = groupNearest[std::size_t(run.group)];
+        group = std::min(group, at);
+    }
+    std::stable_sort(runs.begin(), runs.end(), [&](const Run& a, const Run& b) {
+        return std::tie(groupNearest[std::size_t(a.group)], a.group, a.nearest) <
+               std::tie(groupNearest[std::size_t(b.group)], b.group, b.nearest);
+    });
+    std::vector<std::uint32_t> ordered;
+    ordered.reserve(seq.size());
+    std::vector<std::uint8_t> starts(seq.size(), 0);
+    for (const Run& run : runs) {
+        const std::size_t at = ordered.size();
+        starts[at] = 1;
+        ordered.insert(ordered.end(), seq.begin() + run.first, seq.begin() + run.first + run.count);
+        const auto nearer = [&](std::uint32_t a, std::uint32_t b) { return bin[a] < bin[b]; };
+        if (!std::is_sorted(ordered.begin() + std::ptrdiff_t(at), ordered.end(), nearer))
+            std::stable_sort(ordered.begin() + std::ptrdiff_t(at), ordered.end(), nearer);
+    }
+    seq.swap(ordered);
+    return starts;
+}
+
 // The casters of shadow view `view` among items[first, end), in the order their instances go into the buffers. With
 // `glass`, the items with rtGlass come last: a draw that leaves them out draws a shorter run.
 template <class F>
@@ -139,11 +197,19 @@ PrevModelRows prev_model_rows(const Mat4& m) {
 
 void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vector<MeshBatch>& batches,
                    std::vector<Mat4>& mainMats, std::vector<Mat4>& shadowMats, std::vector<ShadowRun>* runsOut,
-                   std::vector<PrevModelRows>* prevMats, const std::vector<PrevModelRows>* prevRows) {
+                   std::vector<PrevModelRows>* prevMats, const std::vector<PrevModelRows>* prevRows,
+                   const NearFirst* nearFirst) {
     std::vector<ShadowRun> discarded;
     std::vector<ShadowRun>& runs = runsOut ? *runsOut : discarded;
     const std::size_t firstNewBatch = batches.size();
     for (MeshItem& m : items) m.mirrored = mirrors(m.model);
+    std::vector<std::uint8_t> starts;  // where each batch begins, when the order near to far has already found them
+    const auto take = [&](const std::vector<std::uint32_t>& seq) {
+        std::vector<MeshItem> sorted;
+        sorted.reserve(items.size());
+        for (const std::uint32_t i : seq) sorted.push_back(std::move(items[i]));
+        items.swap(sorted);
+    };
     if (sortByMaterial) {
         const bool allKeyed = std::all_of(items.begin(), items.end(), [](const MeshItem& m) { return m.keyed; });
         if (allKeyed) {
@@ -164,16 +230,23 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
                     return std::tie(a.key, a.mirrored, a.fade) < std::tie(b.key, b.mirrored, b.fade);
                 },
                 kParallelSortItems, kSortGrain);
-            std::vector<MeshItem> sorted;
-            sorted.reserve(items.size());
-            for (const Entry& e : order) sorted.push_back(std::move(items[e.index]));
-            items.swap(sorted);
+            std::vector<std::uint32_t> seq;
+            seq.reserve(order.size());
+            for (const Entry& e : order) seq.push_back(e.index);
+            if (nearFirst) starts = order_near_first(items, seq, *nearFirst);
+            take(seq);
         } else {
             rjobs::stable_sort("render.sort_meshes", items, material_less, kParallelSortItems, kSortGrain);
+            if (nearFirst) {
+                std::vector<std::uint32_t> seq(items.size());
+                std::iota(seq.begin(), seq.end(), 0u);
+                starts = order_near_first(items, seq, *nearFirst);
+                take(seq);
+            }
         }
     }
     for (std::size_t i = 0; i < items.size(); ++i) {
-        if (batches.empty() || !same_material(items[batches.back().rep], items[i])) {
+        if (starts.empty() ? batches.empty() || !same_material(items[batches.back().rep], items[i]) : starts[i] != 0) {
             MeshBatch b;
             b.rep = i;
             b.mainFirst = std::uint32_t(mainMats.size());

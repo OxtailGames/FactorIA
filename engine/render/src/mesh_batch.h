@@ -430,15 +430,23 @@ struct MeshBatch {
 // The first three rows of a model matrix: what the prepass reads as the previous model of an instance (kPrevModelBuffer).
 PrevModelRows prev_model_rows(const Mat4& m);
 
+// The camera opaque batches are ordered near to far for (build_batches).
+struct NearFirst {
+    Vec3 eye;
+    Vec3 ahead;  // the way it looks
+};
+
 // Groups `items` (sorted in place by material when `sortByMaterial`, otherwise kept in order and only neighbours merge:
 // blended meshes stay far-to-near).
 // The casters (`casts`, one run per bit of castMask) go to shadowMats and, as ShadowRun entries in `runs` (null = not kept), per batch.
 // `prevMats` (null = not kept): the previous model of every visible item, `(*prevRows)[item.prevIdx]`, at the same index as its entry of mainMats
 // minus what the earlier calls put there: the caller passes it for the first call only, with `prevRows` (not null then).
+// `nearFirst` (null = not reordered) orders what is drawn roughly near to far, by 16 bins of view depth: the instances of
+// a batch, then the batches by their nearest one. It never splits a batch or parts batches that share their caster runs.
 void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vector<MeshBatch>& batches,
                    std::vector<Mat4>& mainMats, std::vector<Mat4>& shadowMats, std::vector<ShadowRun>* runs = nullptr,
-                   std::vector<PrevModelRows>* prevMats = nullptr,
-                   const std::vector<PrevModelRows>* prevRows = nullptr);
+                   std::vector<PrevModelRows>* prevMats = nullptr, const std::vector<PrevModelRows>* prevRows = nullptr,
+                   const NearFirst* nearFirst = nullptr);
 
 // The packed per-instance params (pack_instance_params) of each entity, kept between frames: 10 000 instances of one
 // material must not run the param lookup 10 000 times per frame and camera. An entry is valid while the material is the
