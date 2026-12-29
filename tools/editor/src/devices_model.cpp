@@ -106,8 +106,8 @@ void DevicesModel::attached_loop() {
         const std::string failed = failure_of([&] { attached = query_attached(&quitFlag_); });
         lock.lock();
         if (!failed.empty())
-            attached = Json::object({{"devices", Json::array()},
-                                     {"problems", Json::array({"The devices were not listed: " + failed})}});
+            attached = Json::object(
+                {{"devices", Json::array()}, {"problems", Json::array({"The devices were not listed: " + failed})}});
         const bool changed = attached != attached_;
         attached_ = std::move(attached);
         if (changed) {

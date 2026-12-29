@@ -1899,7 +1899,7 @@ public:
 
     // Devices panel (devices_editor.cpp, devices_panel.h; Panels > Devices): project.live, "Run on this device"
     // (devices_model.h) and "Play on phone", the web server of project.serve_web for the Wi-Fi (phone_model.h).
-    void poll_devices();          // every frame, shown or not: takes a finished run's result and a device's picture
+    void poll_devices();           // every frame, shown or not: takes a finished run's result and a device's picture
     void declare_devices_panel();  // the toolkit panel "devices"
     void update_devices_panel();   // after the frame: what it asked for, what changed, and its widgets by name
     void run_devices_act();
@@ -2521,7 +2521,7 @@ public:
     PhoneSession phone_;
     bool phoneStopPending_ = false;  // a project switch asked for the server to stop; poll_phone() starts the stop job
     std::string phoneError_, phoneHint_;  // why the last Start did not start the server
-    std::size_t phoneUrlIndex_ = 0;  // which LAN address the code shows
+    std::size_t phoneUrlIndex_ = 0;       // which LAN address the code shows
     std::string
         phonePlayer_;  // ServeWebOptions::playerBinary ("" = the installed web player); the autotest sets a stand-in
     bool phoneAllowMismatch_ =

@@ -142,9 +142,8 @@ struct Rig {
         REQUIRE(n);
         const Vec2 at{n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f};
         clock += 2.0;
-        for (const InputEvent& event :
-             {InputEvent::move(at.x, at.y, clock), InputEvent::down(at.x, at.y, clock),
-              InputEvent::up(at.x, at.y, clock + 0.05)}) {
+        for (const InputEvent& event : {InputEvent::move(at.x, at.y, clock), InputEvent::down(at.x, at.y, clock),
+                                        InputEvent::up(at.x, at.y, clock + 0.05)}) {
             (void)ui().feed(event);
             frame();
             frame();
@@ -160,8 +159,8 @@ bool persons(const std::string& name) {
 }  // namespace
 
 TEST_CASE("the Devices panel: what installs on a device or starts a server is the person's") {
-    for (const char* name : {"dev:start", "dev:lan", "dev:run:emulator-5554", "dev:shot:1",
-                             "dev:desktop-command", "dev:error:1:0", "dev:phone:start", "dev:phone:open"}) {
+    for (const char* name : {"dev:start", "dev:lan", "dev:run:emulator-5554", "dev:shot:1", "dev:desktop-command",
+                             "dev:error:1:0", "dev:phone:start", "dev:phone:open"}) {
         INFO(std::string(name));
         CHECK(persons(name));
     }

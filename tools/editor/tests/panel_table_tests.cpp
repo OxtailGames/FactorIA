@@ -46,7 +46,7 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"sound", kWithFile},  {"music", kWithFile},     {"particle", kWithFile}, {"graph", kWithFile},
     {"table", kWithFile},  {"dialogue", kWithFile},  {"modeler", kWithFile},  {"voxel", kWithFile},
     {"level", kWithFile},  {"animation", kWithFile}, {"timeline", kWithFile}, {"profiler", kPublish},
-    {"export", kPublish},  {"devices", kPublish}, {"settings", kSettings},  {"feedback", kHelp},
+    {"export", kPublish},  {"devices", kPublish},    {"settings", kSettings}, {"feedback", kHelp},
 };
 
 // The windows that are not panels of the dock. `source`: the file that opens it.

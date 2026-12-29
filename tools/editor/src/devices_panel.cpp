@@ -206,10 +206,8 @@ void DevicesPanel::declare_live(toolui::Ui& ui, const DevicesViewState& view) {
     if (const Json& notSent = list_of(status, "notSent"); !notSent.empty()) {
         std::string which;
         for (std::size_t i = 0; i < notSent.size() && i < kShownNotSent; ++i)
-            which +=
-                (which.empty() ? "" : "\n") + text_of(notSent[i], "path") + ": " + text_of(notSent[i], "reason");
-        plain(ui, "notSent",
-              Text("editor.devicesPanel.notSent"_k, Json{{"count", std::to_string(notSent.size())}}),
+            which += (which.empty() ? "" : "\n") + text_of(notSent[i], "path") + ": " + text_of(notSent[i], "reason");
+        plain(ui, "notSent", Text("editor.devicesPanel.notSent"_k, Json{{"count", std::to_string(notSent.size())}}),
               literal_text(std::move(which)));
     }
     std::size_t n = 0;
@@ -232,8 +230,7 @@ void DevicesPanel::declare_linked(toolui::Ui& ui, const DevicesViewState& view) 
         toolui::label(ui, "device", {.text = literal_text(name + " (" + text_of(d, "platform") + ")")});
         const bool upToDate = text_of(d, "state") == "upToDate";
         toolui::BadgeProps badge;
-        badge.text =
-            upToDate ? Text("editor.devicesPanel.upToDate"_k) : Text("editor.devicesPanel.sending"_k);
+        badge.text = upToDate ? Text("editor.devicesPanel.upToDate"_k) : Text("editor.devicesPanel.sending"_k);
         badge.tone = upToDate ? toolui::Tone::Success : toolui::Tone::Warning;
         toolui::badge(ui, "state", badge);
         if (press(ui, "dev:shot:" + id, "shot", "editor.devicesPanel.screenshot"_k, !view.takingShot,
@@ -327,9 +324,9 @@ void DevicesPanel::declare_run(toolui::Ui& ui, const DevicesViewState& view) {
     if (view.deploying) {
         toolui::heading(ui, "name", {.text = "editor.devicesPanel.running"_k});
         ui.row("spinRow", panel_wrapping_row());
-        toolui::busy(ui, "spin",
-                     {.name = Text("editor.devicesPanel.runningOn"_k, Json{{"device", view.deployingName}}),
-                      .showName = true});
+        toolui::busy(
+            ui, "spin",
+            {.name = Text("editor.devicesPanel.runningOn"_k, Json{{"device", view.deployingName}}), .showName = true});
         ui.close();
         ui.row("cancelRow", panel_wrapping_row());
         if (press(ui, "dev:cancel", "cancel", "editor.devicesPanel.cancel"_k, true, {},
@@ -411,12 +408,11 @@ void DevicesPanel::declare_phone(toolui::Ui& ui, const DevicesViewState& view) {
         qr_.reset();
         qrUrl_.clear();
     }
-    const toolui::SectionResult help =
-        toolui::section(ui, "help", {.name = "editor.devicesPanel.help"_k}, [&] {
-            std::size_t n = 0;
-            for (const std::string& line : phone_help_lines())
-                plain(ui, "help" + std::to_string(n++), literal_text("- " + line));
-        });
+    const toolui::SectionResult help = toolui::section(ui, "help", {.name = "editor.devicesPanel.help"_k}, [&] {
+        std::size_t n = 0;
+        for (const std::string& line : phone_help_lines())
+            plain(ui, "help" + std::to_string(n++), literal_text("- " + line));
+    });
     mark("dev:phone:help", id_of(ui, help.node));
     ui.close();
 }
@@ -433,10 +429,10 @@ void DevicesPanel::declare_server_button(toolui::Ui& ui, const DevicesViewState&
         act(DevicesAct::PhoneStop);
     }
     if (view.phoneBusy)
-        toolui::busy(ui, "busy",
-                     {.name = view.web.running ? Text("editor.devicesPanel.stopping"_k)
-                                               : Text("editor.devicesPanel.starting"_k),
-                      .showName = true});
+        toolui::busy(
+            ui, "busy",
+            {.name = view.web.running ? Text("editor.devicesPanel.stopping"_k) : Text("editor.devicesPanel.starting"_k),
+             .showName = true});
     ui.close();
 }
 
@@ -493,8 +489,7 @@ void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view)
         mark("dev:phone:address", id_of(ui, chosen.node));
         if (chosen.changed)
             for (std::size_t i = 0; i < web.lanUrls.size(); ++i)
-                if (chosen.value == std::to_string(i))
-                    act(DevicesAct::PhoneAddress, {}, static_cast<int>(i));
+                if (chosen.value == std::to_string(i)) act(DevicesAct::PhoneAddress, {}, static_cast<int>(i));
     }
     if (qr_) {
         // The address carries the access code of the server: for the person's eyes, not an agent's.
@@ -520,8 +515,8 @@ void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view)
     ui.close();
     mark("dev:phone:stats",
          dim(ui, "stats",
-             Text("editor.devicesPanel.stats"_k, Json{{"files", std::to_string(web.requests)},
-                                                      {"lines", std::to_string(web.phoneLogLines)}})));
+             Text("editor.devicesPanel.stats"_k,
+                  Json{{"files", std::to_string(web.requests)}, {"lines", std::to_string(web.phoneLogLines)}})));
     ui.close();
     ui.close();
 }
@@ -548,10 +543,10 @@ void DevicesPanel::declare_code(toolui::Ui& ui) {
             }
             int end = x;
             while (end < qr_->size && qr_->dark(end, y)) ++end;
-            canvas->over.push_back({Rect{origin + px * static_cast<float>(x + kQuietModules),
-                                         origin + px * static_cast<float>(y + kQuietModules),
-                                         px * static_cast<float>(end - x), px},
-                                    Color::hex(0x000000), 0.0f});
+            canvas->over.push_back(
+                {Rect{origin + px * static_cast<float>(x + kQuietModules),
+                      origin + px * static_cast<float>(y + kQuietModules), px * static_cast<float>(end - x), px},
+                 Color::hex(0x000000), 0.0f});
             x = end;
         }
     }
@@ -575,7 +570,7 @@ void DevicesPanel::after_layout(toolui::Ui& ui) {
             // It follows the last line, unless the user scrolled up to read.
             if (outputMoved_ && outputAtEnd_) {
                 ui.set_scroll(outputId_, {0.0f, float(1 << 20)});  // the end: kept inside the content
-                ui.invalidate();  // laid out again before the next look at where it is
+                ui.invalidate();                                   // laid out again before the next look at where it is
                 outputMoved_ = false;
             } else {
                 outputAtEnd_ = area->scroll.y + area->rect.h >= area->contentSize.y - 4.0f;
