@@ -132,6 +132,21 @@ TEST_CASE("fs: writes replace the file atomically through a temporary file that 
     CHECK(names_in(p.dir / "scenes") == std::vector<std::string>{"a.scene.json"});
 }
 
+TEST_CASE("fs: a WriteWatch is told of both names of a rename, before it happens") {
+    TempProject p;
+    REQUIRE(fs::write_text("data/from.txt", "x").ok());
+    std::vector<std::string> told;
+    {
+        const fs::WriteWatch watch([&](const std::filesystem::path& file) {
+            told.push_back(file.filename().string() + (std::filesystem::exists(file) ? "+" : "-"));
+        });
+        std::error_code ec;
+        fs::replace_file(p.dir / "data" / "from.txt", p.dir / "data" / "to.txt", ec);
+        REQUIRE_FALSE(ec);
+    }
+    CHECK(told == std::vector<std::string>{"from.txt+", "to.txt-"});
+}
+
 TEST_CASE("fs: UnflushedWrites covers its scope and its thread, and the write stays whole") {
     TempProject p;
     CHECK_FALSE(fs::UnflushedWrites::active());

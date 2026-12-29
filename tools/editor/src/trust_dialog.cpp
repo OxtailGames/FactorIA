@@ -188,10 +188,12 @@ void Editor::trust_grant(TrustMode mode) {
     trustVerifiedDir_ = projectDir_;  // the reopen below starts its engine with the plugins allowed
     // The person looked at the project as it is now: its windows run as their files say now, and are let before the
     // next frame loads them again, which does not wait for the files to be looked at.
-    if (projectWindows_)
-        projectWindows_->let_run_what_is_there();
-    else
+    if (projectWindows_) {
+        projectWindows_->let_run_what_is_there();  // it forgets what was let and lets the windows again
+        if (toolForms_) toolForms_->let_run_what_is_there();
+    } else {
         windowAllowances_.erase(projectDir_);
+    }
     // The engine left this project's plugins out when it started, before anybody could answer: starting it again is
     // what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the
     // menu with unsaved work, a running game or an AI run only says so (the check below says it once, when it finds

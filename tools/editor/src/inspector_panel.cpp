@@ -204,15 +204,7 @@ struct InspectorPanel final : InspectorViewHost {
 
     toolui::ColorAt dropper() override { return ed.color_dropper(); }
 
-    void show_asset(const std::string& path) override {
-        ProjectBrowser& pb = ed.projBrowser_;
-        pb.selected = path;
-        const std::size_t slash = path.rfind('/');
-        pb.query.folder = slash == std::string::npos ? std::string() : path.substr(0, slash);
-        pb.query.search.clear();
-        pb.query.type = "all";
-        ed.open_panel("project");
-    }
+    void show_asset(const std::string& path) override { ed.show_in_files(path); }
 
     std::string asset_note(const std::string& type, const std::string& path) override {
         if (type == "mesh" && MeshStore::is_id(path)) {
@@ -1156,6 +1148,15 @@ void Editor::inspector_prefab_edit(const std::string& command, const std::string
         }
         notify(msg, notes.is_array() && !notes.empty() ? 1 : 0);
     }
+}
+
+void Editor::show_in_files(const std::string& path) {
+    projBrowser_.selected = path;
+    const std::size_t slash = path.rfind('/');
+    projBrowser_.query.folder = slash == std::string::npos ? std::string() : path.substr(0, slash);
+    projBrowser_.query.search.clear();
+    projBrowser_.query.type = "all";
+    open_panel("project");
 }
 
 }  // namespace fa::editor

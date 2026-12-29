@@ -41,6 +41,7 @@
 #include "fa/ai/session.h"
 #include "project_wall.h"
 #include "project_windows.h"
+#include "tool_forms.h"
 #include "scene_overlay.h"
 #include "scene_input.h"
 #include "scene_world_layer.h"
@@ -694,6 +695,7 @@ public:
     std::array<std::uint64_t, 3> flatKey_{};
     bool flat_ = true;
     std::array<std::string, 3> viewIds_;   // the nodes of the row's camera, place and View buttons
+    void show_in_files(const std::string& path);  // the Files panel, at that file
     void open_panel(std::string_view id);  // opens it or brings it to the front
     // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
     bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }
@@ -1090,6 +1092,15 @@ public:
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
     void window_files_apply_undo(const Json& entry, bool forward);  // project_windows.cpp
+    // What the project's windows and its tools' forms share (project_windows.cpp).
+    // A command of the project's code as one step of Undo: `key` joins what one event of a window changes, `step` is its
+    // group; what it wrote in the project's files is undone with it (`wroteFiles` is then set).
+    CommandResult run_as_one_step(const std::string& key, std::uint64_t step, const std::string& name, const Json& args,
+                                  bool* wroteFiles = nullptr);
+    // Its file asks for more than an agent gets and is not the one the person let run.
+    bool file_needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
+    // The bar that says so, with the person's Allow; true when they pressed it.
+    bool declare_file_allow_bar(toolui::Ui& ui, const std::string& path, const CapabilitySet& asks);
     void image_collect_steps();                                     // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
@@ -2807,6 +2818,11 @@ public:
     // What the person let run of each project's windows, by project folder (project_windows.h): kept when a project is
     // opened again, forgotten when the person trusts it again.
     std::map<std::string, WindowAllowances> windowAllowances_;
+    // The panels of the project's tools (tool_forms.h), and what each form holds, by project folder: kept when a project
+    // is opened again.
+    std::unique_ptr<ToolForms> toolForms_;
+    friend class ToolForms;
+    std::map<std::string, std::map<std::string, toolform::State, std::less<>>> toolFormStates_;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;
     std::mutex aiProjMu_;           // the cache of ai_with_project_config(); never held while aiMu_ is taken
