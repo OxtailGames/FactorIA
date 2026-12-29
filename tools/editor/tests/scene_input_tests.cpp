@@ -98,6 +98,22 @@ TEST_CASE("scene input: Cmd is the command modifier on macOS and Ctrl elsewhere"
     }
 }
 
+TEST_CASE("scene input: a move, the wheel and a modifier on its own say which modifiers are held") {
+    SceneInput in;
+    in.mac = false;
+    send(in, {InputEvent::move(10, 10, 0.0, mods::kCtrl)});
+    in.next(0.016f);
+    CHECK(in.ctrl);
+    send(in, {InputEvent::wheel(10, 10, 0, 1, false, 0.0, mods::kShift)});
+    in.next(0.016f);
+    CHECK(in.shift);
+    CHECK_FALSE(in.ctrl);
+    send(in, {InputEvent::key_down(UiKey::None, mods::kAlt)});
+    in.next(0.016f);
+    CHECK(in.alt);
+    CHECK_FALSE(in.shift);
+}
+
 TEST_CASE("scene input: a key is pressed once, repeats only when asked, and is seen even if it came and went") {
     SceneInput in;
     send(in, {InputEvent::key_down(UiKey::F), InputEvent::key_up(UiKey::F)});

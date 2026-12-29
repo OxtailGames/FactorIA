@@ -238,7 +238,8 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     const bool editing = play_ != PlayState::Playing;
 
     // Keys: Q select, W move, E rotate, R scale. Only with the viewport in use, no text box typing, no modifier held.
-    if (editing && (vpHovered_ || vpFocused_) && !typing() && !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super) {
+    if (editing && (vpHovered_ || vpFocused_) && !typing() && !sceneInput_.ctrl && !sceneInput_.alt &&
+        !sceneInput_.super) {
         GizmoMode m = gizmoMode_;
         if (sceneInput_.pressed(toolui::UiKey::Q)) m = GizmoMode::Select;
         if (sceneInput_.pressed(toolui::UiKey::W)) m = GizmoMode::Move;

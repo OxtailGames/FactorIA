@@ -536,7 +536,7 @@ void DrawList::triangles(std::span<const Vec2> corners, Vec2 offset, Color color
     const std::uint32_t packed = color.to_rgba8();
     if (transparent(packed) || at(layer_).clips.empty() || top().empty()) return;
     const Vec2 uv(white_.u, white_.v);
-    constexpr std::size_t kPerRun = 5000;  // 15,000 vertices: under kMaxCommandVertices
+    constexpr std::size_t kPerRun = 1000;  // on the stack, and far under kMaxCommandVertices
     std::array<Vec2, 3 * kPerRun> seen;
     std::size_t count = 0;
     const std::size_t total = corners.size() / 3;

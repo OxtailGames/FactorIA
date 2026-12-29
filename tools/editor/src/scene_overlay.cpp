@@ -145,9 +145,7 @@ void SceneOverlay::image_quad(std::uint32_t view, const std::array<Vec2, 4>& at,
     for (std::size_t k = 0; k < 4; ++k) q.at[k] = pixel(at[k]);
 }
 
-float SceneOverlay::text_height() const {
-    return ui_ ? ui_->theme().font(toolui::FontStep::Title) : 16.0f;
-}
+float SceneOverlay::text_height() const { return ui_ ? ui_->theme().font(toolui::FontStep::Title) : 16.0f; }
 
 std::shared_ptr<const render::UiTextLayout> SceneOverlay::lay(std::string_view utf8, float wrap, float size) const {
     if (!ui_) return nullptr;

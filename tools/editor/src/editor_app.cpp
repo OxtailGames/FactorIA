@@ -1911,8 +1911,8 @@ void Editor::on_frame(double dt) {
     const int fbW = sapp_width(), fbH = sapp_height();
     const auto interfaceStart = std::chrono::steady_clock::now();
     // A dialog that opens and Play that starts take a drag over the scene away.
-    const bool dialog = ImGui::GetTopMostPopupModal() != nullptr ||
-                        (shell_ && shell_->ui().blocking_modal(0) != toolui::kNoNode);
+    const bool dialog =
+        ImGui::GetTopMostPopupModal() != nullptr || (shell_ && shell_->ui().blocking_modal(0) != toolui::kNoNode);
     const bool playing = play_ == PlayState::Playing;
     if ((dialog && !sceneDialog_) || (playing && !scenePlaying_)) sceneInput_.abandon();
     sceneDialog_ = dialog;

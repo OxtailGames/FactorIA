@@ -247,7 +247,7 @@ void Editor::update_tool_sections() {
     const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
                            spline_.drag.active || softTool_.drag.active || bone_.gesture.active ||
                            scene_paint_stroking() || worldMap_.stroke.active();
-    const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
+    const bool escape = sceneInput_.pressed(toolui::UiKey::Escape) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
     const Selection& selection = selection_peek();

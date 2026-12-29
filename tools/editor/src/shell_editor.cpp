@@ -640,7 +640,10 @@ bool Editor::route_event(const sapp_event& e) {
     // ImGui and the tools of the scene are told the same things.
     const auto to_panels = [this](const sapp_event& s) {
         ui::handle_event(&s);
-        if (const auto t = to_toolkit(s, clock_now())) sceneInput_.push(*t, dpi_);
+        if (const auto t = to_toolkit(s, clock_now()))
+            sceneInput_.push(*t, dpi_);
+        else if (s.type == SAPP_EVENTTYPE_KEY_DOWN || s.type == SAPP_EVENTTYPE_KEY_UP)  // Ctrl or Shift on its own
+            sceneInput_.push(toolui::InputEvent::key_down(toolui::UiKey::None, std::uint8_t(s.modifiers & 0xF)), dpi_);
     };
     // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
     // Tab can bring the keyboard to it as well: a panel's field of an earlier visit is not the one to go back to.

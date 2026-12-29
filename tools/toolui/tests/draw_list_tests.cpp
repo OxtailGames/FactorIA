@@ -583,3 +583,62 @@ TEST_CASE("draw list: a hundred thousand rectangles") {
     CHECK(frame.lists[0].commandCount == 7);
     CHECK(ms < 2000);  // a safety net far above what it takes
 }
+
+TEST_CASE("draw list: many segments at once cover what as many lines cover, in commands of their own size") {
+    DrawList list;
+    fresh(list, 64, 64);
+    const std::vector<Vec2> ends = {{2.0f, 10.5f}, {42.0f, 10.5f}, {20.5f, 0.0f}, {20.5f, 30.0f}};
+    list.segments(ends, {10, 5}, kWhite, 1.0f);  // the offset is added to every end
+    const Canvas picture = draw(list);
+    CHECK(picture.red(32, 15) == doctest::Approx(1.0f));
+    CHECK(picture.red(30, 20) == doctest::Approx(1.0f));
+    CHECK(picture.red(32, 25) == 0.0f);
+    CHECK(picture.area() == doctest::Approx(70.0f).epsilon(0.05));
+
+    // More than one run: every index stays within its command.
+    std::vector<Vec2> many;
+    for (int i = 0; i < 9000; ++i) {
+        many.push_back({1.0f, float(i % 60) + 0.5f});
+        many.push_back({60.0f, float(i % 60) + 0.5f});
+    }
+    fresh(list, 64, 64).segments(many, {}, kWhite);
+    CHECK(list.vertex_count() == 9000 * 8);
+    check_indices(list.frame());
+
+    // Out of the clip, of no length or no number: nothing.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<Vec2> none = {{100, 0}, {100, 60}, {5, 5}, {5, 5}, {nan, 1}, {9, 9}};
+    fresh(list, 64, 64).segments(none, {}, kWhite);
+    CHECK(list.vertex_count() == 0);
+}
+
+TEST_CASE("draw list: triangles that share a side cover their area with no seam") {
+    DrawList list;
+    fresh(list, 64, 64);
+    const std::vector<Vec2> corners = {{0, 0}, {20, 0}, {20, 20}, {0, 0}, {20, 20}, {0, 20}};
+    list.triangles(corners, {8, 8}, kWhite);
+    const Canvas picture = draw(list);
+    CHECK(picture.area() == doctest::Approx(400.0f));
+    CHECK(picture.red(18, 18) == 1.0f);
+
+    std::vector<Vec2> many;
+    for (int i = 0; i < 2500; ++i) many.insert(many.end(), corners.begin(), corners.begin() + 3);
+    fresh(list, 64, 64).triangles(many, {}, kWhite);
+    CHECK(list.vertex_count() == 2500 * 3);
+    check_indices(list.frame());
+    fresh(list, 64, 64).triangles(corners, {200, 0}, kWhite);
+    CHECK(list.vertex_count() == 0);
+}
+
+TEST_CASE("draw list: a picture on a quad of any shape keeps its texture and its clip") {
+    DrawList list;
+    fresh(list, 64, 64);
+    const std::array<Vec2, 4> corners = {Vec2{32, 4}, Vec2{60, 32}, Vec2{32, 60}, Vec2{4, 32}};
+    const std::array<Vec2, 4> uv = {Vec2{0, 0}, Vec2{1, 0}, Vec2{1, 1}, Vec2{0, 1}};
+    list.image_quad(9, corners, uv);
+    REQUIRE(list.command_count() == 1);
+    CHECK(list.frame().lists[0].commands[0].view == 9);
+    CHECK(draw(list).area() == doctest::Approx(28.0f * 28.0f * 2.0f).epsilon(0.05));
+    fresh(list, 64, 64).image_quad(0, corners, uv);  // no picture
+    CHECK(list.vertex_count() == 0);
+}

@@ -165,8 +165,8 @@ void Editor::soft_tool_keys() {
     if (!showInspector_ || !engine_ || play_ != PlayState::Edit) return;
     const Entity e = selected();
     if (e.is_null() || !world().has<SoftBody2D>(e)) return;
-    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || sceneInput_.ctrl || sceneInput_.alt ||
-        sceneInput_.super)
+    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || sceneInput_.ctrl ||
+        sceneInput_.alt || sceneInput_.super)
         return;
     if (sceneInput_.pressed(toolui::UiKey::P)) {
         set_soft_editing(!softTool_.editing);
@@ -205,8 +205,8 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
     const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) u.hover = soft_tool_hit(screen, mouse, kHitPx);
 
-    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() && !sceneInput_.ctrl &&
-                      !sceneInput_.alt && !sceneInput_.super;
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() &&
+                      !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super;
     if (u.selected >= 0) u.pickedFrame = uiFrame_;
     if (keys && !d.active && u.selected >= 0) {
         if (sceneInput_.pressed(toolui::UiKey::Delete) || sceneInput_.pressed(toolui::UiKey::Backspace)) {

@@ -269,8 +269,7 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
 
     if (bone_.tool == BoneTool::Chain) {
         const bool keys = (vpHovered_ || vpFocused_) && !typing();
-        if (keys && sceneInput_.pressed(toolui::UiKey::Enter))
-            bone_finish_chain();
+        if (keys && sceneInput_.pressed(toolui::UiKey::Enter)) bone_finish_chain();
         if (hovered && sceneInput_.clicked[0]) {
             Entity parent = bone_.chainParent.empty() ? selected() : w.find_by_id(bone_.chainParent);
             if (parent.is_null() || !w.alive(parent)) {

@@ -167,7 +167,9 @@ struct Editor::AgentSide final : AgentHost {
         ed.atMods_ = held;
     }
     void character(char32_t c) override { ed.inject_char(unsigned(c)); }
-    bool input_drained() const override { return ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 && !ed.sceneInput_.pending(); }
+    bool input_drained() const override {
+        return ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 && !ed.sceneInput_.pending();
+    }
 
     std::optional<Rect> panel_rect(const std::string& panel) const override {
         if (!ed.shell_) return std::nullopt;

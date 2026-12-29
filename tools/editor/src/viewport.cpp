@@ -367,6 +367,7 @@ void Editor::give_up_scene_drags() {
 }
 
 void Editor::draw_viewport() {
+    sceneTipSays_.clear();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     if (vpFocusNext_) ImGui::SetNextWindowFocus();
     vpFocusNext_ = false;
@@ -441,7 +442,7 @@ void Editor::draw_viewport() {
     const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered,
                                               ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));
     const bool toolHover = hovered && !cameraOwns;
-    viewport_context_menu(*r, imgMin, sz, hovered && !viewCam_.usedRight);
+    viewport_context_menu(*r, vpMin, vpSize, hovered && !viewCam_.usedRight);
     // While the right button looks around, W A S D Q E fly: they are not the tools' keys.
     if (viewCam_.drag == ViewportCameraUi::Drag::Look) vpHovered_ = vpFocused_ = false;
     {
@@ -615,14 +616,14 @@ void Editor::draw_viewport() {
             }
         }
         if (toolHover && gizmoHover_)
-            ImGui::SetItemTooltip("Drag to %s (hold Ctrl to snap, Esc cancels)", gizmo_mode_name(gizmoMode_));
+            sceneTipSays_ = std::string("Drag to ") + gizmo_mode_name(gizmoMode_) + " (hold Ctrl to snap, Esc cancels)";
         else if (toolHover && !marquee_.active && jointHover_.empty() && !canvasHover_ &&
                  !(onHandle && scene_paint_active()))  // (never over the brush)
-            ImGui::SetItemTooltip(
+            sceneTipSays_ =
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
                 "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "
                 "only, move, rotate, scale the selection\n"
-                "Right drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame");
+                "Right drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame";
     } else {
         marquee_ = Marquee{};
         gizmo_end_drag(false);
@@ -720,10 +721,9 @@ void Editor::draw_viewport() {
             const Vec3 half{rp->boxSize.x * 0.5f, rp->boxSize.y * 0.5f, rp->boxSize.z * 0.5f};
             Vec2 c8[8];
             for (int i = 0; i < 8; ++i)
-                c8[i] = project(sel,
-                                Vec3{rp->boxOffset.x + ((i & 1) ? half.x : -half.x),
-                                     rp->boxOffset.y + ((i & 2) ? half.y : -half.y),
-                                     rp->boxOffset.z + ((i & 4) ? half.z : -half.z)});
+                c8[i] = project(sel, Vec3{rp->boxOffset.x + ((i & 1) ? half.x : -half.x),
+                                          rp->boxOffset.y + ((i & 2) ? half.y : -half.y),
+                                          rp->boxOffset.z + ((i & 4) ? half.z : -half.z)});
             static const int boxEdges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                                 {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : boxEdges) dl.line(c8[ed[0]], c8[ed[1]], Color::rgba8(80, 200, 255, 220), 1.5f);
@@ -742,8 +742,7 @@ void Editor::draw_viewport() {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             for (const SpringColliderShape& c : spring_bones_world_colliders(w, sel))
-                draw_wire_collider(dl, c, eye, forward, Color::rgba8(190, 120, 255, 230),
-                                   on_screen);
+                draw_wire_collider(dl, c, eye, forward, Color::rgba8(190, 120, 255, 230), on_screen);
         }
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
@@ -868,6 +867,7 @@ void Editor::draw_viewport() {
     }
 
     ImGui::End();
+    update_scene_tooltip();
 }
 
 }  // namespace fa::editor

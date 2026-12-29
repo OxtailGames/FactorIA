@@ -211,8 +211,8 @@ void Editor::spline_tool_keys() {
     if (!showInspector_ || !engine_ || play_ != PlayState::Edit) return;
     const Entity e = selected();
     if (e.is_null() || !world().has<Spline>(e)) return;
-    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) || typing() || sceneInput_.ctrl || sceneInput_.alt ||
-        sceneInput_.super)
+    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) || typing() || sceneInput_.ctrl ||
+        sceneInput_.alt || sceneInput_.super)
         return;
     if (sceneInput_.pressed(toolui::UiKey::P)) {
         spline_end_drag(true);

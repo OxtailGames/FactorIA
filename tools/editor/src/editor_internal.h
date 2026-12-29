@@ -1383,8 +1383,9 @@ public:
     // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
     // `watching` = the cursor is over it (or a drag that began there goes on).
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
-    void model_paint_draw_brush(SceneOverlay& dl, const PaintToScreen& project, Vec2 p0);  // ring, stencil; the note at p0
-    void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
+    void model_paint_draw_brush(SceneOverlay& dl, const PaintToScreen& project,
+                                Vec2 p0);                            // ring, stencil; the note at p0
+    void model_paint_reload(const std::vector<std::string>& files);  // what the renderer reads again
     // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity,
     // armed in its Model paint section.
     void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
@@ -1584,12 +1585,16 @@ public:
     bool play_from(Vec3 worldPoint,
                    float yawDegrees);  // false (and a toast) when there is no character or Play cannot start
     bool play_from_viewport_centre();  // the surface at the middle of the viewport
-    void viewport_context_menu(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
+    // A right click (no drag), Shift+F10 or the menu key over the scene: opens the menu of the surface there.
+    void viewport_context_menu(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);
     struct PlayHere {
-        bool popup = false;  // a right click asked for the menu: open it on the next frame
+        bool open = false;  // the menu is shown
+        bool keyboard = false;
         bool hasSurface = false;
         Vec3 point{0, 0, 0};
         float yaw = 0.0f;
+        std::uint64_t scene = 0;  // World::scene_generation the surface was found in
+        Rect at{};                // where the menu opens, in pixels of the framebuffer
     } playHere_;
     LevelUi level_;
     // Foliage tool (foliage_tool.cpp; a section of the Inspector, foliage_section.cpp): add or erase the instances of the selected Foliage with the same brush. A
@@ -2125,11 +2130,24 @@ public:
     // What the scene's node shows (the shell holds it too), and what writes it each frame.
     std::shared_ptr<toolui::Canvas> sceneCanvas_ = std::make_shared<toolui::Canvas>();
     SceneOverlay overlay_;
-    SceneWorldLayer worldLayer_;       // the outlines of the whole world's colliders, kept between frames
+    SceneWorldLayer worldLayer_;  // the outlines of the whole world's colliders, kept between frames
     std::vector<Entity> dragScratch_;
-    SceneInput sceneInput_;  // what the tools of the scene read of the pointer and the keyboard
+    SceneInput sceneInput_;      // what the tools of the scene read of the pointer and the keyboard
     void give_up_scene_drags();  // every drag and stroke over the scene, leaving the scene as before it
-    bool sceneDialog_ = false, scenePlaying_ = false;  // as of the last frame: opening one gives a drag up  // what the gizmo drag moves, of this frame
+    // The hint of what is under the pointer on the scene (scene_hints.cpp): a tool says its own in `sceneTipSays_`.
+    struct SceneTip {
+        std::string text;
+        Vec2 at{};
+        double since = 0.0;
+        bool shown = false;
+    } sceneTip_;
+    std::string sceneTipSays_;
+    std::vector<toolui::menus::Item> sceneMenuItems_;  // of the scene's menu as last declared
+    void update_scene_tooltip();
+    void declare_scene_popups();  // the hint and the scene's menu, declared with the toolbar over the scene
+    bool sceneDialog_ = false,
+         scenePlaying_ =
+             false;  // as of the last frame: opening one gives a drag up  // what the gizmo drag moves, of this frame
     void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed

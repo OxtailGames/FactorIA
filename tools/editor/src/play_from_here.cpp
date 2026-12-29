@@ -157,42 +157,34 @@ bool Editor::play_from_viewport_centre() {
     return play_from(s->point, s->yaw);
 }
 
-// A right click (no drag) over the viewport in the edit state opens a menu on the surface under it.
-void Editor::viewport_context_menu(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
-    if (!engine_ || play_ != PlayState::Edit) return;
-    const ImGuiIO& io = ImGui::GetIO();
-    const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Right, 0.0f);
-    if (hovered && !level_.gesture.active && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
-        drag.x * drag.x + drag.y * drag.y < 16.0f) {
-        const auto s = surface_under(world(), r, vec2(imgMin), vec2(size), vec2(io.MousePos));
-        playHere_.hasSurface = s.has_value();
-        if (s) {
-            playHere_.point = s->point;
-            playHere_.yaw = s->yaw;
-            if (s->partial)
-                notify("The scene has more meshes than the search looks at: the surface may not be the nearest one.",
-                       1);
-        }
-        ImGui::OpenPopup("##viewport_menu");
+// A right click (no drag), Shift+F10 or the menu key over the scene in the edit state opens a menu on the surface
+// there; the menu itself is the toolkit's (declare_scene_popups).
+void Editor::viewport_context_menu(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
+    if (!engine_ || play_ != PlayState::Edit || level_.gesture.active) return;
+    const SceneInput& in = sceneInput_;
+    const float dx = in.mouse.x - in.pressedAt[1].x, dy = in.mouse.y - in.pressedAt[1].y;
+    const bool clicked = hovered && in.released[1] && dx * dx + dy * dy < 16.0f;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing() &&
+                      (in.pressed(toolui::UiKey::Menu) || (in.shift && in.pressed(toolui::UiKey::F10)));
+    if (!clicked && !keys) return;
+    // From the keyboard: the middle of the picture.
+    const Vec2 at = keys ? Vec2{imgMin.x + size.x * 0.5f, imgMin.y + size.y * 0.5f} : in.mouse;
+    const auto s = surface_under(world(), r, imgMin, size, at);
+    PlayHere& here = playHere_;
+    here.open = true;
+    here.keyboard = keys;
+    here.hasSurface = s.has_value();
+    here.scene = world().scene_generation();
+    const float scale = dpi_ > 0.0f ? dpi_ : 1.0f;
+    here.at = Rect{at.x * scale, at.y * scale, 0.0f, 0.0f};
+    if (s) {
+        here.point = s->point;
+        here.yaw = s->yaw;
+        if (s->partial)
+            notify("The scene has more meshes than the search looks at: the surface may not be the nearest one.", 1);
     }
-    if (ImGui::BeginPopup("##viewport_menu")) {
-        if (playHere_.hasSurface) {
-            if (ImGui::MenuItem("Play from here")) play_from(playHere_.point, playHere_.yaw);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Play, with the player's character set down on this surface and facing the way the "
-                                  "camera looks. Stop gives the "
-                                  "scene back as it was.\nThe player is the Level's guide entity, else the first "
-                                  "CharacterController3D, else the "
-                                  "entity tagged Player.");
-            char buf[96];
-            std::snprintf(buf, sizeof buf, "%.2f, %.2f, %.2f", double(playHere_.point.x), double(playHere_.point.y),
-                          double(playHere_.point.z));
-            ImGui::TextDisabled("%s", buf);
-        } else {
-            ImGui::TextDisabled("No surface under the cursor.");
-        }
-        ImGui::EndPopup();
-    }
+    if (shell_) shell_->ui().invalidate();
+    wake_in(0.0, "scene menu");
 }
 
 }  // namespace fa::editor

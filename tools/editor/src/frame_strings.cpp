@@ -96,7 +96,16 @@ Json frame_strings() {
                            "them. Off: they stand at time 0 until you press Play. Nothing in the scene "
                            "changes, and Play uses the game's clock. With the system's reduce motion on the "
                            "moving effects stay still and this clock is not used."},
-            {"viewportView", "Viewport view"}}},
+            {"viewportView", "Viewport view"},
+            {"sceneMenu", "Scene"},
+            {"playHere", "Play from here"},
+            {"playHereTip",
+             "Play, with the player's character set down on this surface and facing the way the camera looks. Stop "
+             "gives "
+             "the scene back as it was.\nThe player is the Level's guide entity, else the first CharacterController3D, "
+             "else the entity tagged Player."},
+            {"noSurface", "No surface under the cursor."},
+            {"surfaceTip", "The point of the surface under the pointer"}}},
           {"quick",
            {{"name", "Find or ask"},
             {"placeholder", "Find a panel, an action, an object or a file, or ask the AI"},

@@ -35,7 +35,8 @@ public:
     float dt = 0.0f;
     // By toolui::PointerButton: left, right, middle.
     std::array<bool, 3> down{}, clicked{}, released{};
-    bool ctrl = false;   // the platform's own modifier: Cmd on macOS, Ctrl elsewhere
+    std::array<Vec2, 3> pressedAt{};  // where each button last went down
+    bool ctrl = false;                // the platform's own modifier: Cmd on macOS, Ctrl elsewhere
     bool shift = false;
     bool alt = false;
     bool super = false;  // the other one

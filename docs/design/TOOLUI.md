@@ -460,6 +460,23 @@ A panel the toolkit draws declares its body itself (`Shell::set_panel_body`) and
   button meanwhile (`FrameRouter::carrying`): a file of the Project panel reaches the Viewport and the fields of the
   panels not ported yet. That bridge goes with the last of those panels. Nothing is carried the other way.
 
+### What is drawn over the scene
+
+- **The picture and what is on it** are the canvas of the scene's node (`SceneOverlay`, `scene_overlay.h`), painted by
+  the toolkit. Outlines, gizmos, handles, brushes and labels are recorded in points of the scene's picture: lines,
+  polylines, circles, filled shapes, text, pictures and a clip. Handles have the same size at every display scale.
+- **The outlines of the world** (colliders and soft bodies, `SceneWorldLayer`) are kept between frames: the shapes are
+  read again only when the world changed, and put on the screen again only when they or the camera did; a gizmo drag
+  reads what it moves. At most 30,000 lines are drawn (a circle counts as 16): shapes in sight beyond that are left out,
+  and the scene says so in a note.
+- **Input** (`SceneInput`, `scene_input.h`): picking, the selection rectangle, gizmos, brushes and the free camera read
+  the toolkit's events that reach the panels' side. A press and release within one frame are two frames to them.
+  Escape, the window losing the keyboard, a dialog opening and Play starting give a drag or a stroke up, leaving the
+  scene as before it. An ImGui window without a picture still lies over the scene, for hover and keyboard focus, files
+  dropped on it and the AI's comparison; it goes with ImGui.
+- **The hint and the menu** (`scene_hints.cpp`) are the toolkit's. The hint follows the pointer after it has rested.
+  A right click without a drag, Shift+F10 or the menu key open the menu of the surface there ("Play from here").
+
 ## Panels and windows, and where each goes
 
 Every panel of the dock and every window outside it: what draws it today and the place it has in the interface the

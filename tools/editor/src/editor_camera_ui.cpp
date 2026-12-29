@@ -427,7 +427,8 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                     v.usedRight = true;
                     if (flat && v.camera.orthographic) {
                         // A 2D view flies flat: the keys move across the picture, at a picture and a half a second.
-                        const float px = 1.5f * size.y * std::min(sceneInput_.dt, 0.25f) * (sceneInput_.shift ? 4.0f : 1.0f);
+                        const float px =
+                            1.5f * size.y * std::min(sceneInput_.dt, 0.25f) * (sceneInput_.shift ? 4.0f : 1.0f);
                         v.camera.pan(-side * px, std::clamp(ahead + rise, -1.0f, 1.0f) * px, size.y);
                     } else {
                         v.camera.fly(ahead, side, rise, sceneInput_.dt, sceneInput_.shift);
@@ -475,8 +476,8 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         }
     }
 
-    if ((hovered || vpFocused_) && !inText && !popup && !toolDrag && !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super &&
-        !sceneInput_.shift && v.drag == Drag::None && sceneInput_.pressed(toolui::UiKey::F)) {
+    if ((hovered || vpFocused_) && !inText && !popup && !toolDrag && !sceneInput_.ctrl && !sceneInput_.alt &&
+        !sceneInput_.super && !sceneInput_.shift && v.drag == Drag::None && sceneInput_.pressed(toolui::UiKey::F)) {
         view_camera_frame(true);
         view_camera_save();
         view_camera_rest();

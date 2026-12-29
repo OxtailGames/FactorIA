@@ -162,8 +162,9 @@ void Editor::level_tool_keys() {
         return;
     }
     if (voxel_tool_available()) return;
-    static const toolui::UiKey numberKeys[] = {toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3, toolui::UiKey::Num4, toolui::UiKey::Num5,
-                                          toolui::UiKey::Num6, toolui::UiKey::Num7, toolui::UiKey::Num8, toolui::UiKey::Num9, toolui::UiKey::Num0};
+    static const toolui::UiKey numberKeys[] = {
+        toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3, toolui::UiKey::Num4, toolui::UiKey::Num5,
+        toolui::UiKey::Num6, toolui::UiKey::Num7, toolui::UiKey::Num8, toolui::UiKey::Num9, toolui::UiKey::Num0};
     for (int i = 0; i < 10; ++i)
         if (sceneInput_.pressed(numberKeys[i])) {
             u.toolMode = level_tool_mode_for_key(i + 1);
@@ -711,21 +712,21 @@ bool Editor::level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
     u.modShift = sceneInput_.shift;
     u.modAlt = sceneInput_.alt;
     u.modCtrl = sceneInput_.ctrl;
-    u.modAxis = !keys                          ? -1
+    u.modAxis = !keys                                    ? -1
                 : sceneInput_.key_down(toolui::UiKey::X) ? 0
                 : sceneInput_.key_down(toolui::UiKey::Y) ? 1
                 : sceneInput_.key_down(toolui::UiKey::Z) ? 2
-                                               : -1;
+                                                         : -1;
     LevelGesture& g = u.gesture;
     if (g.active && g.path != u.openPath) level_tool_cancel();
     // (a dialog or the window losing the keyboard give a drag up, not a polygon being clicked out)
-    if (g.active && ((sceneInput_.abandoned && g.holdsButton) || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+    if (g.active &&
+        ((sceneInput_.abandoned && g.holdsButton) || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
         level_tool_cancel();
         return true;
     }
     if (keys) {
-        if (sceneInput_.pressed(toolui::UiKey::Enter))
-            level_tool_confirm();
+        if (sceneInput_.pressed(toolui::UiKey::Enter)) level_tool_confirm();
         if (sceneInput_.pressed(toolui::UiKey::Tab)) level_tool_flip();
         if (sceneInput_.pressed(toolui::UiKey::Backspace)) level_tool_back();
     }

@@ -52,15 +52,18 @@ void Editor::voxel_tool_keys() {
     VoxelUi& u = voxel_;
     if (!voxel_tool_available() || u.tool.active()) return;
     if (!(vpHovered_ || vpFocused_) || typing() || sceneInput_.ctrl || sceneInput_.alt || sceneInput_.super) return;
-    static const toolui::UiKey modeKeys[] = {toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3, toolui::UiKey::Num4, toolui::UiKey::Num5};
+    static const toolui::UiKey modeKeys[] = {toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3,
+                                             toolui::UiKey::Num4, toolui::UiKey::Num5};
     for (int i = 0; i < 5; ++i)
         if (sceneInput_.pressed(modeKeys[i])) {
             u.toolMode = voxel_tool_mode_for_key(i + 1);
             u.toolStatus.clear();
         }
     const int last = std::min(255, voxel_palette_count(*u.doc));
-    if (sceneInput_.pressed(toolui::UiKey::LeftBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
-    if (sceneInput_.pressed(toolui::UiKey::RightBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
+    if (sceneInput_.pressed(toolui::UiKey::LeftBracket, true))
+        u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
+    if (sceneInput_.pressed(toolui::UiKey::RightBracket, true))
+        u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
 }
 
 void Editor::voxel_tool_refresh() {
@@ -217,7 +220,8 @@ bool Editor::voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
         return true;
     }
     if (hovered && sceneInput_.clicked[0]) {
-        if (sceneInput_.alt) {  // the eyedropper: the colour of the voxel under the mouse becomes the selected palette entry
+        if (sceneInput_
+                .alt) {  // the eyedropper: the colour of the voxel under the mouse becomes the selected palette entry
             if (u.pick.valid && !u.pick.ground) {
                 const std::uint8_t v = u.preview.visible.get(u.pick.cell.x, u.pick.cell.y, u.pick.cell.z);
                 if (v != 0) u.sel.color = int(v);

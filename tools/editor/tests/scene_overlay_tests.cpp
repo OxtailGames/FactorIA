@@ -329,7 +329,8 @@ TEST_CASE("scene world layer: a drag reads again what it moves, and what hangs f
 
 TEST_CASE("scene world layer: the cap is a number of lines, and it says that it left some out") {
     World w;
-    for (int i = 0; i < 8000; ++i) box_at(w, "b" + std::to_string(i), {float(i % 100), float(i / 100), 0}, {0.5f, 0.5f});
+    for (int i = 0; i < 8000; ++i)
+        box_at(w, "b" + std::to_string(i), {float(i % 100), float(i / 100), 0}, {0.5f, 0.5f});
     SceneWorldLayer layer;
     layer.update(w, nullptr, {});
     CHECK(lines_of(*layer.picture(flat_camera(), {}, 1.0f, {}, {400, 300})) == SceneWorldLayer::kMaxSegments);

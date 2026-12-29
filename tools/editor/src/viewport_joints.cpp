@@ -294,8 +294,8 @@ bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
                                : hit.handle == JointHandle::Upper           ? "the upper limit"
                                                                             : "the cone's opening";
             const std::string problem = view->frame.problem.empty() ? "" : "\n" + view->frame.problem;
-            ImGui::SetItemTooltip("Drag to set %s of %s (hold Ctrl to snap, Esc cancels)%s", what, view->id.c_str(),
-                                  problem.c_str());
+            sceneTipSays_ =
+                std::string("Drag to set ") + what + " of " + view->id + " (hold Ctrl to snap, Esc cancels)" + problem;
         }
         if (view && sceneInput_.clicked[0]) {
             const Entity e = w.find_by_id(view->id);

@@ -70,6 +70,7 @@ void SceneInput::next(float seconds) {
         if (in.type == EventType::PointerMove) {
             if (elsewhere && rest) break;
             mouse = e.at;
+            modifiers(in.modifiers);
             moved = moved || elsewhere;
         } else if (in.type == EventType::PointerDown || in.type == EventType::PointerUp) {
             const auto b = std::size_t(in.button);
@@ -79,6 +80,7 @@ void SceneInput::next(float seconds) {
             modifiers(in.modifiers);
             if (down[b] != press) {
                 (press ? clicked : released)[b] = true;
+                if (press) pressedAt[b] = mouse;
                 down[b] = press;
                 buttons |= 1u << b;
             }
@@ -88,6 +90,11 @@ void SceneInput::next(float seconds) {
             wheel -= in.dy;
             wheelH -= in.dx;
             wheeled = true;
+            modifiers(in.modifiers);
+        } else if (in.key == toolui::UiKey::None) {
+            // A modifier alone, which is no key of the toolkit's.
+            if (buttons) break;
+            modifiers(in.modifiers);
         } else {
             const auto k = std::size_t(in.key);
             const bool press = in.type == EventType::KeyDown;
