@@ -264,3 +264,26 @@ TEST_CASE(
     g.render(w);
     CHECK(g.renderer.stats().occluders == 0);
 }
+
+// The flat mesh lies inside a relief that only goes outward; one with recesses must not be hidden behind it.
+TEST_CASE("occlusion on a GPU: a displaced mesh occludes with its flat mesh only when its relief goes outward") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    const Scene s = make_scene(w, false);
+    w.add<Occluder>(s.wall).shape = OccluderShape::Mesh;
+    auto& m = *w.get<MeshRenderer>(s.wall);
+    m.displacementMap = "assets/none.png";  // never read here: what occludes is decided by the fields
+    m.displacementMiddle = 0.0f;
+    g.render(w);
+    CHECK(g.renderer.stats().occluders == 1);
+    m.displacementMiddle = 0.5f;
+    g.render(w);
+    CHECK(g.renderer.stats().occluders == 0);
+    m.displacementMiddle = 0.0f;
+    m.displacementScale = -0.05f;
+    g.render(w);
+    CHECK(g.renderer.stats().occluders == 0);
+    g.renderer.wait_displacements();
+    g.renderer.clear_asset_cache();
+}
