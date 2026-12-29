@@ -74,9 +74,9 @@ struct Vertex {
     std::array<std::int32_t, 2> uv0{};
     std::array<std::int32_t, 2> uv1{};
     std::uint32_t color = 0;
-    std::uint32_t part = 0;
-    std::uint32_t color1 =
-        0;  // last: a mesh without the stream has the bytes it had without this field, and a 0  // two parts never share a vertex: a material border is a seam
+    std::uint32_t part = 0;  // two parts never share a vertex: a material border is a seam
+    // The second colour (the wind weights), 0 without one. Last, so a mesh without it hashes the bytes it always had.
+    std::uint32_t color1 = 0;
 };
 static_assert(sizeof(Vertex) == 48, "Vertex has no padding: it is compared and hashed as bytes");
 
