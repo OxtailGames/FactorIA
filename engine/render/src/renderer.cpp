@@ -16,6 +16,7 @@
 #include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/light_advice.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
@@ -1558,7 +1559,7 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         return j;
     }
     Assets& assets = *impl_->assets;
-    MeshAsset* mesh = assets.mesh(mr->mesh);
+    MeshAsset* mesh = assets.mesh(assets.mesh_name(*mr));  // the displaced mesh, when the frame draws it
     const Animator* anim = nullptr;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool morphed = false;
@@ -1577,7 +1578,8 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     const bool materialReads =
         !material || (material->ok && !material->full && material->buffers.empty() && material->uv1);
     LightmapUse lm;
-    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart) {
+    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart &&
+        !displacement::is_name(mesh->key)) {  // as render_scene.cpp: a bake knows only the flat mesh
         static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
         assets.lightmap_use(*lightmaps, world.id_of(entity), *mesh, mr->mesh.empty() ? kCube : mr->mesh, lm);
     }

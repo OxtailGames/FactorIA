@@ -112,6 +112,9 @@ The files live in `.factoria/cache/clusters/`, one per model path. A file is use
 those of its `.bin` buffers), the builder and the file format are the same; otherwise it is made again and replaced. A
 damaged file is made again too. The cache can be deleted at any time.
 
+A mesh with a height map (`MeshRenderer.displacementMap`) has cluster files of its own, one per pair of mesh and
+settings: [Displacement maps](ASSETS_DISPLACEMENT.md).
+
 ## What is kept and how exactly
 
 | Data | Stored as | Worst error |

@@ -36,6 +36,7 @@ and `factoria export` treat it (import settings).
 - [Texture streaming by mip level](assets/ASSETS_STREAMING.md): a memory budget for textures, levels loaded as the screen needs them, the textureStreaming setting.
 - [Virtual textures](assets/ASSETS_VIRTUAL_TEXTURES.md): pictures up to 32768 pixels, or a set of tiles, drawn page by page within a fixed memory.
 - [Mesh clusters](assets/ASSETS_MESH_CLUSTERS.md): dense static models cut into clusters at every level of detail (`.fclu`); nothing draws them yet.
+- [Displacement maps](assets/ASSETS_DISPLACEMENT.md): a height picture that builds real geometry on a static mesh.
 - [Assets: Alembic files and geometry caches](assets/ASSETS_GEOMETRY_CACHE.md): `.abc` imported as an animated model or a `.fageo` cache.
 - [Assets: USD files](assets/ASSETS_USD.md): `.usd`, `.usda`, `.usdc` and `.usdz` imported as a model: composition, variants and what is read.
 - [Assets: importing Tiled and LDtk maps](assets/ASSETS_IMPORT_MAPS.md): scene.import_map: maps into scene files, objects to prefabs, LDtk rules, importing again without losing engine edits.

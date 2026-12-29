@@ -29,8 +29,12 @@ namespace {
 
 constexpr float kPi = std::numbers::pi_v<float>;
 
-// Bumps around the sphere, none at the poles.
-float bumps(float u, float v) { return 0.5f + 0.4f * std::sin(2.0f * kPi * 5.0f * u) * std::sin(kPi * 4.0f * v); }
+// Bumps around the sphere, none near the poles: each triangle there has its own u at the pole, so the mesh made below
+// would open where the height depends on u.
+float bumps(float u, float v) {
+    const float band = v > 0.2f && v < 0.8f ? std::sin(kPi * 3.0f * (v - 0.2f) / 0.6f) : 0.0f;
+    return 0.5f + 0.4f * std::sin(2.0f * kPi * 5.0f * u) * band;
+}
 
 void write_picture(const std::string& path, int width, int height, float (*value)(float, float)) {
     Image img;
@@ -83,7 +87,8 @@ Entity add_camera(World& w, Vec3 pos, Vec3 rotation = {}) {
     auto& c = w.add<Camera>(cam);
     c.projection = Projection::Perspective;
     c.fov = 40;
-    c.clearColor = Color{1, 0, 1, 1};
+    // Magenta where no mesh is: the sky a perspective camera draws.
+    w.settings().skyColor = w.settings().horizonColor = Color{1, 0, 1, 1};
     w.settings().ambientLight = Color{0.3f, 0.3f, 0.35f, 1};
     return cam;
 }
@@ -178,6 +183,7 @@ TEST_CASE("displacement: the silhouette of a displaced sphere is that of the hei
     m.mesh = "sphere";
     Image flat;
     for (int i = 0; i < 3; ++i) flat = g.render(w);
+    REQUIRE(background(flat, 0, 0));
     CHECK(apart(expected, flat) > 100);  // the relief shows in the reference's silhouette
     m.displacementMap = "assets/dp_bumps.png";
     m.displacementScale = scale;
@@ -223,6 +229,7 @@ TEST_CASE("displacement: a ridge casts its shadow, with and without clusters") {
     const Image flat = settled(g, w, false);
     // Left of the ridge, where its shadow falls: the sun comes from the right.
     const int x = flat.width / 2 - flat.height / 12, lit = flat.width / 2 + flat.height / 4, y = flat.height / 2;
+    REQUIRE(background(flat, 0, 0));
     REQUIRE_FALSE(background(flat, x, y));
     CHECK(std::fabs(brightness(flat, x, y) - brightness(flat, lit, y)) < 30.0f);
 
