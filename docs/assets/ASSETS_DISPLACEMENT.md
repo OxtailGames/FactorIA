@@ -21,6 +21,9 @@ and, to draw it with level of detail by distance, in `factoria.json`:
 "render": {"meshClusters": true}
 ```
 
+These are fields of `MeshRenderer`, next to `normalMap` and the other standard maps, not of a `.material.json`
+(that file is for a custom shader).
+
 | Field | Default | Meaning |
 |---|---|---|
 | `displacementMap` | `""` | The height picture. A 16-bit PNG is read with its 16 bits |
@@ -49,6 +52,12 @@ Vertices at the same position (UV seams, hard edges, borders between parts and m
 average of their heights along the average of their normals, so no crack opens: the edge of a cube moves diagonally,
 not with either face. Normals and tangents are made again; keep the `normalMap` for the detail the triangles do not reach.
 
+## What else sees the relief
+
+Software rays (shadows, global illumination and reflections without ray tracing hardware) trace a distance field made
+from a coarse version of the relief; the flat mesh's field stands in while it is being made. Picking in the editor,
+`SurfacePointer` hits on a render target, the probe bake and `world.bake_hlod` use the relief within the file's error.
+
 ## Without mesh clusters
 
 With `render.meshClusters` false, and on OpenGL ES, WebGL2 and the web, a plain mesh of the baked result is drawn: the
@@ -60,8 +69,8 @@ finest cut with at most `render.displacementFallbackTriangles` triangles (defaul
   to. A bake that reaches it keeps them where the error is largest and says so (`limited`).
 - Not displaced: skinned, morph-target and animated models, and materials whose shader has `vertex()`, which moves the
   vertices itself. `material.check` answers `displacement_ignored` and `model.check` says it for a model.
-- The levels of `MeshRenderer.lods` are drawn flat.
-- A displaced mesh takes no baked lightmap.
+- The levels of `MeshRenderer.lods` are drawn flat, and so are the instances of foliage.
+- A displaced mesh takes no baked lightmap, and the bounds of a level piece are those of the flat mesh.
 - An `Occluder` of shape `mesh` with no mesh of its own uses the flat one. Give it a mesh that stays inside the relief.
 
 ## Collision
