@@ -195,7 +195,7 @@ void Editor::canvas_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) 
         const bool hot = canvasHover_ == side;
         dl.circle_filled(Vec2(p.x, p.y), hot ? 6.5f : 5.0f, hot ? kHandleHot : kOutline);
         dl.circle(Vec2(p.x, p.y), hot ? 6.5f : 5.0f, Color::rgba8(0, 0, 0, 220));
-        at_track_at(std::string("canvas:") + (side == 1 ? "width" : "height"), p, true);
+        at_track_scene(std::string("canvas:") + (side == 1 ? "width" : "height"), p);
     }
     if (canvasDrag_.active) {
         char text[64];

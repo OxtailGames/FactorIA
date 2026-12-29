@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "app_strings.h"
 #include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
@@ -22,8 +23,6 @@
 #include "timeline_panel.h"
 #include "voxel_panel.h"
 #include "world_map_ui.h"
-
-#include <imgui_internal.h>
 
 #include <algorithm>
 #include <utility>
@@ -51,9 +50,9 @@ constexpr const char* kWindow = "editor";  // the toolkit's window: every id of 
 std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/" + shell_panels()[i].id; }
 
 // The room the editor of one asset wants as a tab over the scene (logical pixels): in less, it opens maximized.
-const ImVec2 kAssetRoom(600.0f, 440.0f);
+constexpr Vec2 kAssetRoom{600.0f, 440.0f};
 // The Settings window turns its list of pages into a drop-down when it is narrow, so it stays in its place in much less.
-const ImVec2 kSettingsRoom(420.0f, 300.0f);
+constexpr Vec2 kSettingsRoom{420.0f, 300.0f};
 
 // What each panel is for, in the order of shell_panels(): its group in the list of panels and the sentence over it.
 struct PanelAbout {
@@ -227,6 +226,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", help_panel_strings(), "tools/editor/src/help_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", app_dialog_strings(), "tools/editor/src/app_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", dialogue_panel_strings(), "tools/editor/src/dialogue_strings.cpp"); !r)
@@ -294,16 +295,23 @@ void Shell::sync(std::span<bool* const> flags) {
     }
 }
 
-void Shell::begin(int width, int height, float scale, float top) {
+void Shell::begin(int width, int height, float scale, float top, const std::function<void(toolui::Ui&)>& declareBar) {
     frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
     stage_ = false;
     alone_ = kShellPanels;
     ui_.begin(frame_, theme_);
     if (top > 0.0f) {
         toolui::NodeDesc bar;
+        bar.kind = "menubar";
+        bar.layout.direction = toolui::Direction::Row;
+        bar.layout.align = toolui::Align::Center;
+        bar.layout.gap = toolui::Space::X2;
+        bar.layout.paddingX = toolui::Space::X4;
         bar.layout.height = top;
         bar.layout.shrink = 0.0f;
+        bar.input.group = toolui::FocusGroup::Horizontal;  // the arrows go from a menu to the next
         ui_.open("menubar", bar);
+        if (declareBar) declareBar(ui_);
         ui_.close();
     }
 }
@@ -335,6 +343,11 @@ void Shell::declare_dock() {
             area.kind = "panelBody";
             area.layout.minWidth = area.layout.minHeight = 0.0f;
             area.input.keepsKeyboard = bodyKeepsKeys_[i];
+            if (sized_[i].x > 0.0f) {  // test_size()
+                area.layout.maxWidth = sized_[i].x;
+                area.layout.maxHeight = sized_[i].y;
+                area.layout.alignSelf = toolui::Align::Start;
+            }
             ui_.open("area", area);
             toolkitBodies_[i]();
         } else {
@@ -343,26 +356,21 @@ void Shell::declare_dock() {
             area.input.focus = true;
             if (i == 0) area.canvas = sceneCanvas_;
             ui_.open("area", area);
+            if (i == 0 && sceneBuild_) sceneBuild_(ui_, areaIds_[0]);
         }
         ui_.close();
     };
     const toolui::DockResult r = toolui::dock(ui_, "dock", layout(), panels_, props);
     if (r.focusedPanel != dockFocus_) {
         dockFocus_ = r.focusedPanel;
-        // A tab picked in the dock takes the keyboard to its panel, as a click on an ImGui tab did.
+        // A tab picked in the dock takes the keyboard to its panel. The view's own header (the buttons over the scene)
+        // keeps it.
         const std::size_t i = shell_panel_index(dockFocus_);
-        if (runTimeBodies_.contains(dockFocus_)) {
-            if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
-                ImGui::SetWindowFocus(nullptr);
-        } else if (i < kShellPanels && toolkitBodies_[i]) {
+        if (i < kShellPanels && toolkitBodies_[i]) {
             keysFor_ = i;
             ui_.invalidate();
-            if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
-                ImGui::SetWindowFocus(nullptr);
-        } else if (i < kShellPanels && ImGui::GetCurrentContext() &&
-                   !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
-            const ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
-            if (!nav || shell_window_index(nav->RootWindow->Name) != i) ImGui::SetWindowFocus(shell_panels()[i].window);
+        } else if (i == 0 && !ui_.focus().starts_with(bodyIds_[0] + "/")) {
+            keysToView_ = true;
         }
     }
 }
@@ -445,7 +453,7 @@ void Shell::end(std::span<bool* const> flags) {
         reveal_.clear();
     }
     if (keysToView_) {
-        const std::string id = stage_ ? std::string(kStage) : bodyIds_[0];
+        const std::string id = stage_ ? std::string(kStage) : areaIds_[0];  // the node that is the game's
         if (const toolui::Node* view = ui_.find(id); view && view->shown) {
             ui_.set_focus(id);
             keysToView_ = false;
@@ -466,8 +474,8 @@ void Shell::end(std::span<bool* const> flags) {
         }
         at.front = body != nullptr && body->shown;
         if (!at.front) continue;
-        at.pos = ImVec2(body->rect.x / scale, body->rect.y / scale);
-        at.size = ImVec2(std::max(1.0f, body->rect.w / scale), std::max(1.0f, body->rect.h / scale));
+        at.pos = {body->rect.x / scale, body->rect.y / scale};
+        at.size = {std::max(1.0f, body->rect.w / scale), std::max(1.0f, body->rect.h / scale)};
     }
     for (std::size_t i = 1; i < kShellPanels; ++i) {
         if (!placed_[i].front || (wants_[i].x <= 0 && wants_[i].y <= 0)) continue;
@@ -476,7 +484,7 @@ void Shell::end(std::span<bool* const> flags) {
             ui_.invalidate();
             placed_[i].front = false;  // draws nothing yet: what it fits to its size sees the whole room
         }
-        wants_[i] = ImVec2();
+        wants_[i] = {};
     }
     // What the dock changed while it was declared (a tab closed) reaches the flags before the panels draw. A flag a
     // button of the host switched while declaring stays as it is: the next sync() takes it to the dock.
@@ -485,55 +493,8 @@ void Shell::end(std::span<bool* const> flags) {
             *flags[i] = layout().contains(shell_panels()[i].id);
             synced_[i] = *flags[i];
         }
-        if (!*flags[i]) sized_[i] = wants_[i] = ImVec2();
+        if (!*flags[i]) sized_[i] = wants_[i] = {};
     }
-}
-
-bool Shell::begin_panel(std::string_view id, const char* title, ImGuiWindowFlags flags) {
-    const std::size_t i = shell_panel_index(id);
-    const Placed at = i < kShellPanels ? placed_[i] : Placed{};
-    flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
-    if (at.front) {
-        ImGui::SetNextWindowPos(at.pos, ImGuiCond_Always);
-        const ImVec2 test = i < kShellPanels ? sized_[i] : ImVec2();
-        const ImVec2 size = test.x > 0 ? ImVec2(std::min(test.x, at.size.x), std::min(test.y, at.size.y)) : at.size;
-        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-    } else {
-        // Out of sight, as a tab that is behind: it keeps its place in ImGui and draws nothing.
-        ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Appearing);
-        flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    const bool open = ImGui::Begin(title, nullptr, flags);
-    ImGui::PopStyleVar(2);
-    return open && at.front;
-}
-
-void Shell::after_panels() {
-    ImGuiContext& g = *ImGui::GetCurrentContext();
-    const std::string_view nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
-    const std::size_t i = shell_window_index(nav);
-    // When a popup closes, ImGui gives the focus back to a window it may pick by itself (a panel of the toolkit has
-    // none of its own): that is nobody asking for its tab.
-    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
-    const bool closed = popupWas_ && !popup;
-    popupWas_ = popup;
-    if (stage_) {
-        // Keys must not reach a panel that is out of sight.
-        if (i > 0 && i < kShellPanels && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
-            ImGui::SetWindowFocus(shell_panels()[0].window);
-    } else if (i < kShellPanels && !placed_[i].front && layout().contains(shell_panels()[i].id)) {
-        if (nav != navWindow_ && !closed) {
-            layout().activate(shell_panels()[i].id);  // the code asked for this window: its tab comes forward
-        } else {
-            ImGui::SetWindowFocus(nullptr);  // its tab went behind another: it lets go of the keyboard
-        }
-        ui_.invalidate();
-    }
-    navWindow_ = nav;
 }
 
 bool Shell::show_window(std::string_view window) {
@@ -545,7 +506,7 @@ bool Shell::show_window(std::string_view window) {
     return true;
 }
 
-void Shell::test_size(std::string_view id, ImVec2 size) {
+void Shell::test_size(std::string_view id, Vec2 size) {
     const std::size_t i = shell_panel_index(id);
     if (i < kShellPanels) sized_[i] = size;
 }
@@ -553,7 +514,7 @@ void Shell::test_size(std::string_view id, ImVec2 size) {
 void Shell::enlarge(std::string_view id, float minHeight) {
     const std::size_t i = shell_panel_index(id);
     if (i >= kShellPanels) return;
-    wants_[i] = ImVec2(wants_[i].x, minHeight);  // end() looks once the panel has a place: it may be opening now
+    wants_[i] = {wants_[i].x, minHeight};  // end() looks once the panel has a place: it may be opening now
     ui_.invalidate();
 }
 

@@ -2,7 +2,6 @@
 // Undo, trust, the files that come and go. No window: the editor's frames are run by hand. The JavaScript itself is
 // tools/common/tests/window_runtime_test.cpp.
 #include <doctest.h>
-#include <imgui.h>
 
 #include <chrono>
 #include <filesystem>
@@ -47,7 +46,6 @@ constexpr int kHeight = 800;
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     double clock = 1.0;
     bool pump = true;  // false: what a window asks for stays queued
     std::shared_ptr<std::vector<std::string>> textOpened = std::make_shared<std::vector<std::string>>();
@@ -82,7 +80,6 @@ struct Rig {
             REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
             ed->trustVerifiedDir_ = ed->projectDir_;
         }
-        imgui = ImGui::CreateContext();
         start();
     }
     ~Rig() {
@@ -91,7 +88,6 @@ struct Rig {
         ed->shell_.reset();
         ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }
@@ -530,7 +526,6 @@ TEST_CASE("project windows in the editor: the window of docs/PROJECT_WINDOWS.md 
 // The start screen with its own frame: the shell it builds, its settings window and its search.
 TEST_CASE("project windows in the editor: on the start screen there are none, and nothing lists one") {
     Editor ed{EditorOptions{}};
-    ImGuiContext* imgui = ImGui::CreateContext();
     ed.autotest_ = true;  // never the person's own files
     const auto frame = [&] {
         ed.wakes_.begin_frame(ed.time_ += 1.0 / 60.0);
@@ -548,7 +543,6 @@ TEST_CASE("project windows in the editor: on the start screen there are none, an
     CHECK_FALSE(ed.shell_->layout().contains("window.notes"));
     ed.setupJob_.wait();
     ed.shell_.reset();
-    ImGui::DestroyContext(imgui);
 }
 
 namespace {

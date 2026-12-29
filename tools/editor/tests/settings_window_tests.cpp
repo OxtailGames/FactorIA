@@ -18,7 +18,6 @@
 #include "fa/runtime/engine.h"
 #include "fa/tooling/scaffold.h"
 #include "editor_internal.h"
-#include "imgui.h"
 #include "platform_settings.h"
 #include "settings_graphics_page.h"
 #include "settings_interface_page.h"
@@ -1118,7 +1117,6 @@ TEST_CASE("settings window: what the Graphics page reads is read a frame after t
     std::string err;
     REQUIRE_MESSAGE(ed->engine_->init(config, nullptr, &err), err);
     ed->projectDir_ = dir.generic_string();
-    ImGuiContext* imgui = ImGui::CreateContext();
     ed->shell_ = std::make_unique<fa::editor::Shell>(root / "layout.json", root / "missing.ini", [](std::size_t) {});
     ed->shell_->set_panel_body("settings", [&] { ed->declare_settings_panel(); }, true);
     const auto frame = [&] {
@@ -1144,7 +1142,6 @@ TEST_CASE("settings window: what the Graphics page reads is read a frame after t
     ed->shell_.reset();
     ed->engine_->shutdown();
     ed.reset();
-    ImGui::DestroyContext(imgui);
     std::error_code ec;
     stdfs::remove_all(root, ec);
 }

@@ -23,7 +23,6 @@
 #include "fa/tooling/qr.h"
 #include "fa/toolui/registry.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {

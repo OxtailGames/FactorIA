@@ -20,7 +20,6 @@
 #include "tool_parts.h"
 #include "fa/scene/autotile.h"
 #include "fa/scene/tilemap.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {

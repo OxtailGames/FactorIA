@@ -36,7 +36,6 @@
 #include "fa/mcp/server.h"
 #include "fa/platform/app.h"
 #include "fa/tooling/play_auto.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 #include "ui_backend.h"
 

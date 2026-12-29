@@ -1,6 +1,6 @@
 // The Level tool (Blockout panel > Viewport tool; docs/editor/EDITOR_MODELING.md, "Level tool"): select, draw, drag, move, rotate, clip and
 // hollow the brushes of the open level document with the mouse in the 3D viewport. The maths (the pick, the work planes, the snap, the
-// drags, the clip plane, the hollow) is level_model.h and has no ImGui; this file takes the mouse and the keys, keeps the gesture and
+// drags, the clip plane, the hollow) is level_model.h, pure maths; this file takes the mouse and the keys, keeps the gesture and
 // draws the overlay.
 //
 // A GESTURE is ONE edit and ONE undo step. While it runs nothing is written: a drag is a pure function of the document it started from
@@ -23,7 +23,6 @@
 
 #include "brush_view.h"
 #include "editor_internal.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 
@@ -143,15 +142,6 @@ bool Editor::level_tool_active() { return level_.toolMode != LevelToolMode::Off 
 // owns the number keys.
 void Editor::level_tool_keys() {
     LevelUi& u = level_;
-    {  // Tab flips the clip while its gesture is open: ImGui's keyboard navigation must not move its focus with the same key
-        const ImGuiID tabOwner = ImHashStr("fa_level_tool_tab");
-        const bool wantTab = level_tool_available() && u.gesture.active && u.gesture.mode == LevelToolMode::Clip &&
-                             (vpHovered_ || vpFocused_);
-        if (wantTab)
-            ImGui::SetKeyOwner(ImGuiKey_Tab, tabOwner);
-        else if (ImGui::GetKeyOwner(ImGuiKey_Tab) == tabOwner)
-            ImGui::SetKeyOwner(ImGuiKey_Tab, ImGuiKeyOwner_NoOwner);
-    }
     if (!level_tool_available() || u.gesture.active) return;
     if (!(vpHovered_ || vpFocused_) || typing() || sceneInput_.ctrl || sceneInput_.alt || sceneInput_.super) return;
     if (u.toolMode != LevelToolMode::Off &&

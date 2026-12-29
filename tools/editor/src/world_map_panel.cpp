@@ -257,7 +257,7 @@ bool Editor::worldmap_build() {
     W.builtOffset = tc->heightOffset;
     W.builtScale = tc->heightScale;
     W.builtSize = tc->size;
-    W.rebuildStart = ImGui::GetTime();
+    W.rebuildStart = time_;
     W.error.clear();
     W.note = "Building the terrain from the map...";
     W.buildRunning = true;
@@ -348,7 +348,7 @@ bool Editor::worldmap_stroke_flush() {
     // The terrain follows while the mouse is down, but only when the last rebuild is done and at most every kSendInterval: every
     // call copies the painted map (64 MB at 4096 x 4096) and obsoletes the tiles still in flight, and the rectangles it has not
     // given yet wait (they are united) for a later frame. The stroke's end sends what is left, without waiting.
-    const double now = ImGui::GetTime();
+    const double now = time_;
     if (W.built && W.job && !W.unsent.empty() && W.job->pending_tiles() == 0 && now - W.lastSend >= kSendInterval) {
         const auto r = W.job->rebuild_region(W.model->elevation(), W.unsent);
         if (!r)
@@ -376,7 +376,7 @@ void Editor::worldmap_stroke_end() {
     if (layer == MapLayer::Elevation && W.built && W.job) {
         const auto r = W.job->rebuild_region(W.model->elevation(), unite(W.unsent, rect));
         if (!r) W.error = "Rebuild: " + error_text(r.error());
-        W.rebuildStart = ImGui::GetTime();
+        W.rebuildStart = time_;
     }
     W.unsent = WorldRect{};
     const std::uint64_t serial = W.nextSerial++;
@@ -409,7 +409,7 @@ void Editor::worldmap_stroke_cancel() {
     if (layer == MapLayer::Elevation) {
         const auto r = W.job->rebuild_region(W.model->elevation(), rect);
         if (!r) W.error = "Rebuild: " + error_text(r.error());
-        W.rebuildStart = ImGui::GetTime();
+        W.rebuildStart = time_;
     } else if (layer == MapLayer::Sculpt) {
         const Entity e = worldmap_target();
         const std::shared_ptr<TerrainHeights> h = e.is_null() ? nullptr : world().terrain().find(e);
@@ -427,7 +427,7 @@ void Editor::worldmap_apply_change(const MapChange& c) {
         if (c.layer == MapLayer::Elevation) {
             const auto r = W.job->rebuild_region(W.model->elevation(), c.rect);
             if (!r) W.error = "Rebuild: " + error_text(r.error());
-            W.rebuildStart = ImGui::GetTime();
+            W.rebuildStart = time_;
         } else {
             const Entity e = worldmap_target();
             const std::shared_ptr<TerrainHeights> h = e.is_null() ? nullptr : world().terrain().find(e);
@@ -523,8 +523,7 @@ void Editor::worldmap_update() {
     WorldMapUi& W = worldMap_;
     if (!engine_) return;
     if (W.paint3d) {
-        const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
-                            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        const bool escape = sceneInput_.pressed(toolui::UiKey::Escape) && !typing() && !popup_open();
         const std::uint32_t others = other_viewport_tools() & ~4u;
         const bool taken = (others & ~W.otherTools) != 0;
         W.otherTools = others;
@@ -648,7 +647,7 @@ void Editor::worldmap_follow_terrain() {
     if (!poll.error.empty()) W.error = "Terrain: " + poll.error;
     if (W.buildRunning && W.job->pending_tiles() == 0 && !W.job->busy()) W.buildRunning = false;
     if (W.rebuildStart >= 0.0 && W.job->pending_tiles() == 0 && !W.job->busy() && !W.stroke.active()) {
-        W.lastRebuildMs = std::round((ImGui::GetTime() - W.rebuildStart) * 1000.0);
+        W.lastRebuildMs = std::round((time_ - W.rebuildStart) * 1000.0);
         W.rebuildStart = -1.0;
         if (W.note.rfind("Building", 0) == 0) W.note = "The terrain is built from the map.";
     }

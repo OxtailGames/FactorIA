@@ -55,14 +55,9 @@ editor.ui.screenshot {"panel":"hierarchy"}
 
 ## Ids and what is listed
 
-The frame and everything built on the editor's toolkit give their own ids, roles and values. The panels not yet
-rebuilt on it (most of them) give role `legacy`: the id is the name of the widget (`insp:add`), with its panel. Those
-tell no value, except a text field while it has the keyboard, and take no `set`: press them, or type into the ones
-listed with `takesText`. A widget of several numbers in one row, or a number with step buttons that is not listed so,
-takes no `type`: use the command that sets the value.
-
-`type` clicks a panel's widget with Ctrl (Command on a Mac) held: a slider or a dragged number opens for typing with
-the value it had, and takes the one typed at Enter (`"3.5\n"`).
+The frame, the panels and the dialogs give their own ids, roles and values. What a canvas draws for itself and can be
+pressed (handles over the scene, for one) gives role `legacy`: the id is the name it records, with its panel. Those
+have a rectangle and no value: press them.
 
 Only what is drawn is listed. A closed panel, a tab behind another and a folded section have nothing to list: open
 them first (the Panels button, `toolbar:panels`, finds a panel by name). The long lists of the toolkit give the rows
@@ -130,6 +125,6 @@ no dialog opened or closed; otherwise it stops and says how much was typed.
   or ask the person.
 - The Console's command line (and the completions under it): what is typed there runs as the person's own, so an agent
   calls the command itself. The rest of the Console, its lines and filters, it can read and use.
-- A widget that no panel records by name, among the ones still drawn with ImGui: the export folder field is one.
+- What a canvas draws for itself and no panel records by name.
 - A window whose opener is none of the above.
 - A minimised or wholly covered window draws nothing, so it gives no picture.

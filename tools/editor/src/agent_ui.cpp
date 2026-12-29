@@ -149,7 +149,16 @@ bool pressable(toolui::Role role) {
     return role == Button || role == MenuItem || role == Link || role == Canvas;
 }
 
-AgentAccess node_access(const toolui::Node& node, std::string_view alias) {
+// What the window knows of the node at this moment, over what its name says.
+AgentAccess as_it_stands(AgentAccess access, const AgentHost& host, std::string_view id) {
+    if (host.node_replaces(id)) {
+        access.classified = true;
+        access.person = "as it stands it writes over a file";
+    }
+    return access;
+}
+
+AgentAccess node_access(const AgentHost& host, const toolui::Node& node, std::string_view alias) {
     const bool danger = node.decor.skin == toolui::Skin::Danger;
     // What a control of the project declares (tools/inspector): a press of it runs the project's code, held to the
     // control's capabilities and the caller's at once, as in a window. The Inspector's own editors that it places are
@@ -157,15 +166,16 @@ AgentAccess node_access(const toolui::Node& node, std::string_view alias) {
     if (!danger && node.fromData && node.id.find("/panel/inspector/") != std::string_view::npos &&
         node.id.find("/ctl-") != std::string_view::npos)
         return {true, nullptr, Capability::Read};
-    return agent_node_access(node.id, alias, pressable(node.role), danger);
+    return as_it_stands(agent_node_access(node.id, alias, pressable(node.role), danger), host, node.id);
 }
 
 // A node, or an item a node shows, by its id.
-AgentAccess id_access(const toolui::Ui& ui, const std::string& id, std::string_view alias) {
-    if (const toolui::Node* node = ui.find(id)) return node_access(*node, alias);
+AgentAccess id_access(const AgentHost& host, const toolui::Ui& ui, const std::string& id, std::string_view alias) {
+    if (const toolui::Node* node = ui.find(id)) return node_access(host, *node, alias);
     const Json item = toolui::registry_find(ui, id);
     const std::string role = item.is_object() ? text_of(item, "role") : std::string();
-    return agent_node_access(id, alias, role == "button" || role == "menuItem" || role == "link", false);
+    return as_it_stands(agent_node_access(id, alias, role == "button" || role == "menuItem" || role == "link", false),
+                        host, id);
 }
 
 bool is_png(const std::filesystem::path& path) {
@@ -549,11 +559,11 @@ Json AgentUi::list(const Json& args) const {
             const std::string_view older =
                 alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);
             if (!older.empty()) entry["alias"] = std::string(older);
-            if (const AgentAccess access = node_access(*row.node, older); access.person)
+            if (const AgentAccess access = node_access(host_, *row.node, older); access.person)
                 entry["needsPerson"] = access.person;
         } else if (!row.item.empty()) {
             entry = toolui::registry_find(*ui, row.item);
-            if (const AgentAccess access = id_access(*ui, row.item, {}); access.person)
+            if (const AgentAccess access = id_access(host_, *ui, row.item, {}); access.person)
                 entry["needsPerson"] = access.person;
         } else {
             const auto& [legacy, widget] = *row.widget;
@@ -657,7 +667,7 @@ AgentAccess AgentUi::access_of(const Target& target, const std::string& id) cons
     if (alias.empty())
         for (const auto& [legacy, node] : host_.node_aliases())
             if (node == id) alias = legacy;
-    return id_access(*host_.window_ui(), target.nodeId, alias);
+    return id_access(host_, *host_.window_ui(), target.nodeId, alias);
 }
 
 bool AgentUi::locked(Job& job) {
@@ -690,12 +700,12 @@ bool AgentUi::allowed_under(Job& job, const Target& target) {
             const toolui::Node& node = ui->node(hit);
             if (const toolui::NodeItems* held = ui->items(node.id))
                 if (const std::string item = held->at(job.at); !item.empty() && item != target.nodeId)
-                    judge(item, id_access(*ui, item, {}));
+                    judge(item, id_access(host_, *ui, item, {}));
             // Up to the target, or to what does not take a press.
             for (toolui::NodeIndex i = hit; i != toolui::kNoNode; i = ui->node(i).parent) {
                 const toolui::Node& on = ui->node(i);
                 if (on.id == target.nodeId) break;
-                if (on.input.click) judge(std::string(on.id), node_access(on, alias_of(on.id)));
+                if (on.input.click) judge(std::string(on.id), node_access(host_, on, alias_of(on.id)));
             }
         }
     } else {
@@ -1116,10 +1126,10 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
     };
     add("editor.ui.list", true, "What is on the editor's screen, as a list to act on.",
         "Returns {items, total, nextCursor?, dialog?}. An item has id, role, name, rect (pixels), enabled, shown, and "
-        "where they apply value, reason (why it is off), actions, secret, needsPerson. The panels not yet rebuilt on "
-        "the toolkit give role \"legacy\": their id is the widget's name (\"insp:add\"), with its panel, and a value "
-        "only for a text field while it has the keyboard. Only what is drawn is listed: open a panel to see inside "
-        "it. Filter to keep answers short. Example: editor.ui.list {\"panel\":\"inspector\"}.",
+        "where they apply value, reason (why it is off), actions, secret, needsPerson. What a canvas draws for itself "
+        "and can be pressed (handles over the scene) gives role \"legacy\": its id is the name it records, with its "
+        "panel and a rect, no value. Only what is drawn is listed: open a panel to see inside it. Filter to keep "
+        "answers short. Example: editor.ui.list {\"panel\":\"inspector\"}.",
         R"({"type":"object","properties":{
             "panel":{"type":"string","description":"Only of this panel (\"inspector\", \"toolbar\")."},
             "role":{"type":"string","description":"Only of this role (\"button\", \"textField\", \"legacy\")."},

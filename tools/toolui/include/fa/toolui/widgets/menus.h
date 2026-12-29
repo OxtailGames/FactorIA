@@ -23,6 +23,8 @@ struct MenuResult : WidgetResult {
     bool open = false;    // it is shown
     bool closed = false;  // it stopped being shown: something was chosen, Escape, a press outside
     std::string chosen;   // the stable keys down to the item chosen in this build ("file/export"), "": none
+    // Left (-1) or Right (1) had nothing to do in the menu: a row of menus shows the one beside it.
+    int beside = 0;
 };
 
 // A menu that the caller opens and closes: declared while it is open, not any more once it says `closed`. The action of

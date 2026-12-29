@@ -8,16 +8,19 @@
 #include <algorithm>
 #include <sstream>
 
+#include "app_dialogs.h"
 #include "editor_internal.h"
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/tooling/feedback_check.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/layout.h"
 
 namespace fa::editor {
 
-namespace {
+using toolui::operator""_k;
 
-const ImVec4 kRed(1, 0.45f, 0.4f, 1), kGreen(0.45f, 0.85f, 0.5f, 1), kAmber(1, 0.75f, 0.3f, 1);
+namespace {
 
 std::string removals_text(const std::vector<Removal>& removed) {
     std::string out;
@@ -575,82 +578,58 @@ void Editor::share_fill_consent_preview(const std::string& file, const Json& doc
 
 // ------------------------------------------------------------------------------------------------------- consent dialog
 
-void Editor::draw_share_consent() {
+bool Editor::declare_share_consent() {
     ShareUi& s = share_;
-    if (!s.consentOpen) return;
-    const char* id = "Share feedback with the engine developers?###share-consent";
-    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
-        return;
-    const float wrap = 680;
-    ImGui::PushTextWrapPos(wrap);
-    ImGui::TextUnformatted(
-        "FactorIA can tell the engine developers what the engine lacked when you made your game, so the next "
-        "version fixes it. Nothing is sent until you choose here.");
-    ImGui::Spacing();
-    ImGui::TextColored(kGreen, "What is sent");
-    ImGui::TextUnformatted(
-        "For each entry you send: a title and a description written in engine terms (you read them in the Send "
-        "feedback window before they leave). Also its category, "
-        "severity and effort, whether a person or an AI wrote it, whether it was reviewed, the engine version, "
-        "your operating system, and a random installation id made on this computer (it is tied to no game and "
-        "to no name).");
-    ImGui::Spacing();
-    ImGui::TextColored(kAmber, "What is never sent");
-    ImGui::TextUnformatted(
-        "The name of your game, its files, paths, scene, entity or script names, your code and assets, the text "
-        "an entry keeps for you (its own title, description, workaround and notes), your name and your e-mail. "
-        "A program also cuts project names, paths, quoted text, addresses and e-mail addresses out of the share "
-        "text before it leaves. Signing in with GitHub is optional and shares only your login.");
-    ImGui::Spacing();
+    if (!s.consentOpen) return false;
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.share.title"_k;
+    ask.message = "editor.app.share.intro"_k;
+    ask.buttons = {
+        {.key = "later", .name = "editor.app.share.later"_k, .cancel = true, .tooltip = "editor.app.share.laterTip"_k},
+        {.key = "never", .name = "editor.app.share.neverButton"_k, .tooltip = "editor.app.share.neverTip"_k},
+        {.key = "ask", .name = "editor.app.share.ask"_k, .tooltip = "editor.app.share.askTip"_k},
+        {.key = "always", .name = "editor.app.share.always"_k, .tooltip = "editor.app.share.alwaysTip"_k}};
+    ask.layout.width = 720.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/share-consent", ask);
+    dialog_line(ui, "sent-title", "editor.app.share.sentTitle"_k, toolui::ColorRole::Text, true);
+    dialog_line(ui, "sent", "editor.app.share.sent"_k);
+    dialog_line(ui, "never-title", "editor.app.share.neverTitle"_k, toolui::ColorRole::Text, true);
+    dialog_line(ui, "never", "editor.app.share.never"_k);
     if (s.consentPreview.empty()) {
-        ImGui::TextDisabled(
-            "None of your entries could be sent now, so there is nothing to show. The Send feedback window lists "
-            "what would leave this computer, and you choose what to send.");
+        dialog_line(ui, "no-preview", "editor.app.share.noPreview"_k, toolui::ColorRole::TextDim);
     } else {
-        ImGui::Text("The next report, exactly as it would leave this computer (%d %s):", s.consentEntries,
-                    s.consentEntries == 1 ? "entry" : "entries");
-        ImGui::BeginChild("##consentpreview", ImVec2(wrap, 190), ImGuiChildFlags_Borders);
-        ImGui::PushTextWrapPos(wrap - 24);
-        ImGui::TextUnformatted(s.consentPreview.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::EndChild();
-        at_track("share:consent:preview");
+        dialog_line(ui, "preview-of",
+                    toolui::Text("editor.app.share.preview"_k, Json::object({{"count", s.consentEntries}})));
+        toolui::ScrollAreaProps area;
+        area.name = "editor.app.share.previewName"_k;
+        area.focusable = true;
+        area.layout.height = 180.0f;
+        area.layout.shrink = 0.0f;
+        name_node("share:consent:preview", toolui::scroll_area_begin(ui, "preview", area).node);
+        dialog_line(ui, "text", toolui::literal_text(s.consentPreview), toolui::ColorRole::TextDim);
+        toolui::scroll_area_end(ui);
     }
-    ImGui::Spacing();
-    ImGui::TextDisabled("You can change this at any time in File > Feedback Settings, and read what waits to be sent.");
-    ImGui::PopTextWrapPos();
-    ImGui::Separator();
-    if (ImGui::Button("Always", ImVec2(150, 0))) share_choose_mode(ShareMode::Always);
-    at_track("share:consent:always");
-    ImGui::SetItemTooltip("Entries that carry a share text go to the engine developers in the background. Send "
-                          "feedback sends the others, "
-                          "after you read them.");
-    ImGui::SameLine();
-    if (ImGui::Button("Ask me each time", ImVec2(150, 0))) share_choose_mode(ShareMode::Ask);
-    at_track("share:consent:ask");
-    ImGui::SetItemTooltip(
-        "Nothing leaves until you press Send in Send feedback, where you read each text and choose what goes.");
-    ImGui::SameLine();
-    if (ImGui::Button("Never", ImVec2(150, 0))) share_choose_mode(ShareMode::Never);
-    at_track("share:consent:never");
-    ImGui::SetItemTooltip("Nothing leaves this computer.");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Decide later")) {
+    dialog_line(ui, "change", "editor.app.share.change"_k, toolui::ColorRole::TextDim);
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer, {{"share:consent:always", "always"},
+                          {"share:consent:ask", "ask"},
+                          {"share:consent:never", "never"},
+                          {"share:consent:later", "later"}});
+    if (answer.chosen.empty()) return true;
+    if (answer.chosen == "always") {
+        share_choose_mode(ShareMode::Always);
+    } else if (answer.chosen == "ask") {
+        share_choose_mode(ShareMode::Ask);
+    } else if (answer.chosen == "never") {
+        share_choose_mode(ShareMode::Never);
+    } else {
         s.consentLater = true;
         s.consentOpen = false;
-        s.sendAfterConsent = false;
-        ImGui::CloseCurrentPopup();
     }
-    at_track("share:consent:later");
-    ImGui::SetItemTooltip(
-        "Close this without choosing. Nothing is sent, and it is asked again the next time the editor starts.");
-    if (!s.consentOpen) {
-        s.sendAfterConsent = false;  // Decide later: no Send window
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+    if (!s.consentOpen) s.sendAfterConsent = false;  // Decide later: no Send window
+    ui.invalidate();
+    return true;
 }
 
 // ------------------------------------------------------------------------------------------------- the Send feedback window
@@ -682,7 +661,6 @@ void Editor::open_send_window() {
         return;
     }
     if (s.sendOpen && s.sendPhase == ShareUi::SendPhase::Choose) {  // already showing: keep the person's checks
-        s.sendFocus = true;
         return;
     }
     build_send_window();
@@ -726,7 +704,7 @@ void Editor::build_send_window() {
         s.sendRows.push_back(std::move(r));
     }
     s.sendAiStart = !s.aiJobs.empty();
-    s.sendOpen = s.sendFocus = true;
+    s.sendOpen = true;
 }
 
 // Send: the checked rows are stored and queued, the others are left out; then the outbox is flushed and the rows show the outcome.
@@ -810,139 +788,135 @@ void Editor::send_window_finished(int sent, const std::string& message) {
     (void)sent;
 }
 
-void Editor::draw_send_window() {
+bool Editor::declare_send_window() {
     ShareUi& s = share_;
-    const char* id = "Send feedback###send-feedback";
     if (!s.sendOpen) {
         if (s.sendLive.load() != 0) s.sendLive = 0;
-        return;
+        return false;
     }
-    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
-    s.sendFocus = false;
-    const ImVec2 display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(760.0f, display.x - 40.0f), std::min(560.0f, display.y - 60.0f)),
-                             ImGuiCond_Appearing);
-    bool open = true;
-    if (!ImGui::BeginPopupModal(id, &open, ImGuiWindowFlags_NoSavedSettings)) {
-        if (!ImGui::IsPopupOpen(id)) s.sendOpen = false;  // closed some other way
-        return;
-    }
+    toolui::Ui& ui = shell_->ui();
     const bool choosing = s.sendPhase == ShareUi::SendPhase::Choose;
-    ImGui::PushTextWrapPos(0);
+    const toolui::DialogButton out =
+        choosing ? toolui::DialogButton{.key = "cancel",
+                                        .name = "editor.app.cancel"_k,
+                                        .cancel = true,
+                                        .tooltip = "editor.app.send.cancelTip"_k}
+                 : toolui::DialogButton{.key = "close", .name = "editor.app.close"_k, .cancel = true};
+    toolui::DialogProps ask;
+    ask.title = "editor.app.send.title"_k;
+    ask.buttons = {out};
+    ask.layout.width = 760.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/send-feedback", ask);
     if (s.sendRows.empty()) {
-        ImGui::TextDisabled("Nothing to send: every open entry was sent already or was refused by the server.");
-        at_track("send:empty");
+        name_node("send:empty", dialog_line(ui, "empty", "editor.app.send.empty"_k, toolui::ColorRole::TextDim));
     } else if (choosing) {
-        ImGui::TextUnformatted(
-            "These entries would be sent. Each text is exactly what leaves this computer: the names of your game are "
-            "already cut out. Uncheck what you do not want to send; Cancel sends nothing.");
+        dialog_line(ui, "intro", "editor.app.send.intro"_k);
     }
-    ImGui::PopTextWrapPos();
-
     int checkedCount = 0;
     bool checking = false;
-    for (const ShareUi::SendRowUi& r : s.sendRows) {
+    for (ShareUi::SendRowUi& r : s.sendRows) {
+        send_window_row(r, choosing);
         if (r.checked && r.row.canSend) {
             ++checkedCount;
             if (r.review == ShareUi::SendReview::Queued) checking = true;
         }
     }
-
-    const float footer = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 2;
-    ImGui::BeginChild("##sendrows", ImVec2(0, -footer), ImGuiChildFlags_Borders);
-    for (ShareUi::SendRowUi& r : s.sendRows) {
-        ImGui::PushID(r.row.id.c_str());
-        const bool usable = r.row.canSend;
-        ImGui::BeginDisabled(!usable || !choosing);
-        ImGui::Checkbox("##send", &r.checked);
-        at_track("send:check:" + r.row.id, usable && choosing);
-        ImGui::EndDisabled();
-        if (!usable) r.checked = false;
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.6f, 0.8f, 1, 1), "%s",
-                           usable ? r.row.fields.title.c_str() : r.entry.value("title", std::string()).c_str());
-        at_track("send:title:" + r.row.id);
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s  [%s, %s]%s", r.row.id.c_str(), r.row.category.c_str(), r.row.severity.c_str(),
-                            r.row.resend ? "  (sent before; it happened again)" : "");
-        ImGui::Indent(ImGui::GetFrameHeight());
-        ImGui::PushTextWrapPos(0);
-        if (!usable) {
-            ImGui::TextColored(kAmber, "It cannot be sent as it is: %s", r.row.problem.c_str());
-            at_track("send:problem:" + r.row.id);
-        } else {
-            auto field = [&](const char* label, const std::string& text) {
-                if (text.empty()) return;
-                ImGui::TextDisabled("%s", label);
-                ImGui::TextUnformatted(text.c_str());
-            };
-            field("missing", r.row.fields.missing);
-            at_track("send:text:" + r.row.id);
-            field("suggestion", r.row.fields.suggestion);
-            field("workaround", r.row.fields.workaround);
-            if (!r.row.removed.empty())
-                ImGui::TextDisabled("The sanitizer took out: %s.", removals_text(r.row.removed).c_str());
-        }
-        if (!r.row.note.empty()) ImGui::TextDisabled("%s", r.row.note.c_str());
-        if (r.review == ShareUi::SendReview::Queued) {
-            ImGui::TextColored(kAmber, "checking with AI...");
-            at_track("send:reviewing:" + r.row.id);
-        } else if (!r.reviewNote.empty()) {
-            ImGui::TextColored(r.review == ShareUi::SendReview::Passed   ? kGreen
-                               : r.review == ShareUi::SendReview::Failed ? kRed
-                                                                         : kAmber,
-                               "%s", r.reviewNote.c_str());
-            at_track("send:review:" + r.row.id);
-        }
-        if (!r.result.empty()) {
-            ImGui::TextColored(r.resultKind == "sent" ? kGreen
-                               : r.resultKind == "queued" || r.resultKind == "waiting" || r.resultKind == "skipped"
-                                   ? kAmber
-                                   : kRed,
-                               "%s", r.result.c_str());
-            at_track("send:result:" + r.row.id);
-        }
-        ImGui::PopTextWrapPos();
-        ImGui::Unindent(ImGui::GetFrameHeight());
-        ImGui::Separator();
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-
-    if (!s.sendMessage.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextWrapped("%s", s.sendMessage.c_str());
-        ImGui::PopTextWrapPos();
-        at_track("send:message");
-    }
+    if (!s.sendMessage.empty())
+        name_node("send:message", dialog_line(ui, "message", toolui::literal_text(s.sendMessage)));
+    if (s.sendPhase == ShareUi::SendPhase::Sending)
+        dialog_line(ui, "sending", "editor.app.send.sending"_k, toolui::ColorRole::TextDim);
+    const bool canSend = checkedCount > 0 && !checking;
     if (choosing) {
-        const bool canSend = checkedCount > 0 && !checking;
-        ImGui::BeginDisabled(!canSend);
-        if (ImGui::Button("Send", ImVec2(110, 0))) send_window_apply();
-        at_track("send:ok", canSend);
-        ImGui::EndDisabled();
-        if (!canSend)
-            ImGui::SetItemTooltip("%s", checking ? "Wait for the AI check of the checked entries, or uncheck them."
-                                                 : "Check at least one entry.");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(110, 0))) open = false;
-        at_track("send:cancel");
-        ImGui::SetItemTooltip("Close this window. Nothing is sent or changed.");
-    } else {
-        if (ImGui::Button("Close", ImVec2(110, 0))) open = false;
-        at_track("send:close");
-        if (s.sendPhase == ShareUi::SendPhase::Sending) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("sending...");
-        }
+        toolui::DialogButton send{.key = "send", .name = "editor.app.send.send"_k, .enabled = canSend};
+        if (!canSend) send.reason = checking ? "editor.app.send.waitTip"_k : "editor.app.send.noneTip"_k;
+        ask.buttons.push_back(send);
     }
-    if (!open) {
+    toolui::dialog_end(ui, ask, answer);
+    if (choosing)
+        name_buttons(answer, {{"send:ok", "send"}, {"send:cancel", "cancel"}});
+    else
+        name_buttons(answer, {{"send:close", "close"}});
+    if (answer.chosen.empty()) return true;
+    if (answer.chosen == "send") {
+        send_window_apply();
+    } else {
         s.sendOpen = false;
         s.sendLive = 0;
-        ImGui::CloseCurrentPopup();
     }
-    ImGui::EndPopup();
+    ui.invalidate();
+    return true;
+}
+
+// One entry of the Send feedback window: its box, what would leave this computer and what became of it.
+void Editor::send_window_row(ShareUi::SendRowUi& r, bool choosing) {
+    toolui::Ui& ui = shell_->ui();
+    const bool usable = r.row.canSend;
+    const std::string& id = r.row.id;
+    if (!usable) r.checked = false;
+    toolui::NodeDesc box;
+    box.role = toolui::Role::Group;
+    box.name = toolui::literal_text(id);
+    box.layout.direction = toolui::Direction::Column;
+    box.layout.gap = toolui::Space::X4;
+    box.layout.paddingX = box.layout.paddingY = toolui::Space::X8;
+    box.layout.shrink = 0.0f;
+    box.decor.skin = toolui::Skin::Row;
+    ui.open(id, box);
+    open_row(ui, "head", true);
+    const std::string title = usable ? r.row.fields.title : r.entry.value("title", std::string());
+    toolui::CheckboxProps tick;
+    tick.name = "editor.app.send.include"_k;
+    tick.hideName = true;
+    tick.value = r.checked ? toolui::CheckState::On : toolui::CheckState::Off;
+    tick.enabled = usable && choosing;
+    const toolui::CheckResult ticked = toolui::checkbox(ui, "send", tick);
+    name_node("send:check:" + id, ticked.node);
+    if (ticked.changed) r.checked = ticked.checked;
+    name_node("send:title:" + id, dialog_line(ui, "title", toolui::literal_text(title), toolui::ColorRole::Text, true));
+    dialog_line(ui, "meta",
+                toolui::Text(r.row.resend ? "editor.app.send.metaAgain"_k : "editor.app.send.meta"_k,
+                             Json::object({{"id", id}, {"category", r.row.category}, {"severity", r.row.severity}})),
+                toolui::ColorRole::TextDim);
+    ui.close();  // head
+    if (!usable) {
+        name_node("send:problem:" + id,
+                  dialog_line(ui, "problem",
+                              toolui::Text("editor.app.send.problem"_k, Json::object({{"why", r.row.problem}})),
+                              toolui::ColorRole::Danger));
+    } else {
+        auto field = [&](const char* key, const toolui::Text& label, const std::string& text) {
+            if (text.empty()) return toolui::kNoNode;
+            dialog_line(ui, std::string(key) + "-name", label, toolui::ColorRole::TextDim);
+            return dialog_line(ui, key, toolui::literal_text(text));
+        };
+        name_node("send:text:" + id, field("missing", "editor.app.send.missing"_k, r.row.fields.missing));
+        field("suggestion", "editor.app.send.suggestion"_k, r.row.fields.suggestion);
+        field("workaround", "editor.app.send.workaround"_k, r.row.fields.workaround);
+        if (!r.row.removed.empty())
+            dialog_line(
+                ui, "removed",
+                toolui::Text("editor.app.send.removed"_k, Json::object({{"what", removals_text(r.row.removed)}})),
+                toolui::ColorRole::TextDim);
+    }
+    if (!r.row.note.empty()) dialog_line(ui, "note", toolui::literal_text(r.row.note), toolui::ColorRole::TextDim);
+    if (r.review == ShareUi::SendReview::Queued) {
+        name_node("send:reviewing:" + id,
+                  dialog_line(ui, "reviewing", "editor.app.send.checking"_k, toolui::ColorRole::TextDim));
+    } else if (!r.reviewNote.empty()) {
+        const toolui::ColorRole ink = r.review == ShareUi::SendReview::Passed   ? toolui::ColorRole::Ok
+                                      : r.review == ShareUi::SendReview::Failed ? toolui::ColorRole::Danger
+                                                                                : toolui::ColorRole::Text;
+        name_node("send:review:" + id, dialog_line(ui, "review", toolui::literal_text(r.reviewNote), ink));
+    }
+    if (!r.result.empty()) {
+        const toolui::ColorRole ink =
+            r.resultKind == "sent" ? toolui::ColorRole::Ok
+            : r.resultKind == "queued" || r.resultKind == "waiting" || r.resultKind == "skipped"
+                ? toolui::ColorRole::Text
+                : toolui::ColorRole::Danger;
+        name_node("send:result:" + id, dialog_line(ui, "result", toolui::literal_text(r.result), ink));
+    }
+    ui.close();  // the entry
 }
 
 // ---------------------------------------------------------------------------------------------------- panel: share column

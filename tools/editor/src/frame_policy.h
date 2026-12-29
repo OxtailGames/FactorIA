@@ -21,7 +21,6 @@ struct EditorActivity {
     const char* job = nullptr;
     bool jobEnded = false;  // a job was running and none is now: one frame takes what it left
     double caretIn = -1.0;  // seconds until a text field's caret changes (< 0: no caret blinks)
-    double toastIn = -1.0;  // seconds until a message goes away (< 0: there is none)
     double wakeIn = -1.0;   // the earliest time something else asked for (< 0: none)
     // Names for the record of why a frame ran (static strings; null: the app).
     const char* waitingFor = nullptr;

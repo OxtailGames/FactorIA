@@ -191,6 +191,8 @@ void declare_row(SettingsForm& form, AiMemoryModel& model, MemoryPageState& stat
             texts.tooltip = literal_text(word(ui, source_tip(e.source)) + " " +
                                          filled(ui, "editor.settings.memory.created"_k, e.created) + " " +
                                          filled(ui, "editor.settings.memory.lastSeen"_k, e.lastSeen));
+            // the text of the row, which a press picks: the middle of a narrow row is one of its buttons
+            form.window.mark("mem:text:" + e.id, ui.child_id("texts"));
             ui.open("texts", texts);
             panel_note(ui, "text", literal_text(one_line(e.text)), false, false, false);
             panel_note(ui, "meta", literal_text(meta_of(ui, e, now)), false, false);

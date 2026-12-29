@@ -17,8 +17,6 @@
 #include "editor_internal.h"
 #include "fa/core/image.h"
 #include "fa/scene/tilemap.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "shell.h"
 #include "sokol_app.h"
 #include "tool_sections.h"

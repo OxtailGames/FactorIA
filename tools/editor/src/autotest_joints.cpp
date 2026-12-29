@@ -116,7 +116,7 @@ void Editor::at_section_J3(AtScript& at) {
     auto hold_ctrl = [this, &step](bool down) {
         step(2, [this, down] {
 #if defined(__APPLE__)
-            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Dear ImGui swaps Cmd and Ctrl on macOS: io.KeyCtrl is Cmd
+            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Cmd is Ctrl to the scene's tools on macOS
             inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
             atMods_ = down ? SAPP_MODIFIER_CTRL : 0;

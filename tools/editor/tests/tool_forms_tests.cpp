@@ -2,7 +2,6 @@
 // an editor with no window, its frames run by hand: what is typed, a run and its one step of Undo, rights, trust, drafts
 // and passwords.
 #include <doctest.h>
-#include <imgui.h>
 
 #include <algorithm>
 #include <chrono>
@@ -99,7 +98,6 @@ constexpr int kHeight = 800;
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     double clock = 1.0;
     std::shared_ptr<int> published = std::make_shared<int>(0);
 
@@ -136,7 +134,6 @@ struct Rig {
             ++*runs;
             return Json::object();
         });
-        imgui = ImGui::CreateContext();
         ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
         ed->projectWindows_ = std::make_unique<ProjectWindows>(*ed);
@@ -150,7 +147,6 @@ struct Rig {
         ed->shell_.reset();
         ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }

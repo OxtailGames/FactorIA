@@ -21,7 +21,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -535,7 +534,7 @@ void Editor::at_section_B2(AtScript& at) {
         auto rows_point = [this] {  // the visible bottom of the Animation panel
             const std::optional<Rect> w = at_panel_rect("Animation");
             if (!w) return Vec2{500, 500};
-            const float bottom = std::min(w->y + w->h, ImGui::GetIO().DisplaySize.y - 24.0f);
+            const float bottom = std::min(w->y + w->h, float(sapp_height()) / dpi_ - 24.0f);
             return Vec2{w->x + w->w * 0.5f, bottom - 12.0f};
         };
         scroll_until_at([position_track] { return "anim:key:" + std::to_string(position_track()) + ":600"; }, -6,

@@ -136,6 +136,23 @@ TEST_CASE("scene input: a modifier pressed or released alone comes from the wind
     in.next(0.016f);
     CHECK_FALSE(in.shift);
 
+    // Shift, F5 and Shift let go within one frame: the key is read with the modifier it was pressed with.
+    const auto shift = [&](bool down) {
+        e.type = down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP;
+        e.key_code = SAPP_KEYCODE_LEFT_SHIFT;
+        e.modifiers = down ? SAPP_MODIFIER_SHIFT : 0u;
+        in.push(*to_scene_tools(e, 0.0), 1.0f);
+    };
+    shift(true);
+    in.push(toolui::InputEvent::key_down(UiKey::F5, toolui::mods::kShift), 1.0f);
+    shift(false);
+    in.next(0.016f);
+    CHECK(in.pressed(UiKey::F5));
+    CHECK(in.shift);
+    in.next(0.016f);
+    CHECK_FALSE(in.pressed(UiKey::F5));
+    CHECK_FALSE(in.shift);
+
     e.type = SAPP_EVENTTYPE_KEY_DOWN;
     e.key_code = SAPP_KEYCODE_MENU;
     held = to_toolkit(e, 0.0);

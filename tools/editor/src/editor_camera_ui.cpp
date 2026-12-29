@@ -9,7 +9,6 @@
 #include "editor_internal.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/follow_camera.h"
-#include "imgui_internal.h"  // ClearActiveID
 
 namespace fa::editor {
 
@@ -355,7 +354,7 @@ void Editor::view_camera_set_trackpad(bool on) {
 
 // The mouse and the keys of the viewport that move the camera. True while the camera owns the mouse: no tool, gizmo or
 // selection gets the click then.
-bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over) {
+bool Editor::view_camera_input(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     ViewportCameraUi& v = viewCam_;
     using Drag = ViewportCameraUi::Drag;
     if (play_ != PlayState::Edit) {
@@ -363,7 +362,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         return false;
     }
     const bool inText = typing();
-    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    const bool popup = popup_open();
     const bool toolDrag =
         gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() || foliage_.stroke.active() ||
         tilemap_.stroke.active || voxel_.tool.active() || worldMap_.stroke.active() || spline_.drag.active ||
@@ -374,8 +373,8 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     // Every right click starts over, wherever it was: the menu of the viewport asks whether this one moved the camera.
     if (sceneInput_.clicked[1]) v.usedRight = false;
 
-    // `over`: the mouse is on the picture, a text field with the focus or not (`hovered` is false while one has it).
-    if (v.drag == Drag::None && over && !popup && !toolDrag) {
+    // The press itself took the keyboard from a text field: it was on the scene's node.
+    if (v.drag == Drag::None && hovered && !popup && !toolDrag) {
         // These tools give Alt+click a meaning of their own.
         const bool toolUsesAlt = voxel_tool_active() || tilemap_tool_active() || terrain_tool_active() ||
                                  spline_tool_active() || level_tool_active();
@@ -400,9 +399,6 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             v.pressX = sceneInput_.mouse.x;
             v.pressY = sceneInput_.mouse.y;
             v.moved = false;
-            // The keys are the camera's from here on: a text field lets go of them.
-            ImGui::ClearActiveID();
-            ImGui::SetWindowFocus();
         }
     }
 

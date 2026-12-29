@@ -8,7 +8,6 @@
 
 #include "editor_internal.h"
 #include "gizmo_model.h"
-#include "imgui_internal.h"
 #include "inspector_drawers.h"
 #include "shell.h"
 #include "tool_sections.h"
@@ -355,7 +354,7 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
             return true;
         }
         for (const H& h : handles) {
-            at_track_at("bone:ik:" + w.info(h.target).name, Vec2{h.pos.x, h.pos.y});
+            at_track_scene("bone:ik:" + w.info(h.target).name, Vec2{h.pos.x, h.pos.y});
         }
         if (hovered && sceneInput_.clicked[0]) {
             const H* best = nullptr;

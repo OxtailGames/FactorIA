@@ -25,7 +25,6 @@
 #include "editor_internal.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 

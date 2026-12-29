@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <future>
 #include <map>
 #include <memory>
@@ -67,6 +68,7 @@
 #include "fa/runtime/play_session.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/lists.h"
+#include "fa/toolui/widgets/markdown.h"
 #include "fa/toolui/widgets/menus.h"
 #include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
@@ -134,9 +136,8 @@
 #include "modeler_ui.h"
 #include "scene_paint.h"
 #include "music_ui.h"
-#include "imgui.h"
-#include "imgui_stdlib.h"
 #include "inspector_model.h"
+#include "menu_bar.h"
 #include "menu_model.h"
 #include "native_menu.h"
 #include "platform_settings.h"
@@ -153,9 +154,6 @@
 struct sapp_event;
 
 namespace fa::editor {
-
-// A place of ImGui's as the scene's code takes it.
-inline Vec2 vec2(ImVec2 v) { return Vec2{v.x, v.y}; }
 
 struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
@@ -249,10 +247,9 @@ private:
 struct Toast {
     std::string text;
     int level = 0;  // 0 info, 1 warn, 2 error
-    double expires = 0;
     double seconds =
-        0;  // how long it stays, counted from the first frame that shows it (a long operation may come first)
-    bool shown = false;
+        0;  // how long it stays, counted while it is in sight (the toast widget: a long operation may come first)
+    std::uint64_t id = 0;          // of its widget: kept while the same thing is said again (add_toast)
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
@@ -264,8 +261,7 @@ struct TextureEntry {
     int w = 0, h = 0;
     bool failed = false;
     std::int64_t mtime = 0;  // the file's time when it was read (Editor::texture_for reads it again when it changes)
-    double checkedAt =
-        0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
+    double checkedAt = 0;    // time_ of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
 // A picture of the review sheets (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
@@ -292,7 +288,7 @@ struct PickOutline {
     std::array<Vec2, 4> box{}, hull{};
 };
 
-// pick.cpp: pure functions over a World (no window, renderer or ImGui), so they can be tested headless.
+// pick.cpp: pure functions over a World (no window or renderer), so they can be tested headless.
 PickBounds pick_bounds(const World& w, Entity e, const VisualMeasure& measure);
 std::vector<PickOutline> pick_outlines(const World& w, Entity e, const PickBounds& b, Vec2 designSize);
 Vec2 pick_origin(const World& w, Entity e, const PickBounds& b, Vec2 designSize);
@@ -429,13 +425,20 @@ public:
     void timebar_step_back();  // F8
     void timebar_keep_moment();
     void timebar_toggle_keep();
-    void draw_timebar();
-    bool draw_timebar_slider(float width);  // true while it is dragged
-    void timebar_moved();                   // after the engine restored: selection, scene path, what to say
-    void draw_timebar_popup(bool withBar);
-    void draw_timebar_mark_row(const TimebarMark& mark, bool inMenu);
+    void timebar_moved();  // after the engine restored: selection, scene path, what to say
+    // The bar as a row of the toolbar or of the Play overlay, with its popups.
+    // What the bar's list and tooltips say in numbers. While the game runs they change at every step: they are said
+    // again ten times a second.
+    const TimebarModel::Figures& timebar_figures();
+    // What the autotest and editor.ui name: noted by the build, recorded by track_timebar() once it has been laid out.
+    void timebar_note(std::string name, std::string node, std::optional<Rect> px = std::nullopt);
+    void track_timebar();
+    void declare_timebar(toolui::Ui& ui);
+    void declare_timebar_slider(toolui::Ui& ui, float width);  // 0: the room there is
+    void declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bool withBar);
+    void declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& mark, std::size_t index, bool inMenu);
     void mark_finish(bool save);
-    void draw_mark_popup();
+    bool declare_mark_ask();  // true: the question is up (declare_app_dialogs)
     void ai_attach_session(const SessionReport& report, const std::string& note);  // summary + mark pictures
     void ai_attach_last_session();  // summary into the message + mark pictures
 
@@ -503,8 +506,8 @@ public:
     bool save_unsaved_platform_settings();
     bool save_unsaved_graphics_settings();
     bool save_unsaved_tool_servers();  // the open form and the pasted JSON go into the list first
-    void draw_quit_ask();
-    void draw_project_switch_ask();
+    bool declare_quit_ask();
+    bool declare_project_switch_ask();
     // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
     bool check_scene_replace(const char* command, const Json& args);
     void undo();
@@ -578,8 +581,8 @@ public:
     void view_camera_sync();
     void view_camera_read_settings();  // before the engine draws: the renderer is given the view, or none
     void view_camera_follow_scene();
-    // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
-    bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
+    // True: the camera has the mouse. `hovered`: the pointer is on the picture.
+    bool view_camera_input(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);
     void view_camera_set_free(bool on);
     void view_camera_begin_gesture(Renderer& r);
     void view_camera_preset(CameraPreset preset);
@@ -622,12 +625,16 @@ public:
     Vec2 image_size_of(const std::string& path);
 
     // ---------------------------------------------------------------- panels
-    void build_ui();
+    void build_ui(int width, int height);  // of the window, in pixels
     // The main menu (main_menu.cpp): build_main_menu makes the tree from the editor's state (`native`: for the system menu bar of
     // macOS: no Quit in File, an Export menu instead of the bar's click item, no version text), draw_main_menu shows it.
     menu::MainMenu build_main_menu(bool native);
-    void draw_main_menu();
-    std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the ImGui bar draws the menu
+    void draw_main_menu();                   // the macOS system menu bar, kept up to date
+    float menu_bar_height() const;           // logical units of the window's own menu bar, 0 without one
+    void declare_main_menu(toolui::Ui& ui);  // that bar (menu_bar.h), into the shell's row for it
+    void track_main_menu();                  // its names for the autotest and the agents, after the build
+    menu::BarState menuBar_;
+    std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the window has its own bar
     bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
@@ -671,15 +678,6 @@ public:
     std::vector<QuickFixed> quick_fixed();
     QuickFieldHost quick_host();
     void quick_pick(const QuickPick& pick);
-    // The text field of a panel that had the keyboard when the field at the bottom took it: Escape there gives it back,
-    // with its text and caret (shell_editor.cpp).
-    void note_panel_field();
-    void return_panel_field();
-    void carry_panel_drag();  // shell_editor.cpp: what the toolkit drags, offered to ImGui's targets
-    std::optional<toolui::PanelPayload> panelDrag_;
-    ImGuiID panelField_ = 0;
-    bool panelFieldNumber_ = false;  // it is a number's box, opened to be typed in
-    int panelFieldReturning_ = 0;    // frames until it has the keyboard again: its keys act on nothing else meanwhile
     std::optional<QuickField> quick_;
     QuickPick quickPick_;        // made while the frame is declared, done once it is
     bool aiFocusInput_ = false;  // the AI Assistant's message box takes the keyboard
@@ -704,18 +702,18 @@ public:
     void validate_now();     // File > Validate Project
     void take_screenshot();  // File > Save Screenshot
     void declare_status_bar();
-    void draw_timebar_window();
-    bool route_event(const sapp_event& e);  // true: the ImGui side got it (and the running game may too)
-    bool begin_panel(const char* id, const char* title, ImGuiWindowFlags flags = 0) {
-        if (!shell_) return ImGui::Begin(title, nullptr, flags);
-        return shell_->begin_panel(id, title, flags);
-    }
-    void at_track_node(const std::string& name, const std::string& nodeId);  // at_track() of a toolkit node
-    // at_track() of what a toolkit canvas draws: a rectangle of pixels inside the node `nodeId`.
-    void at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId);
+    bool route_event(const sapp_event& e);                                   // true: the running game may get it too
+    void at_track_node(const std::string& name, const std::string& nodeId);  // a node of the toolkit, by a legacy name
+    // What a toolkit canvas draws: a rectangle of pixels inside the node `nodeId`.
+    void at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId, bool enabled = true);
+    // A point of the view over the scene (logical units): a handle, a point of a tool.
+    void at_track_scene(const std::string& name, Vec2 at, bool enabled = true);
     // Back to the welcome screen (no project): the UI and the engine are torn down on the next frame like in open_project.
     void close_project() { pendingWelcome_ = true; }
     void draw_viewport();
+    void declare_scene_room(toolui::Ui& ui, const std::string& area);
+    // A dialog or a menu of the toolkit is open: the scene's keys and its pointer wait.
+    bool popup_open() const { return shell_ && shell_->ui().blocking_modal(0) != toolui::kNoNode; }
     // The Log (log_editor.cpp, log_panel.cpp).
     class LogPanel& log_panel();
     // The Performance panel (perf_editor.cpp).
@@ -865,8 +863,10 @@ public:
     // Feedback sharing (feedback_share_ui.cpp; docs/EDITOR.md, "Sharing feedback"). share_choose_mode is the only place that sets the
     // sharing mode, reached by a click in the consent dialog or Feedback Settings and by nothing else: no command, MCP tool or script.
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
-    void draw_share_consent();   // the modal that asks while the mode is unset
-    void draw_send_window();  // the Send feedback modal: every entry that would be sent, with its text and a checkbox
+    bool declare_share_consent();  // the dialog that asks while the mode is unset
+    bool
+    declare_send_window();  // the Send feedback dialog: every entry that would be sent, with its text and a checkbox
+    void send_window_row(ShareUi::SendRowUi& r, bool choosing);
     void settings_share_page(SettingsForm& form);  // Settings > Feedback
     bool share_refresh_status();                   // what it shows, read again; true when that changed
     void open_share_settings();
@@ -1071,7 +1071,7 @@ public:
         Entity sel);               // false when `sel` has no MotionMatcher; else motionDebug_ is this frame's answer
     bool showMotionDebug_ = true;  // the viewport paths (the checkbox of the section)
     Json motionDebug_;
-    int motionDebugFrame_ = -1;
+    std::uint64_t motionDebugFrame_ = ~std::uint64_t{0};
     bool motionDebugWasPlaying_ =
         false;  // the game played when the section was last drawn (it opens on Play, closes on Stop)
     bool motionDebugOpen_ = false;  // the section was open the last time it was drawn (the autotest reads it)
@@ -1805,10 +1805,9 @@ public:
     std::string sheetPreviewPath_, sheetPreviewChoice_;
     double sheetPreviewStart_ = 0.0;
     int sheetPreviewFrame_ = -1;
-    void
-    viewport_accept_drop(Renderer& r,
-                         Vec2 design);  // a prefab dropped on the Viewport: scene.spawn at the point under the mouse
-    void project_files_changed();       // the editor wrote or deleted a file: the Files panel reads again
+    // A file dragged over the view (files_panel.cpp): a prefab or a geometry cache is spawned where it is dropped.
+    void viewport_drop(toolui::Ui& ui, const toolui::DropHover& over);
+    void project_files_changed();  // the editor wrote or deleted a file: the Files panel reads again
     // Hierarchy (hierarchy_panel.cpp) and Inspector (inspector_panel.cpp): hand editing. Every change is a command call
     // (scene.set_component, scene.set_parent, scene.spawn, scene.destroy...) through edit_command(), the Console's path.
     // A command with an inverse builder (undo_inverse.h) becomes one Command undo entry after it succeeded (one per `key`
@@ -1852,20 +1851,13 @@ public:
     // True when Ctrl+C, X and V (Cmd on macOS) are the entity clipboard's: in Edit mode, with the Hierarchy or the Viewport holding
     // the keyboard (the Animation, Image... panels use those keys for their own) and no text box.
     bool entity_clipboard_keys_active() const;
-    // True while a text field has the keyboard, ImGui's or the toolkit's: no shortcut of the editor or of a tool acts.
+    // True while a text field has the keyboard: no shortcut of the editor or of a tool acts.
     bool typing() const;
     void hierarchy_destroy_selection();  // every selected entity, one undo step
     // Moves `dragged` under `parentId` ("" = the top level); when `dragged` is selected the whole selection moves, in tree order,
     // as one undo step.
     void hierarchy_reparent(const std::string& dragged, const std::string& parentId);
     void attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone);
-    // Draws the widget of one reflected field for the JSON `current`; returns true and sets `out` when the user changed it.
-    // `mix` (several entities selected): where the other entities' values differ from `current`, the primary's (inspector_model.h).
-    // `forced` (several selected, a number array): which numbers the user committed, even when the value typed is the primary's own.
-    bool draw_field_widget(const std::string& key, const FieldInfo& f, const Json& current, bool disabled, Json& out,
-                           const FieldMix* mix = nullptr, std::vector<bool>* forced = nullptr);
-    void draw_material_params(Entity e, const Json& current, const std::string& component,
-                              const std::string& paramsField);
     // The Inspector's Vehicle section and the vehicle overlay of the viewport (vehicle_tool.cpp, vehicle_section.cpp).
     void declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     Entity vehicle_of(Entity e);  // the Vehicle of a vehicle or of a wheel of it; else null
@@ -1903,11 +1895,30 @@ public:
     void level_gen_write(bool overwrite);
     void level_gen_refresh_sample();  // the selection's Tilemap and the sample's solid tiles
     LevelGenUi levelGenUi_;
-    void draw_project_dialog();
+    // The editor's own dialogs and notices (dialogs.cpp): the project window first (what is asked stands over it), then at
+    // most one question, the notice of an update on disk and the toasts. track_app_dialogs() after the build names them.
+    void declare_project_dialog();
+    void declare_projects_tab();
+    void declare_delete_project_ask();
+    void declare_app_dialogs();
+    bool declare_scene_ask();   // unsaved.cpp
+    bool declare_reload_ask();  // unsaved.cpp
+    void track_app_dialogs();
+    void name_node(std::string name, toolui::NodeIndex node);
+    void name_buttons(const toolui::DialogResult& dialog,
+                      std::initializer_list<std::pair<std::string_view, std::string_view>> names);
+    std::vector<std::pair<std::string, std::string>>
+        appNodes_;                        // (name, node id) of what this build's dialogs declared
+    std::string dlgTab_ = "projects";     // of the project window: games, projects, examples
+    toolui::VectorModel dlgRecentModel_;  // its recent projects
+    toolui::Selection dlgRecentSel_;
+    std::shared_ptr<const toolui::MarkdownDoc> updateDoc_;  // the release notes, parsed once
+    std::string updateDocOf_;
+    toolui::MarkdownPlace updatePlace_;
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
-    void draw_toasts();
-    void draw_update_popup();  // dialogs.cpp
+    void declare_toasts();
+    bool declare_update_dialog();
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
@@ -2182,7 +2193,7 @@ public:
     void ai_compare_toggle(std::size_t item);
     void ai_compare_close();
     void ai_compare_poll();
-    void draw_ai_compare(ImVec2 min, ImVec2 size);
+    void draw_ai_compare(Vec2 min, Vec2 size, bool hovered, bool focused);
     AiComparison aiCompare_;
     struct {
         EditorCamera camera;
@@ -2256,20 +2267,29 @@ public:
         std::uint64_t startFrame = 0, logSeq = 0;
         bool skipNext = true;  // the first frame after Play / Resume is not a frame time (scene restore, popup)
     } run_;
-    bool markOpen_ = false, markFocus_ = false;
+    bool markOpen_ = false;
     std::string markNote_;
     PlayMark markPending_;
     std::string playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
     int stepPending_ = 0;
     TimebarModel timebar_;
+    TimebarModel::Figures timebarFigures_;
+    double timebarFiguresAt_ = -1.0;             // time_ they were made at
     TimebarPrefs timebarPrefs_;                  // kept in the layout file
     std::vector<std::string> timebarSelected_;   // what was selected when Play started
     std::string timebarRename_, timebarForget_;  // the moment being renamed, or waiting for the second click
-    char timebarRenameText_[65] = {};
-    bool timebarRowDrawn_ =
-        false;                    // a row of a kept moment is on screen this frame (its rename and forget state stays)
-    float timebarRestW_ = 0.0f;   // the width of the toolbar's buttons after the bar
-    float timebarDragW_ = 0.0f;   // the slider's width while it is dragged (0 = not)
+    std::string timebarRenameText_;
+    std::string timebarMenu_;  // the moment whose right click menu is open
+    Vec2 timebarMenuAt_{};     // framebuffer px
+    bool timebarPopup_ = false;
+    struct TimebarNode {
+        std::string name, node;
+        std::optional<Rect> px;  // a place inside the node, in framebuffer pixels
+    };
+    std::vector<TimebarNode> timebarNodes_;
+    // The bar's picture, drawn again only when what it shows changes.
+    std::shared_ptr<const toolui::Canvas> timebarPicture_;
+    std::uint64_t timebarPictureOf_ = 0;
     bool timebarFailed_ = false;  // this drag already said it could not go somewhere
     bool timebarDragging_ = false, timebarJumped_ = false;
     // A long AI command (game.step with many frames, project.test) run one slice per UI frame; returns true when done.
@@ -2296,6 +2316,8 @@ public:
     // coalesces into an entry of its own kind.
     UndoEntry::Kind lastEditKind_ = UndoEntry::Kind::Snapshot;
     double time_ = 0.0;
+    // Seconds the interface advances in this frame, what a preview that plays by itself moves on by.
+    double ui_dt() const { return sceneInput_.dt > 0.0f ? double(sceneInput_.dt) : 1.0 / 60.0; }
     double fps_ = 60.0;
     std::uint64_t skippedTurns_ = 0;  // app_skipped_turns() at the last frame
     int scriptErrors_ = 0;
@@ -2305,14 +2327,15 @@ public:
     std::string oldIniPath_;
     const char* pendingFocus_ = nullptr;
 
-    // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
+    // viewport (design points; sokol event coordinates / dpi match them)
     Vec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
     float vpScale_ = 1.0f;               // the zoom the game view is shown at in the Scene panel
     std::uint64_t filesFocusFrame_ = 0;  // the uiFrame_ the Files panel last had the keyboard
     std::uint64_t hierFocusFrame_ =
         0;  // the uiFrame_ the Hierarchy window last had the keyboard (the shortcuts run before it is drawn)
-    bool vpFocusNext_ = false;  // focus the Viewport window on its next draw (set when Play starts)
+    std::optional<AppCursor> sceneCursor_;  // the pointer's shape over the view, when the editor chooses it
+    int aiCompareDrag_ = -1;                // the button that drags the comparison's line, -1: none
     bool vpMouseCaptured_[3] = {false, false, false};
     bool showColliders_ = true;
     bool showNav_ = false;  // draw the NavMesh3D walkable cells (Window > Show navmesh)
@@ -2327,7 +2350,6 @@ public:
     // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
     bool playFullWindow_ = true;  // the Play menu's switch, kept in the layout file
     bool stageShown_ = false;     // the last frame was Play in the whole window
-    float menuTop_ = 0.0f;        // what the ImGui menu bar takes, as it was last seen
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
     const char* running_job();     // the work on another thread the editor follows now (null = none)
@@ -2365,7 +2387,6 @@ public:
     std::uint64_t echoSeen_ = 0;  // files_revision() the last frame saw
     double echoAt_ = -1.0;        // one more frame then, for what a panel keeps for a second or two (< 0: none)
     bool jobRan_ = false;         // needs_frame saw a job running last time: one more frame takes its result
-    std::chrono::steady_clock::time_point typedAt_{};  // the last key: the caret stops blinking a while after it
     std::chrono::steady_clock::time_point lastFrameAt_{};
     FrameStep next_frame_step(double dt);  // frame_step() with the wall time since the last frame
     void note_motion();                    // after the engine's frame: what in the picture moves by itself
@@ -2543,7 +2564,7 @@ public:
     bool disk_update_due();              // the notice is showing
     std::string disk_restart_blocker();  // why Restart is not possible now; "" = it is
     void request_disk_restart();  // quits (the unsaved-changes dialog still asks) and reopens on the same project
-    void draw_disk_update_notice();
+    void declare_disk_update_notice();
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
     std::string windowTitle_;   // what set_window_title last set ("FactorIA <version> — <project>")
 
@@ -2659,7 +2680,7 @@ public:
     std::optional<SetupContext>
         setupTestContext_;  // tests: a fake downloader and process runner instead of the real ones
 
-    // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
+    // pictures of the project's files (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
     // Frees retiredTextures_ once this frame's draw list cannot name them; all: now.
     void free_retired_textures(bool all = false);
@@ -2700,6 +2721,7 @@ public:
     bool wallStale_ = true;
     std::map<std::string, std::int64_t> recentTimes_;  // when each recent project was opened (recent_projects.h)
     std::unordered_map<std::string, WallTile> wallTiles_;
+    float wallScroll_ = 0.0f;  // of its list, at the last build
     std::string playAfterOpen_;
     int playAfterOpenFrames_ = 0;
     int dlgSelectTab_ = -1;
@@ -2717,11 +2739,11 @@ public:
     std::string dlgExampleError_;        // the last create's message and hint
     SetupContext
     make_examples_context();  // fa::examples_context(): the installed version, curl, ~/.factoria (tests inject)
-    void draw_examples_tab();
+    void declare_examples_tab();
     void poll_examples_tab();   // every frame the window is up: takes a finished create in (opens the project)
     void close_examples_tab();  // the window is closed: cancels the jobs, forgets the list
     // The "My games" tab (dialogs.cpp, project_wall.h).
-    void draw_wall_tab();
+    void declare_wall_tab();
     void rebuild_wall();           // wall_ from the recent list, the folder scan and the times
     void wall_release_textures();  // the tiles' pictures: before ui::shutdown, and when the window closes
     void wall_forget_tile(const std::string& dir);  // a new cover was written: the tile loads it again
@@ -2748,9 +2770,7 @@ public:
         bool dirty = false;  // the text differs from the value: the user is editing it (or it did not parse)
     };
     std::map<std::string, JsonBox> inspJson_;  // Json fields, by field key
-    unsigned inspTypingId_ = 0;      // the ImGui id of the mixed number being typed into (see draw_field_widget)
-    bool inspTypingEdited_ = false;  // ...and its text was changed since the box opened
-    std::string inspEntity_;         // entity the inspector showed last frame (state resets when it changes)
+    std::string inspEntity_;                   // entity the inspector showed last frame (state resets when it changes)
     // Prefab instances (inspector_panel.cpp): `prefab.overrides` of the selected entity, asked again every second and
     // after every edit the Inspector makes. `inspOvRoot_` is the instance's root ("" = not part of an instance).
     Json inspOv_;
@@ -2805,7 +2825,7 @@ public:
 
     // toasts
     std::vector<Toast> toasts_;
-    bool toastHover_ = false;
+    std::uint64_t toastSerial_ = 0;
 
     // feedback panel
     Json feedbackDoc_;
@@ -3083,17 +3103,12 @@ public:
     std::uint64_t atStepFrame_ = 0;
     void at_check(bool cond, const std::string& what);
     void inject_mouse(int type, Vec2 logicalPos, int button = 0);  // button 0 = left, 1 = right (sapp_mousebutton)
-    // Widgets the autotest clicks with injected mouse events: name -> centre in logical (ImGui) coordinates. Filled by
-    // at_track() right after a widget is submitted, only when the autotest runs.
+    // Widgets the autotest clicks with injected mouse events: name -> centre in logical coordinates. Filled by
+    // at_track_node() and at_track_rect() after a build, only when the autotest runs.
     std::map<std::string, Vec2> atWidgets_;
-    std::map<std::string, std::uint64_t> atWidgetFrame_;  // uiFrame_ when the widget was last submitted
-    std::map<std::string, bool>
-        atWidgetEnabled_;  // false when the widget was submitted disabled (at_track's `enabled`)
-    std::map<std::string, bool>
-        atWidgetShown_;  // false when the widget was submitted but is scrolled out of its window
-    // Both record a panel's widget by name, for the autotest and for editor.ui.* while a call is in flight.
-    void at_track(const std::string& name, bool enabled = true);
-    void at_track_number(const std::string& name, bool enabled = true);  // of a group that takes a typed number
+    std::map<std::string, std::uint64_t> atWidgetFrame_;  // uiFrame_ when the widget was last recorded
+    std::map<std::string, bool> atWidgetEnabled_;         // false when the widget was off
+    std::map<std::string, bool> atWidgetShown_;           // false when the widget is scrolled out of what shows it
     // Starts a measure of a still window (sections AU and FR): after half a second to settle, `seconds` pass on a clock;
     // the script goes on once no work on another thread is left, and atFramesDrawn_ - still->frames are the frames of
     // those seconds.
@@ -3106,10 +3121,8 @@ public:
         }
     };
     void at_hold(const std::shared_ptr<AtStill>& still, double seconds);
-    void at_track_at(const std::string& name, Vec2 centre,
-                     bool enabled = true);    // a point inside the last item (a part of it)
     Vec2 at_widget(const std::string& name);  // centre of a widget drawn in the last frames (fails the test otherwise)
-    // Where the dock put a panel, by the name of its window: what a section asks instead of ImGui's windows. Nothing:
+    // Where the dock put a panel, by the name of its window: what a section asks. Nothing:
     // it is closed, behind another tab or out of sight.
     std::optional<Rect> at_panel_rect(std::string_view window) const;
     float at_panel_width(std::string_view window) const;  // 0: not on screen
@@ -3248,9 +3261,8 @@ public:
     bool agent_listening() const;
     bool at_recording() const { return autotest_ || agent_listening(); }  // the panels' widgets are being noted
     bool agent_wants_scroll(const std::string& name) const;
-    void agent_record_number();  // what was just recorded takes a typed number (a group, which ImGui does not say of)
-    // What at_track() just recorded writes over a file when `replaces`: the person's alone then.
-    void agent_replaces(bool replaces);
+    // The node recorded as `alias` writes over a file when pressed now, if `replaces`: the person's alone then.
+    void agent_replaces(const std::string& alias, bool replaces);
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
     // What is being done was asked by an agent's press: what only the person may save is refused.
     bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
@@ -3261,9 +3273,9 @@ public:
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
     void agent_reap();  // answers the calls given up
-    void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
+    // A rectangle that the canvas of `node` draws, in logical units.
+    void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown, std::string_view node);
     void agent_record_node(const std::string& name, const std::string& nodeId);
-    void secret_item();  // after a password field: neither lists nor pictures show what it holds
     std::optional<CommandResult> agent_run(const std::string& name, const Json& args);
     void agent_after_frame();
     void agent_abort(const std::string& why);
@@ -3321,41 +3333,9 @@ public:
 
 // Helpers shared across panel files.
 extern Editor* g_editor;
-// Puts the next button on the line of the previous item when it fits in the window, else on a new line: a row of buttons that
-// wraps in a small window instead of running out of it. Call it right before the button, after the previous item.
-inline void fit_same_line(const char* nextLabel) {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float w = ImGui::CalcTextSize(nextLabel, nullptr, true).x + st.FramePadding.x * 2;
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w <= right) ImGui::SameLine();
-}
-
-// The first size of a window that is centred on the main viewport: `wanted`, made smaller to fit its work area so the
-// window's own buttons (Save, Close...) are never off screen on a small display.
-inline ImVec2 fit_work_area(ImVec2 wanted) {
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    return ImVec2(std::min(wanted.x, vp->WorkSize.x * 0.96f), std::min(wanted.y, vp->WorkSize.y * 0.96f));
-}
-// The first place of a large panel that floats the first time it opens (Image, Sound, Music, Modeler): `pos` (from the
-// work area's corner) and `wanted`, the size made to fit the work area and the place moved up and left so the whole
-// window is on screen, its right-hand inspector included, on a small display (the macOS CI runner's is 1024 x 642).
-inline void first_floating_window(ImVec2 pos, ImVec2 wanted) {
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImVec2 size = fit_work_area(wanted);
-    const float x = std::max(0.0f, std::min(pos.x, vp->WorkSize.x - size.x));
-    const float y = std::max(0.0f, std::min(pos.y, vp->WorkSize.y - size.y));
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + x, vp->WorkPos.y + y), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
-}
-// Status colours of the platform pages.
-inline const ImVec4 kStatusReady(0.5f, 0.9f, 0.55f, 1), kStatusFailed(1, 0.45f, 0.4f, 1),
-    kStatusWarn(1, 0.8f, 0.35f, 1);
-inline const ImVec4 kProjectBlue(0.55f, 0.75f, 1.0f, 1.0f);  // "This project" in the rows of a level's settings
 // The window title: "FactorIA <version> — <project name>", or "FactorIA <version>" with no project open (the Open or
 // create a project dialog). `version` is the engine's, FA_ENGINE_VERSION: what `factoria version` prints.
 std::string editor_window_title(std::string_view version, std::string_view projectName);
-// While the game runs the Hierarchy and Inspector edit the running game: say they are lost on Stop (hierarchy_panel.cpp).
-void draw_play_banner(const Editor& ed);
 std::string lower_str(std::string s);
 std::string home_dir();           // HOME, else USERPROFILE (Windows sets no HOME), else ""
 Key engine_key(int sappKeycode);  // the engine's key of a sokol one; Key::Unknown: none
@@ -3385,7 +3365,7 @@ bool system_clipboard_has_text();
 Clipboard& toolkit_clipboard();
 // The editor's text clipboard (clipboard.cpp): the system clipboard, except under the editor autotest, which switches
 // to a clipboard that lives in this process (clipboard_use_private) so that other programs cannot change what it copies
-// and pastes. Every copy and paste of the editor, ImGui's included, goes through these two.
+// and pastes. Every copy and paste of the editor goes through these two.
 // clipboard_get_text returns a pointer valid until the next clipboard call; never null.
 void clipboard_use_private(bool on);
 bool clipboard_is_private();

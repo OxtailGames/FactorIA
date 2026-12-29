@@ -15,7 +15,6 @@
 
 #include "editor_internal.h"
 #include "fa/editor/agent_ui.h"
-#include "imgui.h"
 
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
@@ -43,7 +42,6 @@ struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
     std::shared_ptr<Machine> machine = std::make_shared<Machine>();
-    ImGuiContext* imgui = nullptr;
     double clock = 10.0;
     int width = 1500;
     static constexpr int kHeight = 2400;  // tall: every part is in sight
@@ -82,7 +80,6 @@ struct Rig {
         ed->devices_.run_deploy = [](const DeployOptions&) -> Result<Json> {
             return make_error("deploy: the test's failure", "the test's hint");
         };
-        imgui = ImGui::CreateContext();
         ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
         ed->shell_->set_panel_body("devices", [this] { ed->declare_devices_panel(); });
@@ -97,7 +94,6 @@ struct Rig {
         ed->shell_.reset();
         if (ed->engine_) ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }

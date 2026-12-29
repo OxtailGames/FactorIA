@@ -17,7 +17,7 @@ closing the Inspector and by another viewport tool. A stroke in progress is take
 
 - **Add / Remove.** Add plants instances by the rules of the ScatterRule (slope, height, layers, spacing); Remove erases the ones inside the
   brush. Hold Ctrl (Cmd on a Mac) while you stroke to do the other one: the same key as the terrain
-  tool's (ImGui swaps Cmd and Ctrl on a Mac, and Ctrl+click is a right click there, which a stroke never sees).
+  tool's (on a Mac, Ctrl+click is a right click, which a stroke never sees).
 - **Brush.** Radius in metres (`[` and `]` with the mouse over the viewport or after a press in the section, never while a number is typed), the density (the ScatterRule's, or its own slider in instances per square
   metre; an add stroke never puts two instances closer than half the average gap, so painting a spot twice does not stack them) and the mesh
   (every mesh of `Foliage.meshes`, or one: add plants only it, remove erases only it). A ring on the ground follows the relief: green for add,

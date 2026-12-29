@@ -104,8 +104,8 @@ void SceneInput::next(float seconds) {
             wheeled = true;
             modifiers(in.modifiers);
         } else if (in.key == toolui::UiKey::None) {
-            // A modifier alone, which is no key of the toolkit's.
-            if (buttons) break;
+            // A modifier alone, which is no key of the toolkit's. The keys before it are read with those of their press.
+            if (buttons || changed.any()) break;
             modifiers(in.modifiers);
         } else {
             const auto k = std::size_t(in.key);

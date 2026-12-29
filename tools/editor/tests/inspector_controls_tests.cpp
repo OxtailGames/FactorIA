@@ -1,7 +1,6 @@
 // A project's own controls in the Inspector and its own actions (project_controls.h), through the editor's frames.
 // No window: the frames are run by hand. The measures at the top are of the Inspector with no project file.
 #include <doctest.h>
-#include <imgui.h>
 
 #include <algorithm>
 #include <chrono>
@@ -44,7 +43,6 @@ void put(const stdfs::path& file, const std::string& text) {
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     double clock = 1.0;
 
     // `files`: {path in the project, text}, written before the editor looks.
@@ -78,7 +76,6 @@ struct Rig {
             REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
             ed->trustVerifiedDir_ = ed->projectDir_;
         }
-        imgui = ImGui::CreateContext();
         ed->build_shell();
         ed->showInspector_ = true;
         ed->open_panel("inspector");
@@ -166,7 +163,6 @@ struct Rig {
         ed->shell_.reset();
         ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }

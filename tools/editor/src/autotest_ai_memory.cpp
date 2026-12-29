@@ -115,7 +115,7 @@ void Editor::at_section_M7(AtScript& at) {
                  "Edit opens the entry's text in place");
     });
     type(
-        " black");  // the box has the keyboard focus: an active ImGui input keeps its own copy of the text, so the test types
+        " black");  // the box has the keyboard focus: an active field keeps its own copy of the text, so the test types
     wait_until([this] { return settings_dock().memory.editText.find("black") != std::string::npos; },
                "the typed word in the edit box");
     wait_until([this] { return at_visible("mem:edit:save:mem-1"); }, "Save");
@@ -154,7 +154,7 @@ void Editor::at_section_M7(AtScript& at) {
     wait_until([this] { return at_visible("mem:group:fact"); }, "the Facts header");
     click("mem:group:fact");
     wait_until([this] { return !at_visible("mem:row:mem-1"); }, "the Facts group to collapse");
-    click("mem:row:mem-2");  // its links stand under the list
+    click("mem:text:mem-2");  // its links stand under the list
     wait_until([this] { return at_visible("mem:link:mem-2:mem-1"); }, "the links of mem-2 under the list");
     click("mem:link:mem-2:mem-1");
     wait_until([this] { return at_visible("mem:row:mem-1"); }, "the link to open the group of mem-1");

@@ -336,7 +336,11 @@ void VectorPanel::canvas(toolui::Ui& ui, const VectorHost& host) {
     p.constrain = [this, &ui](toolui::CanvasView& shown, Vec2 sizePx) {
         if (shown.request != toolui::CanvasRequest::Fit && shown.request != toolui::CanvasRequest::FitSelection) return;
         fit(shown, sizePx, ui.scale());
-        if (shown.request == toolui::CanvasRequest::None) view_.fitNext = false;
+        if (shown.request != toolui::CanvasRequest::None) return;
+        // A panel that has just been opened may give the canvas a passing size in its first build (the dock has not
+        // placed it yet): the drawing is fitted again until two builds agree on the size.
+        if (sizePx.x == view_.fittedSize.x && sizePx.y == view_.fittedSize.y) view_.fitNext = false;
+        view_.fittedSize = sizePx;
     };
     p.layout.grow = 1.0f;
     p.layout.minHeight = 0.0f;

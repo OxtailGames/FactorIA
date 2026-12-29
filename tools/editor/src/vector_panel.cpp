@@ -220,6 +220,7 @@ void VectorPanel::opened(VectorModel& model, bool ok) {
     seenRevision_ = seenSelection_ = 0;
     filesLooked_ = false;
     view_.fitNext = true;
+    view_.fittedSize = {};
     view_.openError = ok ? std::string() : model.error();
     model_ = &model;
     changed();
@@ -295,6 +296,7 @@ void VectorPanel::toolbar(Ui& ui, const VectorHost& host) {
         if (push(ui, nodes_, "fit", "vec:fit", button_of("editor.vector.bar.fit"_k, "editor.vector.bar.fitTip"_k))) {
             view_.canvas.request = toolui::CanvasRequest::Fit;
             view_.fitNext = true;
+            view_.fittedSize = {};
             wantsCanvas_ = true;
             changed();
             ui.invalidate();

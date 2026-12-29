@@ -231,7 +231,7 @@ int tilemap_animation_frame(const TileAnimation& a, double ms);
 // Reads the animations, shapes, solid tiles and terrains of `tm` into `marks` when their Json changed since the last call.
 void tilemap_palette_marks_update(TilemapPaletteMarks& marks, const Tilemap& tm);
 
-// The colour (IM_COL32 packed ABGR) a logic value is drawn with, in the viewport and in the palette.
+// The colour (packed ABGR) a logic value is drawn with, in the viewport and in the palette.
 std::uint32_t tilemap_logic_colour(int value, int alpha);
 
 // The ONE command a finished stroke becomes (its arguments are what edit_command takes): tilemap.set_tiles for a brush, an eraser,
