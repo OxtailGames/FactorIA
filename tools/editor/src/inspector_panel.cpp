@@ -588,7 +588,9 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
         const TypeInfo* info = TypeRegistry::global().find(type);
         const Entity e = primary();
         if (!info || !e) return;
-        if (action == "revert" || action == "apply") {
+        if (action == "plain" || action == "project") {  // the project's control of this component, off and back on
+            if (ed.projectWindows_) ed.projectWindows_->show_plain(type, action == "plain");
+        } else if (action == "revert" || action == "apply") {
             ed.inspector_prefab_edit("prefab." + std::string(action), model.ids().front(), type, "");
         } else if (action == "copy") {
             const Json all = component_to_json(ed.world(), e, *info, true, false);

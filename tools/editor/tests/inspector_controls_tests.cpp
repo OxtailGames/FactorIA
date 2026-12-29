@@ -16,6 +16,8 @@
 
 #include "ai_runs.h"
 #include "editor_internal.h"
+#include "fa/authoring/authoring.h"
+#include "fa/toolui/registry.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/tooling/project_fs.h"
@@ -512,4 +514,45 @@ TEST_CASE("project actions: the rights of who presses, Stop, and a project that 
     REQUIRE(items.size() == 1);
     CHECK_FALSE(items.front().enabled);
     CHECK_FALSE(items.front().reason.empty());
+}
+
+TEST_CASE("inspector controls: a write is a prefab override, and the header's menu turns the control off") {
+    authoring::install();  // prefab.overrides and prefab.revert
+    Rig rig(1, {{"tools/inspector/dial.js", kDial},
+                {"prefabs/box.prefab.json",
+                 R"({"format":"factoria.prefab/1","entity":{"name":"Box",)"
+                 R"("components":{"Transform":{},"MeshRenderer":{"roughness":0.5}}}})"}});
+    const CommandResult spawned =
+        rig.ed->engine_->commands().call("scene.spawn", Json{{"prefab", "prefabs/box.prefab.json"}});
+    REQUIRE_MESSAGE(spawned.ok, spawned.error.dump());
+    const std::string id = spawned.result.value("id", std::string());
+    rig.select({id});
+    const auto overrides = [&] {
+        const CommandResult r = rig.ed->engine_->commands().call("prefab.overrides", Json{{"id", id}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result.value("count", -1);
+    };
+    const int before = overrides();
+    rig.click(kDialUp);
+    CHECK(rig.mesh(id).roughness == 0.25f);
+    CHECK(overrides() == before + 1);
+    const auto press = [&](const std::string& end) {
+        const toolui::Node* n = rig.node(end);
+        REQUIRE_MESSAGE(n, end);
+        const Result<toolui::InputResult> pressed = toolui::registry_press(rig.ui(), std::string(n->id));
+        REQUIRE_MESSAGE(pressed.ok(), end << ": " << pressed.error().message);
+        rig.settle();
+    };
+    press("/c-MeshRenderer/title/menu~1");
+    press("/list/revert");
+    CHECK(rig.mesh(id).roughness == 0.5f);
+    CHECK(overrides() == before);
+    CHECK(rig.said(kDialRough) == "rough 0.5 " + id);
+    press("/c-MeshRenderer/title/menu~1");
+    press("/list/plain");
+    CHECK_FALSE(rig.has(kDialRough));
+    CHECK(rig.has(kPlainRough));
+    press("/c-MeshRenderer/title/menu~1");
+    press("/list/project");
+    CHECK(rig.said(kDialRough) == "rough 0.5 " + id);
 }
