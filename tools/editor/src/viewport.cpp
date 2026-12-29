@@ -436,14 +436,31 @@ void Editor::draw_viewport() {
     auto design_of = [&](ImVec2 m) { return Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th}; };
     auto to_vp = [&](Vec2 d) { return Vec2{imgMin.x + d.x / tw * sz.x, imgMin.y + d.y / th * sz.y}; };
     World& w = world();
-    auto project = [&](Entity e, Vec3 local, bool screenSpace) {
-        (void)screenSpace;  // only used for colliders, which are world-space
-        Vec3 wp = w.world_matrix(e).transform_point(local);
-        return to_vp(r->view_world_to_screen(wp));
-    };
+    // The camera of the picture, as what puts a world point on the editor's screen: read once for all that is drawn.
+    // The renderer's view pixels land on the editor's screen by a scale and an offset (a low resolution picture sits
+    // inside the design image), taken here from two points.
+    SceneProjector camera;
+    {
+        const CameraGeometry shown = r->view_geometry();
+        const Vec2 target{tw, th};
+        auto landing = [&](Vec2 s) {
+            Vec3 eye, ahead;
+            shown.screen_ray(s, target, eye, ahead);
+            return to_vp(r->view_world_to_screen(eye + ahead * 10.0f));
+        };
+        const Vec2 a = landing({0, 0}), b = landing(target);
+        const Vec2 per{(b.x - a.x) / target.x, (b.y - a.y) / target.y};  // of one view pixel
+        const Vec2 half{shown.viewport.w * target.x * 0.5f, shown.viewport.h * target.y * 0.5f};
+        camera.viewProj = shown.queryViewProj;
+        camera.center = {a.x + per.x * (shown.viewport.x * target.x + half.x),
+                         a.y + per.y * (shown.viewport.y * target.y + half.y)};
+        camera.half = {per.x * half.x, per.y * half.y};
+    }
+    auto on_screen = [&](Vec3 p) { return camera.at(p); };
+    auto project = [&](Entity e, Vec3 local) { return on_screen(w.world_matrix(e).transform_point(local)); };
     // A point from pick_outlines(): world xy (at the entity's depth) or a design pixel.
     auto outline_pt = [&](Vec2 p, bool screenSpace, float z) {
-        return screenSpace ? to_vp(p) : to_vp(r->view_world_to_screen(Vec3{p.x, p.y, z}));
+        return screenSpace ? to_vp(p) : on_screen(Vec3{p.x, p.y, z});
     };
 
     // ---- interaction (edit / paused only; while playing, events go to the game). A click on a gizmo handle starts a drag (see
@@ -602,38 +619,25 @@ void Editor::draw_viewport() {
     anim_update_onion(*r);
     anim_draw_onion(dl, *r);
     if (showColliders_) {
-        w.each<Collider2D>([&](Entity e, Collider2D& c) {
-            if (!w.active_in_hierarchy(e)) return;
-            const Color col = c.isTrigger ? Color::rgba8(255, 200, 60, 150) : Color::rgba8(80, 255, 120, 150);
-            if (c.shape == ColliderShape::Circle) {
-                const Vec2 a = project(e, Vec3{c.offset.x, c.offset.y, 0}, false);
-                const Vec2 b = project(e, Vec3{c.offset.x + c.radius, c.offset.y, 0}, false);
-                dl.circle(a, std::max(2.0f, std::hypot(b.x - a.x, b.y - a.y)), col);
-            } else {
-                const Vec2 h = c.size * 0.5f;
-                dl.quad(project(e, Vec3{c.offset.x - h.x, c.offset.y - h.y, 0}, false),
-                        project(e, Vec3{c.offset.x + h.x, c.offset.y - h.y, 0}, false),
-                        project(e, Vec3{c.offset.x + h.x, c.offset.y + h.y, 0}, false),
-                        project(e, Vec3{c.offset.x - h.x, c.offset.y + h.y, 0}, false), col);
-            }
-        });
-        // Soft bodies: the outline, as physics reports it while the game runs (DebugShape::Polyline) and from the
-        // component's fields in edit mode.
-        const Color softCol = Color::rgba8(80, 255, 120, 150);
-        std::vector<Vec2> line;
-        auto polyline = [&](auto&& points, float z) {
-            line.clear();
-            for (const auto& p : points) line.push_back(outline_pt(Vec2{p.x, p.y}, false, z));
-            dl.polyline(line, softCol, 1.0f, true);
-        };
-        if (play_ != PlayState::Edit) {
-            for (const Physics::DebugShape& s : engine_->physics().debug_shapes(w))
-                if (s.kind == Physics::DebugShape::Polyline) polyline(s.points, s.center.z);
-        } else {
-            w.each<SoftBody2D>([&](Entity e, SoftBody2D&) {
-                if (w.active_in_hierarchy(e)) polyline(soft_body_world_outline(w, e), w.world_position(e).z);
-            });
+        // What a gizmo drag moves is read again alone, so that a drag costs no more in a large world.
+        dragScratch_.clear();
+        if (gizmoDrag_.active) {
+            dragScratch_.push_back(w.find_by_id(gizmoDrag_.id));
+            for (const GizmoDrag::Member& m : gizmoDrag_.members) dragScratch_.push_back(w.find_by_id(m.id));
         }
+        const bool running = play_ != PlayState::Edit;
+        worldLayer_.update(w, running ? &engine_->physics() : nullptr, dragScratch_);
+        const Vec2 drawnMin = stage ? dl.origin() : vpMin;
+        const Vec2 drawnMax = stage ? dl.origin() + dl.size() : vpMin + vpSize;
+        dl.kept(worldLayer_.picture(camera, dl.origin(), dl.scale(), drawnMin, drawnMax));
+        if (worldLayer_.left_out()) {
+            const Vec2 at{vpMin.x + 8.0f, vpMin.y + vpSize.y - 8.0f - dl.text_height()};
+            constexpr const char* kNote = "Colliders: too many in view to draw them all. Zoom in to see the rest.";
+            dl.rect_filled(at - Vec2{4, 2}, at + dl.text_size(kNote) + Vec2{4, 2}, Color::rgba8(20, 20, 22, 220), 3.0f);
+            dl.text(at, Color::rgba8(255, 200, 60), kNote);
+        }
+    } else {
+        worldLayer_.clear();
     }
     if (showNav_) {
         // Walkable cells of the NavMesh3D (docs/NAVIGATION.md). While the user drags something the previous cells are kept:
@@ -645,10 +649,10 @@ void Editor::draw_viewport() {
         }
         for (const NavCell& c : navCells_) {
             const float h = c.size * 0.5f;
-            dl.quad_filled(to_vp(r->view_world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z - h})),
-                           to_vp(r->view_world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z - h})),
-                           to_vp(r->view_world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z + h})),
-                           to_vp(r->view_world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z + h})),
+            dl.quad_filled(on_screen(Vec3{c.center.x - h, c.center.y, c.center.z - h}),
+                           on_screen(Vec3{c.center.x + h, c.center.y, c.center.z - h}),
+                           on_screen(Vec3{c.center.x + h, c.center.y, c.center.z + h}),
+                           on_screen(Vec3{c.center.x - h, c.center.y, c.center.z + h}),
                            c.blocked  ? Color::rgba8(255, 70, 60, 90)
                            : c.moving ? Color::rgba8(70, 170, 255, 110)
                                       : Color::rgba8(60, 220, 120, 70));
@@ -657,7 +661,7 @@ void Editor::draw_viewport() {
         // grey when an end is not on walkable ground.
         {
             for (const NavLinkDraw& l : navLinks_) {
-                const Vec2 a = to_vp(r->view_world_to_screen(l.from)), b = to_vp(r->view_world_to_screen(l.to));
+                const Vec2 a = on_screen(l.from), b = on_screen(l.to);
                 const Color col = l.connected ? Color::rgba8(255, 220, 70, 230) : Color::rgba8(150, 150, 150, 200);
                 dl.line(a, b, col, 2.0f);
                 dl.circle_filled(a, 4.0f, col);
@@ -675,15 +679,15 @@ void Editor::draw_viewport() {
         Vec3 eye,
             forward;  // the camera's position and forward axis: a probe behind it projects mirrored, so it is not drawn
         r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-        draw_probe_gizmos(dl, *r, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+        draw_probe_gizmos(dl, *r, eye, forward, on_screen);
     }
     {
         Vec3 eye, forward;
         r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-        draw_motion_debug_overlay(dl, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+        draw_motion_debug_overlay(dl, eye, forward, on_screen);
     }
     if (showColliders_) draw_vehicle_debug(dl, *r, vpMin, vpSize);
-    draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+    draw_cells_overlay(dl, *r, on_screen);
     // Every selected entity is outlined: the primary (what the Inspector and the gizmo follow) in yellow, the others in orange.
     // selection_peek(): the set is read every frame, so it is not pruned here; an id that is gone is skipped.
     // The camera that draws the viewport centre: the one a billboard is turned toward and projected by.
@@ -702,8 +706,7 @@ void Editor::draw_viewport() {
                 c8[i] = project(sel,
                                 Vec3{rp->boxOffset.x + ((i & 1) ? half.x : -half.x),
                                      rp->boxOffset.y + ((i & 2) ? half.y : -half.y),
-                                     rp->boxOffset.z + ((i & 4) ? half.z : -half.z)},
-                                false);
+                                     rp->boxOffset.z + ((i & 4) ? half.z : -half.z)});
             static const int boxEdges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                                 {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : boxEdges) dl.line(c8[ed[0]], c8[ed[1]], Color::rgba8(80, 200, 255, 220), 1.5f);
@@ -711,19 +714,19 @@ void Editor::draw_viewport() {
         if (view_is_perspective()) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-            draw_xr_gizmo(dl, w, sel, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+            draw_xr_gizmo(dl, w, sel, eye, forward, on_screen);
         }
         if (w.has<RealtimeGI>(sel)) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-            draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+            draw_gi_gizmo(dl, *r, sel, eye, forward, on_screen);
         }
         if (showColliders_ && w.has<SpringBones>(sel)) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             for (const SpringColliderShape& c : spring_bones_world_colliders(w, sel))
                 draw_wire_collider(dl, c, eye, forward, Color::rgba8(190, 120, 255, 230),
-                                   [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+                                   on_screen);
         }
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
@@ -735,7 +738,7 @@ void Editor::draw_viewport() {
             Vec3 lo, hi;
             mesh_local_box(sel, lo, hi);
             for (int i = 0; i < 8; ++i)
-                c8[i] = project(sel, Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z}, false);
+                c8[i] = project(sel, Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z});
             static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : edges) dl.line(c8[ed[0]], c8[ed[1]], col, 2.0f);

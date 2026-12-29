@@ -63,6 +63,9 @@ public:
     // A design point in the node's pixels.
     Vec2 pixel(Vec2 p) const { return {(p.x - origin_.x) * scale_, (p.y - origin_.y) * scale_}; }
     float scale() const { return scale_; }
+    // Of the node the picture is drawn in, in design points.
+    Vec2 origin() const { return origin_; }
+    Vec2 size() const { return canvas_ ? Vec2{canvas_->width / scale_, canvas_->height / scale_} : Vec2{}; }
     toolui::Canvas* canvas() { return canvas_; }
 
 private:

@@ -252,7 +252,7 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     }
 
     const Entity sel = selected();
-    Transform* tr = sel.is_null() ? nullptr : w.get<Transform>(sel);
+    const Transform* tr = sel.is_null() ? nullptr : std::as_const(w).get<Transform>(sel);
     // A group drag writes Transform fields of many entities; a clip key (record mode) is one entity's, so there are no handles then.
     const bool groupOff = selection_peek().size() > 1 && anim_recording();
     // A screen-space (HUD) entity moves in design pixels and a world one in world units: one delta cannot mean both, so a group
@@ -324,7 +324,7 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
         if (selection_peek().size() > 1) {
             for (const std::string& mid : selection_roots()) {
                 const Entity me = w.find_by_id(mid);
-                const Transform* mt = me.is_null() ? nullptr : w.get<Transform>(me);
+                const Transform* mt = me.is_null() ? nullptr : std::as_const(w).get<Transform>(me);
                 if (!mt) continue;
                 // What hangs from a bone of a selected entity (or of something under one) goes with it: not moved twice.
                 bool carried = false;

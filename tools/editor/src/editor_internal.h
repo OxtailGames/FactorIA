@@ -41,6 +41,7 @@
 #include "fa/ai/session.h"
 #include "project_wall.h"
 #include "scene_overlay.h"
+#include "scene_world_layer.h"
 #include "shell.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/assets_move.h"
@@ -2123,6 +2124,8 @@ public:
     // What the scene's node shows (the shell holds it too), and what writes it each frame.
     std::shared_ptr<toolui::Canvas> sceneCanvas_ = std::make_shared<toolui::Canvas>();
     SceneOverlay overlay_;
+    SceneWorldLayer worldLayer_;       // the outlines of the whole world's colliders, kept between frames
+    std::vector<Entity> dragScratch_;  // what the gizmo drag moves, of this frame
     void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
