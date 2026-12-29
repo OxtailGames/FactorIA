@@ -145,7 +145,8 @@ constexpr const char* kPrelude = R"js(
     native.log(level, a.map((x) => (typeof x === "string" ? x : String(stringify(x)))).join(" "));
   globalThis.console = Object.freeze({ log: log("info"), info: log("info"), debug: log("info"),
                                        warn: log("warn"), error: log("error") });
-  return call;
+  const post = (id, value) => native.post(String(id), stringify(value === undefined ? null : value));
+  return { call, post };
 })
 )js";
 
@@ -296,7 +297,10 @@ struct Message {
     WindowSource source;  // of a Load
     WindowEvent event;
     std::shared_ptr<const void> cause;
+    std::size_t chain = 0;  // of an event the code posted: how many came one from another
 };
+
+bool is_post(const Message& m) { return m.kind == Kind::Event && m.event.event == "post"; }
 
 struct Typed {
     Json value;
@@ -338,6 +342,8 @@ struct WindowRuntime::Shared {
     double cpuStart = 0;
     bool overTime = false;
     std::size_t calls = 0, modules = 0;
+    std::vector<std::pair<std::string, Json>> posted;  // ctx.post of the message that runs
+    bool mayPost = false;                              // false while view(ctx) and rows run
     Json viewTree;  // what view(ctx) gave, before rows and typed values
     std::string published;
     std::map<std::string, Typed, std::less<>> typed;  // by path
@@ -410,6 +416,31 @@ struct WindowRuntime::Shared {
             out["message"] = name + ": " + reply.message, out["hint"] = reply.hint;
         const std::string dumped = out.dump(-1, ' ', false, Json::error_handler_t::replace);
         return JS_NewStringLen(c, dumped.data(), dumped.size());
+    }
+
+    static JSValue native_post(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
+        auto* s = static_cast<Shared*>(JS_GetContextOpaque(c));
+        if (argc < 2 || !s->mayPost)
+            return JS_ThrowTypeError(c,
+                                     "ctx.post(id, value) is for open(ctx) and the handlers of `on`: view(ctx) and rows "
+                                     "run after every event, so it would never end");
+        const std::string id = string_of(c, argv[0]);
+        const std::string text = string_of(c, argv[1]);
+        if (id.empty() || id.size() > 128 || text.size() > s->limits.textBytes)
+            return JS_ThrowRangeError(c, "ctx.post takes an id of 1 to 128 bytes and a value of at most %zu",
+                                      s->limits.textBytes);
+        Json value = Json::parse(text, nullptr, false);
+        if (value.is_discarded()) value = nullptr;
+        for (auto& [had, last] : s->posted)
+            if (had == id) {  // once is enough: the latest value goes
+                last = std::move(value);
+                return JS_UNDEFINED;
+            }
+        if (s->posted.size() >= s->limits.postsPerMessage)
+            return JS_ThrowRangeError(c, "ctx.post: more than %zu different ids for one event",
+                                      s->limits.postsPerMessage);
+        s->posted.emplace_back(id, std::move(value));
+        return JS_UNDEFINED;
     }
 
     static char* normalize(JSContext* c, const char* base, const char* name, void*) {
@@ -579,9 +610,12 @@ struct WindowRuntime::Shared {
         Val native(ctx, JS_NewObject(ctx));
         JS_SetPropertyStr(ctx, native.get(), "call", JS_NewCFunction(ctx, native_call, "call", 2));
         JS_SetPropertyStr(ctx, native.get(), "log", JS_NewCFunction(ctx, native_log, "log", 2));
+        JS_SetPropertyStr(ctx, native.get(), "post", JS_NewCFunction(ctx, native_post, "post", 2));
         JSValue argv[] = {native.get()};
-        Val call_(ctx, JS_Call(ctx, prelude.get(), JS_UNDEFINED, 1, argv));
-        if (JS_IsException(call_.get())) return take_exception();
+        const Val api(ctx, JS_Call(ctx, prelude.get(), JS_UNDEFINED, 1, argv));
+        if (JS_IsException(api.get())) return take_exception();
+        Val call_ = prop(ctx, api.get(), "call");
+        Val post_ = prop(ctx, api.get(), "post");
 
         Val func(ctx, JS_Eval(ctx, source.text.c_str(), source.text.size(), path.c_str(),
                               JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY));
@@ -622,6 +656,7 @@ struct WindowRuntime::Shared {
         JS_SetPropertyStr(ctx, object.get(), "state", initial.release());
         JS_SetPropertyStr(ctx, object.get(), "values", values.release());
         JS_SetPropertyStr(ctx, object.get(), "call", call_.release());
+        JS_SetPropertyStr(ctx, object.get(), "post", post_.release());
         ctxObject = JS_DupValue(ctx, object.get());
         read_head();
         read_keys();
@@ -676,6 +711,15 @@ struct WindowRuntime::Shared {
 
     // Nothing answered what a person did: a handler whose key names no widget and is close to this one is a mistake.
     void warn_unhandled(const WindowEvent& e, const std::string& id) {
+        if (e.event == "post") {
+            std::vector<std::string> handlers;
+            {
+                const std::lock_guard lock(mutex);
+                handlers = state.handlers;
+            }
+            return warn(source.path + ": ctx.post(\"" + id + "\") has no handler in `on`. " +
+                        did_you_mean(id, handlers));
+        }
         if (e.event != "press" && e.event != "submit" && e.event != "choose" && e.event != "commit") return;
         std::shared_ptr<const Json> tree;
         std::vector<std::string> unmatched;
@@ -775,6 +819,7 @@ struct WindowRuntime::Shared {
     }
 
     std::optional<WindowFault> render(bool view) {
+        mayPost = false;
         if (view) {
             const Val fn = prop(ctx, def, "view");
             JSValue argv[] = {ctxObject};
@@ -999,6 +1044,7 @@ struct WindowRuntime::Shared {
             warn_unhandled(e, id);
             return render(true);
         }
+        mayPost = true;
         if (!JS_IsFunction(ctx, fn.get()))
             return WindowFault{source.path, "`on." + id + "` of the window is not a function",
                                "Write `on: { " + id + "(event, ctx) { ... } }`."};
@@ -1018,11 +1064,33 @@ struct WindowRuntime::Shared {
         return render(true);
     }
 
+    // What the code posted goes behind what already waits, so a press of the person comes between two of them.
+    std::optional<WindowFault> queue_posted(const Message& m) {
+        if (posted.empty()) return std::nullopt;
+        const std::size_t chain = is_post(m) ? m.chain + 1 : 1;
+        if (chain > limits.posts)
+            return WindowFault{source.path,
+                               std::format("posted to itself {} times in a row", limits.posts),
+                               "Stop calling ctx.post when the work is done."};
+        const std::lock_guard lock(mutex);
+        if (quit || cancel.load() || stopRequested.load()) return std::nullopt;
+        for (auto& [id, value] : posted) {
+            Message next;
+            next.cause = m.cause;
+            next.chain = chain;
+            next.event = {id, "post", std::move(value), false, m.cause};
+            push(std::move(next));
+        }
+        return std::nullopt;
+    }
+
     void run(Message& m) {
+        posted.clear();
         cpuStart = thread_cpu_seconds();
         overTime = false;
         calls = 0;
         cause = m.cause;
+        mayPost = true;
         std::optional<WindowFault> fault;
         try {
             if (m.kind == Kind::Load) {
@@ -1042,6 +1110,7 @@ struct WindowRuntime::Shared {
             fault = WindowFault{source.path, std::string("the window could not go on: ") + e.what(),
                                 "Show and keep less at once."};
         }
+        if (!fault) fault = queue_posted(m);
         cause.reset();
         std::size_t used = 0;
         if (rt && !fault) {
@@ -1182,7 +1251,7 @@ void WindowRuntime::reload(WindowSource source, std::shared_ptr<const void> caus
     for (Message& waiting : s_->queue) {
         if (Shared::is_commit(waiting))
             commits.push_back(std::move(waiting));
-        else if (waiting.kind == Kind::Event)
+        else if (waiting.kind == Kind::Event && !is_post(waiting))
             dropped = true;
     }
     s_->queue.clear();
@@ -1202,7 +1271,10 @@ void WindowRuntime::reload(WindowSource source, std::shared_ptr<const void> caus
 
 void WindowRuntime::stop() {
     const std::lock_guard lock(s_->mutex);
-    if (!s_->running) return;
+    if (!s_->running) {  // between two posts of a chain: the chain ends and the window stays as it is
+        if (std::erase_if(s_->queue, is_post)) s_->idleCv.notify_all();
+        return;
+    }
     s_->queue.clear();
     s_->stopRequested.store(true);
     s_->cancel.store(true);

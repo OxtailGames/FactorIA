@@ -38,7 +38,7 @@ declare module "factoria:window" {
     id: string;
     /** The ids from the root: "root/form/apply". */
     path: string;
-    event: "press" | "doubleClick" | "middle" | "context" | "dismiss" | "set" | "submit" | "choose" | "begin" | "change" | "commit" | "cancel";
+    event: "press" | "doubleClick" | "middle" | "context" | "dismiss" | "set" | "submit" | "choose" | "begin" | "change" | "commit" | "cancel" | "post";
     /** What was typed or chosen; of a list given its "count", the row's number. */
     value: any;
   }
@@ -49,6 +49,11 @@ declare module "factoria:window" {
     values: { [widget: string]: any };
     /** Runs a command and returns its result; a refusal throws an Error with a `hint`. */
     call(command: string, args?: { [key: string]: any }): any;
+    /**
+     * Sends the window an event once the tree of this one is shown: `on[id]` runs with `event.value`. For a job done in
+     * parts that shows how far it got. For open(ctx) and handlers; view(ctx) and rows may not.
+     */
+    post(id: string, value?: any): void;
   }
   export type Handler<S = any> = (event: Event, ctx: Ctx<S>) => void | Promise<void>;
   /** A row of a list given its "count". */

@@ -34,6 +34,8 @@ struct WindowLimits {
     std::size_t typedValues = 1000;                 // values kept by widget, the typed text of the person
     std::size_t typedBytes = std::size_t(1) << 20;  // and all of them together
     std::size_t queued = 1000;                      // messages that wait; a "commit" is kept past it
+    std::size_t posts = 100000;                     // ctx.post in a row, each from the one before
+    std::size_t postsPerMessage = 16;               // different ids posted while one message runs
 };
 
 // Why a window stopped.
