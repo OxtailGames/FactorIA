@@ -33,7 +33,7 @@ std::string fmt(const char* format, double a, double b = 0.0, double c = 0.0) {
     return buf;
 }
 
-LevelCharacterBody character_body(World& w, Entity e, const CharacterController3D& cc) {
+LevelCharacterBody character_body(const World& w, Entity e, const CharacterController3D& cc) {  // reads: marks nothing moved
     LevelCharacterBody b;
     b.entity = w.info(e).name;
     Vec3 scale{1, 1, 1};

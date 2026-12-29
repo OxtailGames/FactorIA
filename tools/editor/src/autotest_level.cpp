@@ -782,6 +782,34 @@ void Editor::at_section_L5(AtScript& at) {
             "a still scene is neither read nor worked out again: " + std::to_string(worldLayer_.reads() - m->reads) +
                 " reads, " + std::to_string(worldLayer_.pictures() - m->pictures) + " pictures in 20 frames");
     });
+    // An orbit around a selection moves the camera only: the outlines are put on the screen again, never read again.
+    step(2, [this] {
+        select_ids({kHeroEntity5}, kHeroEntity5);
+        atMods_ = SAPP_MODIFIER_ALT;
+        atMouse_ = Vec2{vpImageMin_.x + vpImageSize_.x * 0.3f, vpImageMin_.y + vpImageSize_.y * 0.3f};
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_ALT);
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_);
+    });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_); });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{30, 6}); });
+    step(3, [this, m] {
+        m->reads = worldLayer_.reads();
+        m->pictures = worldLayer_.pictures();
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{60, 12});
+    });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{90, 18}); });
+    step(3, [this, m] {
+        at_check(worldLayer_.pictures() > m->pictures && worldLayer_.reads() == m->reads,
+                 "an orbit reads nothing again: " + std::to_string(worldLayer_.reads() - m->reads) + " reads, " +
+                     std::to_string(worldLayer_.pictures() - m->pictures) + " pictures");
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, atMouse_ + Vec2{90, 18});
+    });
+    step(3, [this] {
+        atMods_ = 0;
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_ALT);
+        view_camera_set_free(false);
+        select_ids({}, "");
+    });
 
     // ---- Play from here: the character is set down where asked, Stop gives the edit scene back
     step(1, [this, m] {

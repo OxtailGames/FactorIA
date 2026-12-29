@@ -3,6 +3,7 @@
 // editor asks of the picture goes through the renderer's view_* queries. The one thing here that edits the scene is "Put game
 // camera here".
 #include <cmath>
+#include <utility>
 #include <functional>
 
 #include "editor_internal.h"
@@ -145,7 +146,8 @@ bool Editor::view_bounds(const std::vector<Entity>& entities, bool points, DVec3
     if (Renderer* r = engine_->renderer(); r && r->target_width() > 0)
         design = {float(r->target_width()), float(r->target_height())};
     for (Entity e : entities) {
-        if (!w.alive(e) || !w.active_in_hierarchy(e) || w.info(e).streamedProxy) continue;
+        // info() of a mutable World marks the entity as moved: an orbit asks this every frame, and only reads.
+        if (!w.alive(e) || !w.active_in_hierarchy(e) || std::as_const(w).info(e).streamedProxy) continue;
         if (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e)) {
             Vec3 a, b;
             mesh_local_box(e, a, b);
