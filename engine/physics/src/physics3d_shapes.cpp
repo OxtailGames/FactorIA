@@ -1,9 +1,13 @@
 // Capsule, convex-hull and triangle-mesh colliders of Physics3D: contacts through the convex cores of shape3d.h, the
 // triangle mid-phase, ray casts and the shared mesh data. Box and sphere keep their own exact code in physics3d.cpp.
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <string_view>
 
+#include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/scene/mesh_cluster_model.h"
 #include "fa/scene/mesh_geometry.h"
 #include "physics_internal.h"
 
@@ -351,7 +355,7 @@ bool Physics3D::ray_body(const Body& b, Vec3 origin, Vec3 dir, float maxT, float
 // A procedural mesh ("mesh:N", fa/scene/mesh_store.h) is cached under its id and version, so an update builds a new shape and
 // the bodies using the mesh pick it up; prune_procedural_shapes() drops the ones nobody can ask for any more.
 std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh,
-                                                       std::string& problem) {
+                                                       float meshError, std::string& problem) {
     if (shapesLimitsGen_ != world.import_limits_generation()) {
         // The project's importLimits changed: the shapes read from a file were made under the old ones (a procedural mesh does not depend
         // on them), so they are made again, and a model over the new limits is refused.
@@ -359,7 +363,12 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
         shapesLimitsGen_ = world.import_limits_generation();
     }
     std::string key = std::string(bvh ? "M:" : "H:") + mesh_key(mesh);
+    const bool coarse = meshError > 0.0f;  // false for a NaN
     std::shared_ptr<const MeshGeometry> geometry;
+    const auto unused = [&](std::string_view why, std::string_view fix) {
+        FA_WARN("physics", "Collider3D.meshError is not used and '{}' collides with its source mesh: {} {}", mesh, why,
+                fix);
+    };
     if (MeshStore::is_id(mesh)) {
         auto entry = world.meshes().get(mesh);
         if (!entry) {
@@ -368,15 +377,25 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
         }
         key += "@" + std::to_string((*entry)->version);
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
+        if (coarse) unused("a procedural mesh has no mesh clusters.", "Leave meshError at 0.");
         geometry = world.meshes().geometry(mesh);
     } else {
+        if (coarse) key += "!" + std::to_string(std::bit_cast<std::uint32_t>(meshError));
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
-        auto loaded = load_mesh_geometry(mesh, world.import_limits());
-        if (!loaded) {
-            problem = loaded.error().to_string();
-            return nullptr;
+        if (coarse) {
+            if (auto cut = clusters::cluster_geometry(mesh, meshError, world.import_limits()); cut)
+                geometry = cut.value();
+            else
+                unused(cut.error().message + ".", cut.error().hint);
         }
-        geometry = loaded.value();
+        if (!geometry) {
+            auto loaded = load_mesh_geometry(mesh, world.import_limits());
+            if (!loaded) {
+                problem = loaded.error().to_string();
+                return nullptr;
+            }
+            geometry = loaded.value();
+        }
     }
     auto data = make_shape_data(geometry, !bvh, bvh);
     shapes_[key] = data;

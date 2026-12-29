@@ -2703,6 +2703,7 @@ struct Collider3D {
     bool navWalkable = false;    // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
     std::string noCollideGroup;  // colliders with the same non-empty value do not collide with each other
     std::string surface;         // what a wheel meets on it (fa/scene/surface.h); "" = asphalt
+    float meshError = 0.0f;      // convex / mesh of a model: above 0, a coarser cut of its mesh clusters this near to it
 };
 
 // The samples of a heightfield collider (terrain): a Collider3D with shape "heightfield" on the same entity collides with

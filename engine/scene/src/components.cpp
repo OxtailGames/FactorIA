@@ -4757,6 +4757,16 @@ static void register_physics3d(TypeRegistry& r) {
             "made with mesh.create() (the collider is rebuilt whenever the mesh is updated). Use the same value as the "
             "MeshRenderer so the collider matches what is drawn.")
         .field(
+            "meshError", &Collider3D::meshError,
+            "convex / mesh shapes of a .gltf/.glb model: 0 (default) collides with the source mesh. Above 0, with a "
+            "coarser mesh no further than this from it (metres of the model, before Transform scale), cut from its "
+            "mesh clusters: the same bytes on every platform. It needs the model's cluster file, which assets.import "
+            "makes with render.meshClusters true in factoria.json (from 100,000 triangles) or with the import setting "
+            "\"clusters\" \"on\". Without one the source mesh collides and a warning says why. Exports pack the file "
+            "for the models that scenes and prefabs give a meshError; one set only by a script has it in a desktop "
+            "export with render.meshClusters true.")
+        .range(0, 1000)
+        .field(
             "offset", &Collider3D::offset,
             "Shape center offset [x, y, z] from the entity origin, scaled and rotated with the entity (for convex and "
             "mesh: where the model's own origin sits).")

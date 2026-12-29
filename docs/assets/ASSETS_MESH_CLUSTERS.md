@@ -15,7 +15,8 @@ Per project, in `factoria.json`:
 ```
 
 With `meshClusters` on, `assets.import` makes the file of each model that can have one, and an export of a desktop game
-packs it beside the model as `<model>.fclu`. Web and mobile exports leave the files out. Drawing the clusters also needs
+packs it beside the model as `<model>.fclu`. Web and mobile exports leave the files out, except those a collider uses
+("Colliding with a coarser mesh"). Drawing the clusters also needs
 `gpuDriven`, and a GPU with compute shaders and indirect draws (`render.supports meshClusters`). On OpenGL the driver
 must also bind 11 storage buffers in a shader stage (OpenGL 4.3 only promises 8).
 
@@ -31,7 +32,7 @@ Per model, the import setting `clusters` in `assets.json` (an entry's `import`):
 | `clusters` | Meaning |
 |---|---|
 | `"auto"` (default) | A model that can have clusters and has 100,000 triangles or more. |
-| `"on"` | Any model that can have clusters, of more than 128 triangles. `assets.import` makes its file even with `render.meshClusters` off (an export still leaves it out). |
+| `"on"` | Any model that can have clusters, of more than 128 triangles. `assets.import` makes its file even with `render.meshClusters` off (an export then packs it only for a collider that uses it). |
 | `"off"` | Never. |
 
 ```json
@@ -79,6 +80,22 @@ factoria call --project . model.check '{"path":"assets/models/scan.glb"}'
 
 `model.check` also answers `shipped` (whether an export would pack them) and `nextSteps`. An export's report has
 `meshClusters`: one row per packed file with `file`, `bytes`, `triangles`, `clusters`, `levels` and `coarsestTriangles`.
+
+## Colliding with a coarser mesh
+
+A dense model makes a dense mesh or convex collider. `Collider3D.meshError` (metres of the model, before the entity's
+scale; 0, the default, collides with the source mesh) takes instead the cut of the model's clusters that stays that near
+to the source, with no crack between clusters:
+
+```json
+{"Collider3D": {"shape": "mesh", "mesh": "assets/rock.glb", "meshError": 0.05}}
+```
+
+The cut is made on the CPU from the cluster file, so a simulation gives the same result on every platform. It does not
+depend on the camera, `render.meshClusters` drawing or the GPU. When there is no file for the model as it is, the source
+mesh collides and a warning says why. An export packs the file of every model that a scene or a prefab gives a
+`meshError`, web and mobile ones included; a `meshError` that only a script sets has its file in a desktop export with
+`render.meshClusters` on, and nowhere else.
 
 ## The cache
 

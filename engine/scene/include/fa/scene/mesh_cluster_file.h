@@ -65,6 +65,10 @@ std::uint64_t cluster_file_hash(std::span<const std::uint8_t> bytes);
 Result<std::vector<std::uint8_t>> write_cluster_file(const Built& built, const Key& key);
 
 // The header and the tables. `name` is what messages call the file.
+// The clusters of the cut that is within `error` metres of the source: each one whose own error is at most that and
+// whose replacement's is above it. They fit together with no crack.
+std::vector<std::uint32_t> cut_at(const FileInfo& info, float error);
+
 Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, std::string_view name);
 // One page's bytes, read and checked against the directory.
 Result<std::vector<std::uint8_t>> read_cluster_page(const Reader& read, const FileInfo& info, std::uint32_t page,
