@@ -14,13 +14,21 @@
 #include <utility>
 #include <vector>
 
+#include "../../toolui/tests/raster.h"
+#include "../../toolui/tests/widgets_test_support.h"
 #include "editor_internal.h"
 #include "fa/authoring/authoring.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
+#include "fa/toolui/paint.h"
+#include "fa/toolui/registry.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
+#include "project_scene.h"
+#include "scene_overlay.h"
+#include "scene_shapes.h"
+#include "shell.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -43,7 +51,7 @@ struct SceneRig {
 
     // `files`: {path in the project, text}, written before the editor looks.
     explicit SceneRig(int count, const std::vector<std::pair<std::string, std::string>>& files = {},
-                      bool trusted = true) {
+                      bool trusted = true, const std::string& extra = "") {
         dir = stdfs::temp_directory_path() / ("fa_scene_" + std::to_string(std::random_device{}()));
         stdfs::remove_all(dir);
         put_file(
@@ -54,7 +62,7 @@ struct SceneRig {
         for (int i = 0; i < count; ++i)
             scene += R"(,{"id":"e)" + std::to_string(i) + R"(","components":{"Transform":{"position":[)" +
                      std::to_string(i % 20) + "," + std::to_string(i / 20) + R"(,0]},"MeshRenderer":{}}})";
-        put_file(dir / "scenes/main.scene.json", scene + "]}");
+        put_file(dir / "scenes/main.scene.json", scene + extra + "]}");
         for (const auto& [path, text] : files) put_file(dir / path, text);
         ed = std::make_unique<Editor>(EditorOptions{});
         ed->autotest_ = true;  // the layout file stays inside the project
@@ -93,7 +101,7 @@ struct SceneRig {
         ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
         ++ed->uiFrame_;
         ed->view_camera_sync();
-        ed->engine_->render_now();
+        ed->engine_->redraw(1);  // as the window does: a moved camera is a new picture
         const auto from = std::chrono::steady_clock::now();
         auto flags = ed->panel_flags();
         ed->shell_->sync(flags);
@@ -119,6 +127,77 @@ struct SceneRig {
         }
         for (int i = 0; i < 4; ++i) frame();
     }
+    // As the editor's window hands an event over.
+    void send(const InputEvent& e) {
+        const Routed to = ed->shell_->router().route(ed->shell_->ui(), e, PanelSide{});
+        if (to.toPanels) ed->sceneInput_.push(e, 1.0f);
+    }
+    void press(Vec2 at, std::uint8_t mods = 0) {
+        send(InputEvent::move(at.x, at.y, 0.0, mods));
+        frame();
+        send(InputEvent::down(at.x, at.y, 0.0, toolui::PointerButton::Primary, mods));
+        frame();
+    }
+    void move_to(Vec2 at, std::uint8_t mods = 0) {
+        send(InputEvent::move(at.x, at.y, 0.0, mods));
+        frame();
+    }
+    void release(Vec2 at, std::uint8_t mods = 0) {
+        send(InputEvent::up(at.x, at.y, 0.0, toolui::PointerButton::Primary, mods));
+        frame();
+        settle();
+    }
+    void key(toolui::UiKey k, std::uint8_t mods = 0) {
+        send(InputEvent::key_down(k, mods));
+        frame();
+        send(InputEvent::key_up(k, mods));
+        frame();
+    }
+    // The item of the scene's list whose id has `part`, null: none.
+    Json item(const std::string& part) const {
+        std::vector<Json> open{toolui::registry_json(ed->shell_->ui())};
+        while (!open.empty()) {
+            const Json at = std::move(open.back());
+            open.pop_back();
+            if (at.is_object()) {
+                const auto id = at.find("id");
+                if (id != at.end() && id->is_string() && id->get<std::string>().find(part) != std::string::npos)
+                    return at;
+            }
+            if (at.is_structured())
+                for (const Json& child : at) open.push_back(child);
+        }
+        return nullptr;
+    }
+    // The middle of an item, in the window's points.
+    Vec2 middle(const std::string& part) const {
+        const Json found = item(part);
+        REQUIRE_MESSAGE(found.is_object(), "no item " << part);
+        const Json& r = found["rect"];
+        return {r[0].get<float>() + r[2].get<float>() * 0.5f, r[1].get<float>() + r[3].get<float>() * 0.5f};
+    }
+    // Looks down at the lamp from a little above.
+    void look_at_lamp(float pitch = -40.0f) {
+        ed->viewCam_.free = ed->viewCam_.placed = true;
+        ed->viewCam_.camera.orthographic = false;
+        ed->viewCam_.camera.pivot = {2.0, 0.0, 0.0};
+        ed->viewCam_.camera.yaw = 0.0f;
+        ed->viewCam_.camera.pitch = pitch;
+        ed->viewCam_.camera.distance = 20.0;
+        ++ed->viewCam_.cut;
+        settle();
+    }
+    float range(const char* id = "lamp") {
+        World& world = ed->engine_->world();
+        const Light* light = world.get<Light>(world.find_by_id(id));
+        REQUIRE(light);
+        return light->range;
+    }
+    ProjectScene& scene() { return ed->projectWindows_->scene(); }
+    std::string label(const char* file) {
+        const SceneDrawing* d = scene().drawing(file);
+        return d && !d->labels.empty() ? d->labels.front().text : std::string();
+    }
     // The free camera, turned `degrees` around what it looks at.
     void orbit(float degrees) {
         ed->viewCam_.free = ed->viewCam_.placed = true;
@@ -133,7 +212,429 @@ double median_of(std::vector<double> v) {
     return v.empty() ? 0.0 : v[v.size() / 2];
 }
 
+constexpr const char* kLamp =
+    R"(,{"id":"lamp","components":{"Transform":{"position":[2,0,0]},"Light":{"type":"point","range":3}}})";
+
+constexpr const char* kReach = R"js(
+let drawn = 0;
+export default {
+  title: { en: "Reach", es: "Alcance" },
+  for: "Light",
+  draw(ctx) {
+    drawn++;
+    const r = ctx.values.range;
+    return [
+      { kind: "circle", at: [0, 0, 0], radius: r, normal: [0, 0, 1] },
+      { kind: "text", at: [0, 1, 0], text: String(drawn) },
+      { kind: "handle", id: "range", at: [r, 0, 0], axis: "x", on: "move" },
+    ];
+  },
+  on: {
+    move(drag, ctx) {
+      ctx.set("range", Math.round(Math.abs(drag.local[0]) * 100) / 100, { id: drag.of });
+    },
+  },
+};
+)js";
+
+constexpr const char* kScatter = R"js(
+export default {
+  title: "Scatter",
+  for: "Light",
+  brush: { radius: 1, spacing: 0.5, on: "plane" },
+  on: {
+    stroke(ctx, dabs) {
+      ctx.set("range", ctx.values.range + dabs.length);
+    },
+  },
+};
+)js";
+
+// A canvas the shapes are painted into, read back pixel by pixel: 400 x 300, a unit of the world is 100 of them.
+struct Picture {
+    std::shared_ptr<toolui::Canvas> canvas = std::make_shared<toolui::Canvas>();
+    toolui_test::Stage stage{[this](toolui::Ui& ui) {
+        toolui::NodeDesc node = toolui_test::box(400.0f, 300.0f);
+        node.canvas = canvas;
+        ui.leaf("scene", node);
+    }};
+    toolui::IconAtlas icons;
+    render::UiGlyphAtlas glyphs;
+    std::vector<render::UiGlyphQuad> scratch;
+    toolui::DrawList list;
+
+    // The most light within two pixels of (x, y) once `json` is drawn, seen by `camera`.
+    toolui_test::Canvas draw(const Json& json, const SceneProjector& camera, bool flat) {
+        icons.attach(5);
+        SceneShapeBudget budget;
+        SceneSpace space;
+        space.flat = flat;
+        SceneDrawing drawing;
+        const std::string problem = resolve_scene_shapes(json, space, budget, drawing);
+        REQUIRE_MESSAGE(problem.empty(), problem);
+        SceneOverlay overlay;
+        overlay.begin(*canvas, &stage.ui, {}, {400.0f, 300.0f}, 1.0f);
+        paint_scene_drawing(drawing, camera, stage.ui.theme(), overlay);
+        stage.frame();
+        glyphs.begin_frame();
+        icons.begin_frame();
+        list.begin({stage.width, stage.height, stage.scale}, icons.white());
+        toolui::paint(stage.ui, list, icons, glyphs, scratch);
+        return toolui_test::raster(list.frame());
+    }
+};
+
+// The brightest pixel within `reach` of (x, y).
+float lit(const toolui_test::Canvas& c, int x, int y, int reach = 2) {
+    float most = 0.0f;
+    for (int j = y - reach; j <= y + reach; ++j)
+        for (int i = x - reach; i <= x + reach; ++i)
+            if (i >= 0 && j >= 0 && i < c.width && j < c.height)
+                most = std::max({most, c.red(i, j), c.green(i, j), c.blue(i, j)});
+    return most;
+}
+
 }  // namespace
+
+TEST_CASE("project scene: each shape, in a 2D view and in a 3D one, by the pixels of the canvas") {
+    SceneProjector front{Mat4::identity(), {200.0f, 150.0f}, {100.0f, 100.0f}};
+    SceneProjector top = front;
+    top.viewProj = Mat4::rotate_x_deg(90.0f);  // (x, y, z) seen from above: z goes down the picture
+    struct Case {
+        const char* json;
+        bool flat;
+        Vec2 on, off;  // a pixel the shape lights and one it does not
+    };
+    const Case cases[] = {
+        {R"([{"kind":"line","from":[-1,0.5],"to":[1,0.5]}])", true, {200, 100}, {200, 150}},
+        {R"([{"kind":"polyline","points":[[-1,-0.5],[0,-0.8],[1,-0.5]]}])", true, {200, 230}, {200, 180}},
+        {R"([{"kind":"circle","at":[0,0],"radius":1}])", true, {300, 150}, {200, 150}},
+        {R"([{"kind":"arc","at":[0,0],"radius":1,"from":0,"to":90}])", true, {271, 79}, {129, 221}},
+        {R"([{"kind":"disc","at":[0,0],"radius":1}])", true, {200, 150}, {320, 30}},
+        {R"([{"kind":"rect","at":[0,0],"size":[1,0.6]}])", true, {250, 150}, {200, 150}},
+        {R"([{"kind":"box","at":[0,0],"size":[1,0.6,0.4]}])", true, {200, 120}, {200, 150}},
+        {R"([{"kind":"sphere","at":[0,0],"radius":1}])", true, {200, 50}, {200, 150}},
+        {R"([{"kind":"cone","at":[0,0],"direction":[1,0],"angle":90,"length":1}])", true, {235, 115}, {150, 150}},
+        {R"([{"kind":"circle","at":[0,0,0],"radius":1}])", false, {200, 250}, {200, 150}},
+        {R"([{"kind":"disc","at":[0,0,0],"radius":1}])", false, {200, 220}, {320, 30}},
+        {R"([{"kind":"arc","at":[0,0,0],"radius":1,"normal":[0,0,1],"from":0,"to":180}])", false, {300, 150},
+         {200, 250}},
+        {R"([{"kind":"box","at":[0,0,0],"size":[1,0.6,0.4]}])", false, {200, 170}, {200, 150}},
+        {R"([{"kind":"sphere","at":[0,0,0],"radius":1}])", false, {200, 250}, {240, 190}},
+        {R"([{"kind":"rect","at":[0,0,0],"size":[1,0.6],"fill":"ok"}])", false, {200, 150}, {200, 250}},
+        {R"([{"kind":"cone","at":[0,0,0],"direction":[0,0,1],"angle":90,"length":1}])", false, {235, 185}, {200, 120}},
+        {R"([{"kind":"text","at":[0,0],"text":"HHHH"}])", true, {205, 150}, {100, 50}},
+        {R"([{"kind":"icon","at":[0,0],"icon":"play","size":32}])", true, {200, 150}, {100, 50}},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.json);
+        CAPTURE(c.flat);
+        Picture picture;
+        const toolui_test::Canvas pixels = picture.draw(Json::parse(c.json), c.flat ? front : top, c.flat);
+        const bool letters = std::string_view(c.json).find("\"text\"") != std::string_view::npos;
+        CHECK(lit(pixels, int(c.on.x), int(c.on.y), letters ? 12 : 2) > 0.1f);
+        CHECK(lit(pixels, int(c.off.x), int(c.off.y)) < 0.05f);
+    }
+}
+
+TEST_CASE("project scene: a wrong shape says which and why, and the limits leave the rest out") {
+    SceneShapeBudget budget;
+    SceneSpace space;
+    SceneDrawing out;
+    const auto wrong = [&](const char* json) {
+        budget = {};
+        return resolve_scene_shapes(Json::parse(json), space, budget, out);
+    };
+    CHECK(wrong(R"({"kind":"line"})").find("a list of shapes") != std::string::npos);
+    CHECK(wrong(R"([{"kind":"circel"}])").find("circle") != std::string::npos);
+    CHECK(wrong(R"([{"kind":"circle","at":[0,0],"radious":1}])").find("draw(ctx)[0]") != std::string::npos);
+    CHECK(wrong(R"([{"kind":"line","from":[0,0],"to":[1,0],"of":"nobody"}])").find("nobody") != std::string::npos);
+    CHECK_FALSE(wrong(R"([{"kind":"handle","id":"a","at":[0,0]},{"kind":"handle","id":"a","at":[1,0]}])").empty());
+    CHECK(out.handles.empty());  // nothing of a wrong list is kept
+
+    Json many = Json::array();
+    for (int i = 0; i < kSceneShapesPerFile + 25; ++i)
+        many.push_back({{"kind", "line"}, {"from", {0, 0}}, {"to", {1, 0}}});
+    budget = {};
+    CHECK(resolve_scene_shapes(many, space, budget, out).empty());
+    CHECK(out.shapes == kSceneShapesPerFile);
+    CHECK(out.leftOut == 25);
+}
+
+TEST_CASE("project scene: a drawing follows the selection and its values, and a camera move asks the file nothing") {
+    SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
+    rig.look_at_lamp();
+    CHECK(rig.scene().drawing("scene/reach") == nullptr);  // nothing it is for is selected
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    REQUIRE(rig.label("scene/reach") == "1");
+    REQUIRE(rig.scene().drawing("scene/reach")->handles.size() == 1);
+    CHECK(rig.scene().drawing("scene/reach")->handles[0].at.x == doctest::Approx(5.0f));
+    CHECK(rig.item("/handle:reach:range@lamp").is_object());
+    // The file is not a JS tool of the project.
+    for (const CommandInfo* command : rig.ed->engine_->commands().list())
+        CHECK(command->name.find("reach") == std::string::npos);
+
+    const int resolves = rig.scene().resolves(), pictures = rig.scene().pictures();
+    for (int i = 0; i < 20; ++i) {
+        rig.ed->viewCam_.camera.yaw += 2.0f;
+        rig.frame();
+    }
+    CHECK(rig.scene().resolves() == resolves);
+    CHECK(rig.scene().pictures() >= pictures + 19);
+    CHECK(rig.label("scene/reach") == "1");
+
+    // A still view: nothing is projected again and nothing asks for a frame.
+    rig.settle();
+    const int still = rig.scene().pictures();
+    for (int i = 0; i < 10; ++i) rig.frame();
+    CHECK(rig.scene().pictures() == still);
+    // Only the editor's own look at the project's files (with no watcher, as here) still asks.
+    const char* asker = rig.ed->wakes_.next().second;
+    CHECK((asker == nullptr || std::string(asker) == "files"));
+
+    // A value changed elsewhere: asked once more.
+    World& world = rig.ed->engine_->world();
+    world.get<Light>(world.find_by_id("lamp"))->range = 1.0f;
+    world.bump_revision(world.find_by_id("lamp"));
+    rig.settle();
+    CHECK(rig.label("scene/reach") == "2");
+    CHECK(rig.scene().drawing("scene/reach")->handles[0].at.x == doctest::Approx(3.0f));
+
+    rig.ed->select_ids({}, "");
+    rig.settle();
+    CHECK(rig.scene().drawing("scene/reach") == nullptr);
+    CHECK_FALSE(rig.item("/handle:reach").is_object());
+}
+
+TEST_CASE("project scene: a handle is dragged, snaps as the move gizmo, is one step of Undo, and Esc puts back") {
+    SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    const std::size_t steps = rig.ed->undo_.size();
+    const Vec2 at = rig.middle("/handle:reach:range@lamp");
+
+    rig.press(at);
+    CHECK(rig.scene().holding());
+    for (int i = 1; i <= 6; ++i) rig.move_to({at.x + 12.0f * float(i), at.y});
+    rig.release({at.x + 72.0f, at.y});
+    const float grown = rig.range();
+    CHECK(grown > 3.2f);
+    CHECK(rig.ed->undo_.size() == steps + 1);
+    CHECK(rig.ed->selection().primary() == "lamp");  // the handle won over picking
+    // The keyboard goes to the scene after the click, without set_focus: its keys reach the editor.
+    rig.send(InputEvent::key_down(toolui::UiKey::Z, toolui::mods::kCtrl));
+    rig.frame();
+    CHECK(rig.ed->sceneInput_.pressed(toolui::UiKey::Z));
+    rig.send(InputEvent::key_up(toolui::UiKey::Z, toolui::mods::kCtrl));
+    rig.frame();
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.range() == 3.0f);
+    CHECK(rig.ed->undo_.size() == steps);
+
+    // Ctrl (Cmd on a Mac) snaps to the grid of the move gizmo.
+    constexpr std::uint8_t kCommand = toolui::mods::kCtrl | toolui::mods::kSuper;
+    const Vec2 again = rig.middle("/handle:reach:range@lamp");
+    rig.press(again);
+    rig.move_to({again.x + 40.0f, again.y}, kCommand);
+    rig.move_to({again.x + 63.0f, again.y}, kCommand);
+    rig.release({again.x + 63.0f, again.y}, kCommand);
+    const float snapped = rig.range();
+    CHECK(snapped > 3.0f);
+    CHECK(std::abs(snapped * 4.0f - std::round(snapped * 4.0f)) < 1e-4f);  // 0.25, at whole x of the lamp
+
+    // Esc in the middle: what was there, and no step.
+    const std::size_t before = rig.ed->undo_.size();
+    const Vec2 third = rig.middle("/handle:reach:range@lamp");
+    rig.press(third);
+    rig.move_to({third.x + 90.0f, third.y});
+    rig.settle();
+    CHECK(rig.range() != snapped);
+    rig.key(toolui::UiKey::Escape);
+    rig.release({third.x + 90.0f, third.y});
+    CHECK(rig.range() == snapped);
+    CHECK(rig.ed->undo_.size() == before);
+
+    // The press, the move and the release inside one frame.
+    const Vec2 quick = rig.middle("/handle:reach:range@lamp");
+    rig.move_to(quick);
+    rig.send(InputEvent::down(quick.x, quick.y));
+    rig.send(InputEvent::up(quick.x, quick.y));
+    rig.frame();
+    rig.settle();
+    CHECK_FALSE(rig.scene().holding());
+    CHECK(rig.range() == snapped);  // a click moves nothing
+    CHECK(rig.ed->selection().primary() == "lamp");
+}
+
+TEST_CASE("project scene: a brush is armed like the editor's tools, and a stroke is one step of Undo") {
+    SceneRig rig(3, {{"tools/scene/scatter.js", kScatter}}, true, kLamp);
+    rig.look_at_lamp();
+    CHECK(rig.scene().tools().empty());  // what it is for is not selected
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    REQUIRE(rig.scene().tools().size() == 1);
+    CHECK(rig.scene().tools()[0].title == "Scatter");
+    rig.scene().arm("scene/scatter");
+    rig.settle();
+    CHECK(rig.scene().armed());
+    const Vec2 at = rig.middle("/brush:scatter");
+    const std::size_t steps = rig.ed->undo_.size();
+
+    const auto stroke = [&](float from) {
+        rig.press({at.x + from, at.y});
+        for (int i = 1; i <= 5; ++i) rig.move_to({at.x + from + 30.0f * float(i), at.y});
+        rig.release({at.x + from + 150.0f, at.y});
+    };
+    stroke(-150.0f);
+    const float one = rig.range();
+    CHECK(one > 4.0f);
+    CHECK(rig.ed->undo_.size() == steps + 1);
+    stroke(0.0f);
+    const float two = rig.range();
+    CHECK(two > one);
+    CHECK(rig.ed->undo_.size() == steps + 2);
+    CHECK(rig.ed->selection().primary() == "lamp");  // a press of the brush picks nothing
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.range() == one);
+
+    // Esc in the middle of a stroke puts back; a second Esc puts the brush down.
+    rig.press(at);
+    rig.move_to({at.x + 120.0f, at.y});
+    rig.settle();
+    rig.key(toolui::UiKey::Escape);
+    rig.release({at.x + 120.0f, at.y});
+    CHECK(rig.range() == one);
+    CHECK(rig.scene().armed());
+    rig.key(toolui::UiKey::Escape);
+    CHECK_FALSE(rig.scene().armed());
+
+    // [ and ] size the ring; the same button puts it down.
+    rig.scene().arm("scene/scatter");
+    rig.settle();
+    rig.scene().arm("scene/scatter");
+    CHECK_FALSE(rig.scene().armed());
+}
+
+TEST_CASE("project scene: an agent moves a handle and paints with a brush by the ids of the list") {
+    SceneRig rig(3, {{"tools/scene/reach.js", kReach}, {"tools/scene/scatter.js", kScatter}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    const Json handle = rig.item("/handle:reach:range@lamp");
+    REQUIRE(handle.is_object());
+    CHECK(handle["value"] == Json::array({5.0, 0.0, 0.0}));
+    const std::size_t steps = rig.ed->undo_.size();
+    const std::string id = handle["id"];
+    auto set = toolui::registry_set(rig.ed->shell_->ui(), id, Json::array({8, 0, 0}));
+    REQUIRE_MESSAGE(set.ok(), set.error().message);
+    rig.settle();
+    CHECK(rig.range() == 6.0f);
+    CHECK(rig.ed->undo_.size() == steps + 1);
+    // A distance along the axis.
+    REQUIRE(toolui::registry_set(rig.ed->shell_->ui(), id, 2.0).ok());
+    rig.settle();
+    CHECK(rig.range() == 2.0f);
+    const auto bad = toolui::registry_set(rig.ed->shell_->ui(), id, "far away");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("distance") != std::string::npos);
+
+    rig.scene().arm("scene/scatter");
+    rig.settle();
+    const Json brush = rig.item("/brush:scatter");
+    REQUIRE(brush.is_object());
+    REQUIRE(toolui::registry_set(rig.ed->shell_->ui(), brush["id"].get<std::string>(),
+                                 Json::parse("[[0,0,0],[1,0,0],[2,0,0]]"))
+                .ok());
+    rig.settle();
+    CHECK(rig.range() == 5.0f);
+}
+
+TEST_CASE("project scene: a file that fails, or a project nobody trusted, draws nothing and says so") {
+    constexpr const char* kBroken = R"js(
+export default {
+  for: "Light",
+  draw(ctx) { if (ctx.values.range > 2) throw new Error("boom"); return []; },
+};
+)js";
+    {
+        SceneRig rig(3, {{"tools/scene/broken.js", kBroken}}, true, kLamp);
+        rig.look_at_lamp();
+        rig.ed->select_ids({"lamp"}, "lamp");
+        rig.settle();
+        CHECK(rig.scene().hint().find("tools/scene/broken.js stopped") != std::string::npos);
+        CHECK_FALSE(rig.scene().holding());
+    }
+    {
+        SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, false, kLamp);
+        rig.look_at_lamp();
+        rig.ed->select_ids({"lamp"}, "lamp");
+        rig.settle();
+        CHECK(rig.scene().drawing("scene/reach") == nullptr);
+        CHECK(rig.scene().hint().find("not trusted") != std::string::npos);
+    }
+}
+
+TEST_CASE("project scene: a file saved in the middle of a drag, and the view's menu") {
+    SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    const Vec2 at = rig.middle("/handle:reach:range@lamp");
+    rig.press(at);
+    rig.move_to({at.x + 40.0f, at.y});
+    std::string next = kReach;
+    next.replace(next.find("String(drawn)"), std::string("String(drawn)").size(), "\"new\"");
+    put_file(rig.dir / "tools/scene/reach.js", next);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    float x = 40.0f;
+    while (rig.label("scene/reach") != "new" && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        rig.ed->time_ += 0.5;  // the editor looks at the folder now and then
+        rig.move_to({at.x + (x = x == 40.0f ? 60.0f : 40.0f), at.y});
+    }
+    rig.release({at.x + x, at.y});
+    CHECK_FALSE(rig.scene().holding());
+    CHECK(rig.label("scene/reach") == "new");
+
+    // Off from the view's menu: nothing drawn, no handle; kept for the person.
+    rig.scene().show("scene/reach", false);
+    rig.settle();
+    CHECK(rig.scene().drawing("scene/reach") == nullptr);
+    CHECK_FALSE(rig.item("/handle:reach").is_object());
+    REQUIRE(rig.scene().entries().size() == 1);
+    CHECK_FALSE(rig.scene().entries()[0].on);
+    CHECK(rig.scene().entries()[0].title == "Reach");
+    rig.scene().show("scene/reach", true);
+    rig.scene().show_all(false);
+    rig.settle();
+    CHECK(rig.scene().drawing("scene/reach") == nullptr);
+    rig.scene().show_all(true);
+    rig.settle();
+    CHECK(rig.scene().drawing("scene/reach") != nullptr);
+}
+
+TEST_CASE("project scene: the game's picture is the same with a project's drawings and without") {
+    SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    const auto shot = [&] {
+        rig.settle();
+        const CommandResult r = rig.ed->engine_->commands().call("game.screenshot", Json::object());
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        Json out = r.result;
+        out.erase("path");
+        return out.dump();
+    };
+    const std::string with = shot();
+    REQUIRE(rig.scene().drawing("scene/reach") != nullptr);
+    rig.scene().show_all(false);
+    const std::string without = shot();
+    CHECK(with == without);
+}
 
 TEST_CASE("project scene: the cost of the scene view with no project file") {
     SceneRig rig(200);
