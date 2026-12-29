@@ -254,9 +254,12 @@ dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_l
   pixel error or alpha to coverage changed, every page of the view is drawn again.
 - **Swaying records** are counted in cells of 8 m of ground, so their cost follows the area, not their number. While
   `vegetationQuality` is not off, every frame dirties the pages under the cells within 100 m of the camera
-  (`GpuScene::kSwayRedrawDistance`); farther plants keep the shadow of the shape they were drawn with. A plant that does
-  not sway (no strength and no wind, or a frequency of 0 with a steady wind) dirties nothing. The CPU path redraws every
-  mesh with a wind channel every frame, whatever its wind.
+  (`GpuScene::kSwayRedrawDistance`); farther plants keep the shadow of the shape they were drawn with. An orthographic
+  camera may stand anywhere along its axis, so its cells are those its picture covers: within the view's half diagonal
+  of the axis, and at most 100 m from it. A plant that does not sway (no strength and no wind, or a frequency of 0 with
+  a steady wind) dirties nothing. A change of the scene's wind logs the boxes of the records it moves, before and after,
+  and counts the cells anew; static geometry keeps its pages. The CPU path redraws every mesh with a wind channel every
+  frame, whatever its wind.
 
 - **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
   `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler

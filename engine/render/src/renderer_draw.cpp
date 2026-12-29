@@ -446,6 +446,9 @@ struct Renderer::Impl::DrawContext {
     render::GpuScene::Job* gpuJob = nullptr;
     // The culling view of the camera's list: what the prepass and the main pass draw differ with the depth pyramid.
     std::uint32_t gpuView = 0;
+    // The Foliage the GPU scene draws for this camera (renderer_foliage.h), and the instances its density keeps.
+    render::GpuPlantView plants;
+    int plantsKept = 0;
     std::vector<Mat4> mainMats, shadowMats;
     std::vector<float> mainExtraData,
         shadowExtraData;  // the per-instance params of the batches that have them (MeshBatch::mainExtra)
@@ -2383,8 +2386,17 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         fv.device = &gpu.device();
         fv.impostorDraws = &ctx.impostorDraws;
         fv.impostorCamera = ImpostorCamera{fr.cam.position, fr.cam.right, fr.cam.up, fr.linear};
+        // Records of the GPU scene, where it draws this camera: no capture (its lists are shared), no rays (they would not reach the
+        // plants), and a device whose indirect draws can start at any row (the fade steps).
+        if (render::GpuScene* records = renderScene.gpu_scene(); records && fr.wantWorld && !fr.lodFollowMain &&
+                                                                 !assets->accel_input() && !soft_traces(world) &&
+                                                                 gpu.device().features().drawIndirectFirstInstance) {
+            fv.records = records;
+            fv.plants = &ctx.plants;
+        }
         const FoliageRenderer::Counts fc = foliage.gather(fv, meshes, meshBlended);
         stats.foliageInstancesCulled += fc.culled;
+        ctx.plantsKept = fc.records;
     }
     // The layers of the Shells components (renderer_shells.h): copies of the entities' items, after the culling that decided what is visible.
     if (world.any<Shells>() || shells.size() != 0) {
@@ -3607,7 +3619,9 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
         if (render::GpuScene* records = renderScene.gpu_scene(); records && ctx.fr.wantWorld) {
             const render::GpuRayLens lens{ctx.fr.cam.position,
                                           qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f,
-                                          {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH}};
+                                          {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH},
+                                          ctx.fr.cam.forward,
+                                          float(ctx.camPx.w) / float(std::max(ctx.camPx.h, 1))};
             gpuAll = !records->page_changes(vsm->views[std::size_t(ctx.vsmJob->view)].gpuSync, lens, ctx.camPx.h,
                                             gpu.scene_a2c(false), gpuBoxes,
                                             quality.vegetationQuality != VegetationQuality::Off);
@@ -3664,8 +3678,11 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             list->end());
     }
     if (ctx.collectPrev) fill_prev_models(ctx);
+    // Near to far only reorders what is drawn; a retro look or pixel art keeps the order it had.
+    const bool nearToFar = !ctx.retroScene.any() && scaleMode != ScaleMode::PixelPerfect;
+    const render::NearFirst nearFirst{ctx.fr.cam.position, ctx.fr.cam.forward};
     build_batches(opaque, true, opaqueBatches, mainMats, shadowMats, &ctx.shadowRuns,
-                  ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows);
+                  ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows, nearToFar ? &nearFirst : nullptr);
     build_batches(blended, false, blendedBatches, mainMats, shadowMats, &ctx.shadowRuns);
     ctx.mainExtraData.clear();
     ctx.shadowExtraData.clear();
@@ -3722,6 +3739,9 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     }
     const Camera* camera = ctx.fr.cam.entity != kNullEntity ? ctx.world.get<Camera>(ctx.fr.cam.entity) : nullptr;
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
+    cc.forward = ctx.fr.cam.forward;
+    cc.nearFirst = nearToFar;
+    if (ctx.plantsKept) cc.plants = &ctx.plants;
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
     const bool pyramid = ctx.hiz != nullptr;
@@ -3757,6 +3777,11 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     stats.shadowCasters += int(counted.casters);
     stats.meshes += int(counted.visible);
     stats.triangles += int(std::min<std::uint64_t>(counted.triangles, std::uint64_t(1) << 30));
+    if (ctx.plantsKept) {  // the Foliage drawn from records
+        const int drawn = std::min(int(counted.plants), ctx.plantsKept);
+        stats.foliageInstances += drawn;
+        stats.foliageInstancesCulled += ctx.plantsKept - drawn;
+    }
     stats.clusterInstances = int(counted.clusterInstances);
     stats.clusterFallbacks = int(counted.clusterFallbacks);
     stats.clustersTested = static_cast<long long>(counted.clustersTested);
@@ -9191,7 +9216,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                     stats.terrainTiles += int(batch.mainCount);
                     stats.terrainTriangles += kTerrainTrianglesPerNode * int(batch.mainCount);
                     ++stats.meshBatches;
-                } else if (mi.foliage) {  // its instances are not meshes of the scene
+                } else if (mi.foliage && !batch.gpu) {  // its instances are not meshes of the scene
                     stats.foliageInstances += int(batch.mainCount);
                     ++stats.meshBatches;
                 } else if (mi.shell) {  // its layers are not meshes of the scene either (renderer_shells.h)
