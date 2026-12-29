@@ -148,6 +148,7 @@ Result<void> WorldMapJob::rebuild_region(const WorldGrid& elevation, WorldRect c
 }
 
 void WorldMapJob::submit(const WorldGrid& elevation, WorldRect changed) {
+    if (copyLost_.exchange(false)) fedW_ = fedH_ = 0;
     if (elevation.w != fedW_ || elevation.h != fedH_) changed = {0, 0, elevation.w, elevation.h};
     fedW_ = elevation.w;
     fedH_ = elevation.h;
@@ -236,6 +237,7 @@ void WorldMapJob::run() {
             }
         } catch (const std::bad_alloc&) {
             painted_ = {};  // every tile of the plan says so
+            copyLost_.store(true);
         }
         std::size_t done = 0;
         // A whole map in several bands is one result: the bands are joined here, and nothing is published when a newer change or

@@ -487,6 +487,8 @@ void Editor::declare_world_map_file(toolui::Ui& ui, InspectorHost& host) {
         toolui::DropDownProps p;
         p.name = "editor.worldmap.maps"_k;
         p.tooltip = "editor.worldmap.mapsTip"_k;
+        if (!projBrowser_.scanned || projBrowser_.stale)
+            projBrowser_.wanted = true;  // also with the Project panel hidden
         // Looked for when the list of files is another, not in every build (a brush dragged builds in every frame).
         if (W.mapsOf != projBrowser_.revision + 1) {
             W.mapsOf = projBrowser_.revision + 1;

@@ -636,8 +636,8 @@ void Editor::on_cleanup() {
     queue_.close();
     deviceConsole_.cancel();
     wall_release_textures();
-    release_held_textures();
     drop_shell();
+    release_painter_pictures();
     if (uiUp_) {
         ui::shutdown();
         uiUp_ = false;
@@ -767,7 +767,6 @@ bool Editor::boot(const std::string& dirIn) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
-        free_retired_textures(true);
         image_release_textures();
         vector_release_textures();
         voxel_release_textures();
@@ -782,7 +781,8 @@ bool Editor::boot(const std::string& dirIn) {
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
         reset_review_state();  // the review sheets' reader and its sheet of seeds stop; its pictures are freed
         music_release();
-        drop_shell();  // its pictures belong to the painter that goes
+        drop_shell();                // its pictures belong to the painter that goes
+        release_painter_pictures();  // last: what is let go of above only waits in the list of the retired ones
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -791,6 +791,7 @@ bool Editor::boot(const std::string& dirIn) {
         engine_.reset();
     } else {
         drop_shell();
+        release_painter_pictures();
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -799,6 +800,9 @@ bool Editor::boot(const std::string& dirIn) {
     }
     gfxUp_ = false;
     forget_project();
+    // A picture let go of only now died with its painter. The next one gives the same numbers again: freeing it later would
+    // take away a picture of the project that opens.
+    retiredTextures_.clear();
 
     if (!dir.empty()) {
         auto ps = load_project(dir);

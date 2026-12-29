@@ -404,6 +404,53 @@ TEST_CASE("world map section: the maps of the project are looked for when the li
     CHECK(rig.map().mapsFound == found + 1);
     REQUIRE(rig.map().maps.size() >= 1);
     CHECK(rig.map().maps.back().key == file.path);
+
+    // A map renamed with the Project panel out of sight: the section asks for the list itself.
+    rig.ed->projBrowser_.stale = true;
+    rig.ed->projBrowser_.wanted = false;
+    rig.ui().invalidate();
+    rig.frame();
+    CHECK(rig.ed->projBrowser_.wanted);
+}
+
+TEST_CASE("world map section: a project closed with its map open leaves no picture for the next painter to free") {
+    std::uint32_t last = 0;
+    std::set<std::uint32_t> alive;
+    struct Painterless {
+        ~Painterless() { ui::set_test_textures({}, {}); }
+    } painterless;
+    const auto make = [&](std::uint32_t& image, std::uint32_t& view) {
+        image = view = ++last;
+        alive.insert(view);
+        return true;
+    };
+    const auto destroy = [&](std::uint32_t, std::uint32_t view) { alive.erase(view); };
+    ui::set_test_textures(make, destroy);
+
+    Rig rig;
+    rig.height = 4200;
+    REQUIRE(rig.ed->open_level_section("worldMap"));
+    rig.create_map();
+    rig.finish();
+    REQUIRE(rig.map().tiles->size() > 0);
+    REQUIRE_FALSE(alive.empty());
+
+    // What boot() does: the shell goes, then every picture while the painter is still there.
+    rig.ed->drop_shell();
+    rig.ed->release_painter_pictures();
+    CHECK(alive.empty());
+    CHECK(rig.ed->retiredTextures_.empty());
+
+    // The next painter gives the same numbers: nothing of the old project frees them.
+    last = 0;
+    std::uint32_t image = 0, view = 0;
+    REQUIRE(ui::make_texture(1, 1, nullptr, image, view));
+    rig.ed->forget_project();
+    for (int i = 0; i < 4; ++i) {
+        ++rig.ed->uiFrame_;
+        rig.ed->free_retired_textures();
+    }
+    CHECK(alive.count(view) == 1);
 }
 
 TEST_CASE("world map tiles: a tile in hand or not yet taken is not made again") {

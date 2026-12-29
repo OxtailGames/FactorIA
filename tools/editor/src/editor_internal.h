@@ -2514,8 +2514,9 @@ public:
     std::unordered_map<std::string, TextureEntry> textures_;
     // Frees retiredTextures_ once this frame's draw list cannot name them; all: now.
     void free_retired_textures(bool all = false);
-    // Lets go of the pictures the Settings window holds and frees what waits: on closing, while the GPU is still up.
-    void release_held_textures();
+    // Before the painter goes (closing, another project), once the shell is dropped: lets go of the pictures that only the
+    // next project or a destructor would, and frees all that waits in retiredTextures_.
+    void release_painter_pictures();
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;
