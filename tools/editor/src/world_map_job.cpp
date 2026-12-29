@@ -224,7 +224,11 @@ void WorldMapJob::run() {
         progress_.store(0.0f);
         try {
             for (const Patch& p : patches) {
-                if (painted_.w != p.w || painted_.h != p.h) painted_ = make_world_grid(p.w, p.h, p.cellSize);
+                if (painted_.w != p.w || painted_.h != p.h) {
+                    // A new copy starts with the top rows of the whole map; any other piece belonged to one that was lost.
+                    if (p.rect.x != 0 || p.rect.y != 0 || p.rect.w != p.w) continue;
+                    painted_ = make_world_grid(p.w, p.h, p.cellSize);
+                }
                 painted_.cellSize = p.cellSize;
                 for (int y = 0; y < p.rect.h; ++y)
                     std::copy_n(p.v.begin() + std::ptrdiff_t(y) * p.rect.w, p.rect.w,
