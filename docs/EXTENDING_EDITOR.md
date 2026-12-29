@@ -231,8 +231,9 @@ no `draw`.
 ### What the person sees
 
 **View > Project drawings** turns each file on and off, or all of them, for you (not for the project). A file that
-throws or runs too long stops, with a line in the scene's hint and in the Log, until it is saved again; a drag it held
-is let go. In a project that is not trusted no scene file runs. Capabilities are those of a control, and a file that
+throws or runs too long stops, with a line in the scene's hint and in the Log; a drag it held is let go. It starts
+again when it is saved, when you turn it off and on in that menu, or after nothing it is for has been selected for half
+a minute. In a project that is not trusted no scene file runs. Capabilities are those of a control, and a file that
 asks for more than an agent gets and was changed since the project was opened waits for **Allow** in that menu, as an
 action does. None of this is in the Game view, in
 `game.screenshot`, `play.snapshot`, thumbnails or an exported game.
