@@ -194,7 +194,7 @@ change, pages left out for the budget (older wants lower or run out). It turns f
 for frames while it is true.
 
 **Devices.** A device that cannot read a buffer back without waiting wants every page. A scene with virtual shadow maps
-or ray tracing keeps the CPU path and draws nothing as clusters, so no cached shadow page holds them.
+keeps the CPU path and draws nothing as clusters, so no cached shadow page holds them.
 
 **What can draw them.** `cluster_storage_bindings` (`render_features.h`) is the storage buffers a shader stage must bind:
 8, and on OpenGL the highest slot the programs name plus one (11), because sokol checks the slot there. The same function
@@ -298,10 +298,36 @@ blocks of 60 frames a path, taken off, on, on, off). The overdraw is the one the
 The CPU cost of the frame grows by 0.1 to 0.5 ms. The GPU memory it takes is 9.3 MB at 1920 x 1080 (the image of ids
 and the tile list).
 
+## Rays
+
+With `meshClusters` on and ray tracing on, a clustered model is traced as a coarse cut of its own clusters, its *ray
+proxy* (`ray_proxy.{h,cpp}`, held by `RtScene`), with or without `gpuDriven`. The cut is read from the pages of the
+file, never from what the GPU holds, so it does not change while pages stream. It is made the first time the model is
+traced, on the thread that collects the ray scene, and is kept until the model is released or the setting changes.
+
+**Which cut.** The smallest error whose cut holds at most `render.meshClusterRayDetail` (0.05) of the source's
+triangles, never under 20,000 (`kRayProxyFloorTriangles`) and never past 0.05 of the model's units of error
+(`kRayProxyMaxError`): a model that cannot be reduced that far within it keeps more triangles. A model of no more
+triangles than the budget is traced whole. The builder keeps the borders of the groups, so a cut has no cracks.
+
+**The proxy** is a `MeshAsset` with vertex and index buffers of its own (positions, normals, tangents, the first UVs,
+colours) and the materials of the model: each material of the file goes to the first part that has it, and the other
+parts of that material are not traced. A hit is shaded as a hit on the model is.
+
+**The whole mesh** is traced with `meshClusterRayDetail` 1, while `render.pathTracer` is on (the reference), for a
+lightmapped instance (a proxy has no second UVs), for skinned, morphed and wind-swayed meshes, for one node of a file
+and for a model with no cluster file that can be read. The software rays' distance fields do not use proxies.
+
+**The contact.** The drawn surface and the proxy may lie apart by the cut's error. Rays that leave a drawn surface start
+`max(0.02 m, min(error, 0.1 m))` off it along its normal (`Renderer::Impl::ray_offset`), the error being the largest of
+the proxies traced, times the instance's largest scale; the offset that grows with view depth is added as before and
+covers the clusters drawn at `meshClusterError` 1. A contact thinner than the offset casts no ray-traced shadow, and a
+`meshClusterError` of several pixels can make a distant surface shadow itself.
+
 ## Not done
 
-There is no mesh shader path and no displacement. Skinned and morphed meshes are not clustered. Collision and ray
-tracing geometry are the model's own.
+There is no mesh shader path and no displacement. Skinned and morphed meshes are not clustered. Collision geometry is
+the model's own.
 
 The fixed count of 384 sequential indices gives no vertex reuse: the vertex stage runs three times a triangle. A
 compacted index buffer written by a kernel reuses a cluster's vertices and was faster in a standalone Metal test, but

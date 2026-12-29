@@ -257,6 +257,11 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
 
 }  // namespace
 
+SubMesh upload_ray_part(gpu::Device& device, const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx,
+                        const char* label) {
+    return upload_submesh(device, v, idx, label, true);
+}
+
 // ---------------------------------------------------------------------------
 // glTF loader: decode_gltf (CPU, any thread) + MeshLoader::upload (GPU, main thread). A load on first use runs both at
 // once; background loading runs the first on a job and the second when the main thread adopts the result.

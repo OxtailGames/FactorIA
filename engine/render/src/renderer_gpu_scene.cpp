@@ -62,8 +62,8 @@ std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x1
 bool mesh_ok(const MeshAsset& mesh, bool ownBuffers) {
     if (mesh.parts.empty() || mesh.hasWind) return false;
     for (const SubMesh& p : mesh.parts)
-        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id || p.blended || p.morph ||
-            p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
+        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id ||
+            p.blended || p.morph || p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
             return false;
     return true;
 }

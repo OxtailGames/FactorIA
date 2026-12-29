@@ -1122,7 +1122,10 @@ public:
     void set_gpu_driven(bool on);
     // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
     // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
-    void set_mesh_clusters(bool on, float pixelError);
+    // "render.meshClusterRayDetail": with it on, ray tracing traces such a model as a cut of its clusters that holds at
+    // most `rayDetail` of its triangles (1: the whole mesh), with or without set_gpu_driven; the path tracer traces the
+    // whole mesh.
+    void set_mesh_clusters(bool on, float pixelError, float rayDetail = 0.05f);
     // factoria.json "render.meshClusterBudget": the GPU memory the clusters of every model share, in MB (16 to 2047;
     // 0, what init() starts at, is 512, or 256 on Android and iOS). The pages of each cluster file come and go within
     // it as the views need them. A lower one holds from the next frame drawn.

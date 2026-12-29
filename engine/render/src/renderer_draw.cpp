@@ -2507,6 +2507,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
+        // The path tracer is the reference: it traces the whole mesh.
+        rtScene.set_ray_detail(ptSettings.enabled ? 1.0f : rayProxyShare, assets->import_limits());
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear, rayRecords.groups, rayRecords.records);
         rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();
@@ -4919,7 +4921,8 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     req.prepass = pp.prepass;
     req.gbufferAlbedo = pp.gbufferAlbedo;
     req.gbufferMaterial = pp.gbufferMaterial;
-    req.user0[0] = 0.02f;  // the shadow ray's offset along the normal, in metres and per metre of view depth
+    req.user0[0] =
+        ray_offset(0.02f);  // the shadow ray's offset along the normal, in metres and per metre of view depth
     req.user0[1] = 0.002f;
     req.user0[2] = 0.03f;  // it stops this short of the light (metres), at most this share of the way
     req.user0[3] = 0.25f;
@@ -8417,8 +8420,8 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     const std::uint64_t sceneKey =
         std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
     softLastUsed = frameSerial;
-    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial,
-                          ctx.softGather > 0, &rayRecords);
+    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial, ctx.softGather > 0,
+                          &rayRecords);
     render::SoftFrame f;
     f.camera = ssao_camera(fr.cam);
     f.view = fr.cam.view;
@@ -9787,6 +9790,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[1] = toLight.y;
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         // user1: the tangent of the sun's angular radius (SceneSettings.skySunSize is its diameter in degrees) and the layout of the image.
         const float sunDeg = ctx.world.settings().skySunSize;
         const float sunDiameter = std::isfinite(sunDeg) ? std::clamp(sunDeg, 0.1f, 10.0f) : 0.53f;
@@ -9878,6 +9882,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = soft ? std::clamp(rtSettings.raysPerPixel, 1, 16) : 1;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         req.user1[1] = soft ? 1.0f : 0.0f;
         req.local = ctx.rtLocal.params;
         req.scene = &rtScene;
@@ -9991,6 +9996,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[1] = toLight.y;
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         req.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
         req.user1[2] = rtScene.stats().tintVolumes > 0 ? 1.0f : 0.0f;  // rays may start inside one
         if (ctx.rtLocal.traced) {
@@ -10095,7 +10101,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
         fill_rt_hit_request(*this, ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
         // user0: the mirror ray's offset along the normal in metres and per metre of view depth, the roughness cutoff, TMax.
-        req.user0[0] = 0.02f;
+        req.user0[0] = ray_offset(0.02f);
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
@@ -10223,7 +10229,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
         fill_rt_hit_request(*this, ctx, req);
-        req.user0[0] = 0.02f;
+        req.user0[0] = ray_offset(0.02f);
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
@@ -10279,7 +10285,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
         // user0: the ray's reach (the SSAO's radius, in metres), the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = aoS.radius;
-        req.user0[1] = 0.02f;
+        req.user0[1] = ray_offset(0.02f);
         req.user0[2] = 0.002f;
         req.user0[3] = 0.0f;
         req.scene = &rtScene;
@@ -10355,7 +10361,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         fill_rt_hit_request(*this, ctx, req);
         // user0: the rays' reach in metres, the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = 1000.0f;
-        req.user0[1] = 0.02f;
+        req.user0[1] = ray_offset(0.02f);
         req.user0[2] = 0.002f;
         req.user0[3] = 0.0f;
         // The tail of a hit: the ready realtime GI grids the lit pass reads (their records are the kernel's rows), and the atlas they live in. The atlas is asked

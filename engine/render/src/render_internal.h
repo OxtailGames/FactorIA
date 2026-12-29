@@ -670,6 +670,10 @@ struct MeshAsset {
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads
 };
 
+// A part with buffers of its own that an acceleration structure can be built from: the parts of a ray proxy (ray_proxy.h).
+SubMesh upload_ray_part(gpu::Device& device, const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx,
+                        const char* label);
+
 // One page of the scene's baked lightmap on the GPU: an RGBA16F image of the .hdr (row 0 = v 0 = the file's first row).
 struct LightmapPageGpu {
     std::string file;

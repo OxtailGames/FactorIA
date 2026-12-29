@@ -11,7 +11,8 @@
 //   record()         the frame graph pass "rt-accel": skins the skinned instances (one compute pass), builds the new BLASes, refits the
 //                    skinned ones, asks for the compacted size of the static ones, copies the ones whose compacted size came back, writes
 //                    the records and builds the TLAS
-//   forget()         a mesh asset's buffers are about to go: its BLASes are freed
+//   forget()         a mesh asset's buffers are about to go: its BLASes are freed, and its ray proxy
+//   set_ray_detail() before collect(): a model drawn as clusters is traced as a coarse cut of them (ray_proxy.h)
 //   shift()          the floating origin moved: what is kept in world space moves with it
 //   release()        ray tracing was turned off, or the renderer shuts down: everything is freed
 // With the scene off (never configured, or released) every call is a branch and returns: no buffer, no BLAS, no work.
@@ -28,6 +29,7 @@
 
 #include "fa/core/math.h"
 #include "gpu/device.h"
+#include "ray_proxy.h"
 #include "light_grid_scene.h"
 #include "mesh_batch.h"
 #include "morph.h"
@@ -82,6 +84,12 @@ struct RtSceneStats {
     std::uint64_t blasBytes = 0;      // acceleration structure memory of the BLASes
     std::uint64_t tlasBytes = 0;      // acceleration structure memory of the TLAS
     std::uint32_t cap = 0;            // instances the scene may hold
+    // The models traced as a coarse cut of their clusters (ray_proxy.h): instances that do, the largest error of their
+    // cuts in world units, and the triangles of the proxies held against those of the models they stand for.
+    std::uint32_t proxyInstances = 0;
+    float proxyError = 0.0f;
+    std::uint64_t proxyTriangles = 0;
+    std::uint64_t proxySourceTriangles = 0;
     // The skinned meshes (rt_scene_skin.cpp):
     std::uint32_t skinnedInstances = 0;
     std::uint32_t skinnedDispatches = 0;  // skinning dispatches the last record() made (one per skinned BLAS)
@@ -179,6 +187,9 @@ public:
     gpu::Buffer records_buffer() const { return tlasBuilt_ ? recordsBuffer_ : gpu::Buffer{}; }
     std::uint32_t instance_count() const { return tlasBuilt_ ? tlasInstances_ : 0; }
     const RtSceneStats& stats() const { return stats_; }
+    // The share of a clustered model's triangles its ray proxy holds at most; 1 or more: every mesh is traced whole. A
+    // change drops the proxies made so far.
+    void set_ray_detail(float share, const ImportLimits& limits);
     // M79-P5a: what the path tracer asks to know whether the picture it accumulates is still the scene's: a hash of the instances of the last
     // record() (their transforms, masks, BLAS ids and records; a frame with a skinned instance never repeats). It is only computed while
     // `set_track_changes(true)` (the cost is one pass over the frame's instances, so the scene is free of it otherwise); 0 without instances.
@@ -336,6 +347,7 @@ private:
         float morphMaxDelta = 0.0f;
         std::uint64_t entity = 0;
         std::uint32_t source = 0;  // its MeshItem: the index in the list collect() was given (mark_glass)
+        float cutError = 0.0f;     // of its ray proxy, in model units (0: the whole mesh)
         bool sourceBlended = false;
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
@@ -473,6 +485,11 @@ private:
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;
     RtSceneStats stats_;
+    // The mesh rays trace for `mesh`: its ray proxy, or `mesh` itself. `error` gets the proxy's, in model units.
+    const MeshAsset& traced(const MeshAsset& mesh, float& error);
+    void drop_proxy(const MeshAsset* source);
+    RayProxies proxies_;
+    ImportLimits rayLimits_;
     bool tintShadows_ = false;
     RtSurfaces surfaces_;
     bool wantSurfaces_ = false;

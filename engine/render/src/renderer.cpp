@@ -1232,9 +1232,10 @@ void Renderer::set_gpu_driven(bool on) {
         im.gpuDrivenPool = false;
     }
 }
-void Renderer::set_mesh_clusters(bool on, float pixelError) {
+void Renderer::set_mesh_clusters(bool on, float pixelError, float rayDetail) {
     if (!impl_ || !impl_->assets) return;
     Impl& im = *impl_;
+    im.rayProxyShare = on ? rayDetail : 1.0f;
     const gpu::Features features = im.gpu.device().features();
     const bool able = im.gpuDriven && features.compute && features.drawIndirect;
     if (on && !able)

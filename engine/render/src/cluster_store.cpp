@@ -601,6 +601,29 @@ bool ClusterStore::busy() const {
     return loading();
 }
 
+bool may_have_clusters(const MeshAsset& mesh) {
+    if (mesh.placeholder) return false;
+    const std::string& key = mesh.key;
+    const std::string extension = to_lower(fs::extension(key));
+    if ((extension != ".glb" && extension != ".gltf") || key.find('#') != std::string::npos) return false;
+    const Json entry = assets::entry(key);
+    std::string warning;
+    const clusters::Mode mode = entry.is_object() && entry.contains("import")
+                                    ? clusters::mode_of(entry.at("import"), &warning)
+                                    : clusters::Mode::Auto;
+    if (mode == clusters::Mode::Off) return false;
+    std::uint64_t triangles = 0;
+    for (const SubMesh& p : mesh.parts) triangles += std::uint64_t(std::max(p.indexCount, 0)) / 3;
+    // A small model has no file unless its import setting asks for one: nothing to read, nothing to say.
+    if (mode == clusters::Mode::Auto && triangles < clusters::kAutoTriangles &&
+        !fs::exists(key + clusters::kClusterExtension) && !fs::exists(clusters::cache_path(key)))
+        return false;
+    // A package holds the file beside its model or none at all, and a phone or a browser cannot rebuild one: the model is
+    // drawn whole, without reading and analysing it for a message nobody can act on there.
+    if ((fs::pack_mounted() || !can_import()) && !fs::exists(key + clusters::kClusterExtension)) return false;
+    return true;
+}
+
 std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset& mesh, const ImportLimits& limits) {
     (void)gpu;
     if (mesh.placeholder) return nullptr;
@@ -620,24 +643,8 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
     e.boundsMax = mesh.bmax;
     for (const SubMesh& p : mesh.parts) e.materials.push_back(p.gltfMaterial);
 
+    if (!may_have_clusters(mesh)) return nullptr;
     const std::string& key = mesh.key;
-    const std::string extension = to_lower(fs::extension(key));
-    if ((extension != ".glb" && extension != ".gltf") || key.find('#') != std::string::npos) return nullptr;
-    const Json entry = assets::entry(key);
-    std::string warning;
-    const clusters::Mode mode = entry.is_object() && entry.contains("import")
-                                    ? clusters::mode_of(entry.at("import"), &warning)
-                                    : clusters::Mode::Auto;
-    if (mode == clusters::Mode::Off) return nullptr;
-    std::uint64_t triangles = 0;
-    for (const SubMesh& p : mesh.parts) triangles += std::uint64_t(std::max(p.indexCount, 0)) / 3;
-    // A small model has no file unless its import setting asks for one: nothing to read, nothing to say.
-    if (mode == clusters::Mode::Auto && triangles < clusters::kAutoTriangles &&
-        !fs::exists(key + clusters::kClusterExtension) && !fs::exists(clusters::cache_path(key)))
-        return nullptr;
-    // A package holds the file beside its model or none at all, and a phone or a browser cannot rebuild one: the model is
-    // drawn whole, without reading and analysing it for a message nobody can act on there.
-    if ((fs::pack_mounted() || !can_import()) && !fs::exists(key + clusters::kClusterExtension)) return nullptr;
     e.state = Entry::State::Loading;
     e.loaded = std::make_shared<Loaded>();
     e.handle = jobs::submit("mesh-clusters",

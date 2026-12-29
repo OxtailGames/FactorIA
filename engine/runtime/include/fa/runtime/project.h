@@ -183,6 +183,9 @@ struct ProjectSettings {
     // default. meshClusterError: how far from the whole mesh the chosen clusters may be on screen, in pixels.
     bool renderMeshClusters = false;
     float renderMeshClusterError = 1.0f;
+    // "render": {"meshClusterRayDetail": 0.05} (M129.4b2): under meshClusters, the share of a clustered model's triangles
+    // that ray tracing traces at most (0.001 to 1: the whole mesh).
+    float renderMeshClusterRayDetail = 0.05f;
     // "render": {"meshClusterBudget": 512} (M129.4a): the GPU memory the clusters share, in MB, 16 to 2047; 0 (unwritten)
     // is the platform's: 512, and 256 on Android and iOS.
     int renderMeshClusterBudget = 0;

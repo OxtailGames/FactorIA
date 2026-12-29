@@ -140,8 +140,8 @@ drawn every frame, so nothing cached can go stale. Virtual shadow maps are not s
 | what a `showTags`/`hideTags` of a `ReflectionProbe`, `RealtimeGI` or `ProbeVolume` leaves out | a capture must leave it out |
 | highlighted or flashing, `Shells`, `Crowd` | drawn apart |
 
-**The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, with ray
-tracing on (or `softwareRays`), with virtual shadow maps, in a render debug view, or when a camera (a render target's
+**The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, with virtual
+shadow maps, in a render debug view, or when a camera (a render target's
 and a `CameraView`'s included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 and rows of one view at
 524,288: what does not fit is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the
 CPU draws the static meshes from the next frame until the renderer starts again.
@@ -153,7 +153,13 @@ them needs); the shadow cascades are fitted to the boxes of all casters and rece
 `CameraView`'s included, culls into lists of its own. Screen-space effects and captures read the prepass and the picture,
 which hold the GPU's meshes. Picking reads the scene, not the culled lists, and a highlighted entity is drawn by the CPU
 path. Virtual texture requests read the CPU path's meshes, which every mesh with a virtual texture is. Virtual shadow
-pages, headsets and the ray tracing instance list use the CPU path: they keep the whole scene there (above).
+pages and headsets use the CPU path: they keep the whole scene there (above).
+
+**Rays** (ray tracing and `softwareRays`) see the records without the CPU drawing them. `GpuScene::ray_records` hands
+them the records with, for each distinct mesh and material, one level-0 item: the TLAS instances, the distance fields of
+the software rays and the glows of the light grid are made from those and each record's transform and tint. While ray
+tracing is on the meshes keep their own buffers (above), so the passes bind them per variant instead of the pool's. The
+CPU still walks every record once a frame for them.
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each
