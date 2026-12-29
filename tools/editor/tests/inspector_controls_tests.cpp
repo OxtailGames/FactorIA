@@ -10,16 +10,22 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
+#include "ai_runs.h"
 #include "editor_internal.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/components.h"
 #include "fa/tooling/project_fs.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 #include "settings_dock.h"
 
 using namespace fa;
 using namespace fa::editor;
+using fa::toolui::InputEvent;
 
 namespace {
 
@@ -35,8 +41,10 @@ struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
     ImGuiContext* imgui = nullptr;
+    double clock = 1.0;
 
-    explicit Rig(int count) {
+    // `files`: {path in the project, text}, written before the editor looks.
+    explicit Rig(int count, const std::vector<std::pair<std::string, std::string>>& files = {}, bool trusted = true) {
         dir = stdfs::temp_directory_path() / ("fa_controls_" + std::to_string(std::random_device{}()));
         stdfs::remove_all(dir);
         put(dir / "factoria.json",
@@ -47,6 +55,7 @@ struct Rig {
                      R"(","components":{"Transform":{"position":[)" + std::to_string(i) +
                      R"(,0,0]},"MeshRenderer":{}}})";
         put(dir / "scenes/main.scene.json", scene + "]}");
+        for (const auto& [path, text] : files) put(dir / path, text);
         ed = std::make_unique<Editor>(EditorOptions{});
         ed->autotest_ = true;  // the layout file stays inside the project
         ed->engine_ = std::make_unique<Engine>();
@@ -61,6 +70,10 @@ struct Rig {
         register_fs_commands(ed->engine_->commands(), dir.generic_string());
         ed->projectDir_ = dir.generic_string();
         ed->sync_scene_path();
+        if (trusted) {
+            REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+            ed->trustVerifiedDir_ = ed->projectDir_;
+        }
         imgui = ImGui::CreateContext();
         ed->build_shell();
         ed->showInspector_ = true;
@@ -69,8 +82,61 @@ struct Rig {
         ed->shell_->layout().maximize("inspector");
         settle();
     }
+    // Frames until no file is being looked at and no control has anything left to run. The wait for the threads is
+    // bounded far above what they take.
     void settle() {
+        for (int i = 0; i < 3; ++i) frame();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (ed->projectWindows_ && !ed->projectWindows_->idle() && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            frame();
+        }
         for (int i = 0; i < 4; ++i) frame();
+    }
+    void reread() {
+        ed->projectWindows_->look_again();
+        settle();
+    }
+
+    toolui::Ui& ui() { return ed->shell_->ui(); }
+    // The node whose id ends so.
+    const toolui::Node* node(const std::string& end) {
+        for (const toolui::Node& n : ui().nodes())
+            if (std::string_view(n.id).ends_with(end)) return &n;
+        return nullptr;
+    }
+    bool has(const std::string& end) { return node(end) != nullptr; }
+    std::string said(const std::string& end) {
+        const toolui::Node* n = node(end);
+        if (!n) return "(no node " + end + ")";
+        if (!n->name.empty()) return n->name;
+        return n->value.is_string() ? n->value.get<std::string>() : n->value.dump();
+    }
+    void send(const InputEvent& event) {
+        (void)ui().feed(event);
+        frame();
+    }
+    // A press where the node is, by hand or by a chat's agent. What it starts is run.
+    void click(const std::string& end) {
+        INFO(end);
+        const toolui::Node* n = node(end);
+        REQUIRE(n);
+        const Vec2 at{n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f};
+        clock += 2.0;
+        send(InputEvent::move(at.x, at.y, clock));
+        send(InputEvent::down(at.x, at.y, clock));
+        send(InputEvent::up(at.x, at.y, clock + 0.05));
+        settle();
+    }
+    void select(const std::vector<std::string>& ids) {
+        ed->select_ids(ids, ids.front());
+        settle();
+    }
+    const MeshRenderer& mesh(const std::string& id) { return *ed->world().get<MeshRenderer>(ed->world().find(id)); }
+    void set(const std::string& id, const std::string& component, const Json& fields) {
+        const CommandResult r = ed->engine_->commands().call(
+            "scene.set_component", Json{{"id", id}, {"component", component}, {"fields", fields}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
     }
     ~Rig() {
         ed->projectWindows_.reset();
@@ -95,6 +161,7 @@ struct Rig {
         ed->shell_->declare_dock();
         ed->shell_->end(flags);
         if (ed->projectWindows_) ed->projectWindows_->events();
+        ed->queue_.pump([this](const std::string& name, const Json& args) { return ed->run_queued(name, args); }, 10.0);
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     }
 };
@@ -130,4 +197,181 @@ TEST_CASE("inspector controls: the cost of the plain Inspector with no project f
     // Far above what it takes (a safety net, not the budget).
     CHECK(median(one) < 200.0);
     CHECK(median(many) < 400.0);
+}
+
+namespace {
+
+constexpr const char* kDial = R"js(
+export default {
+  for: "MeshRenderer",
+  fields: ["roughness", "metallic"],
+  view(ctx) {
+    if (ctx.values.roughness === 0.875) while (true) {}
+    if (ctx.values.roughness === 0.625) throw new Error("no dial for this");
+    return { kind: "column", id: "root", children: [
+      { kind: "text", id: "rough", props: { text: "rough " + ctx.values.roughness +
+          (ctx.mixed.includes("roughness") ? " mixed " : " ") + ctx.ids.join(",") } },
+      { kind: "button", id: "up", name: "Up" },
+      { kind: "button", id: "both", name: "Both" },
+      { kind: "button", id: "try", name: "Try" },
+      { kind: "field", id: "metallic" },
+    ] };
+  },
+  on: {
+    up(ev, ctx) { ctx.set("roughness", 0.25); },
+    both(ev, ctx) { ctx.set("roughness", 0.75); ctx.set("metallic", 0.5); },
+    try(ev, ctx) { ctx.preview("roughness", 0.125); },
+  },
+};
+)js";
+
+const std::string kRough = "/ctl-dial-MeshRenderer/tree/root/rough";
+const std::string kUp = "/ctl-dial-MeshRenderer/tree/root/up";
+const std::string kPlainRough = "/c-MeshRenderer/roughness";
+const std::string kPlainMetal = "/c-MeshRenderer/metallic";
+
+}  // namespace
+
+TEST_CASE("inspector controls: a control stands for its fields and writes to the selection as one step of Undo") {
+    Rig rig(3, {{"tools/inspector/dial.js", kDial}});
+    rig.set("e1", "MeshRenderer", Json{{"roughness", 0.5}});
+    const float first = rig.mesh("e0").roughness;
+    rig.select({"e0", "e1"});
+    INFO(rig.said(rig.node("/fault") ? "/fault" : "/c-MeshRenderer/title/header"));
+    REQUIRE(rig.has(kRough));
+    CHECK(rig.said(kRough).find(" mixed e0,e1") != std::string::npos);
+    // The fields it names are its own; one of them it puts back where it wants; the rest are as always.
+    CHECK_FALSE(rig.has(kPlainRough));
+    CHECK_FALSE(rig.has(kPlainMetal));
+    CHECK(rig.has("/ctl-dial-MeshRenderer/tree/root/metallic/metallic"));
+    CHECK(rig.has("/c-MeshRenderer/color"));
+
+    std::size_t depth = rig.ed->undo_depth();
+    rig.click(kUp);
+    CHECK(rig.mesh("e0").roughness == 0.25f);
+    CHECK(rig.mesh("e1").roughness == 0.25f);
+    CHECK(rig.ed->undo_depth() == depth + 1);
+    CHECK(rig.said(kRough) == "rough 0.25 e0,e1");
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.mesh("e0").roughness == first);
+    CHECK(rig.mesh("e1").roughness == 0.5f);
+
+    // Two fields in one event: one step, and Undo brings both back.
+    depth = rig.ed->undo_depth();
+    const float metal = rig.mesh("e1").metallic;
+    rig.click("/ctl-dial-MeshRenderer/tree/root/both");
+    CHECK(rig.mesh("e1").roughness == 0.75f);
+    CHECK(rig.mesh("e1").metallic == 0.5f);
+    CHECK(rig.ed->undo_depth() == depth + 1);
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.mesh("e1").roughness == 0.5f);
+    CHECK(rig.mesh("e1").metallic == metal);
+
+    // A preview keeps the step open; the set that ends it is in the same one.
+    depth = rig.ed->undo_depth();
+    rig.click("/ctl-dial-MeshRenderer/tree/root/try");
+    CHECK(rig.mesh("e0").roughness == 0.125f);
+    rig.click(kUp);
+    CHECK(rig.mesh("e0").roughness == 0.25f);
+    CHECK(rig.ed->undo_depth() == depth + 1);
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.mesh("e0").roughness == first);
+}
+
+TEST_CASE("inspector controls: the runtime stays from one entity to the next, and nothing flashes") {
+    Rig rig(3, {{"tools/inspector/dial.js", kDial}});
+    rig.select({"e0"});
+    const WindowRuntime* runtime = rig.ed->projectWindows_->runtime("inspector/dial@MeshRenderer");
+    REQUIRE(runtime);
+    rig.ed->select_id("e1");
+    rig.frame();  // the first one of the new selection: the control stands, not the plain fields
+    CHECK(rig.has(kUp));
+    CHECK_FALSE(rig.has(kPlainRough));
+    rig.settle();
+    CHECK(rig.said(kRough).ends_with(" e1"));
+    CHECK(rig.ed->projectWindows_->runtime("inspector/dial@MeshRenderer") == runtime);
+}
+
+TEST_CASE("inspector controls: late, failing, stopped and untrusted leave the plain fields") {
+    {
+        Rig rig(3, {{"tools/inspector/dial.js", kDial}});
+        rig.set("e1", "MeshRenderer", Json{{"roughness", 0.875}});  // its view never returns for this one
+        rig.set("e2", "MeshRenderer", Json{{"roughness", 0.625}});  // and throws for this one
+        rig.select({"e0"});
+        REQUIRE(rig.has(kUp));
+        rig.ed->select_id("e1");
+        for (int i = 0; i < 9; ++i) rig.frame();  // 150 ms of the editor's clock
+        CHECK(rig.has(kPlainRough));
+        CHECK(rig.has("/ctl-dial-MeshRenderer/late"));
+        CHECK_FALSE(rig.has(kUp));
+        for (int i = 0; i < 30; ++i) rig.frame();
+        CHECK(rig.has("/ctl-dial-MeshRenderer/working"));
+        rig.click("/ctl-dial-MeshRenderer/stop");
+        CHECK(rig.has("/ctl-dial-MeshRenderer/fault"));
+        CHECK(rig.has(kPlainRough));
+        rig.select({"e2"});
+        rig.click("/ctl-dial-MeshRenderer/restart");
+        CHECK(rig.said("/ctl-dial-MeshRenderer/fault").find("no dial for this") != std::string::npos);
+        CHECK(rig.has(kPlainRough));
+    }
+    Rig rig(1, {{"tools/inspector/dial.js", kDial}}, false);
+    rig.select({"e0"});
+    CHECK(rig.has("/ctl-dial-MeshRenderer/untrusted"));
+    CHECK(rig.has(kPlainRough));
+    CHECK(rig.ed->projectWindows_->runtime("inspector/dial@MeshRenderer") == nullptr);
+}
+
+TEST_CASE("inspector controls: the plain fields on demand, two files for one component, and files that change") {
+    std::string other = kDial;
+    other.replace(other.find("\"rough \""), 8, "\"other \"");
+    Rig rig(2, {{"tools/inspector/dial.js", kDial}, {"tools/inspector/more.js", other}});
+    rig.select({"e0"});
+    CHECK(rig.said(kRough).starts_with("rough "));
+    CHECK(rig.has("/two-MeshRenderer/says"));
+    rig.click("/two-MeshRenderer/choose/more");
+    CHECK(rig.said("/ctl-more-MeshRenderer/tree/root/rough").starts_with("other "));
+    CHECK_FALSE(rig.has("/two-MeshRenderer/says"));
+    std::ifstream in(rig.dir / "factoria.json", std::ios::binary);
+    const std::string text(std::istreambuf_iterator<char>(in), {});
+    CHECK(Json::parse(text)["editor"]["inspectorControls"]["MeshRenderer"] == "more");
+
+    rig.ed->projectWindows_->show_plain("MeshRenderer", true);
+    rig.settle();
+    CHECK(rig.has(kPlainRough));
+    CHECK_FALSE(rig.has("/ctl-more-MeshRenderer/tree/root/up"));
+    rig.ed->projectWindows_->show_plain("MeshRenderer", false);
+    rig.settle();
+    CHECK_FALSE(rig.has(kPlainRough));
+
+    std::string changed = other;
+    changed.replace(changed.find("\"other \""), 8, "\"newer \"");
+    put(rig.dir / "tools/inspector/more.js", changed);
+    rig.reread();
+    CHECK(rig.said("/ctl-more-MeshRenderer/tree/root/rough").starts_with("newer "));
+    std::filesystem::remove(rig.dir / "tools/inspector/more.js");
+    std::filesystem::remove(rig.dir / "tools/inspector/dial.js");
+    rig.reread();
+    CHECK(rig.has(kPlainRough));
+    CHECK_FALSE(rig.has("/ctl-more-MeshRenderer/tree/root/up"));
+    CHECK(rig.ed->projectWindows_->runtime("inspector/more@MeshRenderer") == nullptr);
+}
+
+TEST_CASE("inspector controls: an agent writes with its own rights") {
+    Rig rig(1, {{"tools/inspector/dial.js", kDial}});
+    rig.ed->aiRuns_.push_back(std::make_unique<AiRun>("chat"));
+    rig.ed->aiRuns_.back()->running = true;
+    rig.ed->aiTouch_.begin("chat");
+    rig.select({"e0"});
+    const float first = rig.mesh("e0").roughness;
+    const auto press = [&](CapabilitySet caps) {
+        rig.ed->agent_held(caps, "chat", [&] { rig.click(kUp); });
+        rig.settle();
+    };
+    press(capability_sets::reads());
+    CHECK(rig.mesh("e0").roughness == first);
+    press(capability_sets::agent());
+    CHECK(rig.mesh("e0").roughness == 0.25f);
 }
