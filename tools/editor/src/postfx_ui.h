@@ -26,7 +26,7 @@ struct PostFxUi {
     std::set<std::string> open;  // the effects whose fields are shown ("custom", "custom:<i>": the passes)
     bool bypassSet = false;      // the renderer's bypass was switched on here: off again when the section goes
 
-    bool sectionOpen = false;            // the section itself (folded until asked for: it is long)
+    bool sectionOpen = false;             // the section itself (folded until asked for: it is long)
     std::optional<std::string> shownFor;  // the entity the section was last built for; "": the level's row
     bool addOpen = false;                 // the list of materials to add is shown
     std::set<std::size_t> materialOpen;   // and those of the passes

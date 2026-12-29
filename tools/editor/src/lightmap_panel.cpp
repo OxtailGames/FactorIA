@@ -339,7 +339,8 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
         bar.value = static_cast<float>(std::clamp(lightmap_.progress, 0.0, 1.0));
         tool_mark(ui, named, "lm:progress", "progress");
         toolui::progress(ui, "progress", bar);
-        const Text phase = lightmap_.phase.empty() ? Text("editor.sceneRow.lmStarting"_k) : literal_text(lightmap_.phase);
+        const Text phase =
+            lightmap_.phase.empty() ? Text("editor.sceneRow.lmStarting"_k) : literal_text(lightmap_.phase);
         if (lightmap_.eta >= 0)
             panel_note(ui, "phase",
                        Text("editor.sceneRow.lmEta"_k,
@@ -361,14 +362,14 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
         panel_note(ui, "baked", "editor.sceneRow.lmBaked"_k, false, true, false);
         const Json pageList = res.value("pages", Json::array());
         tool_mark(ui, named, "lm:summary", "summary");
-        panel_note(ui, "summary",
-                   Text("editor.sceneRow.lmSummary"_k,
-                        Json{{"pages", pageList.size()},
-                             {"texels", count_text(res.value("texels", 0.0))},
-                             {"meshes", res.value("entities", 0)},
-                             {"rays", count_text(double(res.value("rays", std::uint64_t(0))))},
-                             {"time", seconds_text(lightmap_.elapsed)}}),
-                   false, true, false);
+        panel_note(
+            ui, "summary",
+            Text("editor.sceneRow.lmSummary"_k, Json{{"pages", pageList.size()},
+                                                     {"texels", count_text(res.value("texels", 0.0))},
+                                                     {"meshes", res.value("entities", 0)},
+                                                     {"rays", count_text(double(res.value("rays", std::uint64_t(0))))},
+                                                     {"time", seconds_text(lightmap_.elapsed)}}),
+            false, true, false);
         if (res.contains("device") && res.at("device").is_object()) {
             const Json& dev = res.at("device");
             const std::string name = dev.value("name", std::string());
@@ -401,23 +402,25 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
                 panel_note(ui, key + std::to_string(i++), text_of(entry), bad, true, false);
             }
             if (list.size() > kLines)
-                panel_note(ui, key + std::string("more"),
-                           literal_text(std::format("+{}", list.size() - kLines)));
+                panel_note(ui, key + std::string("more"), literal_text(std::format("+{}", list.size() - kLines)));
         };
-        lines("page", pageList,
-              [](const Json& p) {
-                  return literal_text(std::format("{}  {} x {}", p.value("file", std::string()), p.value("width", 0),
-                                                  p.value("height", 0)));
-              },
-              false);
-        lines("skipped", res.value("skipped", Json::array()),
-              [](const Json& k) {
-                  return Text("editor.sceneRow.lmSkipped"_k, Json{{"id", k.value("id", std::string())},
-                                                                  {"reason", k.value("reason", std::string())}});
-              },
-              false);
-        lines("warning", res.value("warnings", Json::array()),
-              [](const Json& w) { return literal_text(w.is_string() ? w.get<std::string>() : std::string()); }, false);
+        lines(
+            "page", pageList,
+            [](const Json& p) {
+                return literal_text(std::format("{}  {} x {}", p.value("file", std::string()), p.value("width", 0),
+                                                p.value("height", 0)));
+            },
+            false);
+        lines(
+            "skipped", res.value("skipped", Json::array()),
+            [](const Json& k) {
+                return Text("editor.sceneRow.lmSkipped"_k,
+                            Json{{"id", k.value("id", std::string())}, {"reason", k.value("reason", std::string())}});
+            },
+            false);
+        lines(
+            "warning", res.value("warnings", Json::array()),
+            [](const Json& w) { return literal_text(w.is_string() ? w.get<std::string>() : std::string()); }, false);
         if (!lightmap_.note.empty()) {
             tool_mark(ui, named, "lm:note", "note");
             panel_note(ui, "note", literal_text(lightmap_.note), false, true, false);

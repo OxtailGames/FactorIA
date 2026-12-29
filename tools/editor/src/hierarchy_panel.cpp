@@ -710,7 +710,7 @@ void Editor::declare_hierarchy_level() {
     h.levelId = row.node;
     if (row.pressed) select_level();
     if (!row.down) return;
-    const std::string first = !h.filter.empty() ? (h.search.count() ? h.search.key(0) : std::string())
+    const std::string first = !h.filter.empty()        ? (h.search.count() ? h.search.key(0) : std::string())
                               : h.tree.child_count("") ? h.tree.child("", 0)
                                                        : std::string();
     if (first.empty()) return;

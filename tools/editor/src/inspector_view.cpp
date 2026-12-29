@@ -82,8 +82,7 @@ struct Pass {
         icon.layout.shrink = 0.0f;
         ui.leaf("icon", icon);
         host.named("insp:title", ui.child_id("name"), true);
-        ui.text("name", literal_text(context.level),
-                toolui::TextLook{.font = toolui::FontStep::Strong, .bold = true});
+        ui.text("name", literal_text(context.level), toolui::TextLook{.font = toolui::FontStep::Strong, .bold = true});
         ui.close();
         ui.text("note", "editor.sceneRow.headerNote"_k, kNote);
     }

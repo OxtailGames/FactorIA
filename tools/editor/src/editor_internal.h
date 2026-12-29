@@ -104,6 +104,7 @@
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
+#include "cells_ui.h"
 #include "postfx_ui.h"
 #include "auto_play_job.h"
 #include "play_sessions_model.h"
@@ -459,7 +460,7 @@ public:
     // entity a command names), so the dirty check hashes those first and the others one per frame. With nothing to name it checks
     // every cell. Undo, Redo and snapshots always check every cell.
     void note_cells_edit(const std::string& extraId = std::string());
-    // Unsaved changes of the scene file or of a cell of a streamed world loaded for editing (Cells panel). Terrain data not written
+    // Unsaved changes of the scene file or of a cell of a streamed world loaded for editing (Cells section). Terrain data not written
     // yet is not counted here: has_unsaved_work() adds it.
     bool dirty() const { return dirty_ || cells_.any_dirty(); }
     // Unsaved edits (scene or cells), or a Terrain has samples, holes or splat weights not written yet (they are not in the scene file):
@@ -807,9 +808,9 @@ public:
     // PostProcess.customPasses of the edit target (`list`): add, enable, reorder, remove, position, material and params,
     // each one a postprocess.set of the whole array (postfx_custom.h).
     void declare_postfx_custom(toolui::Ui& ui, InspectorHost& host, const Json& list);
-    void update_postfx_section();      // every frame: the A/B switch released when out of sight; built again on changes
-    bool postfx_fits(Entity e);        // a Camera or a PostProcess: the section is shown for it
-    void postfx_release();             // the A/B switch goes back to "stack on"
+    void update_postfx_section();  // every frame: the A/B switch released when out of sight; built again on changes
+    bool postfx_fits(Entity e);    // a Camera or a PostProcess: the section is shown for it
+    void postfx_release();         // the A/B switch goes back to "stack on"
     // postprocess.set on the edit target; false (and postFx_.error) when refused; ownStep: never merged with the edit
     // before (a click, not a drag); entry: the customPasses index being edited, part of the undo key (a drag on one
     // pass never merges into another's)
@@ -1136,7 +1137,7 @@ public:
     std::optional<std::uint64_t> levelAt_;  // selection_.revision() when the row was pressed
     bool level_selected() const { return levelAt_ && selection_.revision() == *levelAt_; }
     void select_level();
-    std::string level_name() const;  // the scene's file name without ".scene.json"
+    std::string level_name() const;                // the scene's file name without ".scene.json"
     bool open_level_section(std::string_view id);  // "sceneSettings", "lightmap": false for another id
     void add_level_sections(InspectorDrawers& drawers);
     void update_level_sections();  // every frame
@@ -1221,24 +1222,13 @@ public:
     void lightmap_poll();
     LightmapUi lightmap_;
 
-    // Cells panel (cells_panel.cpp; Panels > Cells): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the
-    // model (cell_edit.h): which cells are loaded as editable entities, which are dirty, Save. The panel lists the cells nearest the view,
-    // loads / unloads / selects them, and the viewport draws their grid (cells_overlay) in the colours of the list. Edit mode only: Play
-    // streams by distance and the editor's cells are put back at Stop.
-    struct CellsUi {
-        int radiusCells = 1;  // "Load around": how many cells out from the camera's cell
-        bool overlay = true;  // draw the grid in the viewport
-        bool follow = false;  // load around the free camera each time it stops
-
-        std::int32_t askI = 0, askJ = 0;  // the dirty cell the "unload?" question is about
-        bool ask = false;
-        std::string status;         // the last result line of the panel
-        std::vector<CellRow> rows;  // the list, rebuilt when the view cell or the state changes
-        std::int64_t rowsKey = INT64_MIN;
-        std::int32_t focusI = 0, focusJ = 0;
-        bool hasFocus = false;
-    };
-    void draw_cells_panel();
+    // The "Cells" section of the Inspector (cells_panel.cpp; the level row, a StreamedWorld or anything in a loaded
+    // cell): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the model
+    // (cell_edit.h): which cells are loaded as editable entities, which are dirty, Save. The viewport draws their grid
+    // while the section is in sight. Edit mode only: Play streams by distance and the editor's cells are put back at Stop.
+    void declare_cells_section(toolui::Ui& ui, InspectorHost& host, const std::string& entity);
+    void update_cells_section();  // every frame: whether it is in sight; built again on changes
+    bool cells_fits(Entity e);    // a StreamedWorld, a cell's root or anything in a loaded cell: the section is shown
     void draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function<ImVec2(Vec3)>& project);
     void
     cells_refresh_rows();  // cellsUi_.rows: the loaded cells and the nearest ones of the index, when the view or the state changed
@@ -1249,7 +1239,6 @@ public:
     void cells_inspector_lines(Entity e, std::string& line, std::string& warning);
     CellEdit cells_;
     CellsUi cellsUi_;
-    bool showCells_ = false;
     // Music panel (Panels > Music, or a double click on a *.song.json in the Project panel): a song as a piano roll, a
     // drum grid, an arrangement and a mixer, played by the same transport a game's entity.music uses (an intensity
     // slider fades the layers, a section can be looped). The rules are in music_model.h: every edit it keeps is a command

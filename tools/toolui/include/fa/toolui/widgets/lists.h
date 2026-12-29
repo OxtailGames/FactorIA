@@ -325,10 +325,10 @@ struct ListProps {
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
     std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
     std::function<void()> above;  // Home, and Up on the first row, go here instead: a row the host keeps over them
-    DragSource drag;                                   // rows can be dragged
-    DropCheck accept;                                  // things can be dropped on it
-    bool dropBetween = true;                           // between two rows
-    bool dropInto = false;                             // into a row
+    DragSource drag;              // rows can be dragged
+    DropCheck accept;             // things can be dropped on it
+    bool dropBetween = true;      // between two rows
+    bool dropInto = false;        // into a row
     Text tooltip;
     bool enabled = true;
     Text reason;

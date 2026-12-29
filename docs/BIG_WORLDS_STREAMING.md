@@ -11,8 +11,8 @@ creation of its entities is on the main thread, within a budget per frame. Nothi
 `StreamedWorld` component.
 
 `world.split_cells` and `world.merge_cells` cut a scene into cells and join them back (for a tilemap use `tilemap.split_cells`,
-below); the editor's Cells panel edits the cells of a streamed world ("Editing a streamed world", below). The debug view of
-the cells is the Cells panel's grid in the editor's viewport; a running game has none.
+below); the editor's Cells section edits the cells of a streamed world ("Editing a streamed world", below). The debug view of
+the cells is the grid of the Cells section in the editor's viewport; a running game has none.
 
 ### The world index
 
@@ -267,7 +267,7 @@ cells); two files with the same entity id make the merge fail before it writes. 
 entity of another is reported in `warnings`: while the other cell is not loaded it is empty (the streamer drops it the same way).
 A scene with a floating `origin` is refused: rebase it first.
 
-**In the editor** (Panels > Cells, [Cells panel](editor/EDITOR_PANELS_WORLD.md#cells-panel)) a scene with a `StreamedWorld` is edited cell by
+**In the editor** (Panels > Cells, [Cells section](editor/EDITOR_PANELS_WORLD.md#cells-section)) a scene with a `StreamedWorld` is edited cell by
 cell:
 
 - Edit mode never streams by distance (the engine is paused; no anchor is read), so what is loaded is what you chose: the cells

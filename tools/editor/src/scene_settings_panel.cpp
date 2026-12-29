@@ -291,9 +291,9 @@ void Editor::declare_scene_settings_section(toolui::Ui& ui, InspectorHost& host,
             props.name = literal_text(f.name);
             props.changed = changed;
             props.resettable = changed;
-            const std::string tip = settings_field_tip(f) + "\n" +
-                                    ui.strings().resolve(changed ? "editor.sceneRow.changed"_k
-                                                                 : "editor.sceneRow.default"_k);
+            const std::string tip =
+                settings_field_tip(f) + "\n" +
+                ui.strings().resolve(changed ? "editor.sceneRow.changed"_k : "editor.sceneRow.default"_k);
             props.tooltip = literal_text(tip);
             const auto control = [&] {
                 const FieldMix mix{};

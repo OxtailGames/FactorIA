@@ -346,13 +346,12 @@ void Editor::at_build_tools_script() {
             graph_close_document();  // section G3: the Graph panel, its material and its preview are not carried over
             graph_release_textures();
             showGraph_ = false;
-            levelAt_.reset();            // section Q3: the level is not left selected
-            showSettings_ = false;       // section Q4: the Settings window is not carried over
+            levelAt_.reset();       // section Q3: the level is not left selected
+            showSettings_ = false;  // section Q4: the Settings window is not carried over
             lightmap_cancel();
             lightmap_ = LightmapUi{};  // section L4: the Lightmap panel and its job are not carried over
-            cells_.reset();  // section W2: the Cells panel and its loaded cells are not carried over
+            cells_.reset();            // section W2: the Cells section and its loaded cells are not carried over
             cellsUi_ = CellsUi{};
-            showCells_ = false;
             reset_ai_memory_state();  // section M7: the Memory window and its Tidy are not carried over
             reset_auto_play_state();  // section S3: the Play sessions window, its list and a run still going are not carried over
             reset_review_state();  // section R4: the review sheets view, its sheet, its pictures and a sheet of seeds still being made are not carried over

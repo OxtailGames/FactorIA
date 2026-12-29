@@ -288,7 +288,6 @@ void Editor::postfx_release() {
     postFx_.compare = false;
 }
 
-
 void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const InspectorDrawers& drawers,
                                     const std::string& entity) {
     const TypeInfo* type = TypeRegistry::global().of<PostProcess>();
@@ -385,8 +384,8 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
                                        : Text("editor.postfx.mainCameraId"_k, Json{{"id", cameraId}})});
         for (const std::string& c : cameras) options.push_back({.key = c, .name = literal_text(c)});
         const auto r = drop("camera", "editor.postfx.camera"_k, options,
-                            postFx_.camera.empty() ? std::string("@main") : postFx_.camera,
-                            "editor.postfx.cameraTip"_k, "postfx:camera");
+                            postFx_.camera.empty() ? std::string("@main") : postFx_.camera, "editor.postfx.cameraTip"_k,
+                            "postfx:camera");
         if (r.changed) {
             postFx_.camera = r.value == "@main" ? std::string() : r.value;
             ui.invalidate();
@@ -408,9 +407,9 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
         options.push_back({.key = "@own", .name = "editor.postfx.own"_k});
         for (const std::string& v : volumes)
             options.push_back({.key = v, .name = Text("editor.postfx.volume"_k, Json{{"id", v}})});
-        const auto r = drop("edit", "editor.postfx.edit"_k, options,
-                            postFx_.target.empty() ? std::string("@own") : postFx_.target, "editor.postfx.editTip"_k,
-                            "postfx:target");
+        const auto r =
+            drop("edit", "editor.postfx.edit"_k, options, postFx_.target.empty() ? std::string("@own") : postFx_.target,
+                 "editor.postfx.editTip"_k, "postfx:target");
         if (r.changed) {
             postFx_.target = r.value == "@own" ? std::string() : r.value;
             ui.invalidate();
@@ -454,11 +453,10 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
             const std::string priority =
                 l.contains("priority") ? ", priority " + std::to_string(l.value("priority", 0)) : std::string();
             say(ui, "layer-" + std::to_string(i++),
-                Text("editor.postfx.layer"_k,
-                     Json{{"from", from},
-                          {"strength", std::format("{:.2f}", l.value("strength", 0.0))},
-                          {"weight", std::format("{:.2f}", l.value("weight", 0.0))},
-                          {"priority", priority}}),
+                Text("editor.postfx.layer"_k, Json{{"from", from},
+                                                   {"strength", std::format("{:.2f}", l.value("strength", 0.0))},
+                                                   {"weight", std::format("{:.2f}", l.value("weight", 0.0))},
+                                                   {"priority", priority}}),
                 from == "own" ? toolui::ColorRole::Ok : toolui::ColorRole::TextDim);
         }
     }
@@ -566,21 +564,20 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
                 line.minWidth = 0.0f;
                 ui.row("value", line);
                 const FieldMix mix{};
-                InspectorField field{ui,     host, "postfx." + f.name, *type, f, (*values)[f.name], mix, !locked, "",
-                                     f.doc, postFx_.readAt};
+                InspectorField field{ui, host,  "postfx." + f.name, *type, f, (*values)[f.name], mix, !locked,
+                                     "", f.doc, postFx_.readAt};
                 if (locked) field.reason = ui.strings().resolve("editor.postfx.blockedField"_k);
                 const InspectorChange change = draw_inspector_field(drawers, field);
                 if ((change.value || change.done) && !locked) apply(f.name, change);
-                say(ui, "from", literal_text(from),
-                    from == "own" ? toolui::ColorRole::Ok : toolui::ColorRole::TextDim);
+                say(ui, "from", literal_text(from), from == "own" ? toolui::ColorRole::Ok : toolui::ColorRole::TextDim);
                 ui.close();
             });
         }
         ui.close();
     }
 
-    declare_postfx_custom(ui, base, targetHas && ownJson.contains("customPasses") ? ownJson["customPasses"]
-                                                                                  : Json::array());
+    declare_postfx_custom(ui, base,
+                          targetHas && ownJson.contains("customPasses") ? ownJson["customPasses"] : Json::array());
     toolui::section_end(ui, section);
 }
 
@@ -645,8 +642,8 @@ void Editor::declare_postfx_custom(toolui::Ui& ui, InspectorHost& base, const Js
     const auto materials = [&base](bool looked, const std::string& value, std::uint64_t& revision) {
         const std::span<const toolui::DropOption> files = base.asset_options("material", looked, revision);
         std::vector<toolui::DropOption> options(files.begin(), files.end());
-        const bool listed = std::any_of(options.begin(), options.end(),
-                                        [&](const toolui::DropOption& o) { return o.key == value; });
+        const bool listed =
+            std::any_of(options.begin(), options.end(), [&](const toolui::DropOption& o) { return o.key == value; });
         if (!value.empty() && !listed) options.insert(options.begin(), {.key = value, .name = literal_text(value)});
         revision = 0;  // the list is not the one the number was given for
         return options;
@@ -810,8 +807,8 @@ void Editor::declare_postfx_custom(toolui::Ui& ui, InspectorHost& base, const Js
                     });
                 const FieldMix mix{};
                 const TypeInfo& type = *TypeRegistry::global().of<PostProcess>();
-                InspectorField field{ui,   params,  "postfx.pass." + idx, type, kParams, overrides, mix, true,
-                                     "",   "",      postFx_.readAt};
+                InspectorField field{ui, params, "postfx.pass." + idx, type, kParams, overrides, mix, true,
+                                     "", "",     postFx_.readAt};
                 field.sibling = [&materialValue](std::string_view sibling) -> const Json* {
                     return sibling == "material" ? &materialValue : nullptr;
                 };

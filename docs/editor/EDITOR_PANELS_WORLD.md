@@ -181,20 +181,24 @@ mouse; `[` `]` change the radius; Esc takes a stroke back).
 
 The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-panel).
 
-## Cells panel
+## Cells section
 
-Panels > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works
-when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the game plays it only says so.
+The **Cells** section of the Inspector edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a
+streamed world"). It is there while the level's row of the [Hierarchy](../EDITOR.md) is selected, and also for the
+`StreamedWorld` entity and for an entity in a loaded cell, under its components; Panels > Cells goes to it and opens it
+(it starts folded). It works when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the
+game plays it only says so.
 
 - **Nothing streams in Edit mode.** The engine is paused, so no anchor loads or unloads a cell: a cell is in the scene
   only when you load it, and an edited cell is never lost by the distance to the camera. The editor has no free camera,
   so "around the view" means around the scene's camera (the one the viewport draws through).
 - **The list** shows every loaded cell and the nearest ones of the index (at most 200 rows, nearest first): the cell,
   its state (not loaded, loaded with its entity count, unsaved, "(new)" when Save will add it to the index) and the
-  distance to it. Load puts the cell in the scene under its root entity `cell_<i>_<j>`; Unload removes it (a cell with
+  distance to it, with a button to load a cell, or to unload it and to select its root. Enter or a double click on a row
+  loads or selects, Delete unloads. Load puts the cell in the scene under its root entity `cell_<i>_<j>`; Unload removes it (a cell with
   unsaved changes asks: Save and unload, Discard changes and unload, Cancel); Select selects the root, which the
   Hierarchy and Inspector then show and the grid draws thicker.
-- **Load around the view** loads the cells within N cells of the camera (the drag box, 0 to 8; 0 is the cell under the
+- **Load around the view** loads the cells within N cells of the camera ("Cells out", 0 to 8; 0 is the cell under the
   camera), nearest first. One click loads at most 64 cells and says how many more were in range; at most 256 cells are
   loaded at once. **Unload clean** unloads every loaded cell without unsaved changes. **Read the index again** reads the
   index file again (a tool changed it); the loaded cells stay loaded. With the [free camera](EDITOR_CAMERA.md) on, "the
@@ -208,7 +212,7 @@ when the open scene has a `StreamedWorld` whose index can be read, in Edit mode:
   the index file again just before it writes it and keeps the `hlod` entries it finds there (what
   `world.bake_cell_hlods` wrote while the cells were open); when that file cannot be read, the editor's copy is written
   over it and the report says so in a note.
-- **Show the grid** draws the cells in the viewport on the plane of the world: green loaded, orange with unsaved changes
+- **Show the grid** draws the cells in the viewport, while the section is open and on screen, on the plane of the world: green loaded, orange with unsaved changes
   (the label gets a `*`), grey not loaded; the selected entity's cell is thicker. The Inspector says "Cell i,j" for an
   entity in a loaded cell, with the unsaved mark, and "Save moves it there" when its position is in another cell.
 - **Undo** works across cells: the editor's snapshots include the loaded cells, and undoing back to the saved state
