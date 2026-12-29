@@ -101,9 +101,9 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("voxel", kFile,
              "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
+    FA_ABOUT("export", kPublish, "Package the game for Windows, macOS, Linux, Android, iOS or the web"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
-    FA_ABOUT("export", kPublish, "Package the game for Windows, macOS, Linux, Android, iOS or the web"),
 };
 #undef FA_ABOUT
 
@@ -144,8 +144,8 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
-        {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
         {"export", "Export", "Export", "editor.panel.export"_k, Icon::Export, kLower, 420, 520},
+        {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
     }};
     return panels;
 }

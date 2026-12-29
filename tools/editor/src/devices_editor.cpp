@@ -131,7 +131,7 @@ void Editor::poll_devices() {
           std::uint64_t(devices_.deploying()), std::uint64_t(deploy_running()), std::uint64_t(devices_.changing_live()),
           std::uint64_t(devices_.taking_screenshot()), std::uint64_t(has_unsaved_scene()), std::uint64_t(play_),
           std::uint64_t(phone_.busy() || phoneStopPending_), std::uint64_t(devicesLast_.has_value()),
-          std::uint64_t(web_server().running()), std::uint64_t(hash(phoneError_ + phoneHint_ + projectName_))})
+          std::uint64_t(devices_.query_web().running), std::uint64_t(hash(phoneError_ + phoneHint_ + projectName_))})
         seen += std::to_string(v) + ' ';
     if (seen != devicesSeen_) {
         devicesSeen_ = std::move(seen);
@@ -175,7 +175,7 @@ void Editor::declare_devices_panel() {
     view.deployingName = devices_.deploying_name();
     view.liveError = devices_.live_error();
     view.phoneBusy = phone_.busy() || phoneStopPending_;
-    if (engine_ && !phoneStopPending_) view.web = web_server().status();  // the closing project's server is not ours
+    if (engine_ && !phoneStopPending_) view.web = devices_.query_web();  // the closing project's server is not ours
     view.phoneError = phoneError_;
     view.phoneHint = phoneHint_;
     view.urlIndex = phoneUrlIndex_;
@@ -276,9 +276,9 @@ void Editor::run_devices_act() {
             phoneUrlIndex_ = static_cast<std::size_t>(std::max(0, devicesPanel_.line()));
             break;
         case DevicesAct::PhoneCopy:
-            shell_->ui().clipboard().set(phone_qr_url(web_server().status(), phoneUrlIndex_));
+            shell_->ui().clipboard().set(phone_qr_url(devices_.query_web(), phoneUrlIndex_));
             break;
-        case DevicesAct::PhoneOpen: shown(open_url(web_server().status().localUrl)); break;
+        case DevicesAct::PhoneOpen: shown(open_url(devices_.query_web().localUrl)); break;
     }
     devicesSeen_.clear();  // the next look builds the panel again
     shell_->ui().invalidate();
