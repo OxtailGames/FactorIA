@@ -90,7 +90,15 @@ the live level in the viewport and Undo are one path, and an AI or the Console m
 file was too big to keep) says so under the path and clears the redo steps. The panel reads the file again when its time or size
 changes, and a file under 256 KB is read again and compared on every check (a rewrite in the same second and of the same size still
 shows), so an edit by the Console shows at once; a file that fails to load keeps the message "press Reload" under the path and is read
-again by itself. While the game plays the buttons are off. From the top, in foldable sections:
+again by itself. While the game plays the buttons are off.
+
+**Big documents are written in the background.** An edit of a level file over 16 KB, or of a voxel model over 16 KB or of 262,144 cells
+(64 x 64 x 64) and more, runs on a thread, so the release of a stroke or a press such as a brush's Lock does not wait for the file: the
+panel and the viewport show the result a moment later. Its Undo step is there from the press, a refused edit is told then and leaves no
+step, and whatever must see the file (the next press or key, Undo, Play, Save, a command from the Console or an AI, closing) waits for the
+write first. Undo and Redo of these edits still write in the press.
+
+From the top, in foldable sections:
 
 - **Viewport tool**: the modes of the Level tool as buttons (see below) and the operation, add or subtract, of a new brush.
 - **Grid and guides**: the grid size in metres (0.001 to 100; saved in the document, one Undo step) is the step the Level tool

@@ -36,6 +36,8 @@ struct LevelHost {
     std::function<bool(const std::string& command, const Json& args)> run;
     // The same for an edit made from the whole of `basis`: refused when the file no longer holds it.
     std::function<bool(const std::string& command, const Json& args, const LevelDoc& basis)> runFrom;
+    // Waits for a write of the document that is still on its way: `state->doc` is then the document as it is.
+    std::function<void()> finishWrites;
     std::function<void()> check;
     std::function<void(int finding)> focusFinding;
     std::function<void(const std::string& message)> warn;

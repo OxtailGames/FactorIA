@@ -81,9 +81,10 @@ follow the text again. The height is kept with the layout.
   savers and Tool servers pages stay your own (`ai.json`) and say so. When `ai.json` or the project's file changes behind the
   page (an AI's `ai.settings.set`, another program) or after Accept, the page shows the new values and keeps the ones you had
   changed and not saved; closing the window or switching project with unsaved changes asks first
-  (`docs/AI_PROVIDERS.md`, "This project's settings on the pages"). A Save never writes over what changed in the file
-  since the page read it: it says which part, and offers **Save anyway** (yours replace the file's) or **Read the file
-  again** (yours are dropped).
+  (`docs/AI_PROVIDERS.md`, "This project's settings on the pages"). A Save never writes over what another writer changed:
+  also when the page has read the file again meanwhile and kept your edits, a value that both of you changed is told. The
+  page says which part and offers **Save anyway** (yours replace the file's) or **Read the file again** (yours are
+  dropped).
 - **Reviews:** at the top of the panel, above the chat tabs (they are not about one chat), **Review:** has an **Art critique** and a **Game review**
   button (and **Reviews...**, below), then a **Reviewers** count (1 to 5 reviewers, each with a different point of view,
   one after another) and an optional focus ("the shop screen"); a narrow panel moves the count and focus to a line of their
@@ -422,7 +423,8 @@ state and the **status** list: changing it to anything but `open` moves the entr
 - The text under the table shows every field of the selected entry (also the ones the table does not show: workaround files,
   notes, reporter, the reason of a rejection, the share text and the server's answer), with the status list, **Copy** (the whole
   entry as JSON on the clipboard) and **Delete** on top. **Double-click a row**, or press Enter on it, to show that entry alone over the
-  whole tab; **Back to the list** returns.
+  whole tab; **Back to the list** returns. With two rows selected (Ctrl + click, Cmd on macOS) their entries are shown side by
+  side, each with its own status list, **Copy** and **Delete**.
 - **Delete** asks "Delete this entry?" first and then removes it from the file or the archive for good (command `feedback.delete`).
   It is enabled for a closed entry and for an open one the engine developers declined; an open entry that nobody has answered is
   somebody's question and stays (hover the disabled button for why). Its id is not used again.

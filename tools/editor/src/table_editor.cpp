@@ -67,6 +67,7 @@ namespace {
 // Tables of more bytes than this are read away from the main thread (check_table_project reads every table of the
 // project for the `row` cells, so all of them count).
 constexpr std::int64_t kReadAsideBytes = 128 * 1024;
+constexpr std::int64_t kWriteAsideBytes = 32 * 1024;  // (Editor::table_write_aside)
 // A table of more rows than this is sorted and filtered away from the main thread.
 constexpr int kOrderAsideRows = 2000;
 
@@ -181,7 +182,8 @@ bool Editor::open_table_document(const std::string& rel) {
     showTable_ = true;
     open_panel("table");
     TableUi& u = table_;
-    if (u.loading.running() || u.loading.ready()) {
+    // with writes on their way to disk it is read after the last one
+    if (u.loading.running() || u.loading.ready() || (!u.model && u.pendingWrites > 0)) {
         u.notifyUnread = true;
         return true;
     }
@@ -213,6 +215,10 @@ void Editor::table_switch(const std::string& rel) {
 
 void Editor::table_reload(bool force) {
     TableUi& u = table_;
+    if (u.pendingWrites > 0) {  // read once the last write has ended
+        u.reload = true;
+        return;
+    }
     u.reload = false;
     u.checkedAt = time_;
     if (u.path.empty() || !engine_) return;
@@ -306,7 +312,7 @@ void Editor::table_scan_used_by(bool again) {
         wake_in(u.usedByHoldUntil - time_, "table");
         return;
     }
-    if (projectDir_.empty() || u.path.empty()) return;
+    if (projectDir_.empty() || u.path.empty() || u.pendingWrites > 0) return;
     u.usedByAsked = true;
     u.usedByLines.clear();
     u.usedByOk = false;
@@ -315,6 +321,60 @@ void Editor::table_scan_used_by(bool again) {
 }
 
 // ----------------------------------------------------------------------------------------------------------- edits --
+
+// A data.set reads every table of the project and writes one of them whole: from this size the person's edit runs on a
+// thread.
+bool Editor::table_write_aside(const std::string& command) const {
+    if (command != "data.set") return false;
+    if (!aside_.empty()) return true;  // one behind the other
+    std::int64_t bytes = 0;
+    for (const std::string& f : table_.files) bytes += std::max<std::int64_t>(fs::file_size(f), 0);
+    if (std::find(table_.files.begin(), table_.files.end(), table_.path) == table_.files.end())
+        bytes += std::max<std::int64_t>(fs::file_size(table_.path), 0);
+    return bytes > kWriteAsideBytes;
+}
+
+// The next call of an edit that is written on a thread; its step of Undo gets the file once the last one has ended.
+TableEditResult Editor::table_write(const std::shared_ptr<TableWrite>& write, bool first) {
+    table_.loading.cancel();  // a read holds a file open, and Windows does not replace an open file
+    table_.viewing.cancel();
+    table_.usedByHoldUntil = time_ + 0.5;
+    AsideCommand c{"data.set",
+                   write->calls.front(),
+                   [this, write](const CommandResult& r) { return table_written(write, r); },
+                   {}};
+    if (first) return run_aside(std::move(c));
+    aside_.push_front(std::move(c));
+    return {true, {}, {}};
+}
+
+TableEditResult Editor::table_written(const std::shared_ptr<TableWrite>& write, const CommandResult& r) {
+    TableUi& u = table_;
+    TableWrite& w = *write;
+    TableEditResult out{true, {}, {}};
+    if (r.ok) {
+        if (w.undo.is_null() && r.result.is_object() && r.result.contains("undo") && r.result["undo"].contains("args"))
+            w.undo = r.result["undo"]["args"];
+        w.calls.pop_front();
+        if (!w.calls.empty()) return table_write(write, false);
+    } else {
+        out.ok = false;
+        out.error = "data.set: " + command_error_text(r.error);
+        if (r.error.is_object() && r.error.contains("data")) out.data = r.error["data"];
+        // All or none: what the calls before it wrote goes back.
+        if (engine_ && !w.undo.is_null()) (void)engine_->commands().call("data.restore", w.undo);
+        w.undo = nullptr;
+    }
+    settle_pending_step("$table", w.step, w.undo);
+    if (engine_) engine_->invalidate_data_tables();
+    if (!out.ok) {
+        notify(w.path + " was not changed. " + out.error, 2);
+        if (w.path == u.path) u.panel->show_error(out.error, out.data);
+    }
+    if (--u.pendingWrites == 0) table_reload(true);
+    wake_in(0.0, "table");
+    return out;
+}
 
 TableEditResult Editor::table_edit(const std::string& key, const std::string& command, const Json& args) {
     TableEditResult out;
@@ -342,7 +402,21 @@ TableEditResult Editor::table_edit(const std::string& key, const std::string& co
             calls.push_back(Json::object({{"table", args["table"]}, {"cells", std::move(part)}}));
         }
     }
-    Json undoArgs, exported;
+    const bool aside = table_write_aside(command);
+    // What was pressed before goes first. An agent's press runs here and then (FileCommandsHere) and gets its answer.
+    if (!aside || FileCommandsHere::active()) (void)finish_aside_writes();
+    if (aside) {
+        auto write = std::make_shared<TableWrite>();
+        write->path = table_.path;
+        if (calls.empty()) write->calls.push_back(args);
+        for (Json& call : calls) write->calls.push_back(std::move(call));
+        write->step = push_pending_step("$table");
+        ++table_.pendingWrites;
+        const TableEditResult done = table_write(write, true);
+        wake_in(0.0, "table");
+        return done;
+    }
+    Json undoArgs;
     for (std::size_t i = 0; i < std::max<std::size_t>(calls.size(), 1); ++i) {
         const CommandResult r = engine_->commands().call(command, calls.empty() ? args : calls[i]);
         if (!r.ok) {
@@ -437,7 +511,7 @@ TableHost Editor::table_host() {
     host.path = u.path;
     host.hasProject = engine_ != nullptr;
     host.canEdit = play_ == PlayState::Edit;
-    host.reading = u.loading.running() || u.loading.ready();
+    host.reading = u.loading.running() || u.loading.ready() || (!u.model && u.pendingWrites > 0);
     host.loadError = u.loadError;
     // Marks and computed values come with the model: nothing changes them in between.
     host.marksRevision = u.generation;

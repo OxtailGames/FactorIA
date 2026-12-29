@@ -96,6 +96,31 @@ TEST_CASE("toolui keyboard: Tab follows the tree, a group is one stop, what is o
     CHECK(tab_order(w, panel, 3, mods::kShift) == std::vector<std::string>{"panel/a", "panel/name", "panel/b"});
 }
 
+TEST_CASE("toolui keyboard: with nothing focused after a press, Tab goes on from what was pressed") {
+    Window w;
+    const auto build = [](Ui& ui) {
+        ui.leaf("first", button());
+        NodeDesc label;
+        label.layout.height = 20;
+        label.layout.width = 100;
+        ui.leaf("label", label);  // takes a press, not the keyboard
+        ui.leaf("after", button());
+        ui.leaf("last", button());
+    };
+    w.build(build);
+    click(w, "label");
+    w.build(build);
+    REQUIRE(w.ui.focus().empty());
+    key(w, UiKey::Tab);
+    CHECK(w.ui.focus() == "test/after");
+    w.build(build);
+    click(w, "label");
+    w.build(build);
+    REQUIRE(w.ui.focus().empty());
+    key(w, UiKey::Tab, mods::kShift);
+    CHECK(w.ui.focus() == "test/first");
+}
+
 TEST_CASE("toolui keyboard: arrows, Home and End move inside a group, which Tab comes back to") {
     Window w;
     Panel panel;

@@ -43,11 +43,11 @@ Json check_animation_graph(Engine::Impl& impl, const Json& args);
 void register_timeline_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
-void register_voxel_commands(Engine& engine,
-                             Engine::Impl& impl);  // voxel_commands.cpp: voxel.create, voxel.set, voxel.box, ...
-void register_level_doc_commands(
-    Engine& engine,
-    Engine::Impl& impl);  // level_doc_commands.cpp: level.create, level.add_brush, level.move, ...
+// voxel_commands.cpp: voxel.create, voxel.set, voxel.box, ... They read and write project files; `world` (may be null)
+// gives an import its limits.
+void register_voxel_commands(CommandRegistry& registry, const World* world);
+// level_doc_commands.cpp: level.create, level.add_brush, level.move, ... They read and write project files only.
+void register_level_doc_commands(CommandRegistry& registry);
 void register_world_map_doc_commands(Engine& engine,
                                      Engine::Impl& impl);  // world_map_doc_commands.cpp: biomes.create, worldmap.create
 void register_daycycle_authoring_commands(Engine& engine,

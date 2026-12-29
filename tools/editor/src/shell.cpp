@@ -280,8 +280,10 @@ void Shell::sync(std::span<bool* const> flags) {
             flag = true;
         } else if (flag != synced_[i]) {
             if (flag) {
+                // A panel the saved layout has keeps the place it was left in: only one that opens now asks for room.
+                const bool kept = dock.contains(id);
                 dock.open(panels_, id);
-                if (shell_panels()[i].place == DockPlace::Centre)
+                if (!kept && shell_panels()[i].place == DockPlace::Centre)
                     wants_[i] = std::string_view(id) == "settings" ? kSettingsRoom : kAssetRoom;
             } else
                 dock.close(panels_, id, {}, true);

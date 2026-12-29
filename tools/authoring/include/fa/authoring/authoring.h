@@ -14,13 +14,15 @@
 // Nothing registers itself from a static initializer: a static library drops a file nothing refers to.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "fa/core/json.h"
 
 namespace fa {
+class CommandRegistry;
 struct LevelDoc;
-}
+}  // namespace fa
 
 namespace fa::authoring {
 
@@ -35,5 +37,14 @@ void install();
 // the new one). Null with `out["restoreSkipped"]` set when the old text is too big to keep. The editing commands of level.* and
 // level.texture return it, so one undo works the same for all of them. Call it before the file is written.
 Json level_restore_call(const std::string& path, Json& out, const LevelDoc* next = nullptr);
+
+// data.set alone, for a registry of a thread's own (the editor's Table panel writes a cell of a big table off its main thread):
+// it reads and writes the project's tables through the VFS, and `written` runs after a write, on the thread that wrote. Every
+// Engine with these commands has it already, with `written` telling the engine to read its tables again.
+void register_table_set_command(CommandRegistry& registry, std::function<void()> written);
+
+// The voxel.* and level.* commands alone, for such a registry too (the editor writes a big model or level aside): they read
+// and write project files through the VFS. voxel.from_heightmap and voxel.from_model take the default import limits there.
+void register_document_commands(CommandRegistry& registry);
 
 }  // namespace fa::authoring

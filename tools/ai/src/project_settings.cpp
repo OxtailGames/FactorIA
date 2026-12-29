@@ -985,7 +985,9 @@ Json project_overrides_from(const AiConfig& wanted, const AiConfig& inherited) {
 }
 
 Result<void> save_project_settings(std::string_view projectDir, const Json& overrides, std::string_view aiConfigPath,
-                                   const EnvLookup& env, bool recordTrust) {
+                                   const EnvLookup& env, bool recordTrust, const std::string* expectedHash,
+                                   bool* changed) {
+    if (changed) *changed = false;
     if (projectDir.empty()) {
         return make_error("Cannot save the AI settings of a project: no project is open",
                           "Open a project first; without one the settings are your defaults (ai.json).");
@@ -1001,6 +1003,21 @@ Result<void> save_project_settings(std::string_view projectDir, const Json& over
     if (!normalized.empty()) {
         if (auto trial = apply_overrides(read_raw_user(userPath), normalized, *user, path); !trial)
             return trial.error();
+    }
+    // The folder is made for the lock; with nothing to write and no folder there is no file to replace either.
+    std::error_code ec;
+    const fsys::path folder = fsys::path(path).parent_path();
+    if (!normalized.empty()) fsys::create_directories(folder, ec);
+    std::optional<AiFileLock> lock;
+    if (fsys::is_directory(folder, ec)) {
+        lock.emplace(path);  // compare and write must not have another save between them
+        if (!lock->held()) return lock->error();
+    }
+    if (expectedHash && read_project_settings_file(projectDir).hash != *expectedHash) {
+        if (changed) *changed = true;
+        return make_error(path + " changed outside: it is not the file this page was read from",
+                          "Nothing was written. In Settings, read the file again to drop your changes, or save anyway "
+                          "to write yours over it.");
     }
     return write_overrides(std::string(projectDir), userPath, normalized, recordTrust);
 }
