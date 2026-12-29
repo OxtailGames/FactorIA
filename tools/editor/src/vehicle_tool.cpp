@@ -323,7 +323,7 @@ void Editor::declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const 
 
 // ------------------------------------------------------------------------------------------ the viewport
 
-void Editor::draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size) {
+void Editor::draw_vehicle_debug(SceneOverlay& dl, Renderer& renderer, Vec2 imgMin, Vec2 size) {
     World& w = world();
     const float tw = static_cast<float>(renderer.target_width()), th = static_cast<float>(renderer.target_height());
     Vec3 eye, forward;
@@ -332,21 +332,21 @@ void Editor::draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMi
     const auto depth = [&](Vec3 p) { return dot(p - eye, forward); };
     const auto at = [&](Vec3 p) {
         const Vec2 d = renderer.view_world_to_screen(p);
-        return ImVec2(imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y);
+        return Vec2(imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y);
     };
     // Cut in front of the camera: a point behind it projects mirrored.
-    const auto line = [&](Vec3 a, Vec3 b, ImU32 col, float thick) {
+    const auto line = [&](Vec3 a, Vec3 b, Color col, float thick) {
         const float da = depth(a), db = depth(b);
         if (da <= kNear && db <= kNear) return;
         if (da <= kNear) a = a + (b - a) * ((kNear - da) / (db - da));
         if (db <= kNear) b = b + (a - b) * ((kNear - db) / (da - db));
-        dl->AddLine(at(a), at(b), col, thick);
+        dl.line(at(a), at(b), col, thick);
     };
-    const auto arrow = [&](Vec3 from, Vec3 vector, ImU32 col) {
+    const auto arrow = [&](Vec3 from, Vec3 vector, Color col) {
         if (length(vector) < 0.02f) return;
         const Vec3 to = from + vector;
         line(from, to, col, 2.0f);
-        if (depth(to) > kNear) dl->AddCircleFilled(at(to), 3.0f, col, 8);
+        if (depth(to) > kNear) dl.circle_filled(at(to), 3.0f, col);
     };
     const bool running = play_ != PlayState::Edit;
     for (const Entity e : w.entities_with<Vehicle>()) {
@@ -363,25 +363,24 @@ void Editor::draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMi
             const bool grounded = !running || wheel.grounded;
             // The suspension ray: from the top of the travel to the bottom of the tyre.
             line(hub + layout.y * (lw.travel - compression), bottom,
-                 grounded ? IM_COL32(90, 220, 110, 255) : IM_COL32(160, 160, 160, 255), 1.5f);
+                 grounded ? Color::rgba8(90, 220, 110, 255) : Color::rgba8(160, 160, 160, 255), 1.5f);
             if (!running) continue;
             const WheelState* state = nullptr;
             for (const WheelState& s : engine_->physics().wheel_states())
                 if (s.wheel == lw.wheel) state = &s;
             if (!state || !state->grounded) continue;
-            if (depth(state->point) > kNear)
-                dl->AddCircleFilled(at(state->point), 4.0f, IM_COL32(255, 235, 80, 255), 12);
+            if (depth(state->point) > kNear) dl.circle_filled(at(state->point), 4.0f, Color::rgba8(255, 235, 80, 255));
             const float metres = lw.radius * 2.0f / weight;  // the weight standing still is a wheel's height
-            arrow(state->point, state->normal * (state->load * metres), IM_COL32(90, 180, 255, 255));
+            arrow(state->point, state->normal * (state->load * metres), Color::rgba8(90, 180, 255, 255));
             arrow(state->point, (state->force - state->normal * dot(state->force, state->normal)) * metres,
-                  IM_COL32(255, 140, 50, 255));
+                  Color::rgba8(255, 140, 50, 255));
         }
         const Vec3 com = layout.to_world(layout.com);
         if (depth(com) > kNear) {
-            const ImVec2 c = at(com);
-            dl->AddCircle(c, 6.0f, IM_COL32(255, 90, 200, 255), 16, 2.0f);
-            dl->AddLine(ImVec2(c.x - 9, c.y), ImVec2(c.x + 9, c.y), IM_COL32(255, 90, 200, 255), 1.5f);
-            dl->AddLine(ImVec2(c.x, c.y - 9), ImVec2(c.x, c.y + 9), IM_COL32(255, 90, 200, 255), 1.5f);
+            const Vec2 c = at(com);
+            dl.circle(c, 6.0f, Color::rgba8(255, 90, 200, 255), 2.0f);
+            dl.line(Vec2(c.x - 9, c.y), Vec2(c.x + 9, c.y), Color::rgba8(255, 90, 200, 255), 1.5f);
+            dl.line(Vec2(c.x, c.y - 9), Vec2(c.x, c.y + 9), Color::rgba8(255, 90, 200, 255), 1.5f);
         }
         // The circle the steering asks for (the tyres slip, so the vehicle runs a little wide of it).
         const float angle = std::fabs(v.steeringAngle);
@@ -396,10 +395,10 @@ void Editor::draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMi
         for (int i = 1; i <= 32; ++i) {
             const float t = sweep * static_cast<float>(i) / 32.0f;
             const Vec3 next = layout.to_world(centre + Vec3{-side * radius * std::cos(t), 0, -radius * std::sin(t)});
-            line(before, next, IM_COL32(200, 160, 255, 255), 1.5f);
+            line(before, next, Color::rgba8(200, 160, 255, 255), 1.5f);
             before = next;
         }
-        line(layout.to_world(Vec3{0, ground, layout.turnZ}), layout.to_world(centre), IM_COL32(200, 160, 255, 120),
+        line(layout.to_world(Vec3{0, ground, layout.turnZ}), layout.to_world(centre), Color::rgba8(200, 160, 255, 120),
              1.0f);
     }
 }

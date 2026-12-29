@@ -140,6 +140,7 @@ struct Editor::AgentSide final : AgentHost {
         if (type == AgentPointer::Cancel) {
             // ImGui first: what is pressed is let go of before anything can read a release over it. Then the toolkit.
             agent_cancel_imgui_press(secondary);
+            ed.sceneInput_.abandon();
             ed.inject_mouse(SAPP_EVENTTYPE_TOUCHES_CANCELLED, Vec2{at.x / ed.dpi_, at.y / ed.dpi_}, 0);
             return;
         }
@@ -167,7 +168,9 @@ struct Editor::AgentSide final : AgentHost {
         ed.atMods_ = held;
     }
     void character(char32_t c) override { ed.inject_char(unsigned(c)); }
-    bool input_drained() const override { return ImGui::GetCurrentContext()->InputEventsQueue.Size == 0; }
+    bool input_drained() const override {
+        return ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 && !ed.sceneInput_.pending();
+    }
 
     std::optional<Rect> panel_rect(const std::string& panel) const override {
         if (!ed.shell_) return std::nullopt;

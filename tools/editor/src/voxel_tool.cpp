@@ -7,7 +7,7 @@
 // runs the command and pushes {"$voxel": restore} on the editor's undo stack, so Ctrl+Z puts the file back. Esc, closing the panel,
 // switching the tool off and starting the game drop a stroke that is open and send nothing.
 //
-// THE PREVIEW is drawn with the viewport's overlay (ImDrawList): the engine's renderer draws the scene's entities, and a document
+// THE PREVIEW is drawn with the scene's overlay (SceneOverlay): the engine's renderer draws the scene's entities, and a document
 // is a file, not an entity (a stand-in entity would end up in the saved scene). The greedy mesh of the visible layers of the shown
 // frame is built when the document or the frame changes (VoxelUi::docVersion), kept as triangles and drawn back to front each
 // frame, without a depth buffer: a big document is shown as its box only (voxel_model.h, kVoxelPreviewMaxTriangles).
@@ -27,7 +27,7 @@ constexpr int kMaxDragSteps = 64;             // rays cast between the mouse of 
 constexpr float kDragStepPx = 6.0f;           // pixels between two of them
 constexpr std::size_t kMaxDrawnCells = 2000;  // pending cells drawn as boxes
 
-ImU32 with_alpha(ImU32 c, int a) { return (c & 0x00FFFFFFu) | (ImU32(std::clamp(a, 0, 255)) << 24); }
+Color with_alpha(Color c, int a) { return Color{c.r, c.g, c.b, float(std::clamp(a, 0, 255)) / 255.0f}; }
 
 }  // namespace
 
@@ -51,17 +51,19 @@ bool Editor::voxel_tool_active() { return voxel_.toolMode != VoxelToolMode::Off 
 void Editor::voxel_tool_keys() {
     VoxelUi& u = voxel_;
     if (!voxel_tool_available() || u.tool.active()) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
-    static const ImGuiKey modeKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5};
+    if (!(vpHovered_ || vpFocused_) || typing() || sceneInput_.ctrl || sceneInput_.alt || sceneInput_.super) return;
+    static const toolui::UiKey modeKeys[] = {toolui::UiKey::Num1, toolui::UiKey::Num2, toolui::UiKey::Num3,
+                                             toolui::UiKey::Num4, toolui::UiKey::Num5};
     for (int i = 0; i < 5; ++i)
-        if (ImGui::IsKeyPressed(modeKeys[i], false)) {
+        if (sceneInput_.pressed(modeKeys[i])) {
             u.toolMode = voxel_tool_mode_for_key(i + 1);
             u.toolStatus.clear();
         }
     const int last = std::min(255, voxel_palette_count(*u.doc));
-    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
-    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
+    if (sceneInput_.pressed(toolui::UiKey::LeftBracket, true))
+        u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
+    if (sceneInput_.pressed(toolui::UiKey::RightBracket, true))
+        u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
 }
 
 void Editor::voxel_tool_refresh() {
@@ -171,28 +173,25 @@ bool Editor::voxel_tool_release() {
 void Editor::voxel_tool_cancel() { voxel_.tool.cancel(); }
 
 // ------------------------------------------------------------------------------------------------------------------ viewport --
-bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     VoxelUi& u = voxel_;
     if (!engine_ || r.target_width() <= 0 || !u.doc) {
         u.hasPick = false;
         return false;
     }
-    ImGuiIO& io = ImGui::GetIO();
     voxel_tool_refresh();
     const ViewMap map{&r, imgMin, size};
 
     // Esc takes a stroke back (the mode keys are voxel_tool_keys, which also runs while the mode is Off).
     const bool keys = (vpHovered_ || vpFocused_) && !typing();
-    if (keys) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && u.tool.active()) {
-            voxel_tool_cancel();
-            return true;
-        }
+    if (u.tool.active() && (sceneInput_.abandoned || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        voxel_tool_cancel();
+        return true;
     }
 
-    const bool opposite = io.KeyShift && voxel_tool_has_opposite(u.toolMode);
+    const bool opposite = sceneInput_.shift && voxel_tool_has_opposite(u.toolMode);
     Vec3 o, d;
-    r.view_screen_ray(map.design(io.MousePos), o, d);
+    r.view_screen_ray(map.design(sceneInput_.mouse), o, d);
     u.hasPick = hovered || u.tool.active();
     if (u.hasPick) {
         u.pick = voxel_tool_pick(o, d);
@@ -203,25 +202,26 @@ bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     }
 
     if (u.tool.active()) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             voxel_tool_release();
             return true;
         }
         // The mouse can move a long way in one frame: rays are cast along its path so the stroke leaves no holes.
-        const float dx = io.MousePos.x - u.lastMouseX, dy = io.MousePos.y - u.lastMouseY;
+        const float dx = sceneInput_.mouse.x - u.lastMouseX, dy = sceneInput_.mouse.y - u.lastMouseY;
         const int steps = std::clamp(int(std::ceil(std::hypot(dx, dy) / kDragStepPx)), 1, kMaxDragSteps);
         for (int i = 1; i <= steps; ++i) {
             const float t = float(i) / float(steps);
             Vec3 so, sd;
-            r.view_screen_ray(map.design(ImVec2(u.lastMouseX + dx * t, u.lastMouseY + dy * t)), so, sd);
+            r.view_screen_ray(map.design(Vec2(u.lastMouseX + dx * t, u.lastMouseY + dy * t)), so, sd);
             voxel_tool_drag(so, sd);
         }
-        u.lastMouseX = io.MousePos.x;
-        u.lastMouseY = io.MousePos.y;
+        u.lastMouseX = sceneInput_.mouse.x;
+        u.lastMouseY = sceneInput_.mouse.y;
         return true;
     }
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (io.KeyAlt) {  // the eyedropper: the colour of the voxel under the mouse becomes the selected palette entry
+    if (hovered && sceneInput_.clicked[0]) {
+        if (sceneInput_
+                .alt) {  // the eyedropper: the colour of the voxel under the mouse becomes the selected palette entry
             if (u.pick.valid && !u.pick.ground) {
                 const std::uint8_t v = u.preview.visible.get(u.pick.cell.x, u.pick.cell.y, u.pick.cell.z);
                 if (v != 0) u.sel.color = int(v);
@@ -229,8 +229,8 @@ bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
             return true;
         }
         voxel_tool_press(o, d, opposite);
-        u.lastMouseX = io.MousePos.x;
-        u.lastMouseY = io.MousePos.y;
+        u.lastMouseX = sceneInput_.mouse.x;
+        u.lastMouseY = sceneInput_.mouse.y;
         return true;
     }
     return false;
@@ -249,7 +249,7 @@ void box_corners(const VoxelDoc& doc, VoxelCoord lo, VoxelCoord hi, Vec3 out[8])
 
 }  // namespace
 
-void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     VoxelUi& u = voxel_;
     if (!engine_ || r.target_width() <= 0 || !showVoxel_ || !u.doc || !u.showPreview || play_ != PlayState::Edit)
         return;
@@ -257,7 +257,6 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
     const VoxelDoc& doc = *u.doc;
     const VoxelPreview& pv = u.preview;
     const ViewMap map{&r, imgMin, size};
-    dl->PushClipRect(imgMin, ImVec2(imgMin.x + size.x, imgMin.y + size.y), true);
 
     Vec3 eye, forward;
     r.view_screen_ray(Vec2{float(r.target_width()) * 0.5f, float(r.target_height()) * 0.5f}, eye, forward);
@@ -265,7 +264,7 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
 
     // ---- the mesh, back to front
     if (!pv.tooBig && !pv.indices.empty()) {
-        std::vector<ImVec2> screen(pv.positions.size());
+        std::vector<Vec2> screen(pv.positions.size());
         std::vector<char> front(pv.positions.size());
         for (std::size_t i = 0; i < pv.positions.size(); ++i) {
             front[i] = r.view_in_front(pv.positions[i]) ? 1 : 0;
@@ -288,48 +287,46 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         std::sort(items.begin(), items.end(),
                   [](const Item& a, const Item& b) { return a.depth != b.depth ? a.depth > b.depth : a.tri < b.tri; });
         const Vec3 light = normalize(Vec3{0.4f, 0.8f, 0.45f});
-        const ImDrawListFlags oldFlags = dl->Flags;
-        dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;  // no seam between the two triangles of a quad
         for (const Item& it : items) {
             const VoxelColor c = pv.colors[it.tri];
             const float shade = 0.5f + 0.5f * std::max(0.0f, dot(pv.normals[it.tri], light));
-            const ImU32 col = IM_COL32(int(float(c.r) * shade), int(float(c.g) * shade), int(float(c.b) * shade), 255);
-            dl->AddTriangleFilled(screen[pv.indices[it.tri * 3]], screen[pv.indices[it.tri * 3 + 1]],
-                                  screen[pv.indices[it.tri * 3 + 2]], col);
+            const Color col =
+                Color::rgba8(int(float(c.r) * shade), int(float(c.g) * shade), int(float(c.b) * shade), 255);
+            dl.triangle_solid(screen[pv.indices[it.tri * 3]], screen[pv.indices[it.tri * 3 + 1]],
+                              screen[pv.indices[it.tri * 3 + 2]], col);  // no seam between a quad's two
         }
-        dl->Flags = oldFlags;
     }
 
     // ---- the box of the document, and a note when only that is drawn
-    auto edges = [&](const Vec3 c[8], ImU32 col, float width) {
+    auto edges = [&](const Vec3 c[8], Color col, float width) {
         static const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                      {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto& pair : e) {
             if (!r.view_in_front(c[pair[0]]) || !r.view_in_front(c[pair[1]])) continue;
-            dl->AddLine(map.to_screen(c[pair[0]]), map.to_screen(c[pair[1]]), col, width);
+            dl.line(map.to_screen(c[pair[0]]), map.to_screen(c[pair[1]]), col, width);
         }
     };
     Vec3 docBox[8];
     box_corners(doc, {0, 0, 0}, {doc.size.x - 1, doc.size.y - 1, doc.size.z - 1}, docBox);
-    edges(docBox, IM_COL32(150, 150, 170, 110), 1.0f);
+    edges(docBox, Color::rgba8(150, 150, 170, 110), 1.0f);
     if (pv.tooBig)
-        dl->AddText(ImVec2(imgMin.x + 8, imgMin.y + 8), IM_COL32(255, 200, 100, 255),
-                    "Voxel preview: the document is too big to draw, only its box is shown.");
+        dl.text(Vec2(imgMin.x + 8, imgMin.y + 8), Color::rgba8(255, 200, 100, 255),
+                "Voxel preview: the document is too big to draw, only its box is shown.");
 
     // ---- the tool: pending cells, the box being dragged and the target under the mouse
     if (voxel_tool_active()) {
         const VoxelToolStroke& s = u.tool;
         const VoxelToolMode mode = s.active() ? s.mode() : u.toolMode;
-        const bool opp = s.active() ? s.opposite() : (ImGui::GetIO().KeyShift && voxel_tool_has_opposite(mode));
+        const bool opp = s.active() ? s.opposite() : (sceneInput_.shift && voxel_tool_has_opposite(mode));
         const bool fills = voxel_tool_fills(mode, opp);
-        const ImU32 col = fills ? IM_COL32(110, 235, 110, 255)
-                                : (mode == VoxelToolMode::Paint     ? IM_COL32(90, 190, 255, 255)
-                                   : mode == VoxelToolMode::Extrude ? IM_COL32(255, 210, 70, 255)
-                                                                    : IM_COL32(255, 100, 90, 255));
-        auto cube = [&](VoxelCoord lo, VoxelCoord hi, ImU32 c, float w) {
+        const Color col = fills ? Color::rgba8(110, 235, 110, 255)
+                                : (mode == VoxelToolMode::Paint     ? Color::rgba8(90, 190, 255, 255)
+                                   : mode == VoxelToolMode::Extrude ? Color::rgba8(255, 210, 70, 255)
+                                                                    : Color::rgba8(255, 100, 90, 255));
+        auto cube = [&](VoxelCoord lo, VoxelCoord hi, Color c, float w) {
             Vec3 b[8];
             box_corners(doc, lo, hi, b);
-            edges(b, IM_COL32(0, 0, 0, 170), w + 2.0f);
+            edges(b, Color::rgba8(0, 0, 0, 170), w + 2.0f);
             edges(b, c, w);
         };
         if (s.active() && !s.cells().empty()) {
@@ -343,8 +340,8 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
             cube(lo, hi, col, 1.6f);
             char text[96];
             std::snprintf(text, sizeof text, "%d x %d x %d", hi.x - lo.x + 1, hi.y - lo.y + 1, hi.z - lo.z + 1);
-            const ImVec2 mp = ImGui::GetIO().MousePos;
-            dl->AddText(ImVec2(mp.x + 14, mp.y + 14), col, text);
+            const Vec2 mp = sceneInput_.mouse;
+            dl.text(Vec2(mp.x + 14, mp.y + 14), col, text);
         } else if (u.hasPick && u.hasTarget && !s.active()) {
             cube(u.target, u.target, col, 1.6f);
             if (mode == VoxelToolMode::Extrude && !u.pick.ground) {  // the face that would be pushed
@@ -357,27 +354,25 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
                 for (int i = 0; i < 8; ++i)
                     if (((i >> axis) & 1) == sign) idx[k++] = i;
                 if (k == 4) {
-                    ImVec2 q[4] = {map.to_screen(b[idx[0]]), map.to_screen(b[idx[1]]), map.to_screen(b[idx[3]]),
-                                   map.to_screen(b[idx[2]])};
+                    Vec2 q[4] = {map.to_screen(b[idx[0]]), map.to_screen(b[idx[1]]), map.to_screen(b[idx[3]]),
+                                 map.to_screen(b[idx[2]])};
                     float area = 0.0f;  // the polygon wants one winding
                     for (int i = 0; i < 4; ++i) area += q[i].x * q[(i + 1) % 4].y - q[(i + 1) % 4].x * q[i].y;
                     if (area < 0.0f) std::swap(q[1], q[3]);
                     bool all = true;
                     for (int i = 0; i < 4; ++i) all = all && r.view_in_front(b[idx[i]]);
-                    if (all) dl->AddConvexPolyFilled(q, 4, with_alpha(col, 90));
+                    if (all) dl.convex_filled(q, with_alpha(col, 90));
                 }
             }
             char text[96];
             std::snprintf(text, sizeof text, "%s  x %d  y %d  z %d%s", voxel_tool_mode_name(mode), u.target.x,
                           u.target.y, u.target.z, u.pick.ground ? "  (ground)" : "");
-            const ImVec2 mp = ImGui::GetIO().MousePos;
-            dl->AddText(ImVec2(mp.x + 14, mp.y + 14), col, text);
+            const Vec2 mp = sceneInput_.mouse;
+            dl.text(Vec2(mp.x + 14, mp.y + 14), col, text);
         }
         if (!u.toolStatus.empty())
-            dl->AddText(ImVec2(imgMin.x + 8, imgMin.y + size.y - 24), IM_COL32(255, 200, 100, 255),
-                        u.toolStatus.c_str());
+            dl.text(Vec2(imgMin.x + 8, imgMin.y + size.y - 24), Color::rgba8(255, 200, 100, 255), u.toolStatus);
     }
-    dl->PopClipRect();
 }
 
 }  // namespace fa::editor

@@ -17,6 +17,7 @@
 
 #include "brush_view.h"
 #include "editor_internal.h"
+#include "tool_parts.h"
 #include "fa/scene/autotile.h"
 #include "fa/scene/tilemap.h"
 #include "imgui_internal.h"
@@ -463,14 +464,13 @@ bool Editor::tilemap_stroke_active() const { return tilemap_.stroke.active; }
 
 void Editor::tilemap_stroke_begin(Entity e, CellPos at) {
     TilemapUi& t = tilemap_;
-    const ImGuiIO& io = ImGui::GetIO();
     const Tilemap* tm = world().get<Tilemap>(e);
     TilemapStroke s;
     s.active = true;
     s.entity = world().id_of(e);
     s.mode = t.mode;
     s.logic = t.editLogic;
-    s.invert = io.KeyCtrl;  // Dear ImGui swaps Cmd and Ctrl on a Mac
+    s.invert = sceneInput_.ctrl;  // Cmd on a Mac
     s.value = t.editLogic ? t.logicValue : t.tile;
     s.size = t.brushSize;
     s.round = t.roundBrush;
@@ -572,11 +572,10 @@ void Editor::tilemap_stroke_cancel() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------- viewport --
-bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::tilemap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     TilemapUi& t = tilemap_;
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     if (t.stroke.active && (e.is_null() || w.id_of(e) != t.stroke.entity || play_ != PlayState::Edit))
         tilemap_stroke_end();
@@ -590,15 +589,15 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     // Keys while the viewport has the keyboard: R turns, X and Y mirror (the stamp in stamp mode, the current tile otherwise), [ and ]
     // the brush size, Esc drops a stroke.
     const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("tilemap")) && !typing();
-    if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+    if ((sceneInput_.abandoned || (keys && sceneInput_.pressed(toolui::UiKey::Escape))) &&
         t.stroke.active) {  // Esc drops a stroke whatever modifier is held
         tilemap_stroke_cancel();
         return true;
     }
-    if (keys && !io.KeyCtrl && !io.KeyAlt) {
+    if (keys && !sceneInput_.ctrl && !sceneInput_.alt) {
         if (!t.stroke.active) {
-            const bool turn = ImGui::IsKeyPressed(ImGuiKey_R, false);
-            const bool fx = ImGui::IsKeyPressed(ImGuiKey_X, false), fy = ImGui::IsKeyPressed(ImGuiKey_Y, false);
+            const bool turn = sceneInput_.pressed(toolui::UiKey::R);
+            const bool fx = sceneInput_.pressed(toolui::UiKey::X), fy = sceneInput_.pressed(toolui::UiKey::Y);
             if (t.mode == TilemapMode::Stamp) {
                 if (turn) t.stampTurns = (t.stampTurns + 1) % 4;
                 if (fx) t.stampFlipX = !t.stampFlipX;
@@ -608,9 +607,9 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
                 if (fx) t.tile = tilemap_tile_flipped_x(t.tile);
                 if (fy) t.tile = tilemap_tile_flipped_y(t.tile);
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true))
+            if (sceneInput_.pressed(toolui::UiKey::RightBracket, true))
                 t.brushSize = std::min(t.brushSize + 1, kTilemapMaxBrush);
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true)) t.brushSize = std::max(t.brushSize - 1, 1);
+            if (sceneInput_.pressed(toolui::UiKey::LeftBracket, true)) t.brushSize = std::max(t.brushSize - 1, 1);
         }
     }
 
@@ -619,7 +618,7 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     const bool over = hovered || t.stroke.active;
     t.hasCell = false;
     if (over) {
-        const Vec3 wp = r.view_screen_to_world(map.design(io.MousePos), 0.0f);
+        const Vec3 wp = r.view_screen_to_world(map.design(sceneInput_.mouse), 0.0f);
         const Mat4 m = w.world_matrix(e);
         int c = 0, rw = 0;
         if (tilemap_cell_at_world(*tm, m, Vec2{wp.x, wp.y}, m.translation().z, c, rw)) {
@@ -633,7 +632,7 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
 
     if (t.stroke.active) {
         TilemapStroke& s = t.stroke;
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             tilemap_stroke_end();
             return true;
         }
@@ -649,9 +648,9 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
         }
         return true;
     }
-    if (hovered && t.hasCell && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && t.hasCell && sceneInput_.clicked[0]) {
         if (t.mode == TilemapMode::Picker ||
-            io.KeyAlt) {  // the eyedropper: the cell's tile and flips, or its logic value
+            sceneInput_.alt) {  // the eyedropper: the cell's tile and flips, or its logic value
             const std::optional<int> v = tilemap_pick_value(*tm, t.editLogic, cell);
             if (!v) {
                 t.notice = "That cell is outside the map.";
@@ -686,7 +685,7 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
 namespace {
 
 // The screen corners of cell (col, row) of the map `e` (see tilemap_cell_corners).
-void cell_screen(const ViewMap& map, const Tilemap& tm, const Mat4& m, int col, int row, ImVec2 out[4]) {
+void cell_screen(const ViewMap& map, const Tilemap& tm, const Mat4& m, int col, int row, Vec2 out[4]) {
     Vec2 corners[4];
     tilemap_cell_corners(tm, col, row, corners);
     for (int i = 0; i < 4; ++i) out[i] = map.to_screen(m.transform_point(Vec3{corners[i].x, corners[i].y, 0.0f}));
@@ -694,7 +693,7 @@ void cell_screen(const ViewMap& map, const Tilemap& tm, const Mat4& m, int col, 
 
 }  // namespace
 
-void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::tilemap_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     TilemapUi& t = tilemap_;
     t.ghostCells = 0;
     if (!engine_ || r.target_width() <= 0 || !tilemap_tool_active()) return;
@@ -716,7 +715,7 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     const bool active = s.active;
     const TilemapMode mode = active ? s.mode : t.mode;
     const bool logic = active ? s.logic : t.editLogic;
-    const bool invert = active ? s.invert : ImGui::GetIO().KeyCtrl;
+    const bool invert = active ? s.invert : sceneInput_.ctrl;
     const CellPos at = active ? s.end : t.cell;
     int value = active ? s.value : (logic ? t.logicValue : t.tile);
     const int eraseValue = logic ? 0 : -1;
@@ -732,17 +731,17 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         if (tex) columns = tileset_columns(*tm, tex->w);
         if (columns <= 0 || tex->w <= 0 || tex->h <= 0) tex = nullptr;
     }
-    const ImU32 outline = locked ? IM_COL32(255, 110, 100, 255) : IM_COL32(255, 220, 90, 255);
+    const Color outline = locked ? Color::rgba8(255, 110, 100, 255) : Color::rgba8(255, 220, 90, 255);
     auto ghost = [&](CellPos c, int v, bool outlineOnly) {
         if (c.col < -kCoordLimit || c.row < -kCoordLimit) return;
-        ImVec2 q[4];
+        Vec2 q[4];
         cell_screen(map, *tm, m, c.col, c.row, q);
         if (!outlineOnly) {
             if (logic) {
-                dl->AddConvexPolyFilled(q, 4,
-                                        v == 0 ? IM_COL32(255, 100, 100, 90) : ImU32(tilemap_logic_colour(v, 130)));
+                dl.convex_filled(q,
+                                 v == 0 ? Color::rgba8(255, 100, 100, 90) : tool_color(tilemap_logic_colour(v, 130)));
             } else if (v < 0) {
-                dl->AddConvexPolyFilled(q, 4, IM_COL32(255, 100, 100, 90));  // an eraser: the cells that will empty
+                dl.convex_filled(q, Color::rgba8(255, 100, 100, 90));  // an eraser: the cells that will empty
             } else if (tex) {
                 const int idx = tile_index(v);
                 const float tw = tm->tileSize.x, th = tm->tileSize.y;
@@ -751,31 +750,30 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 Vec2 uv[4];
                 tilemap_tile_quad_uv(v, Vec2{px / float(tex->w), py / float(tex->h)},
                                      Vec2{(px + tw) / float(tex->w), (py + th) / float(tex->h)}, uv);
-                dl->AddImageQuad(ImTextureRef(ImTextureID(ui::texture_from_view(tex->view, true))), q[0], q[1], q[2],
-                                 q[3], ImVec2(uv[0].x, uv[0].y), ImVec2(uv[1].x, uv[1].y), ImVec2(uv[2].x, uv[2].y),
-                                 ImVec2(uv[3].x, uv[3].y), IM_COL32(255, 255, 255, 170));
+                dl.image_quad(tex->view, {q[0], q[1], q[2], q[3]}, {uv[0], uv[1], uv[2], uv[3]},
+                              Color::rgba8(255, 255, 255, 170));
             } else {
-                dl->AddConvexPolyFilled(q, 4, IM_COL32(120, 200, 255, 90));
+                dl.convex_filled(q, Color::rgba8(120, 200, 255, 90));
             }
             ++t.ghostCells;
         }
-        dl->AddPolyline(q, 4, outline, ImDrawFlags_Closed, 1.2f);
+        dl.polyline(q, outline, 1.2f, true);
     };
     // ONE outline round the cells from (col0, row0) to (col1, row1): what is drawn instead of a polygon per cell once a stroke has more
     // cells than kTilemapMaxGhostCells (a fill of a whole map would otherwise add a polyline per cell to the frame).
     auto ghost_extent = [&](int col0, int row0, int col1, int row1) {
         if (col0 < -kCoordLimit || row0 < -kCoordLimit || col1 > kCoordLimit || row1 > kCoordLimit) return;
-        ImVec2 lo(1e30f, 1e30f), hi(-1e30f, -1e30f);
+        Vec2 lo(1e30f, 1e30f), hi(-1e30f, -1e30f);
         const CellPos corners[4] = {{col0, row0}, {col1, row0}, {col1, row1}, {col0, row1}};
         for (const CellPos& c : corners) {
-            ImVec2 q[4];
+            Vec2 q[4];
             cell_screen(map, *tm, m, c.col, c.row, q);
-            for (const ImVec2& p : q) {
-                lo = ImVec2(std::min(lo.x, p.x), std::min(lo.y, p.y));
-                hi = ImVec2(std::max(hi.x, p.x), std::max(hi.y, p.y));
+            for (const Vec2& p : q) {
+                lo = Vec2(std::min(lo.x, p.x), std::min(lo.y, p.y));
+                hi = Vec2(std::max(hi.x, p.x), std::max(hi.y, p.y));
             }
         }
-        dl->AddRect(lo, hi, outline, 0.0f, 0, 1.6f);
+        dl.rect(lo, hi, outline, 1.6f);
     };
     auto ghost_cells = [&](const std::vector<CellPos>& cells, int v) {
         const std::size_t drawn = std::min(cells.size(), kTilemapMaxGhostCells);
@@ -857,9 +855,9 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         case TilemapMode::Off: ghost(at, value, true); break;
     }
     if (!active && t.hasCell && !t.cellInside) {  // a mouse outside the map: the cell it points to is only an outline
-        ImVec2 q[4];
+        Vec2 q[4];
         cell_screen(map, *tm, m, at.col, at.row, q);
-        dl->AddPolyline(q, 4, IM_COL32(255, 255, 255, 90), ImDrawFlags_Closed, 1.0f);
+        dl.polyline(q, Color::rgba8(255, 255, 255, 90), 1.0f, true);
     }
 }
 

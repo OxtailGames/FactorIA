@@ -88,6 +88,7 @@ void Editor::build_shell() {
     shell_->sync(flags);
     // The text fields of the toolkit's copy and paste through the system's clipboard, as ImGui's do.
     shell_->ui().set_clipboard(&toolkit_clipboard());
+    shell_->set_scene_canvas(sceneCanvas_);
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
     std::vector<std::string> wrong;
@@ -526,6 +527,8 @@ void append_utf8(std::string& out, char32_t c) {
     }
 }
 
+}  // namespace
+
 std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
     using toolui::InputEvent;
     const std::uint8_t mods = std::uint8_t(e.modifiers & 0xF);  // shift, ctrl, alt, super: the same bits
@@ -542,7 +545,10 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
             return InputEvent::wheel(e.mouse_x, e.mouse_y, -e.scroll_x, -e.scroll_y, false, time, mods);
         case SAPP_EVENTTYPE_KEY_DOWN:
         case SAPP_EVENTTYPE_KEY_UP: {
-            const auto key = toolui::ui_key_from_name(key_name(engine_key(int(e.key_code))));
+            // The engine has no name for the menu key: games do not read it.
+            const auto key = e.key_code == SAPP_KEYCODE_MENU
+                                 ? std::optional<toolui::UiKey>(toolui::UiKey::Menu)
+                                 : toolui::ui_key_from_name(key_name(engine_key(int(e.key_code))));
             if (!key) return std::nullopt;
             return e.type == SAPP_EVENTTYPE_KEY_DOWN ? InputEvent::key_down(*key, mods, time, e.key_repeat)
                                                      : InputEvent::key_up(*key, mods, time);
@@ -559,7 +565,11 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
     }
 }
 
-}  // namespace
+std::optional<toolui::InputEvent> to_scene_tools(const sapp_event& e, double time) {
+    if (auto event = to_toolkit(e, time)) return event;
+    if (e.type != SAPP_EVENTTYPE_KEY_DOWN && e.type != SAPP_EVENTTYPE_KEY_UP) return std::nullopt;
+    return toolui::InputEvent::key_down(toolui::UiKey::None, std::uint8_t(e.modifiers & 0xF), time);
+}
 
 void Editor::note_panel_field() {
     const ImGuiContext& g = *ImGui::GetCurrentContext();
@@ -610,6 +620,8 @@ bool Editor::route_event(const sapp_event& e) {
     const std::optional<toolui::InputEvent> event = to_toolkit(e, clock_now());
     if (!event) {
         ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before
+        // Shift, Ctrl, Alt or Cmd on its own: a tool of the scene follows it with the pointer still.
+        if (const auto held = to_scene_tools(e, clock_now())) sceneInput_.push(*held, dpi_);
         return true;
     }
     // Cmd/Ctrl+K: the field at the bottom, from wherever the keyboard is. Escape there gives it back.
@@ -652,6 +664,11 @@ bool Editor::route_event(const sapp_event& e) {
     }
     const bool inField = quick_ && quick_->focused(shell_->ui());
     const Routed to = shell_->router().route(shell_->ui(), *event, side);
+    // ImGui and the tools of the scene are told the same things.
+    const auto to_panels = [this](const sapp_event& s) {
+        ui::handle_event(&s);
+        if (const auto t = to_scene_tools(s, clock_now())) sceneInput_.push(*t, dpi_);
+    };
     // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
     // Tab can bring the keyboard to it as well: a panel's field of an earlier visit is not the one to go back to.
     const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
@@ -663,14 +680,14 @@ bool Editor::route_event(const sapp_event& e) {
         button.type = to.pressPanels ? SAPP_EVENTTYPE_MOUSE_DOWN : SAPP_EVENTTYPE_MOUSE_UP;
         button.mouse_button = SAPP_MOUSEBUTTON_LEFT;
         button.mouse_x = button.mouse_y = -1.0e7f;
-        ui::handle_event(&button);
+        to_panels(button);
     }
     if (to.leavePanels) {
         sapp_event away = e;
         away.mouse_x = away.mouse_y = -1.0e7f;
-        ui::handle_event(&away);
+        to_panels(away);
     } else if (to.toPanels) {
-        ui::handle_event(&e);
+        to_panels(e);
     }
     return to.toPanels;
 }

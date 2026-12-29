@@ -23,10 +23,9 @@ std::string normal_path(std::string p) {
     return p;
 }
 
-ImU32 to_u32(const Color& c, float alphaScale = 1.0f) {
-    return ImGui::ColorConvertFloat4ToU32(ImVec4(std::clamp(c.r, 0.0f, 1.0f), std::clamp(c.g, 0.0f, 1.0f),
-                                                 std::clamp(c.b, 0.0f, 1.0f),
-                                                 std::clamp(c.a * alphaScale, 0.0f, 1.0f)));
+Color faded(const Color& c, float alphaScale) {
+    return Color{std::clamp(c.r, 0.0f, 1.0f), std::clamp(c.g, 0.0f, 1.0f), std::clamp(c.b, 0.0f, 1.0f),
+                 std::clamp(c.a * alphaScale, 0.0f, 1.0f)};
 }
 
 }  // namespace
@@ -491,39 +490,36 @@ void Editor::track_timeline() {
 
 // ----------------------------------------------------------------------------------------------- over the viewport --
 
-void Editor::timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin, ImVec2 size) {
+void Editor::timeline_draw_overlay(SceneOverlay& dl, Vec2 imgMin, Vec2 size) {
     TimelineUi& u = timeline_;
     CutscenePreview& p = u.preview;
     p.overlayCards = p.overlayFades = 0;
     const TimelineDoc* doc = u.model.doc();
     if (!showTimeline_ || !doc || !p.active || play_ != PlayState::Edit || size.x <= 1 || size.y <= 1) return;
     const TimelineSample sample = sample_timeline(*doc, p.playhead);
-    const ImVec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
-    dl->PushClipRect(imgMin, imgMax, true);
+    const Vec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
     for (const TimelineFadeState& f : sample.fades) {
-        dl->AddRectFilled(imgMin, imgMax, to_u32(f.color));
+        dl.rect_filled(imgMin, imgMax, faded(f.color, 1.0f));
         ++p.overlayFades;
     }
-    ImFont* font = ImGui::GetFont();
     for (const TimelineCardState& c : sample.cards) {
         if (c.track < 0 || std::size_t(c.track) >= doc->tracks.size()) continue;
         const TimelineTrack& tr = doc->tracks[std::size_t(c.track)];
         if (c.item < 0 || std::size_t(c.item) >= tr.items.size() || c.text.empty()) continue;
         const TimelineItem& it = tr.items[std::size_t(c.item)];
         const float px = std::clamp(it.style.size * size.y, 6.0f, 400.0f);
-        const ImVec2 ts = font->CalcTextSizeA(px, 1e9f, 0.0f, c.text.c_str());
+        const Vec2 ts = dl.text_size(c.text, 0.0f, px);
         float x = imgMin.x + it.position.x * size.x;
         const float y = imgMin.y + it.position.y * size.y - ts.y * 0.5f;
         if (it.style.align == TimelineAlign::Center) x -= ts.x * 0.5f;
         if (it.style.align == TimelineAlign::Right) x -= ts.x;
         const float a = float(c.alpha);
         if (it.style.background.a > 0.0f)
-            dl->AddRectFilled(ImVec2(x - px * 0.3f, y - px * 0.15f),
-                              ImVec2(x + ts.x + px * 0.3f, y + ts.y + px * 0.15f), to_u32(it.style.background, a));
-        dl->AddText(font, px, ImVec2(x, y), to_u32(it.style.color, a), c.text.c_str());
+            dl.rect_filled({x - px * 0.3f, y - px * 0.15f}, {x + ts.x + px * 0.3f, y + ts.y + px * 0.15f},
+                           faded(it.style.background, a));
+        dl.text({x, y}, faded(it.style.color, a), c.text, 0.0f, px);
         ++p.overlayCards;
     }
-    dl->PopClipRect();
 }
 
 }  // namespace fa::editor

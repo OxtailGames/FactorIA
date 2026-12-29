@@ -79,6 +79,11 @@ public:
     void declare_dock();
     // Declared in the body of the scene's panel, over it (its View button). Empty: the scene takes the whole body.
     void set_view_header(std::function<void()> header) { viewHeader_ = std::move(header); }
+    // What the scene's node shows (the game's picture and what is drawn over it), in the dock and in Play's whole
+    // window. The host fills it after the build, for the node's room.
+    void set_scene_canvas(std::shared_ptr<const toolui::Canvas> canvas) { sceneCanvas_ = std::move(canvas); }
+    // The scene's node of the last build; nullptr while the scene is not in front.
+    const toolui::Node* scene_node() const;
     // A panel declared with the toolkit: `body` declares it, in its room in the dock, at the builds where it is in
     // front, and it has no ImGui window. `keepsKeyboard`: a press anywhere in it gives the keys to its canvas
     // (toolui::Interaction); for a body that has no root node of its own to say it.
@@ -161,6 +166,7 @@ private:
     std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
     std::function<void()> viewHeader_;
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
+    std::shared_ptr<const toolui::Canvas> sceneCanvas_;
     std::array<bool, kShellPanels> bodyKeepsKeys_{};
     std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;  // set_run_time_panel()
     std::string reveal_;                                                       // reveal()

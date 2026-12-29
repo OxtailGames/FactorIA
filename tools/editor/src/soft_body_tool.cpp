@@ -25,12 +25,12 @@ namespace {
 constexpr float kHitPx = 7.0f;   // how close to a point or an edge the mouse has to be
 constexpr float kDragPx = 3.0f;  // how far a press has to move to become a drag
 
-ImVec2 im(Vec2 p) { return ImVec2(p.x, p.y); }
+Vec2 im(Vec2 p) { return Vec2(p.x, p.y); }
 
 // The viewport's mapping between the world and the panel.
 struct SoftView {
     Renderer* r = nullptr;
-    ImVec2 imgMin{0, 0}, size{1, 1};
+    Vec2 imgMin{0, 0}, size{1, 1};
     float z = 0;
     Vec2 to_panel(Vec2 world) const {
         const Vec2 d = r->view_world_to_screen(Vec3{world.x, world.y, z});
@@ -165,27 +165,25 @@ void Editor::soft_tool_keys() {
     if (!showInspector_ || !engine_ || play_ != PlayState::Edit) return;
     const Entity e = selected();
     if (e.is_null() || !world().has<SoftBody2D>(e)) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || io.KeyCtrl || io.KeyAlt ||
-        io.KeySuper)
+    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || sceneInput_.ctrl ||
+        sceneInput_.alt || sceneInput_.super)
         return;
-    if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+    if (sceneInput_.pressed(toolui::UiKey::P)) {
         set_soft_editing(!softTool_.editing);
         return;
     }
-    if (softTool_.editing && (ImGui::IsKeyPressed(ImGuiKey_W, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ||
-                              ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
+    if (softTool_.editing && (sceneInput_.pressed(toolui::UiKey::W) || sceneInput_.pressed(toolui::UiKey::E) ||
+                              sceneInput_.pressed(toolui::UiKey::R) || sceneInput_.pressed(toolui::UiKey::Q))) {
         set_soft_editing(false);
     }
 }
 
-bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     SoftBodyUi& u = softTool_;
     SoftBodyUi::Drag& d = u.drag;
     u.hover = SoftToolHit{};
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     const SoftBody2D* body = e.is_null() ? nullptr : w.get<SoftBody2D>(e);
     if (!body) {
@@ -204,20 +202,20 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
         at_track_at("sb:point:" + std::to_string(i), screen[i], true);
         at_track_at("sb:edge:" + std::to_string(i), (screen[i] + screen[(i + 1) % screen.size()]) * 0.5f, true);
     }
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) u.hover = soft_tool_hit(screen, mouse, kHitPx);
 
-    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() && !io.KeyCtrl &&
-                      !io.KeyAlt && !io.KeySuper;
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() &&
+                      !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super;
     if (u.selected >= 0) u.pickedFrame = uiFrame_;
     if (keys && !d.active && u.selected >= 0) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+        if (sceneInput_.pressed(toolui::UiKey::Delete) || sceneInput_.pressed(toolui::UiKey::Backspace)) {
             soft_tool_delete_point(e);
             return true;
         }
     }
 
-    if (!d.active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (!d.active && hovered && sceneInput_.clicked[0]) {
         const SoftToolHit h = u.hover;
         const Mat4 inverse = visual_world_matrix(w, e).inverse();
         if (h.kind == SoftToolHitKind::Point) {
@@ -235,7 +233,7 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
             d.dirtyBefore = dirty_;
             return true;
         }
-        if (h.kind == SoftToolHitKind::Edge && io.KeyCtrl) {  // a new point where the edge was clicked
+        if (h.kind == SoftToolHitKind::Edge && sceneInput_.ctrl) {  // a new point where the edge was clicked
             const Vec2 at = view.to_world(h.at);
             const Vec3 local = inverse.transform_point({at.x, at.y, 0.0f});
             const Vec2 authored = Vec2{local.x, local.y} + soft_tool_mean(points);
@@ -250,10 +248,10 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
 
     if (d.active) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step, however long the mouse rests
-        if (!io.MouseDown[0]) {
-            soft_tool_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             soft_tool_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            soft_tool_end_drag(false);
         } else if (d.wrote || length(mouse - d.mouseStart) >= kDragPx) {
             const Vec2 at = view.to_world(mouse + d.grab);
             const Vec3 local = d.inverse.transform_point({at.x, at.y, 0.0f});
@@ -273,7 +271,7 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
     return false;
 }
 
-void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::soft_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     if (!soft_tool_active() || r.target_width() <= 0) return;
     draw_tool_status(dl, imgMin, size, "Soft body tool - drag points, Ctrl+click an edge adds one (Esc leaves it)");
     if (!showOverlay_) return;
@@ -286,15 +284,15 @@ void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 s
     const SoftBodyUi& u = softTool_;
     for (std::size_t i = 0; i < screen.size(); ++i) {
         const bool hot = u.hover.kind == SoftToolHitKind::Edge && u.hover.index == int(i);
-        dl->AddLine(im(screen[i]), im(screen[(i + 1) % screen.size()]),
-                    hot ? IM_COL32(255, 205, 60, 255) : IM_COL32(120, 255, 170, 220), hot ? 2.5f : 1.5f);
+        dl.line(im(screen[i]), im(screen[(i + 1) % screen.size()]),
+                hot ? Color::rgba8(255, 205, 60, 255) : Color::rgba8(120, 255, 170, 220), hot ? 2.5f : 1.5f);
     }
     for (std::size_t i = 0; i < screen.size(); ++i) {
         const bool picked = u.selected == int(i);
         const bool hot = u.hover.kind == SoftToolHitKind::Point && u.hover.index == int(i);
         const float half = hot ? 5.5f : 4.0f;
-        dl->AddCircleFilled(im(screen[i]), half, picked ? IM_COL32(255, 205, 60, 255) : IM_COL32(40, 40, 40, 230));
-        dl->AddCircle(im(screen[i]), half, IM_COL32(230, 255, 240, 255), 0, 1.5f);
+        dl.circle_filled(im(screen[i]), half, picked ? Color::rgba8(255, 205, 60, 255) : Color::rgba8(40, 40, 40, 230));
+        dl.circle(im(screen[i]), half, Color::rgba8(230, 255, 240, 255), 1.5f);
     }
 }
 
