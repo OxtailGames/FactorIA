@@ -150,7 +150,14 @@ bool pressable(toolui::Role role) {
 }
 
 AgentAccess node_access(const toolui::Node& node, std::string_view alias) {
-    return agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger);
+    const bool danger = node.decor.skin == toolui::Skin::Danger;
+    // What a control of the project declares (tools/inspector): a press of it runs the project's code, held to the
+    // control's capabilities and the caller's at once, as in a window. The Inspector's own editors that it places are
+    // not from its data, and keep the rule of their name.
+    if (!danger && node.fromData && node.id.find("/panel/inspector/") != std::string_view::npos &&
+        node.id.find("/ctl-") != std::string_view::npos)
+        return {true, nullptr, Capability::Read};
+    return agent_node_access(node.id, alias, pressable(node.role), danger);
 }
 
 // A node, or an item a node shows, by its id.

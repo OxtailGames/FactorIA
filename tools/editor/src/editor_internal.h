@@ -3133,6 +3133,7 @@ public:
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
     void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
+    void at_section_EX(AtScript& at);  // autotest_extensions.cpp: a project's control and action
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
