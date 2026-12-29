@@ -32,7 +32,7 @@ namespace {
 namespace stdfs = std::filesystem;
 
 constexpr std::size_t kMaxSessions = 8;
-constexpr std::size_t kMaxCalls = 1000;  // kept to be told
+constexpr std::size_t kMaxCalls = 1000;  // the newest, kept to be told
 constexpr std::size_t kMaxNodes = 500;   // of one read
 constexpr std::size_t kMaxErrorsTold = 20;
 constexpr int kMaxRounds = 16;  // trees built for one action: a list asks for its rows, a handler changes the tree
@@ -54,8 +54,8 @@ struct Session {
     stdfs::path root;
     CapabilitySet asks;
     Json answers = Json::object();
-    Json calls = Json::array();
-    std::size_t callCount = 0;
+    Json calls = Json::array();  // the last kMaxCalls
+    std::size_t callCount = 0;   // of all it made
     int width = 800, height = 600;
     double clock = 0.0;  // of the toolkit: apart from each other, two presses are not a double click
     toolui::Strings strings;
@@ -84,7 +84,8 @@ struct Busy {
 
 void record_call(Session& s, Json record) {
     ++s.callCount;
-    if (s.calls.size() < kMaxCalls) s.calls.push_back(std::move(record));
+    if (s.calls.size() >= kMaxCalls) s.calls.erase(s.calls.begin());
+    s.calls.push_back(std::move(record));
 }
 
 WindowReply run_call(CommandRegistry& registry, Session& s, const std::string& name, const Json& args) {
@@ -214,10 +215,13 @@ void tell(const Session& s, const WindowState& state, Json& out) {
     if (!state.warnings.empty()) out["warnings"] = state.warnings;
 }
 
-Json calls_from(const Session& s, std::size_t first) {
-    Json out = Json::array();
-    for (std::size_t i = first; i < s.calls.size(); ++i) out.push_back(s.calls[i]);
-    return out;
+// The calls made since there were `first` of them.
+void tell_calls(const Session& s, std::size_t first, Json& out) {
+    const std::size_t gone = s.callCount - s.calls.size();  // older than those that are kept
+    Json calls = Json::array();
+    for (std::size_t i = std::max(first, gone); i < s.callCount; ++i) calls.push_back(s.calls[i - gone]);
+    out["calls"] = std::move(calls);
+    if (gone > first) out["callsLeftOut"] = gone - first;
 }
 
 Session& session(Sessions& all, const std::string& id) {
@@ -377,7 +381,9 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
         "that "
         "is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a "
         "test). "
-        "Returns {window, title?, fault?, errors?[], warnings?[], calls[]}: what the window called while it opened. "
+        "Returns {window, title?, fault?, errors?[], warnings?[], calls[], callsLeftOut?}: what the window called "
+        "while "
+        "it opened (the last 1000; `callsLeftOut` counts those before them). "
         "Example: {\"window\": \"level_check\", \"answers\": {\"project.validate\": {\"result\": {\"errors\": []}}}}.",
         schema(R"({
           "window":{"type":"string","description":"The window: the name of tools/windows/<window>.js."},
@@ -402,7 +408,7 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
             settle(*commands, s);
             Json out = Json::object();
             tell(s, s.runtime->state(), out);
-            out["calls"] = s.calls;
+            tell_calls(s, 0, out);
             return out;
         });
 
@@ -448,7 +454,7 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
         const Busy busy(*all);
         Session& s = session(*all, a.at("window").get<std::string>());
         settle(*commands, s);
-        const std::size_t first = s.calls.size();
+        const std::size_t first = s.callCount;
         if (const std::optional<WindowFault> fault = s.runtime->state().fault)
             throw CommandError("window_stopped", "the window stopped: " + fault->text(),
                                "Fix its file and open it again with window_test.open.");
@@ -467,7 +473,7 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
         settle(*commands, s);
         Json out = Json::object();
         tell(s, s.runtime->state(), out);
-        out["calls"] = calls_from(s, first);
+        tell_calls(s, first, out);
         return out;
     };
 

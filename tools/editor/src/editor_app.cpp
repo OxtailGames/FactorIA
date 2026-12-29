@@ -2072,9 +2072,11 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
     if (command_runs_on_device(name, args)) return false;  // a linked game changes; nothing here
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete" ||
         name == "assets.move")
-        return false;                               // files only
-    if (name == "project.test") return false;       // puts the edited scene back (install_command_overrides)
-    if (name == "vehicle.telemetry") return false;  // records what the game does; the scene is not written
+        return false;                                    // files only
+    if (name.starts_with("project.new_")) return false;  // writes the file of a window, a tool, a control or an action
+    if (name == "window_test.close") return false;       // runs nothing of the window
+    if (name == "project.test") return false;            // puts the edited scene back (install_command_overrides)
+    if (name == "vehicle.telemetry") return false;       // records what the game does; the scene is not written
     if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip" &&
         name != "anim.exposure")
         return false;  // clip files only

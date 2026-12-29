@@ -143,6 +143,31 @@ TEST_CASE("window test: a window is read by role and name, pressed and typed int
     CHECK(gone["hint"].get<std::string>().find("window_test.open") != std::string::npos);
 }
 
+TEST_CASE("window test: of a window that calls a lot, the newest calls are told and the others counted") {
+    Project p;
+    p.write("tools/windows/many.js", R"js(const panel = {
+  view: () => ({ kind: "column", id: "root", children: [
+    { kind: "button", id: "lots", name: "Lots" }, { kind: "button", id: "one", name: "One" } ] }),
+  on: {
+    lots(event, ctx) { for (let i = 0; i < 1002; ++i) ctx.call("level.greet", { i }); },
+    one(event, ctx) { ctx.call("level.greet", { i: "last" }); },
+  },
+};
+export default panel;
+)js");
+    p.call("window_test.open", Json{{"window", "many"}, {"answers", greeting()}});
+    Json done = p.call("window_test.press", Json{{"window", "many"}, {"id", "root/lots"}});
+    REQUIRE_MESSAGE(!done.contains("fault"), done["fault"].dump());
+    REQUIRE(done["calls"].size() == 1000);
+    CHECK(done["callsLeftOut"] == 2);
+    CHECK(done["calls"][0]["args"]["i"] == 2);
+    CHECK(done["calls"][999]["args"]["i"] == 1001);
+    done = p.call("window_test.press", Json{{"window", "many"}, {"id", "root/one"}});
+    REQUIRE(done["calls"].size() == 1);
+    CHECK(done["calls"][0]["args"]["i"] == "last");
+    CHECK_FALSE(done.contains("callsLeftOut"));
+}
+
 TEST_CASE("window test: a window's commands run for real, with the rights of who drives it") {
     Project p;
     p.write("tools/windows/checker.js", kChecker);

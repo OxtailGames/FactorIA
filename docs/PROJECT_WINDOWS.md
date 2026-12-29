@@ -62,7 +62,8 @@ export default {
   "post"`, to `on[id]`, after the tree of this one is shown. It is how a long job runs in parts: each part is drawn
   before the next, the person's presses (a Stop) come in between, and the parts are one Undo step with the event that
   started them. One id per event is kept once (the latest value), at most 16 ids, and a window that posts to itself
-  100,000 times in a row is stopped.
+  100,000 times in a row is stopped. In a control of the Inspector the selection may have changed by then: what is on
+  `ctx` is what is selected when the handler runs.
 - **Imports** are relative (`./words.js`) and stay inside the project; a link that leads out of it is refused. Helpers
   live in a subfolder of `tools/windows/`, which is not listed as a window.
 - **`capabilities`** is the most the window's commands may do. A window that declares none gets `read`, `state` and
@@ -109,9 +110,11 @@ test("the checker finds the coin under the floor", () => {
 ```
 
 An AI that makes a window goes: write the file (`project.new_window`, then `fs.edit`), `window_test.open` and read
-`errors` and `warnings` (a wrong kind or property, a node without `id`, an `on` key that matches no node: each says
-"Did you mean" with the file and line), `window_test.read`, then `press` and `type` by role and name and look at
-`calls`. One `factoria session` or `factoria mcp` keeps the window open from one call to the next. With the editor
+`errors` (a wrong kind or property, a node without `id`: each says "Did you mean" with the file and line),
+`window_test.read`, then `press` and `type` by role and name and look at `calls` and `warnings` (a press that ran no
+handler while an `on` key close to it matches no widget: "Did you mean" with the file). An answer tells the last 1000
+calls. In the editor, a command that a window in a test runs for an assistant's chat is not in what that chat's Revert
+gives back, nor held by its file locks: give the commands that write files a stand-in in `answers`. One `factoria session` or `factoria mcp` keeps the window open from one call to the next. With the editor
 running, open the panel from Panels (`editor.ui.press`) and look at it with `editor.ui.screenshot`.
 
 ## Three examples

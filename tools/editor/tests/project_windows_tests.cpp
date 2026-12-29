@@ -19,6 +19,7 @@
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
+#include "fa/tooling/window_test.h"
 #include "fa_test_paths.h"
 #include "settings_dock.h"
 
@@ -881,6 +882,46 @@ TEST_CASE("project windows in the editor: what was typed stays through a close w
     r.reread();
     r.open("noter");
     CHECK(r.value_of("/win/root/note") == "kept");
+}
+
+TEST_CASE("project windows in the editor: a window's file made or tried changes nothing of the scene's Undo") {
+    Rig r({});
+    register_window_test_commands(r.ed->engine_->commands(), r.dir.generic_string());
+    r.file_of("mover", R"js(export default {
+  view: () => ({ kind: "column", id: "root", children: [
+    { kind: "button", id: "look", name: "Look" }, { kind: "button", id: "add", name: "Add" } ] }),
+  on: {
+    look(event, ctx) { ctx.call("scene.list_entities", {}); },
+    add(event, ctx) { ctx.call("scene.spawn", { name: "coin" }); },
+  },
+};
+)js");
+    const auto run = [&](const char* name, const Json& args) {
+        const std::optional<CommandResult> done = r.ed->run_queued(name, args);
+        REQUIRE(done.has_value());
+        REQUIRE_MESSAGE(done->ok, name << ": " << done->error.dump());
+    };
+    run("scene.spawn", Json{{"name", "one"}});
+    r.ed->undo();
+    r.ed->dirty_ = false;
+    REQUIRE(r.ed->undo_.empty());
+    REQUIRE(r.ed->redo_.size() == 1);
+
+    run("project.new_window", Json{{"name", "fresh"}});
+    run("window_test.open", Json{{"window", "mover"}});
+    run("window_test.read", Json{{"window", "mover"}});
+    run("window_test.press", Json{{"window", "mover"}, {"id", "root/look"}});
+    CHECK(r.ed->undo_.empty());
+    CHECK(r.ed->redo_.size() == 1);
+    CHECK_FALSE(r.ed->dirty_);
+
+    // What it does change is one step.
+    run("window_test.press", Json{{"window", "mover"}, {"id", "root/add"}});
+    CHECK(r.ed->undo_.size() == 1);
+    CHECK(r.ed->redo_.empty());
+    CHECK(r.ed->dirty_);
+    run("window_test.close", Json{{"window", "mover"}});
+    CHECK(r.ed->undo_.size() == 1);
 }
 
 TEST_CASE("project windows in the editor: New window asks a name, writes the file, opens its panel and its file") {
