@@ -556,7 +556,7 @@ void check_component_assets(Ctx& c, const std::string& file, const std::string& 
     const TypeInfo* t = TypeRegistry::global().find(typeName);
     if (!t || !fields.is_object()) return;
     for (const FieldInfo& f : t->fields)
-        if (f.kind == FieldKind::Color && fields.contains(f.name))
+        if (f.kind == FieldKind::Color && !f.multiplier && fields.contains(f.name))
             check_color_array(c, file, pointer + "/" + f.name, fields[f.name],
                               f.name == "emissive" && has_field(*t, "emissiveStrength") ? typeName + ".emissiveStrength"
                                                                                         : std::string(),

@@ -216,7 +216,7 @@ bool read_value(const ClipTrack& tr, const Json& j, std::array<float, 4>& out, s
         }
         case FieldKind::Color: {
             Color v;
-            if (json_to(j, v, &err)) {
+            if (color_field_from_json(*tr.info, j, v, &err)) {
                 out = {v.r, v.g, v.b, v.a};
                 return true;
             }
