@@ -10,6 +10,20 @@ A project's own controls in the Inspector and its own actions in the menus are i
 The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/`, `tools/inspector/`,
 `tools/actions/` and `tools/scene/` are not loaded as tools, and no file of `tools/` goes into an exported game.
 
+## Start one
+
+`factoria call project.new_window '{"name": "level_check"}'` writes `tools/windows/level_check.js`, a window that runs
+as it is (the entities of the open scene, with a Refresh button); `title` names it, `dryRun` returns the text without
+writing. `project.new_tool` does the same for a command tool `tools/<name>.js` (letters, digits and `_`; `summary`
+says what it is for). Neither writes over a file that is there. In the editor, **New window...** (the last entry of
+the project's group in Panels, and in the search of actions) asks for the name, writes the file, opens its panel and
+opens the file in your text editor; an agent that presses it gets the panel, and no program is started for it.
+
+`factoria api --dts --project .` writes `types/factoria.d.ts` with the module `factoria:window`: `Ctx`, `Event` and a
+type for every kind of node with its properties, made from the same table the editor checks a tree against (and the
+types of [controls and actions](EXTENDING_EDITOR.md)). Put it on
+a function to have it checked and completed: `/** @param {import("factoria:window").Ctx} ctx */`.
+
 ## The file
 
 ```js
@@ -44,6 +58,12 @@ export default {
   the widget's path and by its id; the typed values stay when the file is saved and the window reloads.
 - **`ctx.call(name, args)`** (also `fa.call`) runs a command and returns its result; a refusal throws an error with a
   `hint`.
+- **`ctx.post(id, value)`** (in `open` and in the handlers of `on`) sends the window an event of its own, `event:
+  "post"`, to `on[id]`, after the tree of this one is shown. It is how a long job runs in parts: each part is drawn
+  before the next, the person's presses (a Stop) come in between, and the parts are one Undo step with the event that
+  started them. One id per event is kept once (the latest value), at most 16 ids, and a window that posts to itself
+  100,000 times in a row is stopped. In a control of the Inspector the selection may have changed by then: what is on
+  `ctx` is what is selected when the handler runs.
 - **Imports** are relative (`./words.js`) and stay inside the project; a link that leads out of it is refused. Helpers
   live in a subfolder of `tools/windows/`, which is not listed as a window.
 - **`capabilities`** is the most the window's commands may do. A window that declares none gets `read`, `state` and
@@ -60,6 +80,179 @@ view: () => ({ kind: "list", id: "things", name: "Things", props: { count: names
 ```
 
 A row is a text or `{ "name": ..., "icon": ... }`. The event of such a list tells the chosen row's place as a number.
+
+## Try it without the editor
+
+`window_test.*` opens a window in a test or for an AI: no editor, the same runtime, the same toolkit.
+
+| Command | What it does |
+| --- | --- |
+| `window_test.open {window}` | loads it; `answers` gives stand-in results for commands that are not to run |
+| `window_test.read {window, role?, name?}` | its tree by role and name, with what is wrong and at which line |
+| `window_test.press {window, id}` or `{window, role, name}` | a press; returns the commands it called |
+| `window_test.type {window, role, name, text, submit?}` | replaces a field's text |
+| `window_test.set {window, id, value}` | a slider, a number, a switch, a choice |
+| `window_test.close {window}` | closes it |
+
+Its commands run for real on the engine that runs them, with the rights of who drives it, no wider than the window
+declares. A `factoria test` file has the rights `{read, state}`:
+
+```js fragment
+import { test, expect } from "factoria:test";
+import { fa } from "factoria";
+
+test("the checker finds the coin under the floor", () => {
+  fa.call("scene.spawn", { entity: { name: "sunk", tags: ["coin"], components: { Transform: { position: [0, -5, 0] } } } });
+  fa.call("window_test.open", { window: "level_check" });
+  const pressed = fa.call("window_test.press", { window: "level_check", role: "button", name: "Check" });
+  expect(pressed.calls[0].command).toBe("scene.list_entities");
+});
+```
+
+An AI that makes a window goes: write the file (`project.new_window`, then `fs.edit`), `window_test.open` and read
+`errors` (a wrong kind or property, a node without `id`: each says "Did you mean" with the file and line),
+`window_test.read`, then `press` and `type` by role and name and look at `calls` and `warnings` (a press that ran no
+handler while an `on` key close to it matches no widget: "Did you mean" with the file). An answer tells the last 1000
+calls. In the editor, a command that a window in a test runs for an assistant's chat is not in what that chat's Revert
+gives back, nor held by its file locks: give the commands that write files a stand-in in `answers`. One `factoria session` or `factoria mcp` keeps the window open from one call to the next. With the editor
+running, open the panel from Panels (`editor.ui.press`) and look at it with `editor.ui.screenshot`.
+
+## Three examples
+
+The tests of the engine run these three as they are written here.
+
+### A level checker
+
+`tools/windows/level_check.js`: what is wrong with the open scene, and a button that repairs one kind of it.
+
+```js
+const lost = (e) => e.tags.includes("coin") && e.position && e.position[1] < 0;
+
+/** @param {import("factoria:window").Ctx} ctx */
+function check(ctx) {
+  const all = ctx.call("scene.list_entities", { limit: 10000 }).entities;
+  const found = all.filter(lost).map((e) => ({ id: "low:" + e.id, name: e.name + " is under the floor" }));
+  if (!all.some((e) => e.tags.includes("player"))) found.push({ id: "player", name: "Nothing has the tag player" });
+  ctx.state.found = found;
+  ctx.state.said = found.length ? "Problems: " + found.length : "All is well";
+}
+
+export default {
+  title: "Level check",
+  capabilities: ["read", "state"],
+  state: { found: [], said: "" },
+  open: check,
+  view: (ctx) => ({ kind: "column", id: "root", props: { padding: 12, gap: 8 }, children: [
+    { kind: "row", id: "bar", props: { gap: 8 }, children: [
+      { kind: "button", id: "check", name: "Check" },
+      { kind: "button", id: "lift", name: "Lift the coins",
+        props: { enabled: ctx.state.found.some((p) => p.id.startsWith("low:")), reason: "No coin is under the floor" } },
+    ] },
+    { kind: "text", id: "said", props: { text: ctx.state.said } },
+    { kind: "list", id: "found", name: "Problems", props: { items: ctx.state.found, grow: 1 } },
+  ] }),
+  on: {
+    check(event, ctx) { check(ctx); },
+    lift(event, ctx) {
+      const low = ctx.call("scene.list_entities", { tag: "coin", limit: 10000 }).entities.filter(lost);
+      const entities = low.map((e) => ({ id: e.id, fields: { position: [e.position[0], 0, e.position[2]] } }));
+      ctx.call("scene.set_components", { component: "Transform", entities });
+      check(ctx);
+    },
+  },
+};
+```
+
+### A table of 100,000 rows
+
+`tools/windows/items.js`: only the rows in sight are made. The data is made here; yours may come from a file, with
+`JSON.parse(ctx.call("fs.read", { path: "data/items.json" }).content)`.
+
+```js
+const items = Array.from({ length: 100000 }, (_, i) => ({ name: "item " + i, price: (i * 37) % 997 }));
+const at = (ctx, row) => (ctx.state.shown ? ctx.state.shown[row] : row);
+
+export default {
+  title: "Items",
+  capabilities: ["read"],
+  state: { shown: null, chosen: "" },   // shown: the places of the items found, or null for all
+  view(ctx) {
+    const count = ctx.state.shown ? ctx.state.shown.length : items.length;
+    return { kind: "column", id: "root", props: { padding: 12, gap: 8 }, children: [
+      { kind: "textField", id: "find", name: "Find", props: { search: true, placeholder: "name" } },
+      { kind: "text", id: "count", props: { text: count + " of " + items.length } },
+      { kind: "list", id: "table", name: "Items", props: { count, grow: 1, placeholder: "Nothing has that name" } },
+      { kind: "text", id: "chosen", props: { text: ctx.state.chosen } },
+    ] };
+  },
+  rows: {
+    table(first, count, ctx) {
+      const rows = [];
+      for (let row = first; row < first + count; row++) {
+        const item = items[at(ctx, row)];
+        if (item) rows.push(item.name + " · " + item.price);
+      }
+      return rows;
+    },
+  },
+  on: {
+    find(event, ctx) {
+      if (event.event !== "change" && event.event !== "commit") return;
+      const words = String(event.value).toLowerCase();
+      ctx.state.shown = words ? [] : null;
+      if (words) items.forEach((item, i) => { if (item.name.includes(words)) ctx.state.shown.push(i); });
+    },
+    table(event, ctx) {
+      const item = items[at(ctx, event.value)];
+      if (event.event === "commit" && item) ctx.state.chosen = item.name + " costs " + item.price;
+    },
+  },
+};
+```
+
+### A batch job with progress
+
+`tools/windows/resize.js`: every coin gets the size of the slider, 50 at a time, with a bar that fills and a Stop.
+
+```js
+const PART = 50;
+
+export default {
+  title: "Resize the coins",
+  capabilities: ["read", "state"],
+  state: { left: [], done: 0, total: 0, size: 2 },
+  view(ctx) {
+    const { left, done, total, size } = ctx.state;
+    const busy = left.length > 0;
+    return { kind: "column", id: "root", props: { padding: 12, gap: 8 }, children: [
+      { kind: "slider", id: "size", name: "Size", props: { value: size, min: 0.5, max: 4, step: 0.5, enabled: !busy } },
+      { kind: "row", id: "bar", props: { gap: 8 }, children: [
+        { kind: "button", id: "start", name: "Start", props: { enabled: !busy } },
+        { kind: "button", id: "stop", name: "Stop", props: { enabled: busy } },
+      ] },
+      { kind: "progress", id: "progress", name: "Progress", props: { value: total ? done / total : 0 } },
+      { kind: "text", id: "said", props: { text: done + " of " + total + " coins" } },
+    ] };
+  },
+  on: {
+    size(event, ctx) { ctx.state.size = event.value; },
+    start(event, ctx) {
+      const coins = ctx.call("scene.list_entities", { tag: "coin", limit: 100000 }).entities;
+      Object.assign(ctx.state, { left: coins.map((e) => e.id), done: 0, total: coins.length });
+      ctx.post("part");
+    },
+    part(event, ctx) {
+      const part = ctx.state.left.splice(0, PART);
+      if (!part.length) return;   // stopped
+      const scale = [ctx.state.size, ctx.state.size, ctx.state.size];
+      ctx.call("scene.set_components", { component: "Transform", entities: part.map((id) => ({ id, fields: { scale } })) });
+      ctx.state.done += part.length;
+      if (ctx.state.left.length) ctx.post("part");
+    },
+    stop(event, ctx) { ctx.state.left = []; },
+  },
+};
+```
 
 ## How it runs
 

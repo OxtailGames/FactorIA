@@ -10,6 +10,12 @@ Both run as the [windows a project makes](PROJECT_WINDOWS.md) do: the same runti
 of widgets, events, capabilities, trust, limits and Undo. Only the differences are written here. The files may be added,
 changed, renamed and removed while the editor is open, and none of them goes into an exported game.
 
+`factoria call project.new_control '{"name": "surface", "for": "MeshRenderer"}'` writes a control that runs as it is
+(the Inspector's own editors of what `for` names, a component, `Component.field`, a script or a property of one), and
+`project.new_action '{"name": "snap"}'` an action (it moves the selected entities to whole units). `dryRun` returns the
+text without writing, and neither writes over a file. `factoria api --dts --project .` types both: `Control`,
+`ControlCtx`, `Action`, `ActionCtx` and `ActionWhen` of the module `factoria:window`, which the templates name.
+
 ## A control
 
 ```js

@@ -183,6 +183,19 @@ std::string open_picture(const std::string& path) {
     if (!std::filesystem::exists(utf8_path(path), ec)) return "the file " + path + " does not exist";
     return open_in_file_manager(path);  // ShellExecute's "open" takes a file as it takes a folder
 }
+std::string open_in_text_editor(const std::string& path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(utf8_path(path), ec)) return "the file " + path + " does not exist";
+    const std::wstring file = utf8_path(path).make_preferred().wstring();
+    // Never "open": Windows RUNS a .js file that is opened.
+    auto r = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"edit", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    if (r <= 32) {
+        const std::wstring quoted = L"\"" + file + L"\"";
+        r = reinterpret_cast<INT_PTR>(
+            ShellExecuteW(nullptr, L"open", L"notepad.exe", quoted.c_str(), nullptr, SW_SHOWNORMAL));
+    }
+    return r > 32 ? std::string() : "No text editor could open " + path + " (error " + std::to_string(r) + ")";
+}
 std::string reveal_in_file_manager(const std::string& path) {
     std::error_code ec;
     if (!std::filesystem::exists(utf8_path(path), ec)) return "the file " + path + " does not exist";
@@ -201,22 +214,25 @@ const char* file_manager_name() {
 }
 namespace {
 
-// What a double click would do with a file or a folder.
-std::string open_with_system(const std::string& path) {
+// What a double click would do with a file or a folder; `asText` (macOS): in the text editor.
+std::string open_with_system(const std::string& path, bool asText = false) {
 #ifdef __APPLE__
-    const char* opener = "open";
+    std::vector<std::string> command{"open"};
+    if (asText) command.emplace_back("-t");
 #else
-    const char* opener = "xdg-open";
-    if (ai::which(opener).empty()) return "xdg-open is not installed: open " + path + " yourself";
+    (void)asText;  // a script is a text file to xdg-open
+    if (ai::which("xdg-open").empty()) return "xdg-open is not installed: open " + path + " yourself";
+    std::vector<std::string> command{"xdg-open"};
 #endif
+    command.push_back(path);
     // Detached: xdg-open can wait for the file manager it starts.
-    std::thread([argv = std::vector<std::string>{opener, path}] {
+    std::thread([argv = std::move(command)] {
         ai::ProcessOptions po;
         po.argv = argv;
         po.timeoutSeconds = 30;
         auto r = ai::run_process(po);
         if (!r || r->exitCode != 0)
-            FA_WARN("editor", "{} {} failed: {}", argv[0], argv[1], r ? r->stderrText : r.error().to_string());
+            FA_WARN("editor", "{} {} failed: {}", argv[0], argv.back(), r ? r->stderrText : r.error().to_string());
     }).detach();
     return {};
 }
@@ -232,6 +248,11 @@ std::string open_picture(const std::string& path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return "the file " + path + " does not exist";
     return open_with_system(path);
+}
+std::string open_in_text_editor(const std::string& path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return "the file " + path + " does not exist";
+    return open_with_system(path, true);
 }
 std::string reveal_in_file_manager(const std::string& path) {
     std::error_code ec;

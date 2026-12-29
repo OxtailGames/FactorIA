@@ -1,6 +1,6 @@
 // The windows a project makes in the editor (project_windows.h): panels of the dock, their events, their commands and
 // Undo, trust, the files that come and go. No window: the editor's frames are run by hand. The JavaScript itself is
-// project_windows_runtime_tests.cpp.
+// tools/common/tests/window_runtime_test.cpp.
 #include <doctest.h>
 
 #include <chrono>
@@ -19,6 +19,7 @@
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
+#include "fa/tooling/window_test.h"
 #include "fa_test_paths.h"
 #include "settings_dock.h"
 
@@ -48,6 +49,7 @@ struct Rig {
     std::unique_ptr<Editor> ed;
     double clock = 1.0;
     bool pump = true;  // false: what a window asks for stays queued
+    std::shared_ptr<std::vector<std::string>> textOpened = std::make_shared<std::vector<std::string>>();
 
     explicit Rig(const std::vector<std::pair<std::string, std::string>>& windows, bool trusted = true) {
         dir = stdfs::temp_directory_path() / ("fa_windows_" + std::to_string(std::random_device{}()));
@@ -68,6 +70,11 @@ struct Rig {
         std::string err;
         REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
         register_fs_commands(ed->engine_->commands(), dir.generic_string());
+        register_scaffold_commands(ed->engine_->commands(), dir.generic_string());
+        ed->openText_ = [seen = textOpened](const std::string& path) {  // never a program of this machine
+            seen->push_back(path);
+            return std::string();
+        };
         ed->projectDir_ = dir.generic_string();
         ed->sync_scene_path();  // the open scene is the one the editor started with: no command switched it
         if (trusted) {
@@ -109,6 +116,7 @@ struct Rig {
         ed->projectWindows_->frame();
         ed->shell_->begin(kWidth, kHeight, 1.0f, 0.0f);
         ed->shell_->declare_dock();
+        ed->projectWindows_->declare_dialogs();
         ed->shell_->end(flags);
         ed->projectWindows_->events();
         if (pump) run_commands();
@@ -874,4 +882,116 @@ TEST_CASE("project windows in the editor: what was typed stays through a close w
     r.reread();
     r.open("noter");
     CHECK(r.value_of("/win/root/note") == "kept");
+}
+
+TEST_CASE("project windows in the editor: a window's file made or tried changes nothing of the scene's Undo") {
+    Rig r({});
+    register_window_test_commands(r.ed->engine_->commands(), r.dir.generic_string());
+    r.file_of("mover", R"js(export default {
+  view: () => ({ kind: "column", id: "root", children: [
+    { kind: "button", id: "look", name: "Look" }, { kind: "button", id: "add", name: "Add" } ] }),
+  on: {
+    look(event, ctx) { ctx.call("scene.list_entities", {}); },
+    add(event, ctx) { ctx.call("scene.spawn", { name: "coin" }); },
+  },
+};
+)js");
+    const auto run = [&](const char* name, const Json& args) {
+        const std::optional<CommandResult> done = r.ed->run_queued(name, args);
+        REQUIRE(done.has_value());
+        REQUIRE_MESSAGE(done->ok, name << ": " << done->error.dump());
+    };
+    run("scene.spawn", Json{{"name", "one"}});
+    r.ed->undo();
+    r.ed->dirty_ = false;
+    REQUIRE(r.ed->undo_.empty());
+    REQUIRE(r.ed->redo_.size() == 1);
+
+    run("project.new_window", Json{{"name", "fresh"}});
+    run("window_test.open", Json{{"window", "mover"}});
+    run("window_test.read", Json{{"window", "mover"}});
+    run("window_test.press", Json{{"window", "mover"}, {"id", "root/look"}});
+    CHECK(r.ed->undo_.empty());
+    CHECK(r.ed->redo_.size() == 1);
+    CHECK_FALSE(r.ed->dirty_);
+
+    // What it does change is one step.
+    run("window_test.press", Json{{"window", "mover"}, {"id", "root/add"}});
+    CHECK(r.ed->undo_.size() == 1);
+    CHECK(r.ed->redo_.empty());
+    CHECK(r.ed->dirty_);
+    run("window_test.close", Json{{"window", "mover"}});
+    CHECK(r.ed->undo_.size() == 1);
+}
+
+TEST_CASE("project windows in the editor: New window asks a name, writes the file, opens its panel and its file") {
+    Rig r({});
+    bool listed = false;  // in the search of actions, next to the other things the toolbar does
+    for (const QuickFixed& item : r.ed->quick_fixed())
+        listed = listed || item.name.find("New window") != std::string::npos;
+    CHECK(listed);
+    const auto shows = [&](std::string_view words) {
+        for (const toolui::Node& n : r.ui().nodes())
+            for (const std::string* text : {&n.name, &n.text, &n.tooltip, &n.reason})
+                if (text->find(words) != std::string::npos) return true;
+        return false;
+    };
+    const auto ask = [&] {
+        r.windows().ask_new();
+        r.frame();
+        r.frame();
+        REQUIRE(r.node("/name"));
+    };
+    const auto enter = [&](const char* typed) {  // keys after a click, no set_focus
+        r.click("/name");
+        const std::uint8_t primary = r.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+        r.send(InputEvent::key_down(toolui::UiKey::A, primary, r.clock));
+        r.send(InputEvent::typed(typed, r.clock));
+        r.send(InputEvent::key_down(toolui::UiKey::Enter, 0, r.clock));
+        r.settle();
+    };
+
+    ask();
+    r.click("/name");
+    r.send(InputEvent::key_down(toolui::UiKey::Escape, 0, r.clock));
+    r.settle();
+    CHECK_FALSE(r.node("/name"));
+    CHECK_FALSE(stdfs::exists(r.dir / "tools"));
+
+    ask();
+    enter("Bad name!");
+    CHECK(r.node("/name"));  // the dialog stays, and says why
+    CHECK(shows("cannot be the name of a window"));
+    CHECK_FALSE(stdfs::exists(r.dir / "tools"));
+    CHECK(r.textOpened->empty());
+
+    enter("level_check");
+    CHECK_FALSE(r.node("/name"));
+    CHECK(stdfs::exists(r.dir / "tools" / "windows" / "level_check.js"));
+    CHECK(r.ed->shell_->layout().contains("window.level_check"));
+    CHECK(r.title("level_check") == "Level check");
+    REQUIRE(r.node("/win/root/count"));  // the template runs as it is
+    REQUIRE(r.textOpened->size() == 1);
+    CHECK(r.textOpened->front().ends_with("level_check.js"));
+    CHECK(stdfs::exists(fs::path_from_utf8(r.textOpened->front())));
+
+    // A click on Create right after typing takes what is in the field.
+    ask();
+    r.click("/name");
+    r.send(InputEvent::typed("by_click", r.clock));
+    r.click("/create");
+    r.settle();
+    CHECK(stdfs::exists(r.dir / "tools" / "windows" / "by_click.js"));
+    REQUIRE(r.textOpened->size() == 2);
+
+    // An agent that presses Create gets the panel, and no program of the person's is started.
+    r.agent("chat1");
+    ask();
+    r.click("/name");
+    r.send(InputEvent::typed("by_agent", r.clock));
+    r.agent_press("chat1", "/create");
+    r.settle();
+    CHECK(stdfs::exists(r.dir / "tools" / "windows" / "by_agent.js"));
+    CHECK(r.ed->shell_->layout().contains("window.by_agent"));
+    CHECK(r.textOpened->size() == 2);
 }

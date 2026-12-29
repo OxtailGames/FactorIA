@@ -22,6 +22,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 namespace stdfs = std::filesystem;
@@ -35,13 +37,6 @@ constexpr std::size_t kMaxImports = 64;  // files one window imports, all of the
 constexpr double kStillWorking = 0.5;    // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
-
-bool window_id_ok(std::string_view id) {
-    return !id.empty() && id.size() <= 64 && std::all_of(id.begin(), id.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
-               c == '.';
-    });
-}
 
 toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
 
@@ -659,6 +654,10 @@ void ProjectWindows::frame() {
         scanning_ = false;
         take(job_.take());
     }
+    if (!openSoon_.empty() && editor_.shell_->panels().find(openSoon_)) {  // the window "New window..." made
+        editor_.open_panel(openSoon_);
+        openSoon_.clear();
+    }
     const bool anyOpen =
         std::any_of(windows_.begin(), windows_.end(),
                     [this](const auto& w) { return editor_.shell_->layout().contains(w.second.panel); }) ||
@@ -713,6 +712,68 @@ void ProjectWindows::frame() {
     }
     actions_frame();
     if (!busy) editor_.cancel_wake("project windows");  // at rest nothing asks for a frame
+}
+
+// ---- "New window..." -------------------------------------------------------------------------------------------------
+
+void ProjectWindows::ask_new() {
+    naming_ = {true, {}, {}};
+    editor_.shell_->ui().invalidate();
+    editor_.wake_in(0.0, "panels");
+}
+
+void ProjectWindows::declare_dialogs() {
+    if (!naming_.open) return;
+    toolui::Ui& ui = editor_.shell_->ui();
+    toolui::DialogProps props;
+    props.title = "editor.newWindowTitle"_k;
+    props.message = "editor.newWindowNote"_k;
+    props.buttons = {{"create", "editor.create"_k, true}, {"cancel", "editor.cancel"_k, false, true}};
+    toolui::DialogResult result = toolui::dialog_begin(ui, "newWindow", props);
+    toolui::LabelProps caption;
+    caption.text = "editor.windowName"_k;
+    toolui::label(ui, "caption", caption);
+    toolui::TextFieldProps field;
+    field.name = "editor.windowName"_k;
+    field.value = naming_.name;
+    field.placeholder = toolui::Text::literal("level_check");
+    field.error = toolui::Text::literal(naming_.error);
+    field.reportsEdits = false;
+    const toolui::TextFieldResult typed = toolui::text_field(ui, "name", field);
+    if (typed.changed) {
+        naming_.name = typed.value;
+        naming_.error.clear();
+    }
+    result.submit = typed.submitted;
+    toolui::dialog_end(ui, props, result);
+    if (result.chosen.empty()) return;
+    if (result.chosen == "create")
+        create_new();
+    else
+        naming_ = {};
+    ui.invalidate();
+    editor_.wake_in(0.0, "panels");
+}
+
+void ProjectWindows::create_new() {
+    std::string error;
+    const CommandResult r = editor_.edit_command("windows:new:" + std::to_string(++steps_), "project.new_window",
+                                                 Json{{"name", naming_.name}}, &error);
+    if (!r.ok) {  // the dialog stays, and says why
+        const std::string hint = r.error.is_object() ? r.error.value("hint", std::string()) : std::string();
+        naming_.error = error + (hint.empty() ? std::string() : " " + hint);
+        return;
+    }
+    const std::string file = r.result.value("file", std::string());
+    openSoon_ = r.result.value("panel", std::string());
+    naming_ = {};
+    editor_.project_files_changed();
+    look_again();
+    // Another program is the person's to open: an agent that pressed gets the panel and the file's path.
+    if (editor_.pressed_by_agent() || editor_.heldCaps_ || (editor_.autotest_ && !editor_.openText_)) return;
+    const std::string full = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / fs::path_from_utf8(file));
+    const std::string why = editor_.openText_ ? editor_.openText_(full) : open_in_text_editor(full);
+    if (!why.empty()) editor_.notify(why, 1);
 }
 
 // ---- The panel -------------------------------------------------------------------------------------------------------
@@ -815,10 +876,14 @@ void ProjectWindows::log_mistakes(Window& w) {
     if (!w.runtime || w.logged == w.state.revision + 1) return;
     const std::string under = w.node + "/";
     bool any = false;
+    int looked = 0;  // the file is searched for the first few only
     for (const toolui::UiError& e : editor_.shell_->ui().errors()) {
         if (!e.path.starts_with(under)) continue;
         any = true;
-        FA_WARN("editor", "{}: {}: {}. {}", w.path, e.path.substr(under.size()), e.message, e.hint);
+        const int line =
+            w.text && w.state.tree && looked++ < 8 ? window_error_line(*w.text, *w.state.tree, e.pointer) : 0;
+        FA_WARN("editor", "{}{}: {}: {}. {}", w.path, line ? ":" + std::to_string(line) : std::string(),
+                e.path.substr(under.size()), e.message, e.hint);
     }
     if (any) w.logged = w.state.revision + 1;
 }

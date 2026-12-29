@@ -804,3 +804,52 @@ TEST_CASE("inspector controls: the cost of changing the selection with a control
     CHECK(median(one) < 200.0);
     CHECK(median(many) < 400.0);
 }
+
+TEST_CASE("inspector controls and actions: what project.new_control and new_action write runs as it is") {
+    Rig r(2);
+    register_scaffold_commands(r.ed->engine_->commands(), r.dir.generic_string());
+    for (const auto& [command, args] :
+         {std::pair<std::string, Json>{"project.new_control", {{"name", "surface"}, {"for", "MeshRenderer"}}},
+          {"project.new_action", {{"name", "snap"}, {"title", "Snap"}}}}) {
+        const CommandResult made = r.ed->engine_->commands().call(command, args);
+        REQUIRE_MESSAGE(made.ok, made.error.dump());
+    }
+    r.reread();
+    r.select({"e1"});
+    CHECK(r.said("/tree/root/selection_info") == "1 selected, 0 of its fields differ");
+    CHECK(r.has("/ctl-surface-MeshRenderer/tree/root/metallic/metallic"));
+    CHECK(r.has("/ctl-surface-MeshRenderer/tree/root/roughness/roughness"));
+    CHECK(r.ui().errors().empty());
+
+    r.set("e1", "Transform", {{"position", {1.4, 0.6, 0.0}}});
+    r.select({"e1"});
+    const std::size_t depth = r.ed->undo_depth();
+    r.run("hierarchy", "snap");
+    const Transform& at = *r.ed->world().get<Transform>(r.ed->world().find("e1"));
+    CHECK(at.position.x == 1.0f);
+    CHECK(at.position.y == 1.0f);
+    CHECK(r.ed->undo_depth() == depth + 1);
+}
+
+TEST_CASE("project actions: what run posts is run too, in the same step of Undo") {
+    const char* parts = R"js(export default {
+  where: ["hierarchy"],
+  run(ctx) {
+    ctx.call("scene.set_component", { id: "e0", component: "MeshRenderer", fields: { roughness: 0.25 } });
+    ctx.post("rest");
+  },
+  on: {
+    rest(event, ctx) {
+      ctx.call("scene.set_component", { id: "e0", component: "MeshRenderer", fields: { metallic: 0.75 } });
+    },
+  },
+};
+)js";
+    Rig r(1, {{"tools/actions/parts.js", parts}});
+    r.select({"e0"});
+    const std::size_t depth = r.ed->undo_depth();
+    r.run("hierarchy", "parts");
+    CHECK(r.mesh("e0").roughness == 0.25f);
+    CHECK(r.mesh("e0").metallic == 0.75f);
+    CHECK(r.ed->undo_depth() == depth + 1);
+}

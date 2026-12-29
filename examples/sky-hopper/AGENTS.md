@@ -50,6 +50,8 @@ logged. A green run means a script can finish the game, not that a person finds 
 | `scenes/*.scene.json` | levels: entities with components (format `factoria.scene/1`) |
 | `scripts/*.js` | behaviours attached to entities via the `Script` component |
 | `tools/*.js` | project commands, become `project.<name>` / MCP tool `project_<name>` |
+| `tools/windows/*.js` | windows of the editor for this game (`project.new_window`, tried with `window_test.*`; `factoria docs project-windows`) |
+| `tools/inspector/*.js`, `tools/actions/*.js` | Inspector controls and menu actions of this game (`project.new_control`, `project.new_action`; `factoria docs extending-editor`) |
 | `plugins/<name>/` | native plugins (C/C++: SDKs, platform services), `plugins.<name>.<fn>()` in scripts (optional: `project.new_plugin`, docs: extending, section G) |
 | `tests/*.test.js` | headless tests run by `factoria test` |
 | `levels/level1.json`, `level2.json` | ASCII maps of the two hand-made levels: the arguments of `scene.import_ascii`, the source of truth of their tiles, coins, crawlers, player and flag (see Levels below) |
