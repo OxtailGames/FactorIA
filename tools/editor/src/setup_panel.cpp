@@ -20,29 +20,6 @@ namespace fa::editor {
 
 namespace {
 
-// A tooltip that wraps (the default one grows as wide as its text).
-void tip(const std::string& text) {
-    if (text.empty()) return;
-    if (ImGui::BeginItemTooltip()) {
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-        ImGui::TextUnformatted(text.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
-}
-
-void wrapped(const ImVec4& color, const std::string& text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, color);
-    ImGui::TextWrapped("%s", text.c_str());
-    ImGui::PopStyleColor();
-}
-
-void note(const std::string& text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", text.c_str());
-    ImGui::PopStyleColor();
-}
-
 toolui::ColorRole state_ink(const SetupComponent& c) {
     using toolui::ColorRole;
     if (c.state == "installed") return ColorRole::Ok;
@@ -160,7 +137,7 @@ void Editor::poll_setup() {
         setupScrollToReport_ = true;
         if (!shell_ || !shell_->shown("settings")) open_settings("setup");
         setupRefreshAgain_ = true;  // look at the computer again, as soon as no other look is in flight
-        exportChecked_ = -100;      // the Export rows may be ready now
+        export_.invalidate();      // the Export rows may be ready now
         if (settings_) {
             settings_->setupHome.clear();  // the folder may have been created by it
             settings_->rowsStale = true;   // what each platform lacks is looked at again
@@ -180,33 +157,11 @@ void Editor::poll_setup() {
 
     // What the windows that show the status need: fresh while one of them is open, never while an install changes the folders.
     const bool page = shell_ && settings_ && shell_->shown("settings") && settings_->window.page() == "setup";
-    const bool wanted = page || showExport_ || platform_settings_shown();
+    const bool wanted = page || (showExport_ && shell_ && shell_->shown("export")) || platform_settings_shown();
     if (!setupJob_.running() && !setupStatus_.refreshing() &&
         (setupRefreshAgain_ || (wanted && setupStatus_.stale(time_, 20.0)))) {
         setupRefreshAgain_ = false;
         setupStatus_.refresh(make_setup_context(), time_);
-    }
-}
-
-void Editor::draw_setup_buttons(const std::string& platform, const char* idPrefix, bool explain) {
-    if (!setupStatus_.has()) return;
-    const ExportStatus* row = nullptr;
-    const auto& targets = export_targets();
-    for (size_t i = 0; i < targets.size() && i < exportStatus_.size(); ++i)
-        if (platform == targets[i].platform) row = &exportStatus_[i];
-    if (!row) return;
-    const bool busy = setupJob_.running();
-    const std::vector<SetupAction> actions = setup_actions_for_row(platform, *row, setupStatus_.status());
-    if (explain && !row->ready && !actions.empty()) wrapped(kStatusWarn, export_error_text(row->error));
-    for (const SetupAction& a : actions) {
-        ImGui::PushID(a.key.c_str());
-        if (!a.why.empty()) note(a.why);
-        ImGui::BeginDisabled(busy);
-        if (ImGui::Button(a.label.c_str())) request_setup(a);
-        ImGui::EndDisabled();
-        at_track(std::string("setup:") + idPrefix + ":" + platform + ":" + a.key, !busy);
-        tip(busy ? std::string("A setup is already running (Set Up This Computer shows it).") : a.tooltip);
-        ImGui::PopID();
     }
 }
 

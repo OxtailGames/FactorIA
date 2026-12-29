@@ -1590,7 +1590,7 @@ bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDe
 // Work on another thread wakes the loop when it ends; while it runs, the screen follows its progress 10 times a second.
 const char* Editor::running_job() {
     const std::pair<bool, const char*> jobs[] = {
-        {exportJob_.running(), "export"},
+        {export_.job.running(), "export"},
         {setupJob_.running(), "set up"},
         {devices_.deploying(), "deploy"},
         {devices_.changing_live(), "devices"},
@@ -3001,6 +3001,7 @@ void Editor::build_ui() {
         track_modeler();
         at_track_node("ask:field", "editor/status/ask");
         update_settings_panel();
+        update_export_panel();
         update_help_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
@@ -3045,7 +3046,6 @@ void Editor::build_ui() {
         }
     }
     draw_project_dialog();
-    draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
     draw_toasts();

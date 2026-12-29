@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include "fa/core/fs.h"
 #include "fa/platform/app.h"
 
 namespace fa::editor {
@@ -102,12 +103,29 @@ ExportStatus check_export(const ExportOptions& options) {
     return s;
 }
 
+namespace {
+
+// Adds up what the export wrote. A file that cannot be asked counts as nothing.
+void measure_export(const ExportReport& report, ExportOutcome& out) {
+    const stdfs::path dir = fs::path_from_utf8(report.outputDir);
+    auto size_of = [](const stdfs::path& file) -> std::uint64_t {
+        std::error_code ec;
+        const std::uintmax_t size = stdfs::file_size(file, ec);
+        return ec ? 0 : std::uint64_t(size);
+    };
+    for (const std::string& f : report.files) out.bytes += size_of(dir / fs::path_from_utf8(f));
+    if (!report.artifact.empty()) out.artifactBytes = size_of(fs::path_from_utf8(report.artifact));
+}
+
+}  // namespace
+
 ExportOutcome run_export(const ExportOptions& options) {
     ExportOutcome out;
     out.platform = normalize_export_platform(options.platform);
     if (out.platform.empty()) out.platform = options.platform;
     const auto t0 = std::chrono::steady_clock::now();
     auto r = export_project(options);
+    if (r.ok()) measure_export(r.value(), out);  // here: the disk is read on the export's thread
     out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (r.ok()) {
         out.ok = true;
@@ -143,17 +161,18 @@ std::string export_summary(const ExportOutcome& outcome) {
     return s;
 }
 
+std::string export_size_text(std::uint64_t b) {
+    char buf[32];
+    if (b >= 1024ull * 1024)
+        std::snprintf(buf, sizeof buf, "%.1f MB", double(b) / (1024.0 * 1024.0));
+    else if (b >= 1024)
+        std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
+    else
+        std::snprintf(buf, sizeof buf, "%llu B", static_cast<unsigned long long>(b));
+    return buf;
+}
+
 std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) {
-    auto bytes = [](std::uint64_t b) {
-        char buf[32];
-        if (b >= 1024ull * 1024)
-            std::snprintf(buf, sizeof buf, "%.1f MB", double(b) / (1024.0 * 1024.0));
-        else if (b >= 1024)
-            std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
-        else
-            std::snprintf(buf, sizeof buf, "%llu B", static_cast<unsigned long long>(b));
-        return std::string(buf);
-    };
     auto ms = [](double v) {
         char buf[32];
         std::snprintf(buf, sizeof buf, "%.1f ms", v);
@@ -173,7 +192,8 @@ std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) 
             g->bytesBefore
                 ? int(std::lround(100.0 * (double(g->bytesAfter) - double(g->bytesBefore)) / double(g->bytesBefore)))
                 : 0;
-        r.text = g->file + ": " + bytes(g->bytesBefore) + " -> " + bytes(g->bytesAfter) + " (" + std::to_string(pct) +
+        r.text = g->file + ": " + export_size_text(g->bytesBefore) + " -> " +
+                 export_size_text(g->bytesAfter) + " (" + std::to_string(pct) +
                  "%), load " + ms(g->loadMsBefore) + " -> " + ms(g->loadMsAfter) + " on this machine";
         for (const std::string& n : g->notes) r.notes += (r.notes.empty() ? "" : "\n") + n;
         rows.push_back(std::move(r));
@@ -193,6 +213,8 @@ std::string export_report_text(const ExportOutcome& outcome) {
     t = "Export for " + label_of(outcome.platform) + "\nOutput folder: " + r.outputDir + "\n";
     if (!r.format.empty()) t += "Format: " + export_format_label(r.format) + "\n";
     if (!r.artifact.empty()) t += "Artifact: " + r.artifact + "\n";
+    if (outcome.bytes) t += "Size: " + export_size_text(outcome.bytes) + " in " + std::to_string(r.files.size()) +
+                            " files\n";
     if (!r.mode.empty()) t += "Mode: " + r.mode + "\n";
     if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
         t += "Models:\n";
@@ -230,7 +252,15 @@ bool ExportJob::start(ExportOptions options) {
     running_ = true;
     thread_ = std::thread([this, o = std::move(options)] {
         const AppWakeOnExit wake("export");
-        ExportOutcome out = run_export(o);
+        ExportOutcome out;
+        try {
+            out = run_export(o);
+        } catch (const std::exception& e) {  // nothing may end a thread of its own: it would end the editor
+            out = {};
+            out.platform = normalize_export_platform(o.platform);
+            out.error = std::string("export: stopped by an error: ") + e.what();
+            out.hint = "Close other programs if the computer is out of memory, and export again.";
+        }
         {
             std::lock_guard<std::mutex> lock(mu_);
             result_ = std::move(out);

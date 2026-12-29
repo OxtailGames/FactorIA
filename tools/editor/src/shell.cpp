@@ -3,6 +3,7 @@
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
 #include "dialogue_panel.h"
+#include "export_panel.h"
 #include "help_docs.h"
 #include "level_panel.h"
 #include "level_sections.h"
@@ -101,6 +102,7 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
+    FA_ABOUT("export", kPublish, "Package the game for Windows, macOS, Linux, Android, iOS or the web"),
 };
 #undef FA_ABOUT
 
@@ -142,6 +144,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
+        {"export", "Export", "Export", "editor.panel.export"_k, Icon::Export, kLower, 420, 520},
     }};
     return panels;
 }
@@ -172,6 +175,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     toolui::InputSettings input = ui_.input_settings();
     input.pressTakesKeyboard = false;  // a key is the panels' or the game's, however the mouse was used on the frame
     ui_.set_input_settings(input);
+    if (auto r = strings_.add("en", export_panel_strings(), "tools/editor/src/export_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", frame_strings(), "tools/editor/src/frame_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", image_strings(), "tools/editor/src/image_strings.cpp"); !r)

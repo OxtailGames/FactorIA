@@ -66,7 +66,11 @@ struct ExportOutcome {
     std::string error, hint;  // when not
     bool cancelled = false;   // the user pressed Cancel and the export stopped (the error just says "cancelled")
     double seconds = 0;
+    std::uint64_t bytes = 0;          // when ok: of the files of the report, together
+    std::uint64_t artifactBytes = 0;  // when ok: of the .apk, .aab, .AppImage, .msix or .zip; 0 = none
 };
+// "12.3 MB", "4 KB", "10 B".
+std::string export_size_text(std::uint64_t bytes);
 ExportOutcome run_export(const ExportOptions& options);
 // One line for the toast and the log: "Exported macOS to <dir>" / "Export for Windows failed: <message>" /
 // "Export for Android cancelled".

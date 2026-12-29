@@ -1834,6 +1834,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
                    "Windows does not let a program delete or replace a file that is open, and the export replaces that "
                    "folder. "
                    "Nothing was deleted: the previous export is as it was.");
+    // Cancel is looked at between the steps: up to here the previous export is untouched.
+    if (is_cancelled(options.cancel)) return err("export: cancelled: nothing was replaced");
     remove_output(outRoot, kept, ec);
     if (ec) {
         const bool held = fs::is_sharing_violation(ec) && ec != std::errc::permission_denied;
@@ -1875,6 +1877,10 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         !assetsReady.ok()) {
         remove_output(outRoot, kept, ec);
         return assetsReady.error();
+    }
+    if (is_cancelled(options.cancel)) {
+        remove_output(outRoot, kept, ec);
+        return err("export: cancelled: the half-written export was deleted");
     }
 
     // The storage secret goes into the player slot of a protected release export, so the factoria.json that ships has none.
@@ -1931,6 +1937,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     } else {
         r = export_desktop(options, p, platform, plan.player, plan.vulkanPlayer, outRoot, files, plan.icon, report);
     }
+    if (r.ok() && is_cancelled(options.cancel)) r = err("export: cancelled: the half-written export was deleted");
     if (r.ok()) r = write_notices(p, platform, outRoot, report);  // before the build: the APK carries the notices
     if (r.ok()) r = write_ai_disclosure(p, projectFiles, outRoot, report);
     if (r.ok() && platform == "web" && !options.singleFile)

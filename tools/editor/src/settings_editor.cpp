@@ -146,7 +146,6 @@ void Editor::release_painter_pictures() {
 
 void Editor::open_settings(std::string_view page) {
     settings_dock().window.show(page);
-    showExport_ = false;   // a floating window: it would lie on top of the panel it sent the user to
     welcomeHelp_ = false;  // of the start screen: Settings is in front
     open_panel("settings");
     wake_in(0.0, "panels");

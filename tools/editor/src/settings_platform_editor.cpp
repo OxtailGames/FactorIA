@@ -98,7 +98,7 @@ void Editor::set_windows_format(const std::string& format) {
         return;
     }
     platformSettings_.note_saved_windows_format(format);
-    exportChecked_ = -100;
+    export_.invalidate();
 }
 
 void Editor::set_android_format(const std::string& format) {
@@ -107,7 +107,7 @@ void Editor::set_android_format(const std::string& format) {
         return;
     }
     platformSettings_.note_saved_android_format(format);
-    exportChecked_ = -100;
+    export_.invalidate();
 }
 
 bool Editor::save_unsaved_platform_settings() {
@@ -121,7 +121,7 @@ bool Editor::save_unsaved_platform_settings() {
     d.platform.backgroundMode = -1;
     d.icons.clear();
     d.rowsStale = true;
-    exportChecked_ = -100;  // the Export window's rows read what was just saved
+    export_.invalidate();  // the Export panel's rows read what was just saved
     notify("Platform settings saved.", 0);
     return true;
 }
@@ -225,7 +225,7 @@ void Editor::settings_setup_buttons(SettingsForm& form, std::string_view platfor
         d.rowsStale = false;
         std::vector<ExportOptions> options;
         for (const ExportTarget& t : export_targets())
-            options.push_back(export_options(projectDir_, t.platform, exportSettings_));
+            options.push_back(export_options(projectDir_, t.platform, export_.settings));
         d.rowsJob.start("settings", [options = std::move(options)](const std::atomic<bool>& cancel) {
             std::vector<ExportStatus> out;
             for (const ExportOptions& o : options) {
@@ -347,7 +347,7 @@ void Editor::run_platform_acts() {
         if (unsaved == UnsavedPlatformChoice::Save) {
             if (auto r = ps.save(); r.ok()) {
                 d.platform.message.clear();
-                exportChecked_ = -100;
+                export_.invalidate();
                 showSettings_ = false;
                 notify("Platform settings saved.", 0);
             } else {
@@ -426,7 +426,7 @@ void Editor::run_platform_acts() {
                 d.platform.backgroundMode = -1;
                 d.icons.clear();
                 d.rowsStale = true;
-                exportChecked_ = -100;  // the Export window's rows read what was just saved
+                export_.invalidate();  // the Export panel's rows read what was just saved
                 notify("Platform settings saved.", 0);
             }
             break;
