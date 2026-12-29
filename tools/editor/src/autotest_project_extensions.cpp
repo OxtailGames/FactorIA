@@ -258,6 +258,54 @@ void Editor::at_section_EZ(AtScript& at) {
     step(2, [this] { stop(); });
     wait_until([this] { return play_ == PlayState::Edit; }, "Stop");
 
+    // At rest, with them all open, they draw nothing. As in section EY: the run keeps the file watcher off, a window a
+    // person opens has it on, so the copy is opened again with it for this measure.
+    auto still = std::make_shared<AtStill>();
+    step(2, [this] {
+        dirty_ = false;
+        atWatch_ = true;
+        open_project(projectDir_);
+    });
+    wait_until([this] {
+        if (!engine_ || !pendingOpen_.empty() || atReopenIn_ != 0 || !shell_) return false;
+        const std::shared_ptr<const FileKinds> kinds = file_kinds();
+        const FileKind* kind = kind_of_file(*kinds, "data/main.course.json");
+        return shell_->panels().find("window.course") != nullptr && kind && kind->open;
+    }, "the extensions to load again");
+    step(4, [this] {
+        showSettings_ = false;
+        open_panel("window.course");
+        at_check(open_project_file("data/main.course.json",
+                                   file_type_of(*file_kinds(), "data/main.course.json")),
+                 "the course's editor opens again");
+    });
+    wait_until([shown] { return shown("/gemCountRow/gemCount"); }, "the editor of the course again");
+    step(4, [this] {
+        focus_window("Inspector");
+        focus_window("###Viewport");
+        viewCam_.free = false;  // the game's camera sees the mover and its path
+        select_id("mover_1");
+    });
+    wait_until([shown] { return shown("/axes/axisZ") && shown("/handle:mover_path:travel@mover_1"); },
+               "the control and the drawing again");
+    step(4, [this, id_of] { shell_->ui().scroll_into_view(id_of("/axes/axisZ")); });
+    step(2, [this, still] {
+        at_check(engine_->file_watcher()[0] != '\0', "the copy watches its files");
+        atOnDemand_ = true;
+        at_hold(still, 11.0);  // the notices leave, and the caret of a field stops blinking
+    });
+    step(1, [this, still] { at_hold(still, 2.0); });
+    step(8, [this, still] {
+        const std::uint64_t drawn = atFramesDrawn_ - still->frames;
+        atOnDemand_ = false;
+        atWatch_ = false;
+        if (app_draws_on_demand()) {
+            FA_INFO("autotest", "a window with every extension open, 2 s: {} frames", drawn);
+            at_check(drawn <= 2, "the extensions draw nothing at rest (" + std::to_string(drawn) + " frames in 2 s)");
+        }
+    });
+    snap("extensions_rest.png");
+
     step(2, [this, m] {
         dirty_ = false;
         open_project(m->fixtureDir);
