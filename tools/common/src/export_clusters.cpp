@@ -41,14 +41,13 @@ Result<void> convert_clusters(ExportAssets& ea) {
         explicit Root(const stdfs::path& dir) { fs::set_project_root(dir); }
         ~Root() { fs::set_project_root(saved); }
     } root(ea.project.dir);
-    if (!drawn || !project->renderMeshClusters)  // else every file is packed
-        for (const std::string& f : ea.files) {
-            if (fs::extension(f) != ".json") continue;
-            const auto text = fs::read_text(f);
-            if (!text || text->find("\"meshError\"") == std::string::npos) continue;
-            const Json parsed = Json::parse(*text, nullptr, false);
-            if (!parsed.is_discarded()) collider_models(parsed, colliders);
-        }
+    for (const std::string& f : ea.files) {
+        if (fs::extension(f) != ".json") continue;
+        const auto text = fs::read_text(f);
+        if (!text || text->find("\"meshError\"") == std::string::npos) continue;
+        const Json parsed = Json::parse(*text, nullptr, false);
+        if (!parsed.is_discarded()) collider_models(parsed, colliders);
+    }
     const bool every = drawn && project->renderMeshClusters;
     if (!every && colliders.empty()) return {};
     std::vector<std::string> models;
@@ -64,8 +63,11 @@ Result<void> convert_clusters(ExportAssets& ea) {
 
     for (const std::string& path : models) {
         std::string bad;
-        const clusters::Mode mode = clusters::mode_of(assets::import_settings(ea.manifest, path), &bad);
+        clusters::Mode mode = clusters::mode_of(assets::import_settings(ea.manifest, path), &bad);
         if (!bad.empty()) ea.report.warnings.push_back(path + ": " + bad);
+        // A collider's cut needs the file whatever the setting says about drawing, as it does in the project; one made
+        // from the shipped copy of the model could differ.
+        if (colliders.contains(path) || colliders.contains("")) mode = clusters::Mode::On;
         // With render.meshClusters off an import makes the file only of a model set to "on": the same here.
         if (!project->renderMeshClusters && mode != clusters::Mode::On) continue;
         const auto made = clusters::cluster_model(path, mode, limits, {command_cancel_flag()});
@@ -78,7 +80,7 @@ Result<void> convert_clusters(ExportAssets& ea) {
         ea.report.warnings.insert(ea.report.warnings.end(), made->warnings.begin(), made->warnings.end());
         if (made->file.empty()) {
             // Only a model that asked for them is worth a warning: most models have none and that is as it should be.
-            if (mode == clusters::Mode::On)
+            if (mode == clusters::Mode::On && (colliders.contains(path) || !colliders.contains("")))
                 ea.report.warnings.push_back(path + " has no clusters: " + made->why + ". " + made->fix);
             continue;
         }

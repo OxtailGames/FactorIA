@@ -440,3 +440,18 @@ TEST_CASE("export clusters: render.meshClusters packs the .fclu of a model, on a
     CHECK(phone->meshClusters.empty());
     CHECK_FALSE(stdfs::exists(f.game("android") / "assets/models/grid.glb.fclu"));
 }
+
+TEST_CASE("export clusters: a collider's meshError packs the .fclu of its model on every platform") {
+    MeshFixture f;
+    f.manifest(
+        R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"clusters": "off"}}}})");
+    testing::write_all(stdfs::path(f.proj) / "assets/prefabs/rock.json",
+                       R"({"components": {"Collider3D": {"mesh": "assets/models/grid.glb", "meshError": 0.05}}})");
+    for (const char* platform : {"linux", "android"}) {
+        CAPTURE(platform);
+        const auto r = f.export_to(platform);
+        REQUIRE(r->meshClusters.size() == 1);
+        CHECK(r->meshClusters[0].file == "assets/models/grid.glb");
+        CHECK(stdfs::exists(f.game(platform) / "assets/models/grid.glb.fclu"));
+    }
+}

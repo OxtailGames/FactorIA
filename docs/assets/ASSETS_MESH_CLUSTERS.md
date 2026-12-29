@@ -93,9 +93,10 @@ to the source, with no crack between clusters:
 
 The cut is made on the CPU from the cluster file, so a simulation gives the same result on every platform. It does not
 depend on the camera, `render.meshClusters` drawing or the GPU. When there is no file for the model as it is, the source
-mesh collides and a warning says why. An export packs the file of every model that a scene or a prefab gives a
-`meshError`, web and mobile ones included; a `meshError` that only a script sets has its file in a desktop export with
-`render.meshClusters` on, and nowhere else.
+mesh collides and a warning says why. The import setting `clusters` is about drawing: a `meshError` cuts its mesh
+whatever it says, `"off"` included. An export packs the file of every model that a scene or a prefab gives a
+`meshError`, web and mobile ones included; a `meshError` that only a script sets has its file only where the export
+packs it anyway (a desktop export with `render.meshClusters` on).
 
 ## The cache
 
