@@ -87,6 +87,15 @@ nothing. A rebase of the floating origin moves the records with the world, the p
 every record once and adds no motion. A change of a
 MeshRenderer other than `tint` makes the record anew, so that frame has no motion vector for it.
 
+**Skinned and morphed meshes** (M129.4c2, `renderer_gpu_skin.{h,cpp}`). A mesh with joints or morph targets drawn by
+an `Animator` or `MorphWeights` is a record too. The joint palettes and morph weights of every such record stay in an
+image on the GPU, this frame's and the one before; the row holds where the record's are, and the programs that skin and
+morph on the CPU path read them in the prepass, the motion vectors, the main pass, the shadow maps, the virtual shadow
+pages and the captures. Only the records whose pose changed are written. The box the kernel tests is the pose's: each
+joint's bind box moved by the joint, grown by the reach of the morph targets. A record whose pose changes redraws the
+virtual shadow pages it touches, and no others. With `meshClusters`, a skinned model is drawn in clusters as well
+([ARCHITECTURE_MESH_CLUSTERS.md](ARCHITECTURE_MESH_CLUSTERS.md), "Skinned models"); a morphed one never is.
+
 **Wind.** A mesh with a wind channel is a record like any other: its MeshRenderer's wind values travel in the row, as on
 the CPU path, and the same programs sway it in the prepass, the main pass, the shadows and the captures, the motion
 vectors from the sway at the time of the frame before. The box the kernel tests is grown by the most the wind can move a
@@ -178,7 +187,10 @@ hidden behind others (1,192 drawn in that forest, under dense tree crowns), whic
 | Left out | Why |
 | --- | --- |
 | blended, `transmission`, `subsurface` | drawn in order or in a pass of their own |
-| skinned, morph targets, runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | vertices of their own, or new each frame: not in the pool |
+| runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | new each frame, or made on the CPU |
+| a skinned mesh with no `Animator` | drawn at rest, with no palette of its own |
+| skinned or morphed with the wind channel | the row has no place for both |
+| skinned or morphed with a custom material that has its own skinned shadow program, or on a GPU that cannot sample float images, or with morph deltas no image holds | the records' programs or images cannot give it |
 | custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values, the second UV set or the second colour | the box does not bound the vertices, or the row carries other values |
 | `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |
 | `lodCrossFade` above 0 with `lods`, four or more `lods`, HLOD groups and proxies, streaming proxies | two levels at once, or chosen for a group |

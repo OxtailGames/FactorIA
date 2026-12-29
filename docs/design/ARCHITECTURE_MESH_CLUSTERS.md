@@ -150,6 +150,27 @@ file was missing, damaged or stale, when the file in the cache changes (looked a
 empties the store. In a package, and on web and mobile, only `<model>.fclu` is read: without it nothing is loaded and
 nothing is said.
 
+## Skinned models
+
+A skinned model is cut from its bind pose. A vertex keeps its four joints and weights (16 bytes more, the attribute bit
+`kHasSkin`), a simplified vertex those of the source vertex it stays at, so both sides of a border between levels move
+alike and a bent surface has no crack. The file holds for each cluster the joints its vertices follow, when they are 14
+or fewer.
+
+At run time the records of a skinned model are cut by their own kernel variants (`cluster_expand_skin`,
+`cluster_cull_skin`), which read the record's palette:
+
+- the sphere of a cluster is the box of its rest centre moved by each of its joints, its radius that half diagonal plus
+  the rest radius times the stretch; a cluster with more joints than the file lists, and every group, take the sphere of
+  the whole pose;
+- the error of a group is scaled by the most a joint stretches, so a bent or scaled limb is never coarser than
+  `meshClusterError` says;
+- there is no cone test: a bone can turn a face.
+
+The vertex stages (`main_skin`, `shadow_skin`, `shadow_clip_skin`, `prepass_skin`, `color_skin`) blend the palettes
+now, and in the prepass those of the frame before for the motion vectors. The visibility buffer leaves skinned clusters
+to the forward pass: its resolve rebuilds a triangle from its vertices at rest.
+
 ## Streaming
 
 Roots are resident while the model is in the pool; every other page comes and goes. Code: `cluster_store.cpp` (the
@@ -362,8 +383,11 @@ covers the clusters drawn at `meshClusterError` 1. A contact thinner than the of
 
 ## Not done
 
-There is no mesh shader path and no displacement. Skinned and morphed meshes are not clustered. Collision geometry is
-the model's own.
+There is no mesh shader path and no displacement. Morphed meshes are not clustered: a morph target moves a vertex by
+its own delta, so a cluster's bounds and error would need the reach of every target kept per cluster, and a simplified
+level the deltas of vertices it does not have. A skinned model with more than four joints per vertex or more than 512
+joints is not clustered either. The visibility buffer and the rays do not read skinned clusters, and collision geometry
+is the model's own (`meshError` refuses a skinned model).
 
 The fixed count of 384 sequential indices gives no vertex reuse: the vertex stage runs three times a triangle. A
 compacted index buffer written by a kernel reuses a cluster's vertices and was faster in a standalone Metal test, but
