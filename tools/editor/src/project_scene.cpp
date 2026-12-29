@@ -6,6 +6,7 @@
 #include <cstring>
 #include <functional>
 #include <thread>
+#include <unordered_set>
 
 #include "brush.h"
 #include "editor_internal.h"

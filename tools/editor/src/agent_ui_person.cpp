@@ -145,6 +145,12 @@ constexpr Rule kRules[] = {
     {"menu:play-step", nullptr},
     {"menu:play-step-back", nullptr},
     {"menu:probes", nullptr},
+    // A project's scene files (tools/scene): which are drawn is a preference in the user's folder.
+    {"menu:project-drawings", nullptr},
+    {"menu:project-drawings:*", nullptr, kAnywhere},
+    {"menu:project-drawings:allow:*",
+     "allowing what a scene file of the project asks for is the person's: it runs with more than an agent gets only "
+     "once a person has seen the file that asks for it"},
     {"menu:project-trust", nullptr},
     {"menu:revert-ai", nullptr},
     {"menu:review", nullptr},
