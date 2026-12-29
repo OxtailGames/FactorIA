@@ -207,8 +207,10 @@ TEST_CASE("uniform budget: GI probe and probe volume captures that do not fit wa
             World w;
             build_room(w, kBoxes);
             add(w);
+            // Exact: a volume plans every probe it picks. Otherwise a loaded machine plans fewer than probesPerFrame.
+            o.r.set_streamed_cells(w, nullptr, true);
             std::uint64_t most = 0;
-            for (int i = 0; i < 80; ++i) {
+            for (int i = 0; i < 100; ++i) {  // the volume's 343 probes, 4 a frame
                 o.frame(w);
                 most = std::max(most, o.r.stats().uniformBytes);
                 CHECK(o.r.stats().capturesDeferred == 0);
@@ -229,6 +231,7 @@ TEST_CASE("uniform budget: GI probe and probe volume captures that do not fit wa
         add(w);
         // Room for the camera and a little over one of the probes a frame asks for.
         o.r.set_uniform_budget((camera + probes / (volume ? 3 : 2)) * 4 / 3);
+        o.r.set_streamed_cells(w, nullptr, true);
         int deferred = 0;
         for (int i = 0; i < 600; ++i) {  // about one capture unit a frame: several rounds of the grid
             o.frame(w);
