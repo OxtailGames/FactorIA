@@ -100,6 +100,7 @@
 #include "editor_tools.h"
 #include "device_call.h"
 #include "devices_model.h"
+#include "devices_panel.h"
 #include "network_model.h"
 #include "export_panel.h"
 #include "fa/tooling/live_host.h"
@@ -1896,15 +1897,15 @@ public:
     void poll_export();         // every frame, window open or not: takes a finished export's report
     void reset_export_state();  // project switch: waits for a running export, forgets settings and report
 
-    // Devices panel (devices_panel.cpp; Panels > Devices): project.live and "Run on this device" (devices_model.h).
-    void draw_devices_panel();   // every frame, shown or not: takes a finished run's result
+    // Devices panel (devices_editor.cpp, devices_panel.h; Panels > Devices): project.live, "Run on this device"
+    // (devices_model.h) and "Play on phone", the web server of project.serve_web for the Wi-Fi (phone_model.h).
+    void poll_devices();          // every frame, shown or not: takes a finished run's result and a device's picture
+    void declare_devices_panel();  // the toolkit panel "devices"
+    void update_devices_panel();   // after the frame: what it asked for, what changed, and its widgets by name
+    void run_devices_act();
     void reset_devices_state();  // project switch: cancels what runs and stops project.live
-
-    // Play on Phone window (phone_panel.cpp; File > Play on Phone...): the web server of project.serve_web for the Wi-Fi, its address as
-    // a QR code, what to check when the phone cannot open it. The server itself is web_server() (fa/tooling/serve_web.h).
-    void open_phone_window();
-    void draw_phone_window();
-    void poll_phone();  // every frame: takes a finished start's error
+    void open_phone_window();    // File > Play on Phone...: the Devices panel at its phone part
+    void poll_phone();           // every frame: takes a finished start's error
     void
     reset_phone_state();  // project switch: asks for the server of the project that closes to stop (on the helper thread)
     // Play sessions window and Play > Let the AI Play (play_sessions_panel.cpp, auto_play_job.h, play_sessions_model.h): the sessions
@@ -2508,14 +2509,19 @@ public:
     DeviceConsoleCalls deviceConsole_;          // the Console's commands that wait for a device
     std::optional<DeployOutcome> devicesLast_;  // the last "Run on this device", shown under the lists
 
-    // Play on Phone window
-    bool showPhone_ = false, phoneFocus_ = false;
+    DevicesPanel devicesPanel_;
+    // What the panel draws, read again when the model says it changed.
+    Json devicesStatus_ = Json::object(), devicesAttached_ = Json::object();
+    std::vector<std::string> devicesLines_;
+    std::uint64_t devicesRead_ = 0, devicesLinesRead_ = 0;
+    double devicesLinesAt_ = 0.0;  // time_ of the last read of the lines
+    std::string devicesSeen_;      // what the panel was last built from, but for the models' revisions
+
+    // Play on phone, a part of the Devices panel
     PhoneSession phone_;
     bool phoneStopPending_ = false;  // a project switch asked for the server to stop; poll_phone() starts the stop job
     std::string phoneError_, phoneHint_;  // why the last Start did not start the server
-    std::string phoneQrUrl_;              // the address phoneQr_ was made for
-    std::optional<QrCode> phoneQr_;
-    int phoneUrlIndex_ = 0;  // which LAN address the code shows
+    std::size_t phoneUrlIndex_ = 0;  // which LAN address the code shows
     std::string
         phonePlayer_;  // ServeWebOptions::playerBinary ("" = the installed web player); the autotest sets a stand-in
     bool phoneAllowMismatch_ =

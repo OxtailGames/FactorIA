@@ -2877,6 +2877,7 @@ void Editor::open_screenshots_folder() {
 void Editor::build_ui() {
     ImGuiIO& io = ImGui::GetIO();
     poll_export();
+    poll_devices();
     poll_phone();
     poll_auto_play();
     poll_review();
@@ -3002,6 +3003,7 @@ void Editor::build_ui() {
         at_track_node("ask:field", "editor/status/ask");
         update_settings_panel();
         update_export_panel();
+        update_devices_panel();
         update_help_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
@@ -3020,7 +3022,6 @@ void Editor::build_ui() {
         cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
         if (showProfiler_) draw_profiler_panel();
-        draw_devices_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         update_tool_sections();
         update_level_sections();
@@ -3046,7 +3047,6 @@ void Editor::build_ui() {
         }
     }
     draw_project_dialog();
-    draw_phone_window();
     draw_play_sessions_window();
     draw_toasts();
     draw_mark_popup();
