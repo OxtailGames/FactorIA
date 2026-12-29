@@ -8,6 +8,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/core/profiler.h"
 #include "fa/core/strings.h"
 #include "fa/scene/mesh_cluster_model.h"
 #include "fa/scene/mesh_displacement.h"
@@ -368,19 +369,37 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
     // Collider3D.displaced: the geometry the MeshRenderer draws with its displacement map (M129.5a), when it has one.
     std::optional<displacement::Settings> relief;
     if (displaced) relief = displacement::settings_of(*displaced);
+    if (relief && !mesh.empty() && mesh_key(mesh) != relief->mesh) {
+        if (otherMeshReliefs_.insert(mesh + "\n" + relief->mesh).second)
+            FA_WARN("physics",
+                    "Collider3D.displaced: the collider's mesh '{}' is not the MeshRenderer's '{}', so it collides "
+                    "with '{}' without a relief. Leave Collider3D.mesh empty, or give both the same mesh.",
+                    mesh, relief->mesh, mesh);
+        relief.reset();
+    }
     if (relief) {
-        std::string key = std::string(bvh ? "M:" : "H:") + displacement::name_of(*relief);
+        std::string key = std::string(bvh ? "M:" : "H:") + relief_name(*relief);
         if (meshError > 0.0f) key += "!" + std::to_string(std::bit_cast<std::uint32_t>(meshError));
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
         if (displaced->material.empty() || !displacement::material_moves_vertices(fs::normalize(displaced->material))) {
             displacement::Options options;
             options.limits = world.import_limits();
             options.maxTriangles = world.displacement_triangles();
+            const double start = Profiler::now_ms();
             const auto made =
                 displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options, world.exported_game());
             if (made) {
                 auto data = make_shape_data(made.value(), !bvh, bvh);
                 shapes_[key] = data;
+                // A shape that arrives when a job ends would make the simulation depend on it: the step waits.
+                if (stepped_ && !warnedReliefStep_) {
+                    warnedReliefStep_ = true;
+                    FA_WARN("physics",
+                            "Collider3D.displaced: the shape of '{}' was made inside a physics step, which waited "
+                            "{:.0f} ms for it. Have the entity in the scene when it loads, or run "
+                            "assets.bake_displacement before.",
+                            relief->mesh, Profiler::now_ms() - start);
+                }
                 return data;
             }
             FA_WARN("physics", "Collider3D.displaced: '{}' collides without its relief. {} {}", relief->mesh,
@@ -439,6 +458,34 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
     auto data = make_shape_data(geometry, !bvh, bvh);
     shapes_[key] = data;
     return data;
+}
+
+const std::string& Physics3D::relief_name(const displacement::Settings& s) {
+    std::string fields = s.mesh + '\n' + s.map + '\n' + std::to_string(s.channel);
+    for (const float value : {s.scale, s.middle, s.error, s.uvScaleX, s.uvScaleY})
+        fields += ',' + std::to_string(std::bit_cast<std::uint32_t>(value));
+    if (const auto found = reliefNames_.find(fields); found != reliefNames_.end()) return found->second.name;
+    // A value that changes all the time: the names nothing is kept for go.
+    constexpr std::size_t kNames = 1024;
+    if (reliefNames_.size() >= kNames) {
+        std::erase_if(reliefNames_, [&](const auto& kv) {
+            return std::none_of(shapes_.begin(), shapes_.end(), [&](const auto& shape) {
+                return shape.first.find(kv.second.name) != std::string::npos;
+            });
+        });
+    }
+    return reliefNames_.emplace(std::move(fields), ReliefName{displacement::name_of(s), s.mesh, s.map})
+        .first->second.name;
+}
+
+void Physics3D::forget_reliefs(const std::string& path) {
+    for (const auto& [fields, relief] : reliefNames_) {
+        if (relief.mesh != path && relief.map != path) continue;
+        const auto made_of_it = [&](const std::string& key) { return key.find(relief.name) != std::string::npos; };
+        std::erase_if(shapes_, [&](const auto& kv) { return made_of_it(kv.first); });
+        std::erase_if(flatReliefs_, made_of_it);
+        std::erase_if(idleReliefs_, [&](const auto& kv) { return made_of_it(kv.first); });
+    }
 }
 
 void Physics3D::prune_procedural_shapes(const World& world) {

@@ -144,8 +144,9 @@ bool file_or_twin_exists(const std::string& p, const std::string& ext) {
 }
 
 struct ScanResult {
-    std::vector<std::string> binaries;  // in the order they were found
-    std::vector<std::string> data;      // textures the materials declare "data": true
+    std::vector<std::string> binaries;            // in the order they were found
+    std::vector<std::string> data;                // textures the materials declare "data": true
+    std::vector<displacement::Settings> reliefs;  // of the displaced colliders of a scene and its prefabs
     std::uint64_t bytes = 0;
     std::shared_ptr<const Json> root;  // keepRoot: the parsed root file (the scene of a cell)
     std::string error, hint;
@@ -212,6 +213,11 @@ ScanResult scan_files(const std::vector<std::string>& roots, bool isScene, bool 
                 return out;
             }
             continue;  // a model or a material that is not JSON is its loader's to report, on first use
+        }
+        if (isScene) {
+            for (displacement::Settings& s : displacement::settings_in(*parsed, true))
+                if (std::find(out.reliefs.begin(), out.reliefs.end(), s) == out.reliefs.end())
+                    out.reliefs.push_back(std::move(s));
         }
         if (to_lower(fs::extension(path)) == ".gltf") {  // buffers and images are relative to the model's folder
             const std::string dir = fs::parent(path);
@@ -447,6 +453,24 @@ void BackgroundLoader::submit_units(Job& job, Renderer* renderer) {
                     return r;
                 };
                 break;
+            case UnitKind::Relief:
+                read = [sh]() -> Result<IoFile> {
+                    if (!sh->begin()) return make_error("cancelled");
+                    sh->finish();
+                    return IoFile{};
+                };
+                decode = [settings = *u.relief, options = reliefOptions_](IoFile&) -> IoResult {
+                    IoResult r;
+                    r.ok = true;  // a file that cannot be made is the collider's to report, when the scene takes it
+                    try {
+                        (void)displacement::bake_to_cache(settings, options);
+                    } catch (const std::exception& e) {
+                        r.ok = false;
+                        r.error = e.what();
+                    }
+                    return r;
+                };
+                break;
             case UnitKind::Warm:
                 read = [sh, path]() -> Result<IoFile> {
                     if (!sh->begin()) return make_error("cancelled");
@@ -537,6 +561,14 @@ void BackgroundLoader::take_scan(Job& job, Renderer* renderer, Audio* audio) {
         job.units.push_back(std::move(u));
     }
     for (Unit& m : models) job.units.push_back(std::move(m));
+    for (const displacement::Settings& s : res.reliefs) {
+        if (!bakeReliefs_) break;
+        Unit u;
+        u.path = displacement::cache_path(displacement::name_of(s));
+        u.kind = UnitKind::Relief;
+        u.relief = s;
+        job.units.push_back(std::move(u));
+    }
     job.total = 1 + int(job.units.size());
     job.done = 1;
 }

@@ -766,6 +766,10 @@ void Engine::Impl::tick_background_loads() {
     const bool loaderBusy = loader && loader->active();
     if (loaderBusy) {
         const bool loading = loader->loading();
+        displacement::Options relief;
+        relief.limits = world.import_limits();
+        relief.maxTriangles = world.displacement_triangles();
+        loader->set_reliefs(relief, world.exported_game());
         f = loader->tick(renderer.get(), &audio, load_budget());
         if (loading && recorder.recording())
             recorder.load_units(frame, f.units);  // a replay takes the same units per frame
@@ -1149,6 +1153,8 @@ bool Engine::Impl::reload_asset_file(const std::string& p) {
     }
     if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
     if (has_ext(p, {".fageo"})) geoCaches.forget(p);
+    if (has_ext(p, {".glb", ".gltf", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".exr"}))
+        physics.forget_reliefs(p);
     if (ends_with(p, ".song.json")) {
         FA_INFO("hotreload", "Song {} changed, the players that play it crossfade to the new version", p);
         audio.reload_song(p);
@@ -2767,6 +2773,7 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         if (p.empty()) continue;
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
         if (has_ext(p, {".fageo"})) I.geoCaches.forget(p);
+        I.physics.forget_reliefs(p);
         if (I.renderer) I.renderer->reload_asset(p);
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);

@@ -6,8 +6,10 @@
 #include <fstream>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_displacement.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -125,6 +127,38 @@ TEST_CASE("preload: a loading screen keeps running while the level is read, then
     CHECK(growing >= 3);  // the bar moved on several frames: the loading scene was running and drawing meanwhile
     CHECK(frames <= 8);
     e.shutdown();
+}
+
+TEST_CASE("preload: the collision file of a displaced collider is made by the load's jobs") {
+    TempProject p;
+    p.write("factoria.json", std::string(kProject).replace(std::string(kProject).find("loading"), 7, "idle"));
+    p.write("scenes/idle.scene.json",
+            R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}}]})");
+    p.write("scenes/rock.scene.json",
+            R"({"format":"factoria.scene/1","entities":[{"id":"rock","components":{"Transform":{},)"
+            R"("MeshRenderer":{"mesh":"sphere","displacementMap":"assets/height.png","displacementScale":0.1},)"
+            R"("Collider3D":{"shape":"mesh","displaced":true}}}]})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    Image white;
+    white.width = white.height = 8;
+    white.rgba.assign(8 * 8 * 4, 255);
+    REQUIRE(save_png(white, "assets/height.png").ok());
+    MeshRenderer mr;
+    mr.mesh = "sphere";
+    mr.displacementMap = "assets/height.png";
+    mr.displacementScale = 0.1f;
+    const std::string file = displacement::cache_path(displacement::name_of(*displacement::settings_of(mr)));
+    e.step(1);
+    REQUIRE_FALSE(fs::exists(file));
+    eval(e, "globalThis.job = scene.preload('scenes/rock.scene.json')");
+    int frames = 0;
+    while (!eval(e, "globalThis.job.done")["value"].get<bool>() && frames < 40) {
+        e.step(1);
+        ++frames;
+    }
+    CHECK(fs::exists(file));
 }
 
 TEST_CASE("preload: scene.load of a preloaded scene reads no file") {

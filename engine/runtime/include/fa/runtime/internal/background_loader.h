@@ -53,6 +53,7 @@
 #include "fa/core/json.h"
 #include "fa/core/load_trace.h"
 #include "fa/render/renderer.h"
+#include "fa/scene/mesh_displacement.h"
 
 namespace fa {
 
@@ -135,6 +136,12 @@ public:
     void stop(LoadTrace* trace);
 
     Frame tick(Renderer* renderer, Audio* audio, const Budget& budget);
+    // What a scene's jobs make the collision files of its displaced colliders with (Collider3D.displaced): the
+    // project's limits. An exported game has its files packed and makes none.
+    void set_reliefs(const displacement::Options& options, bool exportedGame) {
+        reliefOptions_ = options;
+        bakeReliefs_ = !exportedGame;
+    }
     // A scene was loaded: the warm files of the jobs that finished before it are dropped at the second load.
     void scene_loaded();
 
@@ -148,7 +155,10 @@ public:
     struct Shared;  // what a queued item shares with the main thread (background_loader.cpp)
 
 private:
-    enum class UnitKind { Warm, Render, Sound };
+    displacement::Options reliefOptions_;
+    bool bakeReliefs_ = false;
+
+    enum class UnitKind { Warm, Render, Sound, Relief };
     struct Unit {
         std::string path;
         UnitKind kind = UnitKind::Warm;
@@ -156,6 +166,7 @@ private:
         bool trivial = false;  // cached already: nothing to read
         IoQueue::Ticket ticket = 0;
         std::shared_ptr<Shared> shared;
+        std::optional<displacement::Settings> relief;  // UnitKind::Relief: what to bake
     };
     struct Job {
         int id = 0;

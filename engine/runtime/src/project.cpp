@@ -975,7 +975,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         }
         double displaced = s.renderDisplacementTriangles;
         FA_TRY(read_double(*it, "displacementTriangles", "/render", displaced, 0.0, true));
-        s.renderDisplacementTriangles = int(std::clamp(displaced, 1000.0, 16'000'000.0));
+        s.renderDisplacementTriangles = int(std::clamp(displaced, 1000.0, 8'000'000.0));
         double fallback = s.renderDisplacementFallbackTriangles;
         FA_TRY(read_double(*it, "displacementFallbackTriangles", "/render", fallback, 0.0, true));
         s.renderDisplacementFallbackTriangles = int(std::clamp(fallback, 1000.0, 4'000'000.0));
@@ -2157,7 +2157,7 @@ constexpr const char* kSchemaText =
         "displacementTriangles": {
           "type": "integer",
           "minimum": 1000,
-          "maximum": 16000000,
+          "maximum": 8000000,
           "default": 4000000,
           "description": "The most triangles a mesh with a displacement map (MeshRenderer.displacementMap, docs/assets/ASSETS_DISPLACEMENT.md) is subdivided to. A bake that reaches it keeps the triangles where the error is largest and says so."
         },

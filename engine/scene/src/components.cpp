@@ -4789,10 +4789,11 @@ static void register_physics3d(TypeRegistry& r) {
             "render.meshClusters true. When the cut cannot be made the source mesh collides and a warning says why.")
         .range(0, 1000)
         .field("displaced", &Collider3D::displaced,
-               "convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws "
-               "(the same `mesh`), no further than 2 cm plus meshError from it and the same on every platform. false "
-               "(default) collides with the mesh without the relief. When the geometry cannot be made the plain mesh "
-               "collides and a warning says why.")
+               "convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws, "
+               "the same on every platform and within meshError of that geometry. meshError 0 takes a quarter of "
+               "displacementScale, from 0.005 to 0.05, and at most 200000 triangles. A `mesh` given here that is not "
+               "the MeshRenderer's wins, with a warning. false (default) collides with the mesh without the relief. "
+               "When the geometry cannot be made the plain mesh collides and a warning says why.")
         .field(
             "offset", &Collider3D::offset,
             "Shape center offset [x, y, z] from the entity origin, scaled and rotated with the entity (for convex and "

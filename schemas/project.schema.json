@@ -1002,7 +1002,7 @@
         "displacementTriangles": {
           "type": "integer",
           "minimum": 1000,
-          "maximum": 16000000,
+          "maximum": 8000000,
           "default": 4000000,
           "description": "The most triangles a mesh with a displacement map (MeshRenderer.displacementMap, docs/assets/ASSETS_DISPLACEMENT.md) is subdivided to. A bake that reaches it keeps the triangles where the error is largest and says so."
         },

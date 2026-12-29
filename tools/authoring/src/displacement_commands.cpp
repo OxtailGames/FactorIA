@@ -11,6 +11,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_clusters.h"
 #include "fa/scene/mesh_displacement.h"
 
 namespace fa {
@@ -96,10 +97,14 @@ Json do_bake(Engine::Impl& I, const Json& args) {
             entry["errorReached"] = rounded(made->stats.reached);
             entry["limited"] = made->stats.limited;
             if (made->stats.limited)
-                entry["note"] = std::format(
-                    "The limit of {} triangles stopped the subdivision. Set a larger displacementError, or raise "
-                    "render.displacementTriangles in factoria.json.",
-                    options.maxTriangles);
+                entry["note"] = options.maxTriangles < clusters::kMaxSourceTriangles
+                                    ? std::format("The limit of {} triangles stopped the subdivision. Set a larger "
+                                                  "displacementError, or raise render.displacementTriangles in "
+                                                  "factoria.json.",
+                                                  options.maxTriangles)
+                                    : std::format("The limit of {} triangles, the most a mesh can have, stopped the "
+                                                  "subdivision. Set a larger displacementError or use a coarser mesh.",
+                                                  clusters::kMaxSourceTriangles);
         }
         baked.push_back(std::move(entry));
     }

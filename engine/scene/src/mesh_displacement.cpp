@@ -22,6 +22,7 @@
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
+#include "fa/scene/world.h"
 #include "mesh_attributes.h"
 #include "mesh_cluster_source.h"
 
@@ -935,32 +936,49 @@ void touch_cache_file(const std::string& file) {
 
 namespace {
 
-// The names of the pairs that the MeshRenderer objects of one JSON document write out.
-void pair_names_in(const Json& j, const TypeInfo& type, std::vector<std::string>& out) {
+void settings_under(const Json& j, const TypeInfo& type, bool collidersOnly, std::vector<Settings>& out) {
     if (j.is_object()) {
         const auto found = j.find("MeshRenderer");
-        if (found != j.end() && found->is_object() && found->contains("displacementMap")) {
+        bool wanted = found != j.end() && found->is_object() && found->contains("displacementMap");
+        if (wanted && collidersOnly) {
+            const auto collider = j.find("Collider3D");
+            wanted = collider != j.end() && collider->is_object() && collider->contains("displaced") &&
+                     (*collider)["displaced"] == true;
+        }
+        if (wanted) {
             MeshRenderer renderer;
             if (object_patch_from_json(type, &renderer, *found))
-                if (const auto settings = settings_of(renderer)) out.push_back(name_of(*settings));
+                if (const auto settings = settings_of(renderer)) out.push_back(*settings);
         }
     }
     if (j.is_object() || j.is_array())
-        for (const Json& value : j) pair_names_in(value, type, out);
+        for (const Json& value : j) settings_under(value, type, collidersOnly, out);
 }
 
-// The pairs the project's scene and prefab files name. A field a prefab instance overrides is not followed: such a pair
-// is baked again when it is needed.
+}  // namespace
+
+std::vector<Settings> settings_in(const Json& document, bool collidersOnly) {
+    std::vector<Settings> out;
+    ensure_builtin_components();
+    if (const TypeInfo* type = TypeRegistry::global().of<MeshRenderer>())
+        settings_under(document, *type, collidersOnly, out);
+    return out;
+}
+
+float collision_error(const Settings& settings) { return std::clamp(std::fabs(settings.scale) * 0.25f, 0.005f, 0.05f); }
+
+namespace {
+
+// The pairs the project's scene and prefab files name. One that this misses is baked again when it is needed.
 std::vector<std::string> project_pair_names() {
     std::vector<std::string> out;
-    const TypeInfo* type = TypeRegistry::global().of<MeshRenderer>();
-    if (!type) return out;
     for (const std::string& file : fs::list("", true)) {
         if (!file.ends_with(".scene.json") && !file.ends_with(".prefab.json")) continue;
         const auto text = fs::read_text(file);
         if (!text || text->find("displacementMap") == std::string::npos) continue;
         const Json doc = Json::parse(*text, nullptr, false);
-        if (!doc.is_discarded()) pair_names_in(doc, *type, out);
+        if (doc.is_discarded()) continue;
+        for (const Settings& settings : settings_in(doc, false)) out.push_back(name_of(settings));
     }
     return out;
 }
@@ -1283,7 +1301,15 @@ Result<std::shared_ptr<const MeshGeometry>> geometry(const Settings& settings, f
         if (!made) return made.error();
         file = made->file;
     }
-    const auto cut = decode_cut_file(file, maxError);
+    const std::int64_t size = fs::file_size(file);
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
+    const auto info = clusters::read_cluster_info(read, size < 0 ? 0 : std::uint64_t(size), file);
+    if (!info) return info.error();
+    if (!(maxError > 0.0f))
+        maxError = std::max(collision_error(settings), error_for_budget(*info, kCollisionTriangles));
+    const auto cut = decode_cut(read, *info, maxError, file);
     if (!cut) return cut.error();
     auto out = std::make_shared<MeshGeometry>();
     std::unordered_map<std::string, std::uint32_t> welded;  // by the bits of the position

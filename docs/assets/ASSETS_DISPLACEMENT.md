@@ -73,7 +73,7 @@ finest cut with at most `render.displacementFallbackTriangles` triangles (defaul
 
 ## Limits and settings
 
-- `render.displacementTriangles` (default 4000000, from 1000 to 16000000): the most triangles one mesh is subdivided
+- `render.displacementTriangles` (default 4000000, from 1000 to 8000000): the most triangles one mesh is subdivided
   to. A bake that reaches it keeps them where the error is largest and says so (`limited`).
 - Not displaced: skinned, morph-target and animated models, and materials whose shader has `vertex()`, which moves the
   vertices itself. `material.check` answers `displacement_ignored` and `model.check` says it for a model.
@@ -88,11 +88,16 @@ finest cut with at most `render.displacementFallbackTriangles` triangles (defaul
 ```
 
 `displaced` (false by default) makes a `mesh` or `convex` collider collide with what the entity's `MeshRenderer` draws,
-within `meshError` metres of the drawn surface plus the error of the bake. The result is the same on every platform.
-It is off by default because the triangle count of a relief is large: set `meshError` to what the game needs.
+within `meshError` metres of that geometry (which is itself within the bake's error of the true surface). With
+`meshError` 0 the error is a quarter of `displacementScale`, from 5 mm to 5 cm, and the shape has at most 200000
+triangles. The result is the same on every platform. It is off by default because a relief has many triangles. A
+`Collider3D.mesh` that is not the `MeshRenderer`'s mesh collides without a relief and says so.
 
-A project whose cache does not hold the file makes it on the thread that loads the collider, which can take seconds for
-a large mesh: run `assets.bake_displacement` first. An exported game reads the packed file and makes nothing.
+A scene that loads gets its shapes before its first step: `scene.load_async` and `scene.preload` make the file in a job,
+and a plain load waits for it. A shape first needed during play (a spawned entity, a changed field, an edited map) is
+made inside that step, so that a replay or a rollback gives the same result, and the first such wait warns with its
+length. `assets.bake_displacement` makes the files ahead of time, which leaves only the reading. An exported game reads
+the packed file and makes nothing.
 
 ## Export
 

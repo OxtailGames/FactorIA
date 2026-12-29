@@ -219,7 +219,7 @@ TEST_CASE("physics displacement: Collider3D.displaced has the relief of the Mesh
     white.width = white.height = 8;
     white.rgba.assign(8 * 8 * 4, 255);
     REQUIRE(save_png(white, "assets/raised.png").ok());
-    const auto top = [](bool displaced, bool vertexMaterial) {
+    const auto top = [](bool displaced, bool vertexMaterial, const char* collider = "cube") {
         World world;
         Physics physics;
         physics.init(PhysicsSettings{});
@@ -231,7 +231,7 @@ TEST_CASE("physics displacement: Collider3D.displaced has the relief of the Mesh
         if (vertexMaterial) m.material = "assets/wave.material.json";
         Collider3D& c = world.add<Collider3D>(e);
         c.shape = ColliderShape3D::Mesh;
-        c.mesh = "cube";
+        c.mesh = collider;
         c.displaced = displaced;
         physics.step(world, 1.0f / 60.0f);
         const auto hit = physics.raycast3d(world, {0.0123f, 3.0f, 0.0217f}, {0, -1, 0}, 10.0f);
@@ -243,6 +243,8 @@ TEST_CASE("physics displacement: Collider3D.displaced has the relief of the Mesh
     // A material that moves its own vertices takes no map, drawn or collided.
     REQUIRE(fs::write_text("assets/wave.material.json", R"({"mode": "full"})").ok());
     CHECK(top(true, true) == doctest::Approx(0.5f).epsilon(0.001));
+    // The collider's own mesh wins over the MeshRenderer's, without a relief.
+    CHECK(std::abs(top(true, false, "plane")) < 0.001f);
 }
 
 TEST_CASE("physics displacement: the shapes of a scale that changed are freed") {
@@ -270,4 +272,18 @@ TEST_CASE("physics displacement: the shapes of a scale that changed are freed") 
     for (int i = 0; i < 700; ++i) physics.step(world, 1.0f / 60.0f);
     CHECK(physics.cached_shapes3d() == 1);  // the one the body has
     CHECK(after >= 1);
+
+    // An edited map renews the collider once the engine says the file changed.
+    const auto top = [&] {
+        physics.step(world, 1.0f / 60.0f);
+        const auto hit = physics.raycast3d(world, {0.0123f, 3.0f, 0.0217f}, {0, -1, 0}, 10.0f);
+        REQUIRE(hit);
+        return hit->point.y;
+    };
+    CHECK(std::abs(top() - 0.7f) < 0.03f);
+    Image black = white;
+    for (std::size_t i = 0; i < black.rgba.size(); ++i) black.rgba[i] = i % 4 == 3 ? 255 : 0;
+    REQUIRE(save_png(black, "assets/raised.png").ok());
+    physics.forget_reliefs("assets/raised.png");
+    CHECK(std::abs(top() - 0.3f) < 0.03f);
 }

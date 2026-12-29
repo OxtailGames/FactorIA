@@ -14,6 +14,7 @@
 
 #include "fa/core/image.h"
 #include "fa/core/import_limits.h"
+#include "fa/core/json.h"
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_geometry.h"
 
@@ -48,6 +49,14 @@ bool finite_fields(const MeshRenderer& renderer);
 std::optional<Settings> settings_of(const MeshRenderer& renderer);
 // The error the subdivision aims for, in metres.
 float target_error(const Settings& settings);
+
+// The settings the MeshRenderer objects of a scene or prefab document write out; with `collidersOnly`, those of the
+// objects that also have a Collider3D with displaced: true. A field a prefab instance overrides is not followed.
+std::vector<Settings> settings_in(const Json& document, bool collidersOnly);
+// What a collider with meshError 0 takes: a quarter of the relief's scale, from 5 mm to 5 cm, and no more than
+// kCollisionTriangles triangles.
+float collision_error(const Settings& settings);
+inline constexpr std::uint64_t kCollisionTriangles = 200'000;
 
 // "displaced:<32 hex digits>": the same settings give the same name in the project and in an exported game.
 std::string name_of(const Settings& settings);
@@ -129,7 +138,8 @@ Result<clusters::Source> decode_cut_file(const std::string& file, float maxError
 // give to decode_cut.
 float error_for_budget(const clusters::FileInfo& info, std::uint64_t budget);
 
-// The collision geometry: the cut within `maxError` metres, its shared positions welded. In a project the file is made
+// The collision geometry: the cut within `maxError` metres (0 = collision_error, at most kCollisionTriangles), its
+// shared positions welded. In a project the file is made
 // first when the cache does not hold it; an exported game reads the packed file and makes nothing.
 Result<std::shared_ptr<const MeshGeometry>> geometry(const Settings& settings, float maxError, const Options& options,
                                                      bool exportedGame);

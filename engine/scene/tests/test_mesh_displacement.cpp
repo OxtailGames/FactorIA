@@ -270,6 +270,39 @@ TEST_CASE("displacement: the collision geometry is within 2 cm and the meshError
     CHECK(missing.error().message.find(packed_path(name_of(s))) != std::string::npos);
 }
 
+TEST_CASE("displacement: a collider with meshError 0 takes an error from the scale") {
+    CHECK(collision_error(settings("sphere", 0.1f)) == doctest::Approx(0.025f));
+    CHECK(collision_error(settings("sphere", -1.0f)) == doctest::Approx(0.05f));
+    CHECK(collision_error(settings("sphere", 0.001f)) == doctest::Approx(0.005f));
+
+    TempProject project;
+    write_height("assets/height.png", flat(32, 65535));
+    const Settings s = settings("sphere", 0.1f);
+    const auto coarse = displacement::geometry(s, 0.0f, Options{}, false);
+    const auto fine = displacement::geometry(s, 0.001f, Options{}, false);
+    REQUIRE(coarse.ok());
+    REQUIRE(fine.ok());
+    CHECK((*coarse)->indices.size() / 3 <= kCollisionTriangles);
+    CHECK((*coarse)->indices.size() <= (*fine)->indices.size());
+    float farthest = 0.0f;
+    for (const Vec3& p : (*coarse)->positions) farthest = std::max(farthest, length(p));
+    CHECK(farthest < 0.55f + 0.001f);
+    CHECK(farthest > 0.55f - 0.05f);
+}
+
+TEST_CASE("displacement: the settings a scene document writes out") {
+    const Json doc = Json::parse(R"({"entities": [
+        {"id": "a", "components": {"MeshRenderer": {"mesh": "sphere", "displacementMap": "m.png"}}},
+        {"id": "b", "components": {"MeshRenderer": {"displacementMap": "m.png", "displacementScale": 0.2},
+                                   "Collider3D": {"shape": "mesh", "displaced": true}}},
+        {"id": "c", "components": {"MeshRenderer": {"mesh": "sphere"}, "Collider3D": {"displaced": true}}}]})");
+    CHECK(settings_in(doc, false).size() == 2);
+    const std::vector<Settings> colliding = settings_in(doc, true);
+    REQUIRE(colliding.size() == 1);
+    CHECK(colliding[0].mesh == "cube");
+    CHECK(colliding[0].scale == doctest::Approx(0.2f));
+}
+
 TEST_CASE("displacement: what a component displaces, and what a mesh or a picture cannot give") {
     TempProject project;
     MeshRenderer r;
