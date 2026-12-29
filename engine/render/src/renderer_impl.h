@@ -900,8 +900,8 @@ struct Renderer::Impl {
     RtScene rtScene;
     float rayProxyShare = 1.0f;  // set_mesh_clusters: of a clustered model's triangles, for rtScene (1: all of them)
     // A ray that leaves a drawn surface starts `base` metres off it, and farther when the scene traces coarse cuts of
-    // clustered models that may lie that far from what is drawn (0.1 at most: past it a contact shows).
-    float ray_offset(float base) const { return std::max(base, std::min(rtScene.stats().proxyError, 0.1f)); }
+    // clustered models that may lie that far from what is drawn (kRayProxyMaxWorldError at most, which no traced cut passes).
+    float ray_offset(float base) const { return std::max(base, rtScene.stats().proxyError); }
     RtCustomMaterials rtCustom;  // the surface() passes of custom materials at ray hits (rt_custom_passes.h)
     // The grid of lights in world space (light_grid_scene.h, renderer_light_grid.cpp): what a traced hit asks for its lights.
     // Filled by the job whose meshes are the ray tracing scene's, from every Light of the world and the meshes that glow.

@@ -28,16 +28,16 @@ namespace {
 
 constexpr int kCells = 200;  // 80,000 triangles: four times what its proxy may hold
 
-// A floor of 12 x 12 m with bumps of 1 cm, as a glTF with its cluster file; returns the asset's path.
-std::string write_floor() {
+// A floor of 12 x 12 m with bumps of `bump` metres, as a glTF with its cluster file; returns the asset's path.
+std::string write_floor(float bump = 0.01f) {
     std::vector<float> pos, nrm;
     std::vector<std::uint32_t> indices;
     for (int z = 0; z <= kCells; ++z)
         for (int x = 0; x <= kCells; ++x) {
             const float u = float(x) / float(kCells) * 12.0f - 6.0f, v = float(z) / float(kCells) * 12.0f - 6.0f;
-            const float h = 0.01f * std::sin(u * 9.0f) * std::sin(v * 7.0f);
-            const Vec3 n = normalize(Vec3{-0.09f * std::cos(u * 9.0f) * std::sin(v * 7.0f), 1.0f,
-                                          -0.07f * std::sin(u * 9.0f) * std::cos(v * 7.0f)});
+            const float h = bump * std::sin(u * 9.0f) * std::sin(v * 7.0f);
+            const Vec3 n = normalize(Vec3{-9.0f * bump * std::cos(u * 9.0f) * std::sin(v * 7.0f), 1.0f,
+                                          -7.0f * bump * std::sin(u * 9.0f) * std::cos(v * 7.0f)});
             pos.insert(pos.end(), {u, h, v});
             nrm.insert(nrm.end(), {n.x, n.y, n.z});
         }
@@ -60,8 +60,8 @@ std::string write_floor() {
         Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", vertices}, {"type", "VEC3"}},
                      Json{{"bufferView", 1}, {"componentType", 5126}, {"count", vertices}, {"type", "VEC3"}},
                      Json{{"bufferView", 2}, {"componentType", 5125}, {"count", indices.size()}, {"type", "SCALAR"}}});
-    accessors[0]["min"] = {-6.0, -0.01, -6.0};
-    accessors[0]["max"] = {6.0, 0.01, 6.0};
+    accessors[0]["min"] = {-6.0, -double(bump), -6.0};
+    accessors[0]["max"] = {6.0, double(bump), 6.0};
     const Json primitive{{"attributes", Json{{"POSITION", 0}, {"NORMAL", 1}}}, {"indices", 2}, {"material", 0}};
     const Json gltf{
         {"asset", Json{{"version", "2.0"}}},
@@ -264,4 +264,54 @@ TEST_CASE("ray proxies: the path tracer, a detail of 1 and a released model trac
     CHECK(proxied() == 1);
     g.renderer.set_mesh_clusters(false, 1.0f);
     CHECK(proxied() == 0);
+}
+
+TEST_CASE("ray proxies: an instance whose cut would be over 10 cm from what is drawn is traced whole") {
+    Gfx g;
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!RendererTestAccess::device(g.renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    const std::string floor = write_floor(0.1f);  // bumps of 10 cm: the cut is some 4 cm from them
+    g.renderer.set_ray_tracing(hard_rays());
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    World w;
+    build_scene(w, floor);
+    const Entity floors = w.find("floor");
+    const auto traced = [&](Vec3 scale) {
+        w.get<Transform>(floors)->scale = scale;
+        for (int i = 0; i < 3; ++i) g.render(w);
+        return RendererTestAccess::rt_scene(g.renderer)->stats();
+    };
+    const render::RtSceneStats one = traced({1, 1, 1});
+    REQUIRE(one.proxyInstances == 1);
+    REQUIRE(one.proxyError > 0.01f);
+    REQUIRE(one.proxyError <= 0.05f);
+    // Ten times the size, on every axis or on one: the cut would be 40 cm off, past what a ray may be lifted.
+    for (const Vec3 scale : {Vec3{10, 10, 10}, Vec3{1, 10, 1}, Vec3{10, 1, 1}}) {
+        CAPTURE(scale.x);
+        CAPTURE(scale.y);
+        const render::RtSceneStats big = traced(scale);
+        CHECK(big.proxyInstances == 0);
+        CHECK(big.proxyError == 0.0f);
+        CHECK(big.instances == 3);
+    }
+    // Twice the size it is within the limit; a far bigger one beside it is traced whole and lifts no ray.
+    const render::RtSceneStats two = traced({1, 2, 1});
+    CHECK(two.proxyInstances == 1);
+    CHECK(two.proxyError == doctest::Approx(2.0f * one.proxyError).epsilon(0.01));
+    const Entity giant = make(w, "giant", {0, -40, 0});
+    w.get<Transform>(giant)->scale = {20, 20, 20};
+    w.add<MeshRenderer>(giant).mesh = floor;
+    const render::RtSceneStats both = traced({1, 2, 1});
+    CHECK(both.proxyInstances == 1);
+    CHECK(both.proxyError == doctest::Approx(two.proxyError).epsilon(0.001));
+    // The same from the records of the GPU scene, which share what one group of them is made of.
+    g.renderer.set_gpu_driven(true);
+    const render::RtSceneStats records = traced({1, 2, 1});
+    CHECK(records.proxyInstances == 1);
+    CHECK(records.proxyError == doctest::Approx(two.proxyError).epsilon(0.001));
+    CHECK(records.instances == 4);
+    CHECK(records.proxyError <= 0.1f);
 }

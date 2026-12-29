@@ -34,6 +34,19 @@ bool traceable_part(const SubMesh& sm) {
 
 float saturate01(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }  // NaN gives 0
 
+// Whether an instance placed by `m` keeps a cut `error` model units from its mesh within what a ray may be lifted: the
+// longest of its axes is what the error grows by.
+bool cut_fits(const Mat4& m, float error) {
+    float scale = 0.0f;
+    for (int c = 0; c < 3; ++c)
+        scale = std::max(scale, std::sqrt(m.at(c, 0) * m.at(c, 0) + m.at(c, 1) * m.at(c, 1) + m.at(c, 2) * m.at(c, 2)));
+    return !(error * scale > kRayProxyMaxWorldError);
+}
+
+// Which mesh of a clustered model an item is traced as: its coarse cut where its scale lets it, or one of the two
+// whatever its place (the items the records are copied from).
+enum class Detail : std::uint8_t { ByScale, Cut, Whole };
+
 std::uint32_t next_pow2(std::uint32_t v) {
     std::uint32_t p = 1;
     while (p < v && p < (1u << 31)) p <<= 1;
@@ -502,7 +515,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     items_.reserve(opaque.size() + blended.size() + records.size());
     // The instances of one mesh item, appended to `out`. `source` is its place in the list mark_glass() is given.
     const auto add = [&](const MeshItem& mi, bool isBlended, std::uint32_t source, const Color& tintColor,
-                         std::vector<Item>& out) {
+                         std::vector<Item>& out, Detail detail) {
         ++stats_.candidates;
         if (!mi.mesh || !mi.mr) return;
         const bool casts = mi.mr->castShadows;
@@ -566,9 +579,12 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             return;
         }
         // A clustered model is traced as a coarse cut of itself (ray_proxy.h). A lightmapped instance keeps the whole
-        // mesh: a proxy has no second UVs for a hit to read the baked light with.
+        // mesh: a proxy has no second UVs for a hit to read the baked light with. So does one scaled until the cut
+        // would be too far from what is drawn.
         float cutError = 0.0f;
-        const MeshAsset& mesh = mi.lm.mesh ? asset : traced(asset, cutError);
+        const MeshAsset* cut = mi.lm.mesh || detail == Detail::Whole ? &asset : &traced(asset, cutError);
+        if (detail == Detail::ByScale && !cut_fits(mi.model, cutError)) cut = &asset, cutError = 0.0f;
+        const MeshAsset& mesh = *cut;
         const bool proxy = &mesh != &asset;
         const MeshRenderer& mr = *mi.mr;
         const MaterialAsset* mat = mi.material;
@@ -726,32 +742,45 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     for (int list = 0; list < 2; ++list) {
         const std::vector<MeshItem>& from = list == 1 ? blended : opaque;
         for (std::size_t i = 0; i < from.size(); ++i)
-            add(from[i], list == 1, std::uint32_t(i), from[i].mr ? from[i].mr->tint : Color{1, 1, 1, 1}, items_);
+            add(from[i], list == 1, std::uint32_t(i), from[i].mr ? from[i].mr->tint : Color{1, 1, 1, 1}, items_,
+                Detail::ByScale);
     }
     // The records of the GPU scene (opaque, and none of them asks mark_glass for anything): the instances of a group are
     // made once, without a place, and copied for each of its records with the record's own transform and tint.
-    struct Group {
+    struct Stamp {
         std::size_t first = 0, count = 0;
-        std::uint32_t untraced = 0, untraceable = 0;
+        std::uint32_t untraced = 0, untraceable = 0;  // what add() counts of each mesh
+        float error = 0.0f;                           // of the cut it was made from; 0: the whole mesh
         bool made = false;
+    };
+    struct Group {
+        Stamp cut, whole;
     };
     std::vector<Group> made(records.empty() ? 0 : groups.size());
     std::vector<Item> stamps;
+    const auto stamp = [&](Stamp& s, const MeshItem& group, Detail detail) {
+        const std::uint32_t candidates = stats_.candidates, untraced = stats_.untracedCasters,
+                            untraceable = stats_.skippedUntraceable;
+        s.first = stamps.size();
+        add(group, false, 0, Color{1, 1, 1, 1}, stamps, detail);
+        s.count = stamps.size() - s.first;
+        s.untraced = stats_.untracedCasters - untraced;
+        s.untraceable = stats_.skippedUntraceable - untraceable;
+        s.error = s.count ? stamps[s.first].cutError : 0.0f;
+        s.made = true;
+        stats_.candidates = candidates;  // counted below, once for each record
+        stats_.untracedCasters = untraced;
+        stats_.skippedUntraceable = untraceable;
+    };
     for (const GpuRayRecord& r : records) {
-        Group& g = made[r.group];
-        if (!g.made) {
-            const std::uint32_t untraced = stats_.untracedCasters, untraceable = stats_.skippedUntraceable;
-            g.first = stamps.size();
-            add(groups[r.group], false, 0, Color{1, 1, 1, 1}, stamps);
-            g.count = stamps.size() - g.first;
-            g.untraced = stats_.untracedCasters - untraced;
-            g.untraceable = stats_.skippedUntraceable - untraceable;
-            g.made = true;
-        } else {  // what add() counts of each mesh
-            ++stats_.candidates;
-            stats_.untracedCasters += g.untraced;
-            stats_.skippedUntraceable += g.untraceable;
-        }
+        Group& both = made[r.group];
+        if (!both.cut.made) stamp(both.cut, groups[r.group], Detail::Cut);
+        const bool fits = cut_fits(*r.model, both.cut.error);
+        if (!fits && !both.whole.made) stamp(both.whole, groups[r.group], Detail::Whole);
+        const Stamp& g = fits ? both.cut : both.whole;
+        ++stats_.candidates;
+        stats_.untracedCasters += g.untraced;
+        stats_.skippedUntraceable += g.untraceable;
         const Mat4& model = *r.model;
         const float dist = length(model.translation() - camera);
         const Color tint = to_scene(Color{r.mr->tint.r, r.mr->tint.g, r.mr->tint.b, 1.0f}, linear);

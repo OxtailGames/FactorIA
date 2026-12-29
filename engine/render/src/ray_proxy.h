@@ -26,6 +26,9 @@ struct MeshAsset;
 inline constexpr std::uint64_t kRayProxyFloorTriangles = 20'000;
 // The error of a cut, in the model's units (metres), is not taken past this, whatever the share asked for.
 inline constexpr float kRayProxyMaxError = 0.05f;
+// An instance whose cut, at its scale, may be farther than this from what is drawn is traced whole; it is also the most
+// a ray is lifted off the surface it leaves (past it a contact shows).
+inline constexpr float kRayProxyMaxWorldError = 0.1f;
 
 // The smallest error whose cut holds at most `budget` triangles; `maxError` when no smaller one does. Cluster c is in the
 // cut of error t when its own error is at most t and the error of the group that replaces it is above t, as on the GPU.
