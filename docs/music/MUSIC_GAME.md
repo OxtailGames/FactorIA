@@ -133,7 +133,7 @@ outro plays its tail out, or a 20 ms fade when more music follows the outro).
 
 A stem decoded whole is 16-bit stereo at 44100 Hz: 176400 bytes per second, **10.1 MiB per minute per stem**. A streamed stem holds a window of 32 chunks of 8192 frames
 (6 s of float stereo, 2 MiB), the decoder's scratch buffer and its encoded `.ogg` (typically well under 1 MiB a minute): about **2.5 to 3.5 MiB per stem, whatever its length**.
-Every song played stays cached until the 128 MiB budget drops the ones nothing plays. All sizes here are binary (1 MiB = 1048576 bytes), as the `...MB` fields of `perf.measure`, `perf.profile` and the editor's Profiler panel.
+Every song played stays cached until the 128 MiB budget drops the ones nothing plays. All sizes here are binary (1 MiB = 1048576 bytes), as the `...MB` fields of `perf.measure`, `perf.profile` and the editor's Performance panel.
 
 | Song | Stems | One minute | Three minutes |
 | --- | --- | --- | --- |
@@ -144,7 +144,7 @@ Every song played stays cached until the 128 MiB budget drops the ones nothing p
 | 4 layers + mix stem, streamed | 5 | about 12 to 18 MiB | about 12 to 18 MiB |
 
 (Sections are slices of the same stems, they add nothing.) Where to read it: `audio.music_state` has `cache` (per song: `song`, `mode`, `bytes`, `streamed`, `underruns`, and `stems` with each stem's `name`, `bytes` and `streamed`) and `cacheBytes`;
-`game.state` has `audio.musicBytes`, `streamedSongs`, `musicUnderruns` and `musicUnderrunFrames`; `perf.profile` has `memory.*.musicMB` (the editor's Profiler panel shows it next to the audio total) and `perf.measure` the sample's `musicMB`, which are also part
+`game.state` has `audio.musicBytes`, `streamedSongs`, `musicUnderruns` and `musicUnderrunFrames`; `perf.profile` has `memory.*.musicMB` (the editor's Performance panel shows it next to the audio total) and `perf.measure` the sample's `musicMB`, which are also part
 of `audioDecodedMB`. A streamed stem counts its window, scratch and encoded bytes, not the whole song, and the number is constant for its life.
 What `musicBytes` / `cacheBytes` count: the songs in the cache, the sources a player still plays after the cache let go of them (a song that changed on disk, until its crossfade ends) and the loads that finished but are not in the cache yet;
 a load that is still decoding is not counted (its size is not known until it ends). `musicUnderruns` counts every streamed stem the cache ever took, also one that has left it. In `perf.measure`, `musicMB` is the largest value seen

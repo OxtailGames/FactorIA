@@ -83,17 +83,6 @@ std::string one_line(std::string_view text, std::size_t most) {
     return out;
 }
 
-std::string score_text(double score) {
-    if (score < 0.0) return "-";
-    char out[16];
-    std::snprintf(out, sizeof out, "%.1f", std::min(score, 999.0));
-    return out;
-}
-
-toolui::Text kind_name(std::string_view role) {
-    return role == "artCritic" ? toolui::Text("editor.ai.panel.kindArt"_k) : toolui::Text("editor.ai.panel.kindGame"_k);
-}
-
 }  // namespace
 
 void AiPanel::declare(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host) {
@@ -116,8 +105,6 @@ void AiPanel::declare(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
     tabs(ui, state, host);
     if (state.sheetsShown) {
         if (host.sheets) host.sheets(ui);
-    } else if (state.reviewsShown) {
-        reviews(ui, state, host);
     } else {
         providers(ui, state, host);
         review_row(ui, state, host);
@@ -370,8 +357,8 @@ void AiPanel::review_row(toolui::Ui& ui, const AiPanelState& state, const AiPane
     list.tooltip = "editor.ai.panel.reviewsTip"_k;
     node("ai:review:list", ui.child_id("list"));
     if (toolui::button(ui, "list", list).clicked)
-        later([show = host.showReviews] {
-            if (show) show(true);
+        later([open = host.openReviews] {
+            if (open) open();
         });
     if (!state.reviewRunning.empty()) {
         const Json at = Json::object({{"n", state.reviewAt}, {"count", state.reviewOf}});
@@ -781,125 +768,6 @@ void AiPanel::compose(toolui::Ui& ui, const AiPanelState& state, const AiPanelHo
     node("ai:input:grip", root + "/grip");
     node("ai:run", root + "/buttons/run");
     node("ai:stop", root + "/buttons/stop");
-}
-
-// ---- The reviews ------------------------------------------------------------------------------------------------------
-
-void AiPanel::reviews(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host) {
-    toolui::Layout root;
-    root.grow = 1.0f;
-    root.minHeight = 0.0f;
-    root.gap = Space::X8;
-    root.paddingX = root.paddingY = Space::X8;
-    ui.column("reviews", root);
-    toolui::ButtonProps back;
-    back.name = "editor.ai.panel.back"_k;
-    back.icon = toolui::Icon::ChevronLeft;
-    back.tooltip = "editor.ai.panel.backTip"_k;
-    back.layout.alignSelf = toolui::Align::Start;
-    node("ai:review:back", ui.child_id("back"));
-    if (toolui::button(ui, "back", back).clicked)
-        later([show = host.showReviews] {
-            if (show) show(false);
-        });
-    if (!state.reviews || state.reviews->empty()) {
-        say(ui, "empty", "editor.ai.panel.noReviews"_k, toolui::ColorRole::TextDim);
-        ui.close();
-        return;
-    }
-    const ai::Review* chosen = &state.reviews->front();
-    for (const ai::Review& r : *state.reviews)
-        if (r.id == state.review) chosen = &r;
-
-    toolui::ScrollAreaProps area;
-    area.name = "editor.ai.panel.reviewList"_k;
-    area.layout.maxHeight = 150.0f;
-    area.layout.shrink = 0.0f;
-    toolui::scroll_area_begin(ui, "list", area);
-    for (const ai::Review& r : *state.reviews) {
-        toolui::ButtonProps row;
-        row.name = toolui::literal_text(r.time + "  " + ui.strings().resolve(kind_name(r.role)) + "  " +
-                                        score_text(r.score) + "  " + r.persona + "  " + r.gameVersion);
-        row.style = toolui::ButtonStyle::Toggle;
-        row.on = &r == chosen;
-        row.layout.shrink = 0.0f;
-        if (toolui::button(ui, r.id, row).clicked)
-            later([choose = host.selectReview, id = r.id] {
-                if (choose) choose(id);
-            });
-    }
-    toolui::scroll_area_end(ui);
-
-    const ai::Review& r = *chosen;
-    say(ui, "score", toolui::Text("editor.ai.panel.score"_k, Json::object({{"score", score_text(r.score)}})));
-    const Json meta = Json::object({{"persona", r.persona}, {"time", r.time}, {"model", r.model}});
-    say(ui, "meta",
-        r.model.empty() ? toolui::Text("editor.ai.panel.meta"_k, meta)
-                        : toolui::Text("editor.ai.panel.metaModel"_k, meta),
-        toolui::ColorRole::TextDim);
-    if (!r.subScores.empty()) {
-        std::string subs;
-        for (const auto& [name, value] : r.subScores)
-            subs += (subs.empty() ? "" : "   ") + name + " " + score_text(value);
-        say(ui, "subs", toolui::literal_text(subs), toolui::ColorRole::TextDim);
-    }
-    if (r.pixelArt.is_object()) {  // the pixel-art checklist: one score per rule, the notes under the pointer
-        std::string rules, notes;
-        for (auto it = r.pixelArt.begin(); it != r.pixelArt.end(); ++it) {
-            const Json& rule = it.value();
-            double value = -1.0;
-            std::string why;
-            if (rule.is_object()) {  // a reviewer wrote it: anything may be there
-                if (const auto score = rule.find("score"); score != rule.end() && score->is_number())
-                    value = score->get<double>();
-                if (const auto said = rule.find("note"); said != rule.end() && said->is_string())
-                    why = said->get<std::string>();
-            }
-            rules += (rules.empty() ? "" : "   ") + it.key() + " " + score_text(value);
-            if (!why.empty()) notes += (notes.empty() ? "" : "\n") + it.key() + ": " + why;
-        }
-        NodeDesc line;
-        line.role = toolui::Role::Text;
-        line.name = line.text = toolui::Text("editor.ai.panel.pixel"_k, Json::object({{"rules", rules}}));
-        line.tooltip = toolui::literal_text(notes);
-        line.look.wrap = true;
-        line.decor.ink = toolui::ColorRole::TextDim;
-        line.input.hover = !notes.empty();
-        ui.leaf("pixel", line);
-    }
-
-    if (reportOf_ != r.id) {
-        reportOf_ = r.id;
-        report_.set_text(r.text);
-    }
-    toolui::TextEditorProps text;
-    text.name = "editor.ai.panel.report"_k;
-    text.readOnly = true;
-    text.wrap = true;
-    text.lineNumbers = text.currentLine = text.monospace = text.tabIndents = false;
-    text.layout.grow = 1.0f;
-    text.layout.shrink = 1.0f;
-    text.layout.minHeight = 80.0f;
-    toolui::text_editor(ui, "report", report_, text);
-
-    ui.row("actions", wrapping_row());
-    toolui::ButtonProps send;
-    send.name = "editor.ai.panel.send"_k;
-    send.tooltip = "editor.ai.panel.sendTip"_k;
-    send.enabled = !state.sendBusy && !state.gameRuns;
-    send.reason =
-        state.gameRuns ? toolui::Text("editor.ai.panel.gameRuns"_k) : toolui::Text("editor.ai.panel.sendBusy"_k);
-    node("ai:review:send", ui.child_id("send"));
-    if (toolui::button(ui, "send", send).clicked)
-        later([act = host.sendReview, review = r] {  // a copy: sending may read the list again
-            if (act) act(review);
-        });
-    toolui::ButtonProps copy;
-    copy.name = "editor.ai.block.copy"_k;
-    if (toolui::button(ui, "copy", copy).clicked) ui.clipboard().set(r.text);
-    ui.close();
-    note(ui, "path", toolui::literal_text(r.path), toolui::literal_text(r.path));
-    ui.close();
 }
 
 // A review costs tokens: the buttons only ask, Start runs it.

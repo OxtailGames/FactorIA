@@ -109,14 +109,18 @@ bool FileThumbnails::pump() {
                     if (cancel.load()) break;
                     Read r;
                     r.ask = ask;
-                    r.image = decode(ask.path);
-                    r.width = r.image.width;
-                    r.height = r.image.height;
-                    const int longest = std::max(r.width, r.height);
-                    if (!r.image.empty() && longest > ask.side) {
-                        const double by = double(ask.side) / double(longest);
-                        r.image = resize_image(r.image, std::max(1, int(double(r.width) * by)),
-                                               std::max(1, int(double(r.height) * by)));
+                    try {
+                        r.image = decode(ask.path);
+                        r.width = r.image.width;
+                        r.height = r.image.height;
+                        const int longest = std::max(r.width, r.height);
+                        if (!r.image.empty() && longest > ask.side) {
+                            const double by = double(ask.side) / double(longest);
+                            r.image = resize_image(r.image, std::max(1, int(double(r.width) * by)),
+                                                   std::max(1, int(double(r.height) * by)));
+                        }
+                    } catch (const std::exception&) {  // no memory for it: it shows as a file with no picture
+                        r.image = {};
                     }
                     out.push_back(std::move(r));
                 }

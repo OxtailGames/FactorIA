@@ -1,27 +1,48 @@
-Part of [EDITOR.md](../EDITOR.md): The profiler view, the level generator, the review sheets and play sessions.
+Part of [EDITOR.md](../EDITOR.md): The Performance panel, the level generator, the review sheets and play sessions.
 
 # Editor: review
 
-## Panels > Profiler
-While the game plays (Play), the Profiler panel shows a graph of the last frames, the milliseconds each engine system takes
-(physics, scriptsUpdate, render...), a table of script behaviour classes sorted by milliseconds per frame (with the script
-path and calls per frame), the GPU time, and memory (process, JavaScript heap, textures, audio, entities). An orange line
-"Scripts over budget in N frame(s), worst X ms" appears once a frame's script time went over `runtime.scriptFrameBudgetMs`
-(PERFORMANCE.md, "Script budgets"); the Console has the warning (category `script.budget`, so a filter on `script` does not show it) that names the slowest callbacks. Numbers are smoothed
-over a few frames. The GPU shows `n/a` with the reason where the graphics backend has no timer queries (PERFORMANCE.md,
-"Finding what is slow"). The **Threads** tab has one row per thread of the job pool (main, worker 1.., and `other` when a
-thread outside the pool ran jobs): the milliseconds it spent in jobs per frame, how many jobs, its share of the frame and
-its slowest jobs by name (hover them for the whole list). The **Post-processing** tab lists the passes of the screen effects of the last
-frame (bloom, exposure, `post`...) with their GPU and CPU milliseconds and their total; a GPU column reads `unavailable` where the
-backend has no timer, and the effects folded into the `post` pass are not timed one by one. How many workers there are is `runtime.jobThreads` in
-factoria.json (PERFORMANCE.md, "Job threads"). The profiler only runs while the panel is open or a play session records, so a closed panel costs
-nothing. Edit mode shows nothing: nothing runs.
+## Panels > Performance
+The **Performance** panel (**Panels > Performance**, or the quick open) shows where the time of a frame goes. It measures
+the frames the game runs: a play session, and a single **Step**. Nothing is measured while you edit, and nothing is
+measured while the panel is hidden or closed, unless **Record out of sight** is on or a play session records (that one
+keeps its own numbers). While the game plays the panel takes the numbers ten times a second; stopped, it asks for no
+frame.
 
-The **Network** tab shows the multiplayer session of the game that plays (or, chosen above it, of a device linked with
-`project.live`): bytes per second in and out, a row for each peer (round trip, loss, what its values cost, its path), the
-prediction corrections or rollbacks per second, and a sortable table of what each entity, or on the server each field,
-costs. A click on an entity selects it in the Hierarchy. Rates are the average of the last two seconds, read twice a
-second from `net.info` and `net.stats`. Without a session it says so ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
+The top of the panel is the last 600 frames as a graph, with two lines: the time of the engine's frame and, apart, what
+the editor's own interface cost in the same turn of its loop (the text under the title says it too, and how much of that
+is this panel). The editor's cost is not part of the game's figures. Where a headset is measured, a line marks its budget
+(docs/XR.md). To look at a spike:
+
+- The graph holds still while the pointer is on it. **Hold still** keeps it that way; press it again to follow the game.
+- Click a frame, or drag over several (the arrow keys move from there, Shift widens the range). **Slowest frame** chooses
+  the worst one. A table then puts the chosen frames beside the average of the whole graph: the frame, the editor's
+  interface, each engine system and each script class, with the difference.
+- **Compare with this** keeps what is chosen, so that the next choice is shown beside it instead of the average;
+  **Stop comparing** lets it go.
+
+Under it are the numbers of now: a line "Scripts over budget in N frames, worst X ms" once a frame's script time went
+over `runtime.scriptFrameBudgetMs` (PERFORMANCE.md, "Script budgets"; the Console has the warning, category
+`script.budget`, so a filter on `script` does not show it, that names the slowest callbacks), the GPU time (`n/a` with the
+reason where the graphics backend has no timer queries, PERFORMANCE.md, "Finding what is slow"), input to present
+(LATENCY.md), frame generation (FRAME_GENERATION.md) and memory (process, JavaScript heap, textures, audio, entities,
+geometry caches). Numbers are smoothed over a few frames. Then one part at a time:
+
+- **Systems and scripts**: the milliseconds of each engine system (physics, scriptsUpdate, render...) and a table of
+  script behaviour classes sorted by milliseconds per frame, with the script path and calls per frame.
+- **Threads**: a row per thread of the job pool (main, worker 1.., and `other` when a thread outside the pool ran jobs),
+  with the milliseconds it spent in jobs per frame, how many jobs, its share of the frame and its slowest jobs by name
+  (hover the row for the whole list). How many workers there are is `runtime.jobThreads` in factoria.json
+  (PERFORMANCE.md, "Job threads").
+- **Post-processing**: the passes of the screen effects of the last sampled frame (bloom, exposure, `post`...) with their
+  GPU and CPU milliseconds and their total; a GPU column reads `unavailable` where the backend has no timer, and the
+  effects folded into the `post` pass are not timed one by one.
+- **Network**: there only while there is a multiplayer session, one just ended, or a device is linked with
+  `project.live` (chosen under **Measure**). Bytes per second in and out, a row for each peer (round trip, loss, what its
+  values cost, its path), the prediction corrections or rollbacks per second, and a table of what each entity, or on the
+  server each field, costs. A click on an entity selects it in the Hierarchy. Rates are the average of the last two
+  seconds, read twice a second from `net.info` and `net.stats`
+  ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
 
 ## Level generator
 The Inspector's **Level generator** section makes a new level from a small one you drew (the command `tilemap.generate`,
@@ -144,31 +165,36 @@ Every Play .. Stop is recorded, so the AI can see what you saw. Nothing to switc
 - **Tell the AI**: after Stop, if the session has marks or errors, the AI Assistant panel shows a line with an **Attach** button. The
   **Attach last play session** button next to **Attach image...** does the same at any time: it adds a short summary (performance, errors, your
   notes) to the message and the mark screenshots as pictures.
-- **Let the AI play**: **Play > Let the AI Play** (or the button of the same name in the **Play sessions** window, **Play > Play Sessions...**)
+- **Let the AI play**: **Play > Let the AI Play** (or the button of the same name in the **Reports** panel, **Play > Play Sessions...**)
   runs `play.auto` ([DEBUGGING.md](../DEBUGGING.md#let-the-game-play-itself)) on the project as saved on disk: a bot plays it from the start,
-  faster than real time, and finds what is stuck or broken. The window has the game seconds the bot may play (5 to 600, 60 by default)
+  faster than real time, and finds what is stuck or broken. The panel has the game seconds the bot may play (5 to 600, 60 by default)
   and a box for the pictures. The bot runs in a `factoria` process of its own (the editor keeps the GPU), so the editor never waits: the
-  window shows the time elapsed and the last line the bot printed, and **Cancel** stops it (a cancelled run writes no session). It needs
-  the `factoria` program next to the editor, or the one `FA_FACTORIA_EXE` names; if it is not found the window says so and nothing runs.
+  panel shows the time elapsed and the last line the bot printed, and **Cancel** stops it (a cancelled run writes no session). It needs
+  the `factoria` program next to the editor, or the one `FA_FACTORIA_EXE` names; if it is not found the panel says so and nothing runs.
   The menu item is disabled while the game plays or a run is going. When the run ends a toast says how it ended (won, lost, timeout,
-  stuck, broken...) and how many problems it marked, and **Open report** selects the session in the window.
+  stuck, broken...) and how many problems it marked, and **Open report** selects the session in the panel.
   A run of an AI that works in the editor (the AI panel calls `play.auto`) is the same child process, started from the AI's own thread:
-  the editor never waits for it either, and the AI panel's **Stop** kills it (a cancelled run writes no session); the Play sessions window
-  lists its session when it ends. While a run goes its pictures are in `.factoria/cache/play-auto-<process id>-<n>/` and move into
+  the editor never waits for it either, and the AI panel's **Stop** kills it (a cancelled run writes no session); the Reports panel lists its
+  session when it ends. While a run goes its pictures are in `.factoria/cache/play-auto-<process id>-<n>/` and move into
   `.factoria/sessions/<name>/` only when the run ends, so a cancelled run leaves no half-written session folder (a run that is killed
   leaves only its `play-auto-*` folder in the cache, which the next run deletes). A run keeps the newest 30 sessions of `play.auto`
   (`-auto` in the name) and, once its own session is written, deletes the older ones, so playing again and again does not fill the
   disk; the sessions you recorded with Play .. Stop are never deleted. A project folder with accents works; on Windows a folder with
   characters outside the system's code page (the ANSI code page of the PC's language) cannot be handed to the child process yet, and
   the run fails with an error instead of playing.
-- **Play sessions window**: lists the sessions of `.factoria/sessions/`, newest first. A session the AI's bot played is marked **AI** and
-  shows how it ended; one you recorded is not. Click a row for its report (how it ended, score, phases, performance, marks and notes), with
-  **Attach to the AI chat** and, for a run of the bot, **Copy replay command** (the command that plays the bot's input again). The list is read
-  again when the window opens, when a session is written (Stop, or the end of a run) and with **Refresh**.
+- **The Reports panel** (docked at the bottom; **Play > Play Sessions...**) has two tabs, **Play sessions** and **AI reviews**
+  ([EDITOR_ASSISTANT.md](EDITOR_ASSISTANT.md#ai-assistant)). **Play sessions** lists the sessions of `.factoria/sessions/`,
+  newest first; a session the AI's bot played is marked **AI** and shows how it ended, one you recorded is not. Choose a row for its
+  report (how it ended, score, phases, performance, marks and notes, and their pictures). The list and the report are read in the
+  background, when the panel comes into sight, when a session is written (Stop, or the end of a run) and with **Refresh**.
+  - **Open in the scene** opens the scene the session was played in; under a mark that names an entity it also selects it.
+  - **Attach to the AI chat** puts that session into your message, a run of the bot or not; **Copy replay command** (runs of the bot)
+    copies the command that plays the bot's input again.
+  - **Compare with this** keeps the session; the next one you choose is shown beside it, number by number.
+  - **Delete...** (or the Delete key on the row) asks first, then removes the session folder and its pictures.
 - **Attach last play session** (AI panel) picks the last session YOU played. A session of the AI's bot is attached only when you have
   none of your own, and then the editor says so (a toast, and a note in the message: "This is a session the AI's bot played with
-  play.auto, not one the user played."), so the AI does not take its own bot's run for what you saw. The Play sessions window has an
-  **Attach** button for the selected session, auto or not.
+  play.auto, not one the user played."), so the AI does not take its own bot's run for what you saw.
 - **For AIs and tools**: `play.sessions` lists the recent sessions, `play.report` returns one (the latest by default) with the replay path and a `profile` section: where the time went over the session (per engine system, per script behaviour class, GPU, memory; PERFORMANCE.md).
   The report says how to replay it: `factoria run --headless --frames <n> --input .factoria/sessions/<name>/input.json`.
 - **Sessions played by the bot**: `play.auto` ([DEBUGGING.md](../DEBUGGING.md#let-the-game-play-itself)) writes the same folder with `"source": "auto"`

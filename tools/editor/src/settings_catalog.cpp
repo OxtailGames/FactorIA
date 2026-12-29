@@ -1374,7 +1374,7 @@ void add_words(Json& words) {
         {"cannotShow",
          "This window cannot show the effect, but the settings below are saved in factoria.json: a run on a machine "
          "that traces uses them."},
-        {"nowNote", "The engine's own readout (the Profiler window shows the same line): base frame rate, presented "
+        {"nowNote", "The engine's own readout (the Performance panel shows the same line): base frame rate, presented "
                     "frame rate and generated frames while a provider runs, or why none does. The editor's own loop "
                     "never generates, so a game window (factoria run, an export) is where it shows numbers."},
         {"save", "Save"},

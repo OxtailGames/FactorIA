@@ -98,9 +98,9 @@
 #include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
+#include "perf_model.h"
 #include "device_call.h"
 #include "devices_model.h"
-#include "network_model.h"
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
@@ -426,7 +426,7 @@ public:
     void draw_timebar_mark_row(const TimebarMark& mark, bool inMenu);
     void mark_finish(bool save);
     void draw_mark_popup();
-    void ai_attach_session(const std::string& name, const std::string& note);  // summary + mark pictures of one session
+    void ai_attach_session(const SessionReport& report, const std::string& note);  // summary + mark pictures
     void ai_attach_last_session();  // summary into the message + mark pictures
 
     // ---------------------------------------------------------------- selection & edits
@@ -704,6 +704,21 @@ public:
     void draw_viewport();
     // The Log (log_editor.cpp, log_panel.cpp).
     class LogPanel& log_panel();
+    // The Performance panel (perf_editor.cpp).
+    class PerfPanel& perf_panel();
+    struct PerfHost perf_host();
+    void declare_perf_panel();
+    void update_perf_panel();
+    void track_perf();
+    // The Reports panel (reports_editor.cpp): play sessions and AI reviews.
+    class ReportsPanel& reports_panel();
+    struct ReportsHost reports_host();
+    void open_reports(const std::string& tab, const std::string& select = {});
+    void open_report_place(const std::string& scene,
+                           const std::string& entity);  // opens it; the entity once it is open
+    void declare_reports_panel();
+    void update_reports_panel();
+    void track_reports();
     struct LogHost log_host();
     void keep_log_history();
     void declare_log_panel();
@@ -1774,7 +1789,6 @@ public:
                            const FieldMix* mix = nullptr, std::vector<bool>* forced = nullptr);
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
-    void draw_profiler_panel();
     // The Inspector's Vehicle section and the vehicle overlay of the viewport (vehicle_tool.cpp, vehicle_section.cpp).
     void declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     Entity vehicle_of(Entity e);  // the Vehicle of a vehicle or of a wheel of it; else null
@@ -1905,13 +1919,8 @@ public:
     void poll_phone();  // every frame: takes a finished start's error
     void
     reset_phone_state();  // project switch: asks for the server of the project that closes to stop (on the helper thread)
-    // Play sessions window and Play > Let the AI Play (play_sessions_panel.cpp, auto_play_job.h, play_sessions_model.h): the sessions
-    // under .factoria/sessions/ (yours and the AI bot's, marked), one session's report, and the button that runs play.auto in a
-    // child process on a worker thread. Progress and Cancel in the window; the finished run opens its report.
-    void open_play_sessions(const std::string& select = std::string());
-    void draw_play_sessions_window();
-    void draw_play_session_report();
-    void refresh_play_sessions();
+    // Play > Let the AI Play (reports_editor.cpp, auto_play_job.h): play.auto in a child process on a worker thread. Its
+    // progress and Cancel are in the Reports panel; a run that finishes opens its report there.
     void start_auto_play();
     void poll_auto_play();         // every frame: takes a finished run's outcome
     void reset_auto_play_state();  // project switch: stops a running bot and forgets the list
@@ -2447,8 +2456,11 @@ public:
     // The memory of the open project (the Memory page of Settings)
     std::unique_ptr<AiMemoryModel> aiMemory_;
 
-    // Play sessions window
-    bool showPlaySessions_ = false, playSessionsFocus_ = false, playSessionsDirty_ = true;
+    // Play sessions and reports
+    bool showReports_ = false;
+    std::shared_ptr<class ReportsPanel> reports_;  // what the Reports panel remembers (reports_panel.cpp)
+    std::string reportsScene_, reportsEntity_;     // a place a report asked for, until its scene is open
+    double reportsTickAt_ = -1;                    // when the panel last redrew a run's seconds
     std::atomic<bool> playSessionsOutside_{
         false};  // an AI agent thread ran play.auto (make_proxy_registry): the list reads the folder again
     AutoPlayJob autoPlay_;
@@ -2491,12 +2503,6 @@ public:
     std::mutex reviewInboxMu_;
     std::vector<ReviewAnnounce> reviewInbox_;
     bool autoPlayPictures_ = true;
-    std::vector<PlaySessionRow> playSessionRows_;
-    std::string playSessionsPick_;       // the folder shown in the report pane
-    std::uint64_t playSessionsGen_ = 0;  // bumped at every listing: the report is re-read after it
-    Json playSessionDoc_;
-    std::string playSessionDocName_, playSessionDocError_;
-    std::uint64_t playSessionDocGen_ = 0;
 
     // Export window
     bool showExport_ = false, exportFocus_ = false, exportScroll_ = false;
@@ -2687,20 +2693,18 @@ public:
     // The plays of audio.log (the Console's Audio view)
     AudioLogState audioLog_;
 
-    // Profiler panel (Panels > Profiler) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
+    // Performance panel (Panels > Performance) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
     // a play session records or the panel is open; profile_tick() runs once per UI frame after the engine frame.
     ProfilerView profView_;
-    void sample_post_passes();      // ProfilerView::post from the renderer's last frame (profiler_panel.cpp)
-    int profMemoryIn_ = 0;          // frames until the next memory sample
-    bool profShowThreads_ = false;  // select the Profiler's Threads tab on its next draw (autotest)
-    // The Profiler's Network tab (network_panel.cpp).
-    void draw_profiler_network(ImGuiTableFlags flags);
-    NetworkModel netModel_;
-    NetworkFeed netFeed_;
-    int netSource_ = -1;  // the linked device measured, -1 this editor's game
-    NetSort netSort_ = NetSort::Rate;
-    bool netShowFields_ = false;
-    bool profShowNetwork_ = false;  // select the Profiler's Network tab on its next draw (autotest)
+    std::shared_ptr<class PerfPanel> perf_;  // what the Performance panel remembers (perf_panel.cpp)
+    void sample_post_passes();               // ProfilerView::post from the renderer's last frame (perf_editor.cpp)
+    void profile_interface(double ms);       // what the editor's interface took in this turn
+    int profMemoryIn_ = 0;                   // frames until the next memory sample
+    std::uint64_t perfSteps_ = 0;            // the fixed steps run at the last profile_tick
+    double perfStatusAt_ = -1.0, perfPanelMs_ = 0.0;
+    bool perfSampled_ = false;  // this turn added a frame to the history
+    std::vector<double> perfGpu_;
+    std::string perfGpuWhy_;
     void profile_tick(std::uint64_t frameBefore);
 
     // toasts
@@ -2829,15 +2833,11 @@ public:
         std::vector<std::string> savedIds;  // the reviews this job produced
         bool stopped = false;               // the current reviewer was stopped by the user (set when its run ends)
     } aiReview_;
-    int aiReviewCount_ = 1;        // the count the buttons use (1..kMaxReviewers)
-    std::string aiReviewFocus_;    // what to look at ("" = everything)
-    std::string aiReviewAsk_;      // the review kind ("art", "game") waiting for Start in the confirmation dialog
-    bool aiReviewsShown_ = false;  // the "AI reviews" window
-    std::vector<ai::Review> aiReviewList_;  // saved reviews, newest first (reloaded when aiReviewDirty_)
-    bool aiReviewDirty_ = true;
-    std::string aiReviewSelected_;  // id of the review whose report the window shows
-    LimitsByProvider aiLimits_;     // plan windows reported since the editor started, shared by every tab
-    bool aiRolesOpen_ = false;      // request to restart the role edits from the loaded config this frame
+    int aiReviewCount_ = 1;      // the count the buttons use (1..kMaxReviewers)
+    std::string aiReviewFocus_;  // what to look at ("" = everything)
+    std::string aiReviewAsk_;    // the review kind ("art", "game") waiting for Start in the confirmation dialog
+    LimitsByProvider aiLimits_;  // plan windows reported since the editor started, shared by every tab
+    bool aiRolesOpen_ = false;   // request to restart the role edits from the loaded config this frame
     std::optional<ai::AiConfig>
         aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles page showed): an edit is a row that differs from it
     bool aiRolesKeepEdits_ =

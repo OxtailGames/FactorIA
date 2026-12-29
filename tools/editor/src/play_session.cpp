@@ -4,6 +4,7 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "reports_panel.h"
 
 namespace fa::editor {
 
@@ -88,7 +89,7 @@ void Editor::session_end() {
         playNotice_ = "Last play: " + std::to_string(s.marks.size()) + " mark(s), " + std::to_string(s.logs.size()) +
                       " warning(s)/error(s).";
     }
-    playSessionsDirty_ = true;  // the Play sessions window lists it
+    if (reports_) reports_->sessions_changed();  // the Reports panel lists it
     FA_INFO("editor", "play session saved: {}/{}", kPlaySessionsDir, s.name);
 }
 

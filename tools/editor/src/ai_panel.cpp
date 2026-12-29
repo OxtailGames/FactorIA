@@ -138,7 +138,7 @@ std::shared_ptr<CommandRegistry> Editor::make_proxy_registry(AiRun& run) {
             // the agent thread: through the queue it would hold the UI thread for the whole run (the window frozen, Stop and closing
             // unable to end it). The run's cancel flag kills the child when the person presses Stop.
             reg->add(info, [this, r, name, onDevice, dir = projectDir_](const Json& args) -> Json {
-                struct Listed {  // the Play sessions window reads the folder again, whether the run ended well or not
+                struct Listed {  // the Reports panel reads the folder again, whether the run ended well or not
                     std::atomic<bool>& flag;
                     ~Listed() {
                         flag = true;
@@ -358,7 +358,6 @@ void Editor::ai_sync_chats() {
         projectDir_.empty() ? std::string() : utf8_string(utf8_path(projectDir_) / ".factoria" / "ai" / "chats");
     if (chat_.dir == want) return;
     chat_.open_dir(want);
-    aiReviewsShown_ = false;
 }
 
 // Adds a copied picture to the active chat's pending strip, or tells the user why not.

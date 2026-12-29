@@ -218,7 +218,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                             "ends. Plays the project as saved on disk."));
     playMenu.push_back(
         with(menu::action(
-                 "Play Sessions...", [this] { open_play_sessions(); }, have),
+                 "Play Sessions...", [this] { open_reports("sessions"); }, have),
              "menu:play-sessions",
              "The sessions you recorded with Play .. Stop and the ones the AI's bot played, with their reports"));
 

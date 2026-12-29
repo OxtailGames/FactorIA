@@ -18,7 +18,6 @@
 #include "ai_conversation.h"
 #include "ai_transcript.h"
 #include "ai_usage.h"
-#include "fa/ai/review.h"
 #include "fa/ai/types.h"
 #include "fa/toolui/tree.h"
 
@@ -84,16 +83,12 @@ struct AiPanelState {
     std::string_view playNotice;  // after Stop: the play session had something to look at
     // The reviews.
     bool reviewBusy = false;         // no review can start now
-    bool sendBusy = false;           // a report cannot be posted now
     std::string_view reviewRunning;  // "art" or "game" while one runs
     int reviewAt = 0, reviewOf = 0;
     int* reviewCount = nullptr;
     std::string* reviewFocus = nullptr;
     int maxReviewers = 1;
-    bool reviewsShown = false;
     bool sheetsShown = false;  // the review sheets take the conversation's place (review_view.h)
-    const std::vector<ai::Review>* reviews = nullptr;
-    std::string_view review;  // the one chosen; "": the first
 };
 
 // The "Compare" button of a run's changes.
@@ -111,12 +106,10 @@ struct AiPanelHost {
     std::function<void()> openProviderDocs, redetect;
     std::function<AiPanelReviewRole(const std::string& kind)> reviewRole;
     std::function<void(const std::string& kind)> startReview;  // with *reviewCount and *reviewFocus
-    std::function<void(bool shown)> showReviews;
-    std::function<void(toolui::Ui& ui)> sheets;  // declares the review sheets
+    std::function<void()> openReviews;                         // the Reports panel, on the saved AI reviews
+    std::function<void(toolui::Ui& ui)> sheets;                // declares the review sheets
     // A number chosen in a sheet's block of the conversation (0: only open it).
     std::function<void(const std::string& sheet, int n)> openSheet;
-    std::function<void(const std::string& id)> selectReview;
-    std::function<void(const ai::Review& review)> sendReview;
     std::function<void(const std::string& folder)> releaseLock;
     std::function<void()> stuckStop, stuckCheck;
     std::function<void(std::uint64_t card, AiAnswer answer)> answer;
@@ -153,7 +146,6 @@ private:
     void talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host);
     void run(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host);
     void compose(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host);
-    void reviews(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host);
     void review_dialog(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host);
     void node(std::string name, std::string id) { nodes_.emplace_back(std::move(name), std::move(id)); }
     void later(std::function<void()> act) { later_.push_back(std::move(act)); }
@@ -172,8 +164,6 @@ private:
     std::string historyQuery_, historyDelete_;  // the chat whose Delete asks a second time
     std::vector<ChatHistoryEntry> saved_;
     std::string reviewAsk_;  // "art" or "game" while the question is open
-    toolui::TextEditor report_;
-    std::string reportOf_;  // the review `report_` holds
 };
 
 }  // namespace fa::editor

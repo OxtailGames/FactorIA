@@ -23,6 +23,7 @@
 #include "music_panel.h"
 #include "sound_panel.h"
 #include "log_panel.h"
+#include "perf_panel.h"
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
 #include "fa/core/crash.h"
@@ -735,6 +736,7 @@ void Editor::forget_project() {
     welcomeHelp_ = false;
     aiCloseAsk_ = false;
     profView_.reset();
+    if (perf_) perf_->forget_project();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
     level_gen_reset();
     bootError_.clear();
@@ -1848,6 +1850,8 @@ void Editor::on_frame(double dt) {
         ai_drain_events();
         console_poll_device();
         update_log_panel();
+        update_perf_panel();
+        update_reports_panel();
         update_sound_panel();
         update_timeline_panel();
         update_table_panel();
@@ -1885,7 +1889,7 @@ void Editor::on_frame(double dt) {
             tilemapHiddenBits_ = tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit);
             const TilemapHideScope hideScope(engine_->renderer(), tilemapHiddenBits_);
             // The viewport keeps its picture while nothing it shows can have changed (frame_policy.h, ScenePicture).
-            const bool moving = play_ == PlayState::Playing || movedBefore || showProfiler_ || any_input_held() ||
+            const bool moving = play_ == PlayState::Playing || movedBefore || any_input_held() ||
                                 fxPreview_.kind != FxPreview::Kind::None;
             const bool draws = scenePicture_.wants(scene_key(), moving, play_ == PlayState::Paused);
             engine_->keep_picture(!draws);
@@ -1905,6 +1909,7 @@ void Editor::on_frame(double dt) {
     timebarDragging_ = false;  // the UI below says again if the bar is still held
 
     const int fbW = sapp_width(), fbH = sapp_height();
+    const auto interfaceStart = std::chrono::steady_clock::now();
     ui::new_frame(fbW, fbH, step.ui, dpi_, shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt);
     ++uiFrame_;
     free_retired_textures();
@@ -1928,6 +1933,7 @@ void Editor::on_frame(double dt) {
 
     // The window pass: the editor's UI (ImGui, its own GPU client) draws into it; the game's picture is a texture in the UI.
     const auto acquireStart = std::chrono::steady_clock::now();
+    const std::chrono::duration<double, std::milli> built = acquireStart - interfaceStart;
     const GfxSwapchain swapchain = app_gfx_swapchain();
     if (probe_ && probe_->input()) {
         const auto waited = std::chrono::steady_clock::now() - acquireStart;
@@ -1937,10 +1943,14 @@ void Editor::on_frame(double dt) {
     // The toolkit paints no background of its own: the window is cleared to it.
     const Color background =
         shell_ ? shell_->theme().color(toolui::ColorRole::Surface) : Color{0.08f, 0.085f, 0.095f, 1.0f};
+    const auto passStart = std::chrono::steady_clock::now();
     Renderer::begin_window_pass(swapchain, background);
     ui::draw(swapchain);
     Renderer::end_window_pass();
     Renderer::commit_context();
+    // The wait for the window's picture is not the interface's work: it is left out.
+    const std::chrono::duration<double, std::milli> passed = std::chrono::steady_clock::now() - passStart;
+    profile_interface(built.count() + passed.count());
     if (engine_ && engine_->renderer()) engine_->renderer()->note_commit();
 
     // After the commit, before this callback returns: window screenshots read the frame just drawn (ui::read_backbuffer).
@@ -2986,6 +2996,8 @@ void Editor::build_ui() {
         track_sound();
         track_timeline();
         track_table();
+        track_perf();
+        track_reports();
         track_particle();
         track_dialogue();
         track_music();
@@ -3018,7 +3030,6 @@ void Editor::build_ui() {
             if (!*flags[i]) panel_closed(i);
         cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
-        if (showProfiler_) draw_profiler_panel();
         draw_devices_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         update_tool_sections();
@@ -3047,7 +3058,6 @@ void Editor::build_ui() {
     draw_project_dialog();
     draw_export_window();
     draw_phone_window();
-    draw_play_sessions_window();
     draw_toasts();
     draw_mark_popup();
     feedback_share_tick();

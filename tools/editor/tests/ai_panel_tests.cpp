@@ -59,7 +59,6 @@ struct Window {
     AiPanelHost host;
     std::vector<ChatItem> items;
     std::vector<AiPanelCard> cards;
-    std::vector<fa::ai::Review> reviews;
     std::vector<ChatHistoryEntry> history;
     std::string draft, focus;
     int count = 2;
@@ -98,12 +97,7 @@ struct Window {
         host.openProviderDocs = [this] { did.push_back("docs"); };
         host.redetect = [this] { did.push_back("redetect"); };
         host.startReview = [this](const std::string& kind) { did.push_back("review " + kind); };
-        host.showReviews = [this](bool shown) {
-            did.push_back(shown ? "reviews" : "back");
-            state.reviewsShown = shown;
-        };
-        host.selectReview = [this](const std::string& id) { did.push_back("choose " + id); };
-        host.sendReview = [this](const fa::ai::Review& r) { did.push_back("post " + r.id); };
+        host.openReviews = [this] { did.push_back("reviews"); };
         host.releaseLock = [this](const std::string& folder) { did.push_back("release " + folder); };
         host.stuckStop = [this] { did.push_back("stuck stop"); };
         host.stuckCheck = [this] { did.push_back("stuck check"); };
@@ -123,7 +117,6 @@ struct Window {
 
     void frame() {
         state.cards = cards;
-        state.reviews = &reviews;
         shell.sync(flags);
         shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
         toolui::Ui& ui = shell.ui();
@@ -490,30 +483,11 @@ TEST_CASE("the AI panel: a review costs tokens, so its button only asks") {
     CHECK(art->reason.find("press Stop") != std::string::npos);
 }
 
-TEST_CASE("the AI panel: the saved reviews, their report and its way to the orchestrator") {
+TEST_CASE("the AI panel: Reviews... leaves for the Reports panel, where they are read") {
     Window window("fa_ai_panel_reviews");
-    fa::ai::Review one;
-    one.id = "r1";
-    one.role = "artCritic";
-    one.persona = "Painter";
-    one.time = "2026-10-28T21:03:01";
-    one.text = "The palette is flat.";
-    one.score = 6.5;
-    one.pixelArt = Json::parse(R"({"outline": {"score": 4, "note": "uneven"}, "odd": 3, "bad": {"score": "x"}})");
-    window.reviews = {one};
     window.settle();
     CHECK(window.click_at("ai:review:list"));
     CHECK(window.asked("reviews"));
-    CHECK(window.says("6.5 / 10"));
-    CHECK(window.says("outline 4.0"));
-    CHECK(window.says("odd -"));
-    CHECK(window.click_at("ai:review:send"));
-    CHECK(window.asked("post r1"));
-    CHECK(window.click_button("Copy"));
-    CHECK(window.board.text == "The palette is flat.");
-    CHECK(window.still());
-    CHECK(window.click_at("ai:review:back"));
-    CHECK(window.asked("back"));
     CHECK(window.at("ai:input"));
 }
 

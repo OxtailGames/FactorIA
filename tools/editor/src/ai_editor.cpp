@@ -88,12 +88,10 @@ AiPanelHost Editor::ai_panel_host() {
     AiPanelHost host;
     host.newChat = [this] {
         chat_.add(static_cast<i64>(std::time(nullptr)));
-        aiReviewsShown_ = false;
         close_review();
     };
     host.selectChat = [this](const std::string& id) {
         if (const int at = chat_.index_of(id); at >= 0) chat_.select(at);
-        aiReviewsShown_ = false;
         close_review();
     };
     host.closeChat = [this](const std::string& id) {
@@ -132,14 +130,8 @@ AiPanelHost Editor::ai_panel_host() {
         return out;
     };
     host.startReview = [this](const std::string& kind) { ai_review_request(kind, aiReviewCount_, aiReviewFocus_); };
-    host.showReviews = [this](bool shown) {
-        aiReviewsShown_ = shown;
-        if (shown) aiReviewDirty_ = true;
-        close_review();
-    };
+    host.openReviews = [this] { open_reports("reviews"); };
     host.sheets = [this](toolui::Ui& ui) { declare_review_view(ui); };
-    host.selectReview = [this](const std::string& id) { aiReviewSelected_ = id; };
-    host.sendReview = [this](const ai::Review& review) { ai_review_send(review); };
     host.releaseLock = [this](const std::string& folder) { aiLocks_.release(chat_.current().id, folder); };
     host.stuckStop = [this] {
         if (AiRun* run = ai_run_of(chat_.current().id)) run->request_cancel("stuck_stop");
@@ -236,8 +228,8 @@ std::size_t Editor::ai_panel_signature() {
     mix(at, static_cast<std::size_t>(aiApprovals_.generation()));
     mix(at, static_cast<std::size_t>(play_));
     mix(at, playNotice_.size());
-    mix(at, (aiReview_.active ? 1u : 0u) + (aiReviewsShown_ ? 2u : 0u) + (aiReviewDirty_ ? 4u : 0u) +
-                (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) + (aiFocusInput_ ? 32u : 0u));
+    mix(at, (aiReview_.active ? 1u : 0u) + (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) +
+                (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
     mix(at, review_.show ? 1u : 0u);
     mix(at, std::hash<float>()(aiInputH_));
@@ -361,7 +353,6 @@ void Editor::declare_ai_panel() {
     state.playNotice = playNotice_;
 
     state.reviewBusy = runsOn >= ai_max_runs() || aiReview_.active;
-    state.sendBusy = state.reviewBusy || ai_chat_busy(chat.id);
     if (aiReview_.active) {
         state.reviewRunning = aiReview_.kind;
         state.reviewAt = std::min(aiReview_.next + 1, aiReview_.count);
@@ -370,14 +361,7 @@ void Editor::declare_ai_panel() {
     state.reviewCount = &aiReviewCount_;
     state.reviewFocus = &aiReviewFocus_;
     state.maxReviewers = ai::kMaxReviewers;
-    state.reviewsShown = aiReviewsShown_;
     state.sheetsShown = review_.show;
-    if (aiReviewsShown_ && aiReviewDirty_) {
-        aiReviewList_ = ai::list_reviews(projectDir_, {}, 50);
-        aiReviewDirty_ = false;
-    }
-    state.reviews = &aiReviewList_;
-    state.review = aiReviewSelected_;
 
     if (aiFocusInput_ && !running) {
         d.panel.composer().focus();  // asked from the field at the bottom or the Log: Enter there sends it

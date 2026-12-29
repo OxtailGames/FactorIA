@@ -20,6 +20,8 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "reports_panel.h"
+#include "shell.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -781,7 +783,7 @@ void Editor::at_section_U(AtScript& at) {
         step(2, [reopen_wait] { reopen_wait(false); });
         auto check_changed_layout = [this, group](const std::string& when) {
             at_check(!showFeedback_ && showProfiler_ && showConsole_,
-                     "the closed panel (Help) is still closed and the opened one (Profiler) still open " + when);
+                     "the closed panel (Help) is still closed and the opened one (Performance) still open " + when);
             at_check(group("console") != 0 && group("console") != group("inspector") &&
                          group("console") != group("profiler"),
                      "Console is still in a group of its own " + when);
@@ -923,7 +925,7 @@ void Editor::at_section_V(AtScript& at) {
     step(2, [this, project_file] {
         std::error_code ec;
         stdfs::remove_all(project_file(".factoria/ai/reviews"), ec);
-        aiReviewDirty_ = true;
+        reports_panel().reviews_changed();
         aiFactory_ = [](const ai::ProviderConfig&) -> Result<std::shared_ptr<ai::ChatProvider>> {
             return std::shared_ptr<ai::ChatProvider>(std::make_shared<ReviewerProvider>());
         };
@@ -1001,6 +1003,10 @@ void Editor::at_section_V(AtScript& at) {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !aiReview_.active && !ai_busy(); };
     });
+    step(1, [this] {  // the saved reviews are read off this thread
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !reports_panel().busy() && reports_panel().review() != nullptr; };
+    });
     step(4, [this] {
         at_check(!aiReview_.active && !ai_running(), "the review finished");
         const auto saved = ai::list_reviews(projectDir_);
@@ -1020,11 +1026,12 @@ void Editor::at_section_V(AtScript& at) {
         for (const ChatItem& c : chat())
             if (c.kind == ChatItem::Kind::User) onlyReview = onlyReview && c.role == "review";
         at_check(onlyReview, "the review ran in its own tab: nothing was posted as a message to the orchestrator");
-        at_check(aiReviewsShown_, "the AI reviews window opens with the report");
+        at_check(shell_->shown("reports") && reports_panel().tab() == "reviews" && at_shown("rep:review:send"),
+                 "the Reports panel opens on the AI reviews with the report");
         at_check(play_state() == PlayState::Edit, "the project stays in edit mode");
     });
     snap("editor_ai_review.png");
-    click("ai:review:send");
+    click("rep:review:send");
     step(2, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !ai_busy(); };
@@ -1036,12 +1043,12 @@ void Editor::at_section_V(AtScript& at) {
             sent = sent ||
                    (c.kind == ChatItem::Kind::User && c.role != "review" && c.text.find("7.5") != std::string::npos);
         at_check(sent, "Send to orchestrator posts the report as a user message into an orchestrator chat");
-        at_check(!aiReviewsShown_, "...and shows that conversation, not the reports");
+        at_check(shell_->shown("ai"), "...and the AI Assistant shows that conversation");
         at_check(chat_.tabs.size() >= 2, "...in a new tab, because the active one was the review's own");
         std::error_code ec;
         stdfs::remove_all(projectDir_ + "/.factoria/ai/reviews", ec);
-        aiReviewDirty_ = true;
-        aiReviewsShown_ = false;
+        reports_panel().reviews_changed();
+        showReports_ = false;
         aiFactory_ = nullptr;
         if (atSavedConfig_) {
             std::lock_guard<std::mutex> lock(aiMu_);
