@@ -387,6 +387,14 @@ Result<void> field_element_from_json(const FieldInfo& f, void* o, std::size_t in
     return {};
 }
 
+bool color_field_from_json(const FieldInfo& f, const Json& value, Color& out, std::string* err) {
+    if (!f.multiplier || !value.is_array() || value.size() < 3 || value.size() > 4) return json_to(value, out, err);
+    // The object form is the one that is read as written.
+    Json asWritten = Json::object({{"r", value[0]}, {"g", value[1]}, {"b", value[2]}});
+    if (value.size() == 4) asWritten["a"] = value[3];
+    return json_to(asWritten, out, err);
+}
+
 Result<void> field_from_json(const FieldInfo& f, void* o, const Json& value) {
     std::string err;
     auto bad = [&]() -> Result<void> { return field_error(f, err); };
@@ -438,7 +446,7 @@ Result<void> field_from_json(const FieldInfo& f, void* o, const Json& value) {
         }
         case FieldKind::Color: {
             Color v;
-            if (!json_to(value, v, &err)) return bad();
+            if (!color_field_from_json(f, value, v, &err)) return bad();
             as<Color>(f, o) = v;
             return {};
         }

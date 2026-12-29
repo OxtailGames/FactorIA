@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.82](chang
 
 ## Unreleased
 
+- **The "cinematic" look no longer turns the picture almost black.** A gain or a gamma of the colour grading written as
+  `[1.05, 1, 0.94]` was read as a colour in 0..255 and divided by 255, in the looks of `postprocess.apply_preset`, in
+  scene files, in animation clips and in commands. Both fields are now read as they are written. A scene saved after
+  that look was applied holds a gain of about 0.004: apply the look again, or set `colorGradingGain` to `[1, 1, 1]`.
+
 ## 0.83.0
 
 The editor gets a camera of its own. While you edit you can look at the scene from anywhere, without touching the
