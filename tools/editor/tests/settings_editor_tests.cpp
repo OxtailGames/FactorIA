@@ -252,16 +252,16 @@ TEST_CASE("settings window: closing with tool servers not saved asks; keeping, s
     ToolsFile f(r);
     f.edit();
     f.close();
-    REQUIRE(r.ed->toolsCloseAsk_);
+    REQUIRE(r.ed->aiCloseAsk_);
     f.answer("tools:close-keep");
-    CHECK_FALSE(r.ed->toolsCloseAsk_);
+    CHECK_FALSE(r.ed->aiCloseAsk_);
     CHECK(r.ed->showSettings_);
     CHECK(r.dock().tools.servers[0].note == "typed here");
     CHECK(f.bytes() == ToolsFile::kOne);
     f.close();
-    REQUIRE(r.ed->toolsCloseAsk_);
+    REQUIRE(r.ed->aiCloseAsk_);
     f.answer("tools:close-save");
-    CHECK_FALSE(r.ed->toolsCloseAsk_);
+    CHECK_FALSE(r.ed->aiCloseAsk_);
     CHECK(r.dock().tools.servers.empty());  // and with it what was typed
     CHECK(f.bytes().find("typed here") != std::string::npos);
 
@@ -297,6 +297,75 @@ TEST_CASE("settings window: a search goes to any setting of the AI pages the edi
         CHECK(r.ui().find(node) != nullptr);
     }
     CHECK(f.bytes() == ToolsFile::kOne);  // looking writes nothing
+}
+
+TEST_CASE("settings window: closing with AI pages not saved asks and says where, and an agent saves none of them") {
+    SettingsRig r;
+    ToolsFile f(r);
+    r.ed->autotest_ = true;  // Claude Code is not asked what it has installed
+    r.ed->open_settings("roles");
+    r.settle();
+    CHECK(r.ed->ai_unsaved_things().empty());  // looking at a page is not a change
+    r.ed->aiRolesEdit_["fast"].effort = "low";
+    r.ed->open_settings("assets");
+    r.settle();
+    r.ed->aiSettings_.limRun += 1.0;
+    r.ed->open_settings("savers");
+    r.settle();
+    r.ed->aiSettings_.ext.savers.loopGuard = false;
+    r.settle();
+    const auto things = r.ed->unsaved_things();
+    REQUIRE(things.size() == 3);
+    for (const UnsavedThing& thing : things) CHECK(thing.person);
+    CHECK(std::string_view(switch_save_mark(things)) == "switch:save-setup");
+    for (const char* mark : {"ai:roles:save", "ai:roles:save-defaults", "aiset:save", "aiset:save-defaults",
+                             "aiset:savelimits", "aiset:key:openai", "aiset:key-remove:openai", "aiset:ext:save",
+                             "aiset:ext:trust", "aiset:ext:untrust", "aiset:ext:hooks-import", "aiset:eco:add",
+                             "aiset:eco:confirm", "aiset:eco:entry", "aiset:saver:fact-accept:0",
+                             "aiset:saver:group-accept:0", "aiset:project:accept", "aiset:project:delete-ok",
+                             "tools:close-save", "tools:close-discard"}) {
+        CAPTURE(std::string(mark));
+        CHECK(agent_node_access("editor/x", mark, true, false).person);
+    }
+
+    r.ed->agentPressInTest_ = true;
+    std::string failed;
+    CHECK_FALSE(r.ed->save_all_unsaved(&failed));
+    CHECK_FALSE(r.ed->save_ai_roles(false));
+    CHECK_FALSE(r.ed->save_ai_roles(true));
+    CHECK_FALSE(r.ed->ai_settings_save_assets(false));
+    CHECK_FALSE(r.ed->save_ai_limits());
+    CHECK_FALSE(r.ed->save_ai_extensions());
+    CHECK(f.bytes() == ToolsFile::kOne);
+    r.ed->agentPressInTest_ = false;
+
+    f.close();
+    REQUIRE(r.ed->aiCloseAsk_);
+    CHECK(r.says("Changes, or something typed, that is not saved on: Roles, Assets, Token savers."));
+    f.answer("tools:close-keep");
+    CHECK(r.ed->showSettings_);
+    CHECK(r.dock().window.page() == "savers");  // the page in front, which holds a change
+    CHECK(r.ed->ai_unsaved_things().size() == 3);
+
+    f.close();
+    f.answer("tools:close-save");
+    CHECK_FALSE(r.ed->aiCloseAsk_);
+    CHECK_FALSE(r.ed->showSettings_);
+    CHECK(r.ed->unsaved_things().empty());
+    std::ifstream project(r.ed->ai_project_settings_path(), std::ios::binary);  // where Save writes the roles
+    CHECK(std::string(std::istreambuf_iterator<char>(project), {}).find("\"low\"") != std::string::npos);
+    CHECK(f.bytes().find("\"loopGuard\": false") != std::string::npos);
+    CHECK(f.bytes().find("mine") != std::string::npos);  // what the pages do not write is still there
+
+    r.ed->open_settings("extensions");
+    r.settle();
+    r.ed->aiSettings_.ext.inherit = !r.ed->aiSettings_.ext.inherit;
+    const std::string before = f.bytes();
+    f.close();
+    REQUIRE(r.ed->aiCloseAsk_);
+    f.answer("tools:close-discard");
+    CHECK(r.ed->unsaved_things().empty());
+    CHECK(f.bytes() == before);
 }
 
 TEST_CASE("settings window: a platform page reads its files aside, says so only when slow, and keeps the row asked") {

@@ -765,14 +765,14 @@ void add_words(Json& words) {
         {"off", "Off"},
         {"ready", "Ready"},
         {"keyFrom", "key: {0}"},
-        {"unsavedTitle", "Unsaved tool servers"},
-        {"unsavedAsk", "The tool servers have changes, or something typed, that is not saved."},
         {"unsaved", "Unsaved changes"},
         {"saved", "Nothing to save: the next message to the AI uses these servers."},
         {"save", "Save"},
         {"revert", "Revert"},
         {"revertTip", "Drops the changes here and reads the file again."}};
     words["banner"] = {
+        {"closeTitle", "Unsaved AI settings"},
+        {"closeAsk", "Changes, or something typed, that is not saved on: {0}."},
         {"reading", "Reading ai.json..."},
         {"unreadable", "ai.json could not be read: {0}\nFix the file first (or delete it); saving here would not be able "
                        "to keep what is in it."},

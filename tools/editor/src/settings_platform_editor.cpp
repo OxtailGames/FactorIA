@@ -77,12 +77,12 @@ void Editor::settings_panel_closed() {
     d.window.drop_secrets(shell_->ui());
     d.agents = {};
     if (aiToolTestCancel_) aiToolTestCancel_->store(true);
-    // Edits of the tool servers, and a key typed for one, stay until the person has said what to do with them.
-    if (tool_servers_pending(d.tools)) {
-        toolsCloseAsk_ = true;
+    // Edits of the AI pages, and a key typed there, stay until the person has said what to do with them.
+    if (!ai_unsaved_things().empty()) {
+        aiCloseAsk_ = true;
         wake_in(0.0, "panels");
     } else {
-        d.tools = {};
+        forget_ai_drafts();
     }
     if (!platformSettings_.loaded()) return;
     if (platformSettings_.dirty())
@@ -285,8 +285,14 @@ void Editor::declare_settings_dialogs() {
     }
     if (platformCloseAsk_)
         d.unsavedChoice = declare_platform_unsaved_dialog(ui, d.dialogNodes);
-    else if (toolsCloseAsk_)  // one question at a time
-        d.toolsChoice = declare_tools_unsaved_dialog(ui, d.dialogNodes);
+    else if (aiCloseAsk_) {  // one question at a time
+        std::string pages;
+        for (const auto& [page, thing] : ai_unsaved_things()) {
+            if (const SettingsPage* at = settings_page(page))
+                pages += (pages.empty() ? "" : ", ") + std::string(ui.strings().resolve(toolui::Text(at->title)));
+        }
+        d.aiChoice = declare_ai_unsaved_dialog(ui, pages, d.dialogNodes);
+    }
 }
 
 // After the build: what the dialogs and the pages asked for.
@@ -356,16 +362,14 @@ void Editor::run_platform_acts() {
         }
     }
 
-    const UnsavedPlatformChoice tools = std::exchange(d.toolsChoice, UnsavedPlatformChoice::None);
-    if (tools != UnsavedPlatformChoice::None) {
-        toolsCloseAsk_ = false;
+    const UnsavedPlatformChoice ai = std::exchange(d.aiChoice, UnsavedPlatformChoice::None);
+    if (ai != UnsavedPlatformChoice::None) {
+        aiCloseAsk_ = false;
         changed = true;
-        if (tools == UnsavedPlatformChoice::Save && save_unsaved_tool_servers())
-            d.tools = {};  // and with it the key typed
-        else if (tools == UnsavedPlatformChoice::Discard)
-            d.tools = {};
+        if ((ai == UnsavedPlatformChoice::Save && save_ai_drafts()) || ai == UnsavedPlatformChoice::Discard)
+            forget_ai_drafts();
         else
-            open_settings("tools");
+            open_settings(ai_draft_page());
     }
 
     const PlatformAct act = std::exchange(d.act, PlatformAct::None);

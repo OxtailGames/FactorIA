@@ -145,9 +145,9 @@ UnsavedPlatformChoice declare_platform_unsaved_dialog(Ui& ui, DialogNodes& nodes
                           {"platform:close-save", "platform:close-discard", "platform:close-keep"}, nodes);
 }
 
-UnsavedPlatformChoice declare_tools_unsaved_dialog(Ui& ui, DialogNodes& nodes) {
-    return unsaved_dialog(ui, "editor/tools-unsaved", "editor.settings.tools.unsavedTitle"_k,
-                          "editor.settings.tools.unsavedAsk"_k,
+UnsavedPlatformChoice declare_ai_unsaved_dialog(Ui& ui, const std::string& pages, DialogNodes& nodes) {
+    return unsaved_dialog(ui, "editor/tools-unsaved", "editor.settings.banner.closeTitle"_k,
+                          Text("editor.settings.banner.closeAsk"_k, Json{{"0", pages}}),
                           {"tools:close-save", "tools:close-discard", "tools:close-keep"}, nodes);
 }
 

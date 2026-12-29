@@ -472,6 +472,12 @@ public:
     void save_focused_document();  // Ctrl+S and File > Save: the focused document panel saves its file, else the scene
     // Unsaved work (unsaved.cpp): one list that the quit dialog, the project switch and has_unsaved_work() share.
     std::vector<UnsavedThing> unsaved_things();
+    // What the AI pages of Settings hold and have not written, each with its page (settings_ai_drafts.cpp): for that
+    // list, and for the question asked when Settings closes.
+    std::vector<std::pair<const char*, UnsavedThing>> ai_unsaved_things();
+    bool save_ai_drafts();         // false: something was not written, and it is still there
+    void forget_ai_drafts();
+    std::string ai_draft_page();   // the page to go back to: the one in front if it holds changes, else the first
     bool has_unsaved_work();                     // the list is not empty: closing the project would lose something
     bool save_all_unsaved(std::string* failed);  // stops at the first save that fails and names it in *failed
     void forget_all_unsaved();
@@ -2486,7 +2492,7 @@ public:
     bool phoneAllowMismatch_ =
         false;  // ServeWebOptions::allowPlayerMismatch; the autotest's stand-in has no build fingerprint
 
-    bool toolsCloseAsk_ = false;  // Settings was closed with tool servers, or something typed for them, not saved
+    bool aiCloseAsk_ = false;  // Settings was closed with an AI page's changes, or something typed there, not saved
 
     // Platform pages of the Settings window
     bool platformCloseAsk_ = false;  // the panel was closed, or Close pressed, with unsaved changes

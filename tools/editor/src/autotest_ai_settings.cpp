@@ -915,13 +915,13 @@ void Editor::at_section_D2(AtScript& at) {
             wake_in(0.0, "panels");
         });
         step(6, [this] {
-            at_check(toolsCloseAsk_ && at_visible("tools:close-save") && at_visible("tools:close-discard") &&
+            at_check(aiCloseAsk_ && at_visible("tools:close-save") && at_visible("tools:close-discard") &&
                          at_visible("tools:close-keep"),
                      "closing Settings with a typed key asks what to do with it");
         });
         click("tools:close-discard");
         step(3, [this, x] {
-            at_check(!toolsCloseAsk_ && settings_dock().tools.newKey.empty() && settings_dock().tools.editing < 0,
+            at_check(!aiCloseAsk_ && settings_dock().tools.newKey.empty() && settings_dock().tools.editing < 0,
                      "Discard wipes the typed key");
             at_check(read_file(x->path).find("autotest-unsaved-key-654") == std::string::npos,
                      "...and it is not in ai.json");

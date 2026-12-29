@@ -233,11 +233,10 @@ void Editor::ai_settings_changed_elsewhere() {
     }
     ai_project_invalidate();
     if (shell_) shell_->ui().invalidate();  // a page of Settings that shows these values
-    // The window shows what the files say now; what the person had typed and not saved stays, on top of it.
+    // The pages show what the files say now; what the person had typed and not saved stays, on top of it.
     if (ai_settings_reload_keeping_edits(user)) {
-        notify("The AI settings changed on disk (an AI agent, an MCP client or another program). The AI settings "
-               "window shows the new values "
-               "and keeps the rows you had changed: Save writes them over the new ones.");
+        notify("The AI settings changed on disk (an AI agent, an MCP client or another program). Settings shows the "
+               "new values and keeps what you had changed: Save writes it over the new ones.");
     }
 }
 

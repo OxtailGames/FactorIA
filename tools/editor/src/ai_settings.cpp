@@ -126,8 +126,10 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     const bool rolesEdited = aiRolesBase_ && ai_roles_edited(aiRolesEdit_, *aiRolesBase_);
     const bool limitsEdited = ai_limits_edited();
     const std::array<double, 3> limits = {d.limRun, d.limDay, d.limAsk};
-    const bool edited = rolesEdited || limitsEdited || ai_settings_dirty(d.base);
+    bool edited = rolesEdited || limitsEdited || ai_settings_dirty(d.base);
     if (rolesEdited) aiRolesKeepEdits_ = true;
+    std::optional<AiSettingsDraft::ExtensionsDraft> ext;
+    if (userChanged && ai_extensions_pending()) ext = d.ext;
     // What the person typed, taken before the reload replaces the draft.
     const ai::AiConfig shown = d.base;
     const std::map<std::string, ai::AssetRoute> routes = d.routes;
@@ -163,6 +165,18 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
             const bool argsEdited = !was || (line != args.end() && ai::split_args(line->second) != was->argv);
             if (programEdited) d.command[name] = program;
             if (argsEdited && line != args.end()) d.args[name] = line->second;
+        }
+    }
+    if (ext) {  // the draft stays; if what it was made from changed, the page says what Save and Revert do now
+        const AiSettingsDraft::ExtensionsDraft& file = d.ext;
+        const bool theirs = file.savers != ext->saversLoaded ||
+                            ai::extensions_to_json({file.userLoaded, file.inheritLoaded}, true) !=
+                                ai::extensions_to_json({ext->userLoaded, ext->inheritLoaded}, true);
+        d.ext = std::move(*ext);
+        if (theirs) {
+            d.ext.saveError = "ai.json changed outside while you had unsaved extension changes: Save writes yours over "
+                              "it, Revert takes the file's.";
+            edited = true;
         }
     }
     return edited;
