@@ -25,6 +25,7 @@
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
+#include "fa_test_paths.h"
 #include "project_scene.h"
 #include "scene_overlay.h"
 #include "scene_shapes.h"
@@ -754,4 +755,42 @@ TEST_CASE("project scene: the cost of the scene view with no project file") {
     const char* owner = rig.ed->wakes_.next().second;
     MESSAGE("frame asked for at rest by: " << std::string(owner ? owner : "nobody"));
     CHECK(median_of(turning) < 200.0);  // far above what it takes: a safety net, not the budget
+}
+
+TEST_CASE("project scene: the examples of docs/EXTENDING_EDITOR.md do what they say") {
+    std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT "/docs/EXTENDING_EDITOR.md"), std::ios::binary);
+    std::string doc{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::erase(doc, '\r');
+    std::vector<std::pair<std::string, std::string>> files;
+    for (std::size_t open = doc.find("```js\n"); open != std::string::npos; open = doc.find("```js\n", open + 1)) {
+        const std::size_t from = open + 6;
+        const std::string text = doc.substr(from, doc.find("```", from) - from);
+        if (text.starts_with("// tools/scene/")) files.emplace_back(text.substr(3, text.find('\n') - 3), text);
+    }
+    REQUIRE(files.size() == 2);
+
+    SceneRig rig(1, files, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    const std::size_t steps = rig.ed->undo_.size();
+
+    const Vec2 at = rig.middle("/handle:reach:range@lamp");
+    rig.press(at);
+    for (int i = 1; i <= 4; ++i) rig.move_to({at.x + 15.0f * float(i), at.y});
+    rig.release({at.x + 60.0f, at.y});
+    CHECK(rig.range() > 3.0f);
+    CHECK(rig.ed->undo_.size() == steps + 1);
+
+    // The brush has no `for`, so it is in the toolbar whatever is selected.
+    rig.ed->projectWindows_->scene().arm("scene/scatter");
+    rig.settle();
+    REQUIRE(rig.scene().armed());
+    const std::size_t before = rig.ed->engine_->world().entities().size();
+    const Vec2 from = rig.ed->vpImageMin_ + Vec2{rig.ed->vpImageSize_.x * 0.3f, rig.ed->vpImageSize_.y * 0.7f};
+    rig.press(from);
+    rig.move_to({from.x + 80.0f, from.y});
+    rig.release({from.x + 80.0f, from.y});
+    CHECK(rig.ed->engine_->world().entities().size() > before);
+    CHECK(rig.ed->undo_.size() == steps + 2);
 }
