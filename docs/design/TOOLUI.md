@@ -402,27 +402,18 @@ covered, behind a dialog, or a press there would only close an open menu.
 
 ## The editor's frame
 
-The editor (`tools/editor/src/shell.h`) draws one `UiFrame` per frame: the toolkit's content, then ImGui's lists, then
-the toolkit's menus and tooltips. The toolkit declares the toolbar, the dock and the status line; the dock gives each
-panel a rectangle (a `foreign` node) and the panel is an ImGui window there, with no title, border, docking or move, so
-its popups draw above. ImGui's DockSpace is not used.
-
-A panel the toolkit draws declares its body itself (`Shell::set_panel_body`) and has no ImGui window.
-
-| Part | Drawn with |
-|---|---|
-| Toolbar, dock, tabs, status line, Pause and Stop over a game in the whole window | the toolkit |
-| All 40 panels, their popups and dialogs, the menu bar (the system's on macOS), the time bar, toasts | ImGui |
+The editor (`tools/editor/src/shell.h`) draws one `UiFrame` per frame, all of it the toolkit's: the menu bar (the
+system's on macOS), the toolbar, the dock, the status line, the panels, the dialogs and the notices. The dock gives each
+panel a rectangle, and the panel declares its body there (`Shell::set_panel_body`); the scene's is a `foreign` node,
+whose input the editor reads itself (below). The Dear ImGui backend and the old half of the frame router are still
+built, and nothing is declared with them; they go with the library.
 
 - **Registry.** `shell_panels()` has a panel per `show*` flag of the editor. `Shell::sync` makes flags and layout agree,
   so code that sets a flag still opens or closes a panel. What a panel leaves behind when closed is in
   `Editor::panel_closed`. The layout file is the dock's ([TOOLUI_DOCK.md](TOOLUI_DOCK.md), "The layout file").
-- **Input** (`frame_router.h`, tested without a window). A press stays with the side it started on until it is let go.
-  An ImGui popup takes the pointer, the wheel and the keys, except over a menu of the toolkit's. A press on the toolkit
-  makes an ImGui text field let go. Keys go to the toolkit first, and what it does not use to ImGui: under a panel's
-  rectangle every key is the panel's but the interface's chords. While an ImGui field is typed in, all keys are its.
-  A key's repeats and release go where its press went. Plain F6 is always the editor's Play and Pause, so the dock's
-  "next group" is left to Shift+F6.
+- **Input** (`frame_router.h`, tested without a window). A press stays where it started until it is let go, and a
+  key's repeats and release go where its press went. Over the scene every key is the editor's but the interface's
+  chords. Plain F6 is always the editor's Play and Pause, so the dock's "next group" is left to Shift+F6.
 - **The keyboard stays put under the mouse** (`InputSettings::pressTakesKeyboard` off). A press on a toolbar button or a
   dock tab leaves the keys where they were, so Space or Delete after a click reach the panel or the game, not the button.
   A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
@@ -446,19 +437,15 @@ A panel the toolkit draws declares its body itself (`Shell::set_panel_body`) and
   load and shaders compile where they are first needed, so neither leaves frames owed.
 - **The pointer's shape.** `Ui::cursor()` says what it should be over the toolkit's own things (the arrows of a
   splitter or of a column's edge, the bar of a text field, the hand of a link, forbidden over what refuses a drop), and
-  nothing over a rectangle the host draws. The editor takes it through the router, which answers nothing while ImGui
-  holds a button, and leaves the choice to ImGui then.
+  nothing over a rectangle the host draws: over the scene the shape is the one the tool there asks for.
 - **Unchanged frames.** What the toolbar, the status line and the play bar say is kept (`bar_text.h`) and made again
   when it changes, the switches of the layout file are compared as plain values, and `Shell` makes its ids once: a test
   counts that this asks the heap for nothing. The toolkit's own widgets still allocate at every build (their ids, the
   lookup of a key's text, the values they publish).
 - **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
   only host, so that is where a panel in a window of its own would be attached.
-- **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged
-  ([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop"). The editor offers what its toolkit drags to ImGui's
-  targets as an external source of ImGui's (`Editor::carry_panel_drag`), and the router sends ImGui the pointer and the
-  button meanwhile (`FrameRouter::carrying`): a file of the Project panel reaches the Viewport and the fields of the
-  panels not ported yet. That bridge goes with the last of those panels. Nothing is carried the other way.
+- **Dragging onto the scene.** The scene's node is a drop target of the toolkit's (`Editor::declare_scene_room`): a
+  file of the Files panel dragged onto it goes to `Editor::viewport_drop`.
 
 ### What is drawn over the scene
 
@@ -473,8 +460,7 @@ A panel the toolkit draws declares its body itself (`Shell::set_panel_body`) and
   the toolkit's events that reach the panels' side. A press and release within one frame are two frames to them.
   Escape, the window losing the keyboard, a dialog opening and Play starting give a drag up, leaving the scene as
   before it; a brush stroke on the terrain, foliage, tilemap or world map that Play interrupts ends there and is kept,
-  as one undo step. An ImGui window without a picture still lies over the scene, for hover and keyboard focus, files
-  dropped on it and the AI's comparison; it goes with ImGui.
+  as one undo step.
 - **The hint and the menu** (`scene_hints.cpp`) are the toolkit's. The hint follows the pointer after it has rested.
   A right click without a drag, Shift+F10 or the menu key open the menu of the surface there ("Play from here").
 
@@ -487,7 +473,7 @@ panel that is ported, comes or goes changes both.
 
 | Panel or window | Drawn today as | Its place |
 |---|---|---|
-| Scene | ImGui panel | always at hand |
+| Scene | toolkit panel | always at hand |
 | Hierarchy | toolkit panel | always at hand |
 | Inspector | toolkit panel | always at hand |
 | Console | toolkit panel | always at hand |
@@ -544,4 +530,4 @@ panel that is ported, comes or goes changes both.
 | Model paint | toolkit view | right panel, with the selection |
 | World Map | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 31 panels and windows join one of them or another panel. The toolkit draws 53 of the 54.
+25 places of their own, with Settings and Help; 31 panels and windows join one of them or another panel. The toolkit draws 54 of the 54.

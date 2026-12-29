@@ -25,7 +25,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -319,7 +318,7 @@ void Editor::at_section_I2(AtScript& at) {
         });
         snap("editor_image_light.png");
         // a narrow panel: the row wraps onto a second line instead of running out of the options bar
-        step(2, [this] { shell_->test_size("image", ImVec2(520, 520)); });
+        step(2, [this] { shell_->test_size("image", Vec2{520.0f, 520.0f}); });
         step(4, [this] {
             bool all = true;
             for (const char* id : {"img:light", "img:light:layer", "img:light:orbit", "img:light:height",
@@ -329,7 +328,7 @@ void Editor::at_section_I2(AtScript& at) {
                 all = all && in;
             }
             at_check(all, "the Light row fits a narrow Image panel (it wraps): no control of it is clipped");
-            shell_->test_size("image", ImVec2());
+            shell_->test_size("image", Vec2{});
         });
         step(4, [] {});
         click_widget("img:light:orbit");
@@ -498,7 +497,7 @@ void Editor::at_section_L3(AtScript& at) {
         // whatever panels the sections before left beside the scene.
         step(2, [this] {
             shell_->layout().maximize("image");
-            shell_->test_size("image", fit_work_area(ImVec2(1100, 720)));
+            shell_->test_size("image", Vec2{1100.0f, 720.0f});
         });
         wait_until([this] {
             return shell_->layout().maximized() && at_visible("img:canvas") && at_visible("img:palette:1") &&
@@ -684,7 +683,7 @@ void Editor::at_section_L3(AtScript& at) {
             }
         });
         step(2, [this] {
-            shell_->test_size("image", ImVec2());
+            shell_->test_size("image", Vec2{});
             shell_->layout().restore();
             showImage_ = false;
         });
@@ -915,7 +914,7 @@ void Editor::at_section_J2(AtScript& at) {
         // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal.
         step(2, [this] {
             shell_->layout().maximize("vector");
-            shell_->test_size("vector", fit_work_area(ImVec2(1120, 740)));
+            shell_->test_size("vector", Vec2{1120.0f, 740.0f});
         });
         step(4, [] {});
         wait_until([this] { return shell_->layout().maximized() && at_visible("vec:fit"); });
@@ -984,7 +983,7 @@ void Editor::at_section_J2(AtScript& at) {
         step(2, [this] {
             FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms", vector_->last_scene_ms(),
                     vector_panel() ? vector_panel()->raster_ms() : 0.0);
-            shell_->test_size("vector", ImVec2());
+            shell_->test_size("vector", Vec2{});
             shell_->layout().restore();
             showVector_ = false;
             showImage_ = false;

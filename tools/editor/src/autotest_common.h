@@ -6,7 +6,6 @@
 
 #include "fa/core/json.h"
 #include "fa/core/types.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 

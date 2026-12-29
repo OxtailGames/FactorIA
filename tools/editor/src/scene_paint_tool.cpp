@@ -18,7 +18,6 @@
 #include "fa/scene/components_world.h"
 #include "fa/tooling/model_paint_session.h"
 #include "fa/tooling/project_fs.h"
-#include "imgui_internal.h"
 #include "model_paint_tool.h"
 #include "tool_sections.h"
 

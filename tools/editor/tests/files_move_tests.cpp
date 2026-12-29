@@ -18,7 +18,6 @@
 #include "fa/runtime/engine.h"
 #include "fa/toolui/widgets/lists.h"
 #include "files_rows.h"
-#include "imgui.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -32,7 +31,6 @@ using toolui::UiKey;
 struct Rig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;  // the panel takes the keyboard from ImGui's windows
 
     Rig() {
         dir = stdfs::temp_directory_path() / ("fa_files_move_" + std::to_string(std::random_device{}()));
@@ -64,7 +62,6 @@ struct Rig {
         ed->install_command_overrides();
         REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
         ed->sync_scene_path();
-        imgui = ImGui::CreateContext();
         ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
     }
@@ -73,7 +70,6 @@ struct Rig {
         ed->shell_.reset();
         ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }

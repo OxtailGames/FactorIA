@@ -57,6 +57,8 @@ struct Window {
     std::vector<VectorEditOutcome> edits;
     std::uint64_t files = 1;
     double time = 0.0;
+    float areaHeight = 700.0f;  // of the room the panel is given
+    bool declared = true;
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
 
     explicit Window(const char* name, const std::string& body = kShapes, const char* viewBox = "0 0 100 100",
@@ -115,10 +117,10 @@ struct Window {
         shell.sync(flags);
         shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
         toolui::NodeDesc area;
-        area.layout.height = 700.0f;
+        area.layout.height = areaHeight;
         area.layout.shrink = 0.0f;
         ui.open("vector-area", area);
-        panel->declare(ui, host);
+        if (declared) panel->declare(ui, host);
         ui.close();
         shell.end(flags);
     }
@@ -429,6 +431,23 @@ TEST_CASE("the Vector panel: of 20,000 paths only those in sight are drawn and t
     REQUIRE(window.edits.size() == 1);
     CHECK_MESSAGE(window.edits[0].ok, window.edits[0].error);
     CHECK(window.bounds("p6050").x0 == doctest::Approx(521).epsilon(0.001));
+}
+
+TEST_CASE("the Vector panel: a drawing opened while the panel has a passing size is fitted to the size it ends with") {
+    Window window("fa_vector_panel_passing");
+    const double fitted = window.panel->zoom();
+    window.declared = false;
+    window.settle();
+    window.declared = true;
+    window.areaHeight = 260.0f;
+    window.host.open(kSvg);
+    window.frame();  // a panel the dock has not placed yet: the canvas learns this size a build later
+    window.areaHeight = 700.0f;
+    window.frame();
+    CHECK(window.panel->zoom() < fitted);
+    window.settle();
+    CHECK(window.panel->zoom() == doctest::Approx(fitted));
+    CHECK_FALSE(window.need().build);
 }
 
 TEST_CASE("the Vector panel: a view that moved is drawn again once it rests, and the panel asks for that frame") {

@@ -8,6 +8,7 @@
 #include <memory>
 #include <random>
 #include <regex>
+#include <set>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -55,6 +56,7 @@ struct FakeHost final : AgentHost {
     std::string lockHolder, lockedFolder, run = "chat-a", otherUnder;
     std::function<void(AgentPointer)> onPointer;  // what a press sets going in the window
     std::function<void()> onKey;
+    std::set<std::string, std::less<>> replacingNodes;  // nodes that, as they stand, write over a file
 
     void next_frame() {
         ++frames;
@@ -73,6 +75,7 @@ struct FakeHost final : AgentHost {
     std::uint64_t frame() const override { return frames; }
     const std::map<std::string, PanelWidget>& panel_widgets() const override { return widgets; }
     const std::map<std::string, std::string>& node_aliases() const override { return aliases; }
+    bool node_replaces(std::string_view id) const override { return replacingNodes.contains(id); }
     bool secret_widget(const PanelWidget& w) const override {
         for (const Legacy& l : panels)
             if (l.item == w.item && l.secret) return true;
@@ -406,6 +409,34 @@ TEST_CASE("editor.ui: what only a person does is refused") {
     e.ok("editor.ui.press", {{"id", cancel}});
     e.host.next_frame();
     CHECK(chosen == "cancel");
+}
+
+TEST_CASE("editor.ui: a node that as it stands writes over a file is the person's") {
+    // A button of the toolkit that is anybody's, until the window knows what it would do now (a Run over a file
+    // that exists).
+    Editor_ e;
+    int presses = 0;
+    e.host.declare = [&](toolui::Ui& ui) {
+        if (toolui::button(ui, "save", {.name = toolui::literal_text("Save")}).clicked) ++presses;
+    };
+    e.host.aliases["toolbar:save"] = "editor/save";
+    e.host.next_frame();
+    e.ok("editor.ui.press", {{"id", "editor/save"}});
+    e.host.next_frame();
+    CHECK(presses == 1);
+
+    e.host.replacingNodes.insert("editor/save");
+    for (const char* id : {"editor/save", "toolbar:save"}) {
+        const std::string why = e.refused("editor.ui.press", {{"id", id}});
+        CHECK(has(why, "needs_person"));
+        CHECK(has(why, "writes over a file"));
+    }
+    CHECK(presses == 1);
+    const Json list = e.ok("editor.ui.list", {{"role", "button"}});
+    bool marked = false;
+    for (const Json& item : list["items"])
+        if (item.value("name", "") == "Save") marked = item.contains("needsPerson");
+    CHECK(marked);
 }
 
 TEST_CASE("editor.ui: a row that is light off the screen comes into view and its control does the work") {

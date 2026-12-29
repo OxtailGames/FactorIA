@@ -294,7 +294,7 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     }
     gizmoShapes_ = gizmo_layout(gizmoMode_, view, frame);
     for (const GizmoShape& s : gizmoShapes_)
-        at_track_at("gizmo:" + gizmo_handle_name(s.handle), gizmo_grab_point(s), true);
+        at_track_scene("gizmo:" + gizmo_handle_name(s.handle), gizmo_grab_point(s));
 
     const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) gizmoHover_ = gizmo_hit(gizmoShapes_, mouse, kHitPx);

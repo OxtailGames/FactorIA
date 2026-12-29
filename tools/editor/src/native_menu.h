@@ -1,7 +1,7 @@
 // The macOS system menu bar (NSMenu / NSApp.mainMenu) showing the editor's menu tree (menu_model.h).
 //
-// On every other platform make_native_menu() returns null and the editor draws the tree in its window with ImGui
-// (menu_imgui.cpp). The native menu lives in native_menu_apple.mm.
+// On every other platform make_native_menu() returns null and the editor draws the tree in its window
+// (menu_bar.cpp). The native menu lives in native_menu_apple.mm.
 #pragma once
 
 #include <cstdint>

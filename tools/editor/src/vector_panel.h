@@ -58,6 +58,7 @@ struct VectorViewState {
     bool checker = true;
     toolui::CanvasView canvas;  // canvas units are drawing units
     bool fitNext = true;
+    Vec2 fittedSize{};  // of the canvas at the last fit, in pixels
     // the popups
     std::string newDocName = "art/new";
     int newDocSize = 100;

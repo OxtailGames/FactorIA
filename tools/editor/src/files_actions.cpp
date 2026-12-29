@@ -452,15 +452,11 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
     }
 }
 
-// What the agents are told besides where a widget of the dialog is (track_files, right after it): which take text, and
-// whether the run writes over a file of the project.
+// What the agents are told besides where a widget of the dialog is (track_files, right after it): whether the run
+// writes over a file of the project.
 void Editor::track_browser_action(const std::string& name) {
     const BrowserActionUi& a = browserAct_;
     if (!a.open && !a.running) return;
-    if (name == "proj:act:minloop" || name == "proj:act:columns" || name == "proj:act:rows" ||
-        name == "proj:act:faces" || name == "proj:act:colours" || name == "proj:act:minarea" ||
-        name == "proj:act:fps" || name == "proj:act:keephard")
-        agent_record_number();
     if (name != "proj:act:run" || !agent_listening()) return;
     // The person ticked the box, or the command writes over its own earlier file by itself.
     bool replaces = (a.action == BrowserAction::Retopologise && a.retopo.overwrite) ||
@@ -471,7 +467,7 @@ void Editor::track_browser_action(const std::string& name) {
         if (out.empty()) out = a.path.substr(0, a.path.find_last_of('.')) + (video ? "_sheet.png" : "_fixed.png");
         replaces = fs::exists(projectDir_ + "/" + out);
     }
-    agent_replaces(replaces);
+    agent_replaces(name, replaces);
 }
 
 }  // namespace fa::editor

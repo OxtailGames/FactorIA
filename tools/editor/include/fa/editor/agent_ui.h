@@ -56,6 +56,8 @@ public:
     virtual const std::map<std::string, std::string>& node_aliases() const = 0;
     virtual bool secret_widget(const PanelWidget& widget) const = 0;
     virtual std::vector<Rect> secret_rects() const = 0;  // to paint over in a picture
+    // Pressed now, the node writes over a file as the person set it up: theirs alone while so.
+    virtual bool node_replaces(std::string_view /*nodeId*/) const { return false; }
     // The panels' side of the screen, which the toolkit knows nothing of.
     virtual std::string modal() const = 0;  // the title of a panel's dialog that waits for an answer, "" for none
     virtual bool in_modal(const PanelWidget& widget) const = 0;
@@ -94,10 +96,6 @@ struct AgentAccess {
     const char* person = nullptr;        // why it is the person's alone; null: an agent's too
     Capability need = Capability::Read;  // a capability the caller needs for it beyond those of the command
 };
-// The ImGui half of AgentPointer::Cancel, in the current context: the active widget is let go and the pointer leaves,
-// so the release clicks nothing.
-void agent_cancel_imgui_press(bool secondary);
-
 // A name no rule covers is the person's.
 AgentAccess agent_access(std::string_view name);
 // The table's patterns for what is the person's (a test holds them to the names the panels record).

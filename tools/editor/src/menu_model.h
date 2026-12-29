@@ -2,7 +2,7 @@
 //
 // Editor::build_main_menu() builds a tree of Items from the editor's state every frame (labels, enabled and checked
 // flags, tooltips, actions). Two renderers show it:
-//   - menu_imgui.cpp draws it in the window with Dear ImGui (Windows, Linux, and the autotest everywhere);
+//   - menu_bar.cpp declares it as the window's menu bar on the toolkit (Windows, Linux, and the autotest everywhere);
 //   - native_menu_apple.mm mirrors it into the macOS system menu bar (NSMenu).
 // Neither renderer knows the editor: an Item carries what it needs, including the callback that does the work.
 #pragma once
@@ -51,12 +51,5 @@ std::string shortcut_label(const std::string& neutral, bool apple);
 
 using toolui::menus::at_names;
 using toolui::menus::find_by_at_name;
-
-// ---- Dear ImGui renderer (menu_imgui.cpp) -------------------------------------------------------------------------
-// Draws the tree as the window's main menu bar: BeginMainMenuBar, one BeginMenu per top-level Menu, a MenuItem per
-// Action, the trailing text at the right end. `track(name, enabled)` is called right after each item with an autotest
-// name, while it is the last ImGui item (Editor::at_track). Actions run inside the call, as ImGui reports the click.
-// Returns false when the bar was not drawn (no room: ImGui hides it).
-bool draw_imgui_bar(const MainMenu& menu, const std::function<void(const std::string&, bool)>& track);
 
 }  // namespace fa::editor::menu

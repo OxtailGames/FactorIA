@@ -126,9 +126,9 @@ Routed FrameRouter::to_side(toolui::Ui& ui, const InputEvent& event, const Panel
             if (event.type == EventType::Text && taken_[std::size_t(toolui::UiKey::Space)] && event.text == " ")
                 return out;
             // F6 is the editor's Play and Pause wherever the keyboard is. The dock would take it to go to the next
-            // group; Shift+F6 still goes round them all.
-            const bool playPause =
-                event.type == EventType::KeyDown && event.key == toolui::UiKey::F6 && event.modifiers == 0;
+            // group; Shift+F6 still goes round them all. Behind a dialog nothing takes it: the game stays as it is.
+            const bool playPause = event.type == EventType::KeyDown && event.key == toolui::UiKey::F6 &&
+                                   event.modifiers == 0 && ui.blocking_modal(0) == toolui::kNoNode;
             // What a tool of the viewport takes is not the toolkit's as well, unless a text is being typed there.
             const bool tool = event.type == EventType::KeyDown && !ui.text_input().wanted &&
                               ((panels.toolDelete && event.key == toolui::UiKey::Delete) ||

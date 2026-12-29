@@ -178,16 +178,14 @@ ToolbarResult declare_toolbar(toolui::Ui& ui, const ToolbarModel& model, Toolbar
     title.layout.minWidth = 0.0f;
     toolui::label(ui, "project", title);
 
-    // The past of the running game: still ImGui's, in this place.
+    // The past of the running game.
     toolui::NodeDesc middle;
+    middle.layout.direction = toolui::Direction::Row;
+    middle.layout.align = toolui::Align::Center;
     middle.layout.grow = 1.0f;
     middle.layout.height = 30.0f;
-    if (model.timebar) {
-        middle.kind = "panelArea";
-        middle.name = toolui::Text("editor.panel.timeline"_k);
-        middle.input.foreign = true;
-    }
     ui.open("timebar", middle);
+    if (model.timebar) model.timebar(ui);
     ui.close();
 
     const auto button = [&](Item item, const auto& adjust) {

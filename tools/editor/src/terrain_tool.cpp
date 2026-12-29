@@ -18,7 +18,6 @@
 #include "brush_view.h"
 #include "editor_internal.h"
 #include "fa/scene/terrain.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {

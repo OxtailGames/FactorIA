@@ -96,7 +96,7 @@ struct WorldMapUi {
     bool strokeFrom3d = false;
     bool strokeChanged = false;  // a stamp changed a pixel
     WorldRect unsent;            // changed pixels (elevation) not given to the rebuild job yet
-    double lastSend = -1e9;      // ImGui time of the last rebuild_region call made while the mouse was down
+    double lastSend = -1e9;      // editor time of the last rebuild_region call made while the mouse was down
     bool jobWasBusy = false;
     int strokes = 0;  // strokes finished (the autotest reads it)
     // ---- the editor's undo
@@ -104,7 +104,7 @@ struct WorldMapUi {
     std::uint64_t nextSerial = 1;
     // ---- status
     bool buildRunning = false;    // a Build (not a stroke) is being computed: progress and Cancel
-    double rebuildStart = -1.0;   // ImGui time of the last stroke's end, while its tiles are pending
+    double rebuildStart = -1.0;   // editor time of the last stroke's end, while its tiles are pending
     double lastRebuildMs = -1.0;  // how long the last stroke took to reach the terrain (-1: none yet)
     int tilesApplied = 0;         // tiles written into the terrain since the map was opened
     std::string error;            // the last problem (shown red)

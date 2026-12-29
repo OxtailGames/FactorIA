@@ -1,7 +1,6 @@
 // The Editor's side of its frame (shell.h): the flags of the panels, what closing one undoes, the toolbar and the status
 // line, and who gets each event of the window.
 
-#include <imgui_internal.h>
 #include <sokol_app.h>
 
 #include <algorithm>
@@ -22,7 +21,6 @@
 #include "fa/tooling/user_config.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
-#include "ui_backend.h"
 
 namespace fa::editor {
 
@@ -89,6 +87,7 @@ void Editor::build_shell() {
     // The text fields of the toolkit's copy and paste through the system's clipboard, as ImGui's do.
     shell_->ui().set_clipboard(&toolkit_clipboard());
     shell_->set_scene_canvas(sceneCanvas_);
+    shell_->set_scene_build([this](toolui::Ui& ui, const std::string& area) { declare_scene_room(ui, area); });
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
     std::vector<std::string> wrong;
@@ -290,7 +289,7 @@ void Editor::declare_toolbar() {
     model.have = engine_ != nullptr;
     model.editing = editing;
     model.playing = play_ == PlayState::Playing;
-    model.timebar = model.have && !editing;  // draw_timebar_window: still ImGui's, in the toolbar's middle
+    if (model.have && !editing) model.timebar = [this](toolui::Ui& bar) { declare_timebar(bar); };
     model.mode = gizmoMode_;
     model.canPlay = !aiEditing;
     if (aiEditing) model.playReason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
@@ -397,6 +396,7 @@ void Editor::declare_play_overlay() {
     where.rect = Rect{float(sapp_width()) * 0.5f, 8.0f * scale, 0.0f, 0.0f};
     where.align = toolui::Align::Center;
     bar.overlay = where;
+    const std::string playbar = ui.child_id("playbar");
     ui.open("playbar", bar);
 
     // A button pressed here hands the keyboard back to the game: Space must not press it again.
@@ -436,41 +436,24 @@ void Editor::declare_play_overlay() {
     }
     ui.close();
     if (used) ui.set_focus(Shell::kStage);
-}
 
-void Editor::draw_timebar_window() {
-    if (play_ == PlayState::Edit) return;
-    ImVec2 pos, size;
-    if (shell_->stage()) {
-        // In the whole window the past is offered while the game is paused, under Pause and Stop.
-        if (play_ != PlayState::Paused) return;
-        const toolui::Node* bar = shell_->ui().find("editor/playbar");
-        if (!bar) return;
-        const float window = float(sapp_width()) / dpi_;
-        size = ImVec2(std::clamp(window - 24.0f, 1.0f, 760.0f), ImGui::GetFrameHeight() + 8.0f);
-        pos = ImVec2(std::floor((window - size.x) * 0.5f), std::floor((bar->rect.y + bar->rect.h) / dpi_ + 6.0f));
-    } else {
-        const toolui::Node* area = shell_->ui().find("editor/toolbar/timebar");
-        if (!area || area->rect.w < 1.0f) return;
-        pos = ImVec2(area->rect.x / dpi_, area->rect.y / dpi_);
-        size = ImVec2(area->rect.w / dpi_, area->rect.h / dpi_);
+    // In the whole window the past is offered while the game is paused, under Pause and Stop.
+    if (!engine_ || play_ != PlayState::Paused) return;
+    const Rect above = ui.last_rect(playbar);
+    if (above.h <= 0.0f) {
+        ui.invalidate();  // the next build knows where the buttons are
+        return;
     }
-    ImGui::SetNextWindowPos(pos);
-    ImGui::SetNextWindowSize(size);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 2));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-    // Over the scene it is another window: one made to stay behind would be behind the scene.
-    const ImGuiWindowFlags over =
-        shell_->stage() ? 0 : ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus;
-    ImGui::Begin(shell_->stage() ? "##timebarOver" : "##timebar", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                     ImGuiWindowFlags_NoFocusOnAppearing | over);  // the keyboard stays with the game
-    timebarRestW_ = 0.0f;
-    draw_timebar();
-    ImGui::End();
-    ImGui::PopStyleVar(3);
+    toolui::NodeDesc past = bar;
+    past.kind = "playpast";
+    past.layout.width = std::clamp(float(sapp_width()) / scale - 24.0f, 1.0f, 760.0f);
+    toolui::Overlay under;
+    under.rect = Rect{float(sapp_width()) * 0.5f, above.y + above.h + 6.0f * scale, 0.0f, 0.0f};
+    under.align = toolui::Align::Center;
+    past.overlay = under;
+    ui.open("playpast", past);
+    declare_timebar(ui);
+    ui.close();
 }
 
 void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
@@ -491,7 +474,13 @@ void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
     }
 }
 
-void Editor::at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId) {
+void Editor::at_track_scene(const std::string& name, Vec2 at, bool enabled) {
+    if (!at_recording() || !shell_) return;
+    if (const toolui::Node* scene = shell_->scene_node())
+        at_track_rect(name, Rect{at.x * dpi_ - 4.0f, at.y * dpi_ - 4.0f, 8.0f, 8.0f}, std::string(scene->id), enabled);
+}
+
+void Editor::at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId, bool enabled) {
     if (!at_recording() || !shell_) return;
     const toolui::Node* node = shell_->ui().find(nodeId);
     if (!node) return;
@@ -500,10 +489,10 @@ void Editor::at_track_rect(const std::string& name, const Rect& px, const std::s
                        y < node->clip.y + node->clip.h;
     atWidgets_[name] = Vec2{x / dpi_, y / dpi_};
     atWidgetFrame_[name] = uiFrame_;
-    atWidgetEnabled_[name] = node->enabled;
+    atWidgetEnabled_[name] = enabled && node->enabled;
     atWidgetShown_[name] = shown;
-    agent_record(name, Vec2{px.x / dpi_, px.y / dpi_}, Vec2{(px.x + px.w) / dpi_, (px.y + px.h) / dpi_}, node->enabled,
-                 shown);
+    agent_record(name, Vec2{px.x / dpi_, px.y / dpi_}, Vec2{(px.x + px.w) / dpi_, (px.y + px.h) / dpi_},
+                 enabled && node->enabled, shown, nodeId);
     if (!shown && (name == atScrollTo_ || agent_wants_scroll(name))) {
         toolui::NodeIndex clipped = toolui::kNoNode;
         if (shell_->ui().scroll_into_view(nodeId, &clipped) && clipped == toolui::kNoNode) shell_->ui().invalidate();
@@ -576,55 +565,10 @@ std::optional<toolui::InputEvent> to_scene_tools(const sapp_event& e, double tim
     return toolui::InputEvent::key_down(toolui::UiKey::None, std::uint8_t(e.modifiers & 0xF), time);
 }
 
-void Editor::note_panel_field() {
-    const ImGuiContext& g = *ImGui::GetCurrentContext();
-    const bool inField = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
-    panelField_ = inField ? g.ActiveId : 0;
-    panelFieldNumber_ = inField && g.TempInputId == g.ActiveId;
-}
-
-void Editor::return_panel_field() {
-    if (panelField_ == 0) return;
-    ImGui::ActivateItemByID(panelField_);
-    // The caret and the selection as they were, not the whole text selected.
-    ImGui::GetCurrentContext()->NavNextActivateFlags =
-        ImGuiActivateFlags_TryToPreserveState |
-        (panelFieldNumber_ ? ImGuiActivateFlags_PreferInput : ImGuiActivateFlags_None);
-    panelField_ = 0;
-    panelFieldReturning_ = 2;  // the frame that draws it, and the one in which ImGui says text is wanted
-    wake_in(0.0, "panels");
-}
-
-// The toolkit's drag as ImGui's own, so that the panels still drawn with ImGui take a file from the Project panel
-// without knowing where it comes from. The router sends ImGui the pointer and the button meanwhile
-// (FrameRouter::carrying). All of it goes with the last of those panels (M165.8).
-void Editor::carry_panel_drag() {
-    if (const toolui::DragData* data = shell_->ui().drag_data())
-        if (auto payload = toolui::panel_payload(*data)) panelDrag_ = std::move(*payload);
-    if (!panelDrag_) return;
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        if (shell_->router().carrying())
-            wake_in(0.0, "panels");  // ImGui has not read the press yet
-        else
-            panelDrag_.reset();
-        return;
-    }
-    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
-        ImGui::SetDragDropPayload(panelDrag_->type.c_str(), panelDrag_->bytes.data(), panelDrag_->bytes.size());
-        ImGui::EndDragDropSource();
-    }
-}
-
 bool Editor::route_event(const sapp_event& e) {
-    if (!shell_) {
-        ui::handle_event(&e);
-        return true;
-    }
-    // Ctrl/Cmd+V comes from sokol_app as the key and then as CLIPBOARD_PASTED: a text box of the toolkit pastes on the
-    // key, ImGui's side on the second one.
+    if (!shell_) return true;
     const std::optional<toolui::InputEvent> event = to_toolkit(e, clock_now());
     if (!event) {
-        ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before
         // Shift, Ctrl, Alt or Cmd on its own: a tool of the scene follows it with the pointer still.
         if (const auto held = to_scene_tools(e, clock_now())) sceneInput_.push(*held, dpi_);
         return true;
@@ -634,23 +578,18 @@ bool Editor::route_event(const sapp_event& e) {
         const auto mods =
             e.modifiers & (SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER);
         if (e.key_code == SAPP_KEYCODE_K && mods == (menu::kApple ? SAPP_MODIFIER_SUPER : SAPP_MODIFIER_CTRL) &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
-            if (!quick_->focused(shell_->ui())) note_panel_field();
-            ImGui::ClearActiveID();
+            !popup_open()) {
             quick_->focus();
             wake_in(0.0, "ask");
             return false;
         }
         if (e.key_code == SAPP_KEYCODE_ESCAPE && mods == 0 && quick_->focused(shell_->ui())) {
             quick_->escape(shell_->ui());
-            return_panel_field();
             wake_in(0.0, "ask");
             return false;
         }
     }
     PanelSide side;
-    side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
-    side.textActive = ImGui::GetIO().WantTextInput || panelFieldReturning_ > 0;
     const bool chorded = (e.modifiers & (SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER)) != 0;
     if (e.type == SAPP_EVENTTYPE_KEY_DOWN && vpHovered_ && !chorded) {
         const auto drawn = [this](std::uint64_t frame) { return frame != 0 && frame + 1 >= uiFrame_; };
@@ -658,35 +597,10 @@ bool Editor::route_event(const sapp_event& e) {
         side.toolBackspace =
             side.toolDelete || (level_.gesture.active && level_.gesture.mode == LevelToolMode::Polygon);
     }
-    if (e.type == SAPP_EVENTTYPE_MOUSE_MOVE || e.type == SAPP_EVENTTYPE_MOUSE_DOWN ||
-        e.type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
-        ImGuiWindow *hovered = nullptr, *under = nullptr;
-        ImGui::FindHoveredWindowEx(ImVec2(e.mouse_x / dpi_, e.mouse_y / dpi_), false, &hovered, &under);
-        if (hovered) {
-            const char* root = hovered->RootWindow->Name;
-            side.over = shell_window_index(root) >= kShellPanels && std::string_view(root) != "##timebar";
-        }
-    }
-    const bool inField = quick_ && quick_->focused(shell_->ui());
     const Routed to = shell_->router().route(shell_->ui(), *event, side);
-    // ImGui and the tools of the scene are told the same things.
     const auto to_panels = [this](const sapp_event& s) {
-        ui::handle_event(&s);
         if (const auto t = to_scene_tools(s, clock_now())) sceneInput_.push(*t, dpi_);
     };
-    // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
-    // Tab can bring the keyboard to it as well: a panel's field of an earlier visit is not the one to go back to.
-    const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
-    if ((e.type == SAPP_EVENTTYPE_MOUSE_DOWN || tab) && !to.toPanels && !inField) note_panel_field();
-    if (to.dropPanelFocus) ImGui::ClearActiveID();
-    if (to.pressPanels || to.releasePanels) {
-        if (to.releasePanels) ImGui::ClearDragDrop();
-        sapp_event button = e;
-        button.type = to.pressPanels ? SAPP_EVENTTYPE_MOUSE_DOWN : SAPP_EVENTTYPE_MOUSE_UP;
-        button.mouse_button = SAPP_MOUSEBUTTON_LEFT;
-        button.mouse_x = button.mouse_y = -1.0e7f;
-        to_panels(button);
-    }
     if (to.leavePanels) {
         sapp_event away = e;
         away.mouse_x = away.mouse_y = -1.0e7f;

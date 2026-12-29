@@ -23,7 +23,6 @@
 #include "fa/tooling/qr.h"
 #include "settings_dock.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 

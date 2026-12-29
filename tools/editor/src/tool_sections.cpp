@@ -219,7 +219,7 @@ bool Editor::tool_section_has_keys(std::string_view section) const {
 
 // ---- every frame --------------------------------------------------------------------------------------------------------
 
-// Before the viewport's tools run: ImGui lets the button go with the focus, and they would end the stroke as a release.
+// Before the viewport's tools run: the button is let go with the focus, and they would end the stroke as a release.
 void Editor::cancel_strokes_on_focus_loss() {
     if (!toolSections_ || toolSections_->focusLosses == focusLosses_) return;
     toolSections_->focusLosses = focusLosses_;
@@ -247,8 +247,7 @@ void Editor::update_tool_sections() {
     const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
                            spline_.drag.active || softTool_.drag.active || bone_.gesture.active ||
                            scene_paint_stroking() || worldMap_.stroke.active();
-    const bool escape = sceneInput_.pressed(toolui::UiKey::Escape) && !typing() &&
-                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    const bool escape = sceneInput_.pressed(toolui::UiKey::Escape) && !typing() && !popup_open();
 
     const Selection& selection = selection_peek();
     for (const ToolKind kind : kToolKindList) {

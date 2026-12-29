@@ -19,7 +19,6 @@
 
 #include "editor_internal.h"
 #include "fa/scene/camera_mask.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -263,9 +262,9 @@ bool Editor::spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
 
     const SplineScreen scr = spline_screen_layout(curve, cached->poly, u.selected, toWorld, project, visible);
     for (std::size_t i = 0; i < scr.points.size() && i < 400; ++i)
-        at_track_at("spl:point:" + std::to_string(i), scr.points[i], scr.pointOk[i] != 0);
+        at_track_scene("spl:point:" + std::to_string(i), scr.points[i], scr.pointOk[i] != 0);
     for (const SplineScreen::Tangent& t : scr.tangents)
-        at_track_at(std::string("spl:tangent:") + (t.out ? "out:" : "in:") + std::to_string(t.point), t.at, t.ok);
+        at_track_scene(std::string("spl:tangent:") + (t.out ? "out:" : "in:") + std::to_string(t.point), t.at, t.ok);
 
     const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) && !typing() && !sceneInput_.ctrl &&
                       !sceneInput_.alt && !sceneInput_.super;

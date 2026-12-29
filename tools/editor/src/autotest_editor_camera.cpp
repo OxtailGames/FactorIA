@@ -155,8 +155,7 @@ void Editor::at_section_CM(AtScript& at) {
     step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->from, 1); });
     step(3, [this, m] {
         const DVec3 moved = viewCam_.camera.eye() - m->kept.eye();
-        at_check(std::hypot(moved.x, std::hypot(moved.y, moved.z)) > 0.05 && !ImGui::GetIO().WantTextInput &&
-                     !shell_->ui().text_input().wanted,
+        at_check(std::hypot(moved.x, std::hypot(moved.y, moved.z)) > 0.05 && !shell_->ui().text_input().wanted,
                  "a right drag started while a field is being typed in flies with W");
     });
 

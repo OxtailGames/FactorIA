@@ -1,14 +1,11 @@
 #pragma once
 
-// The editor's frame (docs/design/TOOLUI.md, "The editor's frame"): one toolkit window holding the toolbar, the dock
-// and the status line, and in the dock's rectangles the panels still drawn with ImGui, each one a window with no title
-// bar, no border and no docking of its own. The Editor declares its rows (shell_editor.cpp); this keeps the registry
-// of panels, the layout file and what goes between the two interfaces.
+// The editor's frame (docs/design/TOOLUI.md, "The editor's frame"): one toolkit window holding the menu bar, the
+// toolbar, the dock and the status line. The Editor declares its rows (shell_editor.cpp); this keeps the registry of
+// panels and the layout file.
 //
 // Another OS window for a panel (fa/toolui/tool_windows.h) attaches here: the dock offers no "own window" action while
 // the host gives it none.
-
-#include <imgui.h>
 
 #include <array>
 #include <cstddef>
@@ -35,7 +32,7 @@ namespace fa::editor {
 
 struct ShellPanel {
     const char* id;       // of the registry and the layout file, the same in every language
-    const char* window;   // the name of its ImGui window: what focus_window() and the autotest find it by
+    const char* window;   // the name of its window: what focus_window() and the autotest find it by
     const char* name;     // on its tab, English
     toolui::TextKey key;  // of that name
     toolui::Icon icon;
@@ -75,7 +72,8 @@ public:
 
     // The toolkit's tree of a frame. Between begin() and end() the host declares its rows around declare_dock(). `top`:
     // what the ImGui menu bar takes at the top of the window, logical units.
-    void begin(int width, int height, float scale, float top);
+    // `top` logical units are kept at the top for the window's menu bar, which `bar` declares into (a row).
+    void begin(int width, int height, float scale, float top, const std::function<void(toolui::Ui&)>& bar = {});
     void declare_dock();
     // Declared in the body of the scene's panel, over it (its View button). Empty: the scene takes the whole body.
     void set_view_header(std::function<void()> header) { viewHeader_ = std::move(header); }
@@ -111,12 +109,11 @@ public:
     // Play: the keyboard goes to the view, wherever it was, as soon as the view is in front.
     void keys_to_view() { keysToView_ = true; }
 
-    // The ImGui window of a panel, where the dock put it: what each panel's ImGui::Begin was. False: it is behind
-    // another tab or out of sight, so it draws nothing; ImGui::End() is still due.
-    bool begin_panel(std::string_view id, const char* title, ImGuiWindowFlags flags);
-    // After the panels: the keyboard follows the dock (a tab picked there, a panel the code asked to bring forward).
-    void after_panels();
-    // Brings a panel to the front, by the name of its ImGui window; false: no panel has that window.
+    // Called while the room of the view is declared in the dock (the node `area` is open): what takes drops there.
+    void set_scene_build(std::function<void(toolui::Ui&, const std::string& area)> build) {
+        sceneBuild_ = std::move(build);
+    }
+    // Brings a panel to the front, by the name of its window; false: no panel has that window.
     bool show_window(std::string_view window);
     // A panel lower than `minHeight` (logical pixels), looked at as soon as it is on screen, takes the whole dock until
     // it is restored. The editor of one asset asks by itself when it opens in less than kAssetRoom.
@@ -125,9 +122,9 @@ public:
     bool shown(std::string_view id) const;
     // Where a panel in front was put, logical units; nothing when it is not on screen.
     std::optional<Rect> panel_rect(std::string_view id) const;
-    // The editor's autotest: the ImGui window of a panel takes this size instead of the dock's (never more than the
-    // dock's), to check what it draws when it is small. {0, 0}, or closing the panel, gives the dock's back.
-    void test_size(std::string_view id, ImVec2 size);
+    // The editor's autotest: the body of a panel takes this size instead of the dock's (never more than the dock's),
+    // to check what it draws when it is small. {0, 0}, or closing the panel, gives the dock's back.
+    void test_size(std::string_view id, Vec2 size);
 
     // The toolkit's picture with ImGui's between its content and its menus, uploaded to `painter`.
     const render::UiFrame& compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
@@ -138,7 +135,7 @@ public:
 private:
     struct Placed {
         bool front = false;
-        ImVec2 pos, size;  // logical units
+        Vec2 pos, size;  // logical units
     };
     toolui::Strings strings_;
     toolui::Theme theme_;
@@ -152,18 +149,17 @@ private:
     std::vector<render::UiGlyphQuad> scratch_;
     toolui::DrawSize frame_;
     std::array<Placed, kShellPanels> placed_{};
-    std::array<ImVec2, kShellPanels> sized_{};  // test_size()
-    std::array<ImVec2, kShellPanels> wants_{};  // the room a panel asked for, until it was looked at
+    std::array<Vec2, kShellPanels> sized_{};  // test_size()
+    std::array<Vec2, kShellPanels> wants_{};  // the room a panel asked for, until it was looked at
     std::array<bool, kShellPanels> synced_{};
     bool stage_ = false;                // the last build was declare_stage()'s
     std::size_t alone_ = kShellPanels;  // the panel of declare_alone() in the last build
     std::string aloneArea_;             // and the node of its room
     std::string dockFocus_;             // the panel the dock said has the keyboard, in the last build
     bool keysToView_ = false;
-    std::string navWindow_;                          // the ImGui window that had it after the last frame
-    bool popupWas_ = false;                          // an ImGui popup was open after the last frame
+    std::function<void(toolui::Ui&, const std::string&)> sceneBuild_;
     std::array<std::string, kShellPanels> bodyIds_;  // of each panel's body in the dock, made once
-    std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
+    std::array<std::string, kShellPanels> areaIds_;  // and of the room in it
     std::function<void()> viewHeader_;
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
     std::shared_ptr<const toolui::Canvas> sceneCanvas_;

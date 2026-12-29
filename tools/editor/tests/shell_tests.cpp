@@ -34,6 +34,7 @@ struct FrameWindow {
     toolui::Theme theme = toolui::Theme::graphite();
     FrameRouter router;
     bool menu = false;
+    bool dialog = false;
     bool rows = false;  // something in the toolbar that takes Delete, as a list of rows does
 
     static toolui::NodeDesc control(toolui::Role role, const char* name, float width, float height) {
@@ -83,6 +84,17 @@ struct FrameWindow {
         panel.input.foreign = true;
         ui.open("panel", panel);
         ui.close();
+        if (dialog) {
+            toolui::NodeDesc over;
+            over.kind = "dialog";
+            over.layout.width = over.layout.height = 100.0f;
+            toolui::Overlay where;
+            where.rect = fa::Rect{300.0f, 300.0f, 1.0f, 1.0f};
+            over.overlay = where;
+            over.input.modal = true;
+            ui.open("dialog", over);
+            ui.close();
+        }
         if (menu) {
             toolui::NodeDesc popup;
             popup.kind = "menu";
@@ -328,6 +340,14 @@ TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused bu
     CHECK(w.key(UiKey::F6).toPanels);
     CHECK_FALSE(w.clicked("bar/groups"));
     CHECK(w.key(UiKey::F5).toPanels);
+    // Under a dialog neither starts, stops nor resumes the game.
+    w.dialog = true;
+    w.build();
+    CHECK_FALSE(w.key(UiKey::F6).toPanels);
+    CHECK_FALSE(w.key(UiKey::F5).toPanels);
+    w.dialog = false;
+    w.build();
+    CHECK(w.key(UiKey::F6).toPanels);
     w.move(name);
     w.down(name);
     w.up(name);
@@ -413,7 +433,9 @@ TEST_CASE("the editor's panels: the keys the frame leaves alone, and Play's go t
     frame();
     shell.keys_to_view();
     frame();
-    CHECK(shell.ui().focus() == "editor/dock/panel/viewport");
+    frame();  // and they stay there: the view's room is what takes them
+    CHECK(shell.ui().focus() == "editor/dock/panel/viewport/area");
+    CHECK(shell.ui().keyboard_owner() == "editor/dock/panel/viewport/area");
     stdfs::remove_all(dir);
 }
 
@@ -449,19 +471,10 @@ TEST_CASE("the editor's panels: a body that asks for it keeps the keyboard; the 
     stdfs::remove_all(dir);
 }
 
-TEST_CASE("the editor's panels: closing a popup of ImGui's leaves the toolkit's tab in front") {
+TEST_CASE("the editor's panels: closing a dialog leaves the tab it opened over the scene in front") {
     const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_popup_tab";
     stdfs::remove_all(dir);
     stdfs::create_directories(dir);
-    ImGuiContext* before = ImGui::GetCurrentContext();
-    ImGuiContext* own = ImGui::CreateContext();
-    ImGui::SetCurrentContext(own);
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.LogFilename = nullptr;
-    io.DisplaySize = ImVec2(1200, 800);
-    io.DeltaTime = 1.0f / 60.0f;
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     {
         fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
         std::array<bool, fa::editor::kShellPanels> on{};
@@ -470,37 +483,50 @@ TEST_CASE("the editor's panels: closing a popup of ImGui's leaves the toolkit's 
         shell.set_panel_body("feedback", [&shell] { shell.ui().leaf("body", toolui::NodeDesc{}); }, true);
         on[0] = on[fa::editor::shell_panel_index("feedback")] = true;
         shell.sync(flags);
-        bool open = false, close = false;
+        bool open = false, ask = false;
         const auto frame = [&] {
-            ImGui::NewFrame();
             shell.begin(1200, 800, 1.0f, 0.0f);
             shell.declare_dock();
+            if (std::exchange(open, false)) {
+                ask = true;
+                shell.show_window(
+                    "Help");  // as the editor does it: the question opens in the frame that asks for the tab
+            }
+            if (ask) {
+                toolui::NodeDesc dialog;
+                dialog.role = toolui::Role::Group;
+                dialog.name = toolui::literal_text("Question");
+                toolui::Overlay where;
+                where.rect = fa::Rect{0.0f, 0.0f, 1200.0f, 800.0f};
+                where.side = toolui::Side::Center;
+                dialog.overlay = where;
+                dialog.input.modal = true;
+                shell.ui().open("question", dialog);
+                toolui::NodeDesc yes;
+                yes.role = toolui::Role::Button;
+                yes.name = toolui::literal_text("Yes");
+                yes.input.click = yes.input.focus = true;
+                yes.layout.width = 80.0f;
+                yes.layout.height = 24.0f;
+                shell.ui().leaf("yes", yes);
+                shell.ui().close();
+            }
             shell.end(flags);
-            ImGui::Begin("###Viewport");  // the only window of ImGui's: the one it falls back to
-            ImGui::End();
-            if (open) {
-                ImGui::OpenPopup("question");
-                shell.show_window("Help");
-            }
-            open = false;
-            if (ImGui::BeginPopupModal("question")) {
-                if (close) ImGui::CloseCurrentPopup();
-                ImGui::EndPopup();
-            }
-            shell.after_panels();
-            ImGui::Render();
         };
-        for (int i = 0; i < 3; ++i) frame();  // the view has ImGui's focus
-        // As the editor does it: the question opens in the frame that asks for the tab, so the view is what ImGui goes back to.
+        const std::string view = "editor/dock/panel/viewport/area";
+        frame();
+        REQUIRE(shell.show_window("###Viewport"));  // the tab that opened last is in front of the scene's
+        shell.keys_to_view();
+        for (int i = 0; i < 3; ++i) frame();
+        REQUIRE(shell.ui().focus() == view);  // what the dialog goes back to
         open = true;
         for (int i = 0; i < 3; ++i) frame();
         REQUIRE(shell.shown("feedback"));
-        close = true;
+        REQUIRE(shell.ui().blocking_modal(0) != toolui::kNoNode);
+        ask = false;
         for (int i = 0; i < 3; ++i) frame();
         CHECK(shell.shown("feedback"));
     }
-    ImGui::DestroyContext(own);
-    ImGui::SetCurrentContext(before);
     stdfs::remove_all(dir);
 }
 

@@ -14,8 +14,6 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/runtime/internal/engine_impl.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "level_guides.h"
 #include "level_model.h"
 #include "level_panel.h"

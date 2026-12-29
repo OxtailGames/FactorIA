@@ -1,6 +1,6 @@
 # The FactorIA editor
 
-`factoria editor [project]` opens the visual editor (a Dear ImGui window, desktop builds). On Windows, `FactorIA-Editor.exe` (next to
+`factoria editor [project]` opens the visual editor (a window of its own, desktop builds). On Windows, `FactorIA-Editor.exe` (next to
 `factoria.exe`) opens it with no console window, like any other program; drop a project folder on it to open that
 project. Double-clicking `factoria.exe` opens it too, after a console flashes (with no arguments from a terminal,
 `factoria` prints its help). The editor is **AI-first**: you do not edit the project by hand. You tell the built-in **AI Assistant**

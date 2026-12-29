@@ -20,7 +20,7 @@ constexpr Color kMatchedColor = Color::rgba8(255, 160, 40, 255);
 
 bool Editor::refresh_motion_debug(Entity sel) {
     if (sel.is_null() || !world().alive(sel) || !world().has<MotionMatcher>(sel)) return false;
-    const int frame = ImGui::GetFrameCount();
+    const std::uint64_t frame = uiFrame_;
     if (frame == motionDebugFrame_ && motionDebugEntity_ == sel) return true;
     motionDebugFrame_ = frame;
     motionDebugEntity_ = sel;

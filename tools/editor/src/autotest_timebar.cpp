@@ -171,7 +171,7 @@ void Editor::at_section_TB(AtScript& at) {
     at.click("timebar:menu-rename:moment 1");
     step(4, [this] {
         at_check(timebarRename_ == "moment 1", "Rename in a mark's menu opens a text box with the name");
-        std::snprintf(timebarRenameText_, sizeof timebarRenameText_, "%s", "here");
+        timebarRenameText_ = "here";
     });
     at.click("timebar:menu-rename-ok");
     step(4, [this] {
@@ -183,7 +183,7 @@ void Editor::at_section_TB(AtScript& at) {
     tap("timebar:rename:here", "toolbar:timebar-moments");
     step(3, [this] {
         at_check(timebarRename_ == "here", "Rename opens a text box with the name");
-        std::snprintf(timebarRenameText_, sizeof timebarRenameText_, "%s", "start");
+        timebarRenameText_ = "start";
     });
     tap("timebar:rename-ok", "toolbar:timebar-moments");
     step(4, [this] {

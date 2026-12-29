@@ -21,7 +21,6 @@ FrameRequest frame_request(const EditorActivity& a) {
     if (a.job) sooner(kProgressSeconds, a.job);
     if (a.jobEnded) sooner(0.0, "job done");
     sooner(a.caretIn, "caret");
-    sooner(a.toastIn, "toast");
     sooner(a.wakeIn, a.wakeOwner);
     return r;
 }

@@ -17,7 +17,6 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/tooling/asset_import.h"
-#include "imgui.h"
 #include "music_model.h"
 #include "music_panel.h"
 #include "music_preview.h"
@@ -459,7 +458,6 @@ TEST_CASE("the Music panel: Ctrl+S while a text is typed in a field saves what w
     std::string err;
     REQUIRE_MESSAGE(ed->engine_->init(config, nullptr, &err), err);
     ed->projectDir_ = dir.generic_string();
-    ImGuiContext* imgui = ImGui::CreateContext();
     ed->shell_ = std::make_unique<fe::Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
                                              [](std::size_t) {});
     ed->shell_->set_panel_body("music", [&] { ed->declare_music_panel(); });
@@ -530,7 +528,6 @@ TEST_CASE("the Music panel: Ctrl+S while a text is typed in a field saves what w
     ed->shell_.reset();
     ed->engine_->shutdown();
     ed.reset();
-    ImGui::DestroyContext(imgui);
     std::error_code ec;
     stdfs::remove_all(dir, ec);
 }

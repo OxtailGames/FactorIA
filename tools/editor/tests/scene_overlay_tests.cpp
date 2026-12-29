@@ -7,6 +7,7 @@
 
 #include "../../toolui/tests/raster.h"
 #include "../../toolui/tests/widgets_test_support.h"
+#include "alloc_count.h"
 #include "doctest.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -252,6 +253,37 @@ TEST_CASE("scene overlay: what follows in one colour is drawn together, and a pi
     CHECK(canvas.points[0].y == 1.0f);
     CHECK(overlay.size().x == 400.0f);
     CHECK(overlay.text({0, 0}, a, "no window, no letters").x == 0.0f);
+}
+
+TEST_CASE("scene overlay: a hot frame asks the heap for nothing") {
+    // What a frame of the running game draws over the scene again: the same shapes, words and kept outlines.
+    toolui::Canvas canvas;
+    toolui_test::Stage stage{[](toolui::Ui& ui) { ui.leaf("scene", toolui_test::box(float(kWide), float(kHigh))); }};
+    stage.frame();
+    const auto kept = std::make_shared<const toolui::Canvas>();
+    SceneOverlay overlay;
+    const Color white = Color::rgba8(255, 255, 255);
+    const Vec2 corners[4] = {{10, 10}, {90, 12}, {80, 70}, {12, 60}};
+    const auto draw = [&](float at) {
+        overlay.begin(canvas, &stage.ui, {}, {float(kWide), float(kHigh)}, 1.0f);
+        for (int i = 0; i < 100; ++i) overlay.line({at, float(i)}, {at + 50.0f, float(i)}, white);
+        overlay.polyline(corners, white, 1.5f, true);
+        overlay.circle({at, 100}, 20, white, 2.0f);
+        overlay.circle_filled({at, 150}, 8, white);
+        overlay.rect({at, at}, {at + 30, at + 30}, white, 1.0f, 3.0f);
+        overlay.rect_filled({at, at}, {at + 30, at + 30}, white);
+        overlay.convex_filled(corners, white);
+        overlay.quad(corners[0], corners[1], corners[2], corners[3], white);
+        overlay.triangle_solid(corners[0], corners[1], corners[2], white);
+        overlay.text({at, 200}, white, "View: Depth");
+        overlay.kept(kept);
+    };
+    for (int i = 0; i < 4; ++i) draw(20.0f + float(i));
+    const std::size_t before = testing::allocations();
+    draw(30.0f);  // the shapes moved
+    const std::size_t asked = testing::allocations() - before;
+    MESSAGE("a hot frame of the scene's overlay asks the heap " << asked << " times");
+    if (testing::kCountsAllocations) CHECK(asked == 0);
 }
 
 TEST_CASE("scene world layer: the world is read when it changed, the screen worked out when the camera did") {

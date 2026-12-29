@@ -14,11 +14,11 @@
 
 namespace fa::editor {
 
-// An ImGui texture for a project image (cached; nullptr when the file cannot be loaded). Used for image thumbnails.
+// A texture for a project image (cached; nullptr when the file cannot be loaded). Used for image thumbnails.
 const TextureEntry* Editor::texture_for(const std::string& path) {
     // The file's time is looked at twice a second: a tileset the AI or an image tool regenerates shows its new size and pixels,
     // and a picture assigned before its file existed (a `failed` entry) is read once the file appears.
-    const double now = ImGui::GetTime();
+    const double now = time_;
     TextureEntry& slot =
         textures_[path];  // the node stays where it is: pointers handed out earlier in the frame stay valid
     const bool fresh = slot.checkedAt == 0 && slot.mtime == 0 && !slot.failed && slot.view == 0;
@@ -364,47 +364,49 @@ void Editor::give_up_scene_drags() {
     marquee_ = {};
 }
 
+// The room of the view in the dock (Shell::set_scene_build): it takes a file dragged from the Project panel.
+void Editor::declare_scene_room(toolui::Ui& ui, const std::string& area) {
+    const toolui::DropHover over = ui.drop_target(area);
+    if (over.data) viewport_drop(ui, over);
+}
+
 void Editor::draw_viewport() {
     sceneTipSays_.clear();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    if (vpFocusNext_) ImGui::SetNextWindowFocus();
-    vpFocusNext_ = false;
+    const std::optional<AppCursor> cursorWas = sceneCursor_;
+    sceneCursor_.reset();
+    if (!shell_) return;
+    toolui::Ui& ui = shell_->ui();
     // Play in the whole window: the game on black, with nothing of the editor's on it.
-    const bool stage = shell_ && shell_->stage();
-    // The picture and what is drawn over it go to the scene's node of the toolkit, which lies under this window.
-    const toolui::Node* node = shell_ ? shell_->scene_node() : nullptr;
+    const bool stage = shell_->stage();
+    // The picture and what is drawn over it go to the scene's node of the toolkit: what the dock shows of the view.
+    const toolui::Node* node = shell_->scene_node();
     const Rect room = node ? node->rect : Rect{};
     const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
-    overlay_.begin(*sceneCanvas_, node ? &shell_->ui() : nullptr, Vec2{room.x / dpi, room.y / dpi},
-                   Vec2{room.w, room.h}, dpi);
+    overlay_.begin(*sceneCanvas_, node ? &ui : nullptr, Vec2{room.x / dpi, room.y / dpi}, Vec2{room.w, room.h}, dpi);
     if (stage)
         overlay_.rect_filled({room.x / dpi, room.y / dpi}, {(room.x + room.w) / dpi, (room.y + room.h) / dpi},
                              Color::rgba8(0, 0, 0));
-    const bool open =
-        begin_panel("viewport", "###Viewport",
-                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
-    ImGui::PopStyleVar();
-    if (!open) {
+    if (!node || !node->shown) {  // behind another tab
         vpHovered_ = vpFocused_ = false;
-        ImGui::End();
+        aiCompareDrag_ = -1;
         return;
     }
-    vpFocused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const std::string scene(node->id);
+    const bool pointed = ui.response(scene).hovered;
+    vpFocused_ = ui.keyboard_owner() == scene;
+    const Vec2 origin{room.x / dpi, room.y / dpi}, avail{room.w / dpi, room.h / dpi};
     Renderer* r = engine_->renderer();
     if (!r || !r->game_target_texture().valid() || r->target_width() <= 0) {
-        ImGui::TextDisabled("No render target (graphics disabled).");
+        overlay_.text(origin + Vec2{8.0f, 8.0f}, Color::rgba8(150, 150, 150), "No render target (graphics disabled).");
         vpHovered_ = false;
-        ImGui::End();
         return;
     }
     const float tw = float(r->target_width()), th = float(r->target_height());
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float scale = std::max(0.01f, std::min(avail.x / tw, avail.y / th));
     vpScale_ = scale;  // the status line says it
-    const ImVec2 sz(std::floor(tw * scale), std::floor(th * scale));
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const ImVec2 imgMin(std::floor(start.x + (avail.x - sz.x) * 0.5f), std::floor(start.y + (avail.y - sz.y) * 0.5f));
-    const Vec2 vpMin{imgMin.x, imgMin.y}, vpSize{sz.x, sz.y};
+    const Vec2 sz{std::floor(tw * scale), std::floor(th * scale)};
+    const Vec2 imgMin{std::floor(origin.x + (avail.x - sz.x) * 0.5f), std::floor(origin.y + (avail.y - sz.y) * 0.5f)};
+    const Vec2 vpMin = imgMin, vpSize = sz;
     // The renderer's offscreen target is stored bottom-up on GL backends; flip so the image is upright.
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
     const float uvTop = 1.0f, uvBottom = 0.0f;
@@ -415,38 +417,30 @@ void Editor::draw_viewport() {
                         {vpMin, Vec2{vpMin.x + vpSize.x, vpMin.y}, vpMin + vpSize, Vec2{vpMin.x, vpMin.y + vpSize.y}},
                         {Vec2{0, uvTop}, Vec2{1, uvTop}, Vec2{1, uvBottom}, Vec2{0, uvBottom}}, Color::white());
     if (!stage) overlay_.clip(vpMin, vpMin + vpSize);
-    ImGui::SetCursorScreenPos(imgMin);
-    ImGui::InvisibleButton("##viewport_hit", sz,
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
-                               ImGuiButtonFlags_MouseButtonMiddle);
     vpImageMin_ = vpMin;
     vpImageSize_ = vpSize;
+    const Vec2 pointer = sceneInput_.mouse;
+    const bool hovered = pointed && pointer.x >= vpMin.x && pointer.y >= vpMin.y && pointer.x < vpMin.x + vpSize.x &&
+                         pointer.y < vpMin.y + vpSize.y;
     if (!stage) vpDrawnFrame_ = uiFrame_;
     if (!stage && !aiCompare_.shown().empty()) {
+        draw_ai_compare(imgMin, sz, hovered, vpFocused_);
+        // The pointer's shape is applied as a frame starts: one more when it changes.
+        if (sceneCursor_ != cursorWas) wake_in(0.0, "ai compare");
         vpHovered_ = false;  // the pointer and the tool keys are the comparison's
         vpFocused_ = false;
-        draw_ai_compare(imgMin, sz);
-        ImGui::End();
         return;
     }
+    aiCompareDrag_ = -1;
     vpImageFrame_ = uiFrame_;
-    const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
-    if (stage) {
-        ImGui::End();
-        return;
-    }
+    if (stage) return;
     // The free camera first: while it has the mouse, the menu, the tools and the selection do not.
-    const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered,
-                                              ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));
+    const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered);
     const bool toolHover = hovered && !cameraOwns;
     viewport_context_menu(*r, vpMin, vpSize, hovered && !viewCam_.usedRight);
     // While the right button looks around, W A S D Q E fly: they are not the tools' keys.
     if (viewCam_.drag == ViewportCameraUi::Drag::Look) vpHovered_ = vpFocused_ = false;
-    {
-        const Vec2 m = sceneInput_.mouse;
-        viewport_accept_drop(*r, Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th});
-    }
     SceneOverlay& dl = overlay_;
 
     auto design_of = [&](Vec2 m) { return Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th}; };
@@ -865,7 +859,6 @@ void Editor::draw_viewport() {
         dl.text(p0 + Vec2{5, 3}, Color::rgba8(255, 255, 255, 235), label);
     }
 
-    ImGui::End();
     update_scene_tooltip();
 }
 

@@ -18,7 +18,6 @@
 #include "fa/platform/clipboard.h"
 #include "fa/editor/agent_ui.h"
 #include "fa/runtime/engine.h"
-#include "imgui.h"
 #include "settings_dock.h"
 
 namespace fa::editor {
@@ -30,7 +29,6 @@ namespace stdfs = std::filesystem;
 struct SettingsRig {
     stdfs::path dir;
     std::unique_ptr<Editor> ed;
-    ImGuiContext* imgui = nullptr;
     std::shared_ptr<std::atomic<bool>> release = std::make_shared<std::atomic<bool>>(false);  // lets a download end
 
     // `welcome`: no project is open, and the window stands alone over the start screen.
@@ -41,7 +39,6 @@ struct SettingsRig {
                                R"("mainScene":"scenes/main.scene.json"})");
         write("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
         ed = std::make_unique<Editor>(EditorOptions{});
-        imgui = ImGui::CreateContext();
         if (welcome) {
             ed->autotest_ = true;  // never the person's own files
             ed->setupTestContext_ = setup_context();
@@ -91,7 +88,6 @@ struct SettingsRig {
         ed->shell_.reset();
         if (ed->engine_) ed->engine_->shutdown();
         ed.reset();
-        ImGui::DestroyContext(imgui);
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
     }
@@ -919,7 +915,9 @@ TEST_CASE("settings window: with no project it stands alone, its project pages g
 
     r.click("editor/alone/header/back");
     CHECK_FALSE(r.ed->showSettings_);
-    CHECK_FALSE(r.ed->shell_);
+    CHECK_FALSE(r.ed->welcome_settings_open());  // the toolkit's window stays: it is the start screen's
+    r.settle();
+    CHECK_FALSE(r.ui().find("editor/alone/header/back"));
 }
 
 TEST_CASE("settings window: on the start screen a draft not saved is asked about and holds off a project") {
@@ -949,7 +947,9 @@ TEST_CASE("settings window: on the start screen a draft not saved is asked about
     f.answer("tools:close-discard");
     r.settle();
     CHECK_FALSE(r.ed->has_unsaved_work());
-    CHECK_FALSE(r.ed->shell_);
+    CHECK_FALSE(r.ed->welcome_settings_open());
+    r.settle();
+    CHECK_FALSE(r.ui().find("editor/alone/header/back"));
     CHECK(f.bytes() == ToolsFile::kOne);
 }
 

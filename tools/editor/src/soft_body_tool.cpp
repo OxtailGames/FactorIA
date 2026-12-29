@@ -12,7 +12,6 @@
 #include "editor_internal.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/sprite_animator.h"
-#include "imgui_internal.h"
 #include "inspector_view.h"
 #include "shell.h"
 #include "tool_sections.h"
@@ -199,8 +198,8 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
     const std::vector<Vec2> screen = tool_outline(w, e, points, view);
     if (u.selected >= int(points.size())) u.selected = -1;
     for (std::size_t i = 0; i < screen.size(); ++i) {
-        at_track_at("sb:point:" + std::to_string(i), screen[i], true);
-        at_track_at("sb:edge:" + std::to_string(i), (screen[i] + screen[(i + 1) % screen.size()]) * 0.5f, true);
+        at_track_scene("sb:point:" + std::to_string(i), screen[i]);
+        at_track_scene("sb:edge:" + std::to_string(i), (screen[i] + screen[(i + 1) % screen.size()]) * 0.5f);
     }
     const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) u.hover = soft_tool_hit(screen, mouse, kHitPx);

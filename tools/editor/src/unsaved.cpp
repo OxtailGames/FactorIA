@@ -1,5 +1,6 @@
 // What closing the project would lose, and every place that asks about it: the quit dialog, the question before another project (or
 // the welcome screen) and the refusal of scene.load / scene.reload over unsaved changes.
+#include "app_dialogs.h"
 #include "editor_internal.h"
 #include "graph_model.h"
 #include "settings_dock.h"
@@ -9,6 +10,8 @@
 #include <format>
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 std::vector<UnsavedThing> Editor::unsaved_things() {
     std::vector<UnsavedThing> out;
@@ -115,94 +118,136 @@ void Editor::forget_all_unsaved() {
     for (const UnsavedThing& t : unsaved_things()) t.forget();
 }
 
-void Editor::draw_quit_ask() {
-    if (showQuitDialog_) ImGui::OpenPopup("Unsaved changes##quit");
-    if (!ImGui::BeginPopupModal("Unsaved changes##quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    for (const UnsavedThing& t : unsaved_things()) ImGui::TextUnformatted(t.what.c_str());
+// The buttons of the questions before something is lost, under one name each for the tests and editor.ui.*.
+static toolui::DialogButton cancel_button() { return {.key = "cancel", .name = "editor.app.cancel"_k, .cancel = true}; }
+
+static void thing_lines(toolui::Ui& ui, const std::vector<UnsavedThing>& things) {
+    for (std::size_t i = 0; i < things.size(); ++i)
+        dialog_line(ui, "thing:" + std::to_string(i),
+                    toolui::Text("editor.app.unsaved.thing"_k, Json::object({{"what", things[i].what}})));
+}
+
+bool Editor::declare_quit_ask() {
+    if (!showQuitDialog_) return false;
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.unsaved.title"_k;
+    ask.buttons = {cancel_button(),
+                   {.key = "discard", .name = "editor.app.unsaved.discardQuit"_k, .danger = true},
+                   {.key = "save", .name = "editor.app.unsaved.saveQuit"_k, .primary = true}};
+    ask.layout.width = 520.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/quit", ask);
+    thing_lines(ui, unsaved_things());
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer, {{"quit:save", "save"}, {"quit:discard", "discard"}, {"quit:cancel", "cancel"}});
+    if (answer.chosen.empty()) return true;
     auto quit = [this] {
         pendingOpen_.clear();  // a project switch that was waiting must not run before the window closes
         pendingWelcome_ = false;
         sapp_request_quit();
     };
-    if (ImGui::Button("Save and quit")) {
+    showQuitDialog_ = false;
+    if (answer.chosen == "save") {
         // a failed save (a toast says why) keeps the editor open: nothing is lost
-        const bool saved = save_all_unsaved(nullptr);
-        showQuitDialog_ = false;
-        ImGui::CloseCurrentPopup();
-        if (saved) quit();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Discard and quit")) {
+        if (save_all_unsaved(nullptr)) quit();
+    } else if (answer.chosen == "discard") {
         forget_all_unsaved();
-        showQuitDialog_ = false;
-        ImGui::CloseCurrentPopup();
         quit();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        showQuitDialog_ = false;
+    } else {
         restartAfterQuit_ =
             false;  // the update stays installed; the next start uses it (the disk notice offers Restart again)
-        ImGui::CloseCurrentPopup();
     }
-    ImGui::EndPopup();
+    ui.invalidate();
+    return true;
 }
 
 // Another project (or the welcome screen) builds a new engine and drops everything in memory: with unsaved work the switch waits
 // here for one answer about all of it (begin_frame boots once nothing is unsaved).
-void Editor::draw_project_switch_ask() {
-    const char* const title = "Unsaved changes##project";
+bool Editor::declare_project_switch_ask() {
     const std::vector<UnsavedThing> things =
         (!pendingOpen_.empty() || pendingWelcome_) && !showQuitDialog_ ? unsaved_things() : std::vector<UnsavedThing>();
-    if (!things.empty()) {
-        // the other questions open themselves every frame: they would take turns with this one
-        platformCloseAsk_ = false;
-        aiCloseAsk_ = false;
-        showReloadConfirm_ = false;
-        pendingScene_.clear();
-        if (!ImGui::IsPopupOpen(title)) {
-            switchSaveFailed_.clear();
-            ImGui::OpenPopup(title);
-        }
-    }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     if (things.empty()) {  // answered some other way (everything was saved or the switch dropped)
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-    ImGui::TextUnformatted(pendingWelcome_ ? "Closing the project would drop:" : "Opening a project would drop:");
-    for (const UnsavedThing& t : things) {
-        ImGui::Bullet();
-        ImGui::TextUnformatted(t.what.c_str());
-    }
-    if (!switchSaveFailed_.empty()) {
-        const std::string text = "Not saved (the Console says why): " + switchSaveFailed_;
-        ImGui::TextUnformatted(text.c_str());
-    }
-    ImGui::PopTextWrapPos();
-    if (ImGui::Button("Save and open")) {
         switchSaveFailed_.clear();
-        if (save_all_unsaved(&switchSaveFailed_)) ImGui::CloseCurrentPopup();  // the next frame switches
+        return false;
     }
-    at_track(switch_save_mark(things));
-    fit_same_line("Discard and open");
-    if (ImGui::Button("Discard and open")) {
+    // the other questions open themselves every frame: they would take turns with this one
+    platformCloseAsk_ = false;
+    aiCloseAsk_ = false;
+    showReloadConfirm_ = false;
+    pendingScene_.clear();
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.unsaved.title"_k;
+    ask.message = pendingWelcome_ ? "editor.app.unsaved.closing"_k : "editor.app.unsaved.opening"_k;
+    ask.buttons = {cancel_button(),
+                   {.key = "discard", .name = "editor.app.unsaved.discardOpen"_k, .danger = true},
+                   {.key = "save", .name = "editor.app.unsaved.saveOpen"_k, .primary = true}};
+    ask.layout.width = 520.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/switch", ask);
+    thing_lines(ui, things);
+    if (!switchSaveFailed_.empty())
+        dialog_line(ui, "failed",
+                    toolui::Text("editor.app.unsaved.notSaved"_k, Json::object({{"what", switchSaveFailed_}})),
+                    toolui::ColorRole::Danger);
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer,
+                 {{switch_save_mark(things), "save"}, {"switch:discard", "discard"}, {"switch:cancel", "cancel"}});
+    if (answer.chosen == "save") {
+        switchSaveFailed_.clear();
+        save_all_unsaved(&switchSaveFailed_);  // saved: the next frame switches
+    } else if (answer.chosen == "discard") {
         forget_all_unsaved();
-        ImGui::CloseCurrentPopup();
-    }
-    at_track("switch:discard");
-    fit_same_line("Cancel");
-    if (ImGui::Button("Cancel")) {
+    } else if (answer.chosen == "cancel") {
         pendingOpen_.clear();
         pendingWelcome_ = false;
         playAfterOpen_.clear();  // "Play" on a tile of the wall was part of the same request
-        ImGui::CloseCurrentPopup();
     }
-    at_track("switch:cancel");
-    ImGui::EndPopup();
+    if (!answer.chosen.empty()) ui.invalidate();
+    return true;
+}
+
+bool Editor::declare_scene_ask() {
+    if (pendingScene_.empty()) return false;
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.unsaved.title"_k;
+    ask.message = toolui::Text("editor.app.unsaved.scene"_k, Json::object({{"scene", scenePath_}}));
+    ask.buttons = {cancel_button(),
+                   {.key = "discard", .name = "editor.app.unsaved.discard"_k, .danger = true},
+                   {.key = "save", .name = "editor.app.unsaved.saveThenOpen"_k, .primary = true}};
+    ask.layout.width = 460.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/scene", ask);
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer, {{"scene:save", "save"}, {"scene:discard", "discard"}, {"scene:cancel", "cancel"}});
+    if (answer.chosen.empty()) return true;
+    const std::string next = pendingScene_;
+    if (answer.chosen == "save") {
+        if (save_scene_now()) open_scene(next);
+    } else if (answer.chosen == "discard") {
+        dirty_ = false;
+        open_scene(next);
+    }
+    pendingScene_.clear();
+    ui.invalidate();
+    return true;
+}
+
+bool Editor::declare_reload_ask() {
+    if (!showReloadConfirm_) return false;
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.unsaved.reloadTitle"_k;
+    ask.message = "editor.app.unsaved.reloadAsk"_k;
+    ask.buttons = {cancel_button(), {.key = "reload", .name = "editor.app.unsaved.reload"_k, .danger = true}};
+    ask.layout.width = 440.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/reload", ask);
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer, {{"reload:reload", "reload"}, {"reload:cancel", "cancel"}});
+    if (answer.chosen.empty()) return true;
+    if (answer.chosen == "reload") reload_scene_from_disk();
+    showReloadConfirm_ = false;
+    ui.invalidate();
+    return true;
 }
 
 // scene.load and scene.reload replace the world. An AI, MCP and the Console come through here; the editor's own buttons ask first
