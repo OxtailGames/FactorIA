@@ -120,6 +120,7 @@ struct Rig {
         c.graphics = false;
         c.hotReload = false;
         c.editorMode = true;
+        c.projectTrusted = [at = dir] { return project_trusted(at); };  // as the editor's host answers
         std::string err;
         REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
         register_tooling_commands(ed->engine_->commands(), dir.generic_string());
@@ -194,7 +195,7 @@ struct Rig {
     }
     const toolui::PanelDef* panel(const std::string& name) { return ed->shell_->panels().find("project." + name); }
 
-    const toolui::Node* by_id(const std::string& id) {
+    const toolui::Node* by_id(std::string_view id) {
         if (id.empty()) return nullptr;
         for (const toolui::Node& n : ui().nodes())
             if (n.id == id) return &n;
@@ -319,7 +320,7 @@ TEST_CASE("tool forms: each keyword of a schema is its kind of field, and the ca
     CHECK(toolform::words_of("spawnWave") == "Spawn wave");
 
     const Json fresh = toolform::initial_values(form);
-    CHECK(fresh == Json{{"on", false}, {"tags", Json::array()}, {"kind", "wave"}});
+    CHECK(fresh == Json{{"on", false}, {"kind", "wave"}, {"tags", Json::array()}});
 
     Json args = fresh;
     toolform::set_value(form, args, "/name", "A");
@@ -397,7 +398,7 @@ TEST_CASE("tool forms in the editor: a tool is a panel, its form runs it and one
     CHECK_FALSE(r.node("kit", "/name:error"));
     r.set_value("kit", "/count", 7);
     r.click("kit", "run");
-    CHECK(content(r.dir / "made" / "a.txt") == "xyz");
+    CHECK(content(r.dir / "made" / "a.txt") == "yz");
     CHECK(content(r.dir / "art" / "new.txt") == "picture");
     CHECK_FALSE(stdfs::exists(r.dir / "art" / "old.txt"));
     CHECK(r.x_of_a() == 7.0f);
@@ -414,7 +415,7 @@ TEST_CASE("tool forms in the editor: a tool is a panel, its form runs it and one
     CHECK(r.x_of_a() == 1.0f);
     CHECK(r.ed->undo_depth() == 0);
     r.ed->redo();
-    CHECK(content(r.dir / "made" / "a.txt") == "xyz");
+    CHECK(content(r.dir / "made" / "a.txt") == "yz");
     CHECK(content(r.dir / "art" / "new.txt") == "picture");
     CHECK(r.x_of_a() == 7.0f);
 }
@@ -467,9 +468,9 @@ TEST_CASE("tool forms in the editor: rows are added, moved and removed, and a ru
         if (n && r.said("kit", "result:" + std::to_string(i)) == "a") who = "result:" + std::to_string(i);
     }
     REQUIRE_FALSE(who.empty());
-    r.ed->select_id("");
+    r.ed->select_id(std::string());
     r.click("kit", who);
-    CHECK(r.ed->selected_ == "a");
+    CHECK(r.ed->selection_.primary() == "a");
 }
 
 TEST_CASE("tool forms in the editor: what the person typed stays theirs, and stays across a reload of the tool") {
@@ -523,9 +524,10 @@ TEST_CASE("tool forms in the editor: a tool changed to ask for more waits for th
     r.click("pub", "run");
     CHECK(*r.published == 0);
     CHECK_FALSE(r.state("pub").runs.back().ok);
-    r.as_agent([&] { r.press_id(r.ending("/allow/yes")->id); });
+    const std::string allow(r.ending("/allow/yes")->id);
+    r.as_agent([&] { r.press_id(allow); });
     CHECK(r.ending("/allow/yes"));
-    r.press_id(r.ending("/allow/yes")->id);
+    r.press_id(std::string(r.ending("/allow/yes")->id));
     r.settle();
     CHECK_FALSE(r.ending("/allow/yes"));
     r.click("pub", "run");

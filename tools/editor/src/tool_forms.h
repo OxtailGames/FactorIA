@@ -79,6 +79,7 @@ private:
         bool there = false;   // the script system knows it now
         bool loaded = false;  // and it can run
         bool describing = false;
+        bool typing = false;  // a number is being typed, in the build that goes on
         std::string note;  // why the last press did nothing
         std::vector<toolform::FieldError> errors;
         std::vector<bool> claimed;  // which of them a field said, in the build that goes on
@@ -93,7 +94,7 @@ private:
     struct Request {
         std::string tool;
         bool byAgent = false;
-        int frames = 0;  // drawn since a person pressed
+        int frames = 0;  // request_: drawn since the press; pressed_: still to draw before it counts
     };
     // What a build did to a list, applied once the whole form was declared (what a field held is written first).
     struct RowChange {
@@ -131,6 +132,7 @@ private:
     toolform::State& state(const std::string& name);
     bool verified() const;
     bool busy(const Tool& t) const { return request_ && request_->tool == t.name; }
+    bool by_agent() const;  // this build acts for an agent (held to its set, or fed its press)
 
     Editor& editor_;
     BackgroundJob<Scanned> job_;

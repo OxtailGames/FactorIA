@@ -423,6 +423,12 @@ void ToolForms::frame() {
 
 void ToolForms::events() {
     if (!pressed_) return;
+    if (pressed_->frames > 0) {  // a field has yet to write what it holds: after the next build
+        --pressed_->frames;
+        editor_.wake_in(0.0, "tool run");
+        editor_.shell_->ui().invalidate();
+        return;
+    }
     const Request request = *pressed_;
     pressed_.reset();
     if (const auto t = tools_.find(request.tool); t != tools_.end()) press(t->second, request.byAgent);
@@ -443,6 +449,9 @@ std::optional<Json> ToolForms::arguments(Tool& t, bool byAgent) {
     if (t.errors.empty()) return args;
     return std::nullopt;
 }
+
+// What an agent does in the editor is held to its set while it is fed (editor.ui.*): the project's windows ask the same.
+bool ToolForms::by_agent() const { return editor_.pressed_by_agent() || editor_.heldCaps_.has_value(); }
 
 void ToolForms::press(Tool& t, bool byAgent) {
     if (!t.loaded || request_) return;
@@ -547,7 +556,7 @@ void ToolForms::record(Tool& t, const CommandResult& r, const Json& values, cons
 // ---- The form --------------------------------------------------------------------------------------------------------
 
 bool ToolForms::may_change(Tool& t, const std::string& pointer) {
-    if (!editor_.pressed_by_agent() || !toolform::typed_at(state(t.name).byPerson, pointer)) return true;
+    if (!by_agent() || !toolform::typed_at(state(t.name).byPerson, pointer)) return true;
     t.note = "The person typed this and has not run it yet: an agent does not change it.";
     editor_.shell_->ui().invalidate();
     return false;
@@ -560,7 +569,7 @@ bool ToolForms::write(Tool& t, const std::string& pointer, std::optional<Json> v
         toolform::set_value(t.form, s.values, pointer, std::move(*value));
     else
         toolform::erase_value(t.form, s.values, pointer);
-    if (!editor_.pressed_by_agent()) s.byPerson.insert(pointer);
+    if (!by_agent()) s.byPerson.insert(pointer);
     std::erase_if(t.errors, [&pointer](const toolform::FieldError& e) {
         return e.pointer == pointer || e.pointer.starts_with(pointer + "/");
     });
@@ -679,7 +688,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                         t.secrets.erase(pointer);
                     else
                         t.secrets[pointer] = typed.value;
-                    if (editor_.pressed_by_agent()) {
+                    if (by_agent()) {
                         t.secretsOfAgent.insert(pointer);
                     } else {
                         t.secretsOfAgent.erase(pointer);
@@ -821,6 +830,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                     props.layout = grow();
                     props.limitsTyped = false;
                     const toolui::NumberFieldResult r = toolui::slider(ui, "v", props);
+                    t.typing = t.typing || r.typing;
                     changed = r.changed;
                     typed = r.value;
                 } else {
@@ -838,6 +848,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                     props.layout = grow();
                     props.limitsTyped = false;
                     const toolui::NumberFieldResult r = toolui::number_field(ui, "v", props);
+                    t.typing = t.typing || r.typing;
                     changed = r.changed;
                     typed = r.value;
                 }
@@ -954,7 +965,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 props.layout = grow();
                 t.nodes[pointer] = ui.child_id("v");
                 const toolui::TextAreaResult r = toolui::text_area(ui, "v", props);
-                if (r.submitted) pressed_ = Request{t.name, editor_.pressed_by_agent(), 0};
+                if (r.submitted) pressed_ = Request{t.name, by_agent(), 0};
                 if (!r.changed || r.value == text) break;
                 if (!json) {
                     write(t, pointer, r.value.empty() ? empty() : std::optional<Json>(r.value));
@@ -1107,7 +1118,7 @@ void ToolForms::apply(Tool& t, const RowChange& change) {
     if (change.op == RowChange::Op::Add) {
         list.push_back(toolform::new_item(change.field->children.front()));
         // What the person typed in the other rows stays theirs; the new row is nobody's yet.
-        if (!editor_.pressed_by_agent()) s.byPerson.insert(change.list + "/" + std::to_string(row));
+        if (!by_agent()) s.byPerson.insert(change.list + "/" + std::to_string(row));
         toolform::set_value(t.form, s.values, change.list, std::move(list));
         t.note.clear();
         return;
@@ -1269,7 +1280,7 @@ void ToolForms::declare_runs(Tool& t) {
                 s.broken.clear();
                 s.picked.clear();
                 t.errors.clear();
-                if (!editor_.pressed_by_agent() && s.values.is_object())
+                if (!by_agent() && s.values.is_object())
                     for (const auto& [key, value] : s.values.items())
                         s.byPerson.insert(toolform::child_pointer(std::string(), key));
                 ui.invalidate();
@@ -1305,7 +1316,7 @@ void ToolForms::declare(const std::string& name) {
         open.icon = toolui::Icon::Lock;
         t.nodes["trust"] = ui.child_id("open");
         // The person's own press: an agent does not ask for trust on its own behalf.
-        if (toolui::button(ui, "open", open).clicked && !editor_.pressed_by_agent() && !editor_.heldCaps_) {
+        if (toolui::button(ui, "open", open).clicked && !by_agent()) {
             editor_.open_settings("trust");
             editor_.trust_check_start(Editor::TrustCheck::Menu);
         }
@@ -1318,6 +1329,11 @@ void ToolForms::declare(const std::string& name) {
     body.layout.paddingX = body.layout.paddingY = toolui::Space::X8;
     body.input.keepsKeyboard = true;
     body.input.shortcutScope = true;
+    body.input.focus = true;  // where a press beside the fields puts the keyboard: Mod+Enter still runs
+    body.role = toolui::Role::Group;
+    body.name = words("Form", "Formulario");
+    t.nodes["form"] = ui.child_id("form");
+    t.typing = false;
     ui.open("form", body);
     if (!t.there) {
         t.nodes["missing"] = ui.child_id("missing");
@@ -1365,7 +1381,11 @@ void ToolForms::declare(const std::string& name) {
     go.enabled = t.loaded && !busy(t);
     go.reason = !t.loaded ? plain(t.reason) : words("It is about to run.", "Está a punto de ejecutarse.");
     t.nodes["run"] = ui.child_id("run");
-    if (toolui::button(ui, "run", go).clicked) pressed_ = Request{t.name, editor_.pressed_by_agent(), 0};
+    if (toolui::button(ui, "run", go).clicked) {
+        // A number still being typed is written when the keyboard leaves it, which the next build sees.
+        if (t.typing) ui.set_focus(t.nodes["form"]);
+        pressed_ = Request{t.name, by_agent(), t.typing ? 1 : 0};
+    }
     if (busy(t)) {
         t.nodes["running"] = ui.child_id("running");
         sentence(ui, "running", words("Running...", "Ejecutando..."));
