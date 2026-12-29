@@ -52,14 +52,14 @@ std::string write_floor() {
     bin.append(reinterpret_cast<const char*>(nrm.data()), normalBytes);
     bin.append(reinterpret_cast<const char*>(indices.data()), indexBytes);
     const std::size_t vertices = pos.size() / 3;
-    const Json views = Json::array(
-        {Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", positionBytes}},
-         Json{{"buffer", 0}, {"byteOffset", positionBytes}, {"byteLength", normalBytes}},
-         Json{{"buffer", 0}, {"byteOffset", positionBytes + normalBytes}, {"byteLength", indexBytes}}});
-    Json accessors = Json::array(
-        {Json{{"bufferView", 0}, {"componentType", 5126}, {"count", vertices}, {"type", "VEC3"}},
-         Json{{"bufferView", 1}, {"componentType", 5126}, {"count", vertices}, {"type", "VEC3"}},
-         Json{{"bufferView", 2}, {"componentType", 5125}, {"count", indices.size()}, {"type", "SCALAR"}}});
+    const Json views =
+        Json::array({Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", positionBytes}},
+                     Json{{"buffer", 0}, {"byteOffset", positionBytes}, {"byteLength", normalBytes}},
+                     Json{{"buffer", 0}, {"byteOffset", positionBytes + normalBytes}, {"byteLength", indexBytes}}});
+    Json accessors =
+        Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", vertices}, {"type", "VEC3"}},
+                     Json{{"bufferView", 1}, {"componentType", 5126}, {"count", vertices}, {"type", "VEC3"}},
+                     Json{{"bufferView", 2}, {"componentType", 5125}, {"count", indices.size()}, {"type", "SCALAR"}}});
     accessors[0]["min"] = {-6.0, -0.01, -6.0};
     accessors[0]["max"] = {6.0, 0.01, 6.0};
     const Json primitive{{"attributes", Json{{"POSITION", 0}, {"NORMAL", 1}}}, {"indices", 2}, {"material", 0}};
@@ -134,8 +134,8 @@ int beyond(const Image& want, const Image& got, int by, bool brighter) {
             int lo = 1000, hi = 0;
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
-                    const int other = luma(want, std::clamp(x + dx, 0, got.width - 1),
-                                           std::clamp(y + dy, 0, got.height - 1));
+                    const int other =
+                        luma(want, std::clamp(x + dx, 0, got.width - 1), std::clamp(y + dy, 0, got.height - 1));
                     lo = std::min(lo, other);
                     hi = std::max(hi, other);
                 }
