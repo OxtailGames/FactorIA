@@ -436,6 +436,22 @@ std::vector<FieldError> check(const Json& input, const Json& args) {
     return out;
 }
 
+void hide_secrets(std::vector<FieldError>& errors, const std::map<std::string, std::string>& secrets) {
+    for (FieldError& e : errors) {
+        if (e.message.starts_with("string is too ")) continue;  // says its lengths alone
+        for (const auto& [pointer, secret] : secrets) {
+            if (secret.empty()) continue;
+            // The message may quote the value, whole, cut or escaped: of the field itself, or of the object it is in.
+            const bool here = e.pointer == pointer;
+            const bool around = pointer.starts_with(e.pointer + "/");
+            if (!here && !around) continue;
+            e.message = here ? "This password is not one the tool takes: see the field's rule in the tool's input."
+                             : "This part is not one the tool takes (its text is not shown: it holds a password).";
+            break;
+        }
+    }
+}
+
 bool typed_at(const std::set<std::string>& byPerson, const std::string& pointer) {
     if (byPerson.contains(pointer)) return true;
     const std::string under = pointer + "/";

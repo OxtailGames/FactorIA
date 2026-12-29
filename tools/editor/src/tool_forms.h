@@ -148,8 +148,7 @@ private:
     std::optional<Request> request_;  // a person's Run, waiting for the screen to say so
     std::vector<RowChange> changes_;
     void record(Tool& t, const CommandResult& r, const Json& values, const std::vector<std::string>& secrets);
-    BackgroundJob<toolform::Shown> format_;  // a result being written out
-    std::string formatting_;                 // of which tool; "": none
+    std::map<std::string, BackgroundJob<toolform::Shown>> formats_;  // results being written out, by tool
     std::uint64_t steps_ = 0;
     EntityChoices entities_;
     std::vector<toolui::DropOption> fileOptions_;

@@ -586,6 +586,29 @@ TEST_CASE("tool forms in the editor: a password is masked, kept for one run and 
     CHECK(r.said("login", "result:0") == "0");  // held for one run only
 }
 
+TEST_CASE("tool forms in the editor: a password its pattern refuses is not quoted in the error") {
+    Rig r({{"login", tool("login", "{ token: { type: 'string', format: 'password', pattern: '^[0-9]+$' } }",
+                          "['read','state']", "return 1;")}});
+    r.open("login");
+    r.type_into("login", "/token", "hunter\"22");
+    r.click("login", "run");
+    CHECK(r.state("login").runs.empty());
+    bool told = false;
+    for (const toolui::Node& n : r.ui().nodes()) {
+        const std::string all = n.name + n.value.dump();
+        CHECK(all.find("hunter") == std::string::npos);
+        told = told || all.find("not one the tool takes") != std::string::npos;
+    }
+    CHECK(told);
+}
+
+TEST_CASE("tool forms in the editor: a file that starts with a byte order mark runs") {
+    Rig r({{"marked", "\xEF\xBB\xBF" + tool("marked", "{}", "['read','state']", "return { n: 7 };")}});
+    r.open("marked");
+    r.click("marked", "run");
+    CHECK(r.said("marked", "result:0") == "7");
+}
+
 TEST_CASE("tool forms in the editor: 200 fields and a result of 6 MB stay light") {
     const std::string many = "Object.fromEntries(Array.from({ length: 200 }, (_, i) => ['f' + i, { type: 'string' }]))";
     Rig r({{"many", tool("many", many, "['read','state']", "return 1;")},

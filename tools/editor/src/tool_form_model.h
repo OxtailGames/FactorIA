@@ -87,6 +87,8 @@ struct FieldError {
 };
 // The call's own check: the schema's defaults filled in, then validate_json.
 std::vector<FieldError> check(const fa::Json& input, const fa::Json& args);
+// Messages that could quote a password (pointer -> what was typed) say what is wrong without it.
+void hide_secrets(std::vector<FieldError>& errors, const std::map<std::string, std::string>& secrets);
 
 // One run, as it is listed under the form. Passwords are never in `values`.
 struct Run {

@@ -145,6 +145,12 @@ std::optional<std::string> script_text(const stdfs::path& root, const std::strin
     return bytes;
 }
 
+// The hash the script system gives the tool it loads from this text: a byte order mark is not part of it.
+std::string loaded_hash(std::string_view text) {
+    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
+    return sha256_hex(text).substr(0, 16);
+}
+
 // Where an error says it happened: {file, line} of its data, else the "(at file:line)" its message ends with.
 void error_place(const Json& data, const std::string& message, std::string& file, int& line, std::string& pointer) {
     if (data.is_object()) {
@@ -188,7 +194,7 @@ bool ToolForms::verified() const {
            stdfs::equivalent(fs::path_from_utf8(at), fs::path_from_utf8(editor_.projectDir_), ec);
 }
 
-bool ToolForms::idle() const { return !scanning_ && !pressed_ && !request_ && formatting_.empty(); }
+bool ToolForms::idle() const { return !scanning_ && !pressed_ && !request_ && formats_.empty(); }
 
 std::string ToolForms::node(std::string_view tool, std::string_view what) const {
     const auto t = tools_.find(tool);
@@ -217,8 +223,8 @@ void ToolForms::scan() {
                 }
                 if (found.files.size() >= kMaxToolFiles) continue;
                 if (const std::optional<std::string> text = script_text(root, path))
-                    found.files.emplace(path, File{sha256_hex(*text).substr(0, 16),
-                                                   script_key(*text, project_imports(root, path, *text, cancel))});
+                    found.files.emplace(
+                        path, File{loaded_hash(*text), script_key(*text, project_imports(root, path, *text, cancel))});
             }
         } catch (const std::exception&) {  // no memory, a folder that went: what was read so far
         }
@@ -231,7 +237,7 @@ std::optional<ToolForms::File> ToolForms::read_now(const std::string& path) cons
     const std::optional<std::string> text = script_text(root, path);
     if (!text) return std::nullopt;
     const std::atomic<bool> never{false};
-    return File{sha256_hex(*text).substr(0, 16), script_key(*text, project_imports(root, path, *text, never))};
+    return File{loaded_hash(*text), script_key(*text, project_imports(root, path, *text, never))};
 }
 
 void ToolForms::take(Scanned found) {
@@ -390,11 +396,15 @@ void ToolForms::frame() {
         scanning_ = false;
         take(job_.take());
     }
-    if (!formatting_.empty() && format_.ready()) {
-        toolform::Shown shown = format_.take();
-        if (const auto t = tools_.find(formatting_); t != tools_.end() && t->second.last)
+    for (auto it = formats_.begin(); it != formats_.end();) {
+        if (!it->second.ready()) {
+            ++it;
+            continue;
+        }
+        toolform::Shown shown = it->second.take();
+        if (const auto t = tools_.find(it->first); t != tools_.end() && t->second.last)
             t->second.last->shown = std::move(shown);
-        formatting_.clear();
+        it = formats_.erase(it);
         editor_.shell_->ui().invalidate();
     }
     const std::uint64_t now = editor_.files_revision() + editor_.projBrowser_.revision + 1;
@@ -446,6 +456,7 @@ std::optional<Json> ToolForms::arguments(Tool& t, bool byAgent) {
     for (const auto& [pointer, secret] : t.secrets)
         if (!byAgent || t.secretsOfAgent.contains(pointer)) toolform::set_value(t.form, args, pointer, secret);
     t.errors = toolform::check(t.input, args);
+    toolform::hide_secrets(t.errors, t.secrets);
     for (const auto& [pointer, text] : s.broken)
         t.errors.push_back({pointer, "This is not JSON yet: fix the text, or empty the box."});
     if (t.errors.empty()) return args;
@@ -527,11 +538,11 @@ void ToolForms::record(Tool& t, const CommandResult& r, const Json& values, cons
     Outcome& out = *t.last;
     out.ok = r.ok;
     t.place.clear();
+    formats_.erase(t.name);  // of the run before
     if (r.ok) {
         Json result = r.result;
         if (result.is_object()) result.erase("toolVersion");  // which file ran: said by the panel already
-        formatting_ = t.name;
-        format_.start("tool result", [result = std::move(result), secrets](const std::atomic<bool>&) {
+        formats_[t.name].start("tool result", [result = std::move(result), secrets](const std::atomic<bool>&) {
             return toolform::show_result(result, secrets);
         });
     } else {
@@ -1202,7 +1213,7 @@ void ToolForms::declare_result(Tool& t) {
         ui.close();
         return;
     }
-    if (formatting_ == t.name) {
+    if (formats_.contains(t.name)) {
         sentence(ui, "reading", words("Reading the result...", "Leyendo el resultado..."), true);
         ui.close();
         return;

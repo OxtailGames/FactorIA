@@ -817,6 +817,7 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
 
 CommandResult Editor::run_as_one_step(const std::string& key, std::uint64_t step, const std::string& name,
                                       const Json& args, bool* wroteFiles) {
+    (void)finish_aside_writes();  // a tool or a window reads what was typed, and does not write under it
     CommandResult r;
     const CommandInfo* info = engine_->commands().info(name);
     const bool mutating = info && !info->readOnly && command_edits_scene(name, args);

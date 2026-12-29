@@ -97,6 +97,8 @@ TEST_CASE("schema: maxLength counts characters and multipleOf takes what a doubl
     CHECK(e[1].pointer == "/cents");
     CHECK(e[1].message.find("not a multiple of 0.01") != std::string::npos);
     CHECK(e[2].pointer == "/even");
+    CHECK(check(R"({"type":"string","minLength":4})", "\"\u00f1\u00f1\"").size() == 1);  // two characters, four bytes
+    CHECK(check(R"({"type":"string","minLength":2})", "\"\u00f1\u00f1\"").empty());
 }
 
 TEST_CASE("schema: anyOf / oneOf") {

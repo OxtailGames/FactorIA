@@ -128,7 +128,7 @@ const Json* resolve_ref(const Ctx& ctx, const Json& schema) {
 void validate_at(Ctx& ctx, const Json& schemaIn, const Json& value, const std::string& ptr,
                  std::vector<SchemaError>& errors);
 
-// The characters (code points) of a UTF-8 text: what "maxLength" counts.
+// The characters (code points) of a UTF-8 text: what "minLength" and "maxLength" count.
 std::size_t code_points(const std::string& s) {
     return static_cast<std::size_t>(
         std::count_if(s.begin(), s.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0u) != 0x80u; }));
@@ -320,7 +320,7 @@ void validate_at(Ctx& ctx, const Json& schemaIn, const Json& value, const std::s
     if (value.is_string()) {
         const std::string& s = value.get_ref<const std::string&>();
         if (auto it = schema.find("minLength");
-            it != schema.end() && it->is_number_unsigned() && s.size() < it->get<std::size_t>())
+            it != schema.end() && it->is_number_unsigned() && code_points(s) < it->get<std::size_t>())
             add(errors, ptr, "string is too short (minimum length " + it->dump() + ")",
                 "Provide at least " + it->dump() + " characters.");
         if (auto it = schema.find("maxLength");
@@ -908,7 +908,7 @@ void cvalidate(VCtx& ctx, const Node& node, const Json& value, const Path* path,
 
     if (value.is_string()) {
         const std::string& s = value.get_ref<const std::string&>();
-        if (b.hasMinLength && s.size() < b.minLength)
+        if (b.hasMinLength && code_points(s) < b.minLength)
             add(errors, path, "string is too short (minimum length " + std::to_string(b.minLength) + ")",
                 "Provide at least " + std::to_string(b.minLength) + " characters.");
         if (b.hasMaxLength && code_points(s) > b.maxLength)
