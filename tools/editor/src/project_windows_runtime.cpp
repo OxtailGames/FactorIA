@@ -234,7 +234,7 @@ struct WindowRuntime::Shared {
     bool running = false;        // a message
     bool runningCommit = false;  // ...which is a "commit"
     bool saidDropped = false;    // the log was told of events not run since the last load
-    std::string path;            // of the file, for that line
+    std::string filePath;        // of the file, for that line
     bool quit = false;
     bool exited = false;
     WindowState state;
@@ -442,8 +442,8 @@ struct WindowRuntime::Shared {
             if (cancel.load() || overTime) break;
             if (JS_ExecutePendingJob(rt, &of) < 0) return take_exception();
         }
-        const auto state = JS_PromiseState(ctx, v.get());
-        if (state == JS_PROMISE_NOT_A_PROMISE && !overTime) return std::nullopt;
+        const auto settled = JS_PromiseState(ctx, v.get());
+        if (settled == JS_PROMISE_NOT_A_PROMISE && !overTime) return std::nullopt;
         if (overTime) {
             WindowFault f;
             f.where = source.path;
@@ -451,11 +451,11 @@ struct WindowRuntime::Shared {
             f.hint = "Look for promises that never stop making more.";
             return f;
         }
-        if (state == JS_PROMISE_REJECTED) {
+        if (settled == JS_PROMISE_REJECTED) {
             JS_Throw(ctx, JS_PromiseResult(ctx, v.get()));
             return take_exception();
         }
-        if (state == JS_PROMISE_PENDING)
+        if (settled == JS_PROMISE_PENDING)
             return WindowFault{source.path, "a function of the window awaits something that never comes",
                                "Commands answer at once: call(name, args) returns the result."};
         v = Val(ctx, JS_PromiseResult(ctx, v.get()));
@@ -942,7 +942,7 @@ struct WindowRuntime::Shared {
     // Under the lock: said once until the window is loaded again.
     void say_dropped(const char* why) {
         if (std::exchange(saidDropped, true)) return;
-        FA_WARN("window", "{}: what was done in the window was not run: {}", path, why);
+        FA_WARN("window", "{}: what was done in the window was not run: {}", filePath, why);
     }
 };
 
@@ -1018,7 +1018,7 @@ void WindowRuntime::reload(WindowSource source, std::shared_ptr<const void> caus
             dropped = true;
     }
     s_->queue.clear();
-    s_->path = source.path;
+    s_->filePath = source.path;
     s_->saidDropped = false;
     if (dropped) s_->say_dropped("its file or its trust changed first");
     Message m;
