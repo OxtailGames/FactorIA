@@ -1,6 +1,6 @@
-// What a project's Inspector control (tools/inspector/<name>.js) and action (tools/actions/<name>.js) say about
-// themselves, read without running the file (docs/EXTENDING_EDITOR.md): the editor knows what a control draws and when
-// an action is offered before any script runs. Nothing here touches the editor or the toolkit.
+// What a project's Inspector control (tools/inspector/<name>.js), action (tools/actions/<name>.js) and scene file
+// (tools/scene/<name>.js) say about themselves, read without running the file (docs/EXTENDING_EDITOR.md): the editor
+// knows what a control draws, when an action is offered and what a scene file is for before any script runs. Nothing here touches the editor or the toolkit.
 #pragma once
 
 #include <optional>
@@ -33,11 +33,22 @@ struct ActionWhen {
     bool of_entities() const { return !all.empty() || !any.empty() || !script.empty(); }
 };
 
+enum class ExtensionKind { Control, Action, Scene };
+
+// `brush` of a scene file. Radius in world units; spacing between dabs as a part of the radius.
+struct SceneBrush {
+    float radius = 1.0f, strength = 1.0f, falloff = 1.0f, spacing = 0.25f;
+    bool surface = false, plane = false, tiles = false;  // what its dabs land on
+};
+
 struct ExtensionHead {
-    // A control.
+    // A scene file: drawn also when what it is for is not selected, and its brush.
+    bool always = false;
+    std::optional<SceneBrush> brush;
+    // A control's and a scene file's.
     std::vector<ControlTarget> targets;
     std::optional<std::vector<std::string>> fields;  // nothing: all of the target's
-    // An action.
+    // An action's and a scene file's.
     Json title;  // a text or {"en", "es"}; null: not said
     std::vector<std::string> where;
     ActionWhen when;
@@ -45,9 +56,9 @@ struct ExtensionHead {
     std::string problem;
 };
 
-// The head of a file of tools/inspector (`control`) or tools/actions. A script a `for` names is checked by the caller
+// The head of a file of tools/inspector, tools/actions or tools/scene. A script a `for` names is checked by the caller
 // (script_exists), which has the project's folder.
-ExtensionHead scan_extension_head(const std::string& source, bool control);
+ExtensionHead scan_extension_head(const std::string& source, ExtensionKind kind);
 
 // What a `for` or `when` names, as the engine writes its mistakes ("... did you mean ...?").
 ControlTarget parse_control_target(std::string_view text, std::string& problem);

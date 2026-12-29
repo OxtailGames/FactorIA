@@ -288,7 +288,9 @@ void ProjectWindows::scan() {
                     if (kind == SourceKind::Window) file.head = scan_window_head(*text);
                     *text = window_module_text(std::move(*text));
                     if (kind != SourceKind::Window) {
-                        head = scan_extension_head(*text, kind == SourceKind::Control);
+                        head = scan_extension_head(*text, kind == SourceKind::Control  ? ExtensionKind::Control
+                                                          : kind == SourceKind::Action ? ExtensionKind::Action
+                                                                                       : ExtensionKind::Scene);
                         file.problem = head.problem;
                         for (const ControlTarget& target : head.targets)
                             if (file.problem.empty() && target.is_script())
