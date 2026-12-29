@@ -1899,6 +1899,51 @@ Image at_rest(Gfx& g, World& w, render::GpuScene& scene, std::size_t budget) {
 
 std::vector<Vec3> stops() { return {{0, 0, 2.2f}, {10, 0.4f, 2.2f}, {5, 0, 12}, {2.5f, 0, 1.6f}, {0, 0, 2.2f}}; }
 
+// A loop that draws on demand, as the editor: the frame a change caused, then frames only while streaming asks for them.
+// The frames it asked for, or -1 when it never stopped asking; `img` is the last picture.
+int drawn_on_demand(Gfx& g, World& w, Image& img) {
+    img = g.render(w);
+    for (int i = 0; i < 1500; ++i) {
+        if (!g.renderer.cluster_streaming_pending()) return i;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        img = g.render(w);
+    }
+    return -1;
+}
+
+std::vector<std::uint8_t> resident_of(const render::GpuScene& scene, const std::vector<std::string>& meshes) {
+    std::vector<std::uint8_t> out;
+    for (const std::string& mesh : meshes) {
+        const std::vector<std::uint8_t> r = scene.cluster_resident(mesh);
+        out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+}
+
+// Drawing on once streaming asks for nothing moves nothing: what the loop on demand left is where a loop that always
+// draws ends.
+void check_at_rest_on_demand(Gfx& g, World& w, render::GpuScene& scene, const std::vector<std::string>& meshes,
+                             std::size_t budget) {
+    Image img;
+    const int asked = drawn_on_demand(g, w, img);
+    MESSAGE("streaming asked for " << asked << " frames");
+    CHECK(asked >= 0);
+    CHECK(asked < 600);
+    const std::vector<std::uint8_t> resident = resident_of(scene, meshes);
+    const render::ClusterStreamStats then = scene.cluster_stream_stats();
+    CHECK(then.bytes <= budget);
+    Image later;
+    for (int i = 0; i < 100; ++i) {
+        later = g.render(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        REQUIRE_FALSE(g.renderer.cluster_streaming_pending());
+    }
+    CHECK(scene.cluster_stream_stats().totalLoads == then.totalLoads);
+    CHECK(scene.cluster_stream_stats().totalEvictions == then.totalEvictions);
+    CHECK(resident_of(scene, meshes) == resident);
+    CHECK(later.rgba == img.rgba);
+}
+
 }  // namespace
 
 TEST_CASE("mesh cluster streaming: a fly-through keeps the budget, holds no hole and comes to rest") {
@@ -1980,6 +2025,61 @@ TEST_CASE("mesh cluster streaming: a fly-through keeps the budget, holds no hole
     MESSAGE("models of " << size.all / 1024 << " KB, roots " << size.roots / 1024 << " KB");
 }
 
+TEST_CASE("mesh cluster streaming: drawing only while it asks for frames ends where drawing on does") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const BudgetBack back{scene};
+    struct ReadBackOn {
+        render::GpuScene& scene;
+        ~ReadBackOn() { scene.set_cluster_read_back(true); }
+    } const readBack{scene};
+    g.renderer.clear_asset_cache();
+    const std::vector<std::string> meshes = a_row("mc_ask", 3);
+    const Sizes size = sizes_of(meshes);
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 2.2f});
+    add_sun(w);
+    for (std::size_t i = 0; i < meshes.size(); ++i) add_mesh(w, meshes[i], {2.5f * float(i), 0, 0});
+    const auto go = [&](Vec3 pos) { w.get<Transform>(cam)->position = pos; };
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(false, 0.3f);
+    const Image whole = frames(g, w, 6);
+    CHECK_FALSE(g.renderer.cluster_streaming_pending());  // nothing clustered
+    g.renderer.set_mesh_clusters(true, 0.3f);
+
+    // All that is asked for fits; then not all of it, a third of the finer pages; then hardly any of them.
+    const std::size_t tight = size.roots + (size.all - size.roots) / 3;
+    const std::size_t tiny = size.roots + 4 * render::kClusterSlotBytes;
+    for (const std::size_t budget : {std::size_t(render::kClusterBudgetBytes), tight, tiny}) {
+        CAPTURE(budget);
+        g.renderer.clear_asset_cache();
+        scene.set_cluster_budget(budget);
+        for (const Vec3 stop : {Vec3{0, 0, 2.2f}, Vec3{5, 0, 12}, Vec3{5, 0, 1.6f}}) {
+            CAPTURE(stop.x);
+            CAPTURE(stop.z);
+            go(stop);
+            check_at_rest_on_demand(g, w, scene, meshes, budget);
+            CHECK(scene.cluster_models() == meshes.size());
+        }
+    }
+    // Every page the view asks for is there: the picture of the whole mesh, but for the error allowed.
+    scene.set_cluster_budget(render::kClusterBudgetBytes);
+    go({0, 0, 2.2f});
+    Image img;
+    CHECK(drawn_on_demand(g, w, img) >= 0);
+    CHECK(scene.cluster_stream_stats().missingPages == 0);
+    CHECK(holes(whole, img) == 0);
+
+    // A device that cannot read a buffer back: every page the budget holds, and then nothing.
+    g.renderer.clear_asset_cache();
+    scene.set_cluster_read_back(false);
+    scene.set_cluster_budget(tight);
+    check_at_rest_on_demand(g, w, scene, meshes, tight);
+}
+
 TEST_CASE("mesh cluster streaming: a capture is the same whatever was loaded before it, with two cameras") {
     Gfx& g = gfx();
     REQUIRE_MESSAGE(g.ok, g.error);
@@ -2003,13 +2103,20 @@ TEST_CASE("mesh cluster streaming: a capture is the same whatever was loaded bef
         w.get<Transform>(second)->position = b;
     };
     // The picture after `history`: a list of places the cameras were before.
-    const auto taken = [&](const std::vector<std::pair<Vec3, Vec3>>& history, std::vector<std::uint8_t>& resident) {
+    const auto taken = [&](const std::vector<std::pair<Vec3, Vec3>>& history, std::vector<std::uint8_t>& resident,
+                           bool everything = false) {
         g.renderer.clear_asset_cache();
-        scene.set_cluster_budget(budget);
+        scene.set_cluster_budget(everything ? render::kClusterBudgetBytes : budget);
         look({0, 0, 2}, {5, 0, 1.7f});
         g.renderer.set_gpu_driven(true);
         g.renderer.set_mesh_clusters(true, 0.3f);
         settle(g, w);
+        if (everything) {  // every page the capture's view asks for, then the budget lowered around them
+            look({1, 0.2f, 2}, {4, 0, 1.6f});
+            frames(g, w, 2);
+            served(g, w);
+            scene.set_cluster_budget(budget);
+        }
         for (const auto& [a, b] : history) {
             look(a, b);
             for (int i = 0; i < 40; ++i) {
@@ -2029,15 +2136,18 @@ TEST_CASE("mesh cluster streaming: a capture is the same whatever was loaded bef
         CHECK(scene.cluster_stream_stats().bytes <= budget);
         return img;
     };
-    std::vector<std::uint8_t> a, b, c;
+    std::vector<std::uint8_t> a, b, c, d;
     const Image one = taken({}, a);
     const Image two = taken({{{5, 0, 1.3f}, {0, 0, 1.3f}}}, b);
     const Image three = taken({{{2.5f, 0, 1.2f}, {2.5f, 0, 8}}, {{0, 0, 14}, {5, 0, 14}}}, c);
+    const Image four = taken({}, d, true);
     CHECK(covered(one) > one.width * one.height / 20);
     CHECK(a == b);
     CHECK(a == c);
+    CHECK(a == d);
     CHECK(one.rgba == two.rgba);
     CHECK(one.rgba == three.rgba);
+    CHECK(one.rgba == four.rgba);
 }
 
 TEST_CASE("mesh cluster streaming: a damaged page leaves the model at the last good level, and says so once") {
@@ -2063,14 +2173,22 @@ TEST_CASE("mesh cluster streaming: a damaged page leaves the model at the last g
     clustered(g, w);
     std::vector<std::uint8_t> bytes = fs::read_bytes(t.file).value();
     bytes[bytes.size() - 9] ^= 0x40;
+    // As a disk loses a bit: the file's time stays.
+    std::error_code ec;
+    const std::filesystem::file_time_type made = std::filesystem::last_write_time(fs::resolve(t.file), ec);
+    REQUIRE_FALSE(ec);
     REQUIRE(fs::write_bytes(t.file, bytes.data(), bytes.size()).ok());
+    std::filesystem::last_write_time(fs::resolve(t.file), made, ec);
+    REQUIRE_FALSE(ec);
     clear_recent_logs();
     w.get<Transform>(cam)->position = {0, 0, 3};
     g.renderer.set_mesh_clusters(true, 0.01f);
     frames(g, w, 2);
     served(g, w);
     const Image got = frames(g, w, 6);
-    frames(g, w, 20);
+    frames(g, w, 40);  // past the next time the models are looked over
+    Image rest;
+    CHECK(drawn_on_demand(g, w, rest) >= 0);
     render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
     const std::vector<std::uint8_t> resident = scene.cluster_resident(mesh);
     REQUIRE(resident.size() == t.pages.size());
@@ -2088,6 +2206,13 @@ TEST_CASE("mesh cluster streaming: a damaged page leaves the model at the last g
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     CHECK(scene.cluster_stream_stats().totalLoads == loads);
+    // The file made again: what was damaged is read anew.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // past a file time's grain
+    bytes[bytes.size() - 9] ^= 0x40;
+    REQUIRE(fs::write_bytes(t.file, bytes.data(), bytes.size()).ok());
+    frames(g, w, 40);
+    CHECK(drawn_on_demand(g, w, rest) >= 0);
+    CHECK(scene.cluster_resident(mesh).back() == 1);
 }
 
 TEST_CASE("mesh cluster streaming: off takes no memory, and models come and go while their pages load") {

@@ -120,7 +120,11 @@ compute passes), `renderer_gpu_scene.cpp` (which instances, which lists), `shade
 worker, reads its header and tables and decodes its root pages. Every model lies in one storage buffer, the *pool*: slots
 of 32 KB (`kClusterSlotBytes`), a model's tables in a run of slots and each page of its file cut into as many slots as it
 needs (a cluster is never split). The pool starts at 16 MB, doubles as it is needed and never passes
-`render.meshClusterBudget` (512 MB unwritten, 256 MB on Android and iOS), the largest storage buffer of the device or 2 GB.
+`render.meshClusterBudget` (512 MB unwritten, 256 MB on Android and iOS), the largest storage buffer a shader of the
+device sees (Vulkan's `maxStorageBufferRange`, OpenGL's `GL_MAX_SHADER_STORAGE_BLOCK_SIZE`, 128 MB on many phones) or
+2 GB. That bounds the pool, not the peak: while it grows or is compacted the old and the new buffer live together (up to
+twice the budget for that frame), and what goes to the GPU passes through staging buffers (at most a few MB while the
+game runs, up to 32 MB a copy in a capture, released once recorded).
 The tables are words: header, parts, levels, root clusters, 12 words a cluster (sorted by level, stable in file order),
 7 a group. A vertex is 3 floats of position, the normal and the tangent in an octahedral word each, 2 floats of UV and an
 RGBA8 colour. The second UV set is not uploaded: the GPU-driven path takes no material that reads it. The bounds and the
@@ -165,10 +169,11 @@ shadow view's is 2048 less), one word a page of the file, `atomicMax` over the v
 It is read back without a wait. A want lasts `kClusterWantKeep` (30) updates, and a page is wanted at least as much as
 every page that hangs from it.
 
-**Loading.** Each update takes what the jobs have read, at most `kClusterUploadBytes` (2 MB) to the GPU, and submits the
-most wanted pages that are missing, the coarser of two alike first, at most `kClusterPagesInFlight` (16) at a time. A job
-reads one page (`fs::read_range`), checks its hash and turns it into words; the main thread copies. A page that fails the
-check marks its model: it keeps what it has, asks for nothing more and says so once.
+**Loading.** An update copies at most `kClusterUploadBytes` (1 MB) to the GPU, tables and roots first and then what the
+jobs have read, and submits the most wanted pages that are missing, the coarser of two alike first: at most
+`kClusterReadsPerUpdate` (4) a frame and `kClusterPagesInFlight` (16) at a time. A job reads one page (`fs::read_range`),
+checks its hash and turns it into words; the main thread copies. A page that fails the check marks its model: it keeps
+what it has, asks for nothing more and says so once. When the file's time changes the model is read anew.
 
 **Leaving.** A page leaves only for one wanted more than `kClusterWantMargin` (600, half as much again on screen) above
 it, so a still camera reaches a point where nothing moves. The least wanted page from which no resident page hangs goes
@@ -177,9 +182,16 @@ was freed is not written again while a frame in flight may read it. A lowered bu
 pool, the models drawn last first.
 
 **Captures.** A capture (and `play.snapshot`) draws until the roots are up (`clusters_loading`), then repeats: draw, read
-the wants at once, load every page they ask for, until a round loads none (64 rounds at most). When a view does not fit
-the budget, every page but the roots leaves first and the most wanted ones are loaded, so the picture does not depend on
-what was resident before.
+the wants at once, load the pages they ask for (`kClusterCaptureBytes`, 32 MB, a round), until a round loads none (64
+rounds at most). When a view does not fit the budget, the models no view draws and every page but the roots leave, the
+wants are read again from the roots and the most wanted pages are loaded, so the picture does not depend on what was
+resident before.
+
+**Loops that draw on demand.** `Renderer::cluster_streaming_pending` says whether another frame would move streaming on
+with nothing else changed: pages being read or waiting to go up, wants that have changed and are not served, a cut whose
+wants have not been read back, slots that frames in flight still hold, and, for `kClusterSettleUpdates` (40) after a
+change, pages left out for the budget (older wants lower or run out). It turns false at the fixed point. The editor asks
+for frames while it is true.
 
 **Devices.** A device that cannot read a buffer back without waiting wants every page. A scene with virtual shadow maps
 or ray tracing keeps the CPU path and draws nothing as clusters, so no cached shadow page holds them.

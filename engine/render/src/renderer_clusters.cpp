@@ -319,6 +319,11 @@ void ClusterPasses::give(const std::vector<Wants>& layout, const std::vector<std
     }
 }
 
+bool ClusterPasses::unread() const {
+    if (!canRead_ || changes_ > kReadPatience || waits_ > kReadPatience) return false;
+    return takenStamp_ != stamp_ || (rescaled_ && rescales_ <= kReadPatience);
+}
+
 void ClusterPasses::read_wants_now(Gpu& gpu, const WantSink& wants) const {
     if (wants_.empty()) return;
     std::vector<std::uint8_t> bytes;
@@ -326,7 +331,7 @@ void ClusterPasses::read_wants_now(Gpu& gpu, const WantSink& wants) const {
 }
 
 void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView,
-                              const WantSink& wants) {
+                              const WantSink& wants, std::uint64_t stamp, bool canRead) {
     gpu::Device& device = gpu.device();
     std::vector<std::uint8_t> bytes;
     if (reading_ && device.poll_buffer_read(ticket_, bytes, false)) {
@@ -360,16 +365,28 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
             }
         }
         counts_ = c;
+        const float scale = errorScale_;
         errorScale_ = next_error_scale(errorScale_, fills);
+        rescaled_ = errorScale_ != scale;
+        rescales_ += rescaled_ ? 1u : 0u;
         give(readWants_, bytes, wants);
+        if (settles_) takenStamp_ = askedStamp_;
     }
+    const bool same = stamp == stamp_;
+    if (!same) rescales_ = 0;
+    changes_ = same ? 0u : changes_ + 1;
+    waits_ = same && takenStamp_ != stamp_ ? waits_ + 1 : 0u;
+    stamp_ = stamp;
+    canRead_ = canRead;
     const bool steady = laidOut_ == readAt_;
     readAt_ = laidOut_;
-    if (reading_ || !steady || cuts.empty() || !device.async_read_supported()) return;
+    if (reading_ || !steady || cuts.empty() || !canRead) return;
     auto ticket = device.request_buffer_read(ctrl_.buffer, 0, ctrlWords_ * 4);
     if (!ticket) return;
     ticket_ = ticket.value();
     reading_ = true;
+    askedStamp_ = stamp;
+    settles_ = same;
     readMainView_ = mainView;
     readWants_ = wants_;
     read_.clear();
@@ -393,6 +410,7 @@ void ClusterPasses::destroy(Gpu& gpu) {
     laidOut_.clear();
     readAt_.clear();
     reading_ = false;
+    stamp_ = askedStamp_ = takenStamp_ = 0;
     for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_}) {
         if (s->view.id) device.destroy_view(s->view);
         if (s->buffer.id) device.destroy_buffer(s->buffer);

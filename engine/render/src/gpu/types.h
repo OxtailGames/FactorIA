@@ -464,8 +464,9 @@ struct Limits {
     int glMaxCombinedTextureImageUnits = 0;     // GL only
     int d3d11MaxUnorderedAccessViews = 0;       // D3D11 only
     int vkMinUniformBufferOffsetAlignment = 0;  // Vulkan only
-    // The most bytes a shader sees of one storage buffer (Vulkan's maxStorageBufferRange, 128 MiB on some GPUs: a view past it is cut and the
-    // shader reads zeros beyond). 0 = no limit the engine knows of (the other backends).
+    // The most bytes a shader sees of one storage buffer (Vulkan's maxStorageBufferRange and GL's
+    // GL_MAX_SHADER_STORAGE_BLOCK_SIZE, 128 MiB on some GPUs: a view past it is cut and the shader reads zeros beyond).
+    // 0 = no limit the engine knows of (the other backends).
     std::uint64_t maxStorageBufferRange = 0;
     // The most draws of one CommandList::draw_indexed_indirect (kMaxDrawIndirectCount); 0 without Features::drawIndirect.
     int maxDrawIndirectCount = 0;

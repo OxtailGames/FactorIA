@@ -87,6 +87,10 @@ struct ClusterStore::Entry {
     std::int64_t fileTime = -1;
     bool watched = false;                   // no model came of the file: asked again when it changes
     std::uint32_t wanted = 0, missing = 0;  // pages the views ask for past the roots, as of the last stream()
+    // priorities(): the last answer, good until `priorityUntil` unless a want changed (`stale`).
+    std::vector<std::uint16_t> priority;
+    std::uint64_t priorityUntil = 0;
+    bool stale = true;
 };
 
 // A page of a model being read by a job.
@@ -239,8 +243,25 @@ void ClusterStore::flush() {
         }
         e.dirty.clear();
     }
-    if (!segments_.empty() && (!copy_ || !(*copy_)(staged_.data(), staged_.size(), pool_->buffer, segments_)))
-        lost_ = true;
+    // In copies of kClusterCaptureBytes at most, which is what bounds the staging buffer of one.
+    std::vector<ClusterSegment> piece;
+    std::size_t start = 0, bytes = 0;  // of `staged_`, where the segments lie one after another
+    const auto send = [&] {
+        if (piece.empty()) return;
+        if (!copy_ || !(*copy_)(staged_.data() + start, bytes, pool_->buffer, piece)) lost_ = true;
+        start += bytes;
+        bytes = 0;
+        piece.clear();
+    };
+    for (const ClusterSegment& segment : segments_)
+        for (std::size_t done = 0; done < segment.size;) {
+            const std::size_t n = std::min(segment.size - done, kClusterCaptureBytes - bytes);
+            piece.push_back({bytes, segment.dst + done, n});
+            bytes += n;
+            done += n;
+            if (bytes == kClusterCaptureBytes) send();
+        }
+    send();
     staged_.clear();
     segments_.clear();
 }
@@ -263,6 +284,8 @@ void ClusterStore::drop(Entry& e) {
     e.reading.clear();
     e.want.clear();
     e.wantTick.clear();
+    e.priority.clear();
+    e.stale = true;
     std::erase_if(loads_, [&](const auto& l) { return l->serial == e.serial; });
     e.serial = 0;
     if (e.model) {
@@ -281,6 +304,7 @@ void ClusterStore::reset(Gpu* gpu) {
     staged_.clear();
     segments_.clear();
     lost_ = false;
+    blocked_ = aging_ = unserved_ = false;
     if (gpu) destroy_pool_buffer(*gpu, pool_->buffer, pool_->view);
     *pool_ = {};
     ++epoch_;
@@ -295,13 +319,23 @@ void ClusterStore::sweep(Gpu& gpu, const std::vector<std::string_view>& used) {
         if (slot->placed && build_ - slot->used >= kClusterInFlightBuilds) idle += slot->need;
     const std::uint32_t held = pool_->used - std::min(pool_->used, idle);
     const std::uint32_t slots = budget_slots(gpu);
+    // All that the models nobody draws hold, and what left them already and is still in flight.
+    std::uint64_t gone = pool_->retiring.size();
+    for (const auto& [key, slot] : entries_) {
+        if (!slot->placed || slot->used >= build_) continue;
+        gone += slots_of(slot->words);
+        for (const auto& page : slot->pageSlots) gone += page.size();
+    }
+    aging_ = false;
     for (auto it = entries_.begin(); it != entries_.end();) {
         Entry& e = *it->second;
         bool leaves = build_ - e.used > kClusterKeepBuilds;
         // Nothing is read for these two: they are asked again as soon as the answer can be another one.
         leaves = leaves || (e.state == Entry::State::NoRoom && std::uint64_t(held) + e.need <= slots);
-        leaves = leaves || (e.watched && build_ % 30 == 0 && fs::modified_time(e.file) != e.fileTime);
+        leaves = leaves || ((e.watched || e.damaged) && build_ % 30 == 0 && fs::modified_time(e.file) != e.fileTime);
         if (!leaves) {
+            aging_ = aging_ || (e.state == Entry::State::NoRoom && e.used == build_ &&
+                                std::uint64_t(pool_->used) - std::min<std::uint64_t>(pool_->used, gone) + e.need <= slots);
             ++it;
             continue;
         }
@@ -451,6 +485,7 @@ bool ClusterStore::place(Gpu& gpu, const std::string& key, Entry& e) {
                     "memory, or larger than the device allows)",
                     key, (std::size_t(to) * kClusterSlotBytes) >> 20);
             e.loaded.reset();
+            e.state = Entry::State::None;
             return false;
         }
     }
@@ -470,6 +505,7 @@ bool ClusterStore::place(Gpu& gpu, const std::string& key, Entry& e) {
     e.reading.assign(pages, 0);
     e.want.assign(pages, 0);
     e.wantTick.assign(pages, 0);
+    e.stale = true;
     e.serial = ++serial_;
     e.words = tables.words;
     usable_groups(tables, e.resident, e.usable);
@@ -555,6 +591,14 @@ bool ClusterStore::loading() const {
     });
 }
 
+bool ClusterStore::busy() const {
+    if (!drawn()) return false;  // no camera drew the last build: a frame like it moves nothing on
+    // Wants arrive after the frame's stream(): the next one serves them.
+    if (unserved_ || !loads_.empty() || blocked_ || aging_) return true;
+    if (refused_ && tick_ - stirred_ <= kClusterSettleUpdates) return true;
+    return loading();
+}
+
 std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset& mesh, const ImportLimits& limits) {
     (void)gpu;
     if (mesh.placeholder) return nullptr;
@@ -622,14 +666,20 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
     return nullptr;
 }
 
-std::vector<std::uint16_t> ClusterStore::priorities(const Entry& e) const {
+const std::vector<std::uint16_t>& ClusterStore::priorities(Entry& e) const {
+    if (!e.stale && tick_ <= e.priorityUntil) return e.priority;
     const ClusterTables& t = e.loaded->tables;
-    std::vector<std::uint16_t> out(t.pages.size(), 0);
+    std::vector<std::uint16_t>& out = e.priority;
+    out.assign(t.pages.size(), 0);
+    e.stale = false;
+    e.priorityUntil = ~std::uint64_t(0);
     for (std::size_t p = 0; p < out.size(); ++p) {
-        if (!streaming_)
+        if (!streaming_) {
             out[p] = 1;
-        else if (e.want[p] && tick_ - e.wantTick[p] <= kClusterWantKeep)
+        } else if (e.want[p] && tick_ - e.wantTick[p] <= kClusterWantKeep) {
             out[p] = e.want[p];
+            e.priorityUntil = std::min(e.priorityUntil, e.wantTick[p] + kClusterWantKeep);
+        }
     }
     // A page is no use without the pages above it: they are wanted at least as much. A page holds groups of more than one
     // level, so the pass is repeated until nothing rises.
@@ -650,7 +700,16 @@ std::vector<std::uint16_t> ClusterStore::priorities(const Entry& e) const {
 }
 
 void ClusterStore::clear_wants() {
-    for (auto& [key, slot] : entries_) std::fill(slot->want.begin(), slot->want.end(), std::uint16_t(0));
+    for (auto& [key, slot] : entries_) {
+        std::fill(slot->want.begin(), slot->want.end(), std::uint16_t(0));
+        slot->stale = true;
+    }
+}
+
+void ClusterStore::set_streaming(bool on) {
+    if (on == streaming_) return;
+    streaming_ = on;
+    for (auto& [key, slot] : entries_) slot->stale = true;
 }
 
 void ClusterStore::take_wants(std::uint64_t serial, std::span<const std::uint32_t> wants, bool now) {
@@ -662,6 +721,10 @@ void ClusterStore::take_wants(std::uint64_t serial, std::span<const std::uint32_
             const std::uint16_t v = std::uint16_t(std::min<std::uint32_t>(wants[p], 0xffffu));
             // Another view's lower want does not lower one that is fresh.
             if (v && (v >= e.want[p] || tick_ - e.wantTick[p] > 8)) {
+                const bool fresh = tick_ - e.wantTick[p] <= kClusterWantKeep;
+                if (!fresh || v != e.want[p]) e.stale = true;
+                // More of a page that is not there: the next stream() has something to do.
+                if ((!fresh || v > e.want[p]) && !e.resident[p]) unserved_ = true;
                 e.want[p] = v;
                 e.wantTick[p] = tick_;
             }
@@ -730,7 +793,7 @@ void ClusterStore::evict(std::uint32_t below, const std::function<bool()>& enoug
     for (auto& [key, slot] : entries_) {
         Entry& e = *slot;
         if (e.state != Entry::State::Ready) continue;
-        const std::vector<std::uint16_t> wanted = priorities(e);
+        const std::vector<std::uint16_t>& wanted = priorities(e);
         Model m{&e, std::vector<std::uint32_t>(e.resident.size(), 0)};
         for (std::uint32_t p = 0; p < e.resident.size(); ++p)
             if (e.resident[p]) count(m, p, 1u);
@@ -768,15 +831,15 @@ std::uint32_t ClusterStore::reserved() const {
     return n;
 }
 
-void ClusterStore::stream(Gpu& gpu) {
+void ClusterStore::stream(Gpu& gpu, std::size_t room) {
     refused_ = 0;
+    unserved_ = false;
     const auto owner = [this](std::uint64_t serial) -> std::pair<const std::string*, Entry*> {
         for (auto& [key, slot] : entries_)
             if (slot->serial == serial) return {&key, slot.get()};
         return {nullptr, nullptr};
     };
     // What the jobs read, in the order it was asked for.
-    std::size_t room = kClusterUploadBytes;
     for (auto it = loads_.begin(); it != loads_.end() && room;) {
         PageLoad& load = **it;
         if (!load.handle.done()) {
@@ -809,7 +872,7 @@ void ClusterStore::stream(Gpu& gpu) {
     for (auto& [key, slot] : entries_) {
         Entry& e = *slot;
         if (e.state != Entry::State::Ready || e.damaged || e.used < build_) continue;
-        const std::vector<std::uint16_t> priority = priorities(e);
+        const std::vector<std::uint16_t>& priority = priorities(e);
         e.wanted = e.missing = 0;
         for (std::uint32_t p = 0; p < e.resident.size(); ++p) {
             if (p >= e.loaded->tables.residentPages && priority[p]) {
@@ -824,7 +887,9 @@ void ClusterStore::stream(Gpu& gpu) {
         return a.priority != b.priority ? a.priority > b.priority : a.page < b.page;
     });
     const std::uint32_t slots = budget_slots(gpu);
-    for (std::size_t i = 0; i < wanted.size() && loads_.size() < kClusterPagesInFlight; ++i) {
+    std::size_t asked = 0;
+    for (std::size_t i = 0;
+         i < wanted.size() && loads_.size() < kClusterPagesInFlight && asked < kClusterReadsPerUpdate; ++i, ++asked) {
         const Wanted& w = wanted[i];
         const std::uint32_t need = std::uint32_t(w.entry->loaded->tables.page_slots(w.page));
         const std::uint32_t held = reserved();
@@ -839,7 +904,10 @@ void ClusterStore::stream(Gpu& gpu) {
             };
             // Only for a page wanted clearly more than the one that leaves.
             if (streaming_) evict(w.priority > kClusterWantMargin ? w.priority - kClusterWantMargin : 1, coming);
-            if (!coming()) refused_ = std::uint32_t(wanted.size() - i);
+            if (coming())
+                blocked_ = true;
+            else
+                refused_ = std::uint32_t(wanted.size() - i);
             break;  // the frames in flight have to end, or nothing else may leave
         }
         auto load = std::make_unique<PageLoad>();
@@ -902,17 +970,33 @@ std::uint32_t ClusterStore::complete(Gpu& gpu, const ClusterCopy& copy) {
         release();
         if (!fit(list)) {
             pressed_ = true;
+            const std::uint64_t before = changes();
+            // What models nobody draws hold depends on what was drawn before: they go too.
+            for (auto& [key, slot] : entries_) {
+                Entry& e = *slot;
+                if (!e.placed || e.used >= build_) continue;
+                drop(e);
+                e.identity = nullptr;  // find() reads it again
+                e.state = Entry::State::None;
+            }
             evict(0x10000, [] { return false; });
             release();
-            list = missing();
+            // The list was read with those pages there, which shows finer levels than the roots do: the caller draws
+            // again and the wants are read anew, the same ones whatever was resident.
+            if (changes() != before) {
+                flush();
+                copy_ = nullptr;
+                return std::uint32_t(changes() - before);
+            }
         }
     }
-    // What fits, the most wanted first, read at once.
+    // What fits, the most wanted first, read at once: kClusterCaptureBytes a round.
     std::vector<std::pair<Wanted, std::unique_ptr<PageLoad>>> reads;
     std::uint64_t taken = pool_->used;
     for (const Wanted& w : list) {
         const std::uint32_t need = std::uint32_t(w.entry->loaded->tables.page_slots(w.page));
         if (taken + need > slots) continue;
+        if ((taken - pool_->used) * kClusterSlotBytes >= kClusterCaptureBytes) break;  // the rest in the next round
         taken += need;
         auto load = std::make_unique<PageLoad>();
         load->handle = jobs::submit("mesh-clusters-page", [out = load->data, source = w.entry->loaded, page = w.page] {
@@ -967,6 +1051,8 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
     frame_ = frameSerial;
     updated_ = build_;
     ++tick_;
+    blocked_ = false;
+    const std::uint64_t before = changes();
     pool_->release(tick_);
     loaded_[tick_ % kClusterStatsUpdates] = 0;
     evicted_[tick_ % kClusterStatsUpdates] = 0;
@@ -976,7 +1062,7 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
         evict(0x10000, [&] { return pool_->used <= slots; });
         (void)compact(gpu, slots);
     }
-    std::size_t room = kClusterUploadBytes;
+    std::size_t room = kClusterUploadBytes;  // of this frame: tables and roots first, then pages
     for (auto& [key, slot] : entries_) {
         Entry& e = *slot;
         if (e.state == Entry::State::Loading && e.handle.done()) {
@@ -1030,7 +1116,8 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
         FA_INFO("render", "render.meshClusters: {} is on the GPU: {} clusters, {} MB resident ({} pages in its file)",
                 key, e.model->clusters, (std::size_t(e.need) * kClusterSlotBytes) >> 20, e.model->pages);
     }
-    if (!capturing_) stream(gpu);
+    if (!capturing_) stream(gpu, room);
+    if (changes() != before) stir();
     flush();
     copy_ = nullptr;
     if (lost_) {

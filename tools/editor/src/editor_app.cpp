@@ -1555,6 +1555,11 @@ FrameRequest Editor::needs_frame() {
         a.held = any_input_held();
     }
     a.job = running_job();
+    // Mesh cluster streaming moves on a frame at a time: pages go up, and what the next ones are is read back.
+    if (const Renderer* r = engine_ ? engine_->renderer() : nullptr; r && r->cluster_streaming_pending()) {
+        a.waiting = true;
+        a.waitingFor = "mesh clusters";
+    }
     const jobs::Info pool = jobs::info();  // imports, bakes, streaming: their results arrive on a frame
     if (pool.mainTasksQueued > 0) {
         a.waiting = true;

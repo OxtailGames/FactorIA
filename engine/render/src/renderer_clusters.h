@@ -99,8 +99,16 @@ public:
              std::size_t end, const ClusterCutCamera& camera, const Input& in);
     // What the kernels wrote for one model: a priority a page of its cluster file (ClusterStore::take_wants).
     using WantSink = std::function<void(std::uint64_t serial, std::span<const std::uint32_t> wants)>;
-    // Asks for the counters and the wants of this frame (after the last run) and takes those of an earlier one.
-    void read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView, const WantSink& wants);
+    // Asks for the counters and the wants of this frame (after the last run) and takes those of an earlier one. `stamp`
+    // is of everything the cuts are made from; `canRead` false: nothing is read back.
+    void read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView, const WantSink& wants,
+                   std::uint64_t stamp, bool canRead);
+    std::uint64_t stamp() const { return stamp_; }
+    // Whether another frame like the last one would read something new: the wants of the cuts as they are now are not in,
+    // or the last ones changed the error the lists need. Bounded: a cut that changes in every frame, a read that never
+    // ends and a list that keeps overflowing and fitting all stop counting.
+    bool unread() const;
+    bool restless() const { return changes_ > kReadPatience; }  // the stamp has changed in every frame for long
     // The wants of the last run, waiting for the GPU (a capture).
     void read_wants_now(Gpu& gpu, const WantSink& wants) const;
     void destroy(Gpu& gpu);
@@ -151,6 +159,13 @@ private:
     ClusterCounts counts_;
     float errorScale_ = 1;
     std::uint32_t listCap_ = kClusterListCap;
+    // unread(): the stamp of the last read_back, of the read in flight and of the last one taken that was asked for in a
+    // second frame alike; the frames in a row the stamp changed, or stayed with nothing taken, and the changes of
+    // errorScale_ under one stamp.
+    static constexpr std::uint32_t kReadPatience = 240;
+    std::uint64_t stamp_ = 0, askedStamp_ = 0, takenStamp_ = 0;
+    std::uint32_t changes_ = 0, waits_ = 0, rescales_ = 0;
+    bool settles_ = false, rescaled_ = false, canRead_ = false;
 };
 
 // The bindings of a draw of mesh clusters: no vertex buffers, the shared indices and the buffers of the cut. `prevs`: its

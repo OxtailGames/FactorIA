@@ -32,12 +32,16 @@ std::size_t cluster_budget_bytes(int mb);
 // The builds a model nobody draws stays on the GPU: an instance drawn apart for a moment (a flash, a hover) does not read
 // it again. When the budget is short it leaves after the builds whose frames may still be in flight.
 inline constexpr std::uint64_t kClusterKeepBuilds = 120, kClusterInFlightBuilds = 3;
-// What is copied to the GPU in one frame, and the pages of the cluster files being read at a time: what the main thread
-// pays for streaming in a frame is the copy of this much at most.
-inline constexpr std::size_t kClusterUploadBytes = std::size_t(2) << 20;
-inline constexpr std::size_t kClusterPagesInFlight = 16;
+// What streaming copies to the GPU in one frame (tables, roots and pages, together) and in one round of a capture, the
+// pages of the cluster files being read at a time and how many of them one frame asks for: what bounds the main thread's
+// share of a frame, and the staging memory.
+inline constexpr std::size_t kClusterUploadBytes = std::size_t(1) << 20, kClusterCaptureBytes = std::size_t(32) << 20;
+inline constexpr std::size_t kClusterPagesInFlight = 16, kClusterReadsPerUpdate = 4;
 // The updates a page stays wanted after the last view that asked for it (read back a few frames late).
 inline constexpr std::uint64_t kClusterWantKeep = 30;
+// The updates after a change in which a page left out for the budget may still find room, as older wants are lowered
+// (after 8 updates) or run out (after kClusterWantKeep).
+inline constexpr std::uint64_t kClusterSettleUpdates = kClusterWantKeep + 10;
 // A resident page leaves for another one only when the other is wanted this much more (priorities are 1024 times the
 // base 2 logarithm of the error on screen over the error allowed): 600 is half as much again.
 inline constexpr std::uint32_t kClusterWantMargin = 600;
@@ -100,7 +104,13 @@ public:
     void set_budget(std::size_t bytes) { budget_ = bytes; }
     std::size_t budget() const { return budget_; }
     // Off (a device that cannot read a buffer back without waiting): every page is wanted, as far as the budget goes.
-    void set_streaming(bool on) { streaming_ = on; }
+    void set_streaming(bool on);
+    // Whether another frame would move streaming on without anything else changing; false once it is at rest, also when
+    // the budget is too small for the view. Only what the last frame drew counts.
+    bool busy() const;
+    bool drawn() const { return updated_ == build_; }  // by a camera, at the last build
+    void stir() { stirred_ = tick_; }                  // a view's cut changed: see kClusterSettleUpdates
+    std::uint64_t changes() const { return totalLoads_ + totalEvictions_ + epoch_; }  // of what is resident
     // What the kernels wrote for the model of placement `serial`: a priority a file page, 0 none. They add to those of the
     // other views. During a capture only those it read itself (`now`) count, after clear_wants().
     void take_wants(std::uint64_t serial, std::span<const std::uint32_t> wants, bool now);
@@ -131,8 +141,9 @@ private:
     // Queues `bytes` of `data` for the pool at `offset`; flush() sends what is queued and the table words that changed.
     void queue(const void* data, std::size_t bytes, std::size_t offset);
     void flush();
-    // The priority of each page of `e` as of now: the wants that are fresh, passed up to the pages they depend on.
-    std::vector<std::uint16_t> priorities(const Entry& e) const;
+    // The priority of each page of `e` as of now: the wants that are fresh, passed up to the pages they depend on. Made
+    // again only when a want changes or runs out.
+    const std::vector<std::uint16_t>& priorities(Entry& e) const;
     // Writes which groups can be drawn now into the tables of `e`; what changed goes up with flush().
     void refresh_usable(Entry& e);
     // A page of a model on the GPU into the pool; false when its slots are not free or the copy failed.
@@ -141,8 +152,8 @@ private:
     // Evicts pages that are not roots, the least wanted first, while their priority is under `below` and `enough` says
     // no.
     void evict(std::uint32_t below, const std::function<bool()>& enough);
-    // Takes the pages the jobs read and asks for those wanted next.
-    void stream(Gpu& gpu);
+    // Takes the pages the jobs read, `room` bytes of them at most, and asks for those wanted next.
+    void stream(Gpu& gpu, std::size_t room);
     std::uint32_t reserved() const;  // the slots of the pages being read
     std::uint32_t budget_slots(const Gpu& gpu) const;
     // Makes the pool `slots` long, with the slots in use where they are. False when the buffer cannot be made.
@@ -170,6 +181,10 @@ private:
     std::vector<std::uint32_t> loaded_, evicted_;                  // per update, of the last kClusterStatsUpdates
     std::uint64_t totalLoads_ = 0, totalEvictions_ = 0;
     std::uint32_t refused_ = 0;
+    std::uint64_t stirred_ = 0;  // the tick of the last change of a cut or of what is resident
+    bool blocked_ = false;       // a wanted page waits for slots the frames in flight still hold
+    bool unserved_ = false;      // a want changed since the last stream()
+    bool aging_ = false;         // a model left out fits once those nobody draws are gone
 };
 
 }  // namespace fa::render

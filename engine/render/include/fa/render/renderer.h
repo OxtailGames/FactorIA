@@ -1152,6 +1152,9 @@ public:
     // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
     // drawn whole until then. A capture waits for the jobs and draws again until nothing is left.
     bool clusters_loading() const;
+    // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
+    // demand draws while it is true; it turns false once streaming is at rest.
+    bool cluster_streaming_pending() const;
     void wait_clusters_loaded();
     // The pages of the cluster files stream as the views ask for them. A capture calls begin_cluster_capture, then draws
     // while complete_mesh_clusters loads what the last picture asked for (the pages it loaded; 0: the picture is whole),
