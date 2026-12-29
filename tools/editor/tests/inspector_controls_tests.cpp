@@ -225,8 +225,8 @@ export default {
 };
 )js";
 
-const std::string kRough = "/ctl-dial-MeshRenderer/tree/root/rough";
-const std::string kUp = "/ctl-dial-MeshRenderer/tree/root/up";
+const std::string kDialRough = "/ctl-dial-MeshRenderer/tree/root/rough";
+const std::string kDialUp = "/ctl-dial-MeshRenderer/tree/root/up";
 const std::string kPlainRough = "/c-MeshRenderer/roughness";
 const std::string kPlainMetal = "/c-MeshRenderer/metallic";
 
@@ -238,8 +238,8 @@ TEST_CASE("inspector controls: a control stands for its fields and writes to the
     const float first = rig.mesh("e0").roughness;
     rig.select({"e0", "e1"});
     INFO(rig.said(rig.node("/fault") ? "/fault" : "/c-MeshRenderer/title/header"));
-    REQUIRE(rig.has(kRough));
-    CHECK(rig.said(kRough).find(" mixed e0,e1") != std::string::npos);
+    REQUIRE(rig.has(kDialRough));
+    CHECK(rig.said(kDialRough).find(" mixed e0,e1") != std::string::npos);
     // The fields it names are its own; one of them it puts back where it wants; the rest are as always.
     CHECK_FALSE(rig.has(kPlainRough));
     CHECK_FALSE(rig.has(kPlainMetal));
@@ -247,11 +247,11 @@ TEST_CASE("inspector controls: a control stands for its fields and writes to the
     CHECK(rig.has("/c-MeshRenderer/color"));
 
     std::size_t depth = rig.ed->undo_depth();
-    rig.click(kUp);
+    rig.click(kDialUp);
     CHECK(rig.mesh("e0").roughness == 0.25f);
     CHECK(rig.mesh("e1").roughness == 0.25f);
     CHECK(rig.ed->undo_depth() == depth + 1);
-    CHECK(rig.said(kRough) == "rough 0.25 e0,e1");
+    CHECK(rig.said(kDialRough) == "rough 0.25 e0,e1");
     rig.ed->undo();
     rig.settle();
     CHECK(rig.mesh("e0").roughness == first);
@@ -273,7 +273,7 @@ TEST_CASE("inspector controls: a control stands for its fields and writes to the
     depth = rig.ed->undo_depth();
     rig.click("/ctl-dial-MeshRenderer/tree/root/try");
     CHECK(rig.mesh("e0").roughness == 0.125f);
-    rig.click(kUp);
+    rig.click(kDialUp);
     CHECK(rig.mesh("e0").roughness == 0.25f);
     CHECK(rig.ed->undo_depth() == depth + 1);
     rig.ed->undo();
@@ -288,10 +288,10 @@ TEST_CASE("inspector controls: the runtime stays from one entity to the next, an
     REQUIRE(runtime);
     rig.ed->select_id("e1");
     rig.frame();  // the first one of the new selection: the control stands, not the plain fields
-    CHECK(rig.has(kUp));
+    CHECK(rig.has(kDialUp));
     CHECK_FALSE(rig.has(kPlainRough));
     rig.settle();
-    CHECK(rig.said(kRough).ends_with(" e1"));
+    CHECK(rig.said(kDialRough).ends_with(" e1"));
     CHECK(rig.ed->projectWindows_->runtime("inspector/dial@MeshRenderer") == runtime);
 }
 
@@ -301,12 +301,12 @@ TEST_CASE("inspector controls: late, failing, stopped and untrusted leave the pl
         rig.set("e1", "MeshRenderer", Json{{"roughness", 0.875}});  // its view never returns for this one
         rig.set("e2", "MeshRenderer", Json{{"roughness", 0.625}});  // and throws for this one
         rig.select({"e0"});
-        REQUIRE(rig.has(kUp));
+        REQUIRE(rig.has(kDialUp));
         rig.ed->select_id("e1");
         for (int i = 0; i < 9; ++i) rig.frame();  // 150 ms of the editor's clock
         CHECK(rig.has(kPlainRough));
         CHECK(rig.has("/ctl-dial-MeshRenderer/late"));
-        CHECK_FALSE(rig.has(kUp));
+        CHECK_FALSE(rig.has(kDialUp));
         for (int i = 0; i < 30; ++i) rig.frame();
         CHECK(rig.has("/ctl-dial-MeshRenderer/working"));
         rig.click("/ctl-dial-MeshRenderer/stop");
@@ -329,7 +329,7 @@ TEST_CASE("inspector controls: the plain fields on demand, two files for one com
     other.replace(other.find("\"rough \""), 8, "\"other \"");
     Rig rig(2, {{"tools/inspector/dial.js", kDial}, {"tools/inspector/more.js", other}});
     rig.select({"e0"});
-    CHECK(rig.said(kRough).starts_with("rough "));
+    CHECK(rig.said(kDialRough).starts_with("rough "));
     CHECK(rig.has("/two-MeshRenderer/says"));
     rig.click("/two-MeshRenderer/choose/more");
     CHECK(rig.said("/ctl-more-MeshRenderer/tree/root/rough").starts_with("other "));
@@ -367,11 +367,15 @@ TEST_CASE("inspector controls: an agent writes with its own rights") {
     rig.select({"e0"});
     const float first = rig.mesh("e0").roughness;
     const auto press = [&](CapabilitySet caps) {
-        rig.ed->agent_held(caps, "chat", [&] { rig.click(kUp); });
+        rig.ed->agent_held(caps, "chat", [&] { rig.click(kDialUp); });
         rig.settle();
     };
     press(capability_sets::reads());
     CHECK(rig.mesh("e0").roughness == first);
+    // A refused command is a fault, as in a window: the plain fields, and the person starts the control again.
+    CHECK(rig.said("/ctl-dial-MeshRenderer/fault").find("not granted") != std::string::npos);
+    CHECK(rig.has(kPlainRough));
+    rig.click("/ctl-dial-MeshRenderer/restart");
     press(capability_sets::agent());
     CHECK(rig.mesh("e0").roughness == 0.25f);
 }
