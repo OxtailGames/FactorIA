@@ -10,16 +10,19 @@
 #include <mutex>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <quickjs.h>
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
 #include "fa/core/thread_stack.h"
 #include "fa/script/window_support.h"
+#include "fa/tooling/project_keys.h"
 
 namespace fa::editor {
 
@@ -229,6 +232,9 @@ struct WindowRuntime::Shared {
     std::condition_variable cv, idleCv;
     std::deque<Message> queue;
     bool running = false;  // a message
+    bool runningCommit = false;  // ...which is a "commit"
+    bool saidDropped = false;    // the log was told of events not run since the last load
+    std::string path;            // of the file, for that line
     bool quit = false;
     bool exited = false;
     WindowState state;
@@ -323,20 +329,15 @@ struct WindowRuntime::Shared {
     }
 
     static char* normalize(JSContext* c, const char* base, const char* name, void*) {
-        const std::string_view spec(name);
-        if (!spec.starts_with("./") && !spec.starts_with("../")) {
-            JS_ThrowReferenceError(c, "cannot import '%s': a window imports files of its project by a relative path",
-                                   name);
+        const std::optional<std::string> rel = window_import_path(base, name);
+        if (!rel) {
+            JS_ThrowReferenceError(c,
+                                   "cannot import '%s' from %s: a window imports files of its project by a relative path "
+                                   "that stays in it",
+                                   name, base);
             return nullptr;
         }
-        const std::filesystem::path path =
-            (fs::path_from_utf8(base).parent_path() / fs::path_from_utf8(name)).lexically_normal();
-        const std::string rel = fs::path_to_utf8(path);
-        if (rel.empty() || rel.starts_with("..") || path.is_absolute()) {
-            JS_ThrowReferenceError(c, "cannot import '%s' from %s: the path leaves the project folder", name, base);
-            return nullptr;
-        }
-        return js_strdup(c, rel.c_str());
+        return js_strdup(c, rel->c_str());
     }
 
     static JSModuleDef* loader(JSContext* c, const char* name, void* opaque) {
@@ -348,6 +349,10 @@ struct WindowRuntime::Shared {
         }
         std::error_code ec;
         const auto size = std::filesystem::file_size(path, ec);
+        if (!ec && !path_is_inside(fs::path_to_utf8(path), fs::path_to_utf8(s->source.root))) {
+            JS_ThrowReferenceError(c, "cannot load module '%s': it is a link that leads out of the project", name);
+            return nullptr;
+        }
         auto read = !ec && size <= kMaxModuleBytes ? fs::read_text(fs::path_to_utf8(path))
                                                    : Result<std::string>(Error{"unreadable", ""});
         if (!read) {
@@ -355,6 +360,16 @@ struct WindowRuntime::Shared {
             return nullptr;
         }
         const std::string text = std::move(*read);
+        if (s->source.modules) {
+            const auto let = s->source.modules->find(name);
+            if (let == s->source.modules->end() || let->second != sha256_hex(text)) {
+                JS_ThrowReferenceError(c,
+                                       "cannot load module '%s': it is not as it was when this window was let run "
+                                       "(import files by name, and save the window's file again)",
+                                       name);
+                return nullptr;
+            }
+        }
         JSValue func = JS_Eval(c, text.c_str(), text.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(func)) return nullptr;
         auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(func));
@@ -884,6 +899,7 @@ struct WindowRuntime::Shared {
             Message m = std::move(queue.front());
             queue.pop_front();
             running = true;
+            runningCommit = is_commit(m);
             cancel.store(false);
             stopRequested.store(false);
             state.busy = true;
@@ -909,11 +925,19 @@ struct WindowRuntime::Shared {
         return quit;
     }
 
-    // Under the lock.
+    // Under the lock. A commit is what the person decided on: it waits, however long the queue.
     void push(Message m) {
-        if (queue.size() >= limits.queued) return;
+        if (queue.size() >= limits.queued && !is_commit(m)) return say_dropped("the window has too much waiting");
         queue.push_back(std::move(m));
         cv.notify_all();
+    }
+
+    static bool is_commit(const Message& m) { return m.kind == Kind::Event && m.event.event == "commit"; }
+
+    // Under the lock: said once until the window is loaded again.
+    void say_dropped(const char* why) {
+        if (std::exchange(saidDropped, true)) return;
+        FA_WARN("window", "{}: what was done in the window was not run: {}", path, why);
     }
 };
 
@@ -974,13 +998,28 @@ void WindowRuntime::send(WindowEvent event) {
 void WindowRuntime::reload(WindowSource source, std::shared_ptr<const void> cause) {
     const std::lock_guard lock(s_->mutex);
     if (s_->quit) return;
-    s_->queue.clear();  // what waits was done to the version before
+    // What waits was done to the version before: dropped, but for the commits, which the new one gets.
+    std::deque<Message> commits;
+    bool dropped = false;
+    for (Message& waiting : s_->queue) {
+        if (Shared::is_commit(waiting))
+            commits.push_back(std::move(waiting));
+        else if (waiting.kind == Kind::Event)
+            dropped = true;
+    }
+    s_->queue.clear();
+    s_->path = source.path;
+    s_->saidDropped = false;
+    if (dropped) s_->say_dropped("its file or its trust changed first");
     Message m;
     m.kind = Kind::Load;
     m.source = std::move(source);
     m.cause = std::move(cause);
-    if (s_->running) s_->cancel.store(true);
-    s_->push(std::move(m));
+    // A commit that runs is let finish: the new one is loaded after it.
+    if (s_->running && !s_->runningCommit) s_->cancel.store(true);
+    s_->queue.push_back(std::move(m));
+    for (Message& waiting : commits) s_->queue.push_back(std::move(waiting));
+    s_->cv.notify_all();
 }
 
 void WindowRuntime::stop() {
@@ -1052,6 +1091,14 @@ bool word_char(char c) {
 }
 
 }  // namespace
+
+std::optional<std::string> window_import_path(std::string_view base, std::string_view spec) {
+    if (!spec.starts_with("./") && !spec.starts_with("../")) return std::nullopt;
+    const std::filesystem::path path = (fs::path_from_utf8(base).parent_path() / fs::path_from_utf8(spec)).lexically_normal();
+    const std::string rel = fs::path_to_utf8(path);
+    if (rel.empty() || rel.starts_with("..") || path.is_absolute()) return std::nullopt;
+    return rel;
+}
 
 WindowHead scan_window_head(const std::string& source) {
     WindowHead head;

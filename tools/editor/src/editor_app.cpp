@@ -1363,11 +1363,31 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         promise.set_value(std::move(gone));
     };
 
-    // A window of the project is not a chat of the assistant: its tag only says which event asked.
-    const bool window = ProjectWindows::is_call_tag(queue_.current_tag());
-    if (window && projectWindows_ && ProjectWindows::takes(name))
-        return projectWindows_->run_command(queue_.current_tag(), name, args);
-    const std::string chat = window ? std::string() : queue_.current_tag();
+    // A window of the project is not a chat of the assistant: its tag says which event asked. It runs with what is
+    // allowed now, and one that an agent pressed runs as a command of that agent's run (its folder locks, its record).
+    std::string chat = queue_.current_tag();
+    std::optional<CommandCapabilityScope> windowHeld;
+    std::uint64_t windowStep = 0;
+    if (ProjectWindows::is_call_tag(chat)) {
+        if (!projectWindows_) {
+            CommandResult gone;
+            gone.error = Json::object({{"code", "window_closed"},
+                                       {"message", "the window that asked for this is closed"},
+                                       {"hint", "Open the project again."}});
+            return gone;
+        }
+        ProjectWindows::Admitted admitted = projectWindows_->admit(chat);
+        if (admitted.refused) return std::move(admitted.refused);
+        const std::string tag = std::exchange(chat, std::move(admitted.chat));
+        windowStep = admitted.step;
+        windowHeld.emplace(admitted.caps, admitted.hint);
+        if (ProjectWindows::takes(name)) {
+            if (chat.empty()) return projectWindows_->run_command(tag, name, args);
+            std::optional<CommandResult> done;
+            agent_held(admitted.caps, chat, [&] { done = projectWindows_->run_command(tag, name, args); });
+            return done;
+        }
+    }
     if (agent_ && name.starts_with("editor.ui.")) return agent_run(name, args);
 
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
@@ -1514,7 +1534,11 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         auto promise = queue_.take_current();
         defer_asset_move(
             args,
-            [this, promise, tag, name, args](const CommandResult& r) {
+            [this, promise, tag, name, args, windowStep](const CommandResult& r) {
+                // A window's move is part of the step of the event that asked for it.
+                if (windowStep && r.ok && !undo_.empty() && undo_.back().kind == UndoEntry::Kind::Command &&
+                    !undo_.back().group)
+                    undo_.back().group = windowStep;
                 after_command(name, args, r);
                 if (!tag.empty()) ai_note_command(tag, name, args, r);  // what a chat's Revert undoes
                 promise->set_value(r);
@@ -2840,8 +2864,18 @@ void Editor::step_history(bool forward) {
 void Editor::step_group(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     const std::uint64_t group = from.empty() ? 0 : from.back().group;
+    waitingGroup_ = 0;
     step_history(forward);
+    step_rest_of_group(group, forward);
+}
+
+void Editor::step_rest_of_group(std::uint64_t group, bool forward) {
+    UndoStack& from = forward ? redo_ : undo_;
     while (group && !from.empty() && from.back().group == group) {
+        if (filesMove_) {  // a move goes on over later frames: the older entries of the step wait for it
+            waitingGroup_ = group;
+            return;
+        }
         const std::size_t before = from.size();
         step_history(forward);
         if (from.size() >= before) break;  // refused (Play, a move that runs): the rest stays

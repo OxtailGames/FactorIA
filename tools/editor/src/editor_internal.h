@@ -521,6 +521,8 @@ public:
 private:
     void step_history(bool forward);
     void step_group(bool forward);
+    // The entries of `group` left on top, up to one that goes on over later frames (a move of files).
+    void step_rest_of_group(std::uint64_t group, bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
     bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
@@ -1709,6 +1711,7 @@ public:
     std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
+    std::uint64_t waitingGroup_ = 0;  // the group of the move being undone or redone: the rest follows it
     bool deferMove_ = false;         // the assets.move being called only starts its job
     bool replayingHistory_ = false;  // undo or redo is running commands
     void declare_files_panel();      // the toolkit's panel, in its room in the dock
@@ -2771,6 +2774,9 @@ public:
     // The windows the project makes (project_windows.h); made with the frame, gone before the queue they call.
     std::unique_ptr<ProjectWindows> projectWindows_;
     friend class ProjectWindows;
+    // What the person let run of each project's windows, by project folder (project_windows.h): kept when a project is
+    // opened again, forgotten when the person trusts it again.
+    std::map<std::string, WindowAllowances> windowAllowances_;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;
     std::mutex aiProjMu_;           // the cache of ai_with_project_config(); never held while aiMu_ is taken
@@ -3146,6 +3152,8 @@ public:
     // What is being done was asked by an agent's press: what only the person may save is refused.
     bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
     bool agentPressInTest_ = false;
+    std::optional<CapabilitySet> heldCaps_;  // inside agent_held: that caller's set...
+    std::string heldRun_;                    // ...and the chat of its run ("" = none)
     void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);

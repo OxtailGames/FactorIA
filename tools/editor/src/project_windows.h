@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "background_job.h"
+#include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/js_capability_scan.h"
 #include "project_windows_runtime.h"
@@ -27,6 +28,15 @@ namespace fa::editor {
 
 class Editor;
 class MainThreadQueue;
+class AiRun;
+
+// What the person let run of each window of a project that asks for more than an agent gets: the key of its text (and of
+// what it imports) as the editor first saw it, or as Allow was pressed on it. The editor keeps it, so opening the project
+// again does not let a changed file in.
+struct WindowAllowances {
+    bool taken = false;                                    // the first look at the files happened
+    std::map<std::string, std::string, std::less<>> keys;  // by window id
+};
 
 class ProjectWindows {
 public:
@@ -43,15 +53,26 @@ public:
     static bool is_call_tag(std::string_view tag) { return tag.starts_with("window:"); }
     // False: the queue's ordinary way runs this command (those that go on over several frames).
     static bool takes(const std::string& name);
+    // What a command of a window may do at the moment it runs, which is after the event that asked for it: the trust, the
+    // allowance of the file and the run of the agent that pressed are looked at now.
+    struct Admitted {
+        CapabilitySet caps = CapabilitySet::all();  // narrows what the message was sent with
+        std::shared_ptr<const CapabilityHintProvider> hint;
+        std::string chat;  // of the agent's run that pressed: its locks and its record are the command's; "" = none
+        std::uint64_t step = 0;
+        std::optional<CommandResult> refused;
+    };
+    Admitted admit(const std::string& tag);
     CommandResult run_command(const std::string& tag, const std::string& name, const Json& args);
 
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
-    void look_again() { seen_ = kNever; }  // tests, with the watcher off
+    void look_again() { seen_ = kNever; }  // the trust changed, or tests with the watcher off
 
 private:
     static constexpr std::uint64_t kNever = ~std::uint64_t(0);
+    using Modules = std::map<std::string, std::string>;  // path from the project -> SHA-256 of its text
 
     // What a scan read of one file.
     struct File {
@@ -60,6 +81,15 @@ private:
         std::string problem;                      // and why
         WindowHead head;
         DeclaredCapabilities declared;
+        std::string key;                         // of the text and of everything it imports
+        std::shared_ptr<const Modules> modules;  // what it imports
+    };
+    // Who pressed, when it was an agent.
+    struct Actor {
+        CapabilitySet caps;
+        std::string chat;  // "" = a caller with no run of the assistant
+        const AiRun* run = nullptr;
+        long long startMs = 0;
     };
     struct Window {
         std::string id, panel, path;
@@ -67,6 +97,10 @@ private:
         std::string problem;
         WindowHead head;
         DeclaredCapabilities declared;
+        CapabilitySet asks;  // of `declared`
+        std::string key;
+        std::shared_ptr<const Modules> modules;
+        std::map<std::string, Actor> agentTyped;  // path -> the agent whose change there is not committed yet
         std::unique_ptr<WindowRuntime> runtime;
         std::shared_ptr<const Json> typed;  // kept while it has no runtime
         WindowState state;
@@ -81,6 +115,10 @@ private:
     struct Cause {
         CommandContext context;
         std::uint64_t step = 0;
+        std::size_t actor = 0;  // 1 + its place in actors_; 0 = no run of an agent
+        // The window's thread only: the trust as it was found for the files of `checked`.
+        mutable std::uint64_t checked = 0;
+        mutable bool trusted = false;
     };
     // The queue, for threads that may still be calling when this goes.
     struct Gate {
@@ -88,6 +126,7 @@ private:
         std::condition_variable left;
         MainThreadQueue* queue = nullptr;
         int inside = 0;
+        std::atomic<std::uint64_t> revision{1};  // revision(), for the windows' threads
     };
 
     void scan();
@@ -99,19 +138,24 @@ private:
     void start(Window& w);
     void close(Window& w);
     void log_mistakes(Window& w);
-    bool verified() const;  // the project is known to be trusted
+    bool verified() const;           // the project is known to be trusted
+    std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
+    bool needs_allow(const Window& w) const;  // its file changed, and it asks for more than an agent gets
+    void allow(Window& w);                    // the person's press on the bar
+    void declare_allow(Window& w);
+    std::optional<Actor> acting() const;  // the agent whose press is being fed
     WindowSource source(const Window& w) const;
-    std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step) const;
+    std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);
 
     Editor& editor_;
     std::shared_ptr<Gate> gate_;
     BackgroundJob<std::vector<File>> job_;
     bool scanning_ = false;
-    std::uint64_t seen_ = kNever;  // files_revision() + the browser's, at the last scan
+    std::uint64_t seen_ = kNever;  // revision() at the last scan
     double lookedAt_ = 0.0;
     std::uint64_t filesSeen_ = 0;  // of files_due()
     std::string verifiedFor_;      // trustVerifiedDir_ as it was last looked at
-    bool verified_ = false;
+    std::vector<Actor> actors_;    // the runs that pressed
     std::map<std::string, Window, std::less<>> windows_;
     std::uint64_t steps_ = 0;  // the last Undo step given
 };

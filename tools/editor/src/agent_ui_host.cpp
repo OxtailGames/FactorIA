@@ -5,6 +5,7 @@
 #include <sokol_app.h>
 
 #include <chrono>
+#include <utility>
 
 #include "editor_internal.h"
 #include "fa/editor/agent_ui.h"
@@ -269,6 +270,16 @@ void Editor::agent_build_ui() {
 void Editor::agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work) {
     const CommandCapabilityScope held(caps);
     const FileCommandsHere here;  // on a thread of its own a command would be held by none of this
+    // Who is acting, for what is run later for this press (a window of the project).
+    struct Acting {
+        Editor& editor;
+        std::optional<CapabilitySet> caps;
+        std::string run;
+        ~Acting() {
+            editor.heldCaps_ = caps;
+            editor.heldRun_ = std::move(run);
+        }
+    } before{*this, std::exchange(heldCaps_, caps), std::exchange(heldRun_, run)};
     if (!ai_run_of(run)) {
         work();
         return;

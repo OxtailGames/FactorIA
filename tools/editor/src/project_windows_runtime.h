@@ -9,9 +9,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "fa/core/json.h"
 
@@ -29,7 +31,7 @@ struct WindowLimits {
     std::size_t rowsPerRange = 1000;                // of a list that gives its "count"
     std::size_t typedValues = 1000;                 // values kept by widget, the typed text of the person
     std::size_t typedBytes = std::size_t(1) << 20;  // and all of them together
-    std::size_t queued = 1000;                      // messages that wait
+    std::size_t queued = 1000;                      // messages that wait; a "commit" is kept past it
 };
 
 // Why a window stopped.
@@ -56,7 +58,13 @@ struct WindowSource {
     std::filesystem::path root;  // the project's folder, for its imports
     // Whether the project is trusted, asked on the window's thread. Empty: it is not.
     std::function<bool()> trusted;
+    // Set: only these files may be imported, holding this text (path from the project -> SHA-256).
+    std::shared_ptr<const std::map<std::string, std::string>> modules;
 };
+
+// The file of the project that `spec` imported from `base` names, as a path from the project; nothing: it is not relative,
+// or it leaves the project.
+std::optional<std::string> window_import_path(std::string_view base, std::string_view spec);
 
 // What happened in the window: an event of the toolkit's data tree, its path under the window ("form/apply").
 struct WindowEvent {
@@ -89,7 +97,7 @@ public:
     WindowRuntime& operator=(const WindowRuntime&) = delete;
 
     void send(WindowEvent event);
-    // Another runtime with `source` and the values typed until now.
+    // Another runtime with `source` and the values typed until now. Of what waited, the commits go to it.
     void reload(WindowSource source, std::shared_ptr<const void> cause);
     // The person's Stop: what runs is interrupted and the window stops.
     void stop();
