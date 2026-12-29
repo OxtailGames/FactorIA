@@ -2300,7 +2300,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "every mesh drawn as clusters (render.meshClusters) flat, each cluster or each level of detail in a colour of "
          "its own; a mesh drawn whole looks as always. `clusterTiles` paints what the visibility buffer resolved "
          "(render.clusterVisibility) a colour per material, with the edges of its 8 x 8 tiles; anything else looks as "
-         "always. "
+         "always. `clusterStreaming` paints the meshes drawn as clusters red where the view would draw finer "
+         "clusters than the pages on the GPU hold (render.meshClusterBudget) and green elsewhere. "
          "`occlusion` keeps the game picture and draws the Occluder boxes green and "
          "the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "
          "\"Occlusion\"; render.occlusion saves its depth buffer). "
@@ -2330,12 +2331,12 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "`view` that is not none, depth, normals, ao, cascades, shadowPages, occlusion, motionVectors, albedo, "
          "material, "
          "overdraw, cost, uvDensity, probeVolumes, virtualPages, softwareFields, softwareClipmap, softwareCache, "
-         "clusters, clusterLevels or clusterTiles "
+         "clusters, clusterLevels, clusterTiles or clusterStreaming "
          "(with a "
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
          debug_view_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none), virtualPages (virtual and ground textures coloured by the level they read, lines between pages), softwareFields, softwareClipmap or softwareCache (the software rays' world), clusters or clusterLevels (the meshes drawn as clusters, a colour per cluster or per level of detail), clusterTiles (the materials the visibility buffer resolved and their 8 x 8 tiles). Omitted: report the current view."}}})"),
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none), virtualPages (virtual and ground textures coloured by the level they read, lines between pages), softwareFields, softwareClipmap or softwareCache (the software rays' world), clusters or clusterLevels (the meshes drawn as clusters, a colour per cluster or per level of detail), clusterTiles (the materials the visibility buffer resolved and their 8 x 8 tiles), clusterStreaming (red where finer cluster pages are wanted than the GPU holds, green elsewhere). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");
