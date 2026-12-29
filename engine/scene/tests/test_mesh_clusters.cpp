@@ -256,6 +256,28 @@ TEST_CASE("mesh clusters: a sphere cuts closed at every error and reduces to a f
     CHECK(b.droppedTriangles > 0);  // the slivers at the poles have two corners in one place
 }
 
+// The corners at a pole may not move: the collapses went elsewhere until half of the sphere lay flat, still closed.
+TEST_CASE("mesh clusters: a sphere with a repeated texture keeps its surface at every level") {
+    Source s = sphere(96, 192);
+    for (Vec2& uv : s.uv0) uv = {uv.x * 4.0f, uv.y * 2.0f};
+    s.tangents.clear();
+    const Built b = built_of(s);
+    const auto area = [&](bool roots) {
+        double sum = 0;
+        for (const Cluster& c : b.clusters) {
+            if (roots ? c.parent >= 0 : c.group >= 0) continue;
+            const auto at = [&](std::size_t i) {
+                return decode_position(
+                    b.grid, b.vertices[b.vertex_of(c, b.triangles[std::size_t(c.firstTriangle) * 3 + i])].position);
+            };
+            for (std::size_t t = 0; t < std::size_t(c.triangleCount) * 3; t += 3)
+                sum += 0.5 * double(length(cross(at(t + 1) - at(t), at(t + 2) - at(t))));
+        }
+        return sum;
+    };
+    CHECK(area(true) > area(false) * 0.85);
+}
+
 TEST_CASE("mesh clusters: a noisy terrain keeps its border while it simplifies") {
     const Built b = built_of(terrain(140, 0.4f));
     check_all(b);

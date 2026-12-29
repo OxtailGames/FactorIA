@@ -26,6 +26,9 @@ constexpr int kUvExponent = -16;
 constexpr float kNormalWeight = 0.25f, kUvWeight = 0.25f, kColorWeight = 0.1f;
 // A collapse that changes how the wind moves the surface costs more than one that changes its colour.
 constexpr float kWindWeight = 0.5f;
+// A simplification whose error is above this part of its group's size is tried again across the attribute seams, and
+// that result is kept when its error is under this part of the first one's (simplify_group).
+constexpr float kFoldedError = 0.1f, kFoldedGain = 0.25f;
 // The same for the skin: the weights of a group's heaviest joints are attributes of its simplification.
 constexpr float kSkinWeight = 0.5f;
 constexpr std::size_t kSkinAttributes = 8;
@@ -508,7 +511,18 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
         good = false;
         result.refused = true;
     }
-    if (!good) {
+    // Seam corners that may not move (the pole of a sphere) can force the collapses elsewhere, until half of a closed
+    // surface lies flat with no edge left open. Such a result is very far from its source for the group's size.
+    Vec3 low = positions[0], high = positions[0];
+    for (const Vec3& p : positions) {
+        low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+        high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+    }
+    const float size = std::max({high.x - low.x, high.y - low.y, high.z - low.z});
+    const bool folded = good && quadric > size * kFoldedError;
+    const std::vector<std::uint32_t> strict = folded ? simplified : std::vector<std::uint32_t>{};
+    const float strictError = quadric;
+    if (!good || folded) {
         // Meshes whose every edge is a seam (faceted shading, a shredded atlas) need collapses across seams. Material
         // borders and texture seams stay protected.
         std::vector<std::pair<std::uint32_t, std::uint32_t>> byPosition(count);
@@ -530,6 +544,11 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
         if (good && !(one_part_each() && keeps_boundary(ctx, indices, simplified))) {
             good = false;
             result.refused = true;
+        }
+        if (folded && !(good && quadric < strictError * kFoldedGain)) {
+            simplified = strict;
+            quadric = strictError;
+            good = true;
         }
     }
     if (!good) return result;
