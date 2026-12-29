@@ -2508,7 +2508,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
         // The path tracer is the reference: it traces the whole mesh.
-        rtScene.set_ray_detail(ptSettings.enabled ? 1.0f : rayProxyShare, assets->import_limits());
+        rtScene.set_ray_detail(rayProxyShare, ptSettings.enabled, assets->import_limits());
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear, rayRecords.groups, rayRecords.records);
         rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();

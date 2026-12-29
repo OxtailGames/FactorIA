@@ -1301,9 +1301,11 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
     return out;
 }
 
-bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
+bool Renderer::clusters_loading() const {
+    return impl_ && (impl_->gpuScene.clusters_loading() || impl_->rtScene.proxies_loading());
+}
 bool Renderer::cluster_streaming_pending() const {
-    return impl_ && impl_->gpuScene.clusters_pending(impl_->frameSerial);
+    return impl_ && (impl_->gpuScene.clusters_pending(impl_->frameSerial) || impl_->rtScene.proxies_loading());
 }
 void Renderer::begin_cluster_capture() {
     if (impl_) impl_->gpuScene.begin_cluster_capture();
@@ -1315,7 +1317,9 @@ void Renderer::end_cluster_capture() {
     if (impl_) impl_->gpuScene.end_cluster_capture();
 }
 void Renderer::wait_clusters_loaded() {
-    if (impl_) impl_->gpuScene.wait_clusters_loaded();
+    if (!impl_) return;
+    impl_->gpuScene.wait_clusters_loaded();
+    impl_->rtScene.wait_proxies();
 }
 bool Renderer::terrain_loading() const { return impl_ && impl_->terrains.loading(); }
 void Renderer::wait_terrain_loaded() {

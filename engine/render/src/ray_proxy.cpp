@@ -106,55 +106,123 @@ std::vector<std::uint32_t> ray_cut(const clusters::FileInfo& info, float error) 
 RayProxies::RayProxies() = default;
 RayProxies::~RayProxies() = default;
 
+// What a source mesh is when a job is asked for its cut, and what the job makes of it. The job owns it too, and writes
+// nothing else, so an entry can be dropped while it runs.
+struct RayProxyWork {
+    // In.
+    std::string key;
+    ImportLimits limits;
+    float share = 1.0f;
+    std::vector<int> materials;  // the glTF material of each part of the source
+    // Out. No cut (error 0, no parts): the source is traced whole.
+    std::vector<RayPartData> parts;  // one per part of the source; empty where its material went to another part
+    float error = 0.0f;
+    std::uint64_t triangles = 0, sourceTriangles = 0;
+    std::string file;  // set with `fileTime` when the file is to be watched
+    std::int64_t fileTime = -1;
+    std::string why;  // worth a warning
+};
+
+namespace {
+
+void make_proxy(RayProxyWork& w) {
+    const ClusterTables tables = load_cluster_tables(w.key, w.limits);
+    // Whatever goes wrong with the file, another one is taken up.
+    const auto whole = [&](std::string why) {
+        w.why = std::move(why);
+        w.file = tables.file.empty() ? clusters::cache_path(w.key) : tables.file;
+        w.fileTime = tables.file.empty() ? fs::modified_time(w.file) : tables.fileTime;
+    };
+    if (!tables.why.empty() || !tables.info) return whole({});  // the raster path says why the model has no clusters
+    const clusters::FileInfo& info = *tables.info;
+    const std::uint64_t source = info.sourceTriangles;
+    const std::uint64_t budget =
+        std::max(kRayProxyFloorTriangles, std::uint64_t(std::ceil(double(source) * double(w.share))));
+    if (source <= budget) return;
+
+    const float error = ray_cut_error(info, budget, kRayProxyMaxError);
+    std::vector<CutPart> cut;
+    std::string why;
+    if (!read_cut(tables, error, cut, why))
+        return whole(std::format("its cluster file could not be read: {} {}", why, clusters::kImportAgain));
+
+    // Each part of the file is a material of the model, and goes to the first part of the mesh that has it. The other
+    // parts of that material are left empty.
+    std::vector<char> used(cut.size(), 0);
+    std::vector<RayPartData> parts(w.materials.size());
+    std::uint64_t triangles = 0;
+    for (std::size_t s = 0; s < w.materials.size(); ++s)
+        for (std::size_t p = 0; p < cut.size(); ++p) {
+            if (used[p] || info.parts[p].material != w.materials[s] || cut[p].indices.empty()) continue;
+            used[p] = 1;
+            parts[s].vertices = std::move(cut[p].vertices);
+            parts[s].indices = std::move(cut[p].indices);
+            parts[s].vertices.shrink_to_fit();
+            parts[s].indices.shrink_to_fit();
+            prepare_ray_part(parts[s]);
+            triangles += parts[s].indices.size() / 3;
+            break;
+        }
+    // A material the file has and no part of the mesh: the two do not belong together.
+    for (std::size_t p = 0; p < cut.size(); ++p)
+        if (!used[p] && !cut[p].indices.empty()) return whole({});
+    w.parts = std::move(parts);
+    w.error = error;
+    w.triangles = triangles;
+    w.sourceTriangles = source;
+}
+
+}  // namespace
+
 const RayProxies::Proxy* RayProxies::held(const MeshAsset& mesh) const {
     const auto it = entries_.find(&mesh);
     return it != entries_.end() && it->second.version == mesh.geometryVersion ? &it->second : nullptr;
 }
 
-const RayProxies::Proxy& RayProxies::make(gpu::Device& device, const MeshAsset& mesh, const ImportLimits& limits) {
+const RayProxies::Proxy& RayProxies::ask(const MeshAsset& mesh, const ImportLimits& limits) {
     Proxy& e = entries_[&mesh];
     e = Proxy{};
     e.source = &mesh;
     e.version = mesh.geometryVersion;
+    std::erase(queue_, &mesh);
     if (mesh.hasWind || !may_have_clusters(mesh)) return e;
     for (const SubMesh& p : mesh.parts)
         if (p.skinVb.id || p.morph) return e;
 
-    const ClusterTables tables = load_cluster_tables(mesh.key, limits);
-    if (!tables.why.empty() || !tables.info) return e;  // the raster path says why the model has no clusters
-    const clusters::FileInfo& info = *tables.info;
-    const std::uint64_t source = info.sourceTriangles;
-    const std::uint64_t budget =
-        std::max(kRayProxyFloorTriangles, std::uint64_t(std::ceil(double(source) * double(share_))));
-    if (source <= budget) return e;
+    e.work = std::make_shared<RayProxyWork>();
+    e.work->key = mesh.key;
+    e.work->limits = limits;
+    e.work->share = share_;
+    for (const SubMesh& p : mesh.parts) e.work->materials.push_back(p.gltfMaterial);
+    queue_.push_back(&mesh);
+    e.job = jobs::submit("ray-proxy", [w = e.work] { make_proxy(*w); });
+    return e;
+}
 
-    const float error = ray_cut_error(info, budget, kRayProxyMaxError);
-    std::vector<CutPart> cut;
-    std::string why;
-    if (!read_cut(tables, error, cut, why)) {
-        FA_WARN("render", "Ray tracing: '{}' is traced whole, its cluster file could not be read: {} {}", mesh.key, why,
-                clusters::kImportAgain);
-        return e;
-    }
+std::size_t RayProxies::adopt(gpu::Device& device, Proxy& e) {
+    const std::shared_ptr<RayProxyWork> w = std::move(e.work);
+    e.job = {};
+    e.file = std::move(w->file);
+    e.fileTime = w->fileTime;
+    const MeshAsset& mesh = *e.source;
+    if (!w->why.empty()) FA_WARN("render", "Ray tracing: '{}' is traced whole, {}", mesh.key, w->why);
+    if (w->parts.empty() || w->parts.size() != mesh.parts.size()) return 0;
 
-    // A mesh like the source, whose parts hold the cut: each part of the file is a material of the model, and goes to the
-    // first part of the mesh that has it. The other parts of that material are left empty.
+    // A mesh like the source, whose parts hold the cut.
     auto proxy = std::make_unique<MeshAsset>();
     proxy->key = mesh.key;
     proxy->bmin = mesh.bmin;
     proxy->bmax = mesh.bmax;
     proxy->geometryVersion = mesh.geometryVersion;
-    std::vector<char> used(cut.size(), 0);
-    std::uint64_t triangles = 0;
-    for (const SubMesh& from : mesh.parts) {
+    std::size_t bytes = 0;
+    for (std::size_t i = 0; i < mesh.parts.size(); ++i) {
+        const SubMesh& from = mesh.parts[i];
+        const RayPartData& data = w->parts[i];
         SubMesh part;
-        for (std::size_t p = 0; p < cut.size(); ++p) {
-            if (used[p] || info.parts[p].material != from.gltfMaterial || cut[p].indices.empty()) continue;
-            used[p] = 1;
-            const std::string label = std::format("rays:{}#{}", mesh.key, proxy->parts.size());
-            part = upload_ray_part(device, cut[p].vertices, cut[p].indices, label.c_str());
-            triangles += cut[p].indices.size() / 3;
-            break;
+        if (!data.indices.empty()) {
+            const std::string label = std::format("rays:{}#{}", mesh.key, i);
+            part = upload_ray_part(device, data, label.c_str());
+            bytes += data.vertices.size() * sizeof(MeshVertex) + data.indices.size() * sizeof(std::uint32_t);
         }
         // What a ray hit reads of the part.
         part.materialName = from.materialName;
@@ -181,17 +249,33 @@ const RayProxies::Proxy& RayProxies::make(gpu::Device& device, const MeshAsset& 
         part.uvDensity = from.uvDensity;
         proxy->parts.push_back(std::move(part));
     }
-    // A material the file has and no part of the mesh: the two do not belong together.
-    for (std::size_t p = 0; p < cut.size(); ++p)
-        if (!used[p] && !cut[p].indices.empty()) {
-            destroy(device, *proxy);
-            return e;
-        }
-    e.error = error;
-    e.triangles = triangles;
-    e.sourceTriangles = source;
+    e.error = w->error;
+    e.triangles = w->triangles;
+    e.sourceTriangles = w->sourceTriangles;
     e.mesh = std::move(proxy);
-    return e;
+    return bytes;
+}
+
+void RayProxies::update(gpu::Device& device) {
+    std::size_t bytes = 0, done = 0;
+    for (; done < queue_.size() && bytes < kRayProxyUploadBytes; ++done) {
+        Proxy& e = entries_.at(queue_[done]);
+        if (!e.job.done()) break;  // in order: the ones behind it wait their turn
+        if (e.version == e.source->geometryVersion)
+            bytes += adopt(device, e);
+        else
+            entries_.erase(queue_[done]);  // loaded again meanwhile: asked for anew when it is next traced
+    }
+    queue_.erase(queue_.begin(), queue_.begin() + std::ptrdiff_t(done));
+    if (++updates_ % kRayProxyWatchFrames != 0) return;
+    std::erase_if(entries_, [](const auto& entry) {
+        const Proxy& e = entry.second;
+        return !e.pending() && !e.file.empty() && fs::modified_time(e.file) != e.fileTime;
+    });
+}
+
+void RayProxies::wait() const {
+    for (const MeshAsset* source : queue_) (void)jobs::wait(entries_.at(source).job);
 }
 
 std::unique_ptr<MeshAsset> RayProxies::take(const MeshAsset* source) {
@@ -199,6 +283,7 @@ std::unique_ptr<MeshAsset> RayProxies::take(const MeshAsset* source) {
     if (it == entries_.end()) return nullptr;
     std::unique_ptr<MeshAsset> mesh = std::move(it->second.mesh);
     entries_.erase(it);
+    std::erase(queue_, source);
     return mesh;
 }
 
@@ -229,6 +314,7 @@ void RayProxies::destroy_all(gpu::Device& device) {
     for (auto& [mesh, e] : entries_)
         if (e.mesh) destroy(device, *e.mesh);
     entries_.clear();
+    queue_.clear();
 }
 
 }  // namespace fa::render

@@ -188,8 +188,13 @@ public:
     std::uint32_t instance_count() const { return tlasBuilt_ ? tlasInstances_ : 0; }
     const RtSceneStats& stats() const { return stats_; }
     // The share of a clustered model's triangles its ray proxy holds at most; 1 or more: every mesh is traced whole. A
-    // change drops the proxies made so far.
-    void set_ray_detail(float share, const ImportLimits& limits);
+    // change drops the proxies made so far. `wholeNow` (the path tracer, the reference) traces whole meshes while it
+    // lasts and keeps the proxies.
+    void set_ray_detail(float share, bool wholeNow, const ImportLimits& limits);
+    // Proxies the last frame asked for that jobs are still making (or that wait for their upload): the picture is not
+    // still. wait_proxies() blocks until the jobs are done; the next collect() uploads what they made.
+    bool proxies_loading() const { return proxiesPending_ > 0; }
+    void wait_proxies() const { proxies_.wait(); }
     // M79-P5a: what the path tracer asks to know whether the picture it accumulates is still the scene's: a hash of the instances of the last
     // record() (their transforms, masks, BLAS ids and records; a frame with a skinned instance never repeats). It is only computed while
     // `set_track_changes(true)` (the cost is one pass over the frame's instances, so the scene is free of it otherwise); 0 without instances.
@@ -485,11 +490,14 @@ private:
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;
     RtSceneStats stats_;
-    // The mesh rays trace for `mesh`: its ray proxy, or `mesh` itself. `error` gets the proxy's, in model units.
-    const MeshAsset& traced(const MeshAsset& mesh, float& error);
+    // The mesh rays trace for `mesh`: its ray proxy, or `mesh` itself; `error` gets the proxy's, in model units. Null
+    // while the proxy is being made and `mesh` has no BLAS yet: the instance waits for it, as for a mesh that loads.
+    const MeshAsset* traced(const MeshAsset& mesh, float& error);
     void drop_proxy(const MeshAsset* source);
     RayProxies proxies_;
     ImportLimits rayLimits_;
+    bool wholeNow_ = false;
+    std::uint32_t proxiesPending_ = 0;  // items of this frame whose proxy was not there yet
     bool tintShadows_ = false;
     RtSurfaces surfaces_;
     bool wantSurfaces_ = false;

@@ -187,17 +187,26 @@ void RtScene::free_mesh_entry(MeshEntry& e) {
     e.sources.clear();
 }
 
-const MeshAsset& RtScene::traced(const MeshAsset& mesh, float& error) {
+const MeshAsset* RtScene::traced(const MeshAsset& mesh, float& error) {
     error = 0.0f;
-    if (proxies_.share() >= 1.0f) return mesh;
+    if (wholeNow_ || proxies_.share() >= 1.0f) return &mesh;
     const RayProxies::Proxy* p = proxies_.held(mesh);
     if (!p) {
         drop_proxy(&mesh);  // one of an older version of its geometry
-        p = &proxies_.make(*device_, mesh, rayLimits_);
+        p = &proxies_.ask(mesh, rayLimits_);
     }
-    if (!p->mesh) return mesh;
+    if (p->pending()) {
+        ++proxiesPending_;
+        // Traced whole only if that costs nothing: its BLASes are there from before.
+        const auto it = meshes_.find(&mesh);
+        const bool built = it != meshes_.end() && it->second.version == mesh.geometryVersion &&
+                           std::any_of(it->second.blas.begin(), it->second.blas.end(),
+                                       [](std::uint32_t id) { return id != 0; });
+        return built ? &mesh : nullptr;
+    }
+    if (!p->mesh) return &mesh;
     error = p->error;
-    return *p->mesh;
+    return p->mesh.get();
 }
 
 void RtScene::drop_proxy(const MeshAsset* source) {
@@ -207,8 +216,9 @@ void RtScene::drop_proxy(const MeshAsset* source) {
     }
 }
 
-void RtScene::set_ray_detail(float share, const ImportLimits& limits) {
+void RtScene::set_ray_detail(float share, bool wholeNow, const ImportLimits& limits) {
     rayLimits_ = limits;
+    wholeNow_ = wholeNow;
     share = std::isfinite(share) ? std::clamp(share, 0.001f, 1.0f) : 1.0f;
     if (share == proxies_.share()) return;
     if (device_)
@@ -260,6 +270,7 @@ void RtScene::release() {
     surfaces_.configure(nullptr, false);
     release_custom_rows();
     if (device_) proxies_.destroy_all(*device_);
+    proxiesPending_ = 0;
     customPasses_ = 0;
     blas_.clear();
     meshes_.clear();
@@ -414,6 +425,7 @@ void RtScene::poll_compaction(bool headless, const std::function<void()>& commit
 
 void RtScene::begin_frame(bool headless, const std::function<void()>& commit) {
     collected_ = false;
+    proxiesPending_ = 0;
     if (!device_) return;
     ++frameCounter_;
     drain_graveyard(false);
@@ -512,6 +524,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     paletteRows_.clear();
     morphLists_.clear();
     morph_evict_names(morphNames_, frameCounter_, kMorphNameCacheMax);
+    proxies_.update(*device_);
     items_.reserve(opaque.size() + blended.size() + records.size());
     // The instances of one mesh item, appended to `out`. `source` is its place in the list mark_glass() is given.
     const auto add = [&](const MeshItem& mi, bool isBlended, std::uint32_t source, const Color& tintColor,
@@ -582,7 +595,12 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         // mesh: a proxy has no second UVs for a hit to read the baked light with. So does one scaled until the cut
         // would be too far from what is drawn.
         float cutError = 0.0f;
-        const MeshAsset* cut = mi.lm.mesh || detail == Detail::Whole ? &asset : &traced(asset, cutError);
+        const MeshAsset* cut = mi.lm.mesh || detail == Detail::Whole ? &asset : traced(asset, cutError);
+        if (!cut) {
+            ++stats_.skippedUntraceable;
+            if (casts) ++stats_.untracedCasters;
+            return;
+        }
         if (detail == Detail::ByScale && !cut_fits(mi.model, cutError)) cut = &asset, cutError = 0.0f;
         const MeshAsset& mesh = *cut;
         const bool proxy = &mesh != &asset;
@@ -918,7 +936,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             scale = std::max(scale, std::sqrt(t[c] * t[c] + t[4 + c] * t[4 + c] + t[8 + c] * t[8 + c]));
         stats_.proxyError = std::max(stats_.proxyError, it.cutError * scale);
     }
-    proxies_.totals(stats_.proxyTriangles, stats_.proxySourceTriangles);
+    stats_.proxyTriangles = stats_.proxySourceTriangles = 0;
+    if (!wholeNow_) proxies_.totals(stats_.proxyTriangles, stats_.proxySourceTriangles);
     prepare_skinned(camera);
     release_idle_morph();
     plan_custom();

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/jobs.h"
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_cluster_model.h"
 #include "ray_proxy.h"
@@ -314,4 +315,104 @@ TEST_CASE("ray proxies: an instance whose cut would be over 10 cm from what is d
     CHECK(records.proxyError == doctest::Approx(two.proxyError).epsilon(0.001));
     CHECK(records.instances == 4);
     CHECK(records.proxyError <= 0.1f);
+}
+
+TEST_CASE("ray proxies: the cut is made on the job threads, and a model waits for it") {
+    Gfx g;
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!RendererTestAccess::device(g.renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    const bool threads = jobs::threads_supported();
+    if (threads) REQUIRE(jobs::start(jobs::Settings::threads(2)).ok());
+    struct Stop {
+        bool on;
+        ~Stop() {
+            if (on) jobs::stop();
+        }
+    } stop{threads};
+    const std::string floor = write_floor();
+    g.renderer.set_ray_tracing(hard_rays());
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    World w;
+    build_scene(w, floor);
+    const auto frame = [&] {
+        g.render(w);
+        return RendererTestAccess::rt_scene(g.renderer)->stats();
+    };
+    const auto settled = [&] {
+        g.renderer.wait_clusters_loaded();
+        return frame();
+    };
+    // The frame that asks does not make it: the floor has no structure yet, so no ray sees it until then.
+    const render::RtSceneStats first = frame();
+    CHECK(first.proxyInstances == 0);
+    CHECK(first.instances == 2);
+    CHECK(g.renderer.clusters_loading());
+    CHECK(g.renderer.cluster_streaming_pending());
+    const render::RtSceneStats ready = settled();
+    CHECK(ready.proxyInstances == 1);
+    CHECK(ready.instances == 3);
+    CHECK_FALSE(g.renderer.clusters_loading());
+
+    // The path tracer traces the whole mesh and keeps the cut: it is there in the first frame after it.
+    render::PathTracerSettings pt;
+    pt.enabled = true;
+    g.renderer.set_path_tracer(pt);
+    CHECK(frame().proxyInstances == 0);
+    CHECK_FALSE(g.renderer.clusters_loading());
+    g.renderer.set_path_tracer({});
+    CHECK(frame().proxyInstances == 1);
+    CHECK_FALSE(g.renderer.clusters_loading());
+
+    // Released while the job runs: what it made is dropped, and the model that comes back is asked for again.
+    g.renderer.clear_asset_cache();
+    CHECK(frame().proxyInstances == 0);
+    g.renderer.clear_asset_cache();
+    CHECK(frame().proxyInstances == 0);
+    CHECK(g.renderer.clusters_loading());
+    const render::RtSceneStats again = settled();
+    CHECK(again.proxyInstances == 1);
+    CHECK(again.proxySourceTriangles == std::uint64_t(kCells) * kCells * 2);
+
+    // A model whose structure exists already is traced whole until the cut is there.
+    g.renderer.set_mesh_clusters(true, 1.0f, 1.0f);
+    CHECK(frame().proxyInstances == 0);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    const render::RtSceneStats meanwhile = frame();
+    CHECK(meanwhile.proxyInstances == 0);
+    CHECK(meanwhile.instances == 3);
+    CHECK(g.renderer.clusters_loading());
+    CHECK(settled().proxyInstances == 1);
+}
+
+TEST_CASE("ray proxies: a model whose cluster file was bad gets its cut when the file changes") {
+    Gfx g;
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!RendererTestAccess::device(g.renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    const std::string floor = write_floor();
+    const std::string beside = floor + clusters::kClusterExtension;
+    REQUIRE(fs::write_text(beside, "not a cluster file").ok());
+    g.renderer.set_ray_tracing(hard_rays());
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    World w;
+    build_scene(w, floor);
+    const auto proxied = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            g.renderer.wait_clusters_loaded();
+            g.render(w);
+        }
+        return RendererTestAccess::rt_scene(g.renderer)->stats().proxyInstances;
+    };
+    CHECK(proxied(3) == 0);
+    CHECK(RendererTestAccess::rt_scene(g.renderer)->stats().instances == 3);
+    const auto good = fs::read_bytes(clusters::cache_path(floor));
+    REQUIRE(good.ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));  // another file time on every system
+    REQUIRE(fs::write_bytes(beside, good->data(), good->size()).ok());
+    CHECK(proxied(int(render::kRayProxyWatchFrames) + 3) == 1);
 }
