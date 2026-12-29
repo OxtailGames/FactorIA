@@ -467,8 +467,7 @@ TEST_CASE("the editor's panels: closing a popup of ImGui's leaves the toolkit's 
         std::array<bool, fa::editor::kShellPanels> on{};
         std::array<bool*, fa::editor::kShellPanels> flags{};
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
-        shell.set_panel_body(
-            "feedback", [&shell] { shell.ui().leaf("body", toolui::NodeDesc{}); }, true);
+        shell.set_panel_body("feedback", [&shell] { shell.ui().leaf("body", toolui::NodeDesc{}); }, true);
         on[0] = on[fa::editor::shell_panel_index("feedback")] = true;
         shell.sync(flags);
         bool open = false, close = false;
