@@ -9,6 +9,7 @@
 
 #include "editor_internal.h"
 #include "editor_rig.h"
+#include "settings_window.h"
 #include "shell.h"
 
 using namespace fa;
@@ -79,5 +80,107 @@ TEST_CASE("language drawing: the widgets and their ids are the same in every lan
         const std::set<std::string> spanish = ids();
         for (const std::string& id : english) CHECK_MESSAGE(spanish.count(id) == 1, "only in English: " << id);
         for (const std::string& id : spanish) CHECK_MESSAGE(english.count(id) == 1, "only in Spanish: " << id);
+    }
+}
+
+namespace {
+
+// Some ancestor scrolls sideways, so what is past its edge is reached by scrolling.
+bool scrolls_sideways(const toolui::Ui& ui, const toolui::Node& node) {
+    for (toolui::NodeIndex i = node.parent; i != toolui::kNoNode; i = ui.nodes()[i].parent)
+        if (ui.nodes()[i].contentSize.x > ui.nodes()[i].rect.w + 1.0f) return true;
+    return false;
+}
+
+Rect common(const Rect& a, const Rect& b) {
+    const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+    return {x, y, std::max(0.0f, std::min(a.x + a.w, b.x + b.w) - x), std::max(0.0f, std::min(a.y + a.h, b.y + b.h) - y)};
+}
+
+struct Drawn {
+    const toolui::Node* node;
+    Rect seen;
+};
+
+// What is wrong with what is on screen: text over text, text cut with no ellipsis, a control past its panel's side.
+void check_layout(EditorRig& rig, const std::string& where, std::set<std::string>& wrong) {
+    const toolui::Ui& ui = rig.ui();
+    std::vector<Drawn> texts;
+    for (const toolui::Node& node : ui.nodes()) {
+        if (!node.shown || node.rect.w <= 0 || node.rect.h <= 0 || node.placedAt || node.canvas) continue;
+        const std::string id(node.id);
+        const Rect seen = common(node.rect, node.clip);
+        if (node.input.click && node.rect.h > 1 && seen.h > 0 && !scrolls_sideways(ui, node) &&
+            node.rect.x + node.rect.w > node.clip.x + node.clip.w + 1.5f)
+            wrong.insert(where + ": control past the edge  " + id);
+        if (seen.w <= 1 || seen.h <= 1 || !node.textLayout || node.text.empty()) continue;
+        if (node.role == toolui::Role::TextField) continue;
+        texts.push_back({&node, seen});
+        const bool elided = node.textLayout->elided();
+        if (!elided && (node.textLayout->truncated() || node.textLayout->width() > node.rect.w + 1.5f))
+            wrong.insert(where + ": cut with no ellipsis '" + node.text.substr(0, 40) + "'  " + id);
+    }
+    for (std::size_t i = 0; i < texts.size(); ++i)
+        for (std::size_t j = i + 1; j < texts.size(); ++j) {
+            if (texts[i].node->layer != texts[j].node->layer) continue;
+            const Rect both = common(texts[i].seen, texts[j].seen);
+            if (both.w > 2 && both.h > 2)
+                wrong.insert(where + ": '" + texts[i].node->text.substr(0, 30) + "' over '" +
+                             texts[j].node->text.substr(0, 30) + "'  " + std::string(texts[j].node->id));
+        }
+}
+
+// The columns beside the scene, at the narrowest the editor is meant for.
+void narrow_sides(EditorRig& rig) {
+    auto& layout = rig.ed->shell_->layout();
+    std::vector<std::pair<std::uint32_t, float>> sizes;
+    const toolui::DockNode& root = layout.root();
+    if (root.kind == toolui::DockNode::Kind::Row)
+        for (const toolui::DockNode& child : root.children) sizes.push_back({child.id, 240.0f});
+    if (!sizes.empty()) layout.set_sizes(sizes);
+    rig.frames(4);
+}
+
+}  // namespace
+
+TEST_CASE("language layout: with the pseudo-language nothing is drawn over, cut or pushed out") {
+    struct Size {
+        int width, height;
+        bool narrow;
+    };
+    for (const Size size : {Size{1280, 800, false}, Size{1024, 642, false}, Size{1280, 800, true}}) {
+        EditorRig rig;
+        rig.width = size.width;
+        rig.height = size.height;
+        rig.frames(8);
+        speak(rig, "pseudo");
+        const std::string at =
+            std::to_string(size.width) + "x" + std::to_string(size.height) + (size.narrow ? " narrow" : "");
+        std::set<std::string> wrong;
+        rig.ed->select(rig.ed->engine_->world().find("Box"));
+        for (const ShellPanel& panel : shell_panels()) {
+            open(rig, panel.id);
+            if (size.narrow) narrow_sides(rig);
+            check_layout(rig, at + " " + panel.id, wrong);
+        }
+        for (const SettingsPage& page : settings_pages()) {
+            rig.ed->open_settings(page.id);
+            rig.frames(4);
+            if (size.narrow) narrow_sides(rig);
+            check_layout(rig, at + " settings " + std::string(page.id), wrong);
+        }
+        rig.ed->showQuitDialog_ = true;
+        rig.frames(4);
+        check_layout(rig, at + " quit dialog", wrong);
+        rig.ed->showQuitDialog_ = false;
+        rig.ed->showReloadConfirm_ = true;
+        rig.frames(4);
+        check_layout(rig, at + " reload dialog", wrong);
+        rig.ed->showReloadConfirm_ = false;
+        rig.no_project();
+        rig.frames(8);
+        check_layout(rig, at + " start screen", wrong);
+        for (const std::string& line : wrong) MESSAGE(line);
+        CHECK(wrong.empty());
     }
 }

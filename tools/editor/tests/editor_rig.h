@@ -74,10 +74,19 @@ struct EditorRig {
         ed->export_.reset();
         ed->setupJob_.wait();
         ed->shell_.reset();
-        ed->engine_->shutdown();
+        if (ed->engine_) ed->engine_->shutdown();
         ed.reset();
         std::error_code ignored;
         stdfs::remove_all(dir, ignored);
+    }
+
+    // The start screen, as the editor is with no project.
+    void no_project() {
+        ed->shell_.reset();
+        ed->engine_->shutdown();
+        ed->engine_.reset();
+        ed->projectDir_.clear();
+        ed->showProjectDialog_ = true;
     }
 
     toolui::Ui& ui() { return ed->shell_->ui(); }
