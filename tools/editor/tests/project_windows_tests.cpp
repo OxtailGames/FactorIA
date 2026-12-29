@@ -284,7 +284,8 @@ TEST_CASE("project windows in the editor: saving reloads and keeps what was type
     const auto text = [](const std::string& title) {
         return R"js(
 export default {
-  title: ")js" + title +
+  title: ")js" +
+               title +
                R"js(",
   view() {
     return { kind: "column", id: "root", children: [
@@ -346,9 +347,9 @@ export default {
     Rig r({{"loops", loops}});
     r.open("loops");
     r.press("/win/root");
-    CHECK_FALSE(r.node("/win/stop"));  // after a moment, not at once
+    CHECK_FALSE(r.node("/win/stop"));              // after a moment, not at once
     CHECK(r.ed->wakes_.asked("project windows"));  // the frame that will say it is still at work
-    for (int i = 0; i < 40; ++i) r.frame();  // the editor's clock passes the moment; the rest goes on
+    for (int i = 0; i < 40; ++i) r.frame();        // the editor's clock passes the moment; the rest goes on
     REQUIRE(r.node("/win/working"));
     r.press("/win/stop");
     r.settle();

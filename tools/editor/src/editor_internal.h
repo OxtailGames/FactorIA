@@ -1082,7 +1082,7 @@ public:
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
     void window_files_apply_undo(const Json& entry, bool forward);  // project_windows.cpp
-    void image_collect_steps();  // drops the undo steps no stack entry points to
+    void image_collect_steps();                                     // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
     toolui::ColorAt color_dropper();

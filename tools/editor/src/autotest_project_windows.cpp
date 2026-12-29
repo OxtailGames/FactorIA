@@ -150,15 +150,11 @@ void Editor::at_section_PW(AtScript& at) {
                  "the press added one entity as one Undo step");
         undo();
     });
-    step(2, [this, agent] {
-        at_check(engine_->world().entity_count() == agent->entities, "Undo takes it back");
-    });
+    step(2, [this, agent] { at_check(engine_->world().entity_count() == agent->entities, "Undo takes it back"); });
     call("editor.ui.press", fixed({{"id", button("out")}}));
     answered("editor.ui.press presses the other button");
     wait_until([says] { return says("outside"); });
-    step(2, [this, says] {
-        at_check(says("Refused outside"), "what an agent presses may do no more than the agent");
-    });
+    step(2, [this, says] { at_check(says("Refused outside"), "what an agent presses may do no more than the agent"); });
     call("editor.ui.screenshot", fixed({{"panel", kPanel}}));
     step(1, [this, agent] {
         at_check(agent->answer.ok && agent->answer.result.contains("$image") &&

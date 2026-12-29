@@ -355,8 +355,7 @@ struct WindowRuntime::Shared {
             return nullptr;
         }
         const std::string text = std::move(*read);
-        JSValue func =
-            JS_Eval(c, text.c_str(), text.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        JSValue func = JS_Eval(c, text.c_str(), text.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(func)) return nullptr;
         auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(func));
         JS_FreeValue(c, func);
@@ -375,7 +374,8 @@ struct WindowRuntime::Shared {
             const std::size_t js = line.find(".js:");
             if (js == std::string_view::npos) continue;
             std::size_t from = line.rfind('(', js);
-            if (from == std::string_view::npos) from = line.find("at ") == std::string_view::npos ? 0 : line.find("at ") + 2;
+            if (from == std::string_view::npos)
+                from = line.find("at ") == std::string_view::npos ? 0 : line.find("at ") + 2;
             std::string_view place = line.substr(from + 1);
             while (!place.empty() && (place.back() == ')' || place.back() == ' ' || place.back() == '\r'))
                 place.remove_suffix(1);
@@ -536,8 +536,8 @@ struct WindowRuntime::Shared {
             else if (JS_IsException(text.get()))
                 Val ignored(ctx, JS_GetException(ctx));
             const bool plain = title.is_string() && title.get_ref<const std::string&>().size() <= 256;
-            const bool byLanguage = title.is_object() && title.size() <= 32 && title.contains("en") &&
-                                    title["en"].is_string();
+            const bool byLanguage =
+                title.is_object() && title.size() <= 32 && title.contains("en") && title["en"].is_string();
             if (!plain && !byLanguage) title = Json();
         }
         if (const Val m = prop(ctx, def, "minSize"); present(m)) {
@@ -579,8 +579,9 @@ struct WindowRuntime::Shared {
         if (!s) return take_exception();
         std::optional<WindowFault> fault;
         if (len > limits.treeBytes)
-            fault = WindowFault{source.path, std::format("{} gave more than {} bytes", what, limits.treeBytes),
-                                "Show less at once: a list that is given its \"count\" asks only for the rows in sight."};
+            fault =
+                WindowFault{source.path, std::format("{} gave more than {} bytes", what, limits.treeBytes),
+                            "Show less at once: a list that is given its \"count\" asks only for the rows in sight."};
         else if (const int most = 4 * limits.depth + 8;  // a node is two levels; its props a few more
                  json_depth(std::string_view(s, len), most) > most)
             fault = WindowFault{source.path, std::format("{} nests data more than {} deep", what, most),
@@ -662,8 +663,7 @@ struct WindowRuntime::Shared {
                 if (!items.is_array())
                     return WindowFault{source.path + " " + path, "rows." + id + " did not give a list",
                                        "Return an array with the rows from `first`, `count` of them."};
-                if (std::int64_t(items.size()) > n)
-                    items.erase(items.begin() + std::ptrdiff_t(n), items.end());
+                if (std::int64_t(items.size()) > n) items.erase(items.begin() + std::ptrdiff_t(n), items.end());
                 for (std::size_t i = 0; i < items.size(); ++i) {
                     Json row = items[i].is_object() ? items[i] : Json{{"name", items[i]}};
                     if (!row.contains("name") && row.contains("id")) row["name"] = row["id"];
@@ -777,8 +777,9 @@ struct WindowRuntime::Shared {
         std::size_t total = 0;
         for (const auto& [at, t] : typed) total += at.size() + t.value.dump().size();
         while (typed.size() > 1 && (typed.size() > limits.typedValues || total > limits.typedBytes)) {
-            auto oldest = std::min_element(typed.begin(), typed.end(),
-                                           [](const auto& a, const auto& b) { return a.second.order < b.second.order; });
+            auto oldest = std::min_element(typed.begin(), typed.end(), [](const auto& a, const auto& b) {
+                return a.second.order < b.second.order;
+            });
             total -= std::min(total, oldest->first.size() + oldest->second.value.dump().size());
             typed.erase(oldest);
         }

@@ -23,13 +23,13 @@ struct WindowLimits {
     std::size_t memoryBytes = std::size_t(128) << 20;
     std::size_t treeBytes = std::size_t(4) << 20;  // the tree as JSON text
     std::size_t nodes = 5000;
-    int depth = 32;                                  // nodes inside nodes
-    std::size_t textBytes = std::size_t(64) << 10;   // one string of the tree
-    std::size_t callsPerMessage = 100000;            // commands
-    std::size_t rowsPerRange = 1000;                 // of a list that gives its "count"
-    std::size_t typedValues = 1000;                  // values kept by widget, the typed text of the person
-    std::size_t typedBytes = std::size_t(1) << 20;   // and all of them together
-    std::size_t queued = 1000;                       // messages that wait
+    int depth = 32;                                 // nodes inside nodes
+    std::size_t textBytes = std::size_t(64) << 10;  // one string of the tree
+    std::size_t callsPerMessage = 100000;           // commands
+    std::size_t rowsPerRange = 1000;                // of a list that gives its "count"
+    std::size_t typedValues = 1000;                 // values kept by widget, the typed text of the person
+    std::size_t typedBytes = std::size_t(1) << 20;  // and all of them together
+    std::size_t queued = 1000;                      // messages that wait
 };
 
 // Why a window stopped.
@@ -96,9 +96,9 @@ public:
 
     std::uint64_t serial() const;  // cheap
     WindowState state() const;
-    bool idle() const;                 // nothing waits and nothing runs
+    bool idle() const;                     // nothing waits and nothing runs
     bool wait_idle(double seconds) const;  // tests
-    std::size_t memory_bytes() const;  // of the QuickJS heap after the last message
+    std::size_t memory_bytes() const;      // of the QuickJS heap after the last message
 
 private:
     struct Shared;

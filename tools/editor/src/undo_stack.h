@@ -120,7 +120,7 @@ struct UndoEntry {
     // Entries that lie together and share a number that is not 0 are one step: what one event of a window of the project
     // changed (project_windows.h).
     std::uint64_t group = 0;
-    size_t bytes = 0;      // approximate memory of the entry (set by the constructors)
+    size_t bytes = 0;  // approximate memory of the entry (set by the constructors)
     // Snapshot: what the person marked in the assistant's changes with this step (ai_changes.h), moved with it.
     std::shared_ptr<const struct ChangeMarkStep> aiMarks;
 

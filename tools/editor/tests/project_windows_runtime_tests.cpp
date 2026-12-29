@@ -77,12 +77,13 @@ struct Window {
     WindowRuntime runtime;
     explicit Window(const std::string& text, WindowLimits limits = {}, bool trusted = true,
                     std::shared_ptr<const Json> typed = nullptr, std::filesystem::path root = {})
-        : runtime([&] {
-              WindowSource s = source(text, trusted);
-              s.root = std::move(root);
-              return s;
-          }(),
-                  std::move(typed), commands.fn(), {}, nullptr, limits) {
+        : runtime(
+              [&] {
+                  WindowSource s = source(text, trusted);
+                  s.root = std::move(root);
+                  return s;
+              }(),
+              std::move(typed), commands.fn(), {}, nullptr, limits) {
         REQUIRE(runtime.wait_idle(30));
     }
     WindowState send(const std::string& path, const std::string& event, Json value = nullptr) {
@@ -356,9 +357,7 @@ TEST_CASE("project windows: limits of time, memory, commands and the tree") {
     quick.textBytes = 1000;
     quick.treeBytes = std::size_t(64) << 10;
     quick.callsPerMessage = 20;
-    const auto window = [&](const std::string& body) {
-        return "export default { view(ctx) { " + body + " } };";
-    };
+    const auto window = [&](const std::string& body) { return "export default { view(ctx) { " + body + " } };"; };
     const auto fault_of = [&](const std::string& text) {
         Window w(text, quick);
         const WindowState s = w.state();
@@ -445,9 +444,8 @@ TEST_CASE("project windows: a saved file replaces a window that is in a loop") {
     WindowLimits long_;
     long_.cpuSeconds = 600;
     Commands commands;
-    WindowRuntime runtime(
-        source("export default { view() { fa.call('started', {}); for (;;) {} } };"), nullptr, commands.fn(), {},
-        nullptr, long_);
+    WindowRuntime runtime(source("export default { view() { fa.call('started', {}); for (;;) {} } };"), nullptr,
+                          commands.fn(), {}, nullptr, long_);
     while (commands.count() == 0) std::this_thread::yield();
     runtime.reload(source("export default { view() { return { kind: 'text', id: 'new' }; } };"), nullptr);
     REQUIRE(runtime.wait_idle(30));
@@ -470,7 +468,8 @@ export default {
     CHECK(head.title == "Level \"tools\"");
     REQUIRE(head.minSize);
     CHECK((*head.minSize)[1] == 300.0f);
-    CHECK(scan_window_head("export default { title: { en: 'A', 'es': 'B' } };").title == Json{{"en", "A"}, {"es", "B"}});
+    CHECK(scan_window_head("export default { title: { en: 'A', 'es': 'B' } };").title ==
+          Json{{"en", "A"}, {"es", "B"}});
     CHECK(scan_window_head("export default { title: name };").title.is_null());
     CHECK(scan_window_head("export default window;").title.is_null());
     CHECK(scan_window_head("export default { title: `x ${y}` };").title.is_null());

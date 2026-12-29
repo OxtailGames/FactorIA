@@ -72,10 +72,10 @@ private:
         WindowState state;
         std::string node;  // the id of the node its tree is declared in
         double busySince = -1.0;
-        std::uint64_t logged = 0;                        // the revision whose mistakes were written to the log
-        std::uint64_t generation = 0;                    // of its runtimes
+        std::uint64_t logged = 0;                       // the revision whose mistakes were written to the log
+        std::uint64_t generation = 0;                   // of its runtimes
         std::map<std::string, std::uint64_t> gestures;  // path -> the Undo step of the edit that is going on
-        Json title;                                   // the one the panel is registered with
+        Json title;                                     // the one the panel is registered with
     };
     // What a command of a window is run as, handed through the runtime with each message.
     struct Cause {

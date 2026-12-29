@@ -548,9 +548,7 @@ void Shell::enlarge(std::string_view id, float minHeight) {
     ui_.invalidate();
 }
 
-bool Shell::shown(std::string_view id) const {
-    return panel_rect(id).has_value();
-}
+bool Shell::shown(std::string_view id) const { return panel_rect(id).has_value(); }
 
 std::optional<Rect> Shell::panel_rect(std::string_view id) const {
     const std::size_t i = shell_panel_index(id);

@@ -163,8 +163,8 @@ private:
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
     std::array<bool, kShellPanels> bodyKeepsKeys_{};
     std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;  // set_run_time_panel()
-    std::string reveal_;                  // reveal()
-    std::size_t keysFor_ = kShellPanels;  // take_keys()
+    std::string reveal_;                                                       // reveal()
+    std::size_t keysFor_ = kShellPanels;                                       // take_keys()
 };
 
 }  // namespace fa::editor

@@ -1226,9 +1226,7 @@ public:
         if (error != std::errc() || end != key.data() + key.size() || row >= total) return std::nullopt;
         return row;
     }
-    std::string text(std::size_t row) const override {
-        return has(row) ? held->text(row - first) : std::string();
-    }
+    std::string text(std::size_t row) const override { return has(row) ? held->text(row - first) : std::string(); }
     std::optional<Icon> icon(std::size_t row) const override {
         return has(row) ? held->icon(row - first) : std::nullopt;
     }

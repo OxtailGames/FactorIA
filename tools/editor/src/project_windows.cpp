@@ -24,7 +24,7 @@ namespace stdfs = std::filesystem;
 constexpr std::size_t kMaxWindows = 64;
 constexpr std::uintmax_t kMaxWindowFile = std::uintmax_t(1) << 20;
 constexpr std::uintmax_t kMaxUndoBytes = std::uintmax_t(32) << 20;  // of the files one command changed
-constexpr double kStillWorking = 0.5;                                // seconds before the window says so
+constexpr double kStillWorking = 0.5;                               // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
 
@@ -35,9 +35,7 @@ bool window_id_ok(std::string_view id) {
     });
 }
 
-toolui::Text words(const char* en, const char* es) {
-    return toolui::Text::localized(Json{{"en", en}, {"es", es}});
-}
+toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
 
 // The bytes of a file; nothing: it is not there. `tooBig` is set for one larger than `most`.
 std::optional<std::string> read_bytes_of(const stdfs::path& file, std::uintmax_t most, bool& tooBig) {
@@ -58,7 +56,8 @@ std::optional<std::string> read_bytes_of(const stdfs::path& file, std::uintmax_t
 
 Json packed(const std::optional<std::string>& bytes) {
     if (!bytes) return Json();
-    return crypto::base64url_encode(crypto::ByteView(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size()));
+    return crypto::base64url_encode(
+        crypto::ByteView(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size()));
 }
 
 std::optional<std::string> unpacked(const Json& value) {
@@ -450,9 +449,9 @@ void ProjectWindows::declare(const std::string& id) {
     if (!w.problem.empty()) {
         sentence("problem", toolui::Text::literal(w.path + ": " + w.problem));
     } else if (!w.text) {
-        sentence("missing", toolui::Text::localized(Json{
-                                {"en", w.path + " is not there. The window comes back with the file."},
-                                {"es", "No está " + w.path + ". La ventana vuelve con el archivo."}}));
+        sentence("missing",
+                 toolui::Text::localized(Json{{"en", w.path + " is not there. The window comes back with the file."},
+                                              {"es", "No está " + w.path + ". La ventana vuelve con el archivo."}}));
     } else {
         if (!w.runtime) start(w);
         if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kStillWorking) {
@@ -585,8 +584,7 @@ void Editor::window_files_apply_undo(const Json& data, bool forward) {
         const std::optional<std::string> from = unpacked(change[forward ? "before" : "after"]);
         const std::optional<std::string> to = unpacked(change[forward ? "after" : "before"]);
         bool tooBig = false;
-        const std::optional<std::string> now =
-            read_bytes_of(root / fs::path_from_utf8(path), kMaxUndoBytes, tooBig);
+        const std::optional<std::string> now = read_bytes_of(root / fs::path_from_utf8(path), kMaxUndoBytes, tooBig);
         if (tooBig || now != from) {
             notify(path + " was changed since: it is left as it is.", 1);
             continue;
