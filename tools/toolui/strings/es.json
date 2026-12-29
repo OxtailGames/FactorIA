@@ -1,6 +1,11 @@
 {
   "$name": "Español",
   "toolui": {
+    "markdown": {
+      "copy": "Copiar",
+      "copyCode": "Copiar este código",
+      "cut": "El resto del documento no se muestra: es demasiado grande."
+    },
     "ok": "Aceptar",
     "cancel": "Cancelar",
     "close": "Cerrar",
