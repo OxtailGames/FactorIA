@@ -100,9 +100,21 @@ bool beyond_script(const Json& number) {
     return number.is_number_integer() && (number.get<double>() >= kExact || number.get<double>() <= -kExact);
 }
 
+// Two different whole numbers in `value` that are one and the same to a script. `seen`: the ones so far.
+bool alike_to_script(const Json& value, std::unordered_map<double, const Json*>& seen) {
+    if (value.is_structured()) {
+        for (const Json& item : value)
+            if (alike_to_script(item, seen)) return true;
+        return false;
+    }
+    if (!beyond_script(value)) return false;
+    const auto [at, added] = seen.emplace(value.get<double>(), &value);
+    return !added && *at->second != value;
+}
+
 // `value` came from a script that was given `old`: where the two are the same number to the script, the document's kind
-// of number stays.
-void keep_numbers(Json& value, const Json& old) {
+// of number stays. False: a list changed where two numbers are the same to the script, so which one stays is not known.
+bool keep_numbers(Json& value, const Json& old, bool inList = false) {
     if (value.is_number() && old.is_number()) {
         if (beyond_script(old) && old.get<double>() == value.get<double>())
             value = old;
@@ -112,10 +124,17 @@ void keep_numbers(Json& value, const Json& old) {
         std::unordered_map<std::string_view, const Json*> was;
         for (auto it = old.begin(); it != old.end(); ++it) was.emplace(it.key(), &it.value());
         for (auto it = value.begin(); it != value.end(); ++it)
-            if (const auto found = was.find(it.key()); found != was.end()) keep_numbers(it.value(), *found->second);
+            if (const auto found = was.find(it.key());
+                found != was.end() && !keep_numbers(it.value(), *found->second, inList))
+                return false;
     } else if (value.is_array() && old.is_array()) {
-        for (std::size_t i = 0; i < std::min(value.size(), old.size()); ++i) keep_numbers(value[i], old[i]);
+        for (std::size_t i = 0; i < std::min(value.size(), old.size()); ++i)
+            if (!keep_numbers(value[i], old[i], true)) return false;
+        std::unordered_map<double, const Json*> seen;
+        if (!inList && value != old && alike_to_script(old, seen))
+            return false;  // the outer list looks at its inner ones
     }
+    return true;
 }
 
 }  // namespace
@@ -363,11 +382,16 @@ std::string FileDocument::edit(const Json& ops, std::uint64_t step, const std::s
     DocumentOps forward, backward;
     for (const Json& asked : ops) {
         Json op = asked, undo;
+        std::string why;
         if (fromScript && op.is_object() && op.contains("value") && op.contains("path") && op["path"].is_string() &&
             op.value("op", Json()) == "replace")
-            if (const Json* old = value_at(doc_, op["path"].get_ref<const std::string&>()))
-                keep_numbers(op["value"], *old);
-        const std::string why = apply_document_op(doc_, op, undo);
+            if (const Json* old = value_at(doc_, op["path"].get_ref<const std::string&>());
+                old && !keep_numbers(op["value"], *old))
+                why =
+                    op["path"].get_ref<const std::string&>() +
+                    ": the list has whole numbers over 2^53 that JavaScript cannot tell apart, so it cannot say which "
+                    "ones stay: change or remove one element by its own path, or write those numbers as text";
+        if (why.empty()) why = apply_document_op(doc_, op, undo);
         if (!why.empty()) {
             apply(backward, true, nullptr);
             since_.resize(since_.size() - backward.size());  // neither the change nor its way back happened

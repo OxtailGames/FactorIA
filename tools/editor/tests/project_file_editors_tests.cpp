@@ -491,6 +491,41 @@ TEST_CASE("file editors: the script loaded again loses nothing, and one that fai
     CHECK(r.on_disk(kA).find("Wolves!") != std::string::npos);
 }
 
+TEST_CASE("file editors: the fields of an object of many follow the file when its members move") {
+    const auto text = [](int first) {
+        std::string out = "{";
+        for (int i = first; i < 150; ++i) out += std::format("{}\n  \"m{:03}\": {}", i == first ? "" : ",", i, i * 7);
+        return out + "\n}\n";
+    };
+    Files files = quests();
+    files[0].second = R"js(export default { kind: { endings: [".quest.json"], name: "Quest" } };
+)js";
+    files[2].second = text(0);
+    Rig r(files);
+    REQUIRE(r.open(kA));
+    const auto check_rows = [&r](int first) {
+        int rows = 0;
+        for (const toolui::Node& n : r.ui().nodes()) {
+            const std::string name(n.name);
+            const std::size_t at = name.find('m');
+            if (n.role != toolui::Role::TreeItem || at == std::string::npos || name.size() < at + 4) continue;
+            const int member = std::atoi(name.c_str() + at + 1);
+            CAPTURE(name);
+            CHECK(member == first + rows);
+            CHECK(name.find(std::to_string(member * 7), at + 4) != std::string::npos);
+            ++rows;
+        }
+        CHECK(rows > 5);
+    };
+    check_rows(0);
+    put(r.dir / "quests" / "a.quest.json", text(3));
+    r.reread();
+    check_rows(3);
+    put(r.dir / "quests" / "a.quest.json", text(0));
+    r.reread();
+    check_rows(0);
+}
+
 TEST_CASE("file editors: with no view the fields edit the document, with the mouse and then the keys") {
     Files files = quests();
     files[0].second = R"js(export default {

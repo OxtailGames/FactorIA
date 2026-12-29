@@ -320,6 +320,8 @@ file as parsed, read only, and only `on` changes it:
 - JavaScript has one kind of number. `ctx.edit` and `ctx.replace` refuse `NaN`, `Infinity` and a whole number over 2^53,
   which it does not hold exactly (write a large id as text), and say where it is. Such a number that is already in the
   file stays as it is when what you write has it at the same place, and so does the `.0` of a number that had one.
+  A list with two such numbers that JavaScript cannot tell apart is changed element by element, by path: written whole,
+  it is refused.
 - One event is one step of Undo; a drag, from its first `change` to its `commit`, is one. `ctx.edit(path, value,
   { gesture: "move" })` joins the events that carry the same name while the pointer is down. A tab keeps 200 steps and
   64 MB of them: the oldest go first, the newest one stays however large it is.

@@ -136,6 +136,27 @@ TEST_CASE("file document: a number a script sends back stays the document's") {
     CHECK(asked.doc()["o"] == sent);
 }
 
+TEST_CASE("file document: numbers a script cannot tell apart are never swapped in a list") {
+    const std::string text = R"({"l": [{"id": 9007199254740992, "n": 1}, {"id": 9007199254740993, "n": 2}]})";
+    FileDocument d = of(text);
+    const std::string before = d.doc().dump();
+    const Json second = Json::parse(R"([{"id":9007199254740992,"n":2}])");
+    const Json whole = Json::object({{"l", second}});
+    for (const auto& [path, value] : {std::pair<std::string, Json>{"/l", second}, {"", whole}}) {
+        CAPTURE(path);
+        const std::string why = d.edit(Json::array({op("replace", path.c_str(), value)}), 1, "", nullptr, true);
+        CHECK(why.find("cannot tell apart") != std::string::npos);
+        CHECK(d.doc().dump() == before);
+        CHECK_FALSE(d.can_undo());
+    }
+    // The same list back, and one element by its path.
+    const Json same = Json::parse(R"([{"id":9007199254740992,"n":1},{"id":9007199254740992,"n":2}])");
+    REQUIRE(d.edit(Json::array({op("replace", "/l", same)}), 1, "", nullptr, true) == "");
+    CHECK(d.doc().dump() == before);
+    REQUIRE(d.edit(Json::array({Json::object({{"op", "remove"}, {"path", "/l/0"}})}), 2, "", nullptr, true) == "");
+    CHECK(d.doc().dump() == R"({"l":[{"id":9007199254740993,"n":2}]})");
+}
+
 TEST_CASE("file document: what other threads read is the base with what was done since") {
     FileDocument d = of("{\"list\": []}\n");
     for (int i = 0; i < 5; ++i) REQUIRE(d.edit(Json::array({op("add", "/list/-", i)}), std::uint64_t(i + 1), "") == "");
