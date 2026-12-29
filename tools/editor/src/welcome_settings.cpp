@@ -68,6 +68,7 @@ void Editor::welcome_settings_step(int width, int height, float scale, float top
     }
     declare_project_dialog();  // nothing while Settings has the window
     if (alone) declare_settings_dialogs();
+    feedback_share_tick();  // before the dialogs that it opens: the consent question can come on the start screen too
     declare_app_dialogs();
     declare_disk_update_notice();
     declare_toasts();
