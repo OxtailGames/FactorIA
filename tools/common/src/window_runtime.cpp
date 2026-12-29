@@ -1293,10 +1293,10 @@ struct WindowRuntime::Shared {
         const bool stopped = stopRequested.load();
         if (stopped)
             fault = WindowFault{source.path, "stopped",
-                                source.kind == SourceKind::Action    ? "Run it again."
+                                source.kind == SourceKind::Action ? "Run it again."
                                 : source.kind == SourceKind::Control || source.kind == SourceKind::Editor
                                     ? "Press Start again."
-                                                                     : "Press Restart to start the window again.",
+                                    : "Press Restart to start the window again.",
                                 true};
         else if (cancel.load())
             fault.reset();

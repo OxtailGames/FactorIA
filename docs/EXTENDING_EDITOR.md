@@ -159,7 +159,8 @@ export default {
       if (event.event === "change" || event.event === "commit") ctx.edit("/seconds", event.value);
     },
     add(event, ctx) {
-      ctx.edit("/parts/-", { item: "flour", count: 1 });
+      // A widget's handler gets all its events: a double click is two presses and a "doubleClick".
+      if (event.event === "press") ctx.edit("/parts/-", { item: "flour", count: 1 });
     },
   },
 };

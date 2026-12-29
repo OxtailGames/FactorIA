@@ -156,15 +156,17 @@ public:
         std::string id, file;
     };
     std::vector<DirtyTab> dirty_tabs() const;
-    bool has_unsaved(std::string_view file) const;     // a tab of it holds changes
+    bool has_unsaved(std::string_view file) const;  // a tab of it holds changes
     std::uint64_t unsaved_revision() const { return unsavedRevision_; }
-    const std::set<std::string, std::less<>>& unsaved_files() const { return unsaved_; }  // another one when that set changes
-    bool save_tab(const std::string& id);              // now, on this thread; false: it was not saved
-    void discard_tab(const std::string& id);           // its changes go, and the tab with them
-    void finish_saves();                               // waits for the files being written
+    const std::set<std::string, std::less<>>& unsaved_files() const {
+        return unsaved_;
+    }                                         // another one when that set changes
+    bool save_tab(const std::string& id);     // now, on this thread; false: it was not saved
+    void discard_tab(const std::string& id);  // its changes go, and the tab with them
+    void finish_saves();                      // waits for the files being written
     // Files were moved: `to` says where one is now, "": it was not moved.
     void follow_moved(const std::function<std::string(const std::string&)>& to);
-    bool declare_close_ask();                          // a tab with changes is being closed
+    bool declare_close_ask();  // a tab with changes is being closed
     const FileTab* tab_of(std::string_view file) const;
 
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
@@ -314,7 +316,7 @@ private:
     void declare_fields(Window& w);
     // One change of the person or of the editor to the document; the script is told. Returns why it was refused.
     std::string change_document(Window& w, const Json& ops, std::uint64_t step, const std::string& gesture);
-    void send_document(Window& w, const DocumentOps* ops);  // null: the document anew
+    void send_document(Window& w, const DocumentOps* ops);                        // null: the document anew
     CommandResult edit_command(Window& w, std::uint64_t step, const Json& args);  // ctx.edit and ctx.replace
     std::shared_ptr<const WindowDocument> snapshot(const FileTab& tab) const;
     bool save(Window& w, bool force, bool wait);
@@ -380,9 +382,9 @@ private:
     std::string kindsKey_;                                 // of what they say
     std::uint64_t tabIds_ = 0;
     std::map<std::string, std::string> kindProblems_;  // of an editor whose ending is taken, by File::id
-    std::vector<std::string> closing_;                  // tabs that go at the next frame
-    std::string askClose_;  // the tab whose close is being asked, "": none
-    std::set<std::string, std::less<>> unsaved_;           // the files with changes
+    std::vector<std::string> closing_;                 // tabs that go at the next frame
+    std::string askClose_;                             // the tab whose close is being asked, "": none
+    std::set<std::string, std::less<>> unsaved_;       // the files with changes
     std::uint64_t unsavedRevision_ = 1;
     std::map<std::string, std::string> chosen_;            // editor.inspectorControls
     std::map<std::string, Offered, std::less<>> offered_;  // by `where`

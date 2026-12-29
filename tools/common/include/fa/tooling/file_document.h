@@ -22,9 +22,9 @@ inline constexpr std::size_t kMaxDocumentSteps = 200;  // of Undo
 // How the file was written, so it is written the same way again.
 struct DocumentFormat {
     bool bom = false, crlf = false;
-    bool newline = true;       // ends with one
+    bool newline = true;        // ends with one
     bool inlineArrays = false;  // short lists of numbers on one line, as the engine writes scenes
-    int indent = 2;            // -1: all on one line
+    int indent = 2;             // -1: all on one line
     bool tabs = false;
 };
 
@@ -67,7 +67,7 @@ public:
     bool can_redo() const { return !redo_.empty(); }
 
     std::uint64_t state() const { return undo_.empty() ? bottom_ : undo_.back().id; }  // of what it holds
-    std::uint64_t seq() const { return seq_; }  // another one after every change
+    std::uint64_t seq() const { return seq_; }                                         // another one after every change
     bool dirty() const { return state() != saved_; }
     void saved(std::uint64_t state) { saved_ = state; }
     void take_format(const DocumentFormat& format) { format_ = format; }  // the file's, after its version was taken

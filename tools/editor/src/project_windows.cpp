@@ -682,12 +682,11 @@ void ProjectWindows::frame() {
         editor_.open_panel(openSoon_);
         openSoon_.clear();
     }
-    const bool anyOpen =
-        std::any_of(windows_.begin(), windows_.end(),
-                    [this](const auto& w) {
-                        return w.second.tab || editor_.shell_->layout().contains(w.second.panel);
-                    }) ||
-        (!extensions_.empty() && editor_.shell_->layout().contains("inspector"));
+    const bool anyOpen = std::any_of(windows_.begin(), windows_.end(),
+                                     [this](const auto& w) {
+                                         return w.second.tab || editor_.shell_->layout().contains(w.second.panel);
+                                     }) ||
+                         (!extensions_.empty() && editor_.shell_->layout().contains("inspector"));
     const std::uint64_t now = revision();
     gate_->revision.store(now);
     // With no window in the layout only a change that was noticed is looked at: nothing polls.

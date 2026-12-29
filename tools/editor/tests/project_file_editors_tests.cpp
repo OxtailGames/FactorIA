@@ -598,11 +598,10 @@ TEST_CASE("file editors: the examples of docs/EXTENDING_EDITOR.md do what they s
 
     r.click("/win/root/add");
     r.click("/win/root/add");
-    CHECK(r.doc_of(file)["parts"] == Json::array({Json{{"item", "flour"}, {"count", 1}},
-                                                  Json{{"item", "flour"}, {"count", 1}}}));
+    CHECK(r.doc_of(file)["parts"] ==
+          Json::array({Json{{"item", "flour"}, {"count", 1}}, Json{{"item", "flour"}, {"count", 1}}}));
     bool row = false;
-    for (const toolui::Node& n : r.ui().nodes())
-        row = row || std::string_view(n.name) == "flour x 1";
+    for (const toolui::Node& n : r.ui().nodes()) row = row || std::string_view(n.name) == "flour x 1";
     CHECK(row);
 
     r.click("/win/root/name");

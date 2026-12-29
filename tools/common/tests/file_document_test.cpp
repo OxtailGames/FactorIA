@@ -101,8 +101,7 @@ TEST_CASE("file document: only so many steps are kept") {
 
 TEST_CASE("file document: what other threads read is the base with what was done since") {
     FileDocument d = of("{\"list\": []}\n");
-    for (int i = 0; i < 5; ++i)
-        REQUIRE(d.edit(Json::array({op("add", "/list/-", i)}), std::uint64_t(i + 1), "") == "");
+    for (int i = 0; i < 5; ++i) REQUIRE(d.edit(Json::array({op("add", "/list/-", i)}), std::uint64_t(i + 1), "") == "");
     REQUIRE(d.undo());
     CHECK(apply_document_ops(*d.base(), d.since()) == d.doc());
     const std::size_t done = d.since().size();
@@ -117,7 +116,7 @@ TEST_CASE("file document: a file is written again as it was") {
     const std::string cases[] = {
         "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2\n  ]\n}\n",  // two spaces
         "{\n  \"at\": [1, 2, 3]\n}\n",                          // lists on a line, as scenes are
-        "{\n    \"a\": {\n        \"b\": 1\n    }\n}",         // four spaces, no last line end
+        "{\n    \"a\": {\n        \"b\": 1\n    }\n}",          // four spaces, no last line end
         "{\r\n\t\"a\": 1\r\n}\r\n",                             // tabs and CRLF
         "\xEF\xBB\xBF{\n  \"a\": 1\n}\n",                       // a byte order mark
         "{\"a\":1,\"b\":[true,null]}",                          // one line
@@ -128,7 +127,8 @@ TEST_CASE("file document: a file is written again as it was") {
         REQUIRE(read.problem == "");
         CHECK(write_document(read.doc, read.format, false) == text);
     }
-    const std::string words = "\xEF\xBB\xBF" "one\r\ntwo";
+    const std::string words = "\xEF\xBB\xBF"
+                              "one\r\ntwo";
     const ReadDocument read = read_document(words, true);
     REQUIRE(read.problem == "");
     CHECK(read.doc == "one\ntwo");

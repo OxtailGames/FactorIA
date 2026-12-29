@@ -553,8 +553,19 @@ bool Shell::shown(std::string_view id) const { return panel_rect(id).has_value()
 std::optional<Rect> Shell::panel_rect(std::string_view id) const {
     const std::size_t i = shell_panel_index(id);
     if (i >= kShellPanels) {
-        if (!runTimeBodies_.contains(id)) return std::nullopt;
-        const toolui::Node* body = ui_.find(std::string(kWindow) + "/dock/panel/" + std::string(id) + "/area");
+        const toolui::Node* body = nullptr;
+        if (runTimeBodies_.contains(id)) {
+            body = ui_.find(std::string(kWindow) + "/dock/panel/" + std::string(id) + "/area");
+        } else if (fileBodies_.contains(id)) {
+            // A panel of files has one body per file, "<id>@<file's key>": the first that is in sight.
+            const std::string start = std::string(kWindow) + "/dock/panel/" + std::string(id) + "@";
+            for (const toolui::Node& node : ui_.nodes())
+                if (node.shown && node.id.starts_with(start) && node.id.ends_with("/area") &&
+                    node.id.find('/', start.size()) == node.id.size() - 5) {
+                    body = &node;
+                    break;
+                }
+        }
         if (!body || !body->shown) return std::nullopt;
         const float s = frame_.scale;
         return Rect{body->rect.x / s, body->rect.y / s, body->rect.w / s, body->rect.h / s};

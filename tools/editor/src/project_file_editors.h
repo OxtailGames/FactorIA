@@ -52,7 +52,7 @@ struct DocumentLoaded {
 struct DocumentLooked {
     enum class What : std::uint8_t { Same, Changed, Gone };
     What what = What::Same;
-    std::shared_ptr<ReadDocument> read;     // of Changed
+    std::shared_ptr<ReadDocument> read;    // of Changed
     std::vector<std::string> differences;  // of Changed, when the tab had changes of its own
     bool readOnly = false;
     std::uint64_t generation = 0;  // FileTab::diskGeneration when it was asked
@@ -60,9 +60,9 @@ struct DocumentLooked {
 struct DocumentSaved {
     enum class What : std::uint8_t { Saved, Conflict, Gone, Failed };
     What what = What::Failed;
-    std::string error, hint;                     // of Failed
-    std::string hash;                            // of what was written
-    std::uint64_t state = 0;                     // FileDocument::state() that was written
+    std::string error, hint;               // of Failed
+    std::string hash;                      // of what was written
+    std::uint64_t state = 0;               // FileDocument::state() that was written
     std::shared_ptr<ReadDocument> theirs;  // of Conflict
     std::vector<std::string> differences;  // of Conflict
 };
@@ -89,13 +89,13 @@ struct FileTab {
     std::string problem;   // why it cannot be edited
     std::string diskHash;  // of the file when it was last read or written
     enum class Outside : std::uint8_t { None, Changed, Gone };
-    Outside outside = Outside::None;                // what happened to the file that the person has to answer
-    std::shared_ptr<ReadDocument> theirs;  // of Changed
-    std::vector<std::string> differences;  // "see both": where they differ, and what each holds
-    bool compare = false;                  // the differences are listed
-    std::uint64_t foreignSeq = 0;          // of the last change the script did not make
-    std::uint64_t diskGeneration = 1;      // another after every write: a look that crossed one is dropped
-    std::string schemaPath;                // "": none
+    Outside outside = Outside::None;               // what happened to the file that the person has to answer
+    std::shared_ptr<ReadDocument> theirs;          // of Changed
+    std::vector<std::string> differences;          // "see both": where they differ, and what each holds
+    bool compare = false;                          // the differences are listed
+    std::uint64_t foreignSeq = 0;                  // of the last change the script did not make
+    std::uint64_t diskGeneration = 1;              // another after every write: a look that crossed one is dropped
+    std::string schemaPath;                        // "": none
     std::uint64_t checkedSeq = ~std::uint64_t(0);  // of the last check
     std::uint64_t checkedFiles = 0;                // and the files it saw
     Json errors = Json::array();

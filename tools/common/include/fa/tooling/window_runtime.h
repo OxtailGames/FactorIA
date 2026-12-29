@@ -77,9 +77,9 @@ struct WindowSource {
     // the event "context".
     std::shared_ptr<const Json> context;
     std::shared_ptr<const WindowDocument> document;  // a file editor's; a newer one is sent as the event "doc"
-    std::string path;            // "tools/windows/x.js", UTF-8, from the project
-    std::string text;            // what the file holds
-    std::filesystem::path root;  // the project's folder, for its imports
+    std::string path;                                // "tools/windows/x.js", UTF-8, from the project
+    std::string text;                                // what the file holds
+    std::filesystem::path root;                      // the project's folder, for its imports
     // Whether the project is trusted, asked on the window's thread. Empty: it is not.
     std::function<bool()> trusted;
     // Set: only these files may be imported, holding this text (path from the project -> SHA-256).

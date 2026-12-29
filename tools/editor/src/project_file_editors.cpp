@@ -420,8 +420,8 @@ bool text_of(const Json& value, std::size_t most, std::string& out) {
 
 EditorHead scan_editor_head(const std::string& source) {
     static constexpr std::string_view kWanted[] = {"title", "kind", "new", "capabilities", "format", "schema"};
-    static const std::string kExample =
-        "export default { title: \"Quests\", kind: { endings: [\".quest.json\"], name: \"Quest\" }, view(ctx) { ... } }";
+    static const std::string kExample = "export default { title: \"Quests\", kind: { endings: [\".quest.json\"], name: "
+                                        "\"Quest\" }, view(ctx) { ... } }";
     EditorHead head;
     Json properties = Json::object();
     std::string computed;
@@ -439,19 +439,19 @@ EditorHead scan_editor_head(const std::string& source) {
     for (auto it = kind->begin(); it != kind->end(); ++it)
         if (std::find(kKeys.begin(), kKeys.end(), it.key()) == kKeys.end()) {
             const std::string meant = did_you_mean(it.key(), kKeys);
-            return wrong("kind has no \"" + it.key() + "\": " +
-                         (meant.empty() ? std::string("it has endings, name, icon and badge") : meant));
+            return wrong("kind has no \"" + it.key() +
+                         "\": " + (meant.empty() ? std::string("it has endings, name, icon and badge") : meant));
         }
     const auto endings = kind->find("endings");
     if (endings == kind->end() || !endings->is_array() || endings->empty() || endings->size() > kMaxFileEndings)
         return wrong("kind.endings is a list of one to four endings: endings: [\".quest.json\"]");
     for (const Json& value : *endings) {
         std::string ending;
-        const bool fine = text_of(value, 32, ending) && ending.size() >= 2 && ending.front() == '.' &&
-                          std::all_of(ending.begin(), ending.end(), [](char c) {
-                              return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
-                                     c == '-';
-                          });
+        const bool fine =
+            text_of(value, 32, ending) && ending.size() >= 2 && ending.front() == '.' &&
+            std::all_of(ending.begin(), ending.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+            });
         if (!fine)
             return wrong("kind.endings: " + value.dump(-1, ' ', false, Json::error_handler_t::replace) +
                          " is not an ending: a dot and lower case letters, such as \".quest.json\"");
@@ -690,8 +690,8 @@ bool ProjectWindows::open_file(const std::string& name, const std::string& path)
     if (found == editors_.end() || !found->second.text || !found->second.problem.empty()) return false;
     show_editor(name);
     if (!window_of_tab(name, path)) {
-        const auto open = std::count_if(windows_.begin(), windows_.end(),
-                                        [](const auto& w) { return w.second.tab != nullptr; });
+        const auto open =
+            std::count_if(windows_.begin(), windows_.end(), [](const auto& w) { return w.second.tab != nullptr; });
         if (std::size_t(open) >= kMaxDocumentTabs) {
             editor_.notify(std::format("{} files are open in the project's editors: close one first", open), 1);
             return true;
@@ -837,8 +837,7 @@ CommandResult ProjectWindows::edit_command(Window& w, std::uint64_t step, const 
     const auto ops = args.find("ops");
     const auto gesture = args.find("gesture");
     if (ops == args.end() || !ops->is_array())
-        return refuse("ctx.edit needs a path and a value, or a list of operations",
-                      "ctx.edit(\"/waves/0/count\", 3)");
+        return refuse("ctx.edit needs a path and a value, or a list of operations", "ctx.edit(\"/waves/0/count\", 3)");
     const std::string refused = tab.document.edit(
         *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string());
     if (!refused.empty()) return refuse(refused, "Nothing of this edit was made.");
@@ -919,8 +918,7 @@ bool ProjectWindows::save(Window& w, bool force, bool wait) {
     in.state = tab.document.state();
     tab.document.seal();
     if (!wait) {
-        tab.saving.start("project file save",
-                         [in = std::move(in)](const std::atomic<bool>&) { return write_out(in); });
+        tab.saving.start("project file save", [in = std::move(in)](const std::atomic<bool>&) { return write_out(in); });
         return true;
     }
     const std::uint64_t written = in.state;
@@ -1010,8 +1008,8 @@ bool ProjectWindows::declare_close_ask() {
     toolui::Ui& ui = editor_.shell_->ui();
     if (const std::optional<toolui::PanelTab> refused = editor_.shell_->take_refused_close())
         if (refused->panel.starts_with(kEditorPanelPrefix))
-            if (const Window* w = window_of_tab(std::string_view(refused->panel).substr(kEditorPanelPrefix.size()),
-                                                refused->file))
+            if (const Window* w =
+                    window_of_tab(std::string_view(refused->panel).substr(kEditorPanelPrefix.size()), refused->file))
                 askClose_ = w->id;
     if (askClose_.empty()) return false;
     const auto found = windows_.find(askClose_);
@@ -1183,35 +1181,34 @@ void ProjectWindows::tabs_frame() {
         if (inSight && !tab.schemaPath.empty() && tab.problem.empty() && !tab.checking.valid() &&
             (tab.checkedSeq != tab.document.seq() || tab.checkedFiles != files)) {
             tab.checkedFiles = files;
-            tab.checking.start(
-                "project file check", [root, path = tab.schemaPath, base = tab.document.base(),
-                                       ops = tab.document.since(), seq = tab.document.seq()](const std::atomic<bool>&) {
-                    DocumentChecked out;
-                    out.seq = seq;
-                    try {
-                        const stdfs::path at = root / fs::path_from_utf8(path);
-                        bool tooBig = false;
-                        const std::optional<std::string> bytes = read_bytes_of(at, kMaxProjectScript, tooBig);
-                        if (!bytes || !inside_project(at, root)) {
-                            out.problem = path + (tooBig ? " is larger than 1 MB" : " is not in the project");
-                            return out;
-                        }
-                        Json schema = Json::parse(window_module_text(*bytes), nullptr, false, true);
-                        if (!schema.is_object()) {
-                            out.problem = path + " is not a JSON Schema: it does not parse as an object";
-                            return out;
-                        }
-                        out.schema = std::make_shared<const Json>(std::move(schema));
-                        for (const SchemaError& e : validate_json(*out.schema, apply_document_ops(*base, ops))) {
-                            if (out.errors.size() >= kMaxSchemaErrors) break;
-                            out.errors.push_back(
-                                Json{{"pointer", e.pointer}, {"message", e.message}, {"hint", e.hint}});
-                        }
-                    } catch (const std::exception& e) {
-                        out.problem = path + ": " + e.what();
+            tab.checking.start("project file check", [root, path = tab.schemaPath, base = tab.document.base(),
+                                                      ops = tab.document.since(),
+                                                      seq = tab.document.seq()](const std::atomic<bool>&) {
+                DocumentChecked out;
+                out.seq = seq;
+                try {
+                    const stdfs::path at = root / fs::path_from_utf8(path);
+                    bool tooBig = false;
+                    const std::optional<std::string> bytes = read_bytes_of(at, kMaxProjectScript, tooBig);
+                    if (!bytes || !inside_project(at, root)) {
+                        out.problem = path + (tooBig ? " is larger than 1 MB" : " is not in the project");
+                        return out;
                     }
-                    return out;
-                });
+                    Json schema = Json::parse(window_module_text(*bytes), nullptr, false, true);
+                    if (!schema.is_object()) {
+                        out.problem = path + " is not a JSON Schema: it does not parse as an object";
+                        return out;
+                    }
+                    out.schema = std::make_shared<const Json>(std::move(schema));
+                    for (const SchemaError& e : validate_json(*out.schema, apply_document_ops(*base, ops))) {
+                        if (out.errors.size() >= kMaxSchemaErrors) break;
+                        out.errors.push_back(Json{{"pointer", e.pointer}, {"message", e.message}, {"hint", e.hint}});
+                    }
+                } catch (const std::exception& e) {
+                    out.problem = path + ": " + e.what();
+                }
+                return out;
+            });
         }
         if (tab.document.since().size() > kRebaseAfter && !tab.rebasing.valid())
             tab.rebasing.start_quiet(
@@ -1243,8 +1240,9 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
         const auto open =
             std::count_if(windows_.begin(), windows_.end(), [](const auto& o) { return o.second.tab != nullptr; });
         if (std::size_t(open) >= kMaxDocumentTabs) {
-            sentence(ui, "many", say("Too many files are open: close one to see this one.",
-                                     "Hay demasiados archivos abiertos: cierra uno para ver este."));
+            sentence(ui, "many",
+                     say("Too many files are open: close one to see this one.",
+                         "Hay demasiados archivos abiertos: cierra uno para ver este."));
             return;
         }
         w = &tab_window(name, file);
@@ -1283,8 +1281,8 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
                     if (!inside_project(at, root))
                         out.read.problem = path + " is a link that leads out of the project";
                     else if (!bytes)
-                        out.read.problem = path + (tooBig ? " is larger than 16 MB: split it into smaller files"
-                                                          : " cannot be read");
+                        out.read.problem =
+                            path + (tooBig ? " is larger than 16 MB: split it into smaller files" : " cannot be read");
                     else
                         out.read = read_document(std::move(*bytes), text);
                 } catch (const std::exception& e) {
@@ -1376,8 +1374,8 @@ void ProjectWindows::declare_strips(Window& w) {
                      tab.file + " cambió por fuera y tienes cambios tuyos."));
         open_row(ui, "conflict");
         const bool mine = press(ui, "mine", say("Keep mine", "Conservar lo mío"));
-        const bool theirs = press(ui, "theirs", say("Take theirs", "Tomar lo de fuera"), {}, tab.theirs->problem.empty(),
-                                  toolui::Text::literal(tab.theirs->problem));
+        const bool theirs = press(ui, "theirs", say("Take theirs", "Tomar lo de fuera"), {},
+                                  tab.theirs->problem.empty(), toolui::Text::literal(tab.theirs->problem));
         const bool compare = press(ui, "compare", say("Compare", "Comparar"));
         ui.close();
         if (compare) {
@@ -1461,13 +1459,13 @@ void ProjectWindows::declare_strips(Window& w) {
         for (std::size_t i = 0; i < std::min(tab.errors.size(), kShownErrors); ++i) {
             const Json& e = tab.errors[i];
             const std::string pointer = e.value("pointer", std::string());
-            const std::string text = (pointer.empty() ? std::string("(document)") : pointer) + ": " +
-                                     e.value("message", std::string());
+            const std::string text =
+                (pointer.empty() ? std::string("(document)") : pointer) + ": " + e.value("message", std::string());
             if (press(ui, "error" + std::to_string(i), toolui::Text::literal(toolform::cut_text(text, 200)),
                       toolui::Icon::Warning)) {
                 tab.fields = true;
                 tab.selection.select(pointer.empty() && !tab.document.doc().is_structured() ? std::string("#")
-                                                                                             : pointer);
+                                                                                            : pointer);
                 tab.reveal = tab.selection.cursor;
                 ui.invalidate();
             }
@@ -1483,8 +1481,9 @@ void ProjectWindows::declare_fields(Window& w) {
 
     if (tab.text) {
         if (!doc.is_string() || doc.get_ref<const std::string&>().size() > kMaxTypedTextBytes) {
-            sentence(ui, "large", say("Too large to type here: its editor shows it, or another program.",
-                                      "Demasiado grande para escribirlo aquí: lo muestra su editor u otro programa."));
+            sentence(ui, "large",
+                     say("Too large to type here: its editor shows it, or another program.",
+                         "Demasiado grande para escribirlo aquí: lo muestra su editor u otro programa."));
             return;
         }
         toolui::TextAreaProps area;

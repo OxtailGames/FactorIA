@@ -176,12 +176,12 @@ private:
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
     std::shared_ptr<const toolui::Canvas> sceneCanvas_;
     std::array<bool, kShellPanels> bodyKeepsKeys_{};
-    std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;  // set_run_time_panel()
+    std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;                 // set_run_time_panel()
     std::map<std::string, std::function<void(const std::string&)>, std::less<>> fileBodies_;  // set_file_panel()
     std::optional<toolui::PanelTab> focusedFile_, refusedClose_;
     std::function<bool(const toolui::PanelTab&)> unsavedTab_;
-    std::string reveal_;                                                       // reveal()
-    std::size_t keysFor_ = kShellPanels;                                       // take_keys()
+    std::string reveal_;                  // reveal()
+    std::size_t keysFor_ = kShellPanels;  // take_keys()
 };
 
 }  // namespace fa::editor

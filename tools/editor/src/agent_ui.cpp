@@ -50,7 +50,7 @@ std::string_view node_panel(std::string_view id) {
     constexpr std::string_view kDocked = "editor/dock/panel/";
     if (id.starts_with(kDocked)) {
         const std::string_view rest = id.substr(kDocked.size());
-        return rest.substr(0, rest.find('/'));
+        return rest.substr(0, rest.find_first_of("/@"));  // "@...": which file of a panel of files
     }
     const std::size_t a = id.find('/');
     if (a == std::string_view::npos) return id;

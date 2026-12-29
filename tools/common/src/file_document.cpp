@@ -69,8 +69,7 @@ std::string apply_document_op(Json& doc, const Json& op, Json& undo) {
     std::vector<std::string> tokens;
     if (!pointer_tokens(path, tokens))
         return "\"" + path + "\" is not a JSON pointer: it starts with \"/\" (\"/waves/0/count\")";
-    if (!remove &&
-        int(tokens.size()) + depth_of(*value, kMaxDocumentDepth) > kMaxDocumentDepth)
+    if (!remove && int(tokens.size()) + depth_of(*value, kMaxDocumentDepth) > kMaxDocumentDepth)
         return std::format("{}: the document would be more than {} levels deep", path, kMaxDocumentDepth);
 
     if (tokens.empty()) {
@@ -204,7 +203,8 @@ ReadDocument read_document(std::string bytes, bool text) {
     } catch (const Json::parse_error& e) {
         const std::size_t end = std::min<std::size_t>(e.byte, bytes.size());
         const auto line = 1 + std::count(bytes.begin(), bytes.begin() + std::ptrdiff_t(end), '\n');
-        out.problem = std::format("it is not valid JSON (line {}): fix it with a text editor, then it opens here", line);
+        out.problem =
+            std::format("it is not valid JSON (line {}): fix it with a text editor, then it opens here", line);
         return out;
     }
     if (depth_of(parsed, kMaxDocumentDepth) > kMaxDocumentDepth) {
@@ -238,7 +238,8 @@ ReadDocument read_document(std::string bytes, bool text) {
             // Neither exactly (a comment of a hand): the one that keeps lists on a line when the file does.
             bool inlined = false;
             for (std::size_t at = bytes.find('['); at != std::string::npos && !inlined; at = bytes.find('[', at + 1))
-                inlined = at + 1 < bytes.size() && (bytes[at + 1] == '-' || (bytes[at + 1] >= '0' && bytes[at + 1] <= '9'));
+                inlined =
+                    at + 1 < bytes.size() && (bytes[at + 1] == '-' || (bytes[at + 1] >= '0' && bytes[at + 1] <= '9'));
             f.inlineArrays = inlined;
         }
     }

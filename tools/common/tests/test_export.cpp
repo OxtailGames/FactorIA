@@ -282,8 +282,8 @@ TEST_CASE("export: Alembic sources and the leftovers of a killed write never shi
 TEST_CASE("export: a window of the project's editor never ships, on no target") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
-    for (const char* file : {"tools/windows/maker.js", "tools/windows/lib/words.js", "tools/count.js",
-                             "tools/editors/quest.js"})
+    for (const char* file :
+         {"tools/windows/maker.js", "tools/windows/lib/words.js", "tools/count.js", "tools/editors/quest.js"})
         testing::write_all(stdfs::path(proj) / file, "export default { view() { return { kind: \"column\" }; } };\n");
     // A document of the project's own editor is a file of the game like any other.
     testing::write_all(stdfs::path(proj) / "quests/a.quest.json", "{\"title\": \"Wolves\"}\n");

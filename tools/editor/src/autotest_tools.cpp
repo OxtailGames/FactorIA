@@ -581,6 +581,8 @@ void Editor::at_build_tools_script() {
     at_section_EX(at);
     section("PF");
     at_section_PF(at);
+    section("EF");
+    at_section_EF(at);
     section("J3");
     at_section_J3(at);
     section("WC");
