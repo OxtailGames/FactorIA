@@ -617,7 +617,7 @@ public:
     Vec2 image_size_of(const std::string& path);
 
     // ---------------------------------------------------------------- panels
-    void build_ui();
+    void build_ui(int width, int height);  // of the window, in pixels
     // The main menu (main_menu.cpp): build_main_menu makes the tree from the editor's state (`native`: for the system menu bar of
     // macOS: no Quit in File, an Export menu instead of the bar's click item, no version text), draw_main_menu shows it.
     menu::MainMenu build_main_menu(bool native);

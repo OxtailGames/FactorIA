@@ -2867,7 +2867,7 @@ void Editor::open_screenshots_folder() {
 
 // ------------------------------------------------------------------------------------------
 // Layout and top-level UI
-void Editor::build_ui() {
+void Editor::build_ui(int width, int height) {
     poll_export();
     poll_devices();
     poll_phone();
@@ -2928,7 +2928,7 @@ void Editor::build_ui() {
 
     // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
     if (engine_ && !shell_) build_shell();
-    if (!engine_) welcome_settings_step(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height());
+    if (!engine_) welcome_settings_step(width, height, dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height());
     std::array<bool*, kShellPanels> flags{};
     std::array<bool, kShellPanels> before{};
     if (shell_ && engine_) {
@@ -2941,7 +2941,7 @@ void Editor::build_ui() {
         shell_->sync(flags);
         const bool full = full_play();
         // Below the window's menu bar (macOS draws its own above the window).
-        shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height(),
+        shell_->begin(width, height, dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height(),
                       [this](toolui::Ui& bar) { declare_main_menu(bar); });
         if (full) {
             shell_->declare_stage();

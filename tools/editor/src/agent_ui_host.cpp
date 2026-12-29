@@ -162,10 +162,10 @@ std::optional<CapabilitySet> Editor::agent_acting() const {
 void Editor::agent_build_ui() {
     const std::optional<CapabilitySet> caps = agent_acting();
     if (!caps) {
-        build_ui();
+        build_ui(sapp_width(), sapp_height());
         return;
     }
-    agent_held(*caps, agent_->jobs.acting_run(), [this] { build_ui(); });
+    agent_held(*caps, agent_->jobs.acting_run(), [this] { build_ui(sapp_width(), sapp_height()); });
 }
 
 void Editor::agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work) {
