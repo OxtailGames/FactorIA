@@ -66,8 +66,8 @@ The control is asked for its tree when the values, the selection or the file cha
 stands while the next one is made, so moving through a selection does not flash. Until the first tree, and when the next
 one is more than 100 ms late or fails, the plain fields are in its place, with a line that says why when it is late or
 failed; after half a second at work it offers **Stop**. A mistake shows the file and line, with **Start again**. In a
-project that is not trusted no control runs: the plain fields are shown and a line says so. An unused control's runtime
-ends after a minute, and at most eight are kept.
+project that is not trusted no control runs: the plain fields are shown and a line says so. A control unused for a minute
+is ended at the editor's next frame, and at most eight are kept.
 
 **Show the plain fields**, in the component's menu, turns a control off for you (not for the project), and **Show the
 project's control** brings it back.

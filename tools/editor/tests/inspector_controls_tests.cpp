@@ -640,6 +640,9 @@ TEST_CASE("inspector controls: the cost of changing the selection with a control
         r.settle();
     }
     CHECK(r.has(kDialRough));
+    // At rest the control asks for no frame.
+    for (int i = 0; i < 120; ++i) r.frame();
+    CHECK_FALSE(r.ed->wakes_.asked("project windows"));
     MESSAGE("with a control, frame after selecting one entity: " << median(one) << " ms; after selecting 100: "
                                                                  << median(many) << " ms");
     // Far above what it takes (a safety net, not the budget).
