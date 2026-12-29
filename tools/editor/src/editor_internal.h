@@ -1291,6 +1291,10 @@ public:
     double graphicsSupportAt_ = 0.0;
     bool graphicsSupportStale_ = true;
     bool graphicsSupportPinned_ = false;
+    bool graphicsAhead_ = false;  // graphics_page_ahead: due at the next frame
+    bool graphics_support_unread() const;
+    void graphics_support_read();
+    void graphics_page_ahead();
     GraphicsPageLines graphicsLines_;  // what the Graphics page says of each choice (the autotest reads it)
 
     // Lightmap (lightmap_panel.cpp), a section of the Inspector while the level is selected: the options of
