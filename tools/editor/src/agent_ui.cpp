@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -874,7 +875,10 @@ bool AgentUi::advance_action(Job& job) {
             return true;
         }
         if (locked(job)) return true;
-        const Result<toolui::InputResult> set = toolui::registry_set(*ui, target->nodeId, job.args["value"]);
+        // A list's item (a handle or a brush of the scene) acts inside this call, not in the frames that come after.
+        std::optional<Result<toolui::InputResult>> done;
+        host_.held(job.caps, job.run, [&] { done = toolui::registry_set(*ui, target->nodeId, job.args["value"]); });
+        const Result<toolui::InputResult>& set = *done;
         if (!set) {
             if (job.tries++ < kFindFrames && toolui::registry_scroll_to(*ui, target->nodeId)) return false;
             fail(job, "blocked", head + set.error().message, set.error().hint);

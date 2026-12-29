@@ -213,8 +213,11 @@ public:
     // stay queued for the next frame so the UI keeps updating). Returns how many ran. `run` may call take_current() and
     // return nullopt: it then owns the reply and must fulfil the promise later (sliced long commands). The pump stops
     // after such a job, so a second long command from another run waits for the slice instead of replacing it.
+    // With `only`, the jobs whose tag it refuses stay where they are.
     int pump(const std::function<std::optional<CommandResult>(const std::string&, const Json&)>& run,
-             double budgetMs = 1e9);
+             double budgetMs = 1e9, const std::function<bool(const std::string&)>& only = {});
+    // Main thread: true while a job is being run (inside `run`, until its promise is taken over).
+    bool running() const { return current_ != nullptr; }
     // Inside `run`: takes over the promise of the job being run.
     std::shared_ptr<std::promise<CommandResult>> take_current() { return std::move(current_); }
     // Inside `run`: the tag the caller gave (the chat id of the run that made the call; "" for any other caller).
@@ -1703,6 +1706,8 @@ public:
     void disarm_tool(ToolKind kind);
     void arm_tool(ToolKind kind);
     std::uint32_t other_viewport_tools();
+    void disarm_scene_tools();      // every tool of the scene view is put down (a brush of the project takes the mouse)
+    void release_scene_gestures();  // a held handle or stroke of a project's scene file ends as a release does
     void set_terrain_mode(TerrainMode mode);
     void set_foliage_mode(FoliageMode mode);
     void set_tilemap_mode(TilemapMode mode);
@@ -2533,6 +2538,8 @@ public:
     bool testsRunning_ = false;         // project.test is using the live world: the editor's guards stay out
     bool importReloadPending_ = false;  // a script imported over the open scene
     std::uint64_t sceneSwaps_ = 0;      // scene loads that replaced the world
+    std::uint64_t sceneSaves_ = 0;      // times the scene was written to its file
+
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
     // modal popup blocks the editor until Update or Not now; Update installs it, then the editor quits and reopens.
     enum class UpdateStage { Idle, Offer, Installing, Failed, Installed };
@@ -2886,6 +2893,7 @@ public:
     // The windows the project makes (project_windows.h); made with the frame, gone before the queue they call.
     std::unique_ptr<ProjectWindows> projectWindows_;
     friend class ProjectWindows;
+    friend class ProjectScene;
     // What the person let run of each project's windows, by project folder (project_windows.h): kept when a project is
     // opened again, forgotten when the person trusts it again.
     std::map<std::string, WindowAllowances> windowAllowances_;
@@ -3168,6 +3176,7 @@ public:
     void at_section_EX(AtScript& at);  // autotest_extensions.cpp: a project's control and action
     void at_section_PF(AtScript& at);  // autotest_tool_forms.cpp
     void at_section_EF(AtScript& at);  // autotest_file_editors.cpp: a project's own file editor
+    void at_section_EY(AtScript& at);  // autotest_scene_scripts.cpp: a project's drawings in the scene
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);

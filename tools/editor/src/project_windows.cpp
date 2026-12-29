@@ -1,3 +1,4 @@
+#include "project_scene.h"
 #include "project_windows.h"
 
 #include <algorithm>
@@ -228,6 +229,7 @@ std::string script_key(const std::string& text, const ScriptModules& modules) {
 
 ProjectWindows::ProjectWindows(Editor& editor) : editor_(editor), gate_(std::make_shared<Gate>()) {
     gate_->queue = &editor.queue_;
+    scene_ = std::make_unique<ProjectScene>(*this);
 }
 
 ProjectWindows::~ProjectWindows() {
@@ -306,7 +308,9 @@ void ProjectWindows::scan() {
                         file.problem = editor->problem;
                         file.editor = std::move(editor);
                     } else if (kind != SourceKind::Window) {
-                        head = scan_extension_head(*text, kind == SourceKind::Control);
+                        head = scan_extension_head(*text, kind == SourceKind::Control  ? ExtensionKind::Control
+                                                          : kind == SourceKind::Action ? ExtensionKind::Action
+                                                                                       : ExtensionKind::Scene);
                         file.problem = head.problem;
                         for (const ControlTarget& target : head.targets)
                             if (file.problem.empty() && target.is_script())
@@ -320,7 +324,7 @@ void ProjectWindows::scan() {
                     file.modules = std::make_shared<const Modules>(std::move(modules));
                     file.text = std::make_shared<const std::string>(std::move(*text));
                 }
-                if (kind == SourceKind::Control || kind == SourceKind::Action)
+                if (kind != SourceKind::Window && kind != SourceKind::Editor)
                     file.extension = std::make_shared<const ExtensionHead>(std::move(head));
                 found.push_back(std::move(file));
             }
@@ -333,6 +337,7 @@ void ProjectWindows::scan() {
             if (found.windows.size() > kMaxWindows) found.windows.resize(kMaxWindows);
             read_folder("inspector", SourceKind::Control, found.extensions);
             read_folder("actions", SourceKind::Action, found.extensions);
+            read_folder("scene", SourceKind::Scene, found.extensions);
             std::sort(found.extensions.begin(), found.extensions.end(), by_id);
             if (found.extensions.size() > kMaxWindows) found.extensions.resize(kMaxWindows);
             if (!found.extensions.empty()) found.chosen = chosen_controls(root);
@@ -554,6 +559,7 @@ WindowSource ProjectWindows::source(Window& w) {
     out.kind = w.kind;
     if (w.control) out.context = w.control->context;
     if (w.tab) out.document = snapshot(*w.tab);
+    if (w.sceneContext) out.context = w.sceneContext;
     out.path = w.path;
     out.text = w.text ? *w.text : std::string();
     out.root = fs::path_from_utf8(editor_.projectDir_);
@@ -686,7 +692,8 @@ void ProjectWindows::frame() {
                                      [this](const auto& w) {
                                          return w.second.tab || editor_.shell_->layout().contains(w.second.panel);
                                      }) ||
-                         (!extensions_.empty() && editor_.shell_->layout().contains("inspector"));
+                         (!extensions_.empty() && editor_.shell_->layout().contains("inspector")) ||
+                         (scene_->any() && editor_.shell_->layout().contains("viewport"));
     const std::uint64_t now = revision();
     gate_->revision.store(now);
     // With no window in the layout only a change that was noticed is looked at: nothing polls.
@@ -703,6 +710,7 @@ void ProjectWindows::frame() {
     }
     controls_frame();
     tabs_frame();
+    scene_->frame();
     bool busy = false;
     for (auto it = windows_.begin(); it != windows_.end();) {
         Window& w = it->second;
@@ -1046,6 +1054,8 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
         std::size_t at = 0;  // "window:<step>:<actor>:<checked>:<load>:<id>"
         for (int i = 0; i < 5; ++i) at = tag.find(':', at) + 1;
         const auto found = windows_.find(std::string_view(tag).substr(at));
+        if (found != windows_.end() && found->second.kind == SourceKind::Scene)
+            return scene_->set(found->first, step, args);
         if (found == windows_.end() || !found->second.control) {
             r.error = Json{{"code", "not_a_control"},
                            {"message", "inspector.set is ctx.set of a control of the Inspector"},
@@ -1053,6 +1063,22 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
             return r;
         }
         return control_command(found->second, step, actor, args);
+    }
+    std::size_t at = 0;  // "window:<step>:<actor>:<checked>:<load>:<id>"
+    for (int i = 0; i < 5; ++i) at = tag.find(':', at) + 1;
+    if (const auto found = windows_.find(std::string_view(tag).substr(at));
+        found != windows_.end() && found->second.kind == SourceKind::Scene) {
+        // What a cancelled gesture, or one of another scene, still asks to change is not run (ctx.set does the same).
+        // Reading is always answered: draw(ctx) and open(ctx) read too, and belong to no gesture.
+        const CommandInfo* info = editor_.engine_->commands().info(name);
+        if (info && !info->readOnly) {
+            if (const char* why = scene_->why_dropped(step)) {
+                r.ok = true;
+                r.result = Json{{"dropped", why}};
+                return r;
+            }
+            scene_->note_write(step);
+        }
     }
     bool wrote = false;
     {

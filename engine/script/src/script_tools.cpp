@@ -150,8 +150,9 @@ void Impl::reload_tools(bool askAgain) {
         if (iequals(std::string_view(file).substr(0, 14), "tools/windows/") ||
             iequals(std::string_view(file).substr(0, 16), "tools/inspector/") ||
             iequals(std::string_view(file).substr(0, 14), "tools/actions/") ||
-            iequals(std::string_view(file).substr(0, 14), "tools/editors/"))
-            continue;  // the editor's windows, controls, actions and file editors, not tools
+            iequals(std::string_view(file).substr(0, 14), "tools/editors/") ||
+            iequals(std::string_view(file).substr(0, 12), "tools/scene/"))
+            continue;  // the editor's windows, controls, actions, file editors and scene drawings, not tools
         // A project nobody trusted runs no tool that asks for more than {read, state}: the file is not evaluated at all (its
         // top level would run with the user's rights), it is read as text and scanned. The same rule as the trust dialog's
         // list (fa/core/js_capability_scan.h). A file that cannot be read goes on: the import reports it. The text that was scanned is

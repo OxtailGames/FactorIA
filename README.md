@@ -187,7 +187,7 @@ Topics, one page each:
 
 - [docs/EDITOR.md](docs/EDITOR.md): the AI-first visual editor: viewport, AI chat, picking, audio log.
 - [docs/PROJECT_WINDOWS.md](docs/PROJECT_WINDOWS.md): windows of the editor that a project makes in JavaScript (`tools/windows/<id>.js`).
-- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): a project's own controls in the Inspector and its own actions in the menus.
+- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): a project's own controls in the Inspector, actions in the menus, drawings and brushes in the scene, and editors of its own kinds of file.
 - [docs/AI_PROVIDERS.md](docs/AI_PROVIDERS.md): AI providers (Claude Code, Codex, API keys) and roles.
 - [docs/AI_COSTS.md](docs/AI_COSTS.md): what making a game with AI costs (measured on a real game), what drives it, how to cap and check it.
 - The tutorials above ([docs/FIRST_GAME_WITH_AI.md](docs/FIRST_GAME_WITH_AI.md)), [docs/HOOKS.md](docs/HOOKS.md) and [docs/SKILLS.md](docs/SKILLS.md) are for editor users too.

@@ -176,6 +176,13 @@ Vec2 SceneOverlay::text(Vec2 at, Color color, std::string_view utf8, float wrap,
     return taken;
 }
 
+void SceneOverlay::icon(Vec2 at, toolui::Icon which, float side, Color color) {
+    CanvasOp& o = op(CanvasOp::Kind::Icon, color);
+    o.p[0] = pixel(at);
+    o.radius = std::max(1.0f, side * scale_);
+    o.run = std::uint32_t(which);
+}
+
 void SceneOverlay::kept(const std::shared_ptr<const Canvas>& part) {
     if (!part) return;
     CanvasOp& o = op(CanvasOp::Kind::Kept, Color::white());

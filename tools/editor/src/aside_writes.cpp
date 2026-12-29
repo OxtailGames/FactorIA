@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "editor_internal.h"
+#include "project_scene.h"
 #include "project_windows.h"
 
 namespace fa::editor {
@@ -49,6 +50,8 @@ bool Editor::finish_aside_writes() {
         if (!done) break;  // not reached: a job that was started has a result
         ok = take_aside(std::move(*done)).ok && ok;
     }
+    // What a stroke or a drag of the project's scene files still has to write is part of the same promise.
+    if (projectWindows_) projectWindows_->scene().finish();
     return ok;
 }
 

@@ -728,7 +728,7 @@ TEST_CASE("inspector controls: the examples of docs/EXTENDING_EDITOR.md do what 
         if (text.starts_with("// tools/editors/")) continue;  // project_file_editors_tests.cpp runs those
         files.emplace_back(text.substr(3, text.find('\n') - 3), text);
     }
-    REQUIRE(files.size() == 2);
+    REQUIRE(files.size() == 4);  // the two of tools/scene are run by project_scene_tests.cpp
 
     Rig r(2, files);
     r.select({"e0"});

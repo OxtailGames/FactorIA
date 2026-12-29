@@ -60,7 +60,9 @@ using WindowCall =
 // What the file is: a window draws a tree, a control draws one in the Inspector from a context it is given (it writes
 // with ctx.set), an action has no tree and runs once, a file editor draws a document and changes it with ctx.edit
 // (docs/EXTENDING_EDITOR.md).
-enum class SourceKind : std::uint8_t { Window, Control, Action, Editor };
+// A scene file (tools/scene) draws in the scene view from the same kind of context as a control: draw(ctx) gives the
+// list of shapes, which is published as the tree, and its handles and brush are events of `on`.
+enum class SourceKind : std::uint8_t { Window, Control, Action, Editor, Scene };
 
 // The document of a file editor, as its thread gets it: `base` with every one of `ops` (file_document.h).
 struct WindowDocument {

@@ -292,17 +292,106 @@ void read_when(const Json& when, ExtensionHead& head) {
     }
 }
 
-void read_action(const Json& properties, ExtensionHead& head) {
-    if (const auto title = properties.find("title"); title != properties.end()) {
-        const bool plain = title->is_string() && title->get_ref<const std::string&>().size() <= 256;
-        const bool byLanguage = title->is_object() && title->size() <= 32 && title->contains("en") &&
-                                std::all_of(title->begin(), title->end(), [](const Json& t) { return t.is_string(); });
-        if (!plain && !byLanguage) {
-            head.problem = "title is a text or { en: \"…\", es: \"…\" }";
+// `title` of an action or a scene file, when it has one.
+bool read_title(const Json& properties, ExtensionHead& head) {
+    const auto title = properties.find("title");
+    if (title == properties.end()) return true;
+    const bool plain = title->is_string() && title->get_ref<const std::string&>().size() <= 256;
+    const bool byLanguage = title->is_object() && title->size() <= 32 && title->contains("en") &&
+                            std::all_of(title->begin(), title->end(), [](const Json& t) { return t.is_string(); });
+    if (!plain && !byLanguage) {
+        head.problem = "title is a text or { en: \"…\", es: \"…\" }";
+        return false;
+    }
+    head.title = *title;
+    return true;
+}
+
+void read_brush(const Json& brush, ExtensionHead& head) {
+    static const std::vector<std::string> kKeys{"radius", "strength", "falloff", "spacing", "on"};
+    static const std::vector<std::string> kOn{"surface", "plane", "tiles"};
+    if (!brush.is_object()) {
+        head.problem = "brush is data: brush: { radius: 2, on: \"surface\" }";
+        return;
+    }
+    SceneBrush out;
+    for (const auto& item : brush.items()) {
+        const std::string& key = item.key();
+        const Json& value = item.value();
+        if (key == "on") {
+            std::vector<std::string> names;
+            if (!texts(value, names) || names.empty()) {
+                head.problem = "brush.on is \"surface\", \"plane\", \"tiles\" or a list of them";
+                return;
+            }
+            for (const std::string& name : names) {
+                if (std::find(kOn.begin(), kOn.end(), name) == kOn.end()) {
+                    head.problem = unknown("brush.on: the place", name, kOn);
+                    return;
+                }
+                (name == "surface" ? out.surface : name == "plane" ? out.plane : out.tiles) = true;
+            }
+            continue;
+        }
+        if (std::find(kKeys.begin(), kKeys.end(), key) == kKeys.end()) {
+            head.problem = unknown("brush: the key", key, kKeys);
             return;
         }
-        head.title = *title;
+        float& into = key == "radius"     ? out.radius
+                      : key == "strength" ? out.strength
+                      : key == "falloff"  ? out.falloff
+                                          : out.spacing;
+        const double low = key == "radius" ? 0.05 : key == "spacing" ? 0.05 : 0.0;
+        const double high = key == "radius" ? 4096.0 : key == "spacing" ? 4.0 : 1.0;
+        if (!value.is_number() || value.get<double>() < low || value.get<double>() > high) {
+            head.problem = std::format("brush.{} is a number from {} to {}", key, low, high);
+            return;
+        }
+        into = float(value.get<double>());
     }
+    if (!out.surface && !out.plane && !out.tiles) out.surface = true;
+    head.brush = out;
+}
+
+void read_scene(const Json& properties, ExtensionHead& head) {
+    if (!read_title(properties, head)) return;
+    if (const auto always = properties.find("always"); always != properties.end()) {
+        if (!always->is_boolean()) {
+            head.problem = "always is true or false";
+            return;
+        }
+        head.always = always->get<bool>();
+    }
+    if (const auto brush = properties.find("brush"); brush != properties.end()) {
+        read_brush(*brush, head);
+        if (!head.problem.empty()) return;
+    }
+    const auto of = properties.find("for");
+    std::vector<std::string> names;
+    if (of == properties.end()) {
+        if (!head.brush)
+            head.problem =
+                "a scene file says what it draws: for: \"Health\", \"scripts/enemy.js\" or a list of them; or it "
+                "has a brush: {}";
+        return;
+    }
+    if (!texts(*of, names) || names.empty()) {
+        head.problem = "for is \"Health\", \"scripts/enemy.js\" or a list of them";
+        return;
+    }
+    for (const std::string& name : names) {
+        ControlTarget target = parse_control_target(name, head.problem);
+        if (!head.problem.empty()) return;
+        if (!target.field.empty() || !target.prop.empty()) {
+            head.problem = "for: \"" + name + "\" names one field: a scene file is for a component or a script";
+            return;
+        }
+        head.targets.push_back(std::move(target));
+    }
+}
+
+void read_action(const Json& properties, ExtensionHead& head) {
+    if (!read_title(properties, head)) return;
     static const std::vector<std::string> kWhere{"hierarchy", "files", "scene", "search"};
     const auto where = properties.find("where");
     if (where == properties.end() || !texts(*where, head.where) || head.where.empty()) {
@@ -353,24 +442,31 @@ ControlTarget parse_control_target(std::string_view text, std::string& problem) 
     return out;
 }
 
-ExtensionHead scan_extension_head(const std::string& source, bool control) {
+ExtensionHead scan_extension_head(const std::string& source, ExtensionKind kind) {
     ExtensionHead head;
     static constexpr std::string_view kControl[] = {"for", "fields"};
     static constexpr std::string_view kAction[] = {"title", "where", "when"};
+    static constexpr std::string_view kScene[] = {"title", "for", "always", "brush"};
     Json properties = Json::object();
     std::string computed;
     const std::span<const std::string_view> wanted =
-        control ? std::span<const std::string_view>(kControl) : std::span<const std::string_view>(kAction);
+        kind == ExtensionKind::Control  ? std::span<const std::string_view>(kControl)
+        : kind == ExtensionKind::Action ? std::span<const std::string_view>(kAction)
+                                        : std::span<const std::string_view>(kScene);
     if (!literal_properties(source, wanted, properties, computed)) {
-        head.problem = control
-                           ? "write it as `export default { for: \"Health\", view(ctx) { … } }`"
-                           : "write it as `export default { title: \"…\", where: [\"hierarchy\"], run(ctx) { … } }`";
+        head.problem =
+            kind == ExtensionKind::Control  ? "write it as `export default { for: \"Health\", view(ctx) { … } }`"
+            : kind == ExtensionKind::Action ? "write it as `export default { title: \"…\", where: [\"hierarchy\"], "
+                                              "run(ctx) { … } }`"
+                                            : "write it as `export default { for: \"Health\", draw(ctx) { … } }`";
     } else if (!computed.empty()) {
         head.problem = computed + " must be written as a literal value: the editor reads it without running the file";
-    } else if (control) {
+    } else if (kind == ExtensionKind::Control) {
         read_control(properties, head);
-    } else {
+    } else if (kind == ExtensionKind::Action) {
         read_action(properties, head);
+    } else {
+        read_scene(properties, head);
     }
     return head;
 }

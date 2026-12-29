@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "editor_internal.h"
+#include "project_scene.h"
 #include "fa/scene/follow_camera.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
@@ -38,6 +39,8 @@ const std::vector<menus::Item>& Editor::view_items() {
         key = key * 2u + (b ? 1u : 0u);
     key = key * 8u + std::uint64_t(preset + 1);
     key = key * 256u + std::uint64_t(viewportView_);
+    ProjectScene* drawings = projectWindows_ ? &projectWindows_->scene() : nullptr;
+    if (drawings) key ^= drawings->menu_key() * 0x100000001b3ull;
     if (key == viewItemsKey_ && !viewItems_.empty()) return viewItems_;
     viewItemsKey_ = key;
     viewItems_.clear();
@@ -132,8 +135,57 @@ const std::vector<menus::Item>& Editor::view_items() {
         }
         viewItems_.push_back(std::move(views));
     }
+    // The project's own (tools/scene): each one on and off, for this person.
+    if (drawings && drawings->any()) {
+        menus::Item projectMenu;
+        projectMenu.kind = menus::Item::Kind::Menu;
+        projectMenu.key = "projectDrawings";
+        projectMenu.label = say("editor.view.projectDrawings"_k);
+        projectMenu.atName = "menu:project-drawings";
+        const bool all = drawings->all_shown();
+        menus::Item every;
+        every.key = "all";
+        every.label = say("editor.view.projectDrawingsAll"_k);
+        every.checked = all;
+        every.atName = "menu:project-drawings:all";
+        every.action = [this, all] {
+            if (projectWindows_) projectWindows_->scene().show_all(!all);
+        };
+        projectMenu.children.push_back(std::move(every));
+        menus::Item rule;
+        rule.kind = menus::Item::Kind::Separator;
+        projectMenu.children.push_back(std::move(rule));
+        for (const ProjectScene::Entry& entry : drawings->entries()) {
+            menus::Item i;
+            i.key = entry.id;
+            i.label = entry.title;
+            i.checked = entry.on;
+            i.enabled = all;
+            if (!all) i.reason = say("editor.view.projectDrawingsOff"_k);
+            i.atName = "menu:project-drawings:" + entry.id;
+            i.action = [this, id = entry.id, on = entry.on] {
+                if (projectWindows_) projectWindows_->scene().show(id, !on);
+            };
+            projectMenu.children.push_back(std::move(i));
+            if (!entry.asks) continue;
+            menus::Item allow;
+            allow.key = "allow:" + entry.id;
+            allow.label = say("editor.view.projectDrawingsAllow"_k) + ": " + entry.title;
+            allow.atName = "menu:project-drawings:allow:" + entry.id;
+            allow.action = [this, id = entry.id] {
+                if (projectWindows_) projectWindows_->scene().allow(id);
+            };
+            projectMenu.children.push_back(std::move(allow));
+        }
+        viewItems_.push_back(std::move(projectMenu));
+    }
     return viewItems_;
 }
+
+namespace {
+// More brushes of the project than this are one menu button: a row of them would take the picture's place.
+constexpr std::size_t kBrushButtons = 4;
+}  // namespace
 
 void Editor::declare_view_header() {
     toolui::Ui& ui = shell_->ui();
@@ -183,6 +235,40 @@ void Editor::declare_view_header() {
     viewIds_[2] = ui.child_id("view");
     toolui::menu_button(ui, "view", view);
     viewItems_ = std::move(view.items);
+
+    // The brushes of the project (tools/scene): tools of the scene like the editor's own, one armed at a time.
+    if (projectWindows_ && editing) {
+        const std::vector<ProjectScene::Tool>& tools = projectWindows_->scene().tools();
+        const auto stem = [](const ProjectScene::Tool& tool) { return tool.id.substr(tool.id.find('/') + 1); };
+        if (tools.size() > kBrushButtons) {
+            toolui::MenuButtonProps brushes;
+            brushes.name = "editor.view.projectBrushes"_k;
+            for (const ProjectScene::Tool& tool : tools) {
+                menus::Item i;
+                i.key = stem(tool);
+                i.label = tool.title;
+                i.checked = tool.armed;
+                i.action = [this, id = tool.id] {
+                    if (projectWindows_) projectWindows_->scene().arm(id);
+                };
+                if (tool.armed) brushes.name = toolui::Text::literal(tool.title);
+                brushes.items.push_back(std::move(i));
+            }
+            toolui::menu_button(ui, "brushes", brushes);
+        } else {
+            for (const ProjectScene::Tool& tool : tools) {
+                toolui::ButtonProps brush;
+                brush.name = toolui::Text::literal(tool.title);
+                brush.style = toolui::ButtonStyle::Toggle;
+                brush.on = tool.armed;
+                if (toolui::button(ui, "brush-" + stem(tool), brush).clicked) {
+                    const std::string id = tool.id;
+                    projectWindows_->scene().arm(id);
+                    break;  // what is armed changed the list
+                }
+            }
+        }
+    }
     ui.close();
     declare_scene_popups();
 }

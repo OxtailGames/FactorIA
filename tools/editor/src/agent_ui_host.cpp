@@ -49,6 +49,9 @@ struct Editor::AgentSide final : AgentHost {
     }
     void scroll_to(const std::string& name) override { scrollTo = name; }
     std::string calling_run() const override { return ed.queue_.current_tag(); }
+    void held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work) override {
+        ed.agent_held(caps, run, work);
+    }
     std::string locked_for(const std::string& run, const std::string& file) const override {
         std::optional<FolderLockHit> hit;
         if (file.empty()) {

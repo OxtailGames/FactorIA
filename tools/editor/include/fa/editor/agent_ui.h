@@ -70,6 +70,11 @@ public:
     // Folder locks: the run (chat) of the call being made now ("" outside one), and why `run` may not write `file` (""
     // for `file`: anything in the project) while another run holds a folder. "" when it may.
     virtual std::string calling_run() const { return {}; }
+    // Runs `work` held to who asked for a press, for what an item does at once when it is given a value.
+    virtual void held(const CapabilitySet& caps, const std::string& /*run*/, const std::function<void()>& work) {
+        const CommandCapabilityScope scope(caps);
+        work();
+    }
     virtual std::string locked_for(const std::string& /*run*/, const std::string& /*file*/) const { return {}; }
     virtual bool has_keyboard(const PanelWidget& widget) const = 0;
     // What a panel's text field holds while it has the keyboard: the only time the panel tells. Nothing otherwise, and

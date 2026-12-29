@@ -195,7 +195,7 @@ Temas, una página cada uno:
 
 - [docs/EDITOR.md](docs/EDITOR.md): el editor visual pensado para la IA: viewport, chat con la IA, selección, registro de audio.
 - [docs/PROJECT_WINDOWS.md](docs/PROJECT_WINDOWS.md): ventanas del editor que un proyecto hace en JavaScript (`tools/windows/<id>.js`).
-- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): controles propios de un proyecto en el Inspector y acciones propias en los menús.
+- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): controles propios de un proyecto en el Inspector, acciones en los menús, dibujos y pinceles en la escena, y editores de sus propios tipos de archivo.
 - [docs/AI_PROVIDERS.md](docs/AI_PROVIDERS.md): proveedores de IA (Claude Code, Codex, claves de API) y roles.
 - [docs/AI_COSTS.md](docs/AI_COSTS.md): cuánto cuesta hacer un juego con IA (medido en un juego real), de qué depende, cómo ponerle tope y comprobarlo.
 - Los tutoriales de arriba ([docs/FIRST_GAME_WITH_AI.md](docs/FIRST_GAME_WITH_AI.md)), [docs/HOOKS.md](docs/HOOKS.md) y [docs/SKILLS.md](docs/SKILLS.md) también sirven para quien usa el editor.

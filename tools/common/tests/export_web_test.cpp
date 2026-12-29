@@ -181,7 +181,7 @@ TEST_CASE("export web: the folder holds the page, the player's two files and the
 TEST_CASE("export web: the game the page downloads holds no file of tools/") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
-    for (const char* file : {"tools/windows/maker.js", "tools/count.js"})
+    for (const char* file : {"tools/windows/maker.js", "tools/count.js", "tools/scene/reach.js"})
         testing::write_all(stdfs::path(proj) / file, "export default { view() { return { kind: \"column\" }; } };\n");
     auto r = export_project(web_options(tmp, proj));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
