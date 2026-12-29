@@ -205,13 +205,12 @@ void Editor::tilemap_palette_use_brush() {
 }
 
 // The line over the viewport that says which tool takes the mouse.
-void draw_tool_status(ImDrawList* dl, ImVec2 imgMin, ImVec2 size, const std::string& text) {
+void draw_tool_status(SceneOverlay& dl, Vec2 imgMin, Vec2 size, const std::string& text) {
     const float wrap = std::max(120.0f, size.x - 16.0f);
-    const ImVec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
-    const ImVec2 hs = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
-    dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140),
-                      3.0f);
-    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, IM_COL32(255, 235, 170, 255), text.c_str(), nullptr, wrap);
+    const Vec2 at{imgMin.x + 8.0f, imgMin.y + 8.0f};
+    const Vec2 hs = dl.text_size(text, wrap);
+    dl.rect_filled({at.x - 4, at.y - 3}, {at.x + hs.x + 4, at.y + hs.y + 3}, Color::rgba8(0, 0, 0, 140), 3.0f);
+    dl.text(at, Color::rgba8(255, 235, 170), text, wrap);
 }
 
 bool Editor::tool_section_has_keys(std::string_view section) const {

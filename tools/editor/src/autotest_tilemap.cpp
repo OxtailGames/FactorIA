@@ -93,7 +93,7 @@ void Editor::at_section_TM(AtScript& at) {
         const Entity e = world().find_by_id(id);
         const Tilemap* tm = world().get<Tilemap>(e);
         const Vec2 c = tilemap_cell_center(*tm, col, row);
-        const ImVec2 p = ViewMap{engine_->renderer(), vpImageMin_, vpImageSize_}.to_screen(
+        const Vec2 p = ViewMap{engine_->renderer(), vpImageMin_, vpImageSize_}.to_screen(
             world().world_matrix(e).transform_point(Vec3{c.x, c.y, 0.0f}));
         // Layers that reach past the viewport image make a click land on the toolbar or the panel: say so instead of failing later.
         at_check(p.x >= vpImageMin_.x && p.y >= vpImageMin_.y && p.x <= vpImageMin_.x + vpImageSize_.x &&

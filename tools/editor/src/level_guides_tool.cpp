@@ -47,10 +47,10 @@ LevelCharacterBody character_body(World& w, Entity e, const CharacterController3
     return b;
 }
 
-ImU32 severity_colour(const std::string& severity, int alpha) {
-    if (severity == "error") return IM_COL32(255, 95, 85, alpha);
-    if (severity == "warning") return IM_COL32(255, 190, 70, alpha);
-    return IM_COL32(120, 190, 255, alpha);
+Color severity_colour(const std::string& severity, int alpha) {
+    if (severity == "error") return Color::rgba8(255, 95, 85, alpha);
+    if (severity == "warning") return Color::rgba8(255, 190, 70, alpha);
+    return Color::rgba8(120, 190, 255, alpha);
 }
 
 }  // namespace
@@ -155,25 +155,25 @@ void Editor::level_focus_finding(int index) {
 }
 
 // --------------------------------------------------------------------------------------------------------------- overlay --
-void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+void Editor::level_guides_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     LevelUi& u = level_;
     if (!level_tool_available() || r.target_width() <= 0) return;
     const ViewMap map{&r, imgMin, size};
-    const ImVec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
+    const Vec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
     std::size_t drawn = 0;
-    auto project = [&](Vec3 w, ImVec2& out) {
+    auto project = [&](Vec3 w, Vec2& out) {
         if (!r.view_in_front(w)) return false;
         out = map.to_screen(w);
         return true;
     };
-    auto line = [&](Vec3 a, Vec3 b, ImU32 col, float thickness) {
+    auto line = [&](Vec3 a, Vec3 b, Color col, float thickness) {
         if (drawn >= kMaxSegments) return;
-        ImVec2 pa, pb;
+        Vec2 pa, pb;
         if (!project(a, pa) || !project(b, pb)) return;
-        dl->AddLine(pa, pb, col, thickness);
+        dl.line(pa, pb, col, thickness);
         ++drawn;
     };
-    auto ring = [&](Vec3 centre, float radius, ImU32 col, float thickness) {
+    auto ring = [&](Vec3 centre, float radius, Color col, float thickness) {
         const int n = 48;
         for (int i = 0; i < n; ++i) {
             const float a0 = 6.2831853f * float(i) / float(n), a1 = 6.2831853f * float(i + 1) / float(n);
@@ -181,7 +181,6 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                  centre + Vec3{radius * std::cos(a1), 0, radius * std::sin(a1)}, col, thickness);
         }
     };
-    dl->PushClipRect(imgMin, imgMax, true);
 
     // ---- the findings of the last Check
     const LevelCheckJob* job = u.checkJob.get();
@@ -191,7 +190,7 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         for (std::size_t i = 0; i < findings.size() && i < kMaxFindingsDrawn; ++i) {
             const LevelFinding& f = findings[i];
             const bool focused = int(i) == u.checkFocus;
-            const ImU32 col = severity_colour(f.severity, focused ? 255 : 190);
+            const Color col = severity_colour(f.severity, focused ? 255 : 190);
             const float thick = focused ? 3.0f : 1.5f;
             const bool box =
                 f.bmax.x - f.bmin.x > 1.0e-4f || f.bmax.y - f.bmin.y > 1.0e-4f || f.bmax.z - f.bmin.z > 1.0e-4f;
@@ -205,35 +204,35 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 for (const auto& e : edges) line(c[e[0]], c[e[1]], col, thick);
             }
             const Vec3 at = wm.transform_point(f.position);
-            ImVec2 sp;
+            Vec2 sp;
             const bool visible =
                 project(at, sp) && sp.x >= imgMin.x && sp.x <= imgMax.x && sp.y >= imgMin.y && sp.y <= imgMax.y;
             if (visible) {
-                dl->AddCircle(sp, focused ? 9.0f : 6.0f, col, 16, thick);
+                dl.circle(sp, focused ? 9.0f : 6.0f, col, thick);
                 if (focused) {
                     const std::string text = level_check_kind_name(f.kind);
-                    dl->AddText(ImVec2(sp.x + 12, sp.y - 7), col, text.c_str());
+                    dl.text(Vec2(sp.x + 12, sp.y - 7), col, text);
                 }
             } else if (focused) {
                 // off screen: an arrow at the edge of the view that points at it (down when the spot is behind the camera)
-                const ImVec2 centre((imgMin.x + imgMax.x) * 0.5f, (imgMin.y + imgMax.y) * 0.5f);
-                ImVec2 dir(0.0f, 1.0f);
+                const Vec2 centre((imgMin.x + imgMax.x) * 0.5f, (imgMin.y + imgMax.y) * 0.5f);
+                Vec2 dir(0.0f, 1.0f);
                 if (r.view_in_front(at)) {
-                    dir = ImVec2(sp.x - centre.x, sp.y - centre.y);
+                    dir = Vec2(sp.x - centre.x, sp.y - centre.y);
                     const float l = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-                    dir = l > 1.0e-3f ? ImVec2(dir.x / l, dir.y / l) : ImVec2(0.0f, 1.0f);
+                    dir = l > 1.0e-3f ? Vec2(dir.x / l, dir.y / l) : Vec2(0.0f, 1.0f);
                 }
                 const float hx = size.x * 0.5f - 28.0f, hy = size.y * 0.5f - 28.0f;
                 const float tx = std::fabs(dir.x) > 1.0e-4f ? hx / std::fabs(dir.x) : 1.0e9f;
                 const float ty = std::fabs(dir.y) > 1.0e-4f ? hy / std::fabs(dir.y) : 1.0e9f;
                 const float t = std::max(0.0f, std::min(tx, ty));
-                const ImVec2 tip(centre.x + dir.x * t, centre.y + dir.y * t);
-                const ImVec2 back(tip.x - dir.x * 22.0f, tip.y - dir.y * 22.0f), side(-dir.y * 9.0f, dir.x * 9.0f);
-                dl->AddTriangleFilled(tip, ImVec2(back.x + side.x, back.y + side.y),
-                                      ImVec2(back.x - side.x, back.y - side.y), col);
+                const Vec2 tip(centre.x + dir.x * t, centre.y + dir.y * t);
+                const Vec2 back(tip.x - dir.x * 22.0f, tip.y - dir.y * 22.0f), side(-dir.y * 9.0f, dir.x * 9.0f);
+                dl.triangle_filled(tip, Vec2(back.x + side.x, back.y + side.y), Vec2(back.x - side.x, back.y - side.y),
+                                   col);
                 const std::string text =
                     std::string(level_check_kind_name(f.kind)) + (r.view_in_front(at) ? "" : " (behind)");
-                dl->AddText(ImVec2(back.x - 20.0f, back.y + (dir.y > 0 ? -18.0f : 6.0f)), col, text.c_str());
+                dl.text(Vec2(back.x - 20.0f, back.y + (dir.y > 0 ? -18.0f : 6.0f)), col, text);
             }
         }
     }
@@ -245,7 +244,7 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         if (!lg.is_null()) {
             const ImGuiIO& io = ImGui::GetIO();
             Vec3 wo, wd;
-            r.view_screen_ray(map.design(io.MousePos), wo, wd);
+            r.view_screen_ray(map.design(vec2(io.MousePos)), wo, wd);
             wd = unit3(wd, Vec3{0, 0, -1});
             // the cells are collected again only when the document, the hierarchy or a cell changed (not on every frame)
             std::uint64_t key = 1469598103934665603ull;
@@ -281,8 +280,8 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 const float degrees = level_slope_degrees(hit->normal);
                 const bool floorLike = hit->normal.y > 0.05f;
                 const bool walkable = level_slope_walkable(hit->normal, body.slopeLimit);
-                const ImU32 good = IM_COL32(90, 230, 120, 255), badc = IM_COL32(255, 90, 80, 255),
-                            info = IM_COL32(90, 200, 255, 235), warm = IM_COL32(255, 200, 70, 235);
+                const Color good = Color::rgba8(90, 230, 120, 255), badc = Color::rgba8(255, 90, 80, 255),
+                            info = Color::rgba8(90, 200, 255, 235), warm = Color::rgba8(255, 200, 70, 235);
                 std::vector<std::string> text;
                 if (scene.truncated)
                     text.push_back("The level has more meshes than the guides look at: some are missing here.");
@@ -336,10 +335,10 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                         const Vec3 probe{end.x, from.y + body.stepHeight + 0.05f, end.z};
                         const auto down = cast(probe, Vec3{0, -1, 0});
                         const bool lands = down && probe.y - *down >= from.y - 3.0f;
-                        const ImU32 col = lands ? good : badc;
+                        const Color col = lands ? good : badc;
                         for (std::size_t i = 1; i < arc.size(); ++i) line(arc[i - 1], arc[i], col, 2.0f);
-                        ImVec2 pe;
-                        if (project(end, pe)) dl->AddCircle(pe, 5.0f, col, 12, 2.0f);
+                        Vec2 pe;
+                        if (project(end, pe)) dl.circle(pe, 5.0f, col, 2.0f);
                         text.push_back(
                             fmt("Jump %.2f m high, %.2f m far: ", double(body.jumpHeight), double(body.reach)) +
                             (lands ? "lands on a floor" : "no floor at the landing") +
@@ -348,21 +347,20 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 }
                 if (!text.empty()) {
                     float w = 0.0f;
-                    for (const std::string& t : text) w = std::max(w, ImGui::CalcTextSize(t.c_str()).x);
-                    const float lh = ImGui::GetTextLineHeight() + 2.0f;
-                    ImVec2 p(std::min(io.MousePos.x + 18.0f, imgMax.x - w - 12.0f),
-                             std::min(io.MousePos.y + 18.0f, imgMax.y - lh * float(text.size()) - 8.0f));
+                    for (const std::string& t : text) w = std::max(w, dl.text_size(t).x);
+                    const float lh = dl.text_height() + 2.0f;
+                    Vec2 p(std::min(io.MousePos.x + 18.0f, imgMax.x - w - 12.0f),
+                           std::min(io.MousePos.y + 18.0f, imgMax.y - lh * float(text.size()) - 8.0f));
                     p.x = std::max(p.x, imgMin.x + 4.0f);
                     p.y = std::max(p.y, imgMin.y + 4.0f);
-                    dl->AddRectFilled(ImVec2(p.x - 4, p.y - 3), ImVec2(p.x + w + 4, p.y + lh * float(text.size()) + 1),
-                                      IM_COL32(0, 0, 0, 175), 3.0f);
+                    dl.rect_filled(Vec2(p.x - 4, p.y - 3), Vec2(p.x + w + 4, p.y + lh * float(text.size()) + 1),
+                                   Color::rgba8(0, 0, 0, 175), 3.0f);
                     for (std::size_t i = 0; i < text.size(); ++i)
-                        dl->AddText(ImVec2(p.x, p.y + lh * float(i)), IM_COL32(255, 255, 255, 240), text[i].c_str());
+                        dl.text(Vec2(p.x, p.y + lh * float(i)), Color::rgba8(255, 255, 255, 240), text[i]);
                 }
             }
         }
     }
-    dl->PopClipRect();
 }
 
 }  // namespace fa::editor

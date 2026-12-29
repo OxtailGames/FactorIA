@@ -33,7 +33,7 @@ struct SurfaceUnderMouse {
 };
 
 // The nearest surface of the scene's meshes and terrains under `mouse`, with the heading of the camera ray.
-std::optional<SurfaceUnderMouse> surface_under(World& w, Renderer& r, ImVec2 imgMin, ImVec2 size, ImVec2 mouse) {
+std::optional<SurfaceUnderMouse> surface_under(World& w, Renderer& r, Vec2 imgMin, Vec2 size, Vec2 mouse) {
     const ViewMap map{&r, imgMin, size};
     Vec3 o, d;
     r.view_screen_ray(map.design(mouse), o, d);
@@ -142,7 +142,7 @@ bool Editor::play_from_viewport_centre() {
         notify("Play from here needs the viewport: there is no render target.", 1);
         return false;
     }
-    const ImVec2 centre(vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f);
+    const Vec2 centre{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f};
     const auto s = surface_under(world(), *r, vpImageMin_, vpImageSize_, centre);
     if (!s) {
         notify("Play from here: there is no surface at the middle of the viewport. Right click a surface to start from "
@@ -164,7 +164,7 @@ void Editor::viewport_context_menu(Renderer& r, ImVec2 imgMin, ImVec2 size, bool
     const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Right, 0.0f);
     if (hovered && !level_.gesture.active && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
         drag.x * drag.x + drag.y * drag.y < 16.0f) {
-        const auto s = surface_under(world(), r, imgMin, size, io.MousePos);
+        const auto s = surface_under(world(), r, vec2(imgMin), vec2(size), vec2(io.MousePos));
         playHere_.hasSurface = s.has_value();
         if (s) {
             playHere_.point = s->point;

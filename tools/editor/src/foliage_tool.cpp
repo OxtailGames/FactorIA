@@ -248,7 +248,7 @@ void Editor::foliage_stroke_cancel() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------- viewport --
-bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::foliage_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     FoliageUi& t = foliage_;
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
@@ -280,7 +280,7 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     // The ground under the mouse (while the mouse is down the stroke follows it even outside the image).
     Vec3 hit{};
     const bool over = hovered || t.stroke.active();
-    t.hasHit = over && terrain_under_mouse(w, ground, map, io.MousePos, hit);
+    t.hasHit = over && terrain_under_mouse(w, ground, map, vec2(io.MousePos), hit);
     if (t.hasHit) t.hit = hit;
 
     if (t.stroke.active()) {
@@ -303,7 +303,7 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     return false;
 }
 
-void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::foliage_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     FoliageUi& t = foliage_;
     t.ringSegments = 0;
     if (!engine_ || r.target_width() <= 0 || !foliage_tool_active()) return;
@@ -318,9 +318,9 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     const BrushSettings& b = t.stroke.active() ? t.strokeBrush : t.brush;
     const bool adding =
         t.stroke.active() ? ((t.strokeMode == FoliageMode::Add) != t.strokeInvert) : (t.mode == FoliageMode::Add);
-    const ImU32 col = adding ? IM_COL32(120, 230, 110, 255) : IM_COL32(255, 110, 100, 255);
+    const Color col = adding ? Color::rgba8(120, 230, 110, 255) : Color::rgba8(255, 110, 100, 255);
     const std::vector<Vec2> pts = brush_ring(Vec2{t.hit.x, t.hit.z}, b.radius, 64);
-    std::vector<ImVec2> screen;
+    std::vector<Vec2> screen;
     screen.reserve(pts.size());
     for (const Vec2& p : pts) {
         float y = t.hit.y;
@@ -328,10 +328,10 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                                 true);  // outside the grid the ring stays at the height of the hit
         screen.push_back(map.to_screen(Vec3{p.x, y + 0.02f, p.y}));
     }
-    dl->AddPolyline(screen.data(), int(screen.size()), IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, 3.6f);
-    dl->AddPolyline(screen.data(), int(screen.size()), col, ImDrawFlags_Closed, 1.6f);
+    dl.polyline(screen, Color::rgba8(0, 0, 0, 160), 3.6f, true);
+    dl.polyline(screen, col, 1.6f, true);
     t.ringSegments = int(screen.size());
-    dl->AddCircleFilled(map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z}), 2.5f, col);
+    dl.circle_filled(map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z}), 2.5f, col);
 }
 
 }  // namespace fa::editor

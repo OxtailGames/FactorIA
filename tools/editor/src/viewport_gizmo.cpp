@@ -64,7 +64,7 @@ Json gizmo_write_args(const std::string& id, bool held, const std::string& field
 // Where things are on screen for one entity: the panel's mapping of world points and of the mouse onto the drag plane.
 struct GizmoSpace {
     Renderer* r = nullptr;
-    ImVec2 imgMin{0, 0}, size{1, 1};
+    Vec2 imgMin{0, 0}, size{1, 1};
     bool hud = false, threeD = false;
     Vec2 anchor{};
     float tw = 1, th = 1;
@@ -93,7 +93,7 @@ struct GizmoSpace {
     }
 };
 
-GizmoSpace make_space(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hud, bool threeD, Vec2 anchor) {
+GizmoSpace make_space(Renderer& r, Vec2 imgMin, Vec2 size, bool hud, bool threeD, Vec2 anchor) {
     GizmoSpace s;
     s.r = &r;
     s.imgMin = imgMin;
@@ -106,12 +106,12 @@ GizmoSpace make_space(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hud, bool th
     return s;
 }
 
-ImU32 axis_color(int axis, bool bright) {
-    static const ImU32 normal[3] = {IM_COL32(225, 70, 70, 255), IM_COL32(90, 200, 90, 255),
-                                    IM_COL32(90, 160, 255, 255)};
-    static const ImU32 light[3] = {IM_COL32(255, 150, 150, 255), IM_COL32(160, 255, 160, 255),
-                                   IM_COL32(150, 185, 255, 255)};
-    if (axis < 0 || axis > 2) return bright ? IM_COL32(255, 235, 120, 255) : IM_COL32(235, 235, 235, 255);
+Color axis_color(int axis, bool bright) {
+    static const Color normal[3] = {Color::rgba8(225, 70, 70, 255), Color::rgba8(90, 200, 90, 255),
+                                    Color::rgba8(90, 160, 255, 255)};
+    static const Color light[3] = {Color::rgba8(255, 150, 150, 255), Color::rgba8(160, 255, 160, 255),
+                                   Color::rgba8(150, 185, 255, 255)};
+    if (axis < 0 || axis > 2) return bright ? Color::rgba8(255, 235, 120, 255) : Color::rgba8(235, 235, 235, 255);
     return bright ? light[axis] : normal[axis];
 }
 
@@ -230,7 +230,7 @@ bool Editor::gizmo_mixed_space(Entity primary) {
     return c.mixed;
 }
 
-bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     gizmoShapes_.clear();
     gizmoHover_ = {};
     GizmoDrag& d = gizmoDrag_;
@@ -428,42 +428,41 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
     return tookClick;
 }
 
-void Editor::gizmo_draw(ImDrawList* dl) {
+void Editor::gizmo_draw(SceneOverlay& dl) {
     const GizmoDrag& d = gizmoDrag_;
     const GizmoHandle live = d.active ? d.handle : gizmoHover_;
-    auto im = [](Vec2 p) { return ImVec2(p.x, p.y); };
+    auto im = [](Vec2 p) { return Vec2(p.x, p.y); };
     for (const GizmoShape& s : gizmoShapes_) {
         const bool bright = s.handle == live;
-        const ImU32 col = axis_color(s.handle.axis, bright);
+        const Color col = axis_color(s.handle.axis, bright);
         const float thick = bright ? 4.0f : 3.0f;
         switch (s.type) {
             case GizmoShape::Type::Arm: {
-                dl->AddLine(im(s.from), im(s.to), IM_COL32(0, 0, 0, 120), thick + 2.0f);
-                dl->AddLine(im(s.from), im(s.to), col, thick);
+                dl.line(im(s.from), im(s.to), Color::rgba8(0, 0, 0, 120), thick + 2.0f);
+                dl.line(im(s.from), im(s.to), col, thick);
                 if (s.tipBox) {
-                    dl->AddRectFilled(ImVec2(s.to.x - s.half, s.to.y - s.half),
-                                      ImVec2(s.to.x + s.half, s.to.y + s.half), col);
-                    dl->AddRect(ImVec2(s.to.x - s.half, s.to.y - s.half), ImVec2(s.to.x + s.half, s.to.y + s.half),
-                                IM_COL32(0, 0, 0, 200));
+                    dl.rect_filled(Vec2(s.to.x - s.half, s.to.y - s.half), Vec2(s.to.x + s.half, s.to.y + s.half), col);
+                    dl.rect(Vec2(s.to.x - s.half, s.to.y - s.half), Vec2(s.to.x + s.half, s.to.y + s.half),
+                            Color::rgba8(0, 0, 0, 200));
                 } else {
                     const Vec2 n{-s.dir.y, s.dir.x};  // an arrow head at the tip
-                    const ImVec2 tip(s.to.x + s.dir.x * 12, s.to.y + s.dir.y * 12);
-                    dl->AddTriangleFilled(tip, ImVec2(s.to.x + n.x * 6, s.to.y + n.y * 6),
-                                          ImVec2(s.to.x - n.x * 6, s.to.y - n.y * 6), col);
+                    const Vec2 tip(s.to.x + s.dir.x * 12, s.to.y + s.dir.y * 12);
+                    dl.triangle_filled(tip, Vec2(s.to.x + n.x * 6, s.to.y + n.y * 6),
+                                       Vec2(s.to.x - n.x * 6, s.to.y - n.y * 6), col);
                 }
                 break;
             }
             case GizmoShape::Type::Centre: {
-                const ImVec2 a(s.centre.x - s.half, s.centre.y - s.half), b(s.centre.x + s.half, s.centre.y + s.half);
-                dl->AddRectFilled(a, b, bright ? IM_COL32(255, 235, 120, 200) : IM_COL32(235, 235, 235, 110));
-                dl->AddRect(a, b, bright ? IM_COL32(255, 235, 120, 255) : IM_COL32(235, 235, 235, 255), 0, 0, 2.0f);
+                const Vec2 a(s.centre.x - s.half, s.centre.y - s.half), b(s.centre.x + s.half, s.centre.y + s.half);
+                dl.rect_filled(a, b, bright ? Color::rgba8(255, 235, 120, 200) : Color::rgba8(235, 235, 235, 110));
+                dl.rect(a, b, bright ? Color::rgba8(255, 235, 120, 255) : Color::rgba8(235, 235, 235, 255), 2.0f);
                 break;
             }
             case GizmoShape::Type::Ring: {
-                std::vector<ImVec2> pts;
+                std::vector<Vec2> pts;
                 for (const Vec2& p : s.ring) pts.push_back(im(p));
-                dl->AddPolyline(pts.data(), int(pts.size()), IM_COL32(0, 0, 0, 190), ImDrawFlags_Closed, thick + 3.0f);
-                dl->AddPolyline(pts.data(), int(pts.size()), col, ImDrawFlags_Closed, thick);
+                dl.polyline(pts, Color::rgba8(0, 0, 0, 190), thick + 3.0f, true);
+                dl.polyline(pts, col, thick, true);
                 break;
             }
         }

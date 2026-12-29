@@ -16,16 +16,16 @@ constexpr float kCanvasHitPx = 8.0f;
 constexpr float kCanvasNear = 0.05f;
 constexpr int kEdgeSegments = 24;  // enough for a curved canvas to read as a curve
 constexpr float kMinSide = 0.05f;  // metres
-const ImU32 kOutline = IM_COL32(255, 190, 70, 235);
-const ImU32 kHandleHot = IM_COL32(255, 235, 120, 255);
+const Color kOutline = Color::rgba8(255, 190, 70, 235);
+const Color kHandleHot = Color::rgba8(255, 235, 120, 255);
 
 struct CanvasView {
     Renderer* r;
-    ImVec2 imgMin, size;
+    Vec2 imgMin, size;
     float tw, th;
     Vec3 eye, forward;
 
-    CanvasView(Renderer& renderer, ImVec2 min, ImVec2 sz)
+    CanvasView(Renderer& renderer, Vec2 min, Vec2 sz)
         : r(&renderer), imgMin(min), size(sz), tw(float(renderer.target_width())), th(float(renderer.target_height())) {
         renderer.view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
     }
@@ -69,7 +69,7 @@ void Editor::canvas_end_drag(bool cancel) {
     }
 }
 
-bool Editor::canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     CanvasDrag& d = canvasDrag_;
     canvasHandles_ = uiFrame_;
     canvasHover_ = 0;
@@ -164,7 +164,7 @@ bool Editor::canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
     return tookClick || d.active || canvasHover_ != 0;
 }
 
-void Editor::canvas_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::canvas_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     if (!engine_ || r.target_width() <= 0 || r.target_height() <= 0 || !view_is_perspective()) return;
     World& w = world();
     const Entity e = selected();
@@ -179,7 +179,7 @@ void Editor::canvas_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size
             const auto at = canvas_world_point(w, e, {from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t});
             if (last && at && view.seen(*last) && view.seen(*at)) {
                 const Vec2 a = view.project(*last), b = view.project(*at);
-                dl->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), kOutline, 1.5f);
+                dl.line(Vec2(a.x, a.y), Vec2(b.x, b.y), kOutline, 1.5f);
             }
             last = at;
         }
@@ -194,15 +194,15 @@ void Editor::canvas_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size
         if (!at || !view.seen(*at)) continue;
         const Vec2 p = view.project(*at);
         const bool hot = canvasHover_ == side;
-        dl->AddCircleFilled(ImVec2(p.x, p.y), hot ? 6.5f : 5.0f, hot ? kHandleHot : kOutline, 16);
-        dl->AddCircle(ImVec2(p.x, p.y), hot ? 6.5f : 5.0f, IM_COL32(0, 0, 0, 220), 16, 1.0f);
+        dl.circle_filled(Vec2(p.x, p.y), hot ? 6.5f : 5.0f, hot ? kHandleHot : kOutline);
+        dl.circle(Vec2(p.x, p.y), hot ? 6.5f : 5.0f, Color::rgba8(0, 0, 0, 220));
         at_track_at(std::string("canvas:") + (side == 1 ? "width" : "height"), p, true);
     }
     if (canvasDrag_.active) {
         char text[64];
         std::snprintf(text, sizeof text, "%.2f x %.2f m", double(c->size.x), double(c->size.y));
-        const ImVec2 mouse = ImGui::GetIO().MousePos;
-        dl->AddText(ImVec2(mouse.x + 16.0f, mouse.y - 24.0f), IM_COL32(255, 255, 255, 235), text);
+        const Vec2 mouse = vec2(ImGui::GetIO().MousePos);
+        dl.text(Vec2(mouse.x + 16.0f, mouse.y - 24.0f), Color::rgba8(255, 255, 255, 235), text);
     }
 }
 

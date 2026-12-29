@@ -15,11 +15,11 @@ constexpr float kRadiusPx = 60.0f;  // arcs, cones and axes keep this size on sc
 constexpr float kJointHitPx = 7.0f;
 constexpr float kNear = 0.05f;  // lines are cut this far in front of the camera
 
-const ImU32 kLine = IM_COL32(90, 210, 255, 255);
-const ImU32 kWarn = IM_COL32(255, 150, 30, 255);
-const ImU32 kNow = IM_COL32(255, 255, 255, 235);  // the present angle, position or length
-const ImU32 kHot = IM_COL32(255, 235, 120, 255);
-const ImU32 kShadow = IM_COL32(0, 0, 0, 150);
+const Color kLine = Color::rgba8(90, 210, 255, 255);
+const Color kWarn = Color::rgba8(255, 150, 30, 255);
+const Color kNow = Color::rgba8(255, 255, 255, 235);  // the present angle, position or length
+const Color kHot = Color::rgba8(255, 235, 120, 255);
+const Color kShadow = Color::rgba8(0, 0, 0, 150);
 
 float round4(float v) { return std::round(v * 10000.0f) / 10000.0f; }
 Json json_of(Vec3 v) { return Json::array({round4(v.x), round4(v.y), round4(v.z)}); }
@@ -27,11 +27,11 @@ Json json_of(Vec3 v) { return Json::array({round4(v.x), round4(v.y), round4(v.z)
 // World points on the panel, and lines between them that stop at the camera plane.
 struct JointCanvas {
     Renderer* r = nullptr;
-    ImVec2 imgMin{0, 0}, size{1, 1};
+    Vec2 imgMin{0, 0}, size{1, 1};
     float tw = 1, th = 1;
     Vec3 eye, forward;
 
-    JointCanvas(Renderer& renderer, ImVec2 min, ImVec2 sz)
+    JointCanvas(Renderer& renderer, Vec2 min, Vec2 sz)
         : r(&renderer), imgMin(min), size(sz), tw(float(renderer.target_width())), th(float(renderer.target_height())) {
         renderer.view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
     }
@@ -41,7 +41,7 @@ struct JointCanvas {
         const Vec2 d = r->view_world_to_screen(p);
         return {imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y};
     }
-    ImVec2 at(Vec3 p) const {
+    Vec2 at(Vec3 p) const {
         const Vec2 v = project(p);
         return {v.x, v.y};
     }
@@ -54,34 +54,35 @@ struct JointCanvas {
         const float ppu = std::hypot(b.x - a.x, b.y - a.y);
         return ppu > 1e-6f ? px / ppu : 0.0f;
     }
-    void line(ImDrawList* dl, Vec3 a, Vec3 b, ImU32 col, float thick = 1.5f) const {
+    void line(SceneOverlay& dl, Vec3 a, Vec3 b, Color col, float thick = 1.5f) const {
         const float da = depth(a), db = depth(b);
         if (da <= kNear && db <= kNear) return;
         if (da <= kNear) a = a + (b - a) * ((kNear - da) / (db - da));
         if (db <= kNear) b = b + (a - b) * ((kNear - db) / (da - db));
-        dl->AddLine(at(a), at(b), kShadow, thick + 2.0f);
-        dl->AddLine(at(a), at(b), col, thick);
+        dl.line(at(a), at(b), kShadow, thick + 2.0f);
+        dl.line(at(a), at(b), col, thick);
     }
-    void lines(ImDrawList* dl, const std::vector<Vec3>& pts, ImU32 col, float thick = 1.5f, bool closed = false) const {
+    void lines(SceneOverlay& dl, const std::vector<Vec3>& pts, Color col, float thick = 1.5f,
+               bool closed = false) const {
         for (std::size_t i = 0; i + 1 < pts.size(); ++i) line(dl, pts[i], pts[i + 1], col, thick);
         if (closed && pts.size() > 2) line(dl, pts.back(), pts.front(), col, thick);
     }
-    void sector(ImDrawList* dl, Vec3 centre, const std::vector<Vec3>& rim, ImU32 col) const {
-        const ImU32 fill = (col & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 45);
+    void sector(SceneOverlay& dl, Vec3 centre, const std::vector<Vec3>& rim, Color col) const {
+        const Color fill{col.r, col.g, col.b, 45.0f / 255.0f};
         if (depth(centre) <= kNear) return;
         for (std::size_t i = 0; i + 1 < rim.size(); ++i)
             if (depth(rim[i]) > kNear && depth(rim[i + 1]) > kNear)
-                dl->AddTriangleFilled(at(centre), at(rim[i]), at(rim[i + 1]), fill);
+                dl.triangle_filled(at(centre), at(rim[i]), at(rim[i + 1]), fill);
     }
 };
 
-void draw_joint(ImDrawList* dl, const JointCanvas& c, const JointFrame& f, float radius) {
+void draw_joint(SceneOverlay& dl, const JointCanvas& c, const JointFrame& f, float radius) {
     const bool warn = !f.problem.empty();
-    const ImU32 col = warn ? kWarn : kLine, now = warn ? kWarn : kNow;
+    const Color col = warn ? kWarn : kLine, now = warn ? kWarn : kNow;
     const Vec3 pivot = f.connectedAnchor;
     c.line(dl, f.anchor, f.connectedAnchor, col);
     // A short stroke across the line at `p`: a stop or a length.
-    auto tick = [&](Vec3 p, Vec3 dir, ImU32 colour) {
+    auto tick = [&](Vec3 p, Vec3 dir, Color colour) {
         Vec3 side = cross(dir, c.forward);
         side = length(side) > 1e-4f ? normalize(side) : Vec3{0, 1, 0};
         c.line(dl, p - side * (radius * 0.18f), p + side * (radius * 0.18f), colour, 2.0f);
@@ -173,12 +174,12 @@ void draw_joint(ImDrawList* dl, const JointCanvas& c, const JointFrame& f, float
         default: break;  // fixed: the anchors say it all (a new joint type draws its own lines here)
     }
     // This body's anchor is a filled dot, the other end a ring around it.
-    if (c.depth(f.connectedAnchor) > kNear) dl->AddCircle(c.at(f.connectedAnchor), 6.0f, col, 16, 2.0f);
-    if (c.depth(f.anchor) > kNear) dl->AddCircleFilled(c.at(f.anchor), 3.5f, col, 12);
+    if (c.depth(f.connectedAnchor) > kNear) dl.circle(c.at(f.connectedAnchor), 6.0f, col, 2.0f);
+    if (c.depth(f.anchor) > kNear) dl.circle_filled(c.at(f.anchor), 3.5f, col);
 }
 }  // namespace
 
-std::vector<Editor::JointView> Editor::joint_views(Renderer& r, ImVec2 imgMin, ImVec2 size) {
+std::vector<Editor::JointView> Editor::joint_views(Renderer& r, Vec2 imgMin, Vec2 size) {
     std::vector<JointView> out;
     if (!engine_ || r.target_width() <= 0 || r.target_height() <= 0) return out;
     World& w = world();
@@ -241,7 +242,7 @@ void Editor::joint_end_drag(bool cancel) {
     }
 }
 
-bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     JointDrag& d = jointDrag_;
     ImGuiIO& io = ImGui::GetIO();
     World& w = world();
@@ -436,7 +437,7 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
     return tookClick || d.active || !jointHover_.empty();
 }
 
-void Editor::joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::joints_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     // joints_frame runs only while the viewport's clicks may go to a joint: with a tool on, or the game playing, the lines
     // are drawn without handles. Its views are read again only when something was written since.
     const bool handles = jointViewsFrame_ == uiFrame_;
@@ -452,12 +453,12 @@ void Editor::joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size
             if (canvas.depth(h.world) <= kNear) continue;
             const std::string name = v.id + ":" + joint_handle_name(h.handle);
             const bool hot = name == jointHover_;
-            const ImVec2 p = canvas.at(h.world);
+            const Vec2 p = canvas.at(h.world);
             if (h.handle != JointHandle::Anchor && h.handle != JointHandle::ConnectedAnchor) {
-                dl->AddCircleFilled(p, hot ? 6.5f : 5.0f, hot ? kHot : v.frame.problem.empty() ? kLine : kWarn, 16);
-                dl->AddCircle(p, hot ? 6.5f : 5.0f, IM_COL32(0, 0, 0, 220), 16, 1.0f);
+                dl.circle_filled(p, hot ? 6.5f : 5.0f, hot ? kHot : v.frame.problem.empty() ? kLine : kWarn);
+                dl.circle(p, hot ? 6.5f : 5.0f, Color::rgba8(0, 0, 0, 220));
             } else if (hot) {
-                dl->AddCircle(p, 8.0f, kHot, 16, 2.0f);
+                dl.circle(p, 8.0f, kHot, 2.0f);
             }
             at_track_at("joint:" + name, Vec2{p.x, p.y}, true);
         }
@@ -473,11 +474,10 @@ void Editor::joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size
     else
         std::snprintf(text, sizeof text, "%s %.2f %s", d.field.c_str(), value.get<double>(),
                       d.frame.type == JointType3D::Slider ? "m" : "deg");
-    const ImVec2 mouse = ImGui::GetIO().MousePos, at(mouse.x + 16.0f, mouse.y - 24.0f);
-    const ImVec2 ts = ImGui::CalcTextSize(text);
-    dl->AddRectFilled(ImVec2(at.x - 4, at.y - 2), ImVec2(at.x + ts.x + 4, at.y + ts.y + 2), IM_COL32(0, 0, 0, 190),
-                      3.0f);
-    dl->AddText(at, kNow, text);
+    const Vec2 mouse = vec2(ImGui::GetIO().MousePos), at(mouse.x + 16.0f, mouse.y - 24.0f);
+    const Vec2 ts = dl.text_size(text);
+    dl.rect_filled(Vec2(at.x - 4, at.y - 2), Vec2(at.x + ts.x + 4, at.y + ts.y + 2), Color::rgba8(0, 0, 0, 190), 3.0f);
+    dl.text(at, kNow, text);
 }
 
 }  // namespace fa::editor

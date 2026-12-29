@@ -45,7 +45,7 @@ Vec3 unit(Vec3 v, Vec3 fallback) {
 
 Vec3 axis_vec(int axis) { return axis == 0 ? Vec3{1, 0, 0} : axis == 2 ? Vec3{0, 0, 1} : Vec3{0, 1, 0}; }
 
-ImU32 with_alpha(ImU32 c, int a) { return (c & 0x00FFFFFFu) | (ImU32(std::clamp(a, 0, 255)) << 24); }
+Color with_alpha(Color c, int a) { return Color{c.r, c.g, c.b, float(std::clamp(a, 0, 255)) / 255.0f}; }
 
 // The grid the tool snaps to now: the document's grid size, or 0 (off) when the snap switch and Ctrl cancel each other out.
 float grid_of(const LevelUi& u, const LevelDoc& doc) { return (u.snap != u.modCtrl) ? doc.gridSize : 0.0f; }
@@ -683,7 +683,7 @@ void Editor::level_tool_back() {
 void Editor::level_tool_cancel() { level_.gesture = LevelGesture{}; }
 
 // ------------------------------------------------------------------------------------------------------------ frame --
-bool Editor::level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     LevelUi& u = level_;
     if (!engine_ || r.target_width() <= 0 || !u.doc) {
         u.hover.reset();
@@ -692,21 +692,21 @@ bool Editor::level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     ImGuiIO& io = ImGui::GetIO();
     const ViewMap map{&r, imgMin, size};
     const Mat4 inv = level_space_matrix().inverse();
-    auto ray = [&](ImVec2 m, Vec3& o, Vec3& d) {
+    auto ray = [&](Vec2 m, Vec3& o, Vec3& d) {
         Vec3 wo, wd;
         r.view_screen_ray(map.design(m), wo, wd);
         o = inv.transform_point(wo);
         d = inv.transform_dir(wd);
     };
     Vec3 o, d;
-    ray(io.MousePos, o, d);
+    ray(vec2(io.MousePos), o, d);
     {  // how big a pixel is, for the pick tolerances, and where the camera looks
         Vec3 o2, d2;
-        ray(ImVec2(io.MousePos.x + 1.0f, io.MousePos.y), o2, d2);
+        ray(Vec2(io.MousePos.x + 1.0f, io.MousePos.y), o2, d2);
         u.pixelWorld = length(o2 - o);
         u.pixelAngle = std::acos(std::clamp(dot(unit(d, Vec3{0, 0, -1}), unit(d2, Vec3{0, 0, -1})), -1.0f, 1.0f));
         Vec3 co, cd;
-        ray(ImVec2(imgMin.x + size.x * 0.5f, imgMin.y + size.y * 0.5f), co, cd);
+        ray(Vec2(imgMin.x + size.x * 0.5f, imgMin.y + size.y * 0.5f), co, cd);
         u.camForward = unit(cd, Vec3{0, 0, -1});
     }
     const bool keys = (vpHovered_ || vpFocused_) && !typing();
@@ -775,43 +775,42 @@ bool Editor::level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
 }
 
 // ------------------------------------------------------------------------------------------------------------- draw --
-void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::level_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     LevelUi& u = level_;
     if (!level_tool_active() || r.target_width() <= 0) return;
     const std::shared_ptr<const LevelDoc> held = u.doc;
     const LevelDoc& doc = *held;
     const Mat4 wm = level_space_matrix();
     const ViewMap map{&r, imgMin, size};
-    dl->PushClipRect(imgMin, ImVec2(imgMin.x + size.x, imgMin.y + size.y), true);
     std::size_t drawn = 0;
-    auto project = [&](Vec3 p, ImVec2& out) {
+    auto project = [&](Vec3 p, Vec2& out) {
         const Vec3 w = wm.transform_point(p);
         if (!r.view_in_front(w)) return false;
         out = map.to_screen(w);
         return true;
     };
-    auto line = [&](Vec3 a, Vec3 b, ImU32 col, float thickness) {
+    auto line = [&](Vec3 a, Vec3 b, Color col, float thickness) {
         if (drawn >= kMaxSegments) return;
-        ImVec2 pa, pb;
+        Vec2 pa, pb;
         if (!project(a, pa) || !project(b, pb)) return;
-        dl->AddLine(pa, pb, col, thickness);
+        dl.line(pa, pb, col, thickness);
         ++drawn;
     };
-    auto outline = [&](const std::vector<LevelSegment>& segs, ImU32 col, float thickness) {
+    auto outline = [&](const std::vector<LevelSegment>& segs, Color col, float thickness) {
         for (const LevelSegment& s : segs) line(s.a, s.b, col, thickness);
     };
-    auto dot_at = [&](Vec3 p, float radius, ImU32 col, bool filled) {
-        ImVec2 pp;
+    auto dot_at = [&](Vec3 p, float radius, Color col, bool filled) {
+        Vec2 pp;
         if (!project(p, pp)) return;
         if (filled)
-            dl->AddCircleFilled(pp, radius, col);
+            dl.circle_filled(pp, radius, col);
         else
-            dl->AddCircle(pp, radius, col, 12, 1.5f);
+            dl.circle(pp, radius, col, 1.5f);
     };
-    const ImU32 cSelected = IM_COL32(255, 200, 60, 255), cLocked = IM_COL32(140, 140, 155, 170),
-                cSubtract = IM_COL32(255, 105, 95, 200), cGrouped = IM_COL32(110, 190, 255, 190),
-                cPlain = IM_COL32(205, 215, 225, 170), cHover = IM_COL32(255, 255, 255, 255),
-                cPreview = IM_COL32(90, 255, 190, 255), cBad = IM_COL32(255, 90, 80, 255);
+    const Color cSelected = Color::rgba8(255, 200, 60, 255), cLocked = Color::rgba8(140, 140, 155, 170),
+                cSubtract = Color::rgba8(255, 105, 95, 200), cGrouped = Color::rgba8(110, 190, 255, 190),
+                cPlain = Color::rgba8(205, 215, 225, 170), cHover = Color::rgba8(255, 255, 255, 255),
+                cPreview = Color::rgba8(90, 255, 190, 255), cBad = Color::rgba8(255, 90, 80, 255);
 
     // ---- the grid of the work plane (Box and Polygon): lines round the point the mouse points at
     const LevelGesture& g = u.gesture;
@@ -822,7 +821,7 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         const Vec2 c = level_plane_coords(plane, around);
         float step = doc.gridSize;
         for (int i = 0; i < 12; ++i) {  // a grid finer than a few pixels is drawn every 2nd, 4th... line
-            ImVec2 p0, p1;
+            Vec2 p0, p1;
             if (!project(level_plane_point(plane, c.x, c.y), p0) ||
                 !project(level_plane_point(plane, c.x + step, c.y), p1))
                 break;
@@ -833,7 +832,7 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         constexpr int kHalf = 6;
         for (int i = -kHalf; i <= kHalf + 1; ++i) {
             const float fade = 1.0f - std::fabs(float(i) - 0.5f) / float(kHalf + 1);
-            const ImU32 col = IM_COL32(150, 200, 255, int(110.0f * std::clamp(fade, 0.0f, 1.0f)));
+            const Color col = Color::rgba8(150, 200, 255, int(110.0f * std::clamp(fade, 0.0f, 1.0f)));
             line(level_plane_point(plane, s0 + float(i) * step, t0 - float(kHalf) * step),
                  level_plane_point(plane, s0 + float(i) * step, t0 + float(kHalf + 1) * step), col, 1.0f);
             line(level_plane_point(plane, s0 - float(kHalf) * step, t0 + float(i) * step),
@@ -875,7 +874,7 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
             ++built;
         }
         const bool sel = selectedIds.count(b.id) != 0;
-        const ImU32 col = sel                                  ? cSelected
+        const Color col = sel                                  ? cSelected
                           : level_brush_locked(doc, b)         ? cLocked
                           : b.mode == LevelBrushMode::Subtract ? cSubtract
                           : !b.group.empty()                   ? cGrouped
@@ -918,7 +917,7 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
     }
 
     // ---- the gesture's preview
-    auto preview_doc = [&](const LevelDoc& start, const LevelDoc& after, ImU32 col) {
+    auto preview_doc = [&](const LevelDoc& start, const LevelDoc& after, Color col) {
         const std::vector<std::size_t> changed = level_changed_brushes(start, after);
         std::size_t shown = 0;
         for (std::size_t i : changed) {
@@ -988,22 +987,19 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         std::snprintf(head, sizeof head, "Level tool - %s (grid %s): %s", level_tool_mode_name(u.toolMode),
                       grid_of(u, doc) > 0.0f ? "snap" : "free", level_tool_mode_hint(u.toolMode));
         const float wrap = std::max(120.0f, size.x - 16.0f);
-        ImFont* font = ImGui::GetFont();
-        const float fs = ImGui::GetFontSize();
-        const ImVec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
-        const ImVec2 hs = ImGui::CalcTextSize(head, nullptr, false, wrap);
-        dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140),
-                          3.0f);
-        dl->AddText(font, fs, at, IM_COL32(255, 235, 170, 255), head, nullptr, wrap);
+        const Vec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
+        const Vec2 hs = dl.text_size(head, wrap);
+        dl.rect_filled(Vec2(at.x - 4, at.y - 3), Vec2(at.x + hs.x + 4, at.y + hs.y + 3), Color::rgba8(0, 0, 0, 140),
+                       3.0f);
+        dl.text(at, Color::rgba8(255, 235, 170, 255), head, wrap);
         if (!error.empty()) {
-            const ImVec2 at2(at.x, at.y + hs.y + 8.0f);
-            const ImVec2 es = ImGui::CalcTextSize(error.c_str(), nullptr, false, wrap);
-            dl->AddRectFilled(ImVec2(at2.x - 4, at2.y - 3), ImVec2(at2.x + es.x + 4, at2.y + es.y + 3),
-                              IM_COL32(0, 0, 0, 160), 3.0f);
-            dl->AddText(font, fs, at2, IM_COL32(255, 140, 120, 255), error.c_str(), nullptr, wrap);
+            const Vec2 at2(at.x, at.y + hs.y + 8.0f);
+            const Vec2 es = dl.text_size(error, wrap);
+            dl.rect_filled(Vec2(at2.x - 4, at2.y - 3), Vec2(at2.x + es.x + 4, at2.y + es.y + 3),
+                           Color::rgba8(0, 0, 0, 160), 3.0f);
+            dl.text(at2, Color::rgba8(255, 140, 120, 255), error, wrap);
         }
     }
-    dl->PopClipRect();
 }
 
 }  // namespace fa::editor

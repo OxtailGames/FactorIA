@@ -87,6 +87,7 @@ void Editor::build_shell() {
     shell_->sync(flags);
     // The text fields of the toolkit's copy and paste through the system's clipboard, as ImGui's do.
     shell_->ui().set_clipboard(&toolkit_clipboard());
+    shell_->set_scene_canvas(sceneCanvas_);
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
     std::vector<std::string> wrong;

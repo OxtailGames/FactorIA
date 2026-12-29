@@ -25,12 +25,12 @@ namespace {
 constexpr float kHitPx = 7.0f;   // how close to a point or an edge the mouse has to be
 constexpr float kDragPx = 3.0f;  // how far a press has to move to become a drag
 
-ImVec2 im(Vec2 p) { return ImVec2(p.x, p.y); }
+Vec2 im(Vec2 p) { return Vec2(p.x, p.y); }
 
 // The viewport's mapping between the world and the panel.
 struct SoftView {
     Renderer* r = nullptr;
-    ImVec2 imgMin{0, 0}, size{1, 1};
+    Vec2 imgMin{0, 0}, size{1, 1};
     float z = 0;
     Vec2 to_panel(Vec2 world) const {
         const Vec2 d = r->view_world_to_screen(Vec3{world.x, world.y, z});
@@ -179,7 +179,7 @@ void Editor::soft_tool_keys() {
     }
 }
 
-bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     SoftBodyUi& u = softTool_;
     SoftBodyUi::Drag& d = u.drag;
     u.hover = SoftToolHit{};
@@ -273,7 +273,7 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
     return false;
 }
 
-void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::soft_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     if (!soft_tool_active() || r.target_width() <= 0) return;
     draw_tool_status(dl, imgMin, size, "Soft body tool - drag points, Ctrl+click an edge adds one (Esc leaves it)");
     if (!showOverlay_) return;
@@ -286,15 +286,15 @@ void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 s
     const SoftBodyUi& u = softTool_;
     for (std::size_t i = 0; i < screen.size(); ++i) {
         const bool hot = u.hover.kind == SoftToolHitKind::Edge && u.hover.index == int(i);
-        dl->AddLine(im(screen[i]), im(screen[(i + 1) % screen.size()]),
-                    hot ? IM_COL32(255, 205, 60, 255) : IM_COL32(120, 255, 170, 220), hot ? 2.5f : 1.5f);
+        dl.line(im(screen[i]), im(screen[(i + 1) % screen.size()]),
+                hot ? Color::rgba8(255, 205, 60, 255) : Color::rgba8(120, 255, 170, 220), hot ? 2.5f : 1.5f);
     }
     for (std::size_t i = 0; i < screen.size(); ++i) {
         const bool picked = u.selected == int(i);
         const bool hot = u.hover.kind == SoftToolHitKind::Point && u.hover.index == int(i);
         const float half = hot ? 5.5f : 4.0f;
-        dl->AddCircleFilled(im(screen[i]), half, picked ? IM_COL32(255, 205, 60, 255) : IM_COL32(40, 40, 40, 230));
-        dl->AddCircle(im(screen[i]), half, IM_COL32(230, 255, 240, 255), 0, 1.5f);
+        dl.circle_filled(im(screen[i]), half, picked ? Color::rgba8(255, 205, 60, 255) : Color::rgba8(40, 40, 40, 230));
+        dl.circle(im(screen[i]), half, Color::rgba8(230, 255, 240, 255), 1.5f);
     }
 }
 

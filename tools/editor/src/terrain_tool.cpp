@@ -56,7 +56,7 @@ int terrain_edited_plane_side(TerrainMode mode, const TerrainHeights& h) {
     return terrain_plane_side(mode, h.cells(), splatSide);
 }
 
-bool terrain_under_mouse(const World& w, Entity e, const ViewMap& map, ImVec2 mouse, Vec3& hit) {
+bool terrain_under_mouse(const World& w, Entity e, const ViewMap& map, Vec2 mouse, Vec3& hit) {
     const Terrain3D* t = w.get<Terrain3D>(e);
     if (!t || !(t->size.x > 0.0f) || !(t->size.y > 0.0f)) return false;
     std::string problem;
@@ -282,7 +282,7 @@ void Editor::terrain_stroke_cancel() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------- viewport --
-bool Editor::terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::terrain_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     TerrainUi& t = terrain_;
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
@@ -319,7 +319,7 @@ bool Editor::terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     // The ground under the mouse (while the mouse is down the stroke follows it even outside the image).
     Vec3 hit{};
     const bool over = hovered || t.stroke.active();
-    t.hasHit = over && terrain_under_mouse(w, e, map, io.MousePos, hit);
+    t.hasHit = over && terrain_under_mouse(w, e, map, vec2(io.MousePos), hit);
     if (t.hasHit) t.hit = hit;
 
     if (t.stroke.active()) {
@@ -348,7 +348,7 @@ bool Editor::terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     return false;
 }
 
-void Editor::terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::terrain_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     TerrainUi& t = terrain_;
     t.ringSegments = 0;
     if (!engine_ || r.target_width() <= 0 || !terrain_tool_active()) return;
@@ -361,12 +361,12 @@ void Editor::terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     if (!(vpHovered_ || t.stroke.active())) return;
     const ViewMap map{&r, imgMin, size};
     const BrushSettings& b = t.stroke.active() ? t.strokeBrush : t.brush;
-    ImU32 col = IM_COL32(255, 210, 70, 255);  // sculpt
-    if (t.mode == TerrainMode::Paint) col = IM_COL32(90, 200, 255, 255);
-    if (t.mode == TerrainMode::Holes) col = IM_COL32(255, 100, 100, 255);
-    auto ring = [&](float radius, float width, ImU32 c) {
+    Color col = Color::rgba8(255, 210, 70, 255);  // sculpt
+    if (t.mode == TerrainMode::Paint) col = Color::rgba8(90, 200, 255, 255);
+    if (t.mode == TerrainMode::Holes) col = Color::rgba8(255, 100, 100, 255);
+    auto ring = [&](float radius, float width, Color c) {
         const std::vector<Vec2> pts = brush_ring(Vec2{t.hit.x, t.hit.z}, radius, 64);
-        std::vector<ImVec2> screen;
+        std::vector<Vec2> screen;
         screen.reserve(pts.size());
         for (const Vec2& p : pts) {
             float y = t.hit.y;
@@ -374,15 +374,16 @@ void Editor::terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                                     true);  // outside the grid the ring stays at the height of the hit
             screen.push_back(map.to_screen(Vec3{p.x, y + 0.02f, p.y}));
         }
-        dl->AddPolyline(screen.data(), int(screen.size()), IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, width + 2.0f);
-        dl->AddPolyline(screen.data(), int(screen.size()), c, ImDrawFlags_Closed, width);
+        dl.polyline(screen, Color::rgba8(0, 0, 0, 160), width + 2.0f, true);
+        dl.polyline(screen, c, width, true);
         t.ringSegments = int(screen.size());
     };
     ring(b.radius, 1.6f, col);
     const float inner = brush_inner_radius(b);
-    if (inner > 0.02f * b.radius && t.mode != TerrainMode::Holes) ring(inner, 1.0f, (col & 0x00FFFFFF) | 0x99000000);
-    const ImVec2 c = map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z});
-    dl->AddCircleFilled(c, 2.5f, col);
+    if (inner > 0.02f * b.radius && t.mode != TerrainMode::Holes)
+        ring(inner, 1.0f, Color{col.r, col.g, col.b, 153.0f / 255.0f});
+    const Vec2 c = map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z});
+    dl.circle_filled(c, 2.5f, col);
 }
 
 }  // namespace fa::editor
