@@ -1,0 +1,143 @@
+// The words of the editor's own dialogs and notices (editor.app.*): the project window, the questions before something is
+// lost, the update, the feedback consent and the Send feedback window.
+#include "app_strings.h"
+
+namespace fa::editor {
+
+Json app_dialog_strings() {
+    static const Json table = Json::parse(R"json({"editor": {"app": {
+        "welcomeTitle": "Welcome to FactorIA",
+        "openTitle": "Open or create a project",
+        "welcomeText": "No project is open. Open an existing FactorIA project folder (it contains factoria.json) or create a new one from a template.",
+        "settings": "Settings...",
+        "close": "Close",
+        "cancel": "Cancel",
+        "notNow": "Not now",
+        "browse": "Browse...",
+        "name": "Name",
+        "folder": "Folder",
+        "folderTip": "The project is created in <folder>/<name>",
+        "createProject": "Create project",
+        "projectTabs": "Project",
+        "tabGames": "My games",
+        "tabProjects": "Projects",
+        "tabExamples": "Examples",
+        "openSection": "Open project",
+        "openPath": "Project folder",
+        "openHint": "/path/to/project",
+        "open": "Open",
+        "delete": "Delete...",
+        "deleteOpenTip": "This project is open: open another one first to delete it.",
+        "deleteTip": "Delete the selected project from disk (asks first).",
+        "deleteNoneTip": "Select a project folder to delete it.",
+        "createNoneTip": "Give the new project a name.",
+        "recent": "Recent projects",
+        "newSection": "New project from template",
+        "template": "Template",
+        "noTemplates": "No templates found.",
+        "deleteTitle": "Delete project?",
+        "deleteAsk": "Delete the project '{name}'?",
+        "deleteForever": "The folder and everything in it are deleted from disk. This cannot be undone.",
+        "deleteButton": "Delete",
+    "examples": {
+        "list": "Example games",
+        "loadingSaved": "Example games of FactorIA {version}: the saved list, checking for the current one...",
+        "current": "Example games of FactorIA {version}. A game is downloaded when you create a project from it.",
+        "stale": "Showing the saved list: {why}",
+        "loading": "Loading the list of example games...",
+        "retry": "Retry",
+        "retryTip": "Download the list of example games again.",
+        "downloaded": "downloaded",
+        "readFirst": "Read first: {text}",
+        "createTip": "Downloads {title} ({size}; nothing if it was downloaded before), checks it and creates the project in <folder>/<name>, then opens it.",
+        "pick": "Pick a game to create a project from it.",
+        "creating": "Creating the project from {example}...",
+        "cancelling": "Cancelling the project from {example}...",
+        "progress": "Downloading",
+        "stopTip": "Stops the download; nothing is created."
+    }, "update": {
+        "title": "FactorIA update",
+        "available": "FactorIA {latest} is available. You have {current}.",
+        "notes": "Release notes",
+        "releases": "Open Releases page",
+        "unverifiable": "This release has no signed SHA256SUMS or no RELEASE_VERSION file, so it cannot be verified. Releases before 0.40.0 have neither; if this one is newer, it is incomplete or was altered. The editor does not install what it cannot verify.",
+        "unverifiableHow": "Download it from the Releases page and check it as docs/GETTING_STARTED.md, \"Check your download\", says.",
+        "what": "Update downloads it, checks it against the release's signed list of checksums, replaces this version and reopens the editor (and the open project). Not now keeps this version; the editor asks again the next time it opens.",
+        "install": "Update",
+        "downloading": "Downloading FactorIA {latest}...",
+        "onDisk": "FactorIA was updated on disk ({old} -> {new}). Restart the editor to use it.",
+        "onDiskName": "Update on disk",
+        "restart": "Restart",
+        "restartOff": "(Restart is off: hover it)"
+    }, "unsaved": {
+        "title": "Unsaved changes",
+        "saveQuit": "Save and quit",
+        "discardQuit": "Discard and quit",
+        "closing": "Closing the project would drop:",
+        "opening": "Opening a project would drop:",
+        "thing": "\u2022 {what}",
+        "notSaved": "Not saved (the Console says why): {what}",
+        "saveOpen": "Save and open",
+        "discardOpen": "Discard and open",
+        "scene": "Scene '{scene}' has unsaved changes.",
+        "saveThenOpen": "Save, then open",
+        "discard": "Discard changes",
+        "reloadTitle": "Reload scene",
+        "reloadAsk": "Discard unsaved changes and reload the scene from disk?",
+        "reload": "Reload"
+    }, "mark": {
+        "title": "Mark a problem",
+        "ask": "Frame {frame}. What is wrong? (one line; the AI sees it with the screenshot)",
+        "note": "What is wrong",
+        "save": "Save mark"
+    }, "share": {
+        "title": "Share feedback with the engine developers?",
+        "intro": "FactorIA can tell the engine developers what the engine lacked when you made your game, so the next version fixes it. Nothing is sent until you choose here.",
+        "sentTitle": "What is sent",
+        "sent": "For each entry you send: a title and a description written in engine terms (you read them in the Send feedback window before they leave). Also its category, severity and effort, whether a person or an AI wrote it, whether it was reviewed, the engine version, your operating system, and a random installation id made on this computer (it is tied to no game and to no name).",
+        "neverTitle": "What is never sent",
+        "never": "The name of your game, its files, paths, scene, entity or script names, your code and assets, the text an entry keeps for you (its own title, description, workaround and notes), your name and your e-mail. A program also cuts project names, paths, quoted text, addresses and e-mail addresses out of the share text before it leaves. Signing in with GitHub is optional and shares only your login.",
+        "noPreview": "None of your entries could be sent now, so there is nothing to show. The Send feedback window lists what would leave this computer, and you choose what to send.",
+        "preview": {"one": "The next report, exactly as it would leave this computer ({count} entry):", "other": "The next report, exactly as it would leave this computer ({count} entries):"},
+        "previewName": "The next report",
+        "change": "You can change this at any time in File > Feedback Settings, and read what waits to be sent.",
+        "always": "Always",
+        "alwaysTip": "Entries that carry a share text go to the engine developers in the background. Send feedback sends the others, after you read them.",
+        "ask": "Ask me each time",
+        "askTip": "Nothing leaves until you press Send in Send feedback, where you read each text and choose what goes.",
+        "neverButton": "Never",
+        "neverTip": "Nothing leaves this computer.",
+        "later": "Decide later",
+        "laterTip": "Close this without choosing. Nothing is sent, and it is asked again the next time the editor starts."
+    }, "send": {
+        "title": "Send feedback",
+        "empty": "Nothing to send: every open entry was sent already or was refused by the server.",
+        "intro": "These entries would be sent. Each text is exactly what leaves this computer: the names of your game are already cut out. Uncheck what you do not want to send; Cancel sends nothing.",
+        "include": "Send this entry",
+        "meta": "{id}  [{category}, {severity}]",
+        "metaAgain": "{id}  [{category}, {severity}]  (sent before; it happened again)",
+        "problem": "It cannot be sent as it is: {why}",
+        "missing": "missing",
+        "suggestion": "suggestion",
+        "workaround": "workaround",
+        "removed": "The sanitizer took out: {what}.",
+        "checking": "checking with AI...",
+        "send": "Send",
+        "waitTip": "Wait for the AI check of the checked entries, or uncheck them.",
+        "noneTip": "Check at least one entry.",
+        "cancelTip": "Close this window. Nothing is sent or changed.",
+        "sending": "sending..."
+    }, "wall": {
+        "empty": "The games you open or create appear here, each with a picture of where you left it. Open a project folder or create one in the Projects tab, or start from an example in the Examples tab.",
+        "list": "My games",
+        "openTip": "{dir}\nClick to open this game.",
+        "openNowTip": "{dir}\nOpen now.",
+        "openNow": "open now",
+        "play": "Play",
+        "playTip": "Open this game and start it.",
+        "footer": "Click a game to open it. Play opens it and starts it."
+    }}}})json");
+    return table;
+}
+
+}  // namespace fa::editor

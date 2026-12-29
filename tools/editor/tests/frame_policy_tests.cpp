@@ -74,11 +74,12 @@ TEST_CASE("frame policy: the soonest deadline wins and names itself") {
     a.caretIn = 0.4;
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
     CHECK(std::string(frame_request(a).wakeOwner) == "caret");
-    a.toastIn = 3.0;
+    a.wakeOwner = "interface";  // the toolkit's: a message to take away, a tooltip to show
+    a.wakeIn = 3.0;
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
-    a.toastIn = 0.05;
+    a.wakeIn = 0.05;
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.05));
-    CHECK(std::string(frame_request(a).wakeOwner) == "toast");
+    CHECK(std::string(frame_request(a).wakeOwner) == "interface");
     a.wakeIn = 0.0;  // now
     a.wakeOwner = "files";
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.0));
@@ -103,16 +104,17 @@ TEST_CASE("frame policy: ten idle seconds draw nothing, and every frame has a na
     CHECK(pacer.step(100.0, frame_request({}), false, false).wait < 0.0);  // until an event or a wake
 }
 
-TEST_CASE("frame policy: a toast or a caret wakes the sleeping loop at its time, once") {
+TEST_CASE("frame policy: a deadline or a caret wakes the sleeping loop at its time, once") {
     FramePacer pacer;
     EditorActivity a;
-    a.toastIn = 2.0;
+    a.wakeIn = 2.0;
+    a.wakeOwner = "interface";
     CHECK_FALSE(pacer.step(0.0, frame_request(a), false, false).draw);
     CHECK(pacer.step(0.0, frame_request(a), false, false).wait == doctest::Approx(2.0));
     const FramePacer::Step due = pacer.step(2.0, frame_request({}), false, false);
     CHECK(due.draw);
     CHECK(due.cause == FrameCause::Deadline);
-    CHECK(std::string(due.owner) == "toast");
+    CHECK(std::string(due.owner) == "interface");
     CHECK_FALSE(pacer.step(2.1, frame_request({}), false, false).draw);
 }
 
@@ -250,13 +252,14 @@ TEST_CASE("frame policy: a message of 6 seconds goes at 6 seconds, with one fram
     StillEditor ed;
     const double expires = 6.0;
     EditorActivity a;
-    a.toastIn = expires;
+    a.wakeIn = expires;
+    a.wakeOwner = "interface";
     ed.pacer.step(0.0, frame_request(a), false, false);
     int frames = 0;
     double gone = -1.0;
     for (int tick = 1; tick <= 1200 && gone < 0.0; ++tick) {
         const double now = tick / 60.0;
-        a.toastIn = std::max(0.0, expires - now);
+        a.wakeIn = std::max(0.0, expires - now);
         if (!ed.pacer.step(now, frame_request(a), false, false).draw) continue;
         ++frames;
         ed.clock += frame_step(1.0 / 60, now - ed.lastFrame, true).clock;

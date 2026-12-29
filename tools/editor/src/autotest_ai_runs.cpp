@@ -836,9 +836,9 @@ void Editor::at_section_U(AtScript& at) {
         });
         at.snap("editor_welcome_settings.png");
         click_widget("welcome:back");
-        wait_until([this] { return !shell_ && at_visible("project:settings"); });
+        wait_until([this] { return !welcome_settings_open() && at_visible("project:settings"); });
         step(1, [this] {
-            at_check(!showSettings_ && !shell_, "Back gives the start screen back");
+            at_check(!showSettings_ && !welcome_settings_open(), "Back gives the start screen back");
             atReopenIn_ = 1;
         });
         wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });

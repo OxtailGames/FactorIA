@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "app_strings.h"
 #include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
@@ -226,6 +227,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", table_panel_strings(), "tools/editor/src/table_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", help_panel_strings(), "tools/editor/src/help_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", app_dialog_strings(), "tools/editor/src/app_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

@@ -4,9 +4,13 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
 #include "reports_panel.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 void Editor::session_begin() {
     if (!engine_) return;
@@ -109,7 +113,7 @@ void Editor::mark_problem() {
     }
     markPending_ = m;
     markNote_.clear();
-    markOpen_ = markFocus_ = true;
+    markOpen_ = true;
 }
 
 void Editor::mark_finish(bool save) {
@@ -134,29 +138,31 @@ void Editor::mark_finish(bool save) {
     }
 }
 
-void Editor::draw_mark_popup() {
-    if (markOpen_) ImGui::OpenPopup("Mark a problem##mark");
-    if (!ImGui::BeginPopupModal("Mark a problem##mark", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    if (!markOpen_) ImGui::CloseCurrentPopup();  // closed from elsewhere (Stop)
-    ImGui::Text("Frame %llu. What is wrong? (one line; the AI sees it with the screenshot)",
-                static_cast<unsigned long long>(markPending_.frame));
-    if (markFocus_) {
-        ImGui::SetKeyboardFocusHere();
-        markFocus_ = false;
-    }
-    ImGui::SetNextItemWidth(480);
-    const bool enter = ImGui::InputText("##marknote", &markNote_, ImGuiInputTextFlags_EnterReturnsTrue);
-    if (enter || ImGui::Button("Save mark")) {
-        mark_finish(true);
-        ImGui::CloseCurrentPopup();
-    } else {
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            mark_finish(false);
-            ImGui::CloseCurrentPopup();
-        }
-    }
-    ImGui::EndPopup();
+// Closed from elsewhere (Stop): the dialog is not declared and goes.
+bool Editor::declare_mark_ask() {
+    if (!markOpen_) return false;
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.mark.title"_k;
+    ask.message =
+        toolui::Text("editor.app.mark.ask"_k, Json::object({{"frame", std::to_string(markPending_.frame)}}));
+    ask.buttons = {{.key = "cancel", .name = "editor.app.cancel"_k, .cancel = true},
+                   {.key = "save", .name = "editor.app.mark.save"_k, .primary = true}};
+    ask.layout.width = 520.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/mark", ask);
+    toolui::TextFieldProps note;
+    note.name = "editor.app.mark.note"_k;
+    note.value = markNote_;
+    const toolui::TextFieldResult typed = toolui::text_field(ui, "note", note);
+    name_node("mark:note", typed.node);
+    if (typed.changed || typed.committed || typed.submitted) markNote_ = typed.value;
+    if (typed.submitted) answer.submit = true;
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer, {{"mark:save", "save"}, {"mark:cancel", "cancel"}});
+    if (answer.chosen.empty()) return true;
+    mark_finish(answer.chosen == "save");
+    ui.invalidate();
+    return true;
 }
 
 }  // namespace fa::editor

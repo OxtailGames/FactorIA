@@ -86,7 +86,6 @@ struct ShareUi {
         std::string resultKind;  // queued | sent | waiting | rejected | failed | skipped
     };
     bool sendOpen = false;
-    bool sendFocus = false;
     std::uint64_t sendSession = 0;
     std::atomic<std::uint64_t> sendLive{
         0};  // the session whose results are still wanted (0 = none); read by the AI thread

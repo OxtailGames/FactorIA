@@ -1699,10 +1699,6 @@ FrameRequest Editor::needs_frame() {
     if (ai_running()) sooner(ai_streaming() ? 0.001 * AiRun::kStreamMs : 0.5, "ai");
     if (!playAfterOpen_.empty()) sooner(0.05, "play after open");
     if (echoAt_ >= 0.0) sooner(std::max(0.0, echoAt_ - now), "files");
-    for (const Toast& t : toasts_) {
-        const double in = std::max(0.0, t.expires - now);
-        a.toastIn = a.toastIn < 0.0 ? in : std::min(a.toastIn, in);
-    }
     return frame_request(a);
 }
 
@@ -2851,7 +2847,7 @@ void Editor::set_window_title(const std::string& title) {
 
 void Editor::notify(const std::string& text, int level) {
     const double seconds = level >= 2 ? 6.0 : 3.5;
-    add_toast(Toast{text, level, time_ + seconds, seconds});
+    add_toast(Toast{text, level, seconds});
     if (level >= 2)
         FA_ERROR("editor", "{}", text);
     else if (level == 1)
@@ -2862,7 +2858,7 @@ void Editor::notify(const std::string& text, int level) {
 
 void Editor::notify_action(const std::string& text, const std::string& label, std::function<void()> action,
                            const std::string& id) {
-    Toast t{text, 0, time_ + 8.0, 8.0};
+    Toast t{text, 0, 8.0};
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;
@@ -2877,10 +2873,12 @@ void Editor::add_toast(Toast toast) {
         if (last.text == toast.text && last.level == toast.level && last.actionLabel == toast.actionLabel &&
             last.actionId == toast.actionId) {
             toast.count = last.count + 1;
-            last = std::move(toast);  // its time starts again, and the button does what the last one would
+            toast.id = last.id;       // the same widget, whose time starts again for the new count
+            last = std::move(toast);  // and whose button does what the last one would
             return;
         }
     }
+    toast.id = ++toastSerial_;
     toasts_.push_back(std::move(toast));
     if (toasts_.size() > kMostKept) toasts_.erase(toasts_.begin());
 }
@@ -2988,11 +2986,17 @@ void Editor::build_ui() {
             declare_files_dialogs();
             declare_inspector_dialogs();
         }
+        declare_project_dialog();  // nothing while it is closed; also over the game
         declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_ai_revert_dialog();
         declare_review_pick_dialog();
         declare_settings_dialogs();
+        feedback_share_tick();  // before the dialogs that it opens
+        declare_app_dialogs();
+        declare_disk_update_notice();
+        declare_toasts();
         shell_->end(flags);
+        track_app_dialogs();
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())
@@ -3067,60 +3071,11 @@ void Editor::build_ui() {
             }
         }
     }
-    draw_project_dialog();
-    draw_toasts();
-    draw_mark_popup();
-    feedback_share_tick();
-    draw_update_popup();
-    draw_share_consent();
-    draw_send_window();
-    draw_disk_update_notice();
     if (panelFieldReturning_ > 0) {
         --panelFieldReturning_;
         wake_in(0.0, "panels");
     }
 
-    // Unsaved changes dialogs.
-    draw_quit_ask();
-    draw_project_switch_ask();
-    if (!pendingScene_.empty()) ImGui::OpenPopup("Unsaved changes##open");
-    if (ImGui::BeginPopupModal("Unsaved changes##open", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Scene '%s' has unsaved changes.", scenePath_.c_str());
-        auto close = [&] {
-            pendingScene_.clear();
-            ImGui::CloseCurrentPopup();
-        };
-        if (ImGui::Button("Save, then open")) {
-            std::string p = pendingScene_;
-            if (save_scene_now()) open_scene(p);
-            close();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Discard changes")) {
-            std::string p = pendingScene_;
-            dirty_ = false;
-            open_scene(p);
-            close();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) close();
-        ImGui::EndPopup();
-    }
-    if (showReloadConfirm_) ImGui::OpenPopup("Reload scene##confirm");
-    if (ImGui::BeginPopupModal("Reload scene##confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Discard unsaved changes and reload the scene from disk?");
-        if (ImGui::Button("Reload")) {
-            reload_scene_from_disk();
-            showReloadConfirm_ = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            showReloadConfirm_ = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
 }
 
 }  // namespace fa::editor

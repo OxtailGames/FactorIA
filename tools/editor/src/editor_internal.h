@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <future>
 #include <map>
 #include <memory>
@@ -65,6 +66,7 @@
 #include "fa/runtime/play_session.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/lists.h"
+#include "fa/toolui/widgets/markdown.h"
 #include "fa/toolui/widgets/menus.h"
 #include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
@@ -246,10 +248,9 @@ private:
 struct Toast {
     std::string text;
     int level = 0;  // 0 info, 1 warn, 2 error
-    double expires = 0;
     double seconds =
-        0;  // how long it stays, counted from the first frame that shows it (a long operation may come first)
-    bool shown = false;
+        0;  // how long it stays, counted while it is in sight (the toast widget: a long operation may come first)
+    std::uint64_t id = 0;  // of its widget: kept while the same thing is said again (add_toast)
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
@@ -432,7 +433,7 @@ public:
     void draw_timebar_popup(bool withBar);
     void draw_timebar_mark_row(const TimebarMark& mark, bool inMenu);
     void mark_finish(bool save);
-    void draw_mark_popup();
+    bool declare_mark_ask();  // true: the question is up (declare_app_dialogs)
     void ai_attach_session(const SessionReport& report, const std::string& note);  // summary + mark pictures
     void ai_attach_last_session();  // summary into the message + mark pictures
 
@@ -500,8 +501,8 @@ public:
     bool save_unsaved_platform_settings();
     bool save_unsaved_graphics_settings();
     bool save_unsaved_tool_servers();  // the open form and the pasted JSON go into the list first
-    void draw_quit_ask();
-    void draw_project_switch_ask();
+    bool declare_quit_ask();
+    bool declare_project_switch_ask();
     // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
     bool check_scene_replace(const char* command, const Json& args);
     void undo();
@@ -854,8 +855,9 @@ public:
     // Feedback sharing (feedback_share_ui.cpp; docs/EDITOR.md, "Sharing feedback"). share_choose_mode is the only place that sets the
     // sharing mode, reached by a click in the consent dialog or Feedback Settings and by nothing else: no command, MCP tool or script.
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
-    void draw_share_consent();   // the modal that asks while the mode is unset
-    void draw_send_window();  // the Send feedback modal: every entry that would be sent, with its text and a checkbox
+    bool declare_share_consent();  // the dialog that asks while the mode is unset
+    bool declare_send_window();  // the Send feedback dialog: every entry that would be sent, with its text and a checkbox
+    void send_window_row(ShareUi::SendRowUi& r, bool choosing);
     void settings_share_page(SettingsForm& form);  // Settings > Feedback
     bool share_refresh_status();                   // what it shows, read again; true when that changed
     void open_share_settings();
@@ -1838,11 +1840,29 @@ public:
     void level_gen_write(bool overwrite);
     void level_gen_refresh_sample();  // the selection's Tilemap and the sample's solid tiles
     LevelGenUi levelGenUi_;
-    void draw_project_dialog();
+    // The editor's own dialogs and notices (dialogs.cpp): the project window first (what is asked stands over it), then at
+    // most one question, the notice of an update on disk and the toasts. track_app_dialogs() after the build names them.
+    void declare_project_dialog();
+    void declare_projects_tab();
+    void declare_delete_project_ask();
+    void declare_app_dialogs();
+    bool declare_scene_ask();   // unsaved.cpp
+    bool declare_reload_ask();  // unsaved.cpp
+    void track_app_dialogs();
+    void name_node(std::string name, toolui::NodeIndex node);
+    void name_buttons(const toolui::DialogResult& dialog,
+                      std::initializer_list<std::pair<std::string_view, std::string_view>> names);
+    std::vector<std::pair<std::string, std::string>> appNodes_;  // (name, node id) of what this build's dialogs declared
+    std::string dlgTab_ = "projects";                            // of the project window: games, projects, examples
+    toolui::VectorModel dlgRecentModel_;                         // its recent projects
+    toolui::Selection dlgRecentSel_;
+    std::shared_ptr<const toolui::MarkdownDoc> updateDoc_;  // the release notes, parsed once
+    std::string updateDocOf_;
+    toolui::MarkdownPlace updatePlace_;
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
-    void draw_toasts();
-    void draw_update_popup();  // dialogs.cpp
+    void declare_toasts();
+    bool declare_update_dialog();
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
@@ -2191,7 +2211,7 @@ public:
         std::uint64_t startFrame = 0, logSeq = 0;
         bool skipNext = true;  // the first frame after Play / Resume is not a frame time (scene restore, popup)
     } run_;
-    bool markOpen_ = false, markFocus_ = false;
+    bool markOpen_ = false;
     std::string markNote_;
     PlayMark markPending_;
     std::string playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
@@ -2478,7 +2498,7 @@ public:
     bool disk_update_due();              // the notice is showing
     std::string disk_restart_blocker();  // why Restart is not possible now; "" = it is
     void request_disk_restart();  // quits (the unsaved-changes dialog still asks) and reopens on the same project
-    void draw_disk_update_notice();
+    void declare_disk_update_notice();
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
     std::string windowTitle_;   // what set_window_title last set ("FactorIA <version> — <project>")
 
@@ -2650,11 +2670,11 @@ public:
     std::string dlgExampleError_;        // the last create's message and hint
     SetupContext
     make_examples_context();  // fa::examples_context(): the installed version, curl, ~/.factoria (tests inject)
-    void draw_examples_tab();
+    void declare_examples_tab();
     void poll_examples_tab();   // every frame the window is up: takes a finished create in (opens the project)
     void close_examples_tab();  // the window is closed: cancels the jobs, forgets the list
     // The "My games" tab (dialogs.cpp, project_wall.h).
-    void draw_wall_tab();
+    void declare_wall_tab();
     void rebuild_wall();           // wall_ from the recent list, the folder scan and the times
     void wall_release_textures();  // the tiles' pictures: before ui::shutdown, and when the window closes
     void wall_forget_tile(const std::string& dir);  // a new cover was written: the tile loads it again
@@ -2738,7 +2758,7 @@ public:
 
     // toasts
     std::vector<Toast> toasts_;
-    bool toastHover_ = false;
+    std::uint64_t toastSerial_ = 0;
 
     // feedback panel
     Json feedbackDoc_;
