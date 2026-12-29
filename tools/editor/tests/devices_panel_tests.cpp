@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "editor_internal.h"
+#include "fa/editor/agent_ui.h"
 #include "imgui.h"
 
 namespace stdfs = std::filesystem;
@@ -151,7 +152,26 @@ struct Rig {
     }
 };
 
+// Whether only a person may press the widget the panel records under `name`.
+bool persons(const std::string& name) {
+    return agent_node_access("editor/dock/panel/devices/area/x", name, true, false).person;
+}
+
 }  // namespace
+
+TEST_CASE("the Devices panel: what installs on a device or starts a server is the person's") {
+    for (const char* name : {"dev:start", "dev:lan", "dev:run:emulator-5554", "dev:shot:1",
+                             "dev:desktop-command", "dev:error:1:0", "dev:phone:start", "dev:phone:open"}) {
+        INFO(std::string(name));
+        CHECK(persons(name));
+    }
+    // Calling something off is anybody's (dev:cancel), and so is what only stops or opens a page of the editor.
+    for (const char* name :
+         {"dev:cancel", "dev:phone:stop", "dev:phone:save-scene", "dev:phone:setup", "dev:phone:address"}) {
+        INFO(std::string(name));
+        CHECK_FALSE(persons(name));
+    }
+}
 
 TEST_CASE("the Devices panel: a row per attached device, and one that goes away leaves no button") {
     Rig r;

@@ -69,45 +69,55 @@ how to finish them.
   with the keystore of the Android tab).
 
 - **Web row**: **One HTML file** exports the web build as ONE page that opens from a double click (`singleFile`; refused over
-  64 MB or with a threaded web player, with the reason in the report), and **Play on phone...** opens the window below.
+  64 MB or with a threaded web player, with the reason in the report), and **Play on phone...** opens [Play on phone](#play-on-phone) in the Devices panel.
 
 Details: [EXPORTING.md, From the editor](../EXPORTING.md#from-the-editor).
 
 ## Play on Phone
 
-File > Play on Phone... (also the **Play on phone...** button of the Export panel's Web row) opens the **Play on phone**
-window, the editor's front for `project.serve_web` ([EXPORTING.md](../exporting/EXPORTING_WEB.md#serving-the-web-build-projectserve_web)).
+File > Play on Phone... (also the **Play on phone...** button of the Export panel's Web row) opens the **Devices** panel
+at its **Play on phone** part, the editor's front for `project.serve_web`
+([EXPORTING.md](../exporting/EXPORTING_WEB.md#serving-the-web-build-projectserve_web)).
 **Start** exports the web build (on a helper thread: the editor keeps working) and serves it on the local network under a
-random port and token; the window shows the state in one line (exporting, ready, the export failed and why), the address
-as a **QR code** drawn by the engine (point the phone's camera at it; a menu picks the address when this computer has
-several; none when it has no private network address, since a code of `127.0.0.1` would open the phone's own localhost),
-**Copy address**, **Open on this computer**, **Stop** and the checklist for a phone that cannot open it (same Wi-Fi, the
-firewall prompt on Windows and macOS, guest networks that isolate devices, a VPN; [MOBILE.md](../mobile/MOBILE_DEVICE.md#play-on-a-phone)).
+random port and token. The panel then shows the address as a **QR code** drawn by the engine (point the phone's camera
+at it; a menu picks the address when this computer has several; none when it has no private network address, since a code
+of `127.0.0.1` would open the phone's own localhost), beside it (under it in a narrow panel) the state in one line
+(exporting, ready, the export failed and why), **Stop**, **Copy address** and **Open on this computer**, and under them
+the checklist for a phone that cannot open it (same Wi-Fi, the firewall prompt on Windows and macOS, guest networks that
+isolate devices, a VPN; [MOBILE.md](../mobile/MOBILE_DEVICE.md#play-on-a-phone)).
 A changed script or asset exports again and the phone's page reloads; what the page logs comes to the Console with the
-category `phone`. The scene on disk is what the phone gets: the window warns about unsaved changes and has **Save scene**.
-Without the web player the window says how to install it (**Open Set Up This Computer...**). Play on phone is a test build, not a release: it does not run the export licence check (`export.licenseCheck`); a real export does. The window shows three export warnings and folds the rest into one line (the full list is in its tooltip). The server stops with **Stop**,
-when you switch project and when the editor quits. The window fits a 1024x642 display; the autotest section T2 covers it with
-a stand-in player.
+category `phone`. The scene on disk is what the phone gets: the panel warns about unsaved changes and has **Save scene**.
+Without the web player the panel says how to install it (**Open Set Up This Computer...**). Play on phone is a test
+build, not a release: it does not run the export licence check (`export.licenseCheck`); a real export does. The panel
+shows three export warnings and folds the rest into one line (the full list is in its tooltip). The server stops with
+**Stop**, when you switch project and when the editor quits; closing the panel leaves it running.
+
+The code and the address carry the access token of the server, so they are for the person's eyes: `editor.ui.list` gives
+neither, and a picture an AI agent asks for has them painted over. **Start** is the person's to press (an agent has
+`project.serve_web`).
 
 ## Devices
 
 **Panels > Devices** puts the game on a phone, an emulator or a simulator and keeps it up to date: save a script, a
 scene or an asset (from any panel of the editor or another program) and the running game changes ([LIVE_EDITS.md](../LIVE_EDITS.md), where the development app and what arrives are
-explained).
+explained). [Play on phone](#play-on-phone), the web build over the Wi-Fi, is its last part.
 
+- **Live updates**: **Start / Stop live updates** runs `project.live`. **Run on this device** starts it by itself.
+  **Network (LAN)** lets devices connect over Wi-Fi (an iPhone needs it); the panel warns what that opens. Both wait
+  while a run is going on. **Copy desktop command** copies the command that runs `factoria_player_dev` on this computer,
+  linked like a device.
+- **Connected** shows each linked game: up to date or sending, what the last change applied, and its script errors with
+  file and line. Clicking one shows the script in the file manager and copies `file:line`. **Screenshot** takes the
+  picture of the game on that device, keeps it under `.factoria/screenshots/` and opens it. **Device log** shows the
+  Console filtered to the category `device`: the log and errors of the connected games.
 - **Attached to this computer** lists the Android phones and emulators (`adb`), the booted iOS simulators and the paired
   iPhones. **Run on this device** builds the development app of the project, installs it, launches it and links it, in
   the background; **Cancel** stops it, **Output** shows the build's lines, and a failure says what went wrong and how to
-  fix it. The panel does not start emulators or simulators: start one and it appears.
-- **Start / Stop live updates** runs `project.live`. **Run on this device** starts it by itself. **Network (LAN)** lets
-  devices connect over Wi-Fi (an iPhone needs it); the panel warns what that opens. Both wait while a run is going on.
-- **Connected** shows each linked game: up to date or sending, what the last change applied, and its script errors with
-  file and line. Clicking one shows the script in the file manager and copies `file:line`. **Screenshot** takes the
-  picture of the game on that device, keeps it under `.factoria/screenshots/` and opens it.
-- **Device log** shows the Console filtered to the category `device`: the log and errors of the connected games.
-- **Copy desktop command** copies the command that runs `factoria_player_dev` on this computer, linked like a device.
+  fix it. A device that is unplugged leaves the list. The panel does not start emulators or simulators: start one and it
+  appears.
 
-Opening another project stops the server and what runs.
+The devices are asked for only while the panel is in sight, on threads of their own. Opening another project stops the
+live updates and what runs.
 
 ## The Settings window
 

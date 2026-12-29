@@ -275,7 +275,7 @@ Editor::~Editor() {
     if (updateThread_.joinable()) updateThread_.join();
     if (launcherThread_.joinable()) launcherThread_.join();
     share_.join_all();  // sign-in, flush and AI review threads (they only touch share_)
-    phone_.wait();      // the Play on Phone window's start or stop...
+    phone_.wait();      // Play on phone's start or stop...
     // A Review pick still moving files is given time to finish (killing it could leave a sheet half answered; it takes about a second);
     // one that hangs is killed after kReviewPickShutdownSeconds, so closing never waits minutes.
     review_end_pick_for_shutdown(false);
