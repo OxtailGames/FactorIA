@@ -58,10 +58,12 @@ struct EditorRig {
         c.projectDir = dir.generic_string();
         c.headless = true;
         c.graphics = false;
-        c.hotReload = false;
+        c.hotReload = true;  // as in the editor: its files are watched, so no panel polls them
+        c.fileWatcher = true;
         c.editorMode = true;
         std::string err;
         REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
+        REQUIRE(ed->engine_->file_watcher()[0] != '\0');
         ed->projectDir_ = dir.generic_string();
         ed->install_command_overrides();
         REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
@@ -80,9 +82,9 @@ struct EditorRig {
         ed->devices_.query_attached = [](const CancelFlag*) {
             return Json{{"devices", Json::array()}, {"problems", Json::array()}};
         };
-        ed->devices_.query_web = [] { return Json::object(); };
+        ed->devices_.query_web = [] { return ServeWebStatus{}; };
         ed->export_.look = [](const std::string&, const ExportSettings&, const std::atomic<bool>&) {
-            return ExportLook{};
+            return ExportCheck{};
         };
     }
     ~EditorRig() {
@@ -149,7 +151,7 @@ TEST_CASE("editor closing test: no source of the editor draws with Dear ImGui") 
                 line = line.substr(0, line.find("//"));  // a comment may tell how it was
                 for (const std::string_view word : words)
                     if (line.find(word) != std::string_view::npos)
-                        found.insert(fa::fs::to_utf8(entry.path().lexically_relative(editor).generic_u8string()));
+                        found.insert(fa::fs::path_to_utf8(entry.path().lexically_relative(editor)));
                 from = to + 1;
             }
         }
