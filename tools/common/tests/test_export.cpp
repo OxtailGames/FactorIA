@@ -1,3 +1,4 @@
+#include "fa/core/pack.h"
 #include "fa/core/engine_version.h"
 #include <doctest.h>
 
@@ -278,22 +279,59 @@ TEST_CASE("export: Alembic sources and the leftovers of a killed write never shi
     }
 }
 
-TEST_CASE("export: a window of the project's editor never ships") {
+TEST_CASE("export: a window of the project's editor never ships, on no target") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
-    testing::write_all(stdfs::path(proj) / "tools" / "windows" / "maker.js",
-                       "export default { view() { return { kind: \"column\" }; } };\n");
+    for (const char* file : {"tools/windows/maker.js", "tools/windows/lib/words.js", "tools/count.js"})
+        testing::write_all(stdfs::path(proj) / file, "export default { view() { return { kind: \"column\" }; } };\n");
+    turn_off_protection(proj);  // ios
 
+    // What of the game went out under `game`, loose or listed: none of it is the project's tools.
+    const auto no_tools = [](const stdfs::path& game) {
+        CHECK(stdfs::exists(game / "factoria.json"));
+        CHECK_FALSE(stdfs::exists(game / "tools"));
+        for (const auto& entry : stdfs::recursive_directory_iterator(game)) {
+            const std::string file = stdfs::relative(entry.path(), game).generic_string();
+            CHECK_MESSAGE(!file.starts_with("tools"), file);
+            CHECK_MESSAGE(!file.ends_with("maker.js"), file);
+        }
+    };
+    const auto exported = [](ExportOptions o) {
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        for (const std::string& file : r->files) CHECK_MESSAGE(file.find("tools/") == std::string::npos, file);
+        return stdfs::path(r->outputDir);
+    };
     ExportOptions o;
     o.projectDir = proj;
-    o.platform = "linux";
-    o.outDir = tmp.sub("out");
     o.playerBinary = make_fake_player(tmp);
-    auto r = export_project(o);
-    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-    const stdfs::path game = stdfs::path(tmp.sub("out/space-dodge-linux")) / "game";
-    CHECK(stdfs::exists(game / "factoria.json"));
-    CHECK_FALSE(stdfs::exists(game / "tools"));
+    for (const std::string platform : {"linux", "windows", "macos"}) {
+        CAPTURE(platform);
+        o.platform = platform;
+        const std::string data = platform == "macos" ? "Space Dodge.app/Contents/Resources" : "";
+        o.outDir = tmp.sub("loose");
+        o.release = false;
+        no_tools(exported(o) / data / "game");
+        o.outDir = tmp.sub("release");
+        o.release = true;
+        const auto pack = PackReader::open(exported(o) / data / "game.pak");
+        REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+        CHECK(pack.value()->contains("factoria.json"));
+        CHECK(pack.value()->list("tools", true).empty());
+    }
+    ExportOptions source;
+    source.projectDir = proj;
+    source.engineRoot = FA_REPO_ROOT;
+    source.platform = "android";
+    source.format = "gradle";
+    source.outDir = tmp.sub("android");
+    const stdfs::path apk = exported(source) / "app/src/main/assets";
+    no_tools(apk);
+    CHECK(testing::read_all(apk / "assets_index.txt").find("tools/") == std::string::npos);
+    source.platform = "ios";
+    source.format.clear();
+    source.outDir = tmp.sub("ios");
+    no_tools(exported(source) / "game");
 }
 
 TEST_CASE("export: the node positions of a graph file stay out of the game, the file in the project keeps them") {
