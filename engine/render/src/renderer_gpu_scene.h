@@ -160,7 +160,7 @@ struct GpuCullCamera {
     float viewHeight = 1.0f;  // of the picture, in pixels
     float nearPlane = 0.1f;
     Vec3 forward{0.0f, 0.0f, -1.0f};       // the way the camera looks
-    bool nearFirst = true;                 // the camera's lists are written near to far (16 bins of view depth)
+    bool nearFirst = true;                 // the camera's lists are written near to far (96 bins of view depth)
     const GpuPlantView* plants = nullptr;  // the Foliage records it draws (null: none)
 };
 

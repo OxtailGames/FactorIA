@@ -51,8 +51,9 @@ struct GpuView {
 static_assert(sizeof(GpuView) == 96);
 
 constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
-// gpu_cull.glsl: 16 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each.
-constexpr std::size_t kBins = 16, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps);
+// gpu_cull.glsl: 96 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each and the count
+// of each 8 bins of depth.
+constexpr std::size_t kBins = 96, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps) + kBins / 8;
 constexpr std::uint32_t kStepShift = 20, kBucketMask = (1u << kStepShift) - 1;  // of MeshBatch::gpu
 static_assert(kFadeSteps == std::size_t(kFoliageFadeSteps));
 constexpr std::uint32_t kAlive = 1, kCasts = 2;

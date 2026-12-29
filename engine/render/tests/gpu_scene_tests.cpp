@@ -2299,10 +2299,11 @@ TEST_CASE("gpu scene: a rebase of the floating origin leaves no sway cell behind
 
 namespace {
 
-// The bin of view depth the near-to-far order gives a point (gpu_cull.glsl).
+// The bin of view depth the kernel's near-to-far order gives a point (gpu_cull.glsl, gc_count): sixteen to each doubling
+// from 4 to 128 m and four from there on.
 int view_bin(Vec3 p, Vec3 eye, Vec3 ahead) {
-    const float d = std::max(dot(p - eye, ahead), 4.0f) * 0.25f;
-    return std::clamp(std::ilogb(d * d), 0, 15);
+    const float doublings = std::log2(std::max(dot(p - eye, ahead), 4.0f) * 0.25f);
+    return int(std::clamp(doublings < 5.0f ? doublings * 16.0f : 80.0f + (doublings - 5.0f) * 4.0f, 0.0f, 95.0f));
 }
 
 }  // namespace
