@@ -153,7 +153,7 @@ void Editor::at_section_M7(AtScript& at) {
     // ---- a link chip jumps into a group that is collapsed
     wait_until([this] { return at_visible("mem:group:fact"); }, "the Facts header");
     click("mem:group:fact");
-    click("mem:row:mem-2");  // its links stand under the list
+    click("mem:text:mem-2");  // its links stand under the list
     wait_until([this] { return !at_visible("mem:row:mem-1") && at_visible("mem:link:mem-2:mem-1"); },
                "the Facts group to collapse");
     click("mem:link:mem-2:mem-1");
