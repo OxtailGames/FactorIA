@@ -245,6 +245,12 @@ has its own time, since the engine's fragment programs get none), by the functio
 times the cluster's weight, and does not test the normal cone of a cluster that can move. An alpha-cut part does not
 sway, on any path.
 
+Measured (Apple M5, Release, 1280 x 720, 2000 trees of 20,000 triangles with wind weights, sun with shadows): drawn
+whole, 28.2 million triangles a frame; as clusters, 7.0 million (5.6 million for the same tree without weights, since the
+error of a level counts the sway). The tree's cluster file is 1,035 KB (865 KB without weights) and its resident pages
+with those of the other two plants 3.0 MB (2.7 MB). The frame times of the two paths overlap on a loaded machine (35 to
+51 ms as clusters, 51 to 53 ms whole): the leaves' fill is most of the frame.
+
 **Cached shadow pages.** Virtual shadow maps draw clusters into the pages with the camera's cut. A page's key does not
 hold what picks the cut; pages are made old instead: those a model's instances touch when its file is read again or pages
 of it arrive, those of an instance the camera comes to see about twice as near or as far, and all of them when the pixel
