@@ -374,8 +374,8 @@ void Editor::at_build_tools_script() {
             anim3d_release_textures();  // section O3: the Animation panel's 3D mode, its clip and its sheets are not carried over
             anim3d_ = Anim3DUi{};
             projBrowser_.query = BrowserQuery{};
-            exportLast_.reset();
-            exportChecked_ = -100;
+            export_.last.reset();
+            export_.invalidate();
             atMods_ = 0;
             toasts_.clear();
             // Over the Console, not the frame's status line: a pointer that comes back from the frame's own parts is new to the

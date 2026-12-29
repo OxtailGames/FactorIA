@@ -32,7 +32,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"F", "AI Assistant text: wrapping, right-click menu, selectable messages"},
     {"G", "Delete a project from the Open project dialog"},
     {"G2", "Post-processing panel: the stack and its effects, the A/B switch, a field and a look through postprocess.set / postprocess.apply_preset, undo"},
-    {"H", "Export window and its report"},
+    {"H", "Export panel and its report"},
     {"I", "Platform settings pages"},
     {"J", "Set Up This Computer"},
     {"K", "Custom material: params, snippet reload, a broken snippet"},

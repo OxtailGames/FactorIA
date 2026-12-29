@@ -740,7 +740,7 @@ std::string Editor::disk_restart_blocker() {
         return "An AI run is in progress. Restarting would stop it: wait for it to finish, or stop it from the AI "
                "Assistant.";
     if (play_ != PlayState::Edit) return "A play session is running. Stop it first.";
-    if (exportJob_.running()) return "An export is running. Wait for it to finish or cancel it from the Export window.";
+    if (export_.job.running()) return "An export is running. Wait for it to finish or cancel it from the Export panel.";
     if (setupJob_.running()) return "An installation of Set Up This Computer is running. Wait for it to finish.";
     if (keystoreJob_.running()) return "A keystore is being created. Wait for it to finish.";
     return {};

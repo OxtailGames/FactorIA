@@ -245,7 +245,7 @@ checked:
 - `factoria validate` (`project.validate`) runs the same check on every table, with the file and JSON pointer of each problem.
 - An export (`factoria export`, `project.export`) stops with the first of those errors and says how many there are, so a game never
   ships a table with a row that points at nothing. A dry run (`project.export {dryRun: true}`) runs it too, so it
-  reports what the export would; the editor's export window does not (it repeats every few seconds).
+  reports what the export would; the editor's Export panel does not (it repeats every few seconds).
 - `project.graph` shows a table as kind `table`: the assets and prefabs its cells name are what it uses, and so are the tables its
   `row` columns point at.
 

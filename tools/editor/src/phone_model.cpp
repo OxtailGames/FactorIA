@@ -1,6 +1,7 @@
 #include "phone_model.h"
 
 #include <algorithm>
+#include <exception>
 
 #include "fa/core/log.h"
 #include "fa/platform/app.h"
@@ -27,16 +28,21 @@ void PhoneSession::run(bool wasStart, ServeWebOptions options) {
     const AppWakeOnExit wake("phone");
     Done done;
     done.wasStart = wasStart;
-    if (wasStart) {
-        auto r = web_server().start(options);
-        done.ok = r.ok();
-        if (!r.ok()) {
-            done.error = r.error().message;
-            done.hint = r.error().hint;
+    try {  // an exception that leaves a thread ends the editor, running out of memory included
+        if (wasStart) {
+            auto r = web_server().start(options);
+            done.ok = r.ok();
+            if (!r.ok()) {
+                done.error = r.error().message;
+                done.hint = r.error().hint;
+            }
+        } else {
+            web_server().stop();
+            done.ok = true;
         }
-    } else {
-        web_server().stop();
-        done.ok = true;
+    } catch (const std::exception& e) {
+        done.ok = false;
+        done.error = std::string("The web server did not answer: ") + e.what();
     }
     {
         std::lock_guard<std::mutex> lock(mu_);

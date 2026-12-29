@@ -269,7 +269,7 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
         a.artifact = outRoot / name;
     }
 
-    // ---- icons: decoded for an export; a dry run (the editor's Export window repeats it every few seconds) only checks
+    // ---- icons: decoded for an export; a dry run (the editor's Export panel repeats it while it is used) only checks
     // that the files exist, and decodes them when one is missing, for the teaching error of load_icon_image ----
     bool decode = decodeIcons;
     if (const std::string icon = p.settings.icon_for("android"); !icon.empty() && !decode) {

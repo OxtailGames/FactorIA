@@ -596,7 +596,7 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
                        {"sdkmanager", sdkmanager.string()},
                        {"config", ctx.config_path()}};
     in.report.nextSteps.push_back(
-        "Export for Android: factoria export --platform android (the editor's Export window does the same). The first "
+        "Export for Android: factoria export --platform android (the editor's Export panel does the same). The first "
         "Gradle build downloads Gradle itself and takes a few minutes.");
     return in.finish();
 }

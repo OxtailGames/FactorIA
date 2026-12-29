@@ -469,7 +469,7 @@ void Editor::at_section_T2(AtScript& at) {
         };
         step(2, [this] {
             web_server().stop();
-            // A stand-in for the web player: the two files the export copies. No build fingerprint, so the window is told to accept it.
+            // A stand-in for the web player: the two files the export copies. No build fingerprint, so the panel is told to accept it.
             const std::string dir = atOutDir_ + "/phone-player";
             std::error_code ec;
             stdfs::create_directories(dir, ec);
@@ -487,11 +487,12 @@ void Editor::at_section_T2(AtScript& at) {
         step(3, [] {});
         click("menu:play-phone");
         step(4, [this] {
-            at_check(showPhone_, "File > Play on Phone... opens the Play on phone window");
-            at_check(at_shown("phone:start") && at_enabled("phone:start"), "...with a Start button on screen");
-            at_check(!at_visible("phone:stop") && !at_visible("phone:qr"),
+            at_check(showDevices_ && shell_ && shell_->shown("devices"),
+                     "File > Play on Phone... opens the Devices panel at its phone part");
+            at_check(at_shown("dev:phone:start") && at_enabled("dev:phone:start"), "...with a Start button on screen");
+            at_check(!at_visible("dev:phone:stop") && !at_visible("dev:phone:qr"),
                      "...and no Stop button or code before it starts");
-            at_check(at_visible("phone:help"), "...and the checklist for a phone that cannot connect");
+            at_check(at_visible("dev:phone:help"), "...and the checklist for a phone that cannot connect");
             const std::vector<std::string>& help = phone_help_lines();
             auto mentions = [&help](const char* word) {
                 return std::any_of(help.begin(), help.end(),
@@ -501,7 +502,7 @@ void Editor::at_section_T2(AtScript& at) {
                          mentions("Guest Wi-Fi") + mentions("guest Wi-Fi") > 0,
                      "...which names the same Wi-Fi, the firewall prompt on Windows and macOS and guest networks");
         });
-        click("phone:start");
+        click("dev:phone:start");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !phone_.busy() && !phoneError_.empty(); };
@@ -509,13 +510,13 @@ void Editor::at_section_T2(AtScript& at) {
         step(3, [this] {
             at_check(!web_server().running(), "Start without a web player does not start a server");
             at_check(phoneError_.find("not found") != std::string::npos,
-                     "...and the window says why (" + phoneError_ + ")");
+                     "...and the panel says why (" + phoneError_ + ")");
             at_check(phoneHint_.find("factoria_player") != std::string::npos,
                      "...and how to fix it (" + phoneHint_ + ")");
-            at_check(at_shown("phone:start"), "...Start stays available");
+            at_check(at_shown("dev:phone:start"), "...Start stays available");
             phonePlayer_ = atOutDir_ + "/phone-player";
         });
-        click("phone:start");
+        click("dev:phone:start");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [] {
@@ -526,8 +527,8 @@ void Editor::at_section_T2(AtScript& at) {
             const ServeWebStatus st = web_server().status();
             at_check(st.running && st.state == "ready",
                      "Start with a player exports the web build and serves it (" + st.state + " " + st.error + ")");
-            at_check(phoneError_.empty() && at_shown("phone:stop") && !at_visible("phone:start"),
-                     "...the window offers Stop now");
+            at_check(phoneError_.empty() && at_shown("dev:phone:stop") && !at_visible("dev:phone:start"),
+                     "...the panel offers Stop now");
             at_check(st.lan && st.localUrl.rfind("http://127.0.0.1:", 0) == 0,
                      "...for the Wi-Fi, with a token in the address");
             ps->port = st.port;
@@ -536,19 +537,19 @@ void Editor::at_section_T2(AtScript& at) {
             if (!st.lanUrls.empty()) {
                 const std::string url = st.lanUrls.front();
                 auto expect = qr_encode(url, QrEcc::Medium);
-                at_check(phoneQr_.has_value() && expect.ok() && phoneQr_->size == expect->size &&
-                             phoneQr_->modules == expect->modules && phoneQrUrl_ == url,
+                at_check(devicesPanel_.qr() && expect.ok() && devicesPanel_.qr()->size == expect->size &&
+                             devicesPanel_.qr()->modules == expect->modules && devicesPanel_.qr_url() == url,
                          "...the LAN address is drawn as its QR code");
-                at_check(at_shown("phone:qr") && at_shown("phone:url") && at_shown("phone:copy"),
+                at_check(at_shown("dev:phone:qr") && at_shown("dev:phone:url") && at_shown("dev:phone:copy"),
                          "...with the address and Copy address on screen");
-                at_check(phoneQr_.has_value() && phoneQr_->version <= 6,
+                at_check(devicesPanel_.qr() && devicesPanel_.qr()->version <= 6,
                          "...a code a phone camera reads at a glance (version " +
-                             std::to_string(phoneQr_ ? phoneQr_->version : 0) + ")");
+                             std::to_string(devicesPanel_.qr() ? devicesPanel_.qr()->version : 0) + ")");
             } else {
-                at_check(at_visible("phone:no-lan") && !phoneQr_.has_value(),
-                         "No Wi-Fi address on this computer: the window says so instead of drawing a code");
+                at_check(at_visible("dev:phone:no-lan") && !devicesPanel_.qr(),
+                         "No Wi-Fi address on this computer: the panel says so instead of drawing a code");
             }
-            at_check(at_shown("phone:open") && at_visible("phone:state"),
+            at_check(at_shown("dev:phone:open") && at_visible("dev:phone:state"),
                      "...Open on this computer and the state line are there");
         });
         snap("editor_play_phone.png");
@@ -579,7 +580,7 @@ void Editor::at_section_T2(AtScript& at) {
                 if (e.category == "phone" && e.message == "T2 phone says hello" && e.level == LogLevel::Error)
                     found = true;
             at_check(found, "...and comes back to the console as an error of category \"phone\"");
-            at_check(web_server().status().phoneLogLines >= 1, "...and is counted in the window");
+            at_check(web_server().status().phoneLogLines >= 1, "...and is counted in the panel");
         });
         // A changed file: exported again, the version moves (what makes the page reload).
         step(2, [this] {
@@ -602,7 +603,7 @@ void Editor::at_section_T2(AtScript& at) {
             at_check(pak.rfind("HTTP/1.1 200", 0) == 0 && pak.find("application/octet-stream") != std::string::npos,
                      "...and the new build is served");
         });
-        click("phone:stop");
+        click("dev:phone:stop");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !phone_.busy() && !web_server().running(); };
@@ -616,20 +617,20 @@ void Editor::at_section_T2(AtScript& at) {
             // new state a few frames after the server stopped, so wait for the frames instead of counting them.
             atWaitCount_ = 0;
             atWaitUntil_ = [this] {
-                return at_shown("phone:start") && !at_visible("phone:stop") && !at_visible("phone:qr");
+                return at_shown("dev:phone:start") && !at_visible("dev:phone:stop") && !at_visible("dev:phone:qr");
             };
-            atWaitWhat_ = "the Phone window to offer Start again and no code after Stop";
+            atWaitWhat_ = "the panel to offer Start again and no code after Stop";
         });
         step(1, [this] {
             const auto yn = [](bool b) { return b ? "yes" : "no"; };
-            at_check(at_shown("phone:start") && !at_visible("phone:stop") && !at_visible("phone:qr"),
-                     std::string("...the window offers Start again and no code (start shown ") +
-                         yn(at_shown("phone:start")) + ", stop visible " + yn(at_visible("phone:stop")) +
-                         ", code visible " + yn(at_visible("phone:qr")) + ", busy " + yn(phone_.busy()) + ")");
+            at_check(at_shown("dev:phone:start") && !at_visible("dev:phone:stop") && !at_visible("dev:phone:qr"),
+                     std::string("...the panel offers Start again and no code (start shown ") +
+                         yn(at_shown("dev:phone:start")) + ", stop visible " + yn(at_visible("dev:phone:stop")) +
+                         ", code visible " + yn(at_visible("dev:phone:qr")) + ", busy " + yn(phone_.busy()) + ")");
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this] {
-            showPhone_ = false;
+            showDevices_ = false;
             phonePlayer_.clear();
             phoneAllowMismatch_ = false;
             std::error_code ec;

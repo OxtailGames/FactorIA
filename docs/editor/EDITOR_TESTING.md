@@ -5,7 +5,7 @@ Part of [EDITOR.md](../EDITOR.md): The editor autotest: sections, environment va
 ## Testing the editor
 
 - `fa_test_editor` (ctest `editor`): the GPU-free logic: the Audio feed (`tools/editor/src/editor_tools.*`), the Performance history (`perf_model.*`), picking geometry
-  (`pick.cpp`), the Project panel's tree, filter and sort (`project_browser_model.*`), the reflected fields the AI edits, the Particles panel's curve and gradient key edits, document edits and undo steps and its seeded preview (`particle_*.cpp`), what Save writes, the window title, the program icon (`app_icon.*`: every window size and the Dock icon decode), and the Export window's logic
+  (`pick.cpp`), the Project panel's tree, filter and sort (`project_browser_model.*`), the reflected fields the AI edits, the Particles panel's curve and gradient key edits, document edits and undo steps and its seeded preview (`particle_*.cpp`), what Save writes, the window title, the program icon (`app_icon.*`: every window size and the Dock icon decode), and the Export panel's logic
   (`export_job.*`: the options each platform's button exports with, the rows' checks, the export on its worker thread, its
   progress lines and cancelling), the platform settings pages' logic (`platform_settings.*`: the working copy, Save and
   Revert, validation, icons, the Android toolchain, the keystore command and creation) and the Set up this computer page's
@@ -15,7 +15,7 @@ Part of [EDITOR.md](../EDITOR.md): The editor autotest: sections, environment va
 - `editor_autotest_1` to `editor_autotest_5` and `editor_autotest_welcome` (ctest, need a display: `xvfb-run` on Linux, the desktop session on macOS and Windows; on Windows a screen of at least 1600x900): the real editor window. The autotest
   clicks the viewport and the View button with injected mouse events, edits through Console commands, checks undo and redo, saved
   files, play / pause / step / stop, keyboard input reaching the game, a scripted AI session, and the fake Claude Code of the AI
-  tests (`tools/ai/tests/fixtures`, needs curl) editing the scene through the editor's MCP endpoint, the Export window
+  tests (`tools/ai/tests/fixtures`, needs curl) editing the scene through the editor's MCP endpoint, the Export panel
   (it exports the game for the machine it runs on and checks the report) and the Settings window's platform pages (edits,
   Save / Revert, closing with unsaved changes, the Create keystore dialog) and its Set up this computer page (it lists
   the components, the Export rows show the right Set up button, a setup that cannot download shows its report, "I accept" of
@@ -57,7 +57,7 @@ The AI's commands run on the editor's main thread, but never for long at a time:
 The autotest is a list of sections, each a letter (`tools/editor/src/autotest_sections.h`): S (the start: select, edit, undo,
 play, AI marshaling, viewport click and keys), T (toolbar Screenshot and its Show-in-file-manager toast button), T2 (Play on Phone: no player, the stand-in player's server, the QR code, a phone log line, a re-export, Stop), A (the Console's Audio and Validation tabs), A2 (Performance panel: a behaviour's row, then the Threads tab with a row per thread and a job run while the game plays, a frame chosen in the graph, no Network tab without a session) and A3 (the card of a paid asset call waiting for the user's yes, in the 1024x642 window: Approve, Approve all for this run, Cancel and Stop; it uses a scratch user folder, never your own ~/.factoria), B (commands that
 rebuild the open scene file), C (pick bounds and the selection outline, then in a perspective view a Billboard sprite picked by the quad the renderer draws and its selection screenshot), D (bloom), E (Ctrl+V into the AI input), F (AI text:
-wrapping, right-click menu), G (delete a project), G2 (the Post-processing section of the Inspector: the stack with every effect in order and what the renderer draws of it, the A/B switch turning the renderer's post-processing off with no undo step, the cinematic and neutral looks and an edit of the section as one undo step each, three undos back to a camera with no stack, and folding the section with A/B on giving the picture its stack back), H (Export window), I (Platform settings), J (Set Up This Computer), K
+wrapping, right-click menu), G (delete a project), G2 (the Post-processing section of the Inspector: the stack with every effect in order and what the renderer draws of it, the A/B switch turning the renderer's post-processing off with no undo step, the cinematic and neutral looks and an edit of the section as one undo step each, three undos back to a camera with no stack, and folding the section with A/B on giving the picture its stack back), H (Export panel), I (Platform settings), J (Set Up This Computer), K
 (custom material), L (hand editing in the Hierarchy and the Inspector), M (transform gizmos), N (Project panel), O (the CLI
 agent through the MCP endpoint), P (revert an AI run), Q (the AI panel while an agent is silent or a worker outlives the orchestrator's turn:
 the stuck warning, Check activity, the detached worker and its single continuation), R (a program updated on disk: the Restart notice,

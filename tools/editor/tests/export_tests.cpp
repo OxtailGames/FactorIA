@@ -1,4 +1,4 @@
-// The window title and the Export window's logic (export_job.h): which platforms it offers, the options a button
+// The window title and the Export panel's logic (export_job.h): which platforms it offers, the options a button
 // exports with, each row's check (fa::plan_export) and the export on its worker thread (fa::export_project).
 // GPU-free: a scaffolded project in a temporary folder and a stand-in player, like the export tests of fa_test_tooling.
 #include "fa/core/engine_version.h"
@@ -77,7 +77,7 @@ TEST_CASE("window title: the engine version, then the open project") {
     CHECK(std::string(FA_ENGINE_VERSION).find('.') != std::string::npos);
 }
 
-TEST_CASE("export window: a button per platform, desktop first") {
+TEST_CASE("export panel: a button per platform, desktop first") {
     const auto& t = export_targets();
     REQUIRE(t.size() == 6);
     std::vector<std::string> names;
@@ -113,7 +113,7 @@ TEST_CASE("export window: a button per platform, desktop first") {
     CHECK_FALSE(export_needs_player("web"));  // its player is a folder: the row offers the download instead
 }
 
-TEST_CASE("export window: the options a button exports with") {
+TEST_CASE("export panel: the options a button exports with") {
     const std::string project = (stdfs::temp_directory_path() / "my-game").generic_string();
     ExportSettings s;
     ExportOptions o = export_options(project, "macos", s);
@@ -139,7 +139,7 @@ TEST_CASE("export window: the options a button exports with") {
     CHECK(export_options(project, "linux", s).outDir == elsewhere);
 }
 
-TEST_CASE("export window: One HTML file applies to the web export only") {
+TEST_CASE("export panel: One HTML file applies to the web export only") {
     const std::string project = (stdfs::temp_directory_path() / "my-game").generic_string();
     ExportSettings s;
     CHECK_FALSE(export_options(project, "web", s).singleFile);
@@ -149,7 +149,7 @@ TEST_CASE("export window: One HTML file applies to the web export only") {
     CHECK_FALSE(export_options(project, "android", s).singleFile);
 }
 
-TEST_CASE("export window: each row says what an export writes, or why it cannot run here") {
+TEST_CASE("export panel: each row says what an export writes, or why it cannot run here") {
     TempProject p("rows");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -198,7 +198,7 @@ TEST_CASE("export window: each row says what an export writes, or why it cannot 
     CHECK_FALSE(android.hint.empty());
 }
 
-TEST_CASE("export window: a button press exports on a worker thread and reports the result") {
+TEST_CASE("export panel: a button press exports on a worker thread and reports the result") {
     TempProject p("run");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -248,7 +248,7 @@ TEST_CASE("export window: a button press exports on a worker thread and reports 
     CHECK(export_report_text(*failed).find("How to fix it: " + failed->hint) != std::string::npos);
 }
 
-TEST_CASE("export window: Android writes a Gradle project whose next steps say how to build it") {
+TEST_CASE("export panel: Android writes a Gradle project whose next steps say how to build it") {
     TempProject p("android");
     // The project's own format decides (ExportOptions::format stays empty): Gradle project only, so no Gradle build runs here.
     REQUIRE(save_android_format(p.dir.string(), "gradle").ok());
@@ -270,7 +270,7 @@ TEST_CASE("export window: Android writes a Gradle project whose next steps say h
     CHECK(gradle);
 }
 
-TEST_CASE("export window: the progress lines of a long step are kept for the window") {
+TEST_CASE("export panel: the progress lines of a long step are kept for the panel") {
     ExportJob job;
     CHECK(job.progress_line().empty());
     CHECK(job.recent_lines().empty());
@@ -293,7 +293,7 @@ TEST_CASE("export window: the progress lines of a long step are kept for the win
     CHECK(job.progress_line() == kept.back());
 }
 
-TEST_CASE("export window: a new export starts with a clean log and no cancel request") {
+TEST_CASE("export panel: a new export starts with a clean log and no cancel request") {
     TempProject p("joblog");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -316,7 +316,7 @@ TEST_CASE("export window: a new export starts with a clean log and no cancel req
     CHECK(job.recent_lines().empty());  // the old line is gone (a desktop export reports no lines)
 }
 
-TEST_CASE("export window: only an export that stopped because of Cancel is reported as cancelled") {
+TEST_CASE("export panel: only an export that stopped because of Cancel is reported as cancelled") {
     TempProject p("cancel");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -336,7 +336,7 @@ TEST_CASE("export window: only an export that stopped because of Cancel is repor
     CHECK(export_report_text(cancelled).find("cancelled") != std::string::npos);
 }
 
-TEST_CASE("export window: the summary and the report name the format and the artifact") {
+TEST_CASE("export panel: the summary and the report name the format and the artifact") {
     ExportOutcome out;
     out.platform = "android";
     out.ok = true;
@@ -360,7 +360,7 @@ TEST_CASE("export window: the summary and the report name the format and the art
     CHECK(export_report_text(out).find("Format") == std::string::npos);
 }
 
-TEST_CASE("export window: the Models rows are the rewritten models, the most bytes saved first, with their notes") {
+TEST_CASE("export panel: the Models rows are the rewritten models, the most bytes saved first, with their notes") {
     ExportReport r;
     auto model = [](const char* file, std::uint64_t before, std::uint64_t after, bool compressed, const char* note) {
         ExportGeometry g;
