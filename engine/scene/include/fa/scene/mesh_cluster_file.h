@@ -85,7 +85,7 @@ struct DecodedCluster {
     std::vector<Vec3> positions, normals;
     std::vector<Vec4> tangents;  // empty without kHasTangents, and so on
     std::vector<Vec2> uv0, uv1;
-    std::vector<std::uint32_t> colors;
+    std::vector<std::uint32_t> colors, colors1;
     std::vector<std::uint8_t> triangles;
 };
 

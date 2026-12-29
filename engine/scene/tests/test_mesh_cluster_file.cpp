@@ -102,6 +102,7 @@ void check_round_trip(const Built& b) {
     }
     for (std::uint32_t id = 0; id < info->clusters.size(); ++id) {
         const Cluster& c = b.clusters[id];
+        CHECK(info->clusters[id].wind == c.wind);
         auto packed = unpack_cluster(*info, pages[info->slots[id].page], id);
         REQUIRE(packed.ok());
         REQUIRE(packed->vertices.size() == c.vertexCount);
@@ -121,6 +122,7 @@ void check_round_trip(const Built& b) {
             REQUIRE(got.normal == want.normal);
             REQUIRE(got.tangent == want.tangent);
             REQUIRE(got.color == want.color);
+            REQUIRE(got.color1 == want.color1);  // the wind moves a border vertex the same from both sides
             for (std::size_t k = 0; k < 2; ++k) {
                 REQUIRE(std::abs(std::int64_t(got.uv0[k]) - want.uv0[k]) <= uvError);
                 if (uvError == 0) REQUIRE(got.uv1[k] == want.uv1[k]);
@@ -173,6 +175,14 @@ TEST_CASE("mesh cluster file: a long material name is cut between two characters
 TEST_CASE("mesh cluster file: what a page decodes to is what the builder made") {
     check_round_trip(built_of(torus(150, 60)));
     check_round_trip(built_of(sheet(60)));
+}
+
+TEST_CASE("mesh cluster file: the wind weights go through the pages") {
+    Source s = sheet(60);
+    for (const Vec3& p : s.positions) s.colors1.push_back(windy_weights(p));
+    const Built b = built_of(s);
+    CHECK((b.attributes & kHasColors1) != 0);
+    check_round_trip(b);
 }
 
 TEST_CASE("mesh cluster file: a mesh of many pages keeps its groups whole") {

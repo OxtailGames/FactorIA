@@ -24,6 +24,8 @@ constexpr float kMaxCoordinate = 1.0e7f;
 constexpr float kMaxTexCoord = 32767.0f;
 constexpr int kUvExponent = -16;
 constexpr float kNormalWeight = 0.25f, kUvWeight = 0.25f, kColorWeight = 0.1f;
+// A collapse that changes how the wind moves the surface costs more than one that changes its colour.
+constexpr float kWindWeight = 0.5f;
 
 // ------------------------------------------------------------------------------------------------ closest distances
 
@@ -200,6 +202,7 @@ struct Mesh {
     const std::vector<Vertex>& vertices;
     const std::vector<std::uint32_t>& positionIds;  // of every vertex
     float step = 0;
+    float windReach = 0;  // how far the reference sway moves a vertex of weight 1; 0 without the wind stream
     // On the grid, from its origin: exact in float (20 bits times a power of two).
     Vec3 local(std::uint32_t v) const {
         const auto& q = vertices[v].position;
@@ -307,11 +310,25 @@ bool keeps_boundary(const LevelContext& ctx, const std::vector<std::uint32_t>& b
     return kept;
 }
 
-std::vector<Triangle> triangles_of(const Mesh& mesh, const std::vector<std::uint32_t>& indices) {
+// The vertex at rest (pose 0) or in one of two reference poses of the wind (1 and 2): the trunk leans, the branches swing by
+// their phase and the leaves lift, each by its weight, as the three levels of the vertex stage do (fa_wind_offset).
+Vec3 posed(const Mesh& mesh, std::uint32_t v, int pose) {
+    Vec3 p = mesh.local(v);
+    if (pose == 0) return p;
+    const std::uint32_t w = mesh.vertices[v].color1;
+    const auto weight = [w](int k) { return float((w >> (8 * k)) & 255u) / 255.0f; };
+    const float trunk = weight(0) * mesh.windReach, branch = weight(1) * mesh.windReach * 0.4f,
+                leaf = weight(2) * mesh.windReach * 0.1f;
+    const float angle = weight(3) * 6.2831853f;
+    if (pose == 1) return p + Vec3{trunk + branch * std::cos(angle), leaf, branch * std::sin(angle)};
+    return p + Vec3{leaf - branch * std::sin(angle), 0.0f, trunk + branch * std::cos(angle)};
+}
+
+std::vector<Triangle> triangles_of(const Mesh& mesh, const std::vector<std::uint32_t>& indices, int pose) {
     std::vector<Triangle> out(indices.size() / 3);
     for (std::size_t i = 0; i < out.size(); ++i)
-        out[i] = {to_point(mesh.local(indices[i * 3])), to_point(mesh.local(indices[i * 3 + 1])),
-                  to_point(mesh.local(indices[i * 3 + 2]))};
+        out[i] = {to_point(posed(mesh, indices[i * 3], pose)), to_point(posed(mesh, indices[i * 3 + 1], pose)),
+                  to_point(posed(mesh, indices[i * 3 + 2], pose))};
     return out;
 }
 
@@ -321,15 +338,16 @@ void farthest(const TriangleTree& tree, Point sample, double& worst) {
     if (d > worst) worst = d;
 }
 
-// How far the two surfaces are from each other, in metres, measured at vertices, middles of edges and centres.
-float deviation(const Mesh& mesh, const std::vector<std::uint32_t>& fine, const std::vector<std::uint32_t>& coarse) {
-    const std::vector<Triangle> a = triangles_of(mesh, fine), b = triangles_of(mesh, coarse);
+// How far the two surfaces are from each other in one pose, in metres, measured at vertices, middles of edges and centres.
+float deviation(const Mesh& mesh, const std::vector<std::uint32_t>& fine, const std::vector<std::uint32_t>& coarse,
+                int pose) {
+    const std::vector<Triangle> a = triangles_of(mesh, fine, pose), b = triangles_of(mesh, coarse, pose);
     const TriangleTree treeA(a), treeB(b);
     double worst = 0;
     std::vector<std::uint32_t> used = fine;
     std::sort(used.begin(), used.end());
     used.erase(std::unique(used.begin(), used.end()), used.end());
-    for (const std::uint32_t v : used) farthest(treeB, to_point(mesh.local(v)), worst);
+    for (const std::uint32_t v : used) farthest(treeB, to_point(posed(mesh, v, pose)), worst);
     for (const Triangle& t : a) farthest(treeB, mul(add(add(t.a, t.b), t.c), 1.0 / 3.0), worst);
     for (const Triangle& t : b) {
         farthest(treeA, mul(add(add(t.a, t.b), t.c), 1.0 / 3.0), worst);
@@ -357,7 +375,8 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
     const std::size_t count = used.size();
     std::vector<Vec3> positions(count);
     const std::uint32_t has = ctx.built.attributes;
-    const std::size_t attributes = 3 + ((has & kHasUv0) ? 2u : 0u) + ((has & kHasColors) ? 3u : 0u);
+    const std::size_t attributes =
+        3 + ((has & kHasUv0) ? 2u : 0u) + ((has & kHasColors) ? 3u : 0u) + ((has & kHasColors1) ? 4u : 0u);
     std::vector<float> values(count * attributes);
     std::vector<float> weights(attributes);
     {
@@ -367,6 +386,8 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
             for (int i = 0; i < 2; ++i) weights[k++] = kUvWeight;
         if (has & kHasColors)
             for (int i = 0; i < 3; ++i) weights[k++] = kColorWeight;
+        if (has & kHasColors1)
+            for (int i = 0; i < 4; ++i) weights[k++] = kWindWeight;
     }
     std::vector<unsigned char> lock(count, 0);
     for (std::size_t i = 0; i < count; ++i) {
@@ -383,6 +404,8 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
         }
         if (has & kHasColors)
             for (int c = 0; c < 3; ++c) *a++ = float((v.color >> (8 * c)) & 255u) / 255.0f;
+        if (has & kHasColors1)
+            for (int c = 0; c < 4; ++c) *a++ = float((v.color1 >> (8 * c)) & 255u) / 255.0f;
         if (ctx.locked[ctx.mesh.positionIds[used[i]]]) lock[i] = meshopt_SimplifyVertex_Lock;
     }
 
@@ -436,7 +459,7 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
             bool seam = false;
             for (j = i; j < count && byPosition[j].first == byPosition[i].first; ++j) {
                 const Vertex& w = ctx.mesh.vertices[used[byPosition[j].second]];
-                seam = seam || w.part != v.part || w.uv0 != v.uv0;
+                seam = seam || w.part != v.part || w.uv0 != v.uv0 || w.color1 != v.color1;
             }
             if (seam)
                 for (std::size_t k = i; k < j; ++k) lock[byPosition[k].second] |= meshopt_SimplifyVertex_Protect;
@@ -451,7 +474,11 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
     if (!good) return result;
     result.refused = false;
     result.simplified = true;
-    result.error = std::max(quadric, deviation(ctx.mesh, indices, simplified));
+    result.error = std::max(quadric, deviation(ctx.mesh, indices, simplified, 0));
+    // A simplified group counts the sway: what is flat at rest may not be in the wind.
+    if (has & kHasColors1)
+        for (int pose = 1; pose <= 2; ++pose)
+            result.error = std::max(result.error, deviation(ctx.mesh, indices, simplified, pose));
 
     std::vector<std::uint32_t> parts;
     for (std::size_t i = 0; i < simplified.size(); i += 3) parts.push_back(ctx.mesh.vertices[simplified[i]].part);
@@ -485,6 +512,10 @@ void add_piece(Built& built, Piece&& piece, std::int32_t group) {
     c.triangleCount = std::uint32_t(piece.triangles.size() / 3);
     built.clusterVertices.insert(built.clusterVertices.end(), piece.vertices.begin(), piece.vertices.end());
     built.triangles.insert(built.triangles.end(), piece.triangles.begin(), piece.triangles.end());
+    if (built.attributes & kHasColors1)
+        for (const std::uint32_t v : piece.vertices)
+            for (int k = 0; k < 3; ++k)
+                c.wind = std::max(c.wind, std::uint8_t((built.vertices[v].color1 >> (8 * k)) & 255u));
     built.clusters.push_back(c);
 }
 
@@ -611,7 +642,7 @@ Result<void> check(const Source& s) {
                      std::format("Split the model: the limit is {} triangles.", kMaxSourceTriangles)};
     for (const Result<void>& r :
          {sized(s.normals.size(), "normals"), sized(s.tangents.size(), "tangents"), sized(s.uv0.size(), "uv0"),
-          sized(s.uv1.size(), "uv1"), sized(s.colors.size(), "colors")})
+          sized(s.uv1.size(), "uv1"), sized(s.colors.size(), "colors"), sized(s.colors1.size(), "colors1")})
         if (!r) return r;
     for (std::size_t i = 0; i < s.indices.size(); ++i)
         if (s.indices[i] >= n)
@@ -782,7 +813,8 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
     if (cancelled(options)) return cancelled_error();
     Built built;
     built.attributes = (source.tangents.empty() ? 0u : kHasTangents) | (source.uv0.empty() ? 0u : kHasUv0) |
-                       (source.uv1.empty() ? 0u : kHasUv1) | (source.colors.empty() ? 0u : kHasColors);
+                       (source.uv1.empty() ? 0u : kHasUv1) | (source.colors.empty() ? 0u : kHasColors) |
+                       (source.colors1.empty() ? 0u : kHasColors1);
     built.parts = source.parts;
     if (built.parts.empty()) {
         SourcePart all;
@@ -827,6 +859,7 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
                     if (built.attributes & kHasUv1)
                         out.uv1 = uv_on_grid(source.uv1[v], built.grid.uvStep, built.clampedUvs);
                     if (built.attributes & kHasColors) out.color = source.colors[v];
+                    if (built.attributes & kHasColors1) out.color1 = source.colors1[v];
                     out.part = std::uint32_t(p);
                     records.push_back(out);
                 }
@@ -893,7 +926,15 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
                   });
     keptPositions = {};
 
-    const Mesh mesh{built.vertices, positionIds, built.grid.step};
+    // The reference sway of a model with wind weights: a tenth of its largest side.
+    float windReach = 0;
+    if (built.attributes & kHasColors1) {
+        Vec3 lo = positions[0], hi = positions[0];
+        for (const Vec3& p : positions) lo = min(lo, p), hi = max(hi, p);
+        const Vec3 size = hi - lo;
+        windReach = 0.1f * std::max({size.x, size.y, size.z});
+    }
+    const Mesh mesh{built.vertices, positionIds, built.grid.step, windReach};
     std::vector<std::vector<Piece>> pieces(built.parts.size());
     if (auto done = jobs::parallel_for("clusters.cut", built.parts.size(), 1,
                                        [&](const jobs::Chunk& chunk) {
