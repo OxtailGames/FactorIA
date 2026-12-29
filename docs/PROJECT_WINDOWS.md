@@ -8,7 +8,8 @@ A project's own controls in the Inspector and its own actions in the menus are i
 [EXTENDING_EDITOR.md](EXTENDING_EDITOR.md).
 
 The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/`, `tools/inspector/`,
-`tools/actions/` and `tools/scene/` are not loaded as tools, and no file of `tools/` goes into an exported game.
+`tools/actions/`, `tools/scene/` and `tools/editors/` are not loaded as tools, and no file of `tools/` goes into an
+exported game. Settings > Project lists every one of them with its state, and `editor.extensions` returns that list.
 
 ## Start one
 
