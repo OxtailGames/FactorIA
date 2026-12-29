@@ -99,16 +99,22 @@ bool is_session_picture(const std::string& file) {
 
 }  // namespace
 
-void ReportRows::set(std::vector<Row> rows) {
-    const bool same = rows.size() == rows_.size() &&
-                      std::equal(rows.begin(), rows.end(), rows_.begin(), [](const Row& a, const Row& b) {
+ReportRows::Prepared ReportRows::prepare(std::vector<Row> rows) {
+    Prepared out;
+    out.index.reserve(rows.size());
+    for (std::size_t i = 0; i < rows.size(); ++i) out.index.emplace(rows[i].key, i);
+    out.rows = std::move(rows);
+    return out;
+}
+
+void ReportRows::set(Prepared next) {
+    const bool same = next.rows.size() == rows_.size() &&
+                      std::equal(next.rows.begin(), next.rows.end(), rows_.begin(), [](const Row& a, const Row& b) {
                           return a.key == b.key && a.text == b.text && a.tip == b.tip;
                       });
     if (same) return;
-    rows_ = std::move(rows);
-    index_.clear();
-    index_.reserve(rows_.size());
-    for (std::size_t i = 0; i < rows_.size(); ++i) index_.emplace(rows_[i].key, i);
+    rows_ = std::move(next.rows);
+    index_ = std::move(next.index);
     ++revision_;
 }
 
@@ -130,8 +136,8 @@ void ReportsPanel::forget_project() {
     reviewsJob_.cancel();
     thumbs_.clear();
     sessionRows_.clear();
-    sessionList_.set({});
-    reviewList_.set({});
+    sessionList_.set(ReportRows::Prepared{});
+    reviewList_.set(ReportRows::Prepared{});
     sessionSelection_.clear();
     reviewSelection_.clear();
     picked_.clear();
@@ -214,17 +220,6 @@ double ReportsPanel::wake_after(const ReportsHost& host) const {
     return host.running && tab_ == "sessions" ? 0.5 : -1.0;  // the seconds the bot has been playing
 }
 
-void ReportsPanel::set_session_rows() {
-    std::vector<ReportRows::Row> rows;
-    rows.reserve(sessionRows_.size());
-    for (const PlaySessionRow& s : sessionRows_) {
-        std::string tip = s.isAuto ? byAi_ : byYou_;
-        if (!s.scene.empty()) tip += "\n" + s.scene;
-        rows.push_back({s.name, play_session_label(s), std::move(tip)});
-    }
-    sessionList_.set(std::move(rows));
-}
-
 bool ReportsPanel::poll(const ReportsHost& host) {
     bool changed = false;
     if (host.sessions != folder_ || host.project != project_) {
@@ -251,9 +246,10 @@ bool ReportsPanel::poll(const ReportsHost& host) {
         sessionsStale_ = reviewsStale_ = true;
     }
     if (listJob_.ready()) {
-        sessionRows_ = listJob_.take();
+        Listed got = listJob_.take();
+        sessionRows_ = std::move(got.rows);
         listed_ = true;
-        set_session_rows();
+        sessionList_.set(std::move(got.shown));
         if (!picked_.empty() && !sessionList_.index_of(picked_)) pick("");
         if (picked_.empty() && !sessionRows_.empty()) pick(sessionRows_.front().name);
         reportStale_ = true;
@@ -306,14 +302,25 @@ bool ReportsPanel::poll(const ReportsHost& host) {
     if (folder_.empty()) return changed;
 
     if (tab_ == "sessions") {
-        if (sessionsStale_) {
+        if (sessionsStale_ && namesSet_) {
             sessionsStale_ = false;
-            listJob_.start("reports: sessions", [folder = folder_](const std::atomic<bool>& cancel) {
+            listJob_.start("reports: sessions", [folder = folder_, byAi = byAi_,
+                                                 byYou = byYou_](const std::atomic<bool>& cancel) {
+                Listed out;
                 try {
-                    return read_play_sessions(folder, kReportSessions, &cancel);
+                    out.rows = read_play_sessions(folder, kReportSessions, &cancel);
+                    std::vector<ReportRows::Row> shown;
+                    shown.reserve(out.rows.size());
+                    for (const PlaySessionRow& row : out.rows) {
+                        std::string tip = row.isAuto ? byAi : byYou;
+                        if (!row.scene.empty()) tip += "\n" + row.scene;
+                        shown.push_back({row.name, play_session_label(row), std::move(tip)});
+                    }
+                    out.shown = ReportRows::prepare(std::move(shown));
                 } catch (const std::exception&) {
-                    return std::vector<PlaySessionRow>{};
+                    out = {};
                 }
+                return out;
             });
             changed = true;
         }
@@ -350,13 +357,14 @@ bool ReportsPanel::poll(const ReportsHost& host) {
 void ReportsPanel::declare(Ui& ui, const ReportsHost& host) {
     nodes_.clear();
     later_.clear();
-    if (!namesSet_ || byAi_.empty()) {
+    if (!namesSet_) {  // the rows say these: what was listed before they were known is listed again
         namesSet_ = true;
         byAi_ = ui.strings().resolve("editor.reports.byAi"_k);
         byYou_ = ui.strings().resolve("editor.reports.byYou"_k);
         kindArt_ = ui.strings().resolve("editor.reports.kindArt"_k);
         kindGame_ = ui.strings().resolve("editor.reports.kindGame"_k);
-        set_session_rows();
+        sessionsStale_ = reviewsStale_ = true;
+        ui.invalidate();
     }
 
     toolui::Layout root = filling(toolui::Direction::Column);

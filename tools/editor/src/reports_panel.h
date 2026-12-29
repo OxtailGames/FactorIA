@@ -57,7 +57,14 @@ public:
     struct Row {
         std::string key, text, tip;
     };
-    void set(std::vector<Row> rows);
+    // Rows with their index, built where the files are read: the thread of the UI only takes them over.
+    struct Prepared {
+        std::vector<Row> rows;
+        std::unordered_map<std::string, std::size_t> index;
+    };
+    static Prepared prepare(std::vector<Row> rows);
+    void set(Prepared next);
+    void set(std::vector<Row> rows) { set(prepare(std::move(rows))); }
     const std::vector<Row>& rows() const { return rows_; }
     std::size_t count() const override { return rows_.size(); }
     std::string key(std::size_t row) const override { return rows_[row].key; }
@@ -142,7 +149,6 @@ private:
     void declare_question(toolui::Ui& ui, const ReportsHost& host);
     void declare_reviews(toolui::Ui& ui, const ReportsHost& host);
     void declare_review(toolui::Ui& ui, const ReportsHost& host, const ai::Review& r);
-    void set_session_rows();
     void later(std::function<void()> act) { later_.push_back(std::move(act)); }
     void node(std::string name, std::string id) { nodes_.emplace_back(std::move(name), std::move(id)); }
 
@@ -166,7 +172,11 @@ private:
     toolui::TextEditor text_;
     std::string textOf_;
 
-    BackgroundJob<std::vector<PlaySessionRow>> listJob_;
+    struct Listed {
+        std::vector<PlaySessionRow> rows;
+        ReportRows::Prepared shown;  // the same, as the list shows them
+    };
+    BackgroundJob<Listed> listJob_;
     BackgroundJob<SessionReport> reportJob_;
     BackgroundJob<Deleted> deleteJob_;
     BackgroundJob<std::vector<ai::Review>> reviewsJob_;
