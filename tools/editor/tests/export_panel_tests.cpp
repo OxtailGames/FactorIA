@@ -208,6 +208,35 @@ TEST_CASE("the Export panel: nothing to show costs no frame and no look") {
     CHECK(r.still());
 }
 
+TEST_CASE("Export: a look that began before a change does not answer for it") {
+    ExportModel model;
+    struct Shared {
+        std::atomic<bool> go{false};
+        std::atomic<int> looks{0};
+    };
+    const auto shared = std::make_shared<Shared>();  // the dropped look's thread may outlive the test
+    model.look = [shared](const std::string& dir, const ExportSettings& settings, const std::atomic<bool>& cancel) {
+        const int turn = shared->looks.fetch_add(1);
+        while (turn == 0 && !shared->go.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ExportCheck check = fake_look(dir, settings, cancel);
+        check.savedError = turn == 0 ? "before" : "after";
+        return check;
+    };
+    model.refresh("project", 1.0);
+    for (int i = 0; i < 5000 && shared->looks.load() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(shared->looks.load() == 1);
+    model.invalidate();  // a save, while the first look still runs
+    CHECK_FALSE(model.checking());
+    model.refresh("project", 1.1);
+    for (int i = 0; i < 5000 && !model.poll(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(model.found.savedError == "after");
+    shared->go = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_FALSE(model.poll());
+    CHECK(model.found.savedError == "after");
+}
+
 TEST_CASE("the Export panel: on the start screen it says there is no project and looks at nothing") {
     Rig r(false);
     CHECK(r.looks.load() == 0);

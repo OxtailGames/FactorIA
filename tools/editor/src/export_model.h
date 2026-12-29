@@ -42,8 +42,12 @@ public:
 
     // Another project (or none): waits for a running export, forgets what belonged to the last one.
     void reset();
-    // Looks again at the next refresh: a save, another setting, an export that ended.
-    void invalidate() { checkedAt = -100.0; }
+    // Looks again at the next refresh: a save, another setting, an export that ended. A look that runs saw things as
+    // they were before: its answer is dropped.
+    void invalidate() {
+        check_.cancel();
+        checkedAt = -100.0;
+    }
     // Starts a look when one is due and none runs. `projectDir` empty: nothing to look at.
     void refresh(const std::string& projectDir, double now);
     bool checking() const { return check_.running(); }

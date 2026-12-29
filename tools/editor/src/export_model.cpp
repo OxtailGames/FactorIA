@@ -92,8 +92,7 @@ std::optional<ExportOutcome> ExportModel::take_finished() {
     std::optional<ExportOutcome> done = job.take_result();
     if (!done) return done;
     last = *done;
-    check_.cancel();  // a look that ran beside the export saw the folder half written
-    invalidate();     // the output folder exists now
+    invalidate();  // the output folder exists now, and a look that ran beside the export saw it half written
     forget_script_check();
     return done;
 }
