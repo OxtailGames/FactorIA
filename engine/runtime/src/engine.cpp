@@ -374,7 +374,8 @@ void Engine::Impl::apply_project_settings() {
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     if (renderer) {
         renderer->set_gpu_driven(project.renderGpuDriven);
-        renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError);
+        renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError,
+                                    project.renderMeshClusterRayDetail);
         renderer->set_mesh_cluster_budget(project.renderMeshClusterBudget);
         renderer->set_cluster_visibility(project.renderClusterVisibility);
     }
@@ -2089,7 +2090,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
             I.renderer->set_gpu_driven(I.project.renderGpuDriven);  // needs the assets: set after init
-            I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError);
+            I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError,
+                                          I.project.renderMeshClusterRayDetail);
             I.renderer->set_mesh_cluster_budget(I.project.renderMeshClusterBudget);
             I.renderer->set_cluster_visibility(I.project.renderClusterVisibility);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.

@@ -986,6 +986,13 @@
           "default": 1,
           "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles, higher draws fewer."
         },
+        "meshClusterRayDetail": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 0.05,
+          "description": "render.meshClusters with ray tracing: a clustered model is traced as a coarser cut of its clusters holding at most this share of its triangles (never under 20,000, never more than 5 cm off in the model's units), with or without gpuDriven. 1 traces the whole mesh, as the path tracer always does."
+        },
         "meshClusterBudget": {
           "type": "number",
           "minimum": 16,
@@ -995,7 +1002,7 @@
         "gpuDriven": {
           "type": "boolean",
           "default": false,
-          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. Blended, skinned and morphed meshes, materials with their own vertex stage and others stay on the CPU path. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and for a whole scene with lightmaps or baked probes, ray tracing, a headset and some other cases, the CPU path draws everything."
+          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. A mesh that needs what a record does not hold stays on the CPU path, the rest go by the GPU: blended, skinned and morphed meshes, materials with their own vertex stage, a lightmap or baked probes, a virtual texture, a member of a LodGroup and others; game.render_stats gpuDriven.cpu counts them. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and with virtual shadow maps, a headset or a camera with a tag mask, the CPU path draws everything (gpuDriven.off says why)."
         },
         "textureStreaming": {
           "type": "object",

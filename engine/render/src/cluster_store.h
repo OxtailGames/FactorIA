@@ -58,6 +58,10 @@ struct ClusterSegment {
 using ClusterCopy =
     std::function<bool(const void* data, std::size_t bytes, gpu::Buffer dst, std::span<const ClusterSegment> pieces)>;
 
+// Whether `mesh` is a model that a cluster file may stand for: a whole glTF asset whose import setting does not say no,
+// large enough to have one or with one already, on a platform that has or can make it. Its file may still hold none.
+bool may_have_clusters(const MeshAsset& mesh);
+
 // The clusters of one model, on the GPU.
 struct ClusterModel {
     gpu::View view{};        // of the pool, one for every model; it changes when the pool grows

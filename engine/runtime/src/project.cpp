@@ -110,7 +110,7 @@ Json ProjectSettings::to_json() const {
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
         !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f ||
-        renderMeshClusterBudget != 0 || renderClusterVisibility != "auto") {
+        renderMeshClusterRayDetail != 0.05f || renderMeshClusterBudget != 0 || renderClusterVisibility != "auto") {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -180,6 +180,10 @@ Json ProjectSettings::to_json() const {
             render["meshClusterError"] = renderMeshClusterError;
         else
             render.erase("meshClusterError");
+        if (renderMeshClusterRayDetail != 0.05f)
+            render["meshClusterRayDetail"] = renderMeshClusterRayDetail;
+        else
+            render.erase("meshClusterRayDetail");
         if (renderMeshClusterBudget != 0)
             render["meshClusterBudget"] = renderMeshClusterBudget;
         else
@@ -211,6 +215,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("multiThreadRecording");
         j["render"].erase("meshClusters");
         j["render"].erase("meshClusterError");
+        j["render"].erase("meshClusterRayDetail");
         j["render"].erase("meshClusterBudget");
         j["render"].erase("clusterVisibility");
         j["render"].erase("gpuDriven");
@@ -941,6 +946,9 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         double clusterError = s.renderMeshClusterError;
         FA_TRY(read_double(*it, "meshClusterError", "/render", clusterError, 0.0, true));
         s.renderMeshClusterError = float(std::min(clusterError, 64.0));
+        double rayDetail = s.renderMeshClusterRayDetail;
+        FA_TRY(read_double(*it, "meshClusterRayDetail", "/render", rayDetail, 0.0, true));
+        s.renderMeshClusterRayDetail = float(std::clamp(rayDetail, 0.001, 1.0));
         double clusterBudget = 0;
         FA_TRY(read_double(*it, "meshClusterBudget", "/render", clusterBudget, 0.0, true));
         if (clusterBudget > 0) s.renderMeshClusterBudget = int(std::clamp(clusterBudget, 16.0, 2047.0));
@@ -2116,6 +2124,13 @@ constexpr const char* kSchemaText =
           "default": 1,
           "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles, higher draws fewer."
         },
+        "meshClusterRayDetail": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 0.05,
+          "description": "render.meshClusters with ray tracing: a clustered model is traced as a coarser cut of its clusters holding at most this share of its triangles (never under 20,000, never more than 5 cm off in the model's units), with or without gpuDriven. 1 traces the whole mesh, as the path tracer always does."
+        },
         "meshClusterBudget": {
           "type": "number",
           "minimum": 16,
@@ -2125,7 +2140,7 @@ constexpr const char* kSchemaText =
         "gpuDriven": {
           "type": "boolean",
           "default": false,
-          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. Blended, skinned and morphed meshes, materials with their own vertex stage and others stay on the CPU path. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and for a whole scene with lightmaps or baked probes, ray tracing, a headset and some other cases, the CPU path draws everything."
+          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. A mesh that needs what a record does not hold stays on the CPU path, the rest go by the GPU: blended, skinned and morphed meshes, materials with their own vertex stage, a lightmap or baked probes, a virtual texture, a member of a LodGroup and others; game.render_stats gpuDriven.cpu counts them. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and with virtual shadow maps, a headset or a camera with a tag mask, the CPU path draws everything (gpuDriven.off says why)."
         },
         "textureStreaming": {
           "type": "object",

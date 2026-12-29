@@ -46,6 +46,9 @@ Json RenderStats::to_json() const {
              {"triangles", triangles},
              {"views", views},
              {"renderTargets", renderTargets},
+             {"uniformBytes", uniformBytes},
+             {"capturesDeferred", capturesDeferred},
+             {"uniformDrops", uniformDrops},
              {"shadowCasters", shadowCasters},
              {"shadowPages", Json{{"resident", shadowPagesResident},
                                   {"asked", shadowPagesAsked},
@@ -117,9 +120,12 @@ Json RenderStats::to_json() const {
         out["rtCustomMaterialsDropped"] = rtCustomMaterialsDropped;
         out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
     }
-    if (gpuInstances > 0)  // render.gpuDriven at work: any other frame answers as before
-        out["gpuDriven"] =
-            Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+    if (gpuInstances > 0 || !gpuOff.empty() || !gpuStayed.empty()) {  // render.gpuDriven: else as without it
+        Json& g = out["gpuDriven"];
+        g = Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+        if (!gpuOff.empty()) g["off"] = std::string(gpuOff);
+        for (const auto& [why, n] : gpuStayed) g["cpu"][std::string(why)] = n;
+    }
     if (clusterInstances > 0)  // render.meshClusters drawing
         out["meshClusters"] = Json{{"instances", clusterInstances},  {"clustersTested", clustersTested},
                                    {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
@@ -348,6 +354,19 @@ const CameraInfo& Renderer::Impl::camera_for(Entity camera, const Vec2* screenPo
 // ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
+namespace {
+
+// The records of render.gpuDriven that left it: the CPU path's history holds them as of their last step. Only a camera
+// that asks for velocity sweeps the history (fill_prev_models), so the entries of older frames go here too.
+template <class Models>
+void keep_histories(Models& models, const std::vector<render::GpuHistory>& from, std::uint64_t postSerial) {
+    if (from.empty()) return;
+    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step};
+    std::erase_if(models, [&](const auto& kv) { return kv.second.frame + 1 < postSerial; });
+}
+
+}  // namespace
+
 namespace {
 
 // The device backend of RendererDesc::backend (Default: the sokol backend this binary was built with).
@@ -1115,6 +1134,10 @@ void Renderer::begin_frame() {
     impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
 }
 
+void Renderer::set_uniform_budget(std::uint64_t bytes) {
+    if (initialized()) impl_->gpu.device().set_uniform_budget(bytes);
+}
+
 void Renderer::note_commit() {
     if (initialized()) impl_->gpu.note_commit();
 }
@@ -1205,15 +1228,17 @@ void Renderer::set_gpu_driven(bool on) {
         im.gpuDrivenPool = !im.assets->geometry_pool();
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(true);
     } else if (!on) {
-        im.renderScene.reset();
+        im.reset_render_scene();
+        keep_histories(im.prevModels, im.gpuScene.hand_over(), im.postSerial);
         im.gpuScene.reset(im.gpu);
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(false);
         im.gpuDrivenPool = false;
     }
 }
-void Renderer::set_mesh_clusters(bool on, float pixelError) {
+void Renderer::set_mesh_clusters(bool on, float pixelError, float rayDetail) {
     if (!impl_ || !impl_->assets) return;
     Impl& im = *impl_;
+    im.rayProxyShare = on ? rayDetail : 1.0f;
     const gpu::Features features = im.gpu.device().features();
     const bool able = im.gpuDriven && features.compute && features.drawIndirect;
     if (on && !able)
@@ -1279,9 +1304,11 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
     return out;
 }
 
-bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
+bool Renderer::clusters_loading() const {
+    return impl_ && (impl_->gpuScene.clusters_loading() || impl_->rtScene.proxies_loading());
+}
 bool Renderer::cluster_streaming_pending() const {
-    return impl_ && impl_->gpuScene.clusters_pending(impl_->frameSerial);
+    return impl_ && (impl_->gpuScene.clusters_pending(impl_->frameSerial) || impl_->rtScene.proxies_loading());
 }
 void Renderer::begin_cluster_capture() {
     if (impl_) impl_->gpuScene.begin_cluster_capture();
@@ -1293,7 +1320,9 @@ void Renderer::end_cluster_capture() {
     if (impl_) impl_->gpuScene.end_cluster_capture();
 }
 void Renderer::wait_clusters_loaded() {
-    if (impl_) impl_->gpuScene.wait_clusters_loaded();
+    if (!impl_) return;
+    impl_->gpuScene.wait_clusters_loaded();
+    impl_->rtScene.wait_proxies();
 }
 bool Renderer::terrain_loading() const { return impl_ && impl_->terrains.loading(); }
 void Renderer::wait_terrain_loaded() {
@@ -2049,6 +2078,15 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
 render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
 render::SoftRays* RendererTestAccess::soft_rays(Renderer& r) { return r.impl_ ? &r.impl_->softRays : nullptr; }
+std::size_t RendererTestAccess::motion_histories(Renderer& r) { return r.impl_ ? r.impl_->prevModels.size() : 0; }
+std::size_t RendererTestAccess::ray_records(Renderer& r) {
+    return r.impl_ && r.impl_->rayRecords ? r.impl_->rayRecords->records.size() : 0;
+}
+std::array<std::uint64_t, 3> RendererTestAccess::ray_walks(Renderer& r) {
+    if (!r.impl_) return {};
+    return {r.impl_->gpuScene.ray_records_walked(), r.impl_->rtScene.records_walked(),
+            r.impl_->softRays.records_walked()};
+}
 std::uint64_t RendererTestAccess::origin_shifts(Renderer& r) { return r.impl_ ? r.impl_->originShifts : 0; }
 bool RendererTestAccess::origin_watched(Renderer& r, const World* world) {
     return r.impl_ && r.impl_->originWorld == world && r.impl_->originObserver != 0;
@@ -2693,6 +2731,7 @@ void Renderer::Impl::render(World& world, float dt) {
         gpuFrames.clear();
     }
     stats = RenderStats{};
+    const std::uint64_t dropsBefore = gpu.has_device() ? gpu.device().uniform_drops() : 0;
     lodFades.begin_frame(&world, cut_view_histories(world));
     materialsCounted.clear();
     anyFrameRendered = true;
@@ -3017,21 +3056,59 @@ void Renderer::Impl::render(World& world, float dt) {
     // every MeshRenderer of the world for nothing (its list stays empty).
     if (feature_on(player_features(), Feature::Mesh3D)) {
         // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
-        // every camera draws the same records, and nothing else reads the list of meshes in their place.
+        // every camera draws the same records; rays are given them apart (rayRecords below).
+        // What a single mesh needs keeps that mesh on the CPU (GpuScene::stays); these keep the whole scene there.
         const gpu::Features features = gpu.device().features();
-        bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView &&
-                          !assets->accel_input() && (debugView == DebugView::None || is_cluster_view(debugView)) &&
-                          !assets->virtual_textures().any() && world.settings().shadowMethod != ShadowMethod::Virtual &&
-                          world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
-                          !world.any<ReflectionProbe>() && !world.any<RealtimeGI>() &&
-                          !world.any<ProbeVolumeComponent>() && !assets->lightmaps(world.settings().lightmaps);
-        for (const Frame& f : frames) gpuScene3d = gpuScene3d && (!f.wantWorld || (f.mask.empty() && !f.cam.studio));
-        for (const Frame& f : targetFrames) gpuScene3d = gpuScene3d && (f.mask.empty() && !f.cam.studio);
-        for (const auto& v : viewFrames) gpuScene3d = gpuScene3d && (v.second.mask.empty() && !v.second.cam.studio);
-        gpuScene3d = gpuScene3d && gpuScene.prepare(gpu);
-        if (!gpuScene3d && !gpuScene.empty()) gpuScene.reset(gpu);
+        bool masked = false;
+        for (const Frame& f : frames) masked = masked || (f.wantWorld && (!f.mask.empty() || f.cam.studio));
+        for (const Frame& f : targetFrames) masked = masked || !f.mask.empty() || f.cam.studio;
+        for (const auto& v : viewFrames) masked = masked || !v.second.mask.empty() || v.second.cam.studio;
+        const char* off = nullptr;
+        if (!features.compute || !features.drawIndirect)
+            off = "no compute shaders or indirect draws";
+        else if (stereoView)
+            off = "stereo";
+        else if (debugView != DebugView::None && !is_cluster_view(debugView))
+            off = "render debug view";
+        else if (world.settings().shadowMethod == ShadowMethod::Virtual)
+            off = "virtual shadow maps";
+        else if (masked)
+            off = "a camera with a tag mask or a studio camera";
+        if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";
+        const bool gpuScene3d = gpuDriven && !off;
+        if (!gpuScene3d && !gpuScene.empty()) {
+            keep_histories(prevModels, gpuScene.hand_over(), postSerial);
+            gpuScene.reset(gpu);
+        }
+        if (gpuDriven && off) stats.gpuOff = off;
+        // A probe or GI capture draws the levels of detail the main camera sees (CPU: its picks; the records: its lens).
+        gpuCaptureLens.reset();
+        for (const Frame& f : frames)
+            if (f.wantWorld && !gpuCaptureLens) gpuCaptureLens = f.cam;
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
+        // Rays reach the whole scene whoever draws it: they take the records at the levels the culling shader picks.
+        if (gpuScene3d && (assets->accel_input() || soft_traces(world))) {
+            render::GpuRayLens lens;
+            if (gpuCaptureLens) {
+                lens.position = gpuCaptureLens->position;
+                lens.lodDistanceScale = qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f;
+                lens.view = {gpuCaptureLens->perspective, gpuCaptureLens->fov, gpuCaptureLens->halfH};
+            }
+            rayRecords = &gpuScene.ray_records(gpuCaptureLens ? &lens : nullptr);
+        }
+        if (gpuScene3d) {
+            // A mesh that changed path keeps its motion history: the records that went back first, then the new ones.
+            keep_histories(prevModels, gpuScene.left(), postSerial);
+            for (const Entity e : gpuScene.joined())
+                if (const auto it = prevModels.find(e.bits());
+                    it != prevModels.end() && it->second.frame == postSerial)  // drawn in the frame before
+                    gpuScene.inherit(e, it->second.cur);
+        }
+        if (gpuScene3d)
+            for (std::size_t why = 1; why < gpuScene.stayed().size(); ++why)
+                if (const int n = gpuScene.stayed()[why])
+                    stats.gpuStayed.emplace_back(render::gpu_stay_name(render::GpuStay(why)), n);
     }
     if (lighting3d) probes_note_picks();
     struct MeshRef {
@@ -3274,12 +3351,24 @@ void Renderer::Impl::render(World& world, float dt) {
         stats.geometryCacheVertices = int(std::min<std::uint64_t>(g.vertices, 0x7fffffffu));
         stats.geometryCacheBytes = g.gpuBytes + g.frameBytes;
     }
-    renderScene.reset();  // it points into the world, which the game may change before the next frame
+    reset_render_scene();  // it points into the world, which the game may change before the next frame
     lodFades.end_frame();
     release_unused_views();
     assets->set_drawing(false);
     debug.clear();
     gpuTimer.end();  // closes the query begun above even if the profiler was switched off meanwhile
+    if (gpu.has_device()) {
+        stats.uniformBytes = gpu.device().uniform_bytes();
+        stats.uniformDrops = int(std::min<std::uint64_t>(gpu.device().uniform_drops() - dropsBefore, 0x7fffffffu));
+        if (stats.uniformDrops > 0 && !uniformsWarned) {
+            uniformsWarned = true;
+            FA_ERROR("render",
+                     "A frame needs more uniform memory than the GPU backend holds for one: {} blocks were refused and "
+                     "their draws were left out. Hint: fewer draws a frame (cameras, shadow casters, material "
+                     "overrides; render.gpuDriven draws static meshes with far fewer)",
+                     stats.uniformDrops);
+        }
+    }
     auto t1 = std::chrono::steady_clock::now();
     stats.cpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 }

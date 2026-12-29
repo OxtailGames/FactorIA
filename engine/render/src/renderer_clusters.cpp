@@ -213,10 +213,13 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
 void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts, std::size_t first,
                         std::size_t end, const ClusterCutCamera& camera, const Input& in) {
     if (first >= end) return;
-    std::vector<cluster_cull_mc_cut_t> params(end - first);
+    struct Params {  // the generated type aligns itself, which GCC says a template argument loses
+        cluster_cull_mc_cut_t u;
+    };
+    std::vector<Params> params(end - first);
     for (std::size_t i = first; i < end; ++i) {
         const ClusterCut& cut = cuts[i];
-        cluster_cull_mc_cut_t& u = params[i - first];
+        cluster_cull_mc_cut_t& u = params[i - first].u;
         u = {};
         frustum_planes(cut.viewProj, camera.depthZeroToOne, u.planes);
         std::memcpy(u.view_proj, cut.viewProj.m, sizeof(u.view_proj));
@@ -254,8 +257,8 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
     }
     gpu::CommandList& cl = gpu.commands();
     const auto uniforms = [&](std::size_t i, int mode) {
-        params[i - first].mc_outputs_i[0] = mode;
-        cl.set_uniforms(UB_cluster_cull_mc_cut, gpu::Range{&params[i - first], sizeof(cluster_cull_mc_cut_t)});
+        params[i - first].u.mc_outputs_i[0] = mode;
+        cl.set_uniforms(UB_cluster_cull_mc_cut, gpu::Range{&params[i - first].u, sizeof(cluster_cull_mc_cut_t)});
     };
     // A pass for each step: what one writes, the next reads.
     cl.begin_compute_pass("cluster-expand");
@@ -374,7 +377,8 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
     }
     const bool same = stamp == stamp_;
     if (!same) rescales_ = 0;
-    changes_ = same ? 0u : changes_ + 1;
+    changes_ = same || rested_ ? 0u : changes_ + 1;
+    rested_ = false;
     waits_ = same && takenStamp_ != stamp_ ? waits_ + 1 : 0u;
     stamp_ = stamp;
     canRead_ = canRead;
@@ -411,6 +415,7 @@ void ClusterPasses::destroy(Gpu& gpu) {
     readAt_.clear();
     reading_ = false;
     stamp_ = askedStamp_ = takenStamp_ = 0;
+    rested_ = false;
     for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_}) {
         if (s->view.id) device.destroy_view(s->view);
         if (s->buffer.id) device.destroy_buffer(s->buffer);

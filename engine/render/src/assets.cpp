@@ -257,6 +257,22 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
 
 }  // namespace
 
+void prepare_ray_part(RayPartData& data) { compute_bounds(data.vertices, data.bmin, data.bmax); }
+
+// No emitter geometry: lights sample the meshes of the draws, never a proxy's.
+SubMesh upload_ray_part(gpu::Device& device, const RayPartData& data, const char* label) {
+    SubMesh m;
+    m.vb =
+        make_data_buffer(device, data.vertices.data(), data.vertices.size() * sizeof(MeshVertex), label, false, true);
+    m.ib =
+        make_data_buffer(device, data.indices.data(), data.indices.size() * sizeof(std::uint32_t), label, true, true);
+    m.vertexCount = int(data.vertices.size());
+    m.indexCount = int(data.indices.size());
+    m.bmin = data.bmin;
+    m.bmax = data.bmax;
+    return m;
+}
+
 // ---------------------------------------------------------------------------
 // glTF loader: decode_gltf (CPU, any thread) + MeshLoader::upload (GPU, main thread). A load on first use runs both at
 // once; background loading runs the first on a job and the second when the main thread adopts the result.

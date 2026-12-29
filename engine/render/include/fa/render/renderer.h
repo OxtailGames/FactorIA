@@ -33,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unordered_set>
 #include <vector>
 
@@ -293,6 +294,10 @@ struct RenderStats {
     // drew (counted by the GPU, read back a few frames later), those in its view it left out because what it had drawn hid
     // them (SceneSettings.occlusionMode) and the indirect draws recorded for them.
     int gpuInstances = 0, gpuVisible = 0, gpuOccluded = 0, gpuDraws = 0;
+    // render.gpuDriven on: why the whole scene is on the CPU path (empty when it is not), or else the meshes left there
+    // by why (they need what a record does not hold). Both are constant strings of the renderer.
+    std::string_view gpuOff;
+    std::vector<std::pair<std::string_view, int>> gpuStayed;
     // M129.3a (render.meshClusters), all 0 while nothing is drawn by clusters: the instances that are, the clusters the
     // culling tested and drew (every view and shadow map, read back a few frames later), the triangles of the main
     // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.
@@ -320,6 +325,12 @@ struct RenderStats {
     int views = 0;  // CameraViews drawn this frame (each one renders its camera into an image first)
     int renderTargets =
         0;  // cameras with Camera.renderTarget drawn into their texture this frame (before the cameras that show them)
+    // The uniform memory of the frame (each block counts 256 bytes at least; Metal and WebGPU hold 16 MB of it): what
+    // was set; the captures of reflection probes (by face), RealtimeGI probes and ProbeVolume probes that waited for
+    // another frame because it would not hold them; and the blocks refused outside captures, whose draws were lost.
+    std::uint64_t uniformBytes = 0;
+    int capturesDeferred = 0;
+    int uniformDrops = 0;
     int lights =
         0;  // 3D lights in the light tables of the frame's views (at most 1024 per view, 32 directional); Light2D is counted in lights2d
     int lightsDropped = 0;  // 3D lights over those limits that were left out (the least relevant ones)
@@ -1111,7 +1122,10 @@ public:
     void set_gpu_driven(bool on);
     // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
     // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
-    void set_mesh_clusters(bool on, float pixelError);
+    // "render.meshClusterRayDetail": with it on, ray tracing traces such a model as a cut of its clusters that holds at
+    // most `rayDetail` of its triangles (1: the whole mesh), with or without set_gpu_driven; the path tracer traces the
+    // whole mesh.
+    void set_mesh_clusters(bool on, float pixelError, float rayDetail = 0.05f);
     // factoria.json "render.meshClusterBudget": the GPU memory the clusters of every model share, in MB (16 to 2047;
     // 0, what init() starts at, is 512, or 256 on Android and iOS). The pages of each cluster file come and go within
     // it as the views need them. A lower one holds from the next frame drawn.
@@ -1150,7 +1164,8 @@ public:
     bool terrain_loading() const;
     void wait_terrain_loaded();
     // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
-    // drawn whole until then. A capture waits for the jobs and draws again until nothing is left.
+    // drawn whole until then. So is the coarse cut rays trace for it, which until then is traced whole only if it was
+    // already, and else not at all. A capture waits for the jobs and draws again until nothing is left.
     bool clusters_loading() const;
     // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
     // demand draws while it is true; it turns false once streaming is at rest.
@@ -1256,6 +1271,8 @@ public:
     // Asks for the probe's next capture as soon as the budget allows (an `onDemand` probe captures only then). False when it is not a
     // realtime probe of this renderer.
     bool probe_refresh(Entity probe);
+    // Tests: the uniform memory of a frame holds `bytes` (0: the backend's own), after init().
+    void set_uniform_budget(std::uint64_t bytes);
     // The most faces of realtime probes drawn in a frame, in all (1..12; default 2: a probe is complete every three frames).
     void probe_set_budget(int faces);
     // A synchronous capture of one probe, for probe.bake and tests: the six faces drawn at once into an image of their own (the atlas of

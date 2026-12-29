@@ -474,6 +474,10 @@ struct Limits {
     std::uint32_t maxAccelInstances = 0;   // instances of one TLAS
     std::uint32_t maxAccelGeometries = 0;  // triangle geometries of one BLAS
     std::uint64_t maxAccelPrimitives = 0;  // triangles of one BLAS (all its geometries)
+    // The bytes of uniform data (each block rounded up to 256) one frame holds before the backend fails: sokol's Metal and
+    // WebGPU buffer (DeviceInit::uniformBufferSize). 0 = no limit (D3D11 and GL keep no buffer of a frame, D3D12 and
+    // Vulkan make another one).
+    std::uint64_t uniformBytesPerFrame = 0;
 };
 
 // The maker of the GPU (M78: a vendor SDK such as DLSS, XeSS or FSR runs on its own vendor's GPUs only).

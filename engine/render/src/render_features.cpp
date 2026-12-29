@@ -161,8 +161,10 @@ std::vector<FeatureDef> build_table() {
         {"gpuDriven", FeatureKind::Capability,
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
          "factoria.json render.gpuDriven: the static opaque 3D meshes are culled and given their level of detail by a "
-         "compute shader and drawn indirectly. Needs what indirectDraws needs; elsewhere, and for what the setting "
-         "leaves out, the renderer draws as without it."});
+         "compute shader and drawn indirectly. Needs what indirectDraws needs; elsewhere the renderer draws as without "
+         "it. What a mesh needs that the GPU path does not have keeps that mesh on the CPU (game.render_stats "
+         "gpuDriven.cpu), and ray tracing, virtual shadow maps and the like keep the whole scene there "
+         "(gpuDriven.off)."});
     t.push_back(
         {"meshClusters", FeatureKind::Capability,
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,

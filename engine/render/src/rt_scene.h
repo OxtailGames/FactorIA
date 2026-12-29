@@ -11,7 +11,8 @@
 //   record()         the frame graph pass "rt-accel": skins the skinned instances (one compute pass), builds the new BLASes, refits the
 //                    skinned ones, asks for the compacted size of the static ones, copies the ones whose compacted size came back, writes
 //                    the records and builds the TLAS
-//   forget()         a mesh asset's buffers are about to go: its BLASes are freed
+//   forget()         a mesh asset's buffers are about to go: its BLASes are freed, and its ray proxy
+//   set_ray_detail() before collect(): a model drawn as clusters is traced as a coarse cut of them (ray_proxy.h)
 //   shift()          the floating origin moved: what is kept in world space moves with it
 //   release()        ray tracing was turned off, or the renderer shuts down: everything is freed
 // With the scene off (never configured, or released) every call is a branch and returns: no buffer, no BLAS, no work.
@@ -21,12 +22,14 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "fa/core/math.h"
 #include "gpu/device.h"
+#include "ray_proxy.h"
 #include "light_grid_scene.h"
 #include "mesh_batch.h"
 #include "morph.h"
@@ -81,6 +84,12 @@ struct RtSceneStats {
     std::uint64_t blasBytes = 0;      // acceleration structure memory of the BLASes
     std::uint64_t tlasBytes = 0;      // acceleration structure memory of the TLAS
     std::uint32_t cap = 0;            // instances the scene may hold
+    // The models traced as a coarse cut of their clusters (ray_proxy.h): instances that do, the largest error of their
+    // cuts in world units, and the triangles of the proxies held against those of the models they stand for.
+    std::uint32_t proxyInstances = 0;
+    float proxyError = 0.0f;
+    std::uint64_t proxyTriangles = 0;
+    std::uint64_t proxySourceTriangles = 0;
     // The skinned meshes (rt_scene_skin.cpp):
     std::uint32_t skinnedInstances = 0;
     std::uint32_t skinnedDispatches = 0;  // skinning dispatches the last record() made (one per skinned BLAS)
@@ -149,8 +158,14 @@ public:
     // cap measures from; `linear` the scene's colour space (to_scene).
     // A new frame graph starts (Renderer::begin_frame_graph): nothing is collected for it yet.
     void begin_graph() { collected_ = false; }
+    // `gpu`: the meshes the GPU scene holds instead of a list, opaque all of them; the instances of a group are made once
+    // and copied for each of its records. A frame whose records and items say what the last one's did reads no record:
+    // its instances and its TLAS stay (not while something is skinned, a custom material is traced, or over the cap,
+    // which the camera decides).
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
-                 bool linear);
+                 bool linear, const GpuRayScene* gpu = nullptr);
+    std::uint64_t records_walked() const { return walked_; }  // by every collect() so far (tests)
+    bool still() const { return still_; }                     // the last collect() found the frame before's (tests)
     // Whether `p` (world) is in the box of a closed glass volume of the last collect(): the kernels then have to find out which
     // volumes hold the camera before their rays start. A box is larger than its mesh, so true only says "perhaps".
     bool inside_volume(const Vec3& p) const;
@@ -176,6 +191,14 @@ public:
     gpu::Buffer records_buffer() const { return tlasBuilt_ ? recordsBuffer_ : gpu::Buffer{}; }
     std::uint32_t instance_count() const { return tlasBuilt_ ? tlasInstances_ : 0; }
     const RtSceneStats& stats() const { return stats_; }
+    // The share of a clustered model's triangles its ray proxy holds at most; 1 or more: every mesh is traced whole. A
+    // change drops the proxies made so far. `wholeNow` (the path tracer, the reference) traces whole meshes while it
+    // lasts and keeps the proxies.
+    void set_ray_detail(float share, bool wholeNow, const ImportLimits& limits);
+    // Proxies the last frame asked for that jobs are still making (or that wait for their upload): the picture is not
+    // still. wait_proxies() blocks until the jobs are done; the next collect() uploads what they made.
+    bool proxies_loading() const { return proxiesPending_ > 0; }
+    void wait_proxies() const { proxies_.wait(); }
     // M79-P5a: what the path tracer asks to know whether the picture it accumulates is still the scene's: a hash of the instances of the last
     // record() (their transforms, masks, BLAS ids and records; a frame with a skinned instance never repeats). It is only computed while
     // `set_track_changes(true)` (the cost is one pass over the frame's instances, so the scene is free of it otherwise); 0 without instances.
@@ -192,6 +215,7 @@ public:
     // M125: what hits can read (rt_surfaces.h): the surface records and the geometry buffer beside the records above, for a
     // kernel that shades with the surface's own data. Off by default; while off there is no buffer and no copy.
     void set_surfaces(bool on) {
+        if (on != wantSurfaces_) settled_ = false;
         wantSurfaces_ = on;
         surfaces_.configure(device_, on);
     }
@@ -204,7 +228,10 @@ public:
     void mark_glass(std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended) const;
     RtSurfaces& surfaces() { return surfaces_; }  // RtSurfaces::bind makes its views on first use
     void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
-    void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
+    void set_surface_budget_for_test(std::uint64_t bytes) {
+        surfaces_.set_budget_for_test(bytes);
+        settled_ = false;
+    }
     std::uint64_t content_hash() const { return contentHash_; }
 
     // The custom materials whose surface() runs at the hits: fills slot and firstRow of each use and appends the values its
@@ -333,7 +360,9 @@ private:
         float morphMaxDelta = 0.0f;
         std::uint64_t entity = 0;
         std::uint32_t source = 0;  // its MeshItem: the index in the list collect() was given (mark_glass)
+        float cutError = 0.0f;     // of its ray proxy, in model units (0: the whole mesh)
         bool sourceBlended = false;
+        bool fromRecord = false;  // of a record of the GPU scene: these come after every item of the lists
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
         std::uint32_t vertexCount = 0;
@@ -404,6 +433,14 @@ private:
     std::uint32_t maxInstances_ = 0;
     std::uint32_t cap_ = 0;
     bool collected_ = false;
+    // A still frame (collect): what the last one that was read says of the frame, the groups it traced whole, and whether
+    // record() left nothing to do (no build, compaction or anything that moves by itself).
+    std::uint64_t stillKey_ = 0, glowKey_ = 0, walked_ = 0;
+    bool still_ = false, settled_ = false, glowsSeen_ = false;
+    std::vector<std::uint32_t> wholeGroups_;
+    std::vector<Item> fresh_;  // the items of the lists, before it is known whether the frame is still
+    RtSceneStats stillStats_;
+    void unmark_grid_emitters();
     std::uint32_t lastTraceable_ =
         0;                  // items_.size() of the last collect(), kept while the next frame has not collected yet
     int customPasses_ = 0;  // the material passes of the last collect()
@@ -465,11 +502,19 @@ private:
     std::uint32_t tlasCapacity_ = 0;  // instances the TLAS memory was sized for
     bool tlasBuilt_ = false;
     std::uint32_t tlasInstances_ = 0;
-    gpu::Buffer recordsBuffer_{};
+    gpu::Buffer recordsBuffer_{}, recordsStaging_{};
     std::uint32_t recordsCapacity_ = 0;
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;
     RtSceneStats stats_;
+    // The mesh rays trace for `mesh`: its ray proxy, or `mesh` itself; `error` gets the proxy's, in model units. Null
+    // while the proxy is being made and `mesh` has no BLAS yet: the instance waits for it, as for a mesh that loads.
+    const MeshAsset* traced(const MeshAsset& mesh, float& error);
+    void drop_proxy(const MeshAsset* source);
+    RayProxies proxies_;
+    ImportLimits rayLimits_;
+    bool wholeNow_ = false;
+    std::uint32_t proxiesPending_ = 0;  // items of this frame whose proxy was not there yet
     bool tintShadows_ = false;
     RtSurfaces surfaces_;
     bool wantSurfaces_ = false;

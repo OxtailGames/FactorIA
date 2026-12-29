@@ -63,9 +63,9 @@ clusters::Reader file_reader(const std::string& file) {
     return [file](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
 }
 
-}  // namespace
-
-ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& limits) {
+// load_cluster_tables, with the file it went to and its time also when it could not be used.
+ClusterTables read_tables(const std::string& model, const ImportLimits& limits, std::string& used,
+                          std::int64_t& usedTime) {
     // An export packs the file beside its model, which it may have packed in another form: no key to compare there.
     std::string file = model + clusters::kClusterExtension;
     if (!fs::exists(file)) {
@@ -74,6 +74,8 @@ ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& 
         if (made->file.empty()) return no_tables(made->why, made->fix);
         file = made->file;
     }
+    used = file;
+    usedTime = fs::modified_time(file);  // before it is read: a write while it is read is seen later
     const std::string again = kImportAgain;
     const std::int64_t size = fs::file_size(file);
     if (size < 0) return no_tables("its cluster file cannot be read", again);
@@ -102,7 +104,6 @@ ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& 
     out.boundsMax = info->boundsMax;
     out.residentPages = std::min(info->residentPages, std::uint32_t(pageCount));
     out.info = info;
-    out.file = file;
 
     // The level of each cluster (of the group that made it), and the file page of the clusters each group replaces: one
     // page a group, which is what lets the pages come and go.
@@ -304,6 +305,17 @@ ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& 
         w[at + 10] = c.part;
         w[at + 11] = level[order[n]];
     }
+    return out;
+}
+
+}  // namespace
+
+ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& limits) {
+    std::string used;
+    std::int64_t usedTime = -1;
+    ClusterTables out = read_tables(model, limits, used, usedTime);
+    out.file = std::move(used);
+    out.fileTime = usedTime;
     return out;
 }
 

@@ -57,12 +57,13 @@ void rows_of(float* out, const Mat4& m) {
 
 std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x100000001b3ull); }
 
-// The parts of a mesh the indirect path can draw: in the shared buffers, with no stream of their own.
-bool mesh_ok(const MeshAsset& mesh) {
+// The parts of a mesh the indirect path can draw: in the shared buffers, with no stream of their own. `ownBuffers`: no
+// mesh is in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn.
+bool mesh_ok(const MeshAsset& mesh, bool ownBuffers) {
     if (mesh.parts.empty() || mesh.hasWind) return false;
     for (const SubMesh& p : mesh.parts)
-        if (p.poolMesh == 0 || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id || p.blended || p.morph ||
-            p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
+        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id ||
+            p.blended || p.morph || p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
             return false;
     return true;
 }
@@ -125,6 +126,8 @@ struct GpuScene::Job {
     std::uint32_t viewCount = 0, rowsPerView = 0, argsPerView = 0;
     // With the depth pyramid `viewCount` ends in the second list and the main one (gpu_cull.glsl).
     bool occlusion = false;
+    bool whole = false;               // the captures' lists: clustered meshes are drawn whole
+    std::vector<std::uint64_t> seen;  // the captures' lists, by bucket: a bit a view that sees it (empty: all of them)
     int depthW = 0, depthH = 0, levels = 0;
     gpu_cull_gpu_cull_params_t params{};
     std::uint64_t layout = 0;  // the one `zero` was made for
@@ -145,6 +148,17 @@ struct GpuScene::Job {
 };
 
 struct GpuScene::Gpu_ {
+    // A capture's culling, kept until the frame's graph reaches it (run_later); this frame's only.
+    struct Pending {
+        Job* job;
+        std::vector<GpuView> items;
+        std::vector<std::uint32_t> zero;
+        gpu_cull_gpu_cull_params_t params;
+        std::uint64_t frameSerial;
+        gpu::Buffer staged{};  // the staging buffer `items` and then `zero` are in, from `at` on (run_later)
+        std::size_t at = 0;
+    };
+    std::vector<Pending> pending;
     gpu::Device* device = nullptr;
     Gpu* owner = nullptr;
     gpu::Shader shader{}, pyramidShader{};
@@ -175,9 +189,8 @@ struct GpuScene::Gpu_ {
         const Segment whole{0, offset, bytes};
         return copy(gpu, frame, data, bytes, dst, std::span<const Segment>(&whole, 1));
     }
-    // The same for the pieces of `data` named by `pieces`.
-    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
-              std::span<const Segment> pieces) {
+    // A staging buffer of `bytes` that no other write of this frame holds; none when it cannot be made.
+    gpu::Buffer stage(std::uint64_t frame, std::size_t bytes) {
         Staging* pick = nullptr;
         for (Staging& s : staging)
             if (s.used != frame && s.bytes >= bytes && (!pick || s.bytes < pick->bytes)) pick = &s;
@@ -196,22 +209,29 @@ struct GpuScene::Gpu_ {
             d.label = "gpu-scene-staging";
             Staging s;
             s.buffer = device->make_buffer(d);
-            if (!s.buffer.id || device->state(s.buffer) != gpu::ResourceState::Valid) return false;
+            if (!s.buffer.id || device->state(s.buffer) != gpu::ResourceState::Valid) return {};
             s.bytes = d.size;
             staging.push_back(s);
             pick = &staging.back();
         }
         pick->used = frame;
+        return pick->buffer;
+    }
+    // The same for the pieces of `data` named by `pieces`.
+    bool copy(Gpu& gpu, std::uint64_t frame, const void* data, std::size_t bytes, gpu::Buffer dst,
+              std::span<const Segment> pieces) {
+        const gpu::Buffer from = stage(frame, bytes);
+        if (!from.id) return false;
         gpu.begin_transient_writes();
         gpu::CommandList& cl = gpu.commands();
         gpu::BufferWrite w;
         w.data = gpu::Range{data, bytes};
-        w.buffer = pick->buffer;
+        w.buffer = from;
         w.size = bytes;
         cl.write_buffer(w);
         for (const Segment& segment : pieces) {
             gpu::BufferCopy c;
-            c.src = pick->buffer;
+            c.src = from;
             c.srcOffset = segment.src;
             c.dst = dst;
             c.dstOffset = segment.dst;
@@ -261,12 +281,16 @@ bool GpuScene::clusters_loading() const { return buffers_->clusters.loading(); }
 bool GpuScene::clusters_pending(std::uint64_t frameSerial) const {
     const Gpu_& g = *buffers_;
     // A renderer that stopped drawing the scene has nothing a frame would move on.
-    if (!clustersOn_ || clustersFailed_ || !g.clusters.drawn() || clusterFrame_ + 4 < frameSerial) return false;
-    if (g.clusters.busy()) return true;
-    if (!clustered_) return false;
-    return std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
-        return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
-    });
+    const bool drawing = clustersOn_ && !clustersFailed_ && g.clusters.drawn() && clusterFrame_ + 4 >= frameSerial;
+    const bool pending =
+        drawing && (g.clusters.busy() ||
+                    (clustered_ && std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
+                         return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
+                     })));
+    // A loop that hears "no" stops: the frames of a camera that moved for long are not held against its next change.
+    if (!pending)
+        for (const std::unique_ptr<Job>& j : g.jobs) j->passes.rest();
+    return pending;
 }
 void GpuScene::begin_cluster_capture() { buffers_->clusters.begin_capture(); }
 void GpuScene::end_cluster_capture() { buffers_->clusters.end_capture(); }
@@ -302,6 +326,7 @@ std::uint32_t GpuScene::complete_clusters(Gpu& gpu) {
         });
 }
 void GpuScene::wait_clusters_loaded() const { buffers_->clusters.wait_loaded(); }
+std::size_t GpuScene::staging_buffers() const { return buffers_->staging.size(); }
 void GpuScene::set_cluster_budget(std::size_t bytes) { buffers_->clusters.set_budget(bytes); }
 std::uint64_t GpuScene::cluster_budget() const { return buffers_->clusters.budget(); }
 std::size_t GpuScene::cluster_model_bytes() const { return buffers_->clusters.bytes(); }
@@ -324,6 +349,9 @@ void GpuScene::forget(Gpu& gpu) {
         buffers_->device = nullptr;
     }
     buffers_->scratch = {};
+    buffers_->pending.clear();  // they point into the jobs
+    unions_ = {};
+    unionsVersion_ = ~0ull;
     slots_ = {};
     free_ = {};
     slotOf_ = {};
@@ -334,37 +362,73 @@ void GpuScene::forget(Gpu& gpu) {
     verdict_ = {};
     variants_.clear();
     variantByHash_.clear();
+    paged_.clear();
     buckets_ = {};
     live_ = rows_ = argRows_ = 0;
+    ++rayStructure_;
     clustered_ = false;
     boxesDirty_ = true;
     layoutDirty_ = false;
 }
 
 void GpuScene::touch(std::uint32_t s) {
+    ++rayContent_;
     if (slots_[s].dirty) return;
     slots_[s].dirty = true;
     dirty_.push_back(s);
+}
+
+void GpuScene::drop_variant(std::uint32_t index) {
+    Variant& v = variants_[index];
+    auto [a, b] = variantByHash_.equal_range(v.hash);
+    for (auto it = a; it != b; ++it)
+        if (it->second == index) {
+            variantByHash_.erase(it);
+            break;
+        }
+    v = {};
+}
+
+void GpuScene::lift(std::uint32_t s) {
+    slots_[s].lifted = true;
+    slots_[s].seen = build_;
+    lifted_.push_back(s);
+    ++rejudged_;
+}
+
+const std::vector<GpuHistory>& GpuScene::hand_over() {
+    left_.clear();
+    for (const Slot& slot : slots_)
+        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_});
+    return left_;
+}
+
+void GpuScene::inherit(Entity e, const Mat4& last) {
+    if (e.index >= slotOf_.size()) return;
+    const std::uint32_t s = slotOf_[e.index];
+    if (s == kNone || slots_[s].entity != e) return;
+    // The frame's history step has not run yet: it moves the record on from where the mesh was.
+    Slot& slot = slots_[s];
+    slot.prev = slot.committed = last;
+    if (!slot.changed) {
+        slot.changed = true;
+        changed_.push_back(s);
+    }
+    touch(s);
 }
 
 void GpuScene::release(std::uint32_t s) {
     Slot& slot = slots_[s];
     if (slot.entity.is_null()) return;
     Variant& v = variants_[slot.variant];
-    if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) {
-        auto [a, b] = variantByHash_.equal_range(v.hash);
-        for (auto it = a; it != b; ++it)
-            if (it->second == slot.variant) {
-                variantByHash_.erase(it);
-                break;
-            }
-        v = {};
-    }
+    if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) drop_variant(slot.variant);
     if (slot.entity.index < slotOf_.size() && slotOf_[slot.entity.index] == s) slotOf_[slot.entity.index] = kNone;
     slot.entity = kNullEntity;
     slot.mr = nullptr;
+    slot.lifted = false;
     free_.push_back(s);
     --live_;
+    ++rayStructure_;
     touch(s);
     layoutDirty_ = boxesDirty_ = true;
 }
@@ -384,15 +448,89 @@ void GpuScene::shift(const Vec3& offset) {
     boxesDirty_ = true;
 }
 
-void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear) {
+const char* gpu_stay_name(GpuStay why) {
+    constexpr const char* kNames[] = {
+        "none",       "blended",        "subsurface",  "animated", "sprite",        "voxel",     "flash",   "lightmap",
+        "bakedLight", "virtualTexture", "liveTexture", "lodGroup", "captureTags",   "material",  "perPart", "instances",
+        "lods",       "vertexData",     "streaming",   "ground",   "shellsOrCrowd", "generated", "full"};
+    static_assert(std::size(kNames) == std::size_t(GpuStay::Count));
+    return kNames[std::size_t(why) < std::size(kNames) ? std::size_t(why) : 0];
+}
+
+namespace {
+
+// FNV-1a.
+void hash_bytes(std::uint64_t& h, const void* data, std::size_t bytes) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    for (std::size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+}
+
+// Every change of what the records were judged by: they are all judged again.
+std::uint64_t needs_key(const GpuNeeds& needs) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto add = [&h](const void* data, std::size_t bytes) { hash_bytes(h, data, bytes); };
+    add(&needs.lightmaps, sizeof(needs.lightmaps));
+    add(&needs.bakedProbes, sizeof(needs.bakedProbes));
+    add(&needs.volumesOnGpu, sizeof(needs.volumesOnGpu));
+    add(needs.maskKey.data(), needs.maskKey.size());
+    return h;
+}
+
+// Every change of the reflection probes a mesh picks from: the records pick again.
+std::uint64_t probes_key(const GpuNeeds& needs) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto add = [&h](const void* data, std::size_t bytes) { hash_bytes(h, data, bytes); };
+    if (!needs.probeVolumes) return h;
+    for (const ProbeVolume& v : *needs.probeVolumes) {
+        add(&v.id, sizeof(v.id));
+        for (const Vec3* at : {&v.position, &v.center, &v.axis[0], &v.axis[1], &v.axis[2], &v.half})
+            add(at, sizeof(*at));
+        add(&v.blend, sizeof(v.blend));
+        add(&v.importance, sizeof(v.importance));
+        add(&v.projection, sizeof(v.projection));
+    }
+    return h;
+}
+
+// Whether an ancestor of `e` is a LodGroup: its levels are chosen on the CPU, camera by camera.
+bool in_lod_group(const World& world, Entity e) {
+    for (Entity x = world.parent(e); x != kNullEntity; x = world.parent(x))
+        if (world.get<LodGroup>(x)) return true;
+    return false;
+}
+
+bool captured_by_all(const World& world, const std::vector<CameraMask>& masks, Entity e) {
+    return std::all_of(masks.begin(), masks.end(), [&](const CameraMask& m) { return m.draws(world, e); });
+}
+
+}  // namespace
+
+void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs) {
     ++build_;
+    needs_ = std::move(needs);
+    stayed_ = {};
     held_.clear();
     assets_ = &assets;
     const std::uint64_t generation = assets.reload_generation() + (assets.mesh_epoch() << 40);
     const bool stale = generation != assetGeneration_ || linear != linear_;
     assetGeneration_ = generation;
     linear_ = linear;
-    if (stale && live_) forget(gpu);
+    lifted_.clear();
+    left_.clear();
+    joined_.clear();
+    if (stale && live_) {
+        hand_over();  // the meshes are the same entities: their history goes on, through the CPU path's
+        forget(gpu);
+    }
+    if (stale) paged_.clear();
+    // Other tags, another lightmap set, probes baked: every record is judged again. A reflection probe that moved or was
+    // captured: each record picks again, and only one whose pick changed is judged.
+    const std::uint64_t key = needs_key(needs_), probes = probes_key(needs_);
+    rejudgeAll_ = key != needsKey_;
+    repick_ = probes != probesKey_;
+    needsKey_ = key;
+    probesKey_ = probes;
+    rejudged_ = 0;
     buffers_->device = &gpu.device();
     buffers_->owner = &gpu;
     for (Variant& v : variants_) {
@@ -414,10 +552,11 @@ bool GpuScene::take(Entity e, const MeshRenderer& mr) {
     const std::uint32_t s = slotOf_[e.index];
     if (s == kNone || slots_[s].entity != e) return false;
     Slot& slot = slots_[s];
-    if (!variants_[slot.variant].live) {
-        release(s);
+    if (!variants_[slot.variant].live) {  // an asset of it changed
+        lift(s);
         return false;
     }
+    if (slot.mr != &mr) ++rayStructure_;  // the components moved: the list names the old place
     slot.mr = &mr;
     slot.seen = build_;
     held_.push_back(s);
@@ -442,20 +581,25 @@ void GpuScene::place(Slot& slot, const Mat4& model) {
 void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes) {
     const bool anyFlash = world.feel().any_flash();
     const bool drawnApart = world.any<Shells>() || world.any<Crowd>();
+    const World& read = world;
+    const bool probes = needs_.probeVolumes && !needs_.probeVolumes->empty();
     verdict_.assign(held_.size(), 0);
     models_.resize(held_.size());
     // Comparing a record is a few tens of nanoseconds: chunks well above the gather's keep the jobs' own cost out of sight.
     const rjobs::Split split = rjobs::split(held_.size(), kMeshGrain * 8, kParallelMeshes * 4);
     rjobs::run("render.gpu_scene", split, [&](const jobs::Chunk& c) {
+        // CameraMask::draws remembers what it found, so each chunk asks copies of its own.
+        const std::vector<CameraMask> masks = needs_.captureMasks;
         for (std::size_t i = c.begin; i < c.end; ++i) {
             const Slot& slot = slots_[held_[i]];
             if (!world.active_in_hierarchy(slot.entity) || world.pending_destroy(slot.entity)) {
                 verdict_[i] = 3;
                 continue;
             }
-            if (std::as_const(world).info(slot.entity).streamedProxy ||
+            if (rejudgeAll_ || std::as_const(world).info(slot.entity).streamedProxy ||
                 !same_mesh_renderer(*slot.mr, *variants_[slot.variant].mr) ||
-                (drawnApart && (world.get<Shells>(slot.entity) || world.get<Crowd>(slot.entity)))) {
+                (drawnApart && (world.get<Shells>(slot.entity) || world.get<Crowd>(slot.entity))) ||
+                (needs_.lodGroups && in_lod_group(read, slot.entity)) || !captured_by_all(read, masks, slot.entity)) {
                 verdict_[i] = 2;
                 continue;
             }
@@ -469,8 +613,22 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             Mat4& model = models_[i];
             model = world.drawn_matrix(slot.entity);
             const Color t = slot.mr->tint;
-            if (std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0 ||
-                pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_)) != slot.tint)
+            const bool moved = std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0;
+            // Where it went it may read other light: baked probes are read at the mesh (by the scene build), and other
+            // reflection probes are another variant.
+            if ((moved || repick_) && !slot.mr->unlit) {
+                const Variant& v = variants_[slot.variant];
+                const MeshAsset& mesh = *v.mesh[0];
+                const std::uint32_t pick =
+                    probes
+                        ? pick_probes(*needs_.probeVolumes, model.transform_point((mesh.bmin + mesh.bmax) * 0.5f)).key()
+                        : 0u;
+                if ((moved && needs_.bakedProbes && slot.mr->receiveGI) || pick != v.refl.key()) {
+                    verdict_[i] = 2;
+                    continue;
+                }
+            }
+            if (moved || pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_)) != slot.tint)
                 verdict_[i] = 1;
         }
     });
@@ -487,7 +645,7 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             sm.mr = slot.mr;
             sm.entity = slot.entity;
             sm.streamProxy = std::as_const(world).info(slot.entity).streamedProxy;
-            release(s);
+            lift(s);
             continue;
         }
         const Color t = slot.mr->tint;
@@ -513,31 +671,54 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
     }
 }
 
-bool GpuScene::eligible(const SceneMesh& sm) const {
-    if (sm.blended || sm.flash.a > 0.0f || sm.anim || sm.morph || sm.geo || sm.geoAnim || sm.billboard ||
-        sm.canvasMesh || sm.canvasTex || sm.lm.mesh || sm.probe || sm.probeKey != 0 || sm.refl.any() ||
-        sm.noVolumeLight || sm.noCull || sm.liveTextures || !sm.targets.empty() || sm.chainCount != 0 ||
-        sm.hlodGroup != 0 || sm.hlodProxy || sm.streamProxy || sm.voxelDist || !sm.mesh)
-        return false;
+bool GpuScene::paged(const TextureAsset* texture) {
+    if (!texture) return false;
+    const auto [it, added] = paged_.try_emplace(texture, false);
+    if (added) it->second = assets_->virtual_textures().claims(texture->path);
+    return it->second;
+}
+
+GpuStay GpuScene::stays(const World& world, const SceneMesh& sm) {
+    if (!sm.mesh) return GpuStay::Generated;
+    if (sm.blended) return GpuStay::Blended;
+    if (sm.flash.a > 0.0f) return GpuStay::Flash;
+    if (sm.anim || sm.morph || sm.geo || sm.geoAnim) return GpuStay::Animated;
+    if (sm.billboard || sm.canvasMesh || sm.canvasTex) return GpuStay::Sprite;
+    if (sm.voxelDist) return GpuStay::Voxel;
+    if (sm.lm.mesh) return GpuStay::Lightmap;
+    if (sm.probe || sm.noVolumeLight) return GpuStay::BakedLight;
+    if (sm.liveTextures || !sm.targets.empty()) return GpuStay::LiveTexture;
+    if (sm.chainCount != 0 || sm.hlodGroup != 0 || sm.hlodProxy || (needs_.lodGroups && in_lod_group(world, sm.entity)))
+        return GpuStay::LodGroup;
+    if (sm.streamProxy) return GpuStay::Streaming;
+    if (!captured_by_all(world, needs_.captureMasks, sm.entity)) return GpuStay::CaptureTags;
     const MeshRenderer& mr = *sm.mr;
-    if ((mr.materials.is_object() && !mr.materials.empty()) || mr.instances > 0) return false;
-    if (!mr.impostor.empty() && mr.impostorDistance > 0.0f) return false;
-    if (sm.hasLods && mr.lodCrossFade > 0.0f) return false;
-    if (mr.lods.is_array() && mr.lods.size() >= std::size_t(kLevels)) return false;
-    if (subsurface_of(mr)[0] > 0.0f || mr.inGroundTexture || mr.groundBlend > 0.0f) return false;
-    if (!named_mesh_ok(mr.mesh) || Assets::is_compute_id(mr.texture) || Assets::is_compute_id(mr.normalMap))
-        return false;
+    if (mr.materials.is_object() && !mr.materials.empty()) return GpuStay::PerPart;
+    if (mr.instances > 0 || (!mr.impostor.empty() && mr.impostorDistance > 0.0f)) return GpuStay::Instances;
+    if ((sm.hasLods && mr.lodCrossFade > 0.0f) || (mr.lods.is_array() && mr.lods.size() >= std::size_t(kLevels)))
+        return GpuStay::Lods;
+    if (subsurface_of(mr)[0] > 0.0f) return GpuStay::Subsurface;
+    if (mr.inGroundTexture || mr.groundBlend > 0.0f) return GpuStay::Ground;
+    if (!named_mesh_ok(mr.mesh)) return GpuStay::Generated;
+    if (Assets::is_compute_id(mr.texture) || Assets::is_compute_id(mr.normalMap)) return GpuStay::LiveTexture;
     if (const MaterialAsset* m = sm.material) {
         // A shadow program of its own means vertex() or alphaMode "clip": the vertices may leave the mesh's box.
         if (!m->ok || m->full || !m->buffers.empty() || m->instanceVec4 != 0 || m->uv1 || m->color1 ||
             m->programs[kProgShadow].shader.id)
-            return false;
+            return GpuStay::Material;
     } else if (!mr.material.empty()) {
-        return false;
+        return GpuStay::Material;
     }
+    if (sm.noCull) return GpuStay::Material;
+    // A virtual texture is drawn from its pages, which only the CPU path's draws are bound to.
     for (const std::string* path : {&mr.texture, &mr.normalMap})
-        if (!path->empty() && assets_->virtual_textures().claims(*path)) return false;
-    return mesh_ok(*sm.mesh);
+        if (!path->empty() && assets_->virtual_textures().claims(*path)) return GpuStay::VirtualTexture;
+    if (assets_->virtual_textures().any())
+        for (const SubMesh& part : sm.mesh->parts)
+            for (const TextureAsset* map :
+                 {part.texture, part.normalTex, part.mrTex, part.occlusionTex, part.emissiveTex})
+                if (paged(map)) return GpuStay::VirtualTexture;
+    return mesh_ok(*sm.mesh, assets_->accel_input()) ? GpuStay::None : GpuStay::VertexData;
 }
 
 std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
@@ -546,12 +727,12 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     std::size_t h = mix(mix(mix(text(mr.mesh), text(mr.material)), text(mr.texture)), text(mr.normalMap));
     for (const float c : {mr.color.r, mr.color.g, mr.color.b, mr.color.a, mr.metallic, mr.roughness})
         h = mix(h, std::hash<float>{}(c));
-    h = mix(mix(h, sm.paramsHash), sm.colorsHash);
+    h = mix(mix(mix(h, sm.paramsHash), sm.colorsHash), sm.refl.key());
     const auto [a, b] = variantByHash_.equal_range(h);
     for (auto it = a; it != b; ++it) {
         const Variant& v = variants_[it->second];
         if (v.live && v.mesh[0] == sm.mesh && v.tex == sm.tex && v.normalTex == sm.normalTex &&
-            v.material == sm.material && same_mesh_renderer(mr, *v.mr))
+            v.material == sm.material && v.refl.key() == sm.refl.key() && same_mesh_renderer(mr, *v.mr))
             return it->second;
     }
     Variant v;
@@ -564,7 +745,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
         if (!named_mesh_ok(name)) return kNone;
         v.meshName[k] = name;
         v.mesh[k] = name == mr.mesh ? sm.mesh : assets_->mesh(name);
-        if (!mesh_ok(*v.mesh[k]) || mesh_is_blended(mr, *v.mesh[k], sm.material)) return kNone;
+        if (!mesh_ok(*v.mesh[k], assets_->accel_input()) || mesh_is_blended(mr, *v.mesh[k], sm.material)) return kNone;
         // An entry with no mesh or no threshold is never picked (lod_level_of).
         v.threshold[k] = bySize ? -1.0f : 3.0e38f;
         const Json& entry = mr.lods[std::size_t(k) - 1];
@@ -576,11 +757,18 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
             v.threshold[k] = at->get<float>();
     }
     for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
+    const auto unused = [](const Variant& x) { return !x.users[0] && !x.users[1]; };
     std::uint32_t index = 0;
-    while (index < variants_.size() &&
-           (variants_[index].live || variants_[index].users[0] || variants_[index].users[1]))
-        ++index;
-    if (index >= kMaxVariants) return kNone;
+    while (index < variants_.size() && (variants_[index].live || !unused(variants_[index]))) ++index;
+    if (index >= kMaxVariants) {  // one a build's records have all left
+        index = 0;
+        while (index < variants_.size() && !unused(variants_[index])) ++index;
+        if (index >= kMaxVariants) return kNone;
+    }
+    if (index < variants_.size() && variants_[index].mr) {
+        drop_variant(index);
+        layoutDirty_ = true;
+    }
     v.clusterCapable = !sm.material && mr.material.empty() &&
                        std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
                                     [](const SubMesh& part) { return part.windVb.id != 0; });
@@ -593,6 +781,8 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     v.materialGeneration = sm.material ? sm.material->generation : 0;
     v.paramsHash = sm.paramsHash;
     v.colorsHash = sm.colorsHash;
+    v.refl = sm.refl;
+    v.probeKey = sm.probeKey;
     if (index == variants_.size())
         variants_.push_back(std::move(v));
     else
@@ -611,53 +801,105 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             if (!slots_[s].entity.is_null() && slots_[s].seen != build_) release(s);
     const bool drawnApart = world.any<Shells>() || world.any<Crowd>();
     bool adopted = false;
+    const auto stay = [this](GpuStay why) { ++stayed_[std::size_t(why)]; };
     for (SceneMesh& sm : meshes) {
-        if (live_ >= kMaxSlots) break;
         // Only an entity's own MeshRenderer: take() finds the record again by it.
-        if (std::as_const(world).get<MeshRenderer>(sm.entity) != sm.mr || !eligible(sm)) continue;
-        if (drawnApart && (world.get<Shells>(sm.entity) || world.get<Crowd>(sm.entity))) continue;
-        // Cheap bound of the rows of a view: a bucket holds up to twice its records, one bucket a level.
-        const std::uint64_t levels = sm.hasLods && sm.mr->lods.is_array() ? sm.mr->lods.size() + 1 : 1;
-        if ((std::uint64_t(live_) + 1) * 2 * levels + 4096 > kMaxRows) continue;
-        const std::uint32_t variant = variant_for(sm);
-        if (variant == kNone) continue;
-        std::uint32_t s;
-        if (!free_.empty()) {
-            s = free_.back();
-            free_.pop_back();
+        if (std::as_const(world).get<MeshRenderer>(sm.entity) != sm.mr) {
+            stay(GpuStay::Generated);
+            continue;
+        }
+        // The record it had when this build began, judged again: it keeps its history whatever changes.
+        std::uint32_t s = kNone;
+        if (sm.entity.index < slotOf_.size())
+            if (const std::uint32_t had = slotOf_[sm.entity.index];
+                had != kNone && slots_[had].entity == sm.entity && slots_[had].lifted)
+                s = had;
+        const bool kept = s != kNone;
+        GpuStay why = stays(world, sm);
+        if (why == GpuStay::None && drawnApart && (world.get<Shells>(sm.entity) || world.get<Crowd>(sm.entity)))
+            why = GpuStay::ShellsOrCrowd;
+        std::uint32_t variant = kNone;
+        if (why == GpuStay::None) {
+            // Cheap bound of the rows of a view: a bucket holds up to twice its records, one bucket a level.
+            const std::uint64_t levels = sm.hasLods && sm.mr->lods.is_array() ? sm.mr->lods.size() + 1 : 1;
+            const std::uint64_t with = std::uint64_t(live_) + (kept ? 0 : 1);
+            std::uint32_t* old = kept ? &variants_[slots_[s].variant].users[slots_[s].mirrored ? 1 : 0] : nullptr;
+            if (old) --*old;  // its own variant is one to reuse when this was its last record
+            if (with <= kMaxSlots && with * 2 * levels + 4096 <= kMaxRows) variant = variant_for(sm);
+            if (variant == kNone) {
+                why = GpuStay::Full;  // or a level it names cannot be drawn
+                if (kept) ++variants_[slots_[s].variant].users[slots_[s].mirrored ? 1 : 0];
+            }
+        }
+        if (why != GpuStay::None) {
+            stay(why);
+            if (kept) {
+                left_.push_back({sm.entity, slots_[s].prev, slots_[s].committed, postSerial_});
+                release(s);
+            }
+            continue;
+        }
+        const bool mirrored = mirrors(sm.model);
+        if (kept) {
+            Slot& slot = slots_[s];
+            if (variant != slot.variant || mirrored != slot.mirrored) layoutDirty_ = true;
+            if (std::memcmp(sm.model.m, slot.model.m, sizeof(sm.model.m)) != 0 && !slot.changed) {
+                slot.changed = true;
+                changed_.push_back(s);
+            }
         } else {
-            s = std::uint32_t(slots_.size());
-            slots_.emplace_back();
+            if (!free_.empty()) {
+                s = free_.back();
+                free_.pop_back();
+            } else {
+                s = std::uint32_t(slots_.size());
+                slots_.emplace_back();
+            }
+            Slot& slot = slots_[s];
+            const bool wasDirty = slot.dirty, wasChanged = slot.changed;
+            const std::uint32_t generation = slot.generation + 1;
+            slot = {};
+            slot.dirty = wasDirty;
+            slot.changed = wasChanged;
+            slot.generation = generation;
+            slot.entity = sm.entity;
+            slot.committed = slot.prev = sm.model;
+            if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
+            slotOf_[sm.entity.index] = s;
+            ++live_;
+            joined_.push_back(sm.entity);
+            layoutDirty_ = boxesDirty_ = true;
         }
         Slot& slot = slots_[s];
-        const bool wasDirty = slot.dirty, wasChanged = slot.changed;
-        const std::uint32_t generation = slot.generation + 1;
-        slot = {};
-        slot.dirty = wasDirty;
-        slot.changed = wasChanged;
-        slot.generation = generation;
-        slot.entity = sm.entity;
+        const Vec3 lo = slot.lo, hi = slot.hi;
+        const bool cast = slot.casts, received = slot.receives;
         slot.variant = variant;
         slot.seen = build_;
-        slot.mirrored = mirrors(sm.model);
+        slot.lifted = false;
+        slot.mr = sm.mr;
+        slot.mirrored = mirrored;
         slot.casts = sm.mr->castShadows;
         slot.receives = sm.mr->receiveShadows;
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
-        slot.committed = slot.prev = sm.model;
-        ++variants_[variant].users[slot.mirrored ? 1 : 0];
-        if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
-        slotOf_[sm.entity.index] = s;
-        ++live_;
+        // The boxes of the casters and the receivers are kept: a mesh, a matrix or a shadow switch changes them.
+        if (std::memcmp(&lo, &slot.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &slot.hi, sizeof(hi)) != 0 ||
+            cast != slot.casts || received != slot.receives)
+            boxesDirty_ = true;
+        ++variants_[variant].users[mirrored ? 1 : 0];
         touch(s);
+        ++rayStructure_;
         sm.mr = nullptr;  // taken
         adopted = true;
     }
-    if (adopted) {
-        std::erase_if(meshes, [](const SceneMesh& sm) { return sm.mr == nullptr; });
-        layoutDirty_ = boxesDirty_ = true;
-    }
+    // A record whose entity gave no SceneMesh (hidden), and a variant that lost its last record to another.
+    for (const std::uint32_t s : lifted_)
+        if (!slots_[s].entity.is_null() && slots_[s].lifted) release(s);
+    if (!lifted_.empty())
+        for (std::uint32_t i = 0; i < variants_.size(); ++i)
+            if (variants_[i].mr && !variants_[i].users[0] && !variants_[i].users[1]) drop_variant(i);
+    if (adopted) std::erase_if(meshes, [](const SceneMesh& sm) { return sm.mr == nullptr; });
     if (layoutDirty_) layout();
     if (clustersOn_) {
         // The models some instance of this build draws: what nobody draws for a while leaves the store.
@@ -762,6 +1004,7 @@ void GpuScene::refresh_clusters(Gpu& gpu) {
         }
         std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
         if (model != v.clusters) {
+            ++rayStructure_;  // clusters pick no level of `lods`
             v.clusters = model;
             v.clusterParts.clear();
             v.twoSided = 0;
@@ -1018,7 +1261,7 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
 
 GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vector<GpuCullView>& views,
                               const GpuCullCamera& camera, std::uint64_t frameSerial, std::uint64_t postSerial,
-                              bool gameFrame, int depthW, int depthH) {
+                              bool gameFrame, int depthW, int depthH, std::size_t* later) {
     Gpu_& g = *buffers_;
     if (!live_ || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
     gpu::Device& device = *g.device;
@@ -1045,9 +1288,12 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
         return nullptr;
     }
 
+    // The captures of one number of views share one set of lists, as large for each of them.
+    const std::string shared = later ? "capture/" + std::to_string(views.size()) : std::string();
+    const std::string& jobName = later ? shared : name;
     Job* job = nullptr;
     for (auto& j : g.jobs)
-        if (j->name == name) job = j.get();
+        if (j->name == jobName) job = j.get();
     if (!job) {
         // The lists of a camera that stopped drawing go.
         std::erase_if(g.jobs, [&](const std::unique_ptr<Job>& j) {
@@ -1056,9 +1302,11 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
             return true;
         });
         job = g.jobs.emplace_back(std::make_unique<Job>()).get();
-        job->name = name;
+        job->name = jobName;
     }
     job->used = frameSerial;
+    job->whole = later != nullptr;
+    if (!g.pending.empty() && g.pending.front().frameSerial != frameSerial) g.pending.clear();
 
     // The counts of an earlier frame, when its read-back is in.
     std::vector<std::uint8_t> bytes;
@@ -1155,7 +1403,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     job->viewCount = viewCount;
     job->rowsPerView = rows_;
     job->argsPerView = argRows_;
-    if (!g.copy(gpu, frameSerial, items.data(), items.size() * sizeof(GpuView), job->views.buffer, 0)) {
+    if (!later && !g.copy(gpu, frameSerial, items.data(), items.size() * sizeof(GpuView), job->views.buffer, 0)) {
         give_up();
         return nullptr;
     }
@@ -1184,6 +1432,15 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     params.depth_size[0] = float(job->depthW);
     params.depth_size[1] = float(job->depthH);
 
+    job->seen.clear();
+    if (later) {
+        find_seen(*job, views, camera.depthZeroToOne);
+        job->cuts.clear();
+        job->firstCuts = 0;
+        *later = g.pending.size();
+        g.pending.push_back({job, std::move(items), job->zero, params, frameSerial});
+        return job;
+    }
     if (!plan_cuts(gpu, *job, views, camera, frameSerial)) {
         FA_WARN(
             "render",
@@ -1205,6 +1462,104 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
         read_cuts(gpu, *job, 0);
     }
     return job;
+}
+
+// Which views of `job` can see each bucket (a capture looks one way, and a shadow view covers a part of it): a view that
+// cannot is not drawn at all, so that hundreds of capture faces a frame do not each draw every bucket in every view. A
+// bucket with levels of detail, and a view past the 64th, are always drawn.
+void GpuScene::find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne) {
+    if (unionsVersion_ != contentVersion_ || unions_.size() != variants_.size() * 2) {
+        unionsVersion_ = contentVersion_;
+        unions_.assign(variants_.size() * 2, {Vec3{1e30f, 1e30f, 1e30f}, Vec3{-1e30f, -1e30f, -1e30f}});
+        for (const Slot& s : slots_) {
+            if (s.entity.is_null()) continue;
+            auto& [lo, hi] = unions_[std::size_t(s.variant) * 2 + (s.mirrored ? 1 : 0)];
+            lo = min(lo, s.lo);
+            hi = max(hi, s.hi);
+        }
+    }
+    job.seen.assign(buckets_.size(), ~0ull);
+    for (std::size_t i = 0; i < buckets_.size(); ++i) {
+        const Bucket& b = buckets_[i];
+        if (!b.parts || variants_[i / 8].levels > 1) continue;
+        const auto& [lo, hi] = unions_[(i / 8) * 2 + (i / 4) % 2];
+        for (std::size_t k = 0; k < views.size() && k < 64; ++k) {
+            const GpuCullView& view = views[k];
+            bool sphere = true;
+            if (view.sphere.w >= 0.0f) {
+                const Vec3 centre{view.sphere.x, view.sphere.y, view.sphere.z};
+                sphere = length(max(lo, min(hi, centre)) - centre) <= view.sphere.w;
+            }
+            unsigned outside = sphere ? 63u : 0u;
+            for (int c = 0; c < 8 && outside; ++c) {
+                const Vec4 p =
+                    view.viewProj * Vec4{(c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z, 1.0f};
+                unsigned bits = 0u;
+                if (p.x < -p.w) bits |= 1u;
+                if (p.x > p.w) bits |= 2u;
+                if (p.y < -p.w) bits |= 4u;
+                if (p.y > p.w) bits |= 8u;
+                if (p.z < (depthZeroToOne ? 0.0f : -p.w)) bits |= 16u;
+                if (p.z > p.w) bits |= 32u;
+                outside &= bits;
+            }
+            if (!sphere || outside != 0u) job.seen[i] &= ~(1ull << k);
+        }
+    }
+}
+
+void GpuScene::run_later(Gpu& gpu, std::size_t ticket) {
+    Gpu_& g = *buffers_;
+    if (ticket >= g.pending.size()) return;
+    // The lists of every capture of the frame go up in one buffer: a buffer each would be hundreds of them with many
+    // faces a frame. It takes no write once it was copied from, so all are written at the first of them.
+    if (!g.pending[ticket].staged.id && !stage_pending(gpu, ticket)) {
+        give_up();
+        return;
+    }
+    const Gpu_::Pending& p = g.pending[ticket];
+    const std::size_t items = p.items.size() * sizeof(GpuView);
+    gpu::BufferCopy c;
+    c.src = p.staged;
+    c.srcOffset = p.at;
+    c.dst = p.job->views.buffer;
+    c.size = items;
+    gpu.commands().copy_buffer_to_buffer(c);
+    c.srcOffset = p.at + items;
+    c.dst = p.job->args.buffer;
+    c.size = p.zero.size() * 4;
+    gpu.commands().copy_buffer_to_buffer(c);
+    gpu.note_work();
+    p.job->params = p.params;
+    run_kernel(gpu, *p.job);
+}
+
+// Writes the views and the zeroed arguments of the pending captures from `first` on into one staging buffer.
+bool GpuScene::stage_pending(Gpu& gpu, std::size_t first) {
+    Gpu_& g = *buffers_;
+    std::size_t bytes = 0;
+    for (std::size_t i = first; i < g.pending.size(); ++i) {
+        g.pending[i].at = bytes;
+        bytes += g.pending[i].items.size() * sizeof(GpuView) + g.pending[i].zero.size() * 4;
+    }
+    const gpu::Buffer to = g.stage(g.pending[first].frameSerial, bytes);
+    if (!to.id) return false;
+    gpu.begin_transient_writes();
+    for (std::size_t i = first; i < g.pending.size(); ++i) {
+        Gpu_::Pending& p = g.pending[i];
+        p.staged = to;
+        gpu::BufferWrite w;
+        w.buffer = to;
+        w.data = gpu::Range{p.items.data(), p.items.size() * sizeof(GpuView)};
+        w.size = w.data.size;
+        w.dstOffset = p.at;
+        gpu.commands().write_buffer(w);
+        w.dstOffset += w.size;
+        w.data = gpu::Range{p.zero.data(), p.zero.size() * 4};
+        w.size = w.data.size;
+        gpu.commands().write_buffer(w);
+    }
+    return true;
 }
 
 // Zeroes the draw arguments and runs the culling kernel for the first phase (or the only one).
@@ -1331,21 +1686,23 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
     return c;
 }
 
-void GpuScene::append(const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
+void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
                       std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const {
     for (std::size_t i = 0; i < buckets_.size(); ++i) {
         const Bucket& bucket = buckets_[i];
         if (!bucket.parts) continue;
         const Variant& v = variants_[i / 8];
+        const std::uint64_t seen = i < job.seen.size() ? job.seen[i] : ~0ull;
         const bool mirrored = (i / 4) % 2 != 0;
         MeshBatch batch{};
         batch.rep = items.size();
-        batch.mainCount = 1;
+        batch.mainCount = static_cast<std::uint32_t>(seen & 1u);  // view 0 is the camera
         batch.shadowEnd = std::uint32_t(items.size()) + 1;
         batch.gpu = std::uint32_t(i) + 1;
         batch.runFirst = std::uint32_t(runs.size());
         if (v.mr->castShadows)
             for (std::size_t k = 0; k < shadowViews.size(); ++k) {
+                if (k + 1 < 64 && !(seen >> (k + 1) & 1u)) continue;
                 ShadowRun run{};
                 run.view = shadowViews[k];
                 run.first = std::uint32_t(k) + 1;  // the culling view slice() is asked for
@@ -1353,6 +1710,7 @@ void GpuScene::append(const std::vector<std::uint32_t>& shadowViews, std::vector
                 runs.push_back(run);
             }
         batch.runCount = std::uint32_t(runs.size()) - batch.runFirst;
+        if (batch.mainCount == 0 && batch.runCount == 0) continue;
         batches.push_back(batch);
         MeshItem& mi = items.emplace_back();
         mi.mr = v.mr.get();
@@ -1362,12 +1720,19 @@ void GpuScene::append(const std::vector<std::uint32_t>& shadowViews, std::vector
         mi.material = v.material;
         mi.paramsHash = v.paramsHash;
         mi.colorsHash = v.colorsHash;
+        mi.refl = v.refl;
+        mi.probeKey = v.probeKey;
         mi.bmin = mi.mesh->bmin;
         mi.bmax = mi.mesh->bmax;
         if (mirrored) mi.model.m[0] = -1.0f;
         mi.mirrored = mirrored;
         mi.casts = batch.runCount != 0;
     }
+}
+
+ProbePick GpuScene::record_probes(Entity e) const {
+    if (e.index >= slotOf_.size() || slotOf_[e.index] == kNone || slots_[slotOf_[e.index]].entity != e) return {};
+    return variants_[slots_[slotOf_[e.index]].variant].refl;
 }
 
 bool GpuScene::read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const {
@@ -1407,7 +1772,7 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
     s.prevOffset = (std::size_t(late ? job.rowsPerView : 0) + b.firstRow) * kPrevBytes;
     s.argsOffset = (std::size_t(view) * job.argsPerView + b.firstArg + part) * kArgBytes;
     const Variant& v = variants_[(batchGpu - 1) / 8];
-    if (!v.clusters) return s;
+    if (!v.clusters || job.whole) return s;
     s.clustered = true;
     const int of = part < v.clusterParts.size() ? v.clusterParts[part] : -1;
     // plan_cuts makes them view by view, and within a view bucket by bucket.
@@ -1507,6 +1872,96 @@ void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewH
         mi.bmax = half;
         want_mesh_textures(assets, camera, viewHeightPx, mi, true);
     }
+}
+
+const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
+    static_assert(GpuRayScene::kRayLevels == kLevels);
+    if (!rayList_) rayList_ = std::make_unique<GpuRayScene>();
+    GpuRayScene& out = *rayList_;
+    const bool lensed = lens != nullptr;
+    const bool structure = listStructure_ != rayStructure_ || lensed != rayLensed_;
+    const bool content = listContent_ != rayContent_;
+    bool lensMoved = false;
+    if (lensed && rayLensed_)
+        lensMoved = lens->position.x != rayLens_.position.x || lens->position.y != rayLens_.position.y ||
+                    lens->position.z != rayLens_.position.z || lens->lodDistanceScale != rayLens_.lodDistanceScale ||
+                    lens->view.perspective != rayLens_.view.perspective || lens->view.fovY != rayLens_.view.fovY ||
+                    lens->view.halfHeight != rayLens_.view.halfHeight;
+    listStructure_ = rayStructure_;
+    listContent_ = rayContent_;
+    rayLensed_ = lensed;
+    if (lensed) rayLens_ = *lens;
+    // The records point into the slots: a place or a tint that changed is read from there, without another walk.
+    if (!structure && !(rayLods_ && (content || lensMoved))) {
+        if (content) out.version = ++listSerial_;
+        return out;
+    }
+
+    std::vector<MeshItem>& groups = out.groups;
+    std::vector<GpuRayRecord>& records = out.records;
+    groups.assign(variants_.size() * kLevels, {});
+    records.clear();
+    records.reserve(live_);
+    out.used.clear();
+    rayLods_ = false;
+    bool levels = false;
+    std::vector<char> named(groups.size(), 0);
+    const auto fill = [&](std::uint32_t variant, std::uint32_t level) {
+        MeshItem& mi = groups[variant * kLevels + level];
+        if (mi.mesh) return;
+        const Variant& v = variants_[variant];
+        mi.mr = v.mr.get();
+        mi.mesh = v.mesh[level];
+        mi.tex = v.tex;
+        mi.normalTex = v.normalTex;
+        mi.material = v.material;
+        mi.paramsHash = v.paramsHash;
+    };
+    for (Slot& slot : slots_) {
+        if (slot.entity.is_null()) continue;
+        ++rayWalked_;
+        const Variant& v = variants_[slot.variant];
+        std::uint32_t level = 0;
+        // The level the culling kernel draws (gpu_cull.glsl, gc_pick and its hysteresis): clusters win over `lods`.
+        if (lens && v.levels > 1 && !v.clusters) {
+            rayLods_ = true;
+            const bool bySize = v.mr->lodMode == LodMode::ScreenSize;
+            const float dist = length(slot.model.translation() - lens->position) * lens->lodDistanceScale;
+            float screen = 0.0f;
+            if (bySize) {
+                const float scale = std::max({length(Vec3{slot.model.m[0], slot.model.m[1], slot.model.m[2]}),
+                                              length(Vec3{slot.model.m[4], slot.model.m[5], slot.model.m[6]}),
+                                              length(Vec3{slot.model.m[8], slot.model.m[9], slot.model.m[10]})});
+                screen = lod_screen_size(length(v.mesh[0]->bmax - v.mesh[0]->bmin) * scale, dist, lens->view);
+            }
+            const auto pick = [&](float d, float size) {
+                std::uint32_t at = 0;
+                float best = bySize ? 3.0e38f : -1.0f;
+                for (std::uint32_t k = 1; k < v.levels; ++k) {
+                    const float t = v.threshold[k];
+                    if (bySize ? size < t && t <= best : t <= d && t >= best) {
+                        best = t;
+                        at = k;
+                    }
+                }
+                return at;
+            };
+            level = std::max(pick(dist, screen),
+                             std::min<std::uint32_t>(slot.rayLevel, pick(dist * 1.05f, screen * 0.95f)));
+        }
+        levels = levels || level != slot.rayLevel;
+        slot.rayLevel = std::uint8_t(level);
+        fill(slot.variant, 0);
+        fill(slot.variant, level);
+        const std::uint32_t group = slot.variant * kLevels + level;
+        named[group] = 1;
+        records.push_back({&slot.model, slot.mr, slot.entity, group});
+    }
+    for (std::uint32_t g = 0; g < named.size(); ++g)
+        if (named[g]) out.used.push_back(g);
+    // The camera alone moved and no record took another level: the list says what it said.
+    if (structure || content || levels) out.version = ++listSerial_;
+    return out;
 }
 
 bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b) {

@@ -955,8 +955,23 @@ void Renderer::Impl::plan_view_job(World& world, Frame& fr, ViewTarget& target, 
     }
 }
 
+// The passes of a probe's, a GI probe's or a probe volume's face.
+static bool is_capture_job(const std::string& pass) {
+    return pass.starts_with("probe:") || pass.starts_with("gi:") || pass.starts_with("pv:");
+}
+
+// ... whose draws may wait for another frame when the uniform memory runs short: not the passes whose picture is kept for
+// later frames, which a job that waits would leave half drawn for good.
+static bool is_capture_pass(const std::string& pass) {
+    if (!is_capture_job(pass)) return false;
+    const std::string_view name = std::string_view(pass).substr(pass.rfind('/') + 1);
+    return name != "sky-env" && name != "sky-view" && name != "light-cookies" && name != "light-functions" &&
+           name != "shadow-pages";
+}
+
 // Starts the frame graph of a frame: nothing declared, no job yet.
 void Renderer::Impl::begin_frame_graph(bool countPost) {
+    deferredCaptures.clear();
     if (!passHooksSet) {
         passHooksSet = true;
         // Every pass is a GPU timestamp pair while the GPU timer measures the frame (the profiler is on) and a zone of the
@@ -964,10 +979,16 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
         PassHooks hooks;
         hooks.begin = [this](const std::string& pass) {
             if (Profiler::on()) gpuTimer.begin_pass(pass);
+            if (gpu.has_device() && is_capture_pass(pass)) gpu.device().set_capture_uniforms(true);
         };
         hooks.end = [this](const std::string& pass, double cpuMs) {
             gpuTimer.end_pass();
             if (Profiler::on()) Profiler::get().add_zone(pass, cpuMs);
+            if (!gpu.has_device()) return;
+            gpu.device().set_capture_uniforms(false);
+            // Refused once, refused for the rest of the frame: this job and every capture after it wait.
+            if (gpu.device().capture_uniforms_ran_out() && is_capture_job(pass))
+                deferredCaptures.insert(pass.substr(0, pass.rfind('/')));
         };
         // Async compute (M77-P10d): a pass that declares a target the compute queue still holds (the prepass the depth pyramid
         // reads) makes the graphics queue wait for that work first. Without async compute nothing is ever pending: no hook.
@@ -2486,7 +2507,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
-        rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        // The path tracer is the reference: it traces the whole mesh.
+        rtScene.set_ray_detail(rayProxyShare, ptSettings.enabled, assets->import_limits());
+        rtScene.collect(opaque, blended, fr.cam.position, fr.linear, rayRecords);
         rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();
         stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
@@ -3616,16 +3639,40 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.depthZeroToOne = z01;
     cc.prevValid = ctx.postPlan.prevValid;
     cc.viewHeight = float(ctx.camPx.h);
+    if (ctx.fr.lodFollowMain && gpuCaptureLens) {
+        cc.position = gpuCaptureLens->position;
+        cc.perspective = gpuCaptureLens->perspective;
+        cc.fovY = gpuCaptureLens->fov;
+        cc.halfHeight = gpuCaptureLens->halfH;
+    }
     const Camera* camera = ctx.fr.cam.entity != kNullEntity ? ctx.world.get<Camera>(ctx.fr.cam.entity) : nullptr;
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
     const bool pyramid = ctx.hiz != nullptr;
+    // A probe's or a GI's capture (hundreds of them a frame may draw): culled by a pass of the frame's graph, in lists
+    // the captures share.
+    const bool capture = ctx.fr.lodFollowMain;
+    std::size_t later = 0;
     ctx.gpuJob = gpuRecords->cull(gpu, ctx.plan.name, cullViews, cc, frameSerial, postSerial, framePost,
-                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0);
+                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0, capture ? &later : nullptr);
     if (!ctx.gpuJob) return;
     ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
-    gpuRecords->append(shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    gpuRecords->append(*ctx.gpuJob, shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    if (capture) {
+        GraphPass p;
+        p.name = ctx.plan.name + "/gpu-cull";
+        p.sideEffect = true;
+        p.execute = [this, &ctx, gpuRecords, later](const PassContext&) {
+            EnvScope env(*this, ctx.env);
+            gpuRecords->run_later(gpu, later);
+        };
+        graph.add_pass(std::move(p));
+        stats.gpuInstances = int(gpuRecords->counts(*ctx.gpuJob).instances);  // their other counts are not read back
+        if (assets->texture_streaming())
+            gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
+        return;
+    }
     // The counts are the GPU's of a few frames ago (before the first ones arrive: every record).
     const render::GpuSceneCounts counted = gpuRecords->counts(*ctx.gpuJob);
     stats.gpuInstances = int(counted.instances);
@@ -4874,7 +4921,8 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     req.prepass = pp.prepass;
     req.gbufferAlbedo = pp.gbufferAlbedo;
     req.gbufferMaterial = pp.gbufferMaterial;
-    req.user0[0] = 0.02f;  // the shadow ray's offset along the normal, in metres and per metre of view depth
+    req.user0[0] =
+        ray_offset(0.02f);  // the shadow ray's offset along the normal, in metres and per metre of view depth
     req.user0[1] = 0.002f;
     req.user0[2] = 0.03f;  // it stops this short of the light (metres), at most this share of the way
     req.user0[3] = 0.25f;
@@ -8280,6 +8328,12 @@ render::GiChoice Renderer::Impl::gi_choice(const World& world) {
     return render::choose_global_illumination(asked, quality.gather, quality.ssgi, support);
 }
 
+bool Renderer::Impl::soft_traces(const World& world) {
+    const GlobalIllumination asked = world.settings().globalIllumination;
+    if (asked == GlobalIllumination::Gather) return gi_choice(world).technique == GlobalIllumination::Gather;
+    return asked == GlobalIllumination::None && world.settings().softwareRays != SoftwareRays::Off;
+}
+
 void Renderer::Impl::apply_gi_setting(const World& world, CameraInfo& ci) {
     if (world.settings().globalIllumination == GlobalIllumination::None || ci.studio) return;
     // Rays the hardware traces for every pixel win: the stack stays as the scene wrote it.
@@ -8320,8 +8374,8 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
                                                                : 0;
     ctx.softGather = 0;
     const GlobalIllumination asked = ctx.world.settings().globalIllumination;
-    const bool march = asked == GlobalIllumination::None && ctx.world.settings().softwareRays != SoftwareRays::Off;
-    if (!march && asked != GlobalIllumination::Gather && view == 0) return;
+    // "gather" where it is not drawn still comes this far: the warning below says what draws instead.
+    if (!soft_traces(ctx.world) && asked != GlobalIllumination::Gather && view == 0) return;
     if (!draws || !mesh3d_on() || !lighting3d_on() || plan.view || plan.gi || plan.eye >= 0 || fr.cam.studio ||
         !fr.wantWorld || !gpu.has_device())
         return;
@@ -8372,8 +8426,8 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
     const std::uint64_t sceneKey =
         std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
     softLastUsed = frameSerial;
-    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial,
-                          ctx.softGather > 0);
+    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial, ctx.softGather > 0,
+                          rayRecords);
     render::SoftFrame f;
     f.camera = ssao_camera(fr.cam);
     f.view = fr.cam.view;
@@ -9742,6 +9796,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[1] = toLight.y;
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         // user1: the tangent of the sun's angular radius (SceneSettings.skySunSize is its diameter in degrees) and the layout of the image.
         const float sunDeg = ctx.world.settings().skySunSize;
         const float sunDiameter = std::isfinite(sunDeg) ? std::clamp(sunDeg, 0.1f, 10.0f) : 0.53f;
@@ -9833,6 +9888,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = soft ? std::clamp(rtSettings.raysPerPixel, 1, 16) : 1;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         req.user1[1] = soft ? 1.0f : 0.0f;
         req.local = ctx.rtLocal.params;
         req.scene = &rtScene;
@@ -9946,6 +10002,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[1] = toLight.y;
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         req.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
         req.user1[2] = rtScene.stats().tintVolumes > 0 ? 1.0f : 0.0f;  // rays may start inside one
         if (ctx.rtLocal.traced) {
@@ -10050,7 +10107,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
         fill_rt_hit_request(*this, ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
         // user0: the mirror ray's offset along the normal in metres and per metre of view depth, the roughness cutoff, TMax.
-        req.user0[0] = 0.02f;
+        req.user0[0] = ray_offset(0.02f);
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
@@ -10178,7 +10235,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
         fill_rt_hit_request(*this, ctx, req);
-        req.user0[0] = 0.02f;
+        req.user0[0] = ray_offset(0.02f);
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
@@ -10234,7 +10291,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
         // user0: the ray's reach (the SSAO's radius, in metres), the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = aoS.radius;
-        req.user0[1] = 0.02f;
+        req.user0[1] = ray_offset(0.02f);
         req.user0[2] = 0.002f;
         req.user0[3] = 0.0f;
         req.scene = &rtScene;
@@ -10310,7 +10367,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         fill_rt_hit_request(*this, ctx, req);
         // user0: the rays' reach in metres, the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = 1000.0f;
-        req.user0[1] = 0.02f;
+        req.user0[1] = ray_offset(0.02f);
         req.user0[2] = 0.002f;
         req.user0[3] = 0.0f;
         // The tail of a hit: the ready realtime GI grids the lit pass reads (their records are the kernel's rows), and the atlas they live in. The atlas is asked

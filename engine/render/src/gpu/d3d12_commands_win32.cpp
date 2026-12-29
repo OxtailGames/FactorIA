@@ -860,6 +860,10 @@ void D3d12CommandList::set_uniforms(int slot, Range data) {
         fail("set_uniforms", error);
         return;
     }
+    if (!device_.take_uniforms(size, !pipeline_->compute)) {
+        drawsFailed_ = true;  // the frame's uniform memory is used up (counted by the device)
+        return;
+    }
     const UploadAlloc a = device_.upload(std::size_t(align_up(size, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)),
                                          D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT, this);
     if (!a.ok()) {

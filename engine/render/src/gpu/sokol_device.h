@@ -157,6 +157,8 @@ private:
     // bindings the dispatch needs were refused (a TLAS missing or not built: the dispatch is skipped, the error logged).
     [[maybe_unused]] const MetalAccelSlots* accelSlots_ = nullptr;
     [[maybe_unused]] bool accelSkip_ = false;
+    // A uniform block of this pipeline did not fit in the frame (Device::take_uniforms): nothing is drawn or dispatched.
+    bool uniformsRefused_ = false;
     // M125: the pipeline set now reads the texture table (Metal), and use_texture_table has bound it since.
     [[maybe_unused]] bool tableWanted_ = false;
     [[maybe_unused]] bool tableBound_ = false;

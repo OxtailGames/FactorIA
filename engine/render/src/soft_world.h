@@ -112,7 +112,10 @@ public:
 
     // A frame: begin, add_* for everything that is there (what is not added again is taken out), set_lights, compose.
     void begin(const DVec3& origin, Vec3 eye);
-    void add(const Source& s);
+    // False: it is not in the world (over kMaxInstances, counted in instancesLost, or a transform that is no place).
+    bool add(const Source& s);
+    int lost() const { return lost_; }      // of this frame so far
+    void count_lost(int n) { lost_ += n; }  // sources a caller knows are over the cap without asking again
     void add_ground(const Ground& g, Vec3 albedo);
     // Takes any number of lights: over kMaxLights those that matter most where the camera is stay, in the order of their
     // ids whatever order they came in.

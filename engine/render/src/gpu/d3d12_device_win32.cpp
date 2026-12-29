@@ -1559,6 +1559,7 @@ void D3d12Device::commit() {
         ended.values[std::size_t(QueueKind::Transfer)] = side_[1].value;
         frameFences_.push_back(ended);
         ring_.end_frame(frame_);
+        reset_uniform_frame();
         ++frame_;
         // The frame that starts now reuses the slot (descriptor segment, ring room) of frame_ - framesInFlight_.
         if (frame_ >= std::uint64_t(framesInFlight_)) {

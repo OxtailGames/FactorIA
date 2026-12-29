@@ -224,6 +224,7 @@ void Renderer::Impl::gi_plan(World& world, bool atlasRemade) {
             }
             // Insured: the rays already took the pick (gr.last, gr.serial); gi_finish gives the probe its order when they did not run.
             const bool first = g.rtInsured ? firsts[pk] != 0 : gr.last[std::size_t(probe)] == 0;
+            const std::uint64_t prevLast = gr.last[std::size_t(probe)];
             if (!g.rtInsured) gr.last[std::size_t(probe)] = ++gr.serial;
             const Vec3 position = gi_probe_position(gr.layout, probe);
             for (int face = 0; face < 6; ++face) {
@@ -247,6 +248,7 @@ void Renderer::Impl::gi_plan(World& world, bool atlasRemade) {
                 job.distIndex = index;
                 job.last = face == 5;
                 job.first = first;
+                job.prevLast = prevLast;
                 job.insurance = g.rtInsured;
                 job.picture = pictures[std::size_t(face)]->view;
                 g.jobs.push_back(job);
@@ -482,6 +484,13 @@ void Renderer::Impl::gi_finish() {
             }
         }
         if (skipping && skipped == job.grid) continue;
+        // The frame's uniform memory ran out: the faces after the first that waits wait too, so the sixth tells.
+        if (capture_deferred("gi:", job.distIndex)) {
+            if (!job.last) continue;
+            if (!job.insurance) gr.last[std::size_t(job.probe)] = job.prevLast;  // picked again
+            ++stats.capturesDeferred;
+            continue;
+        }
         const bool drawn = i < g.plans.size() && g.plans[i].drawn;
         ps.gpu.face_gi(gpu, kGiScratchSlot, job.face, job.picture,
                        drawn ? ps.gpu.dist_view(job.distIndex) : gpu::View{}, gr.layout.maxDistance, &calls);

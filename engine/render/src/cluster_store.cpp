@@ -82,7 +82,8 @@ struct ClusterStore::Entry {
     std::vector<std::uint64_t> wantTick;
     bool damaged = false;              // a page could not be read: the model stays with what it has
     std::vector<std::uint32_t> dirty;  // words of the tables that changed and are not on the GPU yet
-    // The cluster file in the project's cache, and its time when it was asked for (-1: it was not there).
+    // The cluster file the load went to and its time as it was read (-1: it was not there): the one beside the model
+    // when there is one, else the project's cache.
     std::string file;
     std::int64_t fileTime = -1;
     bool watched = false;                   // no model came of the file: asked again when it changes
@@ -600,6 +601,29 @@ bool ClusterStore::busy() const {
     return loading();
 }
 
+bool may_have_clusters(const MeshAsset& mesh) {
+    if (mesh.placeholder) return false;
+    const std::string& key = mesh.key;
+    const std::string extension = to_lower(fs::extension(key));
+    if ((extension != ".glb" && extension != ".gltf") || key.find('#') != std::string::npos) return false;
+    const Json entry = assets::entry(key);
+    std::string warning;
+    const clusters::Mode mode = entry.is_object() && entry.contains("import")
+                                    ? clusters::mode_of(entry.at("import"), &warning)
+                                    : clusters::Mode::Auto;
+    if (mode == clusters::Mode::Off) return false;
+    std::uint64_t triangles = 0;
+    for (const SubMesh& p : mesh.parts) triangles += std::uint64_t(std::max(p.indexCount, 0)) / 3;
+    // A small model has no file unless its import setting asks for one: nothing to read, nothing to say.
+    if (mode == clusters::Mode::Auto && triangles < clusters::kAutoTriangles &&
+        !fs::exists(key + clusters::kClusterExtension) && !fs::exists(clusters::cache_path(key)))
+        return false;
+    // A package holds the file beside its model or none at all, and a phone or a browser cannot rebuild one: the model is
+    // drawn whole, without reading and analysing it for a message nobody can act on there.
+    if ((fs::pack_mounted() || !can_import()) && !fs::exists(key + clusters::kClusterExtension)) return false;
+    return true;
+}
+
 std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset& mesh, const ImportLimits& limits) {
     (void)gpu;
     if (mesh.placeholder) return nullptr;
@@ -619,51 +643,38 @@ std::shared_ptr<const ClusterModel> ClusterStore::find(Gpu& gpu, const MeshAsset
     e.boundsMax = mesh.bmax;
     for (const SubMesh& p : mesh.parts) e.materials.push_back(p.gltfMaterial);
 
+    if (!may_have_clusters(mesh)) return nullptr;
     const std::string& key = mesh.key;
-    const std::string extension = to_lower(fs::extension(key));
-    if ((extension != ".glb" && extension != ".gltf") || key.find('#') != std::string::npos) return nullptr;
-    const Json entry = assets::entry(key);
-    std::string warning;
-    const clusters::Mode mode = entry.is_object() && entry.contains("import")
-                                    ? clusters::mode_of(entry.at("import"), &warning)
-                                    : clusters::Mode::Auto;
-    if (mode == clusters::Mode::Off) return nullptr;
-    std::uint64_t triangles = 0;
-    for (const SubMesh& p : mesh.parts) triangles += std::uint64_t(std::max(p.indexCount, 0)) / 3;
-    // A small model has no file unless its import setting asks for one: nothing to read, nothing to say.
-    if (mode == clusters::Mode::Auto && triangles < clusters::kAutoTriangles &&
-        !fs::exists(key + clusters::kClusterExtension) && !fs::exists(clusters::cache_path(key)))
-        return nullptr;
-    // A package holds the file beside its model or none at all, and a phone or a browser cannot rebuild one: the model is
-    // drawn whole, without reading and analysing it for a message nobody can act on there.
-    if ((fs::pack_mounted() || !can_import()) && !fs::exists(key + clusters::kClusterExtension)) return nullptr;
-    e.file = clusters::cache_path(key);
-    e.fileTime = fs::modified_time(e.file);
     e.state = Entry::State::Loading;
     e.loaded = std::make_shared<Loaded>();
-    e.handle = jobs::submit("mesh-clusters", [out = e.loaded, key, limits, budget = budget_] {
-        out->tables = load_cluster_tables(key, limits);
-        ClusterTables& t = out->tables;
-        if (!t.why.empty()) return;
-        // Only the tables and the root pages have to fit at once.
-        std::uint64_t least = t.words.size();
-        for (std::uint32_t p = 0; p < t.residentPages && p < t.pages.size(); ++p)
-            for (const std::uint32_t n : t.pages[p].subWords) least += n;
-        if (least * 4 > budget) {
-            out->tooBig = least * 4;
-            return;
-        }
-        out->pages.resize(t.pages.size());
-        for (std::uint32_t p = 0; p < t.residentPages && p < t.pages.size(); ++p) {
-            std::string why;
-            out->pages[p] = load_cluster_page(t, p, why);
-            if (!why.empty()) {
-                t.why = std::move(why);
-                t.fix = clusters::kImportAgain;
-                return;
-            }
-        }
-    });
+    e.handle = jobs::submit("mesh-clusters",
+                            [out = e.loaded, key, limits, budget = budget_, cached = clusters::cache_path(key)] {
+                                out->tables = load_cluster_tables(key, limits);
+                                ClusterTables& t = out->tables;
+                                if (t.file.empty()) {  // none could be made: the cache is where one would come
+                                    t.file = cached;
+                                    t.fileTime = fs::modified_time(cached);
+                                }
+                                if (!t.why.empty()) return;
+                                // Only the tables and the root pages have to fit at once.
+                                std::uint64_t least = t.words.size();
+                                for (std::uint32_t p = 0; p < t.residentPages && p < t.pages.size(); ++p)
+                                    for (const std::uint32_t n : t.pages[p].subWords) least += n;
+                                if (least * 4 > budget) {
+                                    out->tooBig = least * 4;
+                                    return;
+                                }
+                                out->pages.resize(t.pages.size());
+                                for (std::uint32_t p = 0; p < t.residentPages && p < t.pages.size(); ++p) {
+                                    std::string why;
+                                    out->pages[p] = load_cluster_page(t, p, why);
+                                    if (!why.empty()) {
+                                        t.why = std::move(why);
+                                        t.fix = clusters::kImportAgain;
+                                        return;
+                                    }
+                                }
+                            });
     return nullptr;
 }
 
@@ -1069,6 +1080,8 @@ void ClusterStore::update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy
         if (e.state == Entry::State::Loading && e.handle.done()) {
             e.state = Entry::State::None;
             const ClusterTables& t = e.loaded->tables;
+            e.file = t.file;
+            e.fileTime = t.fileTime;
             std::string why = t.why, fix = t.fix;
             if (why.empty() && !t.words.empty()) {
                 // The file is of the mesh that is drawn: the same box, the same materials.

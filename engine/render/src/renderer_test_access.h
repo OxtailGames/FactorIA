@@ -4,6 +4,7 @@
 // RendererTestAccess, the one friend of Renderer, so Impl stays closed. RendererTestAccess is defined in renderer.cpp.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -131,6 +132,13 @@ struct RendererTestAccess {
     static render::Ssgi* ssgi(Renderer& r);
     // M126.4: the software rays (soft_rays.h); null before init.
     static render::SoftRays* soft_rays(Renderer& r);
+    // M129.4b2: the records of the GPU scene the rays of the frame being drawn are given (renderer_gpu_scene.h); how
+    // many are held now, which between frames is none.
+    static std::size_t ray_records(Renderer& r);
+    // Records read so far to make the list of them, the ray tracing scene and the software rays' world, one by one.
+    static std::array<std::uint64_t, 3> ray_walks(Renderer& r);
+    // The entities whose matrix of the frame before is kept for motion vectors.
+    static std::size_t motion_histories(Renderer& r);
     // M75.4b: the rebases the renderer followed, whether it is registered as an origin observer of `world`, and the
     // rebases its 2D GI fields followed.
     static std::uint64_t origin_shifts(Renderer& r);

@@ -898,12 +898,19 @@ struct Renderer::Impl {
     PathTraceState ptState;
     bool rtWarnedPathTrace = false;  // the one-time message of the kernel
     RtScene rtScene;
+    float rayProxyShare = 1.0f;  // set_mesh_clusters: of a clustered model's triangles, for rtScene (1: all of them)
+    // A ray that leaves a drawn surface starts `base` metres off it, and farther when the scene traces coarse cuts of
+    // clustered models that may lie that far from what is drawn (kRayProxyMaxWorldError at most, which no traced cut passes).
+    float ray_offset(float base) const { return std::max(base, rtScene.stats().proxyError); }
     RtCustomMaterials rtCustom;  // the surface() passes of custom materials at ray hits (rt_custom_passes.h)
     // The grid of lights in world space (light_grid_scene.h, renderer_light_grid.cpp): what a traced hit asks for its lights.
     // Filled by the job whose meshes are the ray tracing scene's, from every Light of the world and the meshes that glow.
     render::LightGridScene lightGrid;
     void collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
                             const std::vector<MeshItem>& blended);
+    // The records of the GPU scene of this frame, for the structures rays walk (empty on the CPU path, whose lists hold
+    // every mesh, and while nothing traces).
+    const render::GpuRayScene* rayRecords = nullptr;  // of this frame, when rays are given the GPU scene
     // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
     struct GridAtlasUse {
         std::size_t light = 0;  // of lightGrid.input.lights
@@ -1494,10 +1501,17 @@ struct Renderer::Impl {
     // The 3D world of the frame, gathered once by render() (capture_world: scoped to its subject) before any job and read by the
     // gather_meshes of every camera, render target and CameraView.
     RenderScene renderScene;
+    // Ends what points into the world and the assets after the jobs that read them: the meshes of the frame or of the
+    // capture, and the records the rays were given.
+    void reset_render_scene() {
+        renderScene.reset();
+        rayRecords = nullptr;
+    }
     // factoria.json "render.gpuDriven" (renderer_gpu_scene.h).
     bool gpuDriven = false;
     bool gpuDrivenPool = false;  // set_gpu_driven turned the geometry pool on, so turning it off is its to do
     render::GpuScene gpuScene;
+    std::optional<CameraInfo> gpuCaptureLens;  // the first main camera of the frame
     // The visibility buffer of the mesh clusters (renderer_visbuf.h): the parts of a camera's picture that it draws.
     struct VisDraw {
         const MeshBatch* batch;
@@ -1650,7 +1664,15 @@ struct Renderer::Impl {
         testGpuFrames;  // GPU frame times a test injected; poll_gpu_frames hands them out as the timer's
     void
     poll_gpu_frames();  // reads the timer's answers into gpuFrames and, while the dynamic resolution asks, gpuFrameMs
-    bool passHooksSet = false;      // begin_frame_graph() gave the graph its pass hooks
+    bool passHooksSet = false;  // begin_frame_graph() gave the graph its pass hooks
+    // The capture jobs of this frame's graph ("probe:3", "gi:12", "pv:0") that found no uniform memory left
+    // (gpu::Device::capture_uniforms_ran_out): nothing of them is used, and they are captured in a later frame.
+    std::set<std::string> deferredCaptures;
+    int capturesStarved = 0;  // frames in a row in which every capture waited
+    bool uniformsWarned = false;
+    bool capture_deferred(const char* kind, int index) const {
+        return !deferredCaptures.empty() && deferredCaptures.count(kind + std::to_string(index)) > 0;
+    }
     bool graphFromCapture = false;  // the graph holds the last capture_world's frame, not the last render()'s
     std::unordered_map<std::uint64_t, JobImage> jobImages;
     // The targets the jobs of the frame share, one resource each (imported when the first job that uses it is declared).
@@ -1764,6 +1786,9 @@ struct Renderer::Impl {
     // SceneSettings.globalIllumination (gi_choice.h): what this machine draws of it, and the post stack of a camera made
     // to agree with it ("screen" switches the screen-space GI on; "probes" and "gather" off).
     render::GiChoice gi_choice(const World& world);
+    // Whether a camera of this world is drawn with the software rays (soft_plan traces for it, and the records of the GPU
+    // scene are made for them): the march, or the gather where this machine draws it.
+    bool soft_traces(const World& world);
     void apply_gi_setting(const World& world, CameraInfo& ci);
     // The software rays (soft_rays.h): what a camera asks of the prepass, the passes it declares, and their end of the frame.
     void soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws);

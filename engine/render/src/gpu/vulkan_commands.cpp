@@ -1114,6 +1114,10 @@ void VulkanCommandList::set_uniforms(int slot, Range data) {
         fail("set_uniforms", error);
         return;
     }
+    if (!device_.take_uniforms(size, !pipeline_->compute)) {
+        drawsFailed_ = true;  // the frame's uniform memory is used up (counted by the device)
+        return;
+    }
     // The block's room in the upload ring, at the dynamic offset alignment (16 to 256 bytes).
     const VkDeviceSize align =
         std::min<VkDeviceSize>(std::max<VkDeviceSize>(device_.props_.limits.minUniformBufferOffsetAlignment, 16), 256);

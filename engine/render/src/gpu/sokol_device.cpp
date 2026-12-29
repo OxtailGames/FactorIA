@@ -1066,6 +1066,7 @@ TargetFormat pipeline_format(sg_pipeline pip, int* colorCount) {
 
 void SokolCommandList::begin_pass(const PassDesc& pass) {
     device_.check_thread("CommandList::begin_pass");
+    uniformsRefused_ = false;
 #ifndef NDEBUG
     // PassDesc::format is the key of the pass's pipelines: it must say what the attachments are (RecordingDevice
     // reports the same mismatch in errors()).
@@ -1189,6 +1190,7 @@ Result<void> SokolCommandList::end_native(std::span<const NativeUse> leftIn) {
 
 void SokolCommandList::set_pipeline(Pipeline pipeline) {
     device_.check_thread("CommandList::set_pipeline");
+    uniformsRefused_ = false;
 #ifndef NDEBUG
     // A pipeline applied in a render pass must have the pass's colour formats, depth format and sample count. GL and
     // D3D11 validation reject a mismatch; Metal accepts it and draws wrong, so check here, where every draw passes.
@@ -1263,6 +1265,10 @@ void SokolCommandList::set_bindings(const Bindings& bindings) {
 
 void SokolCommandList::set_uniforms(int slot, Range data) {
     device_.check_thread("CommandList::set_uniforms");
+    if (!device_.take_uniforms(data.size, sg_query_pass_state() == SG_PASSSTATE_RENDER)) {
+        uniformsRefused_ = true;
+        return;
+    }
     const sg_range r = to_sg(data);
     sg_apply_uniforms(slot, &r);
 }
@@ -1287,16 +1293,19 @@ void SokolCommandList::set_full_rate(bool) {}
 
 void SokolCommandList::draw(int base, int count, int instances) {
     device_.check_thread("CommandList::draw");
+    if (uniformsRefused_) return;
     sg_draw(base, count, instances);
 }
 
 void SokolCommandList::draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) {
     device_.check_thread("CommandList::draw_ex");
+    if (uniformsRefused_) return;
     sg_draw_ex(base, count, instances, baseVertex, baseInstance);
 }
 
 void SokolCommandList::dispatch(int x, int y, int z) {
     device_.check_thread("CommandList::dispatch");
+    if (uniformsRefused_) return;
 #if defined(SOKOL_METAL)
     if (accelSkip_) return;  // set_bindings refused the acceleration structures and said why
     if (tableWanted_ && !tableBound_) {
@@ -1344,7 +1353,7 @@ bool SokolCommandList::indirect_ready(Buffer args, std::size_t offset, int drawC
 
 void SokolCommandList::draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) {
     device_.check_thread("CommandList::draw_indexed_indirect");
-    if (!indirect_ready(args, offset, drawCount, stride) || drawCount == 0) return;
+    if (uniformsRefused_ || !indirect_ready(args, offset, drawCount, stride) || drawCount == 0) return;
 #if defined(SOKOL_METAL)
     metal_draw_indexed_indirect(args, offset, drawCount, stride, bindings_.indexBuffer, Pipeline{pipelineId_});
 #elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
@@ -1382,6 +1391,7 @@ bool SokolCommandList::dispatch_indirect_ready(Buffer args, std::size_t offset) 
 
 void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
     device_.check_thread("CommandList::dispatch_indirect");
+    if (uniformsRefused_) return;
 #if defined(SOKOL_METAL)
     if (accelSkip_ || (tableWanted_ && !tableBound_)) return;  // as dispatch(), which says why
     // sokol_gfx has no indirect dispatch: encoded on its open compute encoder, after its pipeline and bindings.
@@ -1590,6 +1600,9 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     limits_.maxStorageBuffersFragment = native_gl_fragment_storage_blocks();
     limits_.maxStorageBufferRange = native_gl_storage_block_size();
     if (features_.drawIndirect) limits_.maxDrawIndirectCount = kMaxDrawIndirectCount;
+#if defined(SOKOL_METAL) || defined(SOKOL_WGPU)
+    limits_.uniformBytesPerFrame = std::uint64_t(sg_query_desc().uniform_buffer_size);
+#endif
 #if defined(SOKOL_METAL)
     // Metal ray tracing (gpu/metal_accel.h): on when this GPU and this OS can trace, else the reason is kept for
     // ray_tracing_status and the refusals. rayTracingPipeline stays false (inline ray query only).
@@ -1648,7 +1661,11 @@ SokolDevice::~SokolDevice() {
     if (ownsContext_) sg_shutdown();
 }
 
-void SokolDevice::count_commit(void* self) { ++static_cast<SokolDevice*>(self)->frames_; }
+void SokolDevice::count_commit(void* self) {
+    SokolDevice& device = *static_cast<SokolDevice*>(self);
+    ++device.frames_;
+    device.reset_uniform_frame();  // sokol starts its uniform buffer of the next frame
+}
 
 void SokolDevice::check_thread(const char* what) const {
     // One thread-id compare per call (no lock, no allocation unless it fails).
@@ -2167,6 +2184,7 @@ void SokolDevice::commit() {
     check_thread("Device::commit");
     FA_ASSERT(!listOpen_, "gpu::SokolDevice::commit: submit() the command list before commit()");
     sg_commit();
+    reset_uniform_frame();
 }
 
 bool SokolDevice::add_commit_listener(void (*func)(void* user), void* user) {

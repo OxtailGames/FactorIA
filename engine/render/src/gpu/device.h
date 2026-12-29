@@ -425,6 +425,28 @@ public:
     virtual ResourceState state(Shader shader) const = 0;
     virtual ResourceState state(Pipeline pipeline) const = 0;
 
+    // ---- the uniform memory of a frame -----------------------------------------------------------------------------
+    // Every backend counts the uniform blocks set since the last commit(), each rounded up to 256 bytes, so a frame
+    // counts the same everywhere. A block that would not fit (Limits::uniformBytesPerFrame, or a smaller budget) is
+    // refused: set_uniforms does nothing, and neither do the draws and dispatches of the list until the next
+    // set_pipeline, instead of the assertion sokol would fail.
+    // Tests: a capacity of their own, the smaller of the two counting (0: the backend's).
+    void set_uniform_budget(std::uint64_t bytes) { uniformBudget_ = bytes; }
+    std::uint64_t uniform_bytes() const { return uniformUsed_.load(std::memory_order_relaxed); }
+    // Around a pass of a capture that can wait for another frame: its draws stop short of the capacity, which leaves
+    // room for what is drawn after it, and capture_uniforms_ran_out() is true from the first block refused to the
+    // commit(), so that no later capture starts (none of its blocks is taken either).
+    void set_capture_uniforms(bool capture) { captureUniforms_ = capture; }
+    bool capture_uniforms_ran_out() const { return captureRanOut_.load(std::memory_order_relaxed); }
+    // The blocks refused outside captures since the device started: draws that are lost.
+    std::uint64_t uniform_drops() const { return uniformDrops_.load(std::memory_order_relaxed); }
+    // What the backends' set_uniforms asks: false, and the block must not be set.
+    bool take_uniforms(std::size_t size, bool renderPass);
+    void reset_uniform_frame() {
+        uniformUsed_.store(0, std::memory_order_relaxed);
+        captureRanOut_.store(false, std::memory_order_relaxed);
+    }
+
     // ---- the frame -------------------------------------------------------------------------------------------------
     // A command list for this frame, owned by the device and valid until submit(). The sokol backends return their one
     // immediate list (its commands run as they are recorded); D3D12/Vulkan return a new one per call.
@@ -682,6 +704,9 @@ private:
     static std::uint64_t next_generation();
     const std::uint64_t generation_ = next_generation();
     std::atomic<std::uint64_t> issued_[kQueueKinds]{};
+    std::uint64_t uniformBudget_ = 0;
+    std::atomic<std::uint64_t> uniformUsed_{0}, uniformDrops_{0};
+    std::atomic<bool> captureUniforms_{false}, captureRanOut_{false};
 };
 
 // Makes the device of `backend`:

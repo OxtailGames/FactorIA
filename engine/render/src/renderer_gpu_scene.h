@@ -12,12 +12,15 @@
 #include <unordered_map>
 #include <vector>
 
+#include "fa/scene/lod.h"
 #include "fa/core/import_limits.h"
 #include "fa/core/math.h"
+#include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 #include "gpu/device.h"
 #include "mesh_batch.h"
+#include "probe_select.h"
 #include "renderer_clusters.h"
 
 namespace fa::render {
@@ -26,10 +29,60 @@ class Gpu;
 class Assets;
 struct SceneMesh;
 struct ClusterModel;
+struct GpuRayScene;
 
 // Whether `a` and `b` draw the same but for MeshRenderer.tint, which is a value of each instance. A test walks the
 // reflected fields, so a field added to MeshRenderer and not compared here fails it.
 bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b);
+
+// Why a mesh is drawn on the CPU path while render.gpuDriven is on: what the record does not hold (render.stats,
+// gpuDriven.cpu, counts the meshes of the last build by these).
+enum class GpuStay : std::uint8_t {
+    None,
+    Blended,
+    Subsurface,
+    Animated,
+    Sprite,
+    Voxel,
+    Flash,
+    Lightmap,
+    BakedLight,
+    VirtualTexture,
+    LiveTexture,
+    LodGroup,
+    CaptureTags,
+    Material,
+    PerPart,
+    Instances,
+    Lods,
+    VertexData,
+    Streaming,
+    Ground,
+    ShellsOrCrowd,
+    Generated,
+    Full,
+    Count
+};
+const char* gpu_stay_name(GpuStay why);
+
+// What the rest of a frame needs of a mesh, gathered by RenderScene::build: a mesh a record cannot give it stays on the
+// CPU path.
+struct GpuNeeds {
+    const std::vector<ProbeVolume>* probeVolumes = nullptr;  // the reflection probes a mesh picks from
+    std::vector<CameraMask> captureMasks;                    // showTags / hideTags of what captures the scene
+    std::string maskKey;                                     // their tags, to tell a change of them
+    std::uint64_t lightmaps = 0;                             // the serial of the lightmap set asked about (0: none)
+    bool bakedProbes = false;                                // it has light probes: they are read at each mesh
+    bool volumesOnGpu = false;                               // ProbeVolumes light the pixels
+    bool lodGroups = false;                                  // the world has LodGroups
+};
+
+// The motion history of a mesh that changes path: what Renderer::Impl::PrevModel holds of a mesh of the CPU path.
+struct GpuHistory {
+    Entity entity;
+    Mat4 prev, cur;          // the models of the history steps `step - 1` and `step`
+    std::uint64_t step = 0;  // the postSerial they are of
+};
 
 // Counted by the GPU and read back a few frames later; what was recorded this frame otherwise.
 struct GpuSceneCounts {
@@ -61,6 +114,13 @@ struct GpuCullCamera {
     bool prevValid = false;   // the previous matrices of the records are good (no camera cut)
     float viewHeight = 1.0f;  // of the picture, in pixels
     float nearPlane = 0.1f;
+};
+
+// The camera whose levels of detail the structures rays walk hold.
+struct GpuRayLens {
+    Vec3 position;
+    float lodDistanceScale = 1.0f;
+    LodView view;
 };
 
 // What the vertex stage of a draw of mesh clusters reads (mesh_cluster.glsl); it has no vertex buffers.
@@ -112,6 +172,8 @@ public:
     // not been read back, pages the views ask for that can still be served. `frameSerial`: the renderer's next frame.
     bool clusters_pending(std::uint64_t frameSerial) const;
     void wait_clusters_loaded() const;
+    // The staging buffers it holds (tests): what a frame's uploads go through.
+    std::size_t staging_buffers() const;
     // A capture: between these two the pages of the cluster files do not stream by themselves; complete_clusters() loads
     // what the last picture asked for, waiting for the GPU and the disk, and returns how many pages that was (the picture
     // is drawn again while it is not 0). Outside frames.
@@ -140,9 +202,15 @@ public:
     bool empty() const { return live_ == 0; }
     std::uint32_t instances() const { return live_; }
 
+    // After the build of the frame: every record, for the ray tracing instances and the software rays' world. `lens`: its
+    // levels of detail, picked as the culling shader picks them; null: level 0. The list is kept: the records are walked
+    // only when one came, went or changed its group, or when levels may be picked anew.
+    const GpuRayScene& ray_records(const GpuRayLens* lens);
+    std::uint64_t ray_records_walked() const { return rayWalked_; }  // by every walk so far (tests)
+
     // ---- called by RenderScene::build of the whole world, in this order ----
     // Checks the assets behind every record. `linear`: the scene's colour space (the tint of a record is in it).
-    void begin_build(Gpu& gpu, Assets& assets, bool linear);
+    void begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs);
     // True: the entity has a record and the caller gathers no SceneMesh for it, whether it is shown or not.
     bool take(Entity e, const MeshRenderer& mr);
     // Compares the taken ones with their records: a hidden one loses its record, one that no longer fits also goes back
@@ -150,14 +218,35 @@ public:
     void check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes);
     // Moves the eligible SceneMeshes (resolved) into records and drops the records nobody took.
     void adopt(World& world, std::vector<SceneMesh>& meshes);
+    // The records that went back to the CPU path in the last build, with their history.
+    const std::vector<GpuHistory>& left() const { return left_; }
+    // Every record's history, for a reset() while the meshes live on.
+    const std::vector<GpuHistory>& hand_over();
+    // The entities the last build made a record of that had none.
+    const std::vector<Entity>& joined() const { return joined_; }
+    // A mesh that just became a record was drawn at `last` by the CPU path in the frame before.
+    void inherit(Entity e, const Mat4& last);
+    // Tests: the records the last build judged again through the scene build.
+    std::uint32_t rejudged() const { return rejudged_; }
+    // The serial of the lightmap set the last build asked about (0: none).
+    std::uint64_t lightmaps_asked() const { return needs_.lightmaps; }
+    // The meshes of the last build left on the CPU path, by why.
+    const std::array<int, std::size_t(GpuStay::Count)>& stayed() const { return stayed_; }
+    // The reflection probes of an entity's record (none without a record): what a mesh of the CPU path would hold.
+    ProbePick record_probes(Entity e) const;
 
     // ---- called by a camera's job ----
     // Writes the changed records (once a frame) and dispatches the culling for `views`; null when there is nothing to
     // draw or a buffer cannot be made.
     // With `depthW` and `depthH` (the camera's depth prepass, in pixels) the camera is also culled by what it draws: this
     // lists what it saw the frame before, and occlude() makes the other two lists once that is in the depth image.
+    // `later` (a probe's or a GI's capture: hundreds a frame may draw): the captures of one number of views share their
+    // lists, so nothing is dispatched here; run_later(*later), in the frame's graph before the capture draws, does it.
+    // Clustered meshes are drawn whole there.
     Job* cull(Gpu& gpu, const std::string& job, const std::vector<GpuCullView>& views, const GpuCullCamera& camera,
-              std::uint64_t frameSerial, std::uint64_t postSerial, bool gameFrame, int depthW = 0, int depthH = 0);
+              std::uint64_t frameSerial, std::uint64_t postSerial, bool gameFrame, int depthW = 0, int depthH = 0,
+              std::size_t* later = nullptr);
+    void run_later(Gpu& gpu, std::size_t ticket);
     bool occluding(const Job& job) const;
     // The culling view of what the main pass draws, and of what the prepass draws after occlude(). 0 without the pyramid.
     std::uint32_t main_view(const Job& job) const;
@@ -169,7 +258,7 @@ public:
     bool without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     // Appends one representative item and one batch per bucket to the camera's opaque lists. `shadowViews`: for each
     // view of GpuCullView after the camera, the index of the job's shadow view.
-    void append(const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
+    void append(const Job& job, const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
                 std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const;
     // The draw of part `part` of the batch with MeshBatch::gpu = `batchGpu`, for culling view `view` (0 = camera).
     GpuDrawSlice slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const;
@@ -181,6 +270,7 @@ public:
     GpuSceneCounts counts(const Job& job) const;
 
 private:
+    bool stage_pending(Gpu& gpu, std::size_t first);
     std::uint32_t listCap_ = 0;  // 0: the passes' own
     struct Variant {
         bool live = false;
@@ -196,6 +286,8 @@ private:
         MaterialAsset* material = nullptr;
         int materialGeneration = 0;
         std::size_t paramsHash = 0, colorsHash = 0;
+        ProbePick refl;  // every record of a variant picks the same reflection probes
+        std::uint64_t probeKey = 0;
         std::uint32_t users[2]{};  // records, by winding (1 = mirrored)
         // render.meshClusters: drawn as clusters when set (only the level 0 mesh is then used, whatever its lods say).
         bool clusterCapable = false;
@@ -208,6 +300,7 @@ private:
         const MeshRenderer* mr = nullptr;  // of this build
         std::uint32_t variant = 0;
         std::uint32_t generation = 0;
+        std::uint8_t rayLevel = 0;  // of ray_records, for its hysteresis
         std::uint64_t seen = 0;
         std::uint64_t movedAt = 0;  // the history step in which it last moved
         Mat4 model, committed, prev;
@@ -217,18 +310,24 @@ private:
         bool casts = false, receives = false;
         bool changed = false;  // in changed_
         bool dirty = false;    // in dirty_
+        // Of this build: its mesh is among the SceneMeshes again, and adopt() keeps the record or lets it go.
+        bool lifted = false;
     };
     struct Bucket {  // one level of one variant and winding, at variant * 8 + mirrored * 4 + level
         std::uint32_t firstRow = 0, firstArg = 0, parts = 0, capacity = 0;
     };
 
+    void find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne);
     void release(std::uint32_t s);
+    void drop_variant(std::uint32_t index);  // no record uses it
+    void lift(std::uint32_t s);
     void touch(std::uint32_t s);  // dirty
     // Asks for what the cuts of `job` wrote and takes what an earlier frame's did.
     void read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView);
     void place(Slot& slot, const Mat4& model);
     std::uint32_t variant_for(const SceneMesh& sm);
-    bool eligible(const SceneMesh& sm) const;
+    GpuStay stays(const World& world, const SceneMesh& sm);
+    bool paged(const TextureAsset* texture);  // a virtual texture
     void layout();
     void step_history(std::uint64_t postSerial);
     void give_up();  // a buffer failed: warns once
@@ -246,8 +345,18 @@ private:
 
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_, slotOf_, held_, changed_, moved_, dirty_;
+    std::vector<std::uint32_t> lifted_;
     std::vector<std::uint8_t> verdict_;
-    std::vector<Mat4> models_;  // of check(): kept, so a still scene allocates nothing
+    std::vector<GpuHistory> left_;
+    std::vector<Entity> joined_;
+    GpuNeeds needs_;
+    std::uint64_t needsKey_ = 0, probesKey_ = 0;
+    bool rejudgeAll_ = false;  // of this build: what the records were judged by changed
+    bool repick_ = false;      // of this build: the reflection probes changed
+    std::uint32_t rejudged_ = 0;
+    std::array<int, std::size_t(GpuStay::Count)> stayed_{};
+    std::unordered_map<const TextureAsset*, bool> paged_;  // of the current assets
+    std::vector<Mat4> models_;                             // of check(): kept, so a still scene allocates nothing
     std::vector<Variant> variants_;
     std::unordered_multimap<std::size_t, std::uint32_t> variantByHash_;
     std::vector<Bucket> buckets_;
@@ -256,6 +365,12 @@ private:
     std::uint64_t assetGeneration_ = 0;
     std::uint64_t postSerial_ = 0;
     std::uint64_t layoutVersion_ = 1;
+    // ray_records: what a record says (rayContent_), and which records there are and the group of each (rayStructure_).
+    std::uint64_t rayContent_ = 1, rayStructure_ = 1;
+    std::uint64_t listContent_ = 0, listStructure_ = 0, listSerial_ = 0, rayWalked_ = 0;
+    std::unique_ptr<GpuRayScene> rayList_;
+    GpuRayLens rayLens_;
+    bool rayLensed_ = false, rayLods_ = false;  // the list was picked with a lens; some record of it has levels
     bool clustersOn_ = false, clustersFailed_ = false;
     bool clustered_ = false;          // some variant is drawn as clusters
     std::uint64_t clusterFrame_ = 0;  // the frame of the last build with clusters: of the staging buffers of a capture
@@ -269,6 +384,8 @@ private:
     bool linear_ = false;
     bool layoutDirty_ = false;
     bool boxesDirty_ = true;
+    std::vector<std::pair<Vec3, Vec3>> unions_;  // the world box of each variant and winding (find_seen)
+    std::uint64_t unionsVersion_ = ~0ull;
     Vec3 casterMin_, casterMax_, receiverMin_, receiverMax_;
     bool anyCaster_ = false, anyReceiver_ = false;
 

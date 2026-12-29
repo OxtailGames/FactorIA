@@ -23,6 +23,7 @@ must also bind 11 storage buffers in a shader stage (OpenGL 4.3 only promises 8)
 |---|---|
 | `meshClusters` (false) | Make, ship and draw the clusters. |
 | `meshClusterError` (1) | How far, in pixels, the drawn surface may be from the model. Above 0, at most 64. 2 draws fewer triangles; 0.5 draws more. In a shadow map the same number counts in the map's texels. |
+| `meshClusterRayDetail` (0.05) | The share of a model's triangles that ray tracing traces at most, 0.001 to 1 (the whole mesh). |
 | `meshClusterBudget` (512; 256 on Android and iOS) | Megabytes of GPU memory the clusters of all models take at most, 16 to 2047. See [Memory and streaming](#memory-and-streaming). |
 
 Per model, the import setting `clusters` in `assets.json` (an entry's `import`):
@@ -121,7 +122,7 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 | Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
 | `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
 | An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
-| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures, ray tracing or a headset; a render debug view other than `clusters`, `clusterLevels`, `clusterTiles` and `clusterStreaming`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
+| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures or a headset; a render debug view other than `clusters`, `clusterLevels`, `clusterTiles` and `clusterStreaming`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
 
 **Shading once a pixel.** The engine can first draw which triangle each pixel of the camera shows and then run the
 material once a pixel, so overlapping clustered meshes stop paying for the layers behind. The picture is the same within
@@ -132,6 +133,15 @@ materials, MSAA, split screen and the other cases of the
 [design page](../design/ARCHITECTURE_MESH_CLUSTERS.md#the-visibility-buffer) (repository only, not in the binary) are
 shaded as the fragments come either way. `render.supports` says what this machine does. The `overdraw` debug view shows
 the layers a scene has (it draws the meshes whole).
+
+**Ray tracing** (`render.rayTracing`) traces a clustered model as a coarser cut of its own clusters, so its
+acceleration structure takes a fraction of the memory and of the build time: at most `meshClusterRayDetail` of the
+triangles, never under 20,000 and never more than 0.05 of the model's units off (5 cm for a model in metres). Hits keep
+the model's materials. Rays start as far off the drawn surface as the cut may lie from it (2 cm at least, 10 cm at
+most), so a contact shadow thinner than that is lost; set 1 to trace the whole mesh where that shows. The path tracer
+(`render.pathTracer`) and lightmapped entities always trace the whole mesh, as does an entity scaled so much that the
+cut could be more than 10 cm off. It does not need `gpuDriven`. The coarse cut is made in the background: a model
+traced for the first time shows in ray-traced effects a few frames after it is drawn.
 
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 
