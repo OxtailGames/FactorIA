@@ -33,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unordered_set>
 #include <vector>
 
@@ -293,6 +294,10 @@ struct RenderStats {
     // drew (counted by the GPU, read back a few frames later), those in its view it left out because what it had drawn hid
     // them (SceneSettings.occlusionMode) and the indirect draws recorded for them.
     int gpuInstances = 0, gpuVisible = 0, gpuOccluded = 0, gpuDraws = 0;
+    // render.gpuDriven on: why the whole scene is on the CPU path (empty when it is not), or else the meshes left there
+    // by why (they need what a record does not hold). Both are constant strings of the renderer.
+    std::string_view gpuOff;
+    std::vector<std::pair<std::string_view, int>> gpuStayed;
     // M129.3a (render.meshClusters), all 0 while nothing is drawn by clusters: the instances that are, the clusters the
     // culling tested and drew (every view and shadow map, read back a few frames later), the triangles of the main
     // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.

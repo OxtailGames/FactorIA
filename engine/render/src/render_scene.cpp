@@ -491,6 +491,25 @@ void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scope
     if (wholeWorld) store->sweep(&world, voxelBuild_);  // entities destroyed, hidden or of another scene
 }
 
+namespace {
+
+// The showTags / hideTags of what captures the scene (reflection probes, realtime GI, probe volumes): a capture draws
+// by them, and the records of render.gpuDriven are drawn whole, so what a mask leaves out stays on the CPU path.
+void capture_masks(World& world, GpuNeeds& needs) {
+    const auto add = [&](Entity e, const Json& show, const Json& hide) {
+        CameraMask mask(camera_tag_list(show), camera_tag_list(hide));
+        if (mask.empty() || !world.active_in_hierarchy(e)) return;
+        needs.captureMasks.push_back(std::move(mask));
+        needs.maskKey += show.dump();
+        needs.maskKey += hide.dump();
+    };
+    world.each<ReflectionProbe>([&](Entity e, ReflectionProbe& c) { add(e, c.showTags, c.hideTags); });
+    world.each<RealtimeGI>([&](Entity e, RealtimeGI& c) { add(e, c.showTags, c.hideTags); });
+    world.each<ProbeVolumeComponent>([&](Entity e, ProbeVolumeComponent& c) { add(e, c.showTags, c.hideTags); });
+}
+
+}  // namespace
+
 void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
                         const std::vector<ProbeVolume>* probeVolumes, GpuScene* gpu, Gpu* device, bool linear) {
     meshes_.clear();
@@ -525,9 +544,18 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             hovered.push_back(g.hovered);
     });
 
+    const LightmapSetAsset* lightmaps = assets.lightmaps(world.settings().lightmaps);
+    const ProbeSet* probes = lightmaps && lightmaps->probes.any() ? &lightmaps->probes : nullptr;
     if (wholeWorld && gpu && device) {
         gpuScene_ = gpu;
-        gpu->begin_build(*device, assets, linear);
+        GpuNeeds needs;
+        needs.probeVolumes = probeVolumes;
+        needs.lightmaps = lightmaps;
+        needs.bakedProbes = probes != nullptr;
+        needs.volumesOnGpu = volumesOnGpu_;
+        needs.lodGroups = world.any<LodGroup>();
+        capture_masks(world, needs);
+        gpu->begin_build(*device, assets, linear, std::move(needs));
     }
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
         // A mesh the GPU scene holds is only noted here: check() looks, on the job threads, at whether it is still shown.
@@ -568,8 +596,6 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     // resolved, also one no camera shows (a tag filter, outside every frustum): a broken path warns once even then.
     std::vector<MaterialHashCache::Entry*>& entries = entries_;
     entries.assign(meshes_.size(), nullptr);
-    const LightmapSetAsset* lightmaps = assets.lightmaps(world.settings().lightmaps);
-    const ProbeSet* probes = lightmaps && lightmaps->probes.any() ? &lightmaps->probes : nullptr;
     hasProbes_ = probes != nullptr;
     // The ProbeVolumes follow the present hour and sky: read once here, for every mesh. Where they light the pixels instead,
     // a mesh reads the groups alone.

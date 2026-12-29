@@ -117,9 +117,12 @@ Json RenderStats::to_json() const {
         out["rtCustomMaterialsDropped"] = rtCustomMaterialsDropped;
         out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
     }
-    if (gpuInstances > 0)  // render.gpuDriven at work: any other frame answers as before
-        out["gpuDriven"] =
-            Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+    if (gpuInstances > 0 || !gpuOff.empty() || !gpuStayed.empty()) {  // render.gpuDriven: else as without it
+        Json& g = out["gpuDriven"];
+        g = Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+        if (!gpuOff.empty()) g["off"] = std::string(gpuOff);
+        for (const auto& [why, n] : gpuStayed) g["cpu"][std::string(why)] = n;
+    }
     if (clusterInstances > 0)  // render.meshClusters drawing
         out["meshClusters"] = Json{{"instances", clusterInstances},  {"clustersTested", clustersTested},
                                    {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
@@ -3018,20 +3021,41 @@ void Renderer::Impl::render(World& world, float dt) {
     if (feature_on(player_features(), Feature::Mesh3D)) {
         // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
         // every camera draws the same records, and nothing else reads the list of meshes in their place.
+        // What a single mesh needs keeps that mesh on the CPU (GpuScene::stays); these keep the whole scene there.
         const gpu::Features features = gpu.device().features();
-        bool gpuScene3d = gpuDriven && features.compute && features.drawIndirect && !stereoView &&
-                          !assets->accel_input() && (debugView == DebugView::None || is_cluster_view(debugView)) &&
-                          !assets->virtual_textures().any() && world.settings().shadowMethod != ShadowMethod::Virtual &&
-                          world.settings().softwareRays == SoftwareRays::Off && !world.any<LodGroup>() &&
-                          !world.any<ReflectionProbe>() && !world.any<RealtimeGI>() &&
-                          !world.any<ProbeVolumeComponent>() && !assets->lightmaps(world.settings().lightmaps);
-        for (const Frame& f : frames) gpuScene3d = gpuScene3d && (!f.wantWorld || (f.mask.empty() && !f.cam.studio));
-        for (const Frame& f : targetFrames) gpuScene3d = gpuScene3d && (f.mask.empty() && !f.cam.studio);
-        for (const auto& v : viewFrames) gpuScene3d = gpuScene3d && (v.second.mask.empty() && !v.second.cam.studio);
-        gpuScene3d = gpuScene3d && gpuScene.prepare(gpu);
+        bool masked = false;
+        for (const Frame& f : frames) masked = masked || (f.wantWorld && (!f.mask.empty() || f.cam.studio));
+        for (const Frame& f : targetFrames) masked = masked || !f.mask.empty() || f.cam.studio;
+        for (const auto& v : viewFrames) masked = masked || !v.second.mask.empty() || v.second.cam.studio;
+        const char* off = nullptr;
+        if (!features.compute || !features.drawIndirect)
+            off = "no compute shaders or indirect draws";
+        else if (stereoView)
+            off = "stereo";
+        else if (assets->accel_input())
+            off = "ray tracing";
+        else if (world.settings().softwareRays != SoftwareRays::Off)
+            off = "software rays";
+        else if (debugView != DebugView::None && !is_cluster_view(debugView))
+            off = "render debug view";
+        else if (world.settings().shadowMethod == ShadowMethod::Virtual)
+            off = "virtual shadow maps";
+        else if (masked)
+            off = "a camera with a tag mask or a studio camera";
+        if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";
+        const bool gpuScene3d = gpuDriven && !off;
         if (!gpuScene3d && !gpuScene.empty()) gpuScene.reset(gpu);
+        if (gpuDriven && off) stats.gpuOff = off;
+        // A probe or GI capture draws the levels of detail the main camera sees (CPU: its picks; the records: its lens).
+        gpuCaptureLens.reset();
+        for (const Frame& f : frames)
+            if (f.wantWorld && !gpuCaptureLens) gpuCaptureLens = f.cam;
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
+        if (gpuScene3d)
+            for (std::size_t why = 1; why < gpuScene.stayed().size(); ++why)
+                if (const int n = gpuScene.stayed()[why])
+                    stats.gpuStayed.emplace_back(render::gpu_stay_name(render::GpuStay(why)), n);
     }
     if (lighting3d) probes_note_picks();
     struct MeshRef {

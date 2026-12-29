@@ -773,3 +773,23 @@ TEST_CASE("virtual texture: streaming pages keeps to its time and memory budget"
     CHECK(s.coarseBytes <= 4u * 1024 * 1024 * 6);  // four copies of 1024 with their mips
     CHECK(s.residentPages <= s.capacityPages);
 }
+
+TEST_CASE("virtual texture: render.gpuDriven draws the mesh that has one on the CPU path, and the rest by the GPU") {
+    Gfx g(320, 180);
+    if (!ready(g) || !g.renderer.supports("gpuDriven")) return;
+    Floor f(put_picture(g, "driven_on", 2048, "on"));
+    for (int i = 0; i < 5; ++i) {
+        const Entity e = make(f.w, ("box" + std::to_string(i)).c_str(), {float(i) - 2.0f, 0.5f, 0.0f});
+        f.w.add<MeshRenderer>(e).mesh = "cube";
+    }
+    const Image cpu = settle(g, f.w, 40);
+    g.renderer.set_gpu_driven(true);
+    const Image driven = settle(g, f.w, 40);
+    const RenderStats s = g.renderer.stats();
+    g.renderer.set_gpu_driven(false);
+    CHECK(s.gpuInstances == 5);
+    REQUIRE(s.gpuStayed.size() == 1);
+    CHECK(s.gpuStayed[0].first == "virtualTexture");
+    CHECK(s.gpuStayed[0].second == 1);
+    CHECK(driven.rgba == cpu.rgba);
+}

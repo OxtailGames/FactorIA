@@ -3616,16 +3616,40 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.depthZeroToOne = z01;
     cc.prevValid = ctx.postPlan.prevValid;
     cc.viewHeight = float(ctx.camPx.h);
+    if (ctx.fr.lodFollowMain && gpuCaptureLens) {
+        cc.position = gpuCaptureLens->position;
+        cc.perspective = gpuCaptureLens->perspective;
+        cc.fovY = gpuCaptureLens->fov;
+        cc.halfHeight = gpuCaptureLens->halfH;
+    }
     const Camera* camera = ctx.fr.cam.entity != kNullEntity ? ctx.world.get<Camera>(ctx.fr.cam.entity) : nullptr;
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
     const bool pyramid = ctx.hiz != nullptr;
+    // A probe's or a GI's capture (hundreds of them a frame may draw): culled by a pass of the frame's graph, in lists
+    // the captures share.
+    const bool capture = ctx.fr.lodFollowMain;
+    std::size_t later = 0;
     ctx.gpuJob = gpuRecords->cull(gpu, ctx.plan.name, cullViews, cc, frameSerial, postSerial, framePost,
-                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0);
+                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0, capture ? &later : nullptr);
     if (!ctx.gpuJob) return;
     ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
-    gpuRecords->append(shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    gpuRecords->append(*ctx.gpuJob, shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    if (capture) {
+        GraphPass p;
+        p.name = ctx.plan.name + "/gpu-cull";
+        p.sideEffect = true;
+        p.execute = [this, &ctx, gpuRecords, later](const PassContext&) {
+            EnvScope env(*this, ctx.env);
+            gpuRecords->run_later(gpu, later);
+        };
+        graph.add_pass(std::move(p));
+        stats.gpuInstances = int(gpuRecords->counts(*ctx.gpuJob).instances);  // their other counts are not read back
+        if (assets->texture_streaming())
+            gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
+        return;
+    }
     // The counts are the GPU's of a few frames ago (before the first ones arrive: every record).
     const render::GpuSceneCounts counted = gpuRecords->counts(*ctx.gpuJob);
     stats.gpuInstances = int(counted.instances);

@@ -12,6 +12,7 @@
 
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/components.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
@@ -169,6 +170,14 @@ bool supported(Gfx& g, World& w) {
     return true;
 }
 
+// The meshes left on the CPU path by why (null when none).
+nlohmann::json stayed(Gfx& g) {  // nlohmann::json: its objects compare whatever the order of the keys
+    const Json stats = g.renderer.stats().to_json();
+    return stats.contains("gpuDriven") && stats["gpuDriven"].contains("cpu")
+               ? nlohmann::json::parse(stats["gpuDriven"]["cpu"].dump())
+               : nlohmann::json();
+}
+
 // The picture of `w` as it is now, with the path `driven`.
 Image shot(Gfx& g, World& w, bool driven) {
     g.renderer.set_gpu_driven(driven);
@@ -285,6 +294,25 @@ void bake_probes(World& w) {
     w.settings().lightmaps = "scenes/gpu_probes.lightmap.json";
 }
 
+// Sets SceneSettings.lightmaps to a bake whose one page, red, is the lightmap of the cube `e`.
+void bake_one_lightmap(World& w, Entity e) {
+    std::filesystem::create_directories(gfx().projectDir / "scenes");
+    std::string hdr = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 4\n";
+    for (int i = 0; i < 16; ++i) hdr += std::string("\xc0\x10\x10\x81", 4);
+    REQUIRE(fs::write_text("scenes/gpu_one.lightmap.hdr", hdr).ok());
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.pages.push_back({"scenes/gpu_one.lightmap.hdr", 4, 4});
+    LightmapEntry entry;
+    entry.id = w.id_of(e);
+    entry.mesh = "cube";
+    entry.uv = "generated";
+    m.entities.push_back(entry);
+    REQUIRE(fs::write_text("scenes/gpu_one.lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
+    w.settings().lightmaps = "scenes/gpu_one.lightmap.json";
+}
+
 // A camera looking down -Z from 6 units and a sun.
 Entity add_view(World& w) {
     const Entity cam = make(w, "cam", {0, 0, 6});
@@ -294,6 +322,38 @@ Entity add_view(World& w) {
     w.add<Light>(sun).type = LightType::Directional;
     return cam;
 }
+
+// A renderer of its own: the grids, the volumes and the atlas of the probes start empty.
+struct Own {
+    Gfx& g;
+    Renderer r;
+    bool ok = false;
+    explicit Own(Gfx& gx) : g(gx) {
+        RendererDesc d;
+        d.designWidth = 320;
+        d.designHeight = 180;
+        d.sampleCount = 1;
+        d.headless = true;
+        d.adoptContext = true;
+        std::string error;
+        ok = r.init(d, g.gpu.environment(), &error);
+    }
+    ~Own() { r.shutdown(); }
+    Own(const Own&) = delete;
+    Own& operator=(const Own&) = delete;
+    Image frames(World& w, int n) {
+        for (int i = 0; i < n; ++i) {
+            r.begin_frame();
+            r.render_world(w, 0.0f);
+            r.end_frame();
+            g.gpu.end_frame();
+        }
+        Image img;
+        std::string error;
+        REQUIRE_MESSAGE(r.capture(img, &error), error);
+        return img;
+    }
+};
 
 }  // namespace
 
@@ -694,7 +754,7 @@ TEST_CASE("gpu scene: a render target's camera with a tag mask keeps the CPU pat
     CHECK(g.renderer.stats().gpuInstances == 0);
 }
 
-TEST_CASE("gpu scene: a world with baked or realtime probes keeps the CPU path, from the frame they arrive") {
+TEST_CASE("gpu scene: baked probes keep on the CPU the meshes that read them, from the frame they arrive") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     g.renderer.clear_asset_cache();
@@ -704,23 +764,148 @@ TEST_CASE("gpu scene: a world with baked or realtime probes keeps the CPU path, 
     w.settings().ambientLight = Color{0, 0, 0, 1};
     add_mesh(w, "sphere", {-1.2f, 0, 0}, Color::white());
     add_mesh(w, "cube", {1.2f, 0, 0}, Color::white());
+    const Entity flat = add_mesh(w, "cube", {0, 1.6f, 0}, Color::white());
+    w.get<MeshRenderer>(flat)->receiveGI = false;  // reads no probe: a record holds it
     if (!supported(g, w)) return;
     g.renderer.set_gpu_driven(true);
     frames(g, w);
     const Image before = g.render(w);
-    CHECK(g.renderer.stats().gpuInstances == 2);
+    CHECK(g.renderer.stats().gpuInstances == 3);
     bake_probes(w);  // no asset is reloaded and no MeshRenderer changes
     const Image driven = g.render(w);
-    CHECK(g.renderer.stats().gpuInstances == 0);
+    CHECK(g.renderer.stats().gpuInstances == 1);
+    CHECK(stayed(g) == nlohmann::json{{"bakedLight", 2}});
     CHECK(diff_images(before, driven, 0.0f).maxError > 0.1);  // the probes light the meshes
     check_same(shot(g, w, false), driven);
     w.settings().lightmaps.clear();
     g.renderer.set_gpu_driven(true);
     frames(g, w);
+    CHECK(g.renderer.stats().gpuInstances == 3);
+    CHECK(stayed(g).is_null());
+}
+
+TEST_CASE("gpu scene: each mesh that needs what a record does not hold stays on the CPU, the rest go by the GPU") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = add_view(w);
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.3f, 1};
+    add_mesh(w, "plane", {0, -1.5f, 0}, Color::hex(0x909090), 12.0f);
+    const Entity plain = add_mesh(w, "cube", {-2.4f, 0, 0}, Color::hex(0x4080c0));
+    add_mesh(w, "cube", {-1.2f, 0, 0}, Color{0.9f, 0.2f, 0.2f, 0.5f});  // blended
+    const Entity lit = add_mesh(w, "cube", {0, 0, 0}, Color::white());  // with a lightmap of its own
+    const Entity secret = add_mesh(w, "cube", {1.2f, 0, 0}, Color::hex(0x60a060));
+    w.info(secret).tags = {"secret"};
+    const Entity group = make(w, "group", {2.4f, 0, 0});
+    w.add<LodGroup>(group).thresholds.push_back(20.0f);
+    for (const char* shape : {"cube", "sphere"}) {
+        const Entity kid = add_mesh(w, shape, {0, 0, 0}, Color::hex(0xc0c040));
+        w.set_parent(kid, group);
+    }
+    bake_one_lightmap(w, lit);
+    if (!supported(g, w)) return;
+    const Entity probe = make(w, "probe", {0, 0, 0});
+    auto& rp = w.add<ReflectionProbe>(probe);
+    rp.mode = ProbeMode::Realtime;
+    rp.update = ProbeUpdate::OnDemand;  // captured once: the picture holds still
+    rp.boxSize = {10, 10, 10};
+    rp.hideTags = Json::array({"secret"});  // what a capture leaves out is drawn by the CPU
+    const auto both = [&] {
+        const Image cpu = shot(g, w, false);
+        CHECK(frames(g, w).rgba == cpu.rgba);  // the picture holds still: a difference below is the GPU path's
+        g.renderer.set_gpu_driven(true);
+        const Image driven = frames(g, w);
+        check_same(cpu, driven);
+    };
+    frames(g, w, 16);  // the probe is captured
+    both();
     CHECK(g.renderer.stats().gpuInstances == 2);
-    w.add<ProbeVolumeComponent>(make(w, "volume")).mode = ProbeVolumeMode::Realtime;
+    CHECK(stayed(g) == nlohmann::json{{"blended", 1}, {"captureTags", 1}, {"lightmap", 1}, {"lodGroup", 2}});
+    w.get<Transform>(cam)->position = {0, 6, 30};  // past the threshold of the group
+    w.get<Transform>(cam)->rotation = {-11, 0, 0};
+    both();
+    // A record put under a LodGroup is the CPU's from that frame, and a record again when it leaves.
+    w.set_parent(plain, group);
     g.render(w);
-    CHECK(g.renderer.stats().gpuInstances == 0);
+    CHECK(g.renderer.stats().gpuInstances == 1);
+    CHECK(stayed(g)["lodGroup"] == 3);
+    w.set_parent(plain, kNullEntity);
+    both();
+    CHECK(g.renderer.stats().gpuInstances == 2);
+}
+
+TEST_CASE("gpu scene: reflection probes are picked per mesh, the records pick what the CPU path picks") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    // A new world of each path: captures are spread over frames.
+    const auto run = [&](bool driven) {
+        g.renderer.set_gpu_driven(driven);
+        World w;
+        build_scene(w);
+        const Entity probe = make(w, "probe", {3, 1, 2});
+        auto& rp = w.add<ReflectionProbe>(probe);
+        rp.mode = ProbeMode::Realtime;
+        rp.boxSize = {7, 5, 8};
+        rp.clear = ProbeClear::Color;
+        rp.clearColor = Color{0.8f, 0.1f, 0.6f, 1};
+        const Entity mover = add_mesh(w, "sphere", {2.0f, 1.2f, 4.0f}, Color::white(), 1.4f);
+        w.get<MeshRenderer>(mover)->metallic = 1.0f;
+        w.get<MeshRenderer>(mover)->roughness = 0.1f;
+        std::vector<Image> shots{frames(g, w, 20)};
+        CHECK((g.renderer.stats().gpuInstances > 400) == driven);
+        w.get<Transform>(mover)->position = {-4.0f, 1.2f, 4.0f};  // out of the box: another pick, another variant
+        shots.push_back(frames(g, w, 20));
+        return shots;
+    };
+    const std::vector<Image> cpu = run(false), driven = run(true);
+    check_same(cpu[0], driven[0]);
+    check_same(cpu[1], driven[1]);
+}
+
+TEST_CASE("gpu scene: realtime GI and probe volumes light the records as they light the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    for (const bool volume : {false, true}) {
+        CAPTURE(volume);
+        const auto run = [&](bool driven) {
+            Own o(g);
+            REQUIRE(o.ok);
+            o.r.set_gpu_driven(driven);
+            World w;
+            build_scene(w);
+            const Entity e = make(w, "gi", {0, 1.5f, 0});
+            if (volume) {
+                auto& v = w.add<ProbeVolumeComponent>(e);
+                v.mode = ProbeVolumeMode::Realtime;
+                v.size = {12, 3, 12};
+            } else {
+                auto& gi = w.add<RealtimeGI>(e);
+                gi.size = {12, 3, 12};
+                gi.spacing = 4.0f;
+                gi.probesPerFrame = 16;
+            }
+            const Image img = o.frames(w, 24);  // 16 probes a frame: 96 capture faces
+            CHECK((o.r.stats().gpuInstances > 400) == driven);
+            return img;
+        };
+        check_same(run(false), run(true));
+    }
 }
 
 TEST_CASE("gpu scene: a rebase of the floating origin adds no motion to the records") {

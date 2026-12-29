@@ -1498,6 +1498,7 @@ struct Renderer::Impl {
     bool gpuDriven = false;
     bool gpuDrivenPool = false;  // set_gpu_driven turned the geometry pool on, so turning it off is its to do
     render::GpuScene gpuScene;
+    std::optional<CameraInfo> gpuCaptureLens;  // the first main camera of the frame
     // The visibility buffer of the mesh clusters (renderer_visbuf.h): the parts of a camera's picture that it draws.
     struct VisDraw {
         const MeshBatch* batch;

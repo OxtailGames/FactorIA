@@ -74,7 +74,8 @@ to parts without them, or have them in the pool too.
 factoria.json `"render": {"gpuDriven": true}` (`Renderer::set_gpu_driven`, off by default). Code:
 `engine/render/src/renderer_gpu_scene.{h,cpp}` and `shaders/gpu_cull.glsl`. The picture is the one of the CPU path;
 `render.supports gpuDriven` says whether the open GPU has it, and `game.render_stats` has `gpuDriven {instances,
-visible, occluded, draws}` while it draws. Off, nothing is allocated or dispatched.
+visible, occluded, draws, off, cpu}` while the setting is on (`off`: why the whole scene is on the CPU path; `cpu`: the
+meshes left there, counted by why). Off, nothing is allocated or dispatched.
 
 **Records.** Each entity the path takes has a record of 128 bytes in a buffer that stays on the GPU: the matrix, the
 previous frame's matrix, the world box, the chain of levels and the tint. The CPU compares each held MeshRenderer and
@@ -109,6 +110,16 @@ one more indirect draw for each bucket and part.
 two more dispatches and a finishing one for each of its lists, and its own indirect draw and vertex-pulling programs
 ([ARCHITECTURE_MESH_CLUSTERS.md](ARCHITECTURE_MESH_CLUSTERS.md), "Drawing"). Its entities' `lods` are not used.
 
+**Lighting looked up by the pixel or the mesh.** `ProbeVolume`, `RealtimeGI` and final gather are read by the shader
+at each pixel's position, so the records get them as the CPU path's meshes do. A `ReflectionProbe` is picked per mesh
+(the two probes at its box's centre and their weights): the pick is part of the variant, and a record that moves to
+where another pick holds is made anew that frame. The captures of probes, of real-time GI and of probe volumes draw the
+records too, culled for the capture's own view with the levels of detail of the main camera. Hundreds of capture faces can
+be drawn in a frame, so they differ from a camera: the faces with the same number of views share one set of lists, filled
+by a compute pass of the frame graph right before each face draws; a bucket that no record could place in a view (the box
+of all its records) is not drawn in it; clustered meshes are drawn whole; and their counts are not in `render.stats`.
+They still record more draws than the CPU path, which skips a mesh a view does not hold.
+
 **Shadows.** Each map of the sun's cascades and of the local lights is one more list of the same dispatch, with the
 casters outside the camera's view that the map needs; the level of a caster is the one the camera picked. These maps are
 drawn every frame, so nothing cached can go stale. Virtual shadow maps are not served by this path (below).
@@ -124,13 +135,14 @@ drawn every frame, so nothing cached can go stale. Virtual shadow maps are not s
 | `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |
 | `lodCrossFade` above 0 with `lods`, four or more `lods`, HLOD groups and proxies, streaming proxies | two levels at once, or chosen for a group |
 | render-target textures, virtual textures | per-mesh values |
+| a lightmap of its own; with baked light probes, a mesh with `receiveGI` (unlit ones aside) | per-mesh light |
+| the children of a `LodGroup` (all levels), HLOD proxies | the group's level is picked on the CPU, camera by camera |
+| what a `showTags`/`hideTags` of a `ReflectionProbe`, `RealtimeGI` or `ProbeVolume` leaves out | a capture must leave it out |
 | highlighted or flashing, `Shells`, `Crowd` | drawn apart |
 
 **The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, with ray
-tracing on (or `softwareRays`), with virtual textures, virtual shadow maps, a `LodGroup`, a `ReflectionProbe`,
-`RealtimeGI`, a `ProbeVolume`, lightmaps or baked light probes (`SceneSettings.lightmaps`: which mesh gets which light
-is chosen per mesh, each frame), in a render debug view, or when a camera (a render target's and a `CameraView`'s
-included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 and rows of one view at
+tracing on (or `softwareRays`), with virtual shadow maps, in a render debug view, or when a camera (a render target's
+and a `CameraView`'s included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 and rows of one view at
 524,288: what does not fit is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the
 CPU draws the static meshes from the next frame until the renderer starts again.
 
@@ -140,8 +152,8 @@ each variant, as for one mesh of its biggest record's scale spread over all of t
 them needs); the shadow cascades are fitted to the boxes of all casters and receivers. Each camera of a frame, a
 `CameraView`'s included, culls into lists of its own. Screen-space effects and captures read the prepass and the picture,
 which hold the GPU's meshes. Picking reads the scene, not the culled lists, and a highlighted entity is drawn by the CPU
-path. Virtual texture requests, virtual shadow pages, reflection probes, real-time global illumination, headsets and the
-ray tracing instance list use the CPU path: they keep the whole scene there (above).
+path. Virtual texture requests read the CPU path's meshes, which every mesh with a virtual texture is. Virtual shadow
+pages, headsets and the ray tracing instance list use the CPU path: they keep the whole scene there (above).
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each

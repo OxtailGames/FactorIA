@@ -2125,7 +2125,7 @@ constexpr const char* kSchemaText =
         "gpuDriven": {
           "type": "boolean",
           "default": false,
-          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. Blended, skinned and morphed meshes, materials with their own vertex stage and others stay on the CPU path. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and for a whole scene with lightmaps or baked probes, ray tracing, a headset and some other cases, the CPU path draws everything."
+          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. A mesh that needs what a record does not hold stays on the CPU path, the rest go by the GPU: blended, skinned and morphed meshes, materials with their own vertex stage, a lightmap or baked probes, a virtual texture, a member of a LodGroup and others; game.render_stats gpuDriven.cpu counts them. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and with ray tracing, software rays, virtual shadow maps, a headset or a camera with a tag mask, the CPU path draws everything (gpuDriven.off says why)."
         },
         "textureStreaming": {
           "type": "object",

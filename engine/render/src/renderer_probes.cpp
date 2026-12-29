@@ -198,6 +198,9 @@ void Renderer::Impl::probes_note_picks() {
     if (probeVolumes.empty() || meshPickWatch == 0) return;  // only the mesh `render.probes` was asked about is kept
     for (const SceneMesh& sm : renderScene.meshes())
         if (sm.entity.bits() == meshPickWatch && sm.refl.any()) meshPicks.emplace_back(sm.entity.bits(), sm.refl);
+    if (const render::GpuScene* records = renderScene.gpu_scene(); records && meshPicks.empty())
+        if (const ProbePick refl = records->record_probes(Entity::from_bits(meshPickWatch)); refl.any())
+            meshPicks.emplace_back(meshPickWatch, refl);
 }
 
 void Renderer::Impl::probes_write_sky() {
