@@ -193,6 +193,24 @@ TEST_CASE("export web: the game the page downloads holds no file of tools/") {
     for (const std::string& file : pack.value()->list("", true)) CHECK_MESSAGE(!file.ends_with("maker.js"), file);
 }
 
+TEST_CASE("export web: gem-roller's page and pack hold no file of tools/") {
+    testing::TempDir tmp;
+    const stdfs::path proj = stdfs::path(tmp.sub("gem-roller"));
+    stdfs::copy(stdfs::path(FA_REPO_ROOT) / "examples" / "gem-roller", proj, stdfs::copy_options::recursive);
+    stdfs::remove_all(proj / ".factoria");  // what running the example here left
+    REQUIRE(stdfs::exists(proj / "tools/editors/course.js"));
+    ExportOptions o = web_options(tmp, proj.generic_string());
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    // The web player's file list: the page's files, then what is in the pack it downloads.
+    for (const std::string& file : r->files) CHECK_MESSAGE(file.find("tools/") == std::string::npos, file);
+    const auto pack = PackReader::open(stdfs::path(r->outputDir) / "game.pak");
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+    CHECK(pack.value()->contains("data/main.course.json"));
+    for (const std::string& file : pack.value()->list("", true)) CHECK_MESSAGE(!file.starts_with("tools/"), file);
+
+}
+
 TEST_CASE("export web: the zip has index.html at its root and the same files as the folder") {
     testing::TempDir tmp;
     ExportOptions o = web_options(tmp, make_project(tmp));
