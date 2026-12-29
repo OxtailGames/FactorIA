@@ -34,6 +34,7 @@ struct FrameWindow {
     toolui::Theme theme = toolui::Theme::graphite();
     FrameRouter router;
     bool menu = false;
+    bool dialog = false;
     bool rows = false;  // something in the toolbar that takes Delete, as a list of rows does
 
     static toolui::NodeDesc control(toolui::Role role, const char* name, float width, float height) {
@@ -83,6 +84,17 @@ struct FrameWindow {
         panel.input.foreign = true;
         ui.open("panel", panel);
         ui.close();
+        if (dialog) {
+            toolui::NodeDesc over;
+            over.kind = "dialog";
+            over.layout.width = over.layout.height = 100.0f;
+            toolui::Overlay where;
+            where.rect = fa::Rect{300.0f, 300.0f, 1.0f, 1.0f};
+            over.overlay = where;
+            over.input.modal = true;
+            ui.open("dialog", over);
+            ui.close();
+        }
         if (menu) {
             toolui::NodeDesc popup;
             popup.kind = "menu";
@@ -328,6 +340,14 @@ TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused bu
     CHECK(w.key(UiKey::F6).toPanels);
     CHECK_FALSE(w.clicked("bar/groups"));
     CHECK(w.key(UiKey::F5).toPanels);
+    // Under a dialog neither starts, stops nor resumes the game.
+    w.dialog = true;
+    w.build();
+    CHECK_FALSE(w.key(UiKey::F6).toPanels);
+    CHECK_FALSE(w.key(UiKey::F5).toPanels);
+    w.dialog = false;
+    w.build();
+    CHECK(w.key(UiKey::F6).toPanels);
     w.move(name);
     w.down(name);
     w.up(name);
