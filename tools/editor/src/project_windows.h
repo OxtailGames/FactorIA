@@ -158,9 +158,8 @@ public:
     std::vector<DirtyTab> dirty_tabs() const;
     bool has_unsaved(std::string_view file) const;  // a tab of it holds changes
     std::uint64_t unsaved_revision() const { return unsavedRevision_; }
-    const std::set<std::string, std::less<>>& unsaved_files() const {
-        return unsaved_;
-    }  // another one when that set changes
+    // The files with changes; unsaved_revision() is another number when that set changes.
+    const std::set<std::string, std::less<>>& unsaved_files() const { return unsaved_; }
     bool save_tab(const std::string& id);     // now, on this thread; false: it was not saved
     void discard_tab(const std::string& id);  // its changes go, and the tab with them
     void finish_saves();                      // waits for the files being written
