@@ -131,6 +131,9 @@ struct RendererTestAccess {
     static render::Ssgi* ssgi(Renderer& r);
     // M126.4: the software rays (soft_rays.h); null before init.
     static render::SoftRays* soft_rays(Renderer& r);
+    // M129.4b2: the records of the GPU scene the rays of the frame being drawn are given (renderer_gpu_scene.h); how
+    // many are held now, which between frames is none.
+    static std::size_t ray_records(Renderer& r);
     // M75.4b: the rebases the renderer followed, whether it is registered as an origin observer of `world`, and the
     // rebases its 2D GI fields followed.
     static std::uint64_t origin_shifts(Renderer& r);

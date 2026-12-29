@@ -1501,6 +1501,12 @@ struct Renderer::Impl {
     // The 3D world of the frame, gathered once by render() (capture_world: scoped to its subject) before any job and read by the
     // gather_meshes of every camera, render target and CameraView.
     RenderScene renderScene;
+    // Ends what points into the world and the assets after the jobs that read them: the meshes of the frame or of the
+    // capture, and the records the rays were given.
+    void reset_render_scene() {
+        renderScene.reset();
+        rayRecords.clear();
+    }
     // factoria.json "render.gpuDriven" (renderer_gpu_scene.h).
     bool gpuDriven = false;
     bool gpuDrivenPool = false;  // set_gpu_driven turned the geometry pool on, so turning it off is its to do
@@ -1780,6 +1786,9 @@ struct Renderer::Impl {
     // SceneSettings.globalIllumination (gi_choice.h): what this machine draws of it, and the post stack of a camera made
     // to agree with it ("screen" switches the screen-space GI on; "probes" and "gather" off).
     render::GiChoice gi_choice(const World& world);
+    // Whether a camera of this world is drawn with the software rays (soft_plan traces for it, and the records of the GPU
+    // scene are made for them): the march, or the gather where this machine draws it.
+    bool soft_traces(const World& world);
     void apply_gi_setting(const World& world, CameraInfo& ci);
     // The software rays (soft_rays.h): what a camera asks of the prepass, the passes it declares, and their end of the frame.
     void soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws);

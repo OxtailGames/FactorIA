@@ -8328,6 +8328,12 @@ render::GiChoice Renderer::Impl::gi_choice(const World& world) {
     return render::choose_global_illumination(asked, quality.gather, quality.ssgi, support);
 }
 
+bool Renderer::Impl::soft_traces(const World& world) {
+    const GlobalIllumination asked = world.settings().globalIllumination;
+    if (asked == GlobalIllumination::Gather) return gi_choice(world).technique == GlobalIllumination::Gather;
+    return asked == GlobalIllumination::None && world.settings().softwareRays != SoftwareRays::Off;
+}
+
 void Renderer::Impl::apply_gi_setting(const World& world, CameraInfo& ci) {
     if (world.settings().globalIllumination == GlobalIllumination::None || ci.studio) return;
     // Rays the hardware traces for every pixel win: the stack stays as the scene wrote it.
@@ -8368,8 +8374,8 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
                                                                : 0;
     ctx.softGather = 0;
     const GlobalIllumination asked = ctx.world.settings().globalIllumination;
-    const bool march = asked == GlobalIllumination::None && ctx.world.settings().softwareRays != SoftwareRays::Off;
-    if (!march && asked != GlobalIllumination::Gather && view == 0) return;
+    // "gather" where it is not drawn still comes this far: the warning below says what draws instead.
+    if (!soft_traces(ctx.world) && asked != GlobalIllumination::Gather && view == 0) return;
     if (!draws || !mesh3d_on() || !lighting3d_on() || plan.view || plan.gi || plan.eye >= 0 || fr.cam.studio ||
         !fr.wantWorld || !gpu.has_device())
         return;

@@ -1225,7 +1225,7 @@ void Renderer::set_gpu_driven(bool on) {
         im.gpuDrivenPool = !im.assets->geometry_pool();
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(true);
     } else if (!on) {
-        im.renderScene.reset();
+        im.reset_render_scene();
         keep_histories(im.prevModels, im.gpuScene.hand_over());
         im.gpuScene.reset(im.gpu);
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(false);
@@ -2071,6 +2071,9 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
 render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
 render::SoftRays* RendererTestAccess::soft_rays(Renderer& r) { return r.impl_ ? &r.impl_->softRays : nullptr; }
+std::size_t RendererTestAccess::ray_records(Renderer& r) {
+    return r.impl_ ? r.impl_->rayRecords.records.size() : 0;
+}
 std::uint64_t RendererTestAccess::origin_shifts(Renderer& r) { return r.impl_ ? r.impl_->originShifts : 0; }
 bool RendererTestAccess::origin_watched(Renderer& r, const World* world) {
     return r.impl_ && r.impl_->originWorld == world && r.impl_->originObserver != 0;
@@ -3038,7 +3041,6 @@ void Renderer::Impl::render(World& world, float dt) {
     renderScene.set_volumes_on_gpu(volumesOnGpu);
     // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
     // every MeshRenderer of the world for nothing (its list stays empty).
-    rayRecords.clear();
     if (feature_on(player_features(), Feature::Mesh3D)) {
         // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
         // every camera draws the same records; rays are given them apart (rayRecords below).
@@ -3073,7 +3075,7 @@ void Renderer::Impl::render(World& world, float dt) {
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
         // Rays reach the whole scene whoever draws it: they take the records at the levels the culling shader picks.
-        if (gpuScene3d && (assets->accel_input() || world.settings().softwareRays != SoftwareRays::Off)) {
+        if (gpuScene3d && (assets->accel_input() || soft_traces(world))) {
             render::GpuRayLens lens;
             if (gpuCaptureLens) {
                 lens.position = gpuCaptureLens->position;
@@ -3336,7 +3338,7 @@ void Renderer::Impl::render(World& world, float dt) {
         stats.geometryCacheVertices = int(std::min<std::uint64_t>(g.vertices, 0x7fffffffu));
         stats.geometryCacheBytes = g.gpuBytes + g.frameBytes;
     }
-    renderScene.reset();  // it points into the world, which the game may change before the next frame
+    reset_render_scene();  // it points into the world, which the game may change before the next frame
     lodFades.end_frame();
     release_unused_views();
     assets->set_drawing(false);

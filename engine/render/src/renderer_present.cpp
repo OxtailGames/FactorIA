@@ -473,7 +473,7 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         plan_view_job(world, fr, *viewTargets[kKey], kKey, plan);
         run_frame_graph();
         graphFromCapture = true;  // the graph the frame-graph report shows is this one until the next render()
-        renderScene.reset();
+        reset_render_scene();
         // Read-back waits for the GPU, and on Metal the work is only submitted by sg_commit (see capture()).
         gpu.commit_frame();
         gpu.note_commit();

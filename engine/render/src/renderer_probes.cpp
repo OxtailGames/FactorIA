@@ -743,7 +743,7 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         const std::uint64_t drops = gpu.device().uniform_drops();
         run_frame_graph();
         graphFromCapture = true;
-        renderScene.reset();
+        reset_render_scene();
         if (gpu.device().uniform_drops() != drops) {
             cleanup();
             return fail(

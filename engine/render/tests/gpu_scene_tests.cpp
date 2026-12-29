@@ -1375,3 +1375,74 @@ TEST_CASE("gpu scene: the software rays' world holds the records as it holds the
     CHECK(instances[1] == instances[0]);
     check_same(pictures[0], pictures[1]);
 }
+
+TEST_CASE("gpu scene: the records the rays are given do not outlive their frame") {
+    if (!gfx().renderer.supports("softwareRays")) {
+        MESSAGE("skipped: this backend does not run softwareRays (render.supports)");
+        return;
+    }
+    // A record points into the world and into the assets: a capture, which gathers its own meshes, must find none left
+    // over from a frame, whether an entity of that frame is gone or the world is another one.
+    Image destroyed[2], other[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Gfx g;
+        REQUIRE_MESSAGE(g.ok, g.error);
+        World w;
+        const Scene s = build_ray_scene(w);
+        w.settings().softwareRays = SoftwareRays::On;
+        World second;
+        const Entity camera = make(second, "cam", {0, 6, 12});
+        second.add<Camera>(camera).projection = Projection::Perspective;
+        second.get<Transform>(camera)->rotation = {-28, 0, 0};
+        second.settings().softwareRays = SoftwareRays::On;
+        add_mesh(second, "plane", {0, 0, 0}, Color::white(), 12.0f);
+        add_mesh(second, "cube", {0, 0.5f, 0}, Color::hex(0x3060ff), 1.0f);
+        if (!supported(g, w)) return;
+        shot(g, w, driven);
+        CHECK(RendererTestAccess::soft_rays(g.renderer)->stats().instances > 10);
+        CHECK(RendererTestAccess::ray_records(g.renderer) == 0);
+        const auto capture = [&](World& world, Entity cam, Image& out) {
+            Renderer::CameraCapture spec;
+            spec.camera = cam;
+            spec.width = 160;
+            spec.height = 90;
+            std::string error;
+            REQUIRE_MESSAGE(g.renderer.capture_camera(world, spec, out, &error), error);
+            CHECK(RendererTestAccess::ray_records(g.renderer) == 0);
+        };
+        w.destroy(s.cubes[s.cubes.size() - 2]);  // one that glows
+        capture(w, s.camera, destroyed[driven]);
+        frames(g, w);
+        capture(second, camera, other[driven]);
+    }
+    check_same(destroyed[0], destroyed[1]);
+    check_same(other[0], other[1]);
+}
+
+TEST_CASE("gpu scene: the gather's rays have the records though softwareRays is off") {
+    if (!gfx().renderer.supports("giGather")) {
+        MESSAGE("skipped: this backend does not draw the gather (render.supports)");
+        return;
+    }
+    Image pictures[2];
+    int instances[2]{};
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Gfx g;
+        REQUIRE_MESSAGE(g.ok, g.error);
+        World w;
+        const Scene s = build_ray_scene(w);
+        w.settings().globalIllumination = GlobalIllumination::Gather;
+        w.settings().softwareRays = SoftwareRays::Off;
+        if (!supported(g, w)) return;
+        shot(g, w, driven);
+        change_ray_scene(w, s);
+        pictures[driven] = frames(g, w, 8);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        instances[driven] = RendererTestAccess::soft_rays(g.renderer)->stats().instances;
+    }
+    CHECK(instances[0] > 10);
+    CHECK(instances[1] == instances[0]);
+    check_same(pictures[0], pictures[1]);
+}
