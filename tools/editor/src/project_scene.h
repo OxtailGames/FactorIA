@@ -76,7 +76,8 @@ public:
         std::string title;
         bool armed = false;
     };
-    std::vector<Tool> tools() const;   // those that can be armed now
+    // Those that can be armed now; made again only when what it depends on changed.
+    const std::vector<Tool>& tools();
     void arm(const std::string& id);   // the armed one again: put down
     void disarm();
 
@@ -87,6 +88,7 @@ public:
         bool asks = false;  // waits for Allow
     };
     std::vector<Entry> entries() const;
+    std::uint64_t menu_key() const;  // another one when what the menu says may have changed; 0: no scene file
     void show(const std::string& id, bool on);
     bool all_shown() const;
     void show_all(bool on);
@@ -175,6 +177,7 @@ private:
     ProjectWindows::Window* window_of(std::string_view id) const;
     bool visible() const;
     bool enabled(const std::string& id) const;
+    std::string title_of(const ProjectWindows::File& file) const;
     void match(const ProjectWindows::File& file, Live& live) const;
     void tell(const ProjectWindows::File& file, ProjectWindows::Window& w, Live& live);
     void resolve(const std::string& id, Live& live, bool flat);
@@ -216,6 +219,9 @@ private:
     std::uint64_t version_ = 1, keptVersion_ = 0;  // of the drawings
     int pictures_ = 0, resolves_ = 0;
 
+    std::vector<Tool> tools_;
+    std::uint64_t toolsKey_ = 0;
+    std::uint64_t toggled_ = 0;  // turns of the view's menu
     std::shared_ptr<const Items> items_;
     std::string itemsNode_;
     bool pending_ = false;  // something was sent that may still write

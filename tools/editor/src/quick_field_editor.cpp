@@ -4,6 +4,7 @@
 
 #include "ai_runs.h"
 #include "editor_internal.h"
+#include "project_scene.h"
 #include "project_windows.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/project.h"
@@ -58,6 +59,19 @@ std::vector<menus::Item> Editor::quick_actions() {
     out.push_back(menus::submenu(say("editor.ask.toolbar"_k), std::move(bar)));
     if (projectWindows_) {  // the project's own (tools/actions)
         std::vector<menus::Item> own = projectWindows_->action_items("search", projectWindows_->selection_target());
+        for (const ProjectScene::Tool& tool : projectWindows_->scene().tools()) {  // its brushes (tools/scene)
+            menus::Item brush;
+            brush.key = tool.id;
+            brush.label = tool.title;
+            brush.checked = tool.armed;
+            brush.enabled = editing;
+            if (!editing) brush.reason = say("editor.ask.running"_k);
+            brush.atName = "search:brush:" + tool.id;
+            brush.action = [this, id = tool.id] {
+                if (projectWindows_) projectWindows_->scene().arm(id);
+            };
+            own.push_back(std::move(brush));
+        }
         if (!own.empty())
             out.push_back(menus::submenu(say(toolui::Text::localized(Json{{"en", "Project"}, {"es", "Proyecto"}})),
                                          std::move(own)));

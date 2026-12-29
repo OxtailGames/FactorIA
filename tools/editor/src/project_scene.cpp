@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <thread>
 
 #include "brush.h"
@@ -192,13 +193,31 @@ void ProjectScene::show(const std::string& id, bool on) {
     off[editor_.projectDir_] = std::move(list);
     editor_.shell_->store().set_setting(kOffSetting, std::move(off));
     ++version_;
+    ++toggled_;
     editor_.shell_->ui().invalidate();
 }
 
 void ProjectScene::show_all(bool on) {
     editor_.shell_->store().set_setting(kAllOffSetting, !on);
     ++version_;
+    ++toggled_;
     editor_.shell_->ui().invalidate();
+}
+
+std::string ProjectScene::title_of(const ProjectWindows::File& file) const {
+    const Json& title = file.extension->title;
+    if (title.is_null()) return stem_of(file.id);
+    return std::string(editor_.shell_->strings().resolve(
+        title.is_string() ? toolui::Text::literal(title.get<std::string>()) : toolui::Text::localized(title)));
+}
+
+std::uint64_t ProjectScene::menu_key() const {
+    if (!any()) return 0;
+    std::uint64_t key = mix(mix(std::uint64_t(1), host_.extensionsRevision_), toggled_);
+    key = mix(key, editor_.shell_->strings().generation());
+    for (const auto& [id, live] : live_)
+        if (const ProjectWindows::Window* w = window_of(id)) key = mix(key, std::uint64_t(host_.needs_allow(*w)));
+    return key;
 }
 
 std::vector<ProjectScene::Entry> ProjectScene::entries() const {
@@ -208,8 +227,7 @@ std::vector<ProjectScene::Entry> ProjectScene::entries() const {
         const ProjectWindows::File* f = file_of(it->first);
         if (!f) continue;
         const ProjectWindows::Window* w = window_of(f->id);
-        Json title = f->extension->title.is_null() ? Json(stem_of(f->id)) : f->extension->title;
-        out.push_back({f->id, std::move(title), enabled(f->id), w && host_.needs_allow(*w)});
+        out.push_back({f->id, title_of(*f), enabled(f->id), w && host_.needs_allow(*w)});
     }
     return out;
 }
@@ -674,11 +692,20 @@ bool ProjectScene::idle() const {
 
 // ---- The brushes as tools --------------------------------------------------------------------------------------------
 
-std::vector<ProjectScene::Tool> ProjectScene::tools() const {
-    std::vector<Tool> out;
-    if (!any() || !host_.verified() || !all_shown()) return out;
-    const Selection& selection = editor_.selection();
+const std::vector<ProjectScene::Tool>& ProjectScene::tools() {
     World& world = editor_.world();
+    std::uint64_t key = menu_key();
+    if (key) {
+        const std::size_t arm = std::hash<std::string>{}(armed_);
+        for (const std::uint64_t part : {world.scene_generation(), world.revision(), editor_.selection().revision(),
+                                         std::uint64_t(host_.verified()), std::uint64_t(arm)})
+            key = mix(key, part);
+    }
+    if (key == toolsKey_) return tools_;
+    toolsKey_ = key;
+    tools_.clear();
+    if (!any() || !host_.verified() || !all_shown()) return tools_;
+    const Selection& selection = editor_.selection();
     for (auto it = host_.extensions_.lower_bound(kPrefix);
          it != host_.extensions_.end() && it->first.starts_with(kPrefix); ++it) {
         const ProjectWindows::File* f = file_of(it->first);
@@ -688,10 +715,9 @@ std::vector<ProjectScene::Tool> ProjectScene::tools() const {
             const Entity primary = world.find_by_id(selection.primary());
             if (!primary || fits(world, primary, targets).empty()) continue;
         }
-        Json title = f->extension->title.is_null() ? Json(stem_of(f->id)) : f->extension->title;
-        out.push_back({f->id, std::move(title), armed_ == f->id});
+        tools_.push_back({f->id, title_of(*f), armed_ == f->id});
     }
-    return out;
+    return tools_;
 }
 
 void ProjectScene::arm(const std::string& id) {

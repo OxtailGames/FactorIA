@@ -97,6 +97,10 @@ Json frame_strings() {
                            "changes, and Play uses the game's clock. With the system's reduce motion on the "
                            "moving effects stay still and this clock is not used."},
             {"viewportView", "Viewport view"},
+            {"projectDrawings", "Project drawings"},
+            {"projectDrawingsAll", "Show all"},
+            {"projectDrawingsOff", "All project drawings are off"},
+            {"projectDrawingsAllow", "Allow"},
             {"sceneMenu", "Scene"},
             {"playHere", "Play from here"},
             {"playHereTip",
