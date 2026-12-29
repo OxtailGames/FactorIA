@@ -232,16 +232,27 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
 // `pool` and `list` (both or neither): the part goes to the shared buffers when they take it.
 SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx,
                        const char* label, bool accel = false, bool storage = false, GeometryPool* pool = nullptr,
-                       gpu::CommandList* list = nullptr) {
+                       gpu::CommandList* list = nullptr, const GeometryPool::Streams& streams = {}) {
     SubMesh m;
     std::optional<GeometryPool::Mesh> pooled;
-    if (pool && list) pooled = pool->add(*list, v.data(), v.size(), idx.data(), idx.size(), device.frame_index());
+    if (pool && list)
+        pooled = pool->add(*list, v.data(), v.size(), idx.data(), idx.size(), device.frame_index(), streams);
     if (pooled) {
         m.vb = pooled->vb;
         m.ib = pooled->ib;
         m.baseVertex = int(pooled->baseVertex);
         m.ibOffset = int(std::size_t(pooled->firstIndex) * sizeof(std::uint32_t));
         m.poolMesh = pooled->id;
+        // The streams are ranges too; a part that is not pooled gets buffers of its own where its streams are made.
+        const auto at = [&](PoolStream k) {
+            return int(std::size_t(pooled->streamBase[std::size_t(k)]) * kPoolStreamStride[std::size_t(k)]);
+        };
+        m.uv1Vb = pooled->stream[std::size_t(PoolStream::Uv1)];
+        m.uv1At = at(PoolStream::Uv1);
+        m.color1Vb = pooled->stream[std::size_t(PoolStream::Color1)];
+        m.color1At = at(PoolStream::Color1);
+        m.windVb = pooled->stream[std::size_t(PoolStream::Wind)];
+        m.windAt = at(PoolStream::Wind);
     } else {
         m.vb = make_data_buffer(device, v.data(), v.size() * sizeof(MeshVertex), label, false, accel, storage);
         m.ib = make_data_buffer(device, idx.data(), idx.size() * sizeof(std::uint32_t), label, true, accel);
@@ -838,8 +849,26 @@ public:
             const bool fixedShape =
                 !part.skinned() && !(part.morph && part.morph->targets > 0) && !part.material.blended;
             GeometryPool* const pool = fixedShape ? assets_.upload_pool() : nullptr;
+            // The wind channel (M111.2b): COLOR_1's four bytes as two floats, x = r + 256 g, y = b + 256 a (the low and the
+            // high 16 bits), which the wind programs read in the place of uv1 (render_internal.h SubMesh::windVb).
+            std::vector<float> wind;
+            wind.reserve(part.color1.size() * 2);
+            for (const std::uint32_t c : part.color1) {
+                wind.push_back(float(c & 0xFFFFu));
+                wind.push_back(float(c >> 16));
+            }
+            // A stream whose element count is not the vertices' goes in buffers of its own, as the whole part then does.
+            const bool wholeStreams = (part.uv1.empty() || part.uv1.size() == part.verts.size() * 2) &&
+                                      (part.color1.empty() || part.color1.size() == part.verts.size());
+            GeometryPool::Streams streams{};
+            if (!part.uv1.empty()) streams[std::size_t(PoolStream::Uv1)] = part.uv1.data();
+            if (!part.color1.empty()) {
+                streams[std::size_t(PoolStream::Color1)] = part.color1.data();
+                streams[std::size_t(PoolStream::Wind)] = wind.data();
+            }
             SubMesh sm = upload_submesh(assets_.gpu_.device(), part.verts, part.idx, path.c_str(), assets_.accelInput_,
-                                        vbStorage, pool, pool ? &assets_.gpu_.commands() : nullptr);
+                                        vbStorage, wholeStreams ? pool : nullptr,
+                                        pool ? &assets_.gpu_.commands() : nullptr, streams);
             bytes += part.verts.size() * sizeof(MeshVertex) + part.idx.size() * sizeof(std::uint32_t);
             const SubMesh& m = part.material;
             sm.materialName = m.materialName;
@@ -877,24 +906,19 @@ public:
                 bytes += part.skin_bytes();
             }
             if (!part.uv1.empty()) {
-                sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float),
-                                            "uv1", false, assets_.accelInput_);
+                if (!sm.poolMesh)
+                    sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float),
+                                                "uv1", false, assets_.accelInput_);
                 bytes += part.uv1.size() * sizeof(float);
             }
             if (!part.color1.empty()) {
-                sm.color1Vb = make_data_buffer(assets_.gpu_.device(), part.color1.data(),
-                                               part.color1.size() * sizeof(std::uint32_t), "color1");
-                bytes += part.color1.size() * sizeof(std::uint32_t);
-                // The wind channel (M111.2b): the same four bytes as two floats, x = r + 256 g, y = b + 256 a (the low and the high 16 bits),
-                // which the wind programs read in the place of uv1 (render_internal.h SubMesh::windVb).
-                std::vector<float> wind;
-                wind.reserve(part.color1.size() * 2);
-                for (const std::uint32_t c : part.color1) {
-                    wind.push_back(float(c & 0xFFFFu));
-                    wind.push_back(float(c >> 16));
+                if (!sm.poolMesh) {
+                    sm.color1Vb = make_data_buffer(assets_.gpu_.device(), part.color1.data(),
+                                                   part.color1.size() * sizeof(std::uint32_t), "color1");
+                    sm.windVb =
+                        make_data_buffer(assets_.gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
                 }
-                sm.windVb = make_data_buffer(assets_.gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
-                bytes += wind.size() * sizeof(float);
+                bytes += part.color1.size() * sizeof(std::uint32_t) + wind.size() * sizeof(float);
                 out.hasWind = true;
             }
             if (part.morph && part.morph->targets > 0) {
@@ -1103,11 +1127,11 @@ void Assets::destroy_mesh(MeshAsset& m) {
         } else {
             gpu_.device().destroy_buffer(p.vb);
             gpu_.device().destroy_buffer(p.ib);
+            if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
+            if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
+            if (p.windVb.id) gpu_.device().destroy_buffer(p.windVb);
         }
         if (p.skinVb.id) gpu_.device().destroy_buffer(p.skinVb);
-        if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
-        if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
-        if (p.windVb.id) gpu_.device().destroy_buffer(p.windVb);
         if (p.morphView.id) gpu_.device().destroy_view(p.morphView);
         if (p.morphTex.id) gpu_.device().destroy_image(p.morphTex);
     }
@@ -3007,6 +3031,7 @@ bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entity
                     p.uv1Vb = lm.uv;
                     p.color1Vb = lm.color1;
                     p.windVb = {};  // a lightmapped part is drawn still
+                    p.uv1At = p.color1At = p.windAt = 0;
                     p.skinVb = {};
                     p.skinWide = false;
                     p.skin = -1;

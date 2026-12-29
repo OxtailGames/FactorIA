@@ -138,7 +138,7 @@ bool RtSurfaces::keys_of(const Source& s, Use& out) {
     out = Use{};
     out.vertex = {part.vb.id, 0, vertices * kRtVertexWords * 4};
     out.index = {part.ib.id, std::uint64_t(std::max(part.ibOffset, 0)), indices * 4};
-    if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, 0, vertices * 8};
+    if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, std::uint64_t(std::max(part.uv1At, 0)), vertices * 8};
     if (s.positions.id) {
         out.positionStride = s.positionStride;
         out.positionWords = vertices * s.positionStride;

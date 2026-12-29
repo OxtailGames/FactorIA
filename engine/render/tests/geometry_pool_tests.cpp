@@ -50,10 +50,11 @@ struct Rig {
     GeometryPool pool{dev, kStride};
     std::vector<std::uint8_t> bytes = std::vector<std::uint8_t>(4 * 1024 * 1024);
 
-    std::optional<GeometryPool::Mesh> add(std::uint32_t vertices, std::uint32_t indices) {
+    std::optional<GeometryPool::Mesh> add(std::uint32_t vertices, std::uint32_t indices,
+                                          const GeometryPool::Streams& streams = {}) {
         std::vector<std::uint32_t> idx(indices, 0u);
         CommandList& cl = dev.begin_commands("upload");
-        auto mesh = pool.add(cl, bytes.data(), vertices, idx.data(), indices, dev.frame_index());
+        auto mesh = pool.add(cl, bytes.data(), vertices, idx.data(), indices, dev.frame_index(), streams);
         dev.submit(cl);
         return mesh;
     }
@@ -191,6 +192,44 @@ TEST_CASE("geometry pool: meshes share buffers, a freed range waits for the fram
     CHECK(reused->firstIndex == 0);
     r.release(12345);  // not in the pool
     CHECK(r.pool.stats().meshes == 3);
+    CHECK_MESSAGE(r.dev.errors().empty(), joined(r.dev.errors()));
+}
+
+TEST_CASE("geometry pool: the streams of a mesh have pages and ranges of their own, and go back with it") {
+    Rig r;
+    const auto plain = r.add(100, 300);
+    REQUIRE(plain);
+    const std::uint32_t pages = r.pool.stats().pages;  // vertices and indices: no stream costs nothing
+    CHECK(pages == 2);
+    for (std::size_t k = 0; k < kPoolStreams; ++k) CHECK(plain->stream[k].id == 0);
+
+    const std::vector<std::uint8_t> data(100 * 8, 0);
+    const GeometryPool::Streams streams{data.data(), data.data(), data.data()};
+    const auto a = r.add(100, 300, streams);
+    const auto b = r.add(50, 90, streams);
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(r.pool.stats().pages == pages + 3);
+    for (std::size_t k = 0; k < kPoolStreams; ++k) {
+        CHECK(a->stream[k].id != 0);
+        CHECK(a->stream[k].id != a->vb.id);
+        CHECK(a->streamBase[k] == 0);  // its own range, wherever the vertices are
+        CHECK(b->stream[k].id == a->stream[k].id);
+        CHECK(b->streamBase[k] == 100);
+    }
+    CHECK(a->baseVertex == 100);
+    CHECK(r.pool.stats().usedBytes == 250 * kStride + 690 * 4 + 150 * (8 + 4 + 8));
+    r.release(a->id);
+    CHECK(r.pool.stats().pendingBytes == 100 * (kStride + 8 + 4 + 8) + 300 * 4);
+    r.frames(kInflightFrames + 1);
+    CHECK(r.pool.stats().pendingBytes == 0);
+    const auto again = r.add(100, 300, streams);
+    REQUIRE(again);
+    CHECK(again->streamBase[0] == 0);
+    r.release(again->id);
+    r.release(b->id);
+    r.frames(kInflightFrames + 1);
+    CHECK(r.pool.stats().pages == pages);  // the stream pages left empty are gone
     CHECK_MESSAGE(r.dev.errors().empty(), joined(r.dev.errors()));
 }
 

@@ -4,6 +4,7 @@
 // frame in flight may still read it. Render thread only.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -70,8 +71,17 @@ private:
 std::uint32_t pool_page_capacity(std::uint64_t reservedBytes, std::uint32_t count, std::size_t stride,
                                  std::size_t minBytes);
 
+// The vertex streams a mesh may have beside its vertices (M129.4c1): TEXCOORD_1 (two floats), COLOR_1 (four bytes) and the
+// wind weights made of COLOR_1 (two floats). Each kind has pages of its own, with ranges of its own, so a mesh without
+// the stream costs nothing there.
+enum class PoolStream : std::uint8_t { Uv1, Color1, Wind };
+constexpr std::size_t kPoolStreams = 3;
+constexpr std::array<std::size_t, kPoolStreams> kPoolStreamStride = {8, 4, 8};
+
 class GeometryPool {
 public:
+    // The data of each PoolStream of a mesh, one element per vertex; null = the mesh has no such stream.
+    using Streams = std::array<const void*, kPoolStreams>;
     // One mesh in the pool. Its indices count from its own first vertex: draw it with `vb` bound from
     // baseVertex * stride (or with baseVertex as the draw's base vertex) and its indices from firstIndex of `ib`.
     struct Mesh {
@@ -79,6 +89,10 @@ public:
         gpu::Buffer vb{}, ib{};
         std::uint32_t baseVertex = 0;
         std::uint32_t firstIndex = 0;
+        // The page of each stream the mesh has (id 0 = it has none) and its first element in it: bind it from
+        // streamBase * kPoolStreamStride.
+        std::array<gpu::Buffer, kPoolStreams> stream{};
+        std::array<std::uint32_t, kPoolStreams> streamBase{};
     };
     struct Stats {
         std::uint32_t meshes = 0;            // live
@@ -96,9 +110,10 @@ public:
 
     // Puts a mesh in the pool: the data goes to immutable source buffers that the commands of `list` (outside a pass)
     // copy into the pages, so nothing waits for the GPU. nullopt: nothing to add, or a buffer could not be made; the
-    // pool is as before. `frame` is Device::frame_index().
+    // pool is as before (the streams go in with the mesh or nothing does). `frame` is Device::frame_index().
     std::optional<Mesh> add(gpu::CommandList& list, const void* vertices, std::size_t vertexCount,
-                            const std::uint32_t* indices, std::size_t indexCount, std::uint64_t frame);
+                            const std::uint32_t* indices, std::size_t indexCount, std::uint64_t frame,
+                            const Streams& streams = {});
     // The mesh's ranges are free again once no frame in flight can read them. An id not in the pool is ignored.
     void release(std::uint32_t id, std::uint64_t frame);
     // Frees what has waited long enough, and destroys the pages left empty.
@@ -106,17 +121,20 @@ public:
     Stats stats() const;
 
 private:
-    // One of the two kinds of page.
+    // One of the kinds of page.
     struct Space {
         PageRanges ranges;
         std::vector<gpu::Buffer> buffers;  // by page index
         std::size_t stride = 0;
         std::size_t minPageBytes = 0;
         bool index = false;
+        const char* label = "";
     };
     struct Entry {
         PageRanges::Range vertices, indices;
         std::uint32_t vertexCount = 0, indexCount = 0;
+        std::array<PageRanges::Range, kPoolStreams> streams{};
+        std::uint8_t streamMask = 0;  // bit per PoolStream the mesh has, of vertexCount elements each
     };
     struct Pending {
         std::uint64_t frame = 0;
@@ -127,9 +145,15 @@ private:
     // Records the copy of `count` elements into `range`; false when the source buffer could not be made.
     bool fill(gpu::CommandList& list, Space& space, PageRanges::Range range, const void* data, std::uint32_t count);
     void drop_empty_pages(Space& space);
+    // The ranges of an entry back to their pages, then the pages left empty go.
+    void give_back(const Entry& entry);
+    void drop_empty_pages();
+    std::array<Space*, 2 + kPoolStreams> spaces();
+    std::array<const Space*, 2 + kPoolStreams> spaces() const;
 
     gpu::Device& device_;
     Space vertices_, indices_;
+    std::array<Space, kPoolStreams> streams_;
     std::unordered_map<std::uint32_t, Entry> meshes_;
     std::deque<Pending> pending_;
     std::uint32_t nextId_ = 0;

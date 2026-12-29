@@ -58,13 +58,13 @@ void rows_of(float* out, const Mat4& m) {
 
 std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x100000001b3ull); }
 
-// The parts of a mesh the indirect path can draw: in the shared buffers, with no stream of their own. `ownBuffers`: no
+// The parts of a mesh the indirect path can draw: in the shared buffers, with no skin, morph or wind. `ownBuffers`: no
 // mesh is in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn.
 bool mesh_ok(const MeshAsset& mesh, bool ownBuffers) {
     if (mesh.parts.empty() || mesh.hasWind) return false;
     for (const SubMesh& p : mesh.parts)
-        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id ||
-            p.blended || p.morph || p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
+        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.windVb.id || p.blended || p.morph ||
+            p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
             return false;
     return true;
 }

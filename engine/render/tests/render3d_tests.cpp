@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/scene/anim_bake.h"
@@ -2953,6 +2954,47 @@ TEST_CASE("materials: vertexAttributes reads the second UV set and colour set of
     // Red on the left, blue on the right: the emission is color1 * (uv1.x * 2) = color1.
     CHECK(near_color(img.pixel(160 - 40, 90), 1, 0, 0, 0.3f));
     CHECK(near_color(img.pixel(160 + 40, 90), 0, 0, 1, 0.3f));
+}
+
+// M129.4c1: the second UV set, the second colour and the wind channel of a pooled mesh are ranges of shared buffers; the
+// second mesh's do not start at 0.
+TEST_CASE("materials: a pooled mesh reads its second UV set, colour and wind weights as from buffers of its own") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    write_channel_quad("assets/pool_chan_a.gltf", true);
+    write_channel_quad("assets/pool_chan_b.gltf", true);
+    World w;
+    add_camera(w, {0, 0, 9}, {0, 0, 0});
+    add_material_mesh(w, "assets/pool_chan_a.gltf", "materials/chan.material.json", {-4.5f, 0, 0}, Color::white(),
+                      {1, 1, 1});
+    add_material_mesh(w, "assets/pool_chan_b.gltf", "materials/chan.material.json", {-1.5f, 0, 0}, Color::white(),
+                      {1, 1, 1});
+    // The engine's material: the wind programs read the wind channel made of the second colour.
+    for (const char* mesh : {"assets/pool_chan_a.gltf", "assets/pool_chan_b.gltf"}) {
+        const Entity e = add_mesh(w, mesh, {mesh == std::string_view("assets/pool_chan_a.gltf") ? 1.5f : 4.5f, 0, 0},
+                                  Color::hex(0xc0c0c0));
+        w.get<MeshRenderer>(e)->windStrength = 0.6f;
+    }
+    w.settings().wind = {8.0f, 0.0f, 0.0f};
+    struct PoolOff {
+        ~PoolOff() {
+            gfx().renderer.set_geometry_pool(false);
+            gfx().renderer.clear_asset_cache();
+        }
+    } const off;
+    ErrorLog log;
+    g.renderer.clear_asset_cache();
+    g.renderer.set_geometry_pool(false);
+    g.render(w);
+    const Image own = g.render(w);
+    g.renderer.set_geometry_pool(true);
+    g.render(w);
+    const Image shared = g.render(w);
+    CHECK(g.renderer.geometry_pool_stats().meshes == 2);
+    CHECK(g.renderer.stats().materialFallbacks.empty());
+    CHECK(log.messages().empty());
+    CHECK(diff_images(own, shared, 0.0f).maxError == 0.0);
 }
 
 TEST_CASE("materials: a mesh without a declared channel is drawn magenta and reported once, naming material, mesh and "

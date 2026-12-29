@@ -102,15 +102,39 @@ std::uint32_t pool_page_capacity(std::uint64_t reservedBytes, std::uint32_t coun
 GeometryPool::GeometryPool(gpu::Device& device, std::size_t vertexStride) : device_(device) {
     vertices_.stride = vertexStride;
     vertices_.minPageBytes = 128 * 1024;
+    vertices_.label = "geometry-pool-vertices";
     indices_.stride = sizeof(std::uint32_t);
     indices_.minPageBytes = 64 * 1024;
     indices_.index = true;
+    indices_.label = "geometry-pool-indices";
+    constexpr std::array<const char*, kPoolStreams> kLabels = {"geometry-pool-uv1", "geometry-pool-color1",
+                                                               "geometry-pool-wind"};
+    for (std::size_t i = 0; i < kPoolStreams; ++i) {
+        streams_[i].stride = kPoolStreamStride[i];
+        streams_[i].minPageBytes = 64 * 1024;
+        streams_[i].label = kLabels[i];
+    }
 }
 
 GeometryPool::~GeometryPool() {
-    for (Space* s : {&vertices_, &indices_})
+    for (Space* s : spaces())
         for (const gpu::Buffer& b : s->buffers)
             if (b.id) device_.destroy_buffer(b);
+}
+
+std::array<GeometryPool::Space*, 2 + kPoolStreams> GeometryPool::spaces() {
+    return {&vertices_, &indices_, &streams_[0], &streams_[1], &streams_[2]};
+}
+
+std::array<const GeometryPool::Space*, 2 + kPoolStreams> GeometryPool::spaces() const {
+    return {&vertices_, &indices_, &streams_[0], &streams_[1], &streams_[2]};
+}
+
+void GeometryPool::give_back(const Entry& entry) {
+    vertices_.ranges.release(entry.vertices, entry.vertexCount);
+    indices_.ranges.release(entry.indices, entry.indexCount);
+    for (std::size_t i = 0; i < kPoolStreams; ++i)
+        if (entry.streamMask & (1u << i)) streams_[i].ranges.release(entry.streams[i], entry.vertexCount);
 }
 
 std::optional<PageRanges::Range> GeometryPool::take(Space& space, std::uint32_t count) {
@@ -122,7 +146,7 @@ std::optional<PageRanges::Range> GeometryPool::take(Space& space, std::uint32_t 
     d.usage.vertexBuffer = !space.index;
     d.usage.indexBuffer = space.index;
     d.usage.copyDst = true;
-    d.label = space.index ? "geometry-pool-indices" : "geometry-pool-vertices";
+    d.label = space.label;
     const gpu::Buffer buffer = device_.make_buffer(d);
     if (!buffer.id || device_.state(buffer) != gpu::ResourceState::Valid) {
         if (buffer.id) device_.destroy_buffer(buffer);
@@ -161,7 +185,8 @@ bool GeometryPool::fill(gpu::CommandList& list, Space& space, PageRanges::Range 
 
 std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, const void* vertices,
                                                     std::size_t vertexCount, const std::uint32_t* indices,
-                                                    std::size_t indexCount, std::uint64_t frame) {
+                                                    std::size_t indexCount, std::uint64_t frame,
+                                                    const Streams& streams) {
     collect(frame);
     // Byte offsets are bound as int (gpu::Bindings): a mesh past that stays in buffers of its own.
     constexpr std::size_t kMostBytes = std::size_t(std::numeric_limits<std::int32_t>::max()) / 2;
@@ -174,21 +199,36 @@ std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, cons
     const auto v = take(vertices_, e.vertexCount);
     if (!v) return std::nullopt;
     const auto i = take(indices_, e.indexCount);
-    if (!i || !fill(list, vertices_, *v, vertices, e.vertexCount) || !fill(list, indices_, *i, indices, e.indexCount)) {
-        vertices_.ranges.release(*v, e.vertexCount);
-        if (i) indices_.ranges.release(*i, e.indexCount);
-        drop_empty_pages(vertices_);
-        drop_empty_pages(indices_);
+    bool ok =
+        i && fill(list, vertices_, *v, vertices, e.vertexCount) && fill(list, indices_, *i, indices, e.indexCount);
+    e.vertices = *v;
+    if (i) e.indices = *i;
+    for (std::size_t k = 0; ok && k < kPoolStreams; ++k) {
+        if (!streams[k]) continue;
+        const auto r = take(streams_[k], e.vertexCount);
+        if (r) {
+            e.streams[k] = *r;
+            e.streamMask |= std::uint8_t(1u << k);
+        }
+        ok = r && fill(list, streams_[k], *r, streams[k], e.vertexCount);
+    }
+    if (!ok) {
+        if (!i) e.indexCount = 0;  // nothing was taken there
+        give_back(e);
+        drop_empty_pages();
         return std::nullopt;
     }
-    e.vertices = *v;
-    e.indices = *i;
     Mesh out;
     out.id = ++nextId_;
     out.vb = vertices_.buffers[v->page];
     out.ib = indices_.buffers[i->page];
     out.baseVertex = v->offset;
     out.firstIndex = i->offset;
+    for (std::size_t k = 0; k < kPoolStreams; ++k) {
+        if (!(e.streamMask & (1u << k))) continue;
+        out.stream[k] = streams_[k].buffers[e.streams[k].page];
+        out.streamBase[k] = e.streams[k].offset;
+    }
     meshes_.emplace(out.id, e);
     return out;
 }
@@ -206,15 +246,15 @@ void GeometryPool::collect(std::uint64_t frame) {
     bool freed = false;
     // A frame recorded `kInflightFrames` commits ago may still be on the GPU; one more, and it is done.
     while (!pending_.empty() && frame > pending_.front().frame + gpu::kInflightFrames) {
-        const Entry& e = pending_.front().entry;
-        vertices_.ranges.release(e.vertices, e.vertexCount);
-        indices_.ranges.release(e.indices, e.indexCount);
+        give_back(pending_.front().entry);
         pending_.pop_front();
         freed = true;
     }
-    if (!freed) return;
-    drop_empty_pages(vertices_);
-    drop_empty_pages(indices_);
+    if (freed) drop_empty_pages();
+}
+
+void GeometryPool::drop_empty_pages() {
+    for (Space* s : spaces()) drop_empty_pages(*s);
 }
 
 void GeometryPool::drop_empty_pages(Space& space) {
@@ -229,15 +269,19 @@ void GeometryPool::drop_empty_pages(Space& space) {
 GeometryPool::Stats GeometryPool::stats() const {
     Stats s;
     s.meshes = std::uint32_t(meshes_.size());
-    for (const Space* p : {&vertices_, &indices_}) {
+    for (const Space* p : spaces()) {
         s.pages += std::uint32_t(p->ranges.pages());
         s.usedBytes += p->ranges.used() * p->stride;
         s.reservedBytes += p->ranges.reserved() * p->stride;
         s.largestFreeBytes = std::max(s.largestFreeBytes, std::uint64_t(p->ranges.largest_free()) * p->stride);
     }
-    for (const Pending& p : pending_)
+    for (const Pending& p : pending_) {
+        std::uint64_t perVertex = vertices_.stride;
+        for (std::size_t i = 0; i < kPoolStreams; ++i)
+            if (p.entry.streamMask & (1u << i)) perVertex += streams_[i].stride;
         s.pendingBytes +=
-            std::uint64_t(p.entry.vertexCount) * vertices_.stride + std::uint64_t(p.entry.indexCount) * indices_.stride;
+            std::uint64_t(p.entry.vertexCount) * perVertex + std::uint64_t(p.entry.indexCount) * indices_.stride;
+    }
     s.usedBytes -= s.pendingBytes;
     return s;
 }
