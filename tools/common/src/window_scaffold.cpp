@@ -35,7 +35,7 @@ function refresh(ctx) {
 /** @type {import("factoria:window").Window} */
 export default {
   title: {{TITLE}},
-  capabilities: ["read"], // the most its commands may do; add "writeProject" to change the project
+  capabilities: ["read"], // the most its commands may do; "state" changes the scene, "writeProject" files
   state: { names: [], total: 0 },
   open(ctx) {
     refresh(ctx);
@@ -70,7 +70,7 @@ export default {
   summary: {{TITLE}},
   description: "Returns {total, names[]} of the entities of the scene. Example: {\"tag\": \"enemy\"}",
   readOnly: true,
-  capabilities: ["read"], // the most its commands may do; add "writeProject" to change the project
+  capabilities: ["read"], // the most its commands may do; "state" changes the scene, "writeProject" files
   input: {
     type: "object",
     additionalProperties: false,
@@ -117,7 +117,7 @@ export default {
   title: {{TITLE}},
   where: ["hierarchy", "scene", "search"],
   when: { all: ["Transform"] },
-  capabilities: ["read", "writeProject"],
+  capabilities: ["read", "state"], // the most its commands may do
   run(ctx) {
     // Moves the selected entities to whole units, in one step of Undo.
     const entities = ctx.selection.ids.map((id) => {
@@ -153,7 +153,7 @@ constexpr Scaffold kScaffolds[] = {
      "what would be. Returns {file, panel, text?, nextSteps[], dryRun?}. Then drive it without the editor with "
      "window_test.open, window_test.read, window_test.press and window_test.type, or open it in the editor "
      "(Panels, under the project's group). Example: {\"name\": \"level_check\", \"title\": \"Level check\"}. "
-     "Details: docs_read {\"name\":\"project_windows\"}.",
+     "Details: docs_read {\"name\":\"project-windows\"}.",
      "The file's name without .js: letters, digits, _ - and . (at most 64)."},
     {Kind::Tool, "project.new_tool", "tool", "tools/", kToolText, "summary",
      "One line that says what the command does. Default: the name in words.",
@@ -169,7 +169,7 @@ constexpr Scaffold kScaffolds[] = {
      "what `for` names. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would "
      "be. "
      "Returns {file, for, text?, nextSteps[], dryRun?}. Example: {\"name\": \"surface\", \"for\": "
-     "\"MeshRenderer\"}. Details: docs_read {\"name\":\"extending_editor\"}.",
+     "\"MeshRenderer\"}. Details: docs_read {\"name\":\"extending-editor\"}.",
      "The file's name without .js: letters, digits, _ - and . (at most 64)."},
     {Kind::Action, "project.new_action", "action", "tools/actions/", kActionText, "title",
      "What the menus say. Default: the name in words.",
@@ -177,7 +177,7 @@ constexpr Scaffold kScaffolds[] = {
      "Writes an action that runs as it is: it moves the selected entities to whole units, offered in the menus of "
      "entities that have a Transform. Never writes over a file. With `dryRun` true nothing is written and `text` holds "
      "what would be. Returns {file, text?, nextSteps[], dryRun?}. Example: {\"name\": \"snap\", \"title\": "
-     "\"Snap to grid\"}. Details: docs_read {\"name\":\"extending_editor\"}.",
+     "\"Snap to grid\"}. Details: docs_read {\"name\":\"extending-editor\"}.",
      "The file's name without .js: letters, digits, _ - and . (at most 64)."},
 };
 

@@ -11,6 +11,7 @@
 #include "fa/authoring/authoring.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
+#include "fa/core/pack.h"
 #include "fa/runtime/engine.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
@@ -415,4 +416,29 @@ TEST_CASE("export: the editor's repeated plans read the scripts once; an export,
     testing::write_all(dir / "factoria.json", *text + "\n\n");
     REQUIRE(plan_export(o).ok());
     CHECK(export_detail::script_check_scans() == base + 7);
+}
+
+TEST_CASE("export: a project's controls and actions of the editor do not travel") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    const stdfs::path dir(proj);
+    // Commands the player does not have: a file that shipped would stop the export.
+    testing::write_all(dir / "tools" / "inspector" / "dial.js",
+                       "export default { for: \"Transform\", view(ctx) { ctx.call(\"scene.format\"); } };\n");
+    testing::write_all(dir / "tools" / "actions" / "tidy.js",
+                       "export default { where: [\"search\"], run(ctx) { ctx.call(\"scene.format\"); } };\n");
+    const auto r = export_project(options_for(tmp, proj));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path out = fs::path_from_utf8(r->outputDir);
+    for (const auto& entry : stdfs::recursive_directory_iterator(out)) {
+        const std::string name = entry.path().filename().string();
+        CHECK(name != "dial.js");
+        CHECK(name != "tidy.js");
+    }
+    if (!r->pack.empty()) {
+        const auto pack = PackReader::open(out / fs::path_from_utf8(r->pack));
+        REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+        CHECK(pack.value()->contains("factoria.json"));
+        CHECK(pack.value()->list("tools", true).empty());
+    }
 }

@@ -4,9 +4,11 @@ A file `tools/windows/<id>.js` is a window of the editor made by the project: a 
 data, a button that does in one press what takes ten by hand. The `<id>` is the file's name (letters, digits, `_`, `-`
 and `.`, at most 64). It opens from the Panels menu and the search field, under the project's group, and docks like any
 other panel; the layout remembers it. Agents see it and press it with `editor.ui.*`.
+A project's own controls in the Inspector and its own actions in the menus are in
+[EXTENDING_EDITOR.md](EXTENDING_EDITOR.md).
 
-The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/` are not loaded
-as tools, and no file of `tools/` goes into an exported game.
+The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/`, `tools/inspector/`
+and `tools/actions/` are not loaded as tools, and no file of `tools/` goes into an exported game.
 
 ## Start one
 
@@ -18,7 +20,8 @@ the project's group in Panels, and in the search of actions) asks for the name, 
 opens the file in your text editor; an agent that presses it gets the panel, and no program is started for it.
 
 `factoria api --dts --project .` writes `types/factoria.d.ts` with the module `factoria:window`: `Ctx`, `Event` and a
-type for every kind of node with its properties, made from the same table the editor checks a tree against. Put it on
+type for every kind of node with its properties, made from the same table the editor checks a tree against (and the
+types of [controls and actions](EXTENDING_EDITOR.md)). Put it on
 a function to have it checked and completed: `/** @param {import("factoria:window").Ctx} ctx */`.
 
 ## The file

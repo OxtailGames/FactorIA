@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "fa/toolui/widgets/menus.h"
 #include "shell.h"
 
@@ -80,6 +81,11 @@ void Editor::declare_scene_popups() {
             where.label = say("editor.view.noSurface"_k);
         }
         menu.items.push_back(std::move(where));
+        if (projectWindows_) {  // the project's own (tools/actions)
+            std::vector<toolui::menus::Item> own = projectWindows_->action_items("scene", {selection_.ids(), {}});
+            if (!own.empty()) menu.items.push_back(toolui::menus::separator());
+            std::move(own.begin(), own.end(), std::back_inserter(menu.items));
+        }
         sceneMenuItems_ = menu.items;  // the autotest's handles (track_view_header)
         if (toolui::popup_menu(ui, "sceneMenu", menu).closed) {
             here.open = false;

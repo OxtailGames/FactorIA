@@ -94,6 +94,9 @@ struct InspectorField {
     std::uint64_t readAt = 0;  // moves when `value` was read again
     // Of the same component, by field name; null: none.
     std::function<const Json*(std::string_view)> sibling{};
+    // Of a map: only the keys it accepts have a row, and "add" is there when it accepts "" (the others are drawn by a
+    // control of the project, project_controls.cpp). Null: all.
+    std::function<bool(std::string_view)> keyShown{};
 };
 
 using InspectorDrawer = std::function<InspectorChange(InspectorField&)>;

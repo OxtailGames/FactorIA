@@ -247,13 +247,14 @@ void Editor::at_section_T5(AtScript& at) {
         for (const char ch : std::string("99999")) inject_char(unsigned(ch));
     });
     key(SAPP_KEYCODE_ENTER);
+    wait_until([this] { return at_visible("tbl:error:dismiss"); });  // the write runs aside
+    wait_until(idle);
     step(4, [this, s, project_file, items, refused] {
         at_check(refused().find("price") != std::string::npos && refused().size() > 30,
                  "a price of 99999 (the column's max is 9999) is refused, with the command's message: " + refused());
         at_check(read_file(project_file(items)) == s->before, "...and the file is as it was");
         at_check(undo_depth() == s->undo, "...with no undo step");
     });
-    wait_until([this] { return at_visible("tbl:error:dismiss"); });
     click_widget("tbl:error:dismiss");
     // ---- bulk set with real clicks: two rows, one column, one step
     click_widget("tbl:id:sword");
