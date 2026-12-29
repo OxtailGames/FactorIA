@@ -17,6 +17,7 @@
 #include "ai_runs.h"
 #include "editor_internal.h"
 #include "fa/core/fs.h"
+#include "fa/editor/agent_ui.h"
 #include "fa/runtime/engine.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
@@ -391,6 +392,18 @@ TEST_CASE("file editors: a file changed outside is read again, or asked about wh
     put(r.dir / "quests" / "a.quest.json", "{\n  \"title\": \"Hares\",\n  \"steps\": []\n}\n");
     r.reread();
     REQUIRE(r.node("/doc/conflict/mine"));
+    // What an agent may press in a file's tab: not what writes over the file or drops what is not saved.
+    const auto persons = [&r](const char* end) {
+        REQUIRE(r.node(end));
+        const AgentAccess access = agent_node_access(r.node(end)->id, {}, true, false);
+        CHECK(access.classified);
+        return access.person != nullptr;
+    };
+    CHECK(persons("/doc/conflict/mine"));
+    CHECK(persons("/doc/conflict/theirs"));
+    CHECK_FALSE(persons("/doc/conflict/compare"));
+    CHECK_FALSE(persons("/doc/bar/save"));
+    CHECK_FALSE(persons("/win/root/rename"));
     r.click("/doc/conflict/mine");
     r.ed->save_focused_document();
     r.settle();

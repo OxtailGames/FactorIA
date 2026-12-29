@@ -75,6 +75,14 @@ constexpr Rule kRules[] = {
     // The forms of the project's tools: a press runs the tool with what the caller may do, and no more.
     {"editor/dock/panel/*/area/trust/open", kTrust},
     {"editor/dock/panel/project.**", nullptr},
+    // A project's file editors (tools/editors): the view's presses are held to the file's capabilities and the caller's,
+    // and Save to the caller's writeProject. What writes over the file or drops what is not saved is named.
+    {"editor/dock/panel/edit.**", nullptr},
+    {"editor/file-close/**", nullptr},  // "Don't save" is marked as destroying
+    {"editor/dock/panel/*/area/doc/allow/yes", "allowing what a file of the project asks for is the person's"},
+    {"editor/dock/panel/*/area/doc/conflict/mine", kReplace},
+    {"editor/dock/panel/*/area/doc/conflict/theirs", kDiscard},
+    {"editor/dock/panel/*/area/doc/lost/back", "it writes back a file that was deleted outside: ask the person"},
     {"editor/dock/panel/viewport/viewHeader/**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.
