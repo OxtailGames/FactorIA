@@ -161,9 +161,11 @@ the software rays and the glows of the light grid are made from those and each r
 tracing is on the meshes keep their own buffers (above), so the passes bind them per variant instead of the pool's. The
 list is kept, and remade only when a record comes or goes (with `lods`, also when a record or the camera's view of them
 changes). A frame in which nothing the rays read has changed reuses the instances, TLAS, instance records and field
-instances of the one before without walking the records. A frame with a change walks them all, and so does every frame
-of a scene with a skinned instance, a traced custom material, more instances than the cap or structures still to
-build.
+instances of the one before without walking the records. When only the CPU path's lists change (a skinned character
+among still meshes, a moving transmissive one), the records' instances are kept apart at the front of the TLAS and of
+the record buffers, and the lists' alone are made and written again; the TLAS itself is built again over all of them. A
+frame whose records changed walks them all, and so does every frame of a scene where a record traces a custom material
+or there are more instances than the cap (the camera picks which stay).
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each

@@ -6,13 +6,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
@@ -1505,6 +1508,79 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
     CHECK(diff_images(none, pictures[1], 0.0f).maxError > 0.05);  // the rays do change this picture
 }
 
+// A character moving among still meshes: the records are not read again, their instances stay at the front of the TLAS
+// and only the lists' are made again.
+TEST_CASE("gpu scene: rays with a skinned mesh among the records read them once, and see what the CPU path sees") {
+    if (!RendererTestAccess::device(gfx().renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+    const std::string rigText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(!rigText.empty());
+    render::RayTracingSettings rt;
+    rt.enabled = true;
+    rt.shadows = render::RtShadows::Hard;
+    rt.reflections = true;
+    Image moving[2], changed[2], traced[2];
+    std::uint32_t instances[2]{};
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Gfx g;
+        REQUIRE_MESSAGE(g.ok, g.error);
+        REQUIRE(fs::write_text("assets/rig.gltf", rigText).ok());
+        g.renderer.set_ray_tracing(rt);
+        World w;
+        const Scene s = build_ray_scene(w);
+        const auto add_rig = [&](Vec3 at) {
+            const Entity rig = make(w, "rig", at);
+            w.add<MeshRenderer>(rig).mesh = "assets/rig.gltf";
+            w.add<Animator>(rig).clip = "Bend";
+        };
+        add_rig({0, 0.2f, 5.0f});
+        if (!supported(g, w)) return;  // in both runs: they draw the same frames
+        const auto step = [&](int n) {
+            Image img;
+            for (int i = 0; i < n; ++i) {
+                update_animators(w, 1.0f / 30.0f);
+                img = g.render(w);
+            }
+            return img;
+        };
+        g.renderer.set_gpu_driven(driven);
+        step(8);
+        const render::RtScene& scene = *RendererTestAccess::rt_scene(g.renderer);
+        CHECK(scene.stats().skinnedInstances == 1);
+        const std::uint64_t walked = scene.records_walked();
+        moving[driven] = step(6);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        CHECK(scene.records_walked() == walked);
+        // Records that change are read again, and more of the lists' go behind them.
+        change_ray_scene(w, s);
+        add_rig({1.5f, 0.2f, 5.0f});
+        changed[driven] = step(8);
+        CHECK((scene.records_walked() > walked) == driven);
+        instances[driven] = scene.stats().instances;
+        CHECK(scene.stats().skinnedInstances == 2);
+        CHECK(scene.stats().surfaceInstances == instances[driven]);
+        // The records' marks of the grid of lights, which only the path tracer asks for here.
+        render::PathTracerSettings pt;
+        pt.enabled = true;
+        g.renderer.set_path_tracer(pt);
+        step(4);
+        const std::uint64_t whole = scene.records_walked();
+        traced[driven] = step(3);
+        CHECK(scene.records_walked() == whole);
+        g.renderer.set_path_tracer({});
+        g.renderer.set_ray_tracing({});
+    }
+    CHECK(instances[0] > 400);
+    CHECK(instances[1] == instances[0]);
+    check_same(moving[0], moving[1]);
+    check_same(changed[0], changed[1]);
+    check_same(traced[0], traced[1]);
+}
+
 TEST_CASE("gpu scene: the software rays' world holds the records as it holds the CPU path's meshes") {
     if (!gfx().renderer.supports("softwareRays")) {
         MESSAGE("skipped: this backend does not run softwareRays (render.supports)");
@@ -1667,9 +1743,12 @@ TEST_CASE("gpu scene: a still frame reads no record for the rays, and a change i
             mr.emissiveStrength = 4.0f;
             moves(true);
             still();
-            // A mesh of the CPU path's lists moves: the ray tracing scene holds it, the software world does not.
+            // A mesh of the CPU path's lists moves: the ray tracing scene holds it, the software world does not, and no
+            // record is read for it.
+            const auto before = walks();
             w.get<Transform>(glass)->position.x -= 3.0f;
-            moves(traced);
+            moves(false);
+            CHECK(walks()[walker] == before[walker]);
             still();
         }
         REQUIRE(pictures[0].size() == pictures[1].size());
