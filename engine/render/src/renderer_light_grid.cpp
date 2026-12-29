@@ -148,6 +148,17 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
     if (ptSettings.enabled || (many && rtSettings.gi == render::RtGi::Off)) {
         gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
         gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
+        // The records of the GPU scene that glow, as the items they would have been.
+        std::vector<MeshItem> glowing;
+        for (const render::GpuRayRecord& r : rayRecords.records) {
+            const MeshItem& group = rayRecords.groups[r.group];
+            if (!(group.mr->emissiveStrength > 0.0f)) continue;
+            MeshItem& mi = glowing.emplace_back(group);
+            mi.model = *r.model;
+            mi.mr = r.mr;
+            mi.entity = r.entity;
+        }
+        gather_glows(*assets, glowing, fr.cam.position, fr.linear, in.glows);
     }
     gridOrigin = world.origin();
     gridCamera = fr.cam.position;

@@ -220,48 +220,68 @@ SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::ui
     return f;
 }
 
-void SoftRays::add_meshes(const RenderScene& scene, bool linear, std::uint64_t frame) {
+void SoftRays::add_meshes(const RenderScene& scene, const GpuRayScene* gpuScene, bool linear) {
     const auto& meshes = scene.meshes();
-    for (std::size_t i = 0; i < meshes.size(); ++i) {
-        const SceneMesh& sm = meshes[i];
-        if (!resolved_[i]) continue;
-        Field& f = *resolved_[i];
-        if (f.mode == sdf::Mode::Off || f.failed) continue;
-        if (f.build || (f.version != f.wanted && !f.box)) ++loading_;
-        if (f.build) ++fieldsBuilding_;
-        if (!f.box && !f.field) continue;
-        const Vec3 size = sm.mesh->bmax - sm.mesh->bmin;
-        const float largest = std::max({length(sm.model.transform_dir(Vec3{size.x, 0, 0})),
-                                        length(sm.model.transform_dir(Vec3{0, size.y, 0})),
-                                        length(sm.model.transform_dir(Vec3{0, 0, size.z}))});
-        if (f.mode == sdf::Mode::Auto && !(largest >= sdf::kAutoMinSize)) continue;
-        if (f.field && f.offset == soft::kNoField) {
-            const std::uint32_t words = field_words(*f.field);
-            if (words > kFieldWords - fieldUsed_) {
-                fieldsFull_ = true;
-                ++fieldsLeft_;
-            } else if (fieldUpload_.empty() || fieldUpload_.size() + words <= kFieldFrameWords) {
-                if (fieldUpload_.empty()) fieldUploadAt_ = fieldUsed_;
-                pack_field(*f.field, fieldUpload_);
-                f.offset = fieldUsed_;
-                f.words = words;
-                fieldUsed_ += words;
-            } else {
-                ++loading_;  // the next frames take it
-            }
+    for (std::size_t i = 0; i < meshes.size(); ++i)
+        if (resolved_[i]) add_mesh(meshes[i], *resolved_[i], linear);
+    if (!gpuScene) return;
+    // The records of the GPU scene, each as the SceneMesh it would have been: what a group shares is written once.
+    constexpr std::size_t kLevels = GpuRayScene::kRayLevels;
+    std::vector<SceneMesh> like(gpuScene->groups.size() / kLevels);
+    for (const GpuRayRecord& r : gpuScene->records) {
+        const std::size_t level0 = r.group - r.group % kLevels;
+        Field* f = resolved_[meshes.size() + level0];
+        if (!f) continue;
+        SceneMesh& sm = like[level0 / kLevels];
+        if (!sm.mesh) {
+            const MeshItem& group = gpuScene->groups[level0];
+            sm.mesh = group.mesh;
+            sm.tex = group.tex;
+            sm.material = group.material;
         }
-        soft::Source s;
-        s.id = sm.entity.bits();
-        s.shape = mix_hash(f.nameHash, mix_hash(f.version, reinterpret_cast<std::uintptr_t>(f.field.get())));
-        s.model = sm.model;
-        s.bmin = sm.mesh->bmin;
-        s.bmax = sm.mesh->bmax;
-        s.field = f.box ? nullptr : f.field.get();
-        s.fieldOffset = f.box ? soft::kNoField : f.offset;
-        surface_of(sm, linear, s.albedo, s.emissive);
-        s.sampled = sample_emitter(sm, s);
-        clip_->add(s);
+        sm.mr = r.mr;
+        sm.entity = r.entity;
+        sm.model = *r.model;
+        add_mesh(sm, *f, linear);
     }
+}
+
+void SoftRays::add_mesh(const SceneMesh& sm, Field& f, bool linear) {
+    if (f.mode == sdf::Mode::Off || f.failed) return;
+    if (f.build || (f.version != f.wanted && !f.box)) ++loading_;
+    if (f.build) ++fieldsBuilding_;
+    if (!f.box && !f.field) return;
+    const Vec3 size = sm.mesh->bmax - sm.mesh->bmin;
+    const float largest = std::max({length(sm.model.transform_dir(Vec3{size.x, 0, 0})),
+                                    length(sm.model.transform_dir(Vec3{0, size.y, 0})),
+                                    length(sm.model.transform_dir(Vec3{0, 0, size.z}))});
+    if (f.mode == sdf::Mode::Auto && !(largest >= sdf::kAutoMinSize)) return;
+    if (f.field && f.offset == soft::kNoField) {
+        const std::uint32_t words = field_words(*f.field);
+        if (words > kFieldWords - fieldUsed_) {
+            fieldsFull_ = true;
+            ++fieldsLeft_;
+        } else if (fieldUpload_.empty() || fieldUpload_.size() + words <= kFieldFrameWords) {
+            if (fieldUpload_.empty()) fieldUploadAt_ = fieldUsed_;
+            pack_field(*f.field, fieldUpload_);
+            f.offset = fieldUsed_;
+            f.words = words;
+            fieldUsed_ += words;
+        } else {
+            ++loading_;  // the next frames take it
+        }
+    }
+    soft::Source s;
+    s.id = sm.entity.bits();
+    s.shape = mix_hash(f.nameHash, mix_hash(f.version, reinterpret_cast<std::uintptr_t>(f.field.get())));
+    s.model = sm.model;
+    s.bmin = sm.mesh->bmin;
+    s.bmax = sm.mesh->bmax;
+    s.field = f.box ? nullptr : f.field.get();
+    s.fieldOffset = f.box ? soft::kNoField : f.offset;
+    surface_of(sm, linear, s.albedo, s.emissive);
+    s.sampled = sample_emitter(sm, s);
+    clip_->add(s);
 }
 
 // A small bright mesh is found by too few of the bounce rays of the lit points (their light comes out in blotches), so it
@@ -330,7 +350,7 @@ void SoftRays::add_lights(World& world, bool linear) {
 }
 
 void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                            std::uint64_t frame, bool emitters) {
+                            std::uint64_t frame, bool emitters, const GpuRayScene* gpuScene) {
     if (worldFrame_ == frame) return;
     worldFrame_ = frame;
     if (!clip_) clip_ = std::make_unique<soft::ClipWorld>();
@@ -364,6 +384,15 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
     for (const SceneMesh& sm : scene.meshes())
         resolved_.push_back(in_world(sm, scene.lod_chains()) ? &field_of(world, *sm.mesh, frame, loads, hurry)
                                                              : nullptr);
+    if (gpuScene) {
+        resolved_.resize(resolved_.size() + gpuScene->groups.size(), nullptr);
+        Field** of = resolved_.data() + scene.meshes().size();
+        for (const GpuRayRecord& r : gpuScene->records) {
+            const std::size_t level0 = r.group - r.group % GpuRayScene::kRayLevels;
+            const MeshAsset& mesh = *gpuScene->groups[level0].mesh;
+            if (!of[level0] && !mesh.placeholder) of[level0] = &field_of(world, mesh, frame, loads, hurry);
+        }
+    }
     if (exact_ || hurry)
         for (Field* f : resolved_)
             if (f && f->build) take(*f);
@@ -380,7 +409,7 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
             [&](Entity e, Light& l) { own += entity_active(world, e) && l.type != LightType::Directional ? 1 : 0; });
         emitterRoom_ = std::min(kEmitterMost, soft::kMaxLights - own);
     }
-    add_meshes(scene, linear, frame);
+    add_meshes(scene, gpuScene, linear);
 
     // The terrains: the samplers first, so that none moves once a ground points at it.
     samplers_.clear();

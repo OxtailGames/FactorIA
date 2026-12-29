@@ -2507,7 +2507,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
-        rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        rtScene.collect(opaque, blended, fr.cam.position, fr.linear, rayRecords.groups, rayRecords.records);
         rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();
         stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
@@ -8418,7 +8418,7 @@ void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std:
         std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
     softLastUsed = frameSerial;
     softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial,
-                          ctx.softGather > 0);
+                          ctx.softGather > 0, &rayRecords);
     render::SoftFrame f;
     f.camera = ssao_camera(fr.cam);
     f.view = fr.cam.view;

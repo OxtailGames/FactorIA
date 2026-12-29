@@ -450,7 +450,7 @@ bool RtScene::inside_volume(const Vec3& p) const {
 }
 
 void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
-                      bool linear) {
+                      bool linear, std::span<const MeshItem> groups, std::span<const GpuRayRecord> records) {
     items_.clear();
     volumes_.clear();
     collected_ = true;
@@ -468,25 +468,25 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     paletteRows_.clear();
     morphLists_.clear();
     morph_evict_names(morphNames_, frameCounter_, kMorphNameCacheMax);
-    items_.reserve(opaque.size() + blended.size());
-    for (int list = 0; list < 2; ++list) {
-        const bool isBlended = list == 1;
-        for (const MeshItem& mi : isBlended ? blended : opaque) {
+    items_.reserve(opaque.size() + blended.size() + records.size());
+    // The instances of one mesh item, appended to `out`. `source` is its place in the list mark_glass() is given.
+    const auto add = [&](const MeshItem& mi, bool isBlended, std::uint32_t source, const Color& tintColor,
+                         std::vector<Item>& out) {
             ++stats_.candidates;
-            if (!mi.mesh || !mi.mr) continue;
+            if (!mi.mesh || !mi.mr) return;
             const bool casts = mi.mr->castShadows;
             if (mi.water) {  // a moving surface the ray tracing scene does not hold (renderer_water.h)
                 if (casts) ++stats_.untracedCasters;
-                continue;
+                return;
             }
             if (mi.terrain) {
                 ++stats_.skippedTerrain;
                 if (casts) ++stats_.untracedCasters;
-                continue;
+                return;
             }
             if (mi.shell) {
                 if (casts) ++stats_.untracedCasters;
-                continue;  // a layer of a Shells: the ray tracing scene holds the mesh itself, not its strands (docs/OUTDOORS.md)
+                return;  // a layer of a Shells: the ray tracing scene holds the mesh itself, not its strands (docs/OUTDOORS.md)
             }
             if (mi.baked) {  // a crowd agent with a baked or a live pose (renderer_crowd.h): thousands of them, drawn in the raster only
                 ++stats_.skippedBaked;
@@ -501,7 +501,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                                       "a crowd; a character that "
                                       "must appear in ray-traced reflections is an entity with its own Animator.");
                 }
-                continue;
+                return;
             }
             if (mi.geoCache) {  // new vertices every frame: a BLAS would be built again for each (docs/assets)
                 if (casts) ++stats_.untracedCasters;
@@ -513,28 +513,28 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                             "ray-traced reflection (shadow maps and screen-space effects still see them). Hint: "
                             "nothing to fix in the project.");
                 }
-                continue;
+                return;
             }
             if (mi.impostor) {
                 ++stats_.skippedImpostor;
                 if (casts) ++stats_.untracedCasters;
-                continue;
+                return;
             }
             if (mi.lodFade < 0.0f &&
                 !mi.foliage) {  // the level fading out: the level fading in (or settled) is the pick
                 ++stats_.skippedFading;
-                continue;
+                return;
             }
             if (mi.material && !mi.material->buffers.empty()) {
                 ++stats_.skippedGpuDriven;
                 if (casts) ++stats_.untracedCasters;
-                continue;
+                return;
             }
             const MeshAsset& mesh = *mi.mesh;
             if (mesh.placeholder || mesh.parts.empty()) {
                 ++stats_.skippedUntraceable;
                 if (casts) ++stats_.untracedCasters;
-                continue;
+                return;
             }
             const MeshRenderer& mr = *mi.mr;
             const MaterialAsset* mat = mi.material;
@@ -588,7 +588,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.mesh = mi.mesh;
                 it.part = std::uint32_t(p);
                 it.entity = mi.entity.bits();
-                it.source = std::uint32_t(&mi - (isBlended ? blended : opaque).data());
+                it.source = source;
                 it.sourceBlended = isBlended;
                 if (skinnedPart) {
                     it.skinned = true;
@@ -610,7 +610,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 const Color pc = matError ? Color{1, 0, 1, 1} : part_base_color(mr, part, &authored);
                 const Color base = matError ? pc
                                             : to_scene(mr.color, linear) *
-                                                  to_scene(Color{mr.tint.r, mr.tint.g, mr.tint.b, 1.0f}, linear) *
+                                                  to_scene(Color{tintColor.r, tintColor.g, tintColor.b, 1.0f}, linear) *
                                                   (authored ? to_scene(pc, linear) : pc);
                 RtInstanceRecord& rec = it.record;
                 std::memcpy(rec.objectToWorld, it.instance.transform, sizeof(rec.objectToWorld));
@@ -684,8 +684,52 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (cutout && mr.castShadows &&
                     !(surfaces_.readable() && !surfaces_.over_budget() && it.surface.alphaCutoff <= 1.0f))
                     ++stats_.untracedCasters;
-                items_.push_back(std::move(it));
+                out.push_back(std::move(it));
             }
+    };
+    for (int list = 0; list < 2; ++list) {
+        const std::vector<MeshItem>& from = list == 1 ? blended : opaque;
+        for (std::size_t i = 0; i < from.size(); ++i)
+            add(from[i], list == 1, std::uint32_t(i), from[i].mr ? from[i].mr->tint : Color{1, 1, 1, 1}, items_);
+    }
+    // The records of the GPU scene (opaque, and none of them asks mark_glass for anything): the instances of a group are
+    // made once, without a place, and copied for each of its records with the record's own transform and tint.
+    struct Group {
+        std::size_t first = 0, count = 0;
+        std::uint32_t untraced = 0, untraceable = 0;
+        bool made = false;
+    };
+    std::vector<Group> made(records.empty() ? 0 : groups.size());
+    std::vector<Item> stamps;
+    for (const GpuRayRecord& r : records) {
+        Group& g = made[r.group];
+        if (!g.made) {
+            const std::uint32_t untraced = stats_.untracedCasters, untraceable = stats_.skippedUntraceable;
+            g.first = stamps.size();
+            add(groups[r.group], false, 0, Color{1, 1, 1, 1}, stamps);
+            g.count = stamps.size() - g.first;
+            g.untraced = stats_.untracedCasters - untraced;
+            g.untraceable = stats_.skippedUntraceable - untraceable;
+            g.made = true;
+        } else {  // what add() counts of each mesh
+            ++stats_.candidates;
+            stats_.untracedCasters += g.untraced;
+            stats_.skippedUntraceable += g.untraceable;
+        }
+        const Mat4& model = *r.model;
+        const float dist = length(model.translation() - camera);
+        const Color tint = to_scene(Color{r.mr->tint.r, r.mr->tint.g, r.mr->tint.b, 1.0f}, linear);
+        for (std::size_t i = g.first; i < g.first + g.count; ++i) {
+            Item& it = items_.emplace_back(stamps[i]);
+            it.entity = r.entity.bits();
+            it.entityId = std::uint32_t(r.entity.bits());
+            it.dist = dist;
+            for (int row = 0; row < 3; ++row)
+                for (int c = 0; c < 4; ++c) it.instance.transform[row * 4 + c] = model.at(c, row);
+            std::memcpy(it.record.objectToWorld, it.instance.transform, sizeof(it.record.objectToWorld));
+            it.record.albedo[0] *= tint.r;
+            it.record.albedo[1] *= tint.g;
+            it.record.albedo[2] *= tint.b;
         }
     }
     // More than the scene may hold: the nearest to the main camera stay (a stable order: ties and NaN go by position in the list).

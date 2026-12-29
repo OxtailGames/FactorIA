@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -149,8 +150,10 @@ public:
     // cap measures from; `linear` the scene's colour space (to_scene).
     // A new frame graph starts (Renderer::begin_frame_graph): nothing is collected for it yet.
     void begin_graph() { collected_ = false; }
+    // `records` and their `groups`: the meshes the GPU scene holds instead of a list, opaque all of them; the instances
+    // of a group are made once and copied for each of its records (GpuRayScene).
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
-                 bool linear);
+                 bool linear, std::span<const MeshItem> groups = {}, std::span<const GpuRayRecord> records = {});
     // Whether `p` (world) is in the box of a closed glass volume of the last collect(): the kernels then have to find out which
     // volumes hold the camera before their rays start. A box is larger than its mesh, so true only says "perhaps".
     bool inside_volume(const Vec3& p) const;

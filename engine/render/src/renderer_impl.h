@@ -904,6 +904,9 @@ struct Renderer::Impl {
     render::LightGridScene lightGrid;
     void collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
                             const std::vector<MeshItem>& blended);
+    // The records of the GPU scene of this frame, for the structures rays walk (empty on the CPU path, whose lists hold
+    // every mesh, and while nothing traces).
+    render::GpuRayScene rayRecords;
     // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
     struct GridAtlasUse {
         std::size_t light = 0;  // of lightGrid.input.lights

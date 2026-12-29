@@ -3037,9 +3037,10 @@ void Renderer::Impl::render(World& world, float dt) {
     renderScene.set_volumes_on_gpu(volumesOnGpu);
     // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
     // every MeshRenderer of the world for nothing (its list stays empty).
+    rayRecords.clear();
     if (feature_on(player_features(), Feature::Mesh3D)) {
         // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
-        // every camera draws the same records, and nothing else reads the list of meshes in their place.
+        // every camera draws the same records; rays are given them apart (rayRecords below).
         // What a single mesh needs keeps that mesh on the CPU (GpuScene::stays); these keep the whole scene there.
         const gpu::Features features = gpu.device().features();
         bool masked = false;
@@ -3051,10 +3052,6 @@ void Renderer::Impl::render(World& world, float dt) {
             off = "no compute shaders or indirect draws";
         else if (stereoView)
             off = "stereo";
-        else if (assets->accel_input())
-            off = "ray tracing";
-        else if (world.settings().softwareRays != SoftwareRays::Off)
-            off = "software rays";
         else if (debugView != DebugView::None && !is_cluster_view(debugView))
             off = "render debug view";
         else if (world.settings().shadowMethod == ShadowMethod::Virtual)
@@ -3074,6 +3071,16 @@ void Renderer::Impl::render(World& world, float dt) {
             if (f.wantWorld && !gpuCaptureLens) gpuCaptureLens = f.cam;
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
+        // Rays reach the whole scene whoever draws it: they take the records at the levels the culling shader picks.
+        if (gpuScene3d && (assets->accel_input() || world.settings().softwareRays != SoftwareRays::Off)) {
+            render::GpuRayLens lens;
+            if (gpuCaptureLens) {
+                lens.position = gpuCaptureLens->position;
+                lens.lodDistanceScale = qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f;
+                lens.view = {gpuCaptureLens->perspective, gpuCaptureLens->fov, gpuCaptureLens->halfH};
+            }
+            gpuScene.ray_records(gpuCaptureLens ? &lens : nullptr, rayRecords);
+        }
         if (gpuScene3d) {
             // A mesh that changed path keeps its motion history: the records that went back first, then the new ones.
             keep_histories(prevModels, gpuScene.left());

@@ -18,9 +18,12 @@
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
 #include "gpu/recording_device.h"
+#include "light_grid_scene.h"
 #include "render_internal.h"
 #include "renderer_gpu_scene.h"
 #include "renderer_test_access.h"
+#include "rt_scene.h"
+#include "soft_rays.h"
 #include "test_util.h"
 
 using namespace fa;
@@ -1227,4 +1230,114 @@ TEST_CASE("gpu scene: more probe picks than there are variants leaves the rest o
     const Image moved = frames(g, w, 3);
     CHECK(g.renderer.stats().gpuInstances > 400);
     check_same(shot(g, w, false), moved);
+}
+
+namespace {
+
+// build_scene with what a ray asks of a mesh beside its picture: meshes that glow, one of them tinted, and a mirror.
+Scene build_ray_scene(World& w) {
+    Scene s = build_scene(w);
+    for (int i = 0; i < 3; ++i) {
+        const Entity e = add_mesh(w, "cube", {-2.5f + 2.5f * float(i), 0.3f, 1.0f}, Color::white(), 0.8f);
+        auto& mr = *w.get<MeshRenderer>(e);
+        mr.emissive = i ? Color::hex(0xff8020) : Color::hex(0x20ff80);
+        mr.emissiveStrength = 2.0f;
+        if (i == 2) mr.tint = Color{0.3f, 0.5f, 1.0f, 1};
+        s.cubes.push_back(e);
+        ++s.records;
+    }
+    const Entity mirror = add_mesh(w, "cube", {0.0f, 0.8f, -1.5f}, Color::hex(0xe0e0e0), 1.0f);
+    w.get<Transform>(mirror)->scale = {6.0f, 2.0f, 0.2f};
+    w.get<MeshRenderer>(mirror)->metallic = 1.0f;
+    w.get<MeshRenderer>(mirror)->roughness = 0.02f;
+    s.cubes.push_back(mirror);
+    ++s.records;
+    return s;
+}
+
+// What rays are given of the records follows the scene: cubes move, one leaves, one changes its colour and its glow.
+void change_ray_scene(World& w, const Scene& s) {
+    for (std::size_t i = 0; i < 8; ++i) w.get<Transform>(s.cubes[i * 3])->position.y += 0.6f;
+    w.destroy(s.cubes[1]);
+    auto& mr = *w.get<MeshRenderer>(s.cubes[2]);
+    mr.color = Color::hex(0x3060ff);
+    mr.emissive = Color::hex(0xff2060);
+    mr.emissiveStrength = 1.5f;
+}
+
+}  // namespace
+
+// Rays keep a history from frame to frame (noise, filtered and cached light) that nothing but a new renderer clears, so
+// each path is drawn by one of its own, through the same frames: then the two pictures are comparable pixel by pixel.
+TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's meshes") {
+    if (!RendererTestAccess::device(gfx().renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    render::RayTracingSettings rt;
+    rt.enabled = true;
+    rt.shadows = render::RtShadows::Hard;
+    rt.reflections = true;
+    Image pictures[2], none;
+    std::uint32_t instances[2]{}, candidates[2]{};
+    std::size_t glows[2]{};
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Gfx g;
+        REQUIRE_MESSAGE(g.ok, g.error);
+        g.renderer.set_ray_tracing(rt);
+        World w;
+        const Scene s = build_ray_scene(w);
+        if (!supported(g, w)) return;  // in both runs: they draw the same frames
+        shot(g, w, driven);
+        change_ray_scene(w, s);
+        pictures[driven] = frames(g, w, 8);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        instances[driven] = RendererTestAccess::rt_scene(g.renderer)->stats().instances;
+        candidates[driven] = RendererTestAccess::rt_scene(g.renderer)->stats().candidates;
+        // What glows is in the grid of lights, which only the path tracer asks for here.
+        render::PathTracerSettings pt;
+        pt.enabled = true;
+        g.renderer.set_path_tracer(pt);
+        frames(g, w);
+        glows[driven] = RendererTestAccess::light_grid(g.renderer)->input.glows.size();
+        if (driven) {
+            g.renderer.set_path_tracer({});
+            g.renderer.set_ray_tracing({});
+            none = frames(g, w);
+        }
+    }
+    CHECK(instances[0] > 400);
+    CHECK(instances[1] == instances[0]);
+    CHECK(candidates[1] == candidates[0]);
+    CHECK(glows[0] >= 4);
+    CHECK(glows[1] == glows[0]);
+    check_same(pictures[0], pictures[1]);
+    CHECK(diff_images(none, pictures[1], 0.0f).maxError > 0.05);  // the rays do change this picture
+}
+
+TEST_CASE("gpu scene: the software rays' world holds the records as it holds the CPU path's meshes") {
+    if (!gfx().renderer.supports("softwareRays")) {
+        MESSAGE("skipped: this backend does not run softwareRays (render.supports)");
+        return;
+    }
+    Image pictures[2];
+    int instances[2]{};
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Gfx g;
+        REQUIRE_MESSAGE(g.ok, g.error);
+        World w;
+        const Scene s = build_ray_scene(w);
+        w.settings().softwareRays = SoftwareRays::On;
+        if (!supported(g, w)) return;
+        shot(g, w, driven);
+        change_ray_scene(w, s);
+        pictures[driven] = frames(g, w, 8);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        instances[driven] = RendererTestAccess::soft_rays(g.renderer)->stats().instances;
+    }
+    CHECK(instances[0] > 10);
+    CHECK(instances[1] == instances[0]);
+    check_same(pictures[0], pictures[1]);
 }

@@ -180,6 +180,27 @@ struct MeshItem {
     std::uint64_t rtGlass = 0;
 };
 
+// A record of the GPU scene for the structures rays walk, which hold the whole scene whoever draws it.
+struct GpuRayRecord {
+    const Mat4* model = nullptr;
+    const MeshRenderer* mr = nullptr;  // the entity's own (its tint)
+    Entity entity;
+    std::uint32_t group = 0;  // of GpuRayScene::groups
+};
+
+// The records of one frame and what each of their groups shares (GpuScene::ray_records). A group is a variant at a level,
+// kRayLevels for each variant: its level 0 is filled for every variant that has a record. The place and the entity of a
+// group's item are not set.
+struct GpuRayScene {
+    static constexpr std::uint32_t kRayLevels = 4;
+    std::vector<MeshItem> groups;
+    std::vector<GpuRayRecord> records;
+    void clear() {
+        groups.clear();
+        records.clear();
+    }
+};
+
 // Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
 // an impostor is built on the axes of the camera, so it always winds as a plain mesh.
 inline bool winds_backwards(const MeshItem& item, const Mat4& view) {

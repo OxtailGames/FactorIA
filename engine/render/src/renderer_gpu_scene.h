@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "fa/scene/lod.h"
 #include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/scene/camera_mask.h"
@@ -28,6 +29,7 @@ class Gpu;
 class Assets;
 struct SceneMesh;
 struct ClusterModel;
+struct GpuRayScene;
 
 // Whether `a` and `b` draw the same but for MeshRenderer.tint, which is a value of each instance. A test walks the
 // reflected fields, so a field added to MeshRenderer and not compared here fails it.
@@ -114,6 +116,13 @@ struct GpuCullCamera {
     float nearPlane = 0.1f;
 };
 
+// The camera whose levels of detail the structures rays walk hold.
+struct GpuRayLens {
+    Vec3 position;
+    float lodDistanceScale = 1.0f;
+    LodView view;
+};
+
 // What the vertex stage of a draw of mesh clusters reads (mesh_cluster.glsl); it has no vertex buffers.
 struct GpuClusterDraw {
     gpu::View data{}, list{}, rows{}, ctrl{}, prevs{};  // data.id 0: this part draws nothing
@@ -192,6 +201,10 @@ public:
     void shift(const Vec3& offset);
     bool empty() const { return live_ == 0; }
     std::uint32_t instances() const { return live_; }
+
+    // After the build of the frame: every record, for the ray tracing instances and the software rays' world. `lens`: its
+    // levels of detail, picked as the culling shader picks them; null: level 0.
+    void ray_records(const GpuRayLens* lens, GpuRayScene& out);
 
     // ---- called by RenderScene::build of the whole world, in this order ----
     // Checks the assets behind every record. `linear`: the scene's colour space (the tint of a record is in it).
@@ -283,6 +296,7 @@ private:
         const MeshRenderer* mr = nullptr;  // of this build
         std::uint32_t variant = 0;
         std::uint32_t generation = 0;
+        std::uint8_t rayLevel = 0;  // of ray_records, for its hysteresis
         std::uint64_t seen = 0;
         std::uint64_t movedAt = 0;  // the history step in which it last moved
         Mat4 model, committed, prev;

@@ -37,6 +37,7 @@ class Assets;
 class Gpu;
 class RenderScene;
 struct SceneMesh;
+struct GpuRayScene;
 class TransientTargets;
 struct MeshAsset;
 
@@ -90,10 +91,10 @@ public:
     // Compute shaders and an RGBA16F image they can write; `why` says what is missing.
     static bool supported(const gpu::Device& device, std::string* why = nullptr);
 
-    // The world of this frame, from the scene's meshes, terrains and lights. Call once a frame before add_passes;
+    // The world of this frame, from the scene's meshes, the records of the GPU scene, terrains and lights. Call once a frame before add_passes;
     // `sceneKey` changing empties it.
     void update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
-                      std::uint64_t frame, bool emitters = false);
+                      std::uint64_t frame, bool emitters = false, const GpuRayScene* gpuScene = nullptr);
     // Where the fields of the meshes are made: jobs, in any case. `exact` (a replay, a headless run) waits for them in the
     // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
     // and reads the geometry of one mesh at most.
@@ -173,7 +174,8 @@ private:
     Field& field_of(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads, bool hurry);
     void take(Field& f);
     void drop(Field& f);  // forgets the build in flight, keeping it until its job ends
-    void add_meshes(const RenderScene& scene, bool linear, std::uint64_t frame);
+    void add_meshes(const RenderScene& scene, const GpuRayScene* gpuScene, bool linear);
+    void add_mesh(const SceneMesh& sm, Field& f, bool linear);
     void add_lights(World& world, bool linear);
     bool sample_emitter(const SceneMesh& sm, const soft::Source& s);
     bool make_shaders(Gpu& gpu);
@@ -201,7 +203,8 @@ private:
     std::vector<Terrain> terrains_;     // of this frame, for samplers_
     std::vector<soft::Light> sunless_;  // the local lights of this frame
     std::unordered_map<const MeshAsset*, Field> fields_;
-    std::vector<Field*> resolved_;  // per mesh of the scene this frame (null: not part of the world)
+    // Per mesh of the scene this frame, then per group of the GPU scene's records (null: not part of the world).
+    std::vector<Field*> resolved_;
     std::vector<std::shared_ptr<struct Build>> orphans_;  // builds whose mesh is gone, until their jobs end
     std::vector<Copy> copies_;
     std::vector<float> packedLights_;

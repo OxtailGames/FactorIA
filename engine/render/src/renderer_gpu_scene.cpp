@@ -57,11 +57,12 @@ void rows_of(float* out, const Mat4& m) {
 
 std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x100000001b3ull); }
 
-// The parts of a mesh the indirect path can draw: in the shared buffers, with no stream of their own.
-bool mesh_ok(const MeshAsset& mesh) {
+// The parts of a mesh the indirect path can draw: in the shared buffers, with no stream of their own. `ownBuffers`: no
+// mesh is in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn.
+bool mesh_ok(const MeshAsset& mesh, bool ownBuffers) {
     if (mesh.parts.empty() || mesh.hasWind) return false;
     for (const SubMesh& p : mesh.parts)
-        if (p.poolMesh == 0 || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id || p.blended || p.morph ||
+        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.uv1Vb.id || p.color1Vb.id || p.windVb.id || p.blended || p.morph ||
             p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
             return false;
     return true;
@@ -713,7 +714,7 @@ GpuStay GpuScene::stays(const World& world, const SceneMesh& sm) {
             for (const TextureAsset* map :
                  {part.texture, part.normalTex, part.mrTex, part.occlusionTex, part.emissiveTex})
                 if (paged(map)) return GpuStay::VirtualTexture;
-    return mesh_ok(*sm.mesh) ? GpuStay::None : GpuStay::VertexData;
+    return mesh_ok(*sm.mesh, assets_->accel_input()) ? GpuStay::None : GpuStay::VertexData;
 }
 
 std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
@@ -740,7 +741,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
         if (!named_mesh_ok(name)) return kNone;
         v.meshName[k] = name;
         v.mesh[k] = name == mr.mesh ? sm.mesh : assets_->mesh(name);
-        if (!mesh_ok(*v.mesh[k]) || mesh_is_blended(mr, *v.mesh[k], sm.material)) return kNone;
+        if (!mesh_ok(*v.mesh[k], assets_->accel_input()) || mesh_is_blended(mr, *v.mesh[k], sm.material)) return kNone;
         // An entry with no mesh or no threshold is never picked (lod_level_of).
         v.threshold[k] = bySize ? -1.0f : 3.0e38f;
         const Json& entry = mr.lods[std::size_t(k) - 1];
@@ -872,6 +873,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         slot.variant = variant;
         slot.seen = build_;
         slot.lifted = false;
+        slot.mr = sm.mr;
         slot.mirrored = mirrored;
         slot.casts = sm.mr->castShadows;
         slot.receives = sm.mr->receiveShadows;
@@ -1860,6 +1862,61 @@ void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewH
         mi.bmin = half * -1.0f;
         mi.bmax = half;
         want_mesh_textures(assets, camera, viewHeightPx, mi, true);
+    }
+}
+
+void GpuScene::ray_records(const GpuRayLens* lens, GpuRayScene& out) {
+    static_assert(GpuRayScene::kRayLevels == kLevels);
+    std::vector<MeshItem>& groups = out.groups;
+    std::vector<GpuRayRecord>& records = out.records;
+    groups.assign(variants_.size() * kLevels, {});
+    records.clear();
+    records.reserve(live_);
+    const auto fill = [&](std::uint32_t variant, std::uint32_t level) {
+        MeshItem& mi = groups[variant * kLevels + level];
+        if (mi.mesh) return;
+        const Variant& v = variants_[variant];
+        mi.mr = v.mr.get();
+        mi.mesh = v.mesh[level];
+        mi.tex = v.tex;
+        mi.normalTex = v.normalTex;
+        mi.material = v.material;
+        mi.paramsHash = v.paramsHash;
+    };
+    for (Slot& slot : slots_) {
+        if (slot.entity.is_null()) continue;
+        const Variant& v = variants_[slot.variant];
+        std::uint32_t level = 0;
+        // The level the culling kernel draws (gpu_cull.glsl, gc_pick and its hysteresis): clusters win over `lods`.
+        if (lens && v.levels > 1 && !v.clusters) {
+            const bool bySize = v.mr->lodMode == LodMode::ScreenSize;
+            const float dist = length(slot.model.translation() - lens->position) * lens->lodDistanceScale;
+            float screen = 0.0f;
+            if (bySize) {
+                const float scale = std::max({length(Vec3{slot.model.m[0], slot.model.m[1], slot.model.m[2]}),
+                                              length(Vec3{slot.model.m[4], slot.model.m[5], slot.model.m[6]}),
+                                              length(Vec3{slot.model.m[8], slot.model.m[9], slot.model.m[10]})});
+                screen = lod_screen_size(length(v.mesh[0]->bmax - v.mesh[0]->bmin) * scale, dist, lens->view);
+            }
+            const auto pick = [&](float d, float size) {
+                std::uint32_t at = 0;
+                float best = bySize ? 3.0e38f : -1.0f;
+                for (std::uint32_t k = 1; k < v.levels; ++k) {
+                    const float t = v.threshold[k];
+                    if (bySize ? size < t && t <= best : t <= d && t >= best) {
+                        best = t;
+                        at = k;
+                    }
+                }
+                return at;
+            };
+            level = std::max(pick(dist, screen),
+                             std::min<std::uint32_t>(slot.rayLevel, pick(dist * 1.05f, screen * 0.95f)));
+        }
+        slot.rayLevel = std::uint8_t(level);
+        fill(slot.variant, 0);
+        fill(slot.variant, level);
+        records.push_back({&slot.model, slot.mr, slot.entity, slot.variant * kLevels + level});
     }
 }
 
