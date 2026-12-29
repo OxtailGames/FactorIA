@@ -1,0 +1,25 @@
+{
+  "editor": {
+    "settings_platform": {
+      "say": {
+        "androidSdk": "Android SDK: {sdk} ({sdkFrom})",
+        "assetsIconPng": "assets/icon.png",
+        "cannotChangeTheAndroidFormat": "Cannot change the Android format: {error} {error2}",
+        "cannotChangeTheWindowsFormat": "Cannot change the Windows format: {error} {error2}",
+        "codeFromVersion": "0 = from the version ({version}): {code}",
+        "factoriaJsonChangedOnDisk": "factoria.json changed on disk: the platform settings were reloaded.",
+        "jdk": "JDK {jdkMajor}: {jdk} ({jdkFrom})",
+        "keyPassword": "Key password",
+        "keysUploadKeystore": "keys/upload.keystore",
+        "keystoreFound": "Keystore found: {keystorePath}",
+        "keystorePassword": "Keystore password",
+        "noFileAtYetChoose": "No file at {keystorePath} yet. Choose the keystore or create one.",
+        "notPartOfTheGame": "Not part of the game: these are saved in {machinePath} and apply to every project on this computer.",
+        "platformSettingsSaved": "Platform settings saved.",
+        "publicAppCategoryGames": "public.app-category.games",
+        "versionWouldGive": "The game's version {version} would give {code}",
+        "xPx": "{side} x {side2} px"
+      }
+    }
+  }
+}

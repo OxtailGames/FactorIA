@@ -759,7 +759,7 @@ void ImagePanel::inspector(Ui& ui, const ImageHost& host) {
     box.reason = playing_reason();
     ui.open("insp", box);
     words(ui, "name",
-          literal_text((layer.name.empty() ? std::string("(unnamed)") : layer.name) + "  (" +
+          literal_text((layer.name.empty() ? ui.strings().resolve("editor.image.say.unnamed"_k) : layer.name) + "  (" +
                        image_layer_kind_name(layer.kind) + ")"),
           false);
     const auto set = [&](const char* key, const Json& value, const char* label) {

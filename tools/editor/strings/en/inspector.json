@@ -1,0 +1,40 @@
+{
+  "editor": {
+    "inspector": {
+      "menu": {
+        "showPlain": "Show the plain fields",
+        "showProjectControl": "Show the project's control"
+      },
+      "say": {
+        "cannotListTheOverrides": "Cannot list the overrides: {inspOvWhy}",
+        "childOf": "child of {parent}",
+        "couldNot": "Could not {substr}: {err}",
+        "couldNotAdd": "Could not add {type}: {error}",
+        "couldNotAddTo": "Could not add {type} to {id}: {error} Added to {done} of {number} entities.",
+        "couldNotPaste": "Could not paste {type}: {error}",
+        "couldNotPasteSome": "Could not paste {type}: {error} Done on {done} of {number} entities.",
+        "couldNotRemove": "Could not remove {type}: {error}",
+        "couldNotRemoveSome": "Could not remove {type}: {error} Done on {done} of {number} entities.",
+        "couldNotReset": "Could not reset {type}: {error}",
+        "couldNotResetSome": "Could not reset {type}: {error} Done on {done} of {number} entities.",
+        "framesToAtFps": "Frames {firstFrame} to {lastFrame} at {fps} fps{loop}",
+        "hasNoClipsInAssets": "'{texture}' has no clips in assets.json (assets.animate_svg, assets.bake_sheet and assets.slice_sheet record them).",
+        "of": "{name}  ({number} of {ids})",
+        "onlySomeOfTheSelected": "{doc}\nOnly some of the selected entities have it: select one to edit it.",
+        "override": {
+          "one": "{count} override",
+          "other": "{count} overrides"
+        },
+        "partOfPrefab": "Part of prefab {prefab} ({root})",
+        "prefabName": "Prefab {prefab}",
+        "primary": "primary: {id}",
+        "removedFromThePrefab": "Removed from the prefab: {list}",
+        "undoPutTheSceneBack": "Undo put the scene back, but the prefab file keeps what Apply wrote: the instances now show the difference as overrides. Revert them to the prefab, or Apply again to write the old value back.",
+        "writeOverrideOfInto": {
+          "one": "Write {count} override of '{inspApplyId}' into {inspOvPrefab}? {resolve}",
+          "other": "Write {count} overrides of '{inspApplyId}' into {inspOvPrefab}? {resolve}"
+        }
+      }
+    }
+  }
+}

@@ -158,7 +158,7 @@ bool MaterialGraphPanel::open(const MaterialGraphHost& host, const std::string& 
         question_ = {};
         view_.openError = m.error();
         view_.pendingOpen = rel;
-        if (host.notify) host.notify("Cannot open " + rel + " in the Graph panel: " + m.error(), 1);
+        if (host.notify) host.notify(toolui::Text("editor.material_graph.say.cannotOpenInTheGraph"_k, Json{{"rel", rel}, {"error", m.error()}}), 1);
         return false;
     }
     reset_document_state();
@@ -182,12 +182,12 @@ void MaterialGraphPanel::create(const MaterialGraphHost& host, const std::string
     const std::string rel = m.new_material_name(kind);
     if (rel.empty()) {
         if (host.notify)
-            host.notify("Cannot name a new graph material: assets/materials already holds a thousand of them.", 1);
+            host.notify("editor.material_graph.say.cannotNameANewGraph"_k, 1);
         return;
     }
     const GraphEditOutcome made = m.create(rel, kind);
     if (!made.ok) {
-        if (host.notify) host.notify(made.error, 1);
+        if (host.notify) host.notify(toolui::literal_text(made.error), 1);
         return;
     }
     reset_document_state();
@@ -217,11 +217,11 @@ void MaterialGraphPanel::save(const MaterialGraphHost& host, bool force, bool ov
         return;
     }
     if (!saved.ok) {
-        if (host.notify) host.notify("Cannot save the graph: " + saved.error, 1);
+        if (host.notify) host.notify(toolui::Text("editor.material_graph.say.cannotSaveTheGraph"_k, Json{{"error", saved.error}}), 1);
         return;
     }
     if (host.filesChanged) host.filesChanged();
-    if (host.notify) host.notify("Saved " + m.path() + (saved.written ? "" : " (nothing changed)"), 0);
+    if (host.notify) host.notify(toolui::Text(saved.written ? toolui::TextKey("editor.materialGraph.say.saved"_k) : toolui::TextKey("editor.materialGraph.say.savedUnchanged"_k), Json{{"path", m.path()}}), 0);
 }
 
 void MaterialGraphPanel::close(const MaterialGraphHost& host) {
@@ -508,7 +508,7 @@ void MaterialGraphPanel::banners(Ui& ui, const MaterialGraphHost& host) {
                 document_changed();
                 view_.fitNext = false;
             } else if (host.notify) {
-                host.notify("Cannot read " + m.path() + " again: " + m.error(), 1);
+                host.notify(toolui::Text("editor.material_graph.say.cannotReadAgain"_k, Json{{"path", m.path()}, {"error", m.error()}}), 1);
             }
         }
         ui.close();
@@ -625,7 +625,7 @@ void MaterialGraphPanel::questions(Ui& ui, const MaterialGraphHost& host) {
         } else if (m.reload()) {
             document_changed();
         } else if (host.notify) {
-            host.notify("Cannot read " + m.path() + " again: " + m.error(), 1);
+            host.notify(toolui::Text("editor.material_graph.say.cannotReadAgain"_k, Json{{"path", m.path()}, {"error", m.error()}}), 1);
         }
     } else if (asked.kind == MaterialGraphQuestion::Kind::Snippet) {
         save(host, true, asked.overwriteExternal);

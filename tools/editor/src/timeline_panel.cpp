@@ -847,7 +847,7 @@ void TimelinePanel::declare_tracks(toolui::Ui& ui, const CutsceneHost& host) {
     if (r.seek && host.seek) host.seek(*r.seek);
     if (r.playPause && host.togglePlay && host.canEdit) host.togglePlay();
     if (r.activated) tab_ = "inspector";
-    if (!r.refused.empty() && host.notify) host.notify(r.refused, 1);
+    if (!r.refused.empty() && host.notify) host.notify(toolui::literal_text(r.refused), 1);
     if (host.canEdit) {
         if (r.move) {
             std::vector<std::string> moved;

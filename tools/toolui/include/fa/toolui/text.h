@@ -44,7 +44,8 @@ public:
     Text() = default;
     Text(TextKey key) : kind_(Kind::Key), value_(key.key()) {}  // NOLINT: implicit, so a widget takes "x"_k as it is
     // A key with {name} arguments; "count" picks the plural form.
-    Text(TextKey key, Json args) : kind_(Kind::Key), value_(key.key()), extra_(std::move(args)) {}
+    Text(TextKey key, Json args)
+        : kind_(Kind::Key), value_(key.key()), extra_(std::make_shared<const Json>(std::move(args))) {}
     Text(const char*) = delete;         // write "key"_k, or literal_text() for data
     Text(const std::string&) = delete;  // same
     Text(std::nullptr_t) = delete;
@@ -60,14 +61,19 @@ public:
     bool empty() const { return kind_ == Kind::None; }
     Kind kind() const { return kind_; }
     const std::string& value() const { return kept_ ? *kept_ : value_; }  // the key or the literal
-    const Json& extra() const { return extra_; }  // the arguments of a key, or the texts by language
+    // The arguments of a key, or the texts by language; null when there are none. Copies of a Text share it.
+    const Json& extra() const { return extra_ ? *extra_ : no_extra(); }
     std::size_t source_bytes() const;             // what it holds: the text limit counts it
+    bool operator==(const Text& other) const {
+        return kind_ == other.kind_ && value() == other.value() && extra() == other.extra();
+    }
 
 private:
     Kind kind_ = Kind::None;
     std::string value_;
+    static const Json& no_extra();
     std::shared_ptr<const std::string> kept_;  // instead of value_ (kept)
-    Json extra_;
+    std::shared_ptr<const Json> extra_;
 };
 
 inline Text literal_text(std::string text) { return Text::literal(std::move(text)); }
@@ -88,7 +94,7 @@ public:
 
     // "en", the other languages that have a table, in order of their codes, and "pseudo".
     const std::vector<std::string>& languages() const { return languages_; }
-    // The language's own name (the "$name" of one of its tables), else its code. Reads no table.
+    // The language's own name (the "$name" of one of its tables), else its code. Reads no table; looks once.
     std::string language_name(std::string_view code) const;
     // The language there is that fits the system's list best ("es" for "es-MX"), else "en". Never "pseudo".
     std::string best_language(const std::vector<std::string>& systemLanguages) const;
@@ -131,6 +137,7 @@ private:
     std::map<std::string, std::vector<File>, std::less<>> waiting_;  // by language: not parsed yet
     std::vector<std::string> languages_{"en", "pseudo"};
     std::string language_ = "en";
+    mutable std::map<std::string, std::string, std::less<>> names_;  // the names already looked up
     mutable std::set<std::string> unknown_;
     bool markMissing_;
     std::uint64_t generation_ = 0;

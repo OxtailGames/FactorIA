@@ -21,7 +21,7 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
                                    scene.empty() ? std::string("the scene") : scene),
                        [this, scene] {
                            if (scene != scenePath_) {
-                               notify("Open " + scene + " to apply the vehicle values changed during Play.", 2);
+                               notify(toolui::Text("editor.unsaved.say.openToApplyTheVehicle"_k, Json{{"scene", scene}}), 2);
                                return false;
                            }
                            if (play_ != PlayState::Edit) stop(false);
@@ -78,13 +78,13 @@ bool Editor::save_unsaved_graph() {
     const GraphSaveOutcome out = m.save(false, false);
     if (out.ok) {
         project_files_changed();
-        notify("Saved " + path);
+        notify(toolui::Text("editor.unsaved.say.saved"_k, Json{{"path", path}}));
         return true;
     }
     const std::string why = out.externalChange ? "the file changed on disk"
                             : out.needsForce   ? "its shader snippet was edited by hand"
                                                : out.error;
-    notify("Cannot save the graph " + path + ": " + why + ". Cancel, then save it in the Graph panel.", 2);
+    notify(toolui::Text("editor.unsaved.say.cannotSaveTheGraphCancel"_k, Json{{"path", path}, {"why", why}}), 2);
     return false;
 }
 
@@ -92,7 +92,7 @@ bool Editor::save_unsaved_graphics_settings() {
     // A factoria.json the window could not read gave the working copy its defaults: writing them would drop what it says.
     std::string why = graphicsLoadError_;
     if (why.empty() && graphics_settings_save(&why)) return true;
-    notify("Cannot save the graphics settings: " + why, 2);
+    notify(toolui::Text("editor.unsaved.say.cannotSaveTheGraphicsSettings"_k, Json{{"why", why}}), 2);
     return false;
 }
 
@@ -108,7 +108,7 @@ bool Editor::save_all_unsaved(std::string* failed) {
         for (const UnsavedThing& t : things)
             if (t.person) {
                 if (failed) *failed = t.what;
-                notify("Nothing was saved: only you can save this, an agent cannot. " + t.what, 2);
+                notify(toolui::Text("editor.unsaved.say.nothingWasSavedOnlyYou"_k, Json{{"t", t.what}}), 2);
                 return false;
             }
     for (const UnsavedThing& t : things)

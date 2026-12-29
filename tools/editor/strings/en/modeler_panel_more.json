@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "modeler_panel_more": {
+      "say": {
+        "layerHidden": "hidden, ",
+        "vsSeenFrom": "{compareDoc}  vs  {compareImage}, seen from {compareView}"
+      }
+    }
+  }
+}

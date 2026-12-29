@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "anim_clips": {
+      "say": {
+        "couldNotAddAnAnimator": "Could not add an Animator: {err}",
+        "fps": "{f} fps"
+      }
+    }
+  }
+}

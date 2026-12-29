@@ -17,6 +17,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kFollowMs = 1.5;  // of each frame, for the open scene
@@ -264,7 +266,7 @@ void Editor::start_files_move(Json args) {
     try {
         begin_files_move(std::move(args));
     } catch (const CommandError& e) {
-        notify("Not moved: " + command_error_text(error_of(e)), 1);
+        notify(toolui::Text("editor.files_move.say.notMoved"_k, Json{{"e", command_error_text(error_of(e))}}), 1);
     }
 }
 
@@ -360,7 +362,7 @@ void Editor::end_files_move(const CommandResult& r) {
     if (done->answer) return done->answer(r);
 
     if (!r.ok) {
-        notify("Not moved: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.files_move.say.notMoved2"_k, Json{{"error", command_error_text(r.error)}}), 2);
         return;
     }
     const Json& result = r.result;
@@ -375,7 +377,7 @@ void Editor::end_files_move(const CommandResult& r) {
                 " not rewritten: see the Console";
     else if (result.contains("note"))
         text += ". Not every mention was looked for: see the Console";
-    notify(text, left || result.contains("note") ? 1 : 0);
+    notify(toolui::literal_text(text), left || result.contains("note") ? 1 : 0);
 }
 
 // The project is closing: a write under way ends first; nothing that had not started is written.
@@ -436,7 +438,7 @@ void Editor::step_asset_move(UndoEntry entry, bool forward) {
             }
             const std::string code = r.error.value("code", "");
             if (code != "not_found") (forward ? redo_ : undo_).push_back(std::move(*held));
-            notify("Could not " + std::string(forward ? "redo" : "undo") + " the move: " + command_error_text(r.error),
+            notify(toolui::Text("editor.files_move.say.couldNotTheMove"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                    2);
         },
         {}, nullptr, false);

@@ -19,6 +19,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 std::string score_text(double score) {
@@ -35,15 +37,13 @@ void Editor::ai_review_request(const std::string& kind, int count, const std::st
     const std::string role = ai::review_role_for_kind(kind);
     if (role.empty()) return;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game first (F5): the reviewers start the game themselves.", 1);
+        notify("editor.ai_review.say.stopTheGameFirstF5"_k, 1);
         return;
     }
     ai_sync_chats();
     ai_drain_events();
     if (ai_run_count() >= ai_max_runs()) {
-        notify("The assistant is busy: " + std::to_string(ai_run_count()) +
-                   " chats are running, the most the editor runs at once. Wait for one to finish, or press Stop in its "
-                   "tab, then ask for the review.",
+        notify(toolui::Text("editor.ai_review.say.theAssistantIsBusyChats"_k, Json{{"aiRunCount", ai_run_count()}}),
                1);
         return;
     }
@@ -72,7 +72,7 @@ void Editor::ai_review_request(const std::string& kind, int count, const std::st
 }
 
 void Editor::ai_review_abort(const std::string& why) {
-    if (!why.empty()) notify(why, 2);
+    if (!why.empty()) notify(toolui::literal_text(why), 2);
     aiReview_.active = false;
 }
 
@@ -172,7 +172,7 @@ void Editor::ai_review_tick() {
         review = *saved;
         aiReview_.savedIds.push_back(review.id);
     } else {
-        notify("The review could not be saved: " + saved.error().to_string(), 2);
+        notify(toolui::Text("editor.ai_review.say.theReviewCouldNotBe"_k, Json{{"error", saved.error().to_string()}}), 2);
     }
     reports_panel().reviews_changed(saved ? review.id : std::string());
     ChatItem done;
@@ -190,8 +190,9 @@ void Editor::ai_review_tick() {
     // The report, with its "Send to orchestrator" button; never over a message that is being written.
     const bool writing = !chat_.current().input.empty();
     if (!writing) open_reports("reviews");
-    notify(std::string(aiReview_.kind == "art" ? "Art critique" : "Game review") +
-               (writing ? " ready: press Reviews... in the AI Assistant to read it." : " ready."),
+    const bool art = aiReview_.kind == "art";
+    notify(writing ? toolui::Text(art ? toolui::TextKey("editor.ai.say.artReadyRead"_k) : toolui::TextKey("editor.ai.say.gameReadyRead"_k))
+                   : toolui::Text(art ? toolui::TextKey("editor.ai.say.artReady"_k) : toolui::TextKey("editor.ai.say.gameReady"_k)),
            0);
 }
 
@@ -199,11 +200,11 @@ void Editor::ai_review_send(const ai::Review& review) {
     ai_sync_chats();
     ai_drain_events();
     if (aiReview_.active) {
-        notify("The review is still running: send it when it has finished.", 1);
+        notify("editor.ai_review.say.theReviewIsStillRunning"_k, 1);
         return;
     }
     if (play_ != PlayState::Edit) {
-        notify("Stop the game first (F5).", 1);
+        notify("editor.ai_review.say.stopTheGameFirstF52"_k, 1);
         return;
     }
     // The active chat when it is a conversation with the orchestrator (not a review's own tab), else a new one.

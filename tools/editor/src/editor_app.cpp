@@ -37,6 +37,7 @@
 #include "fa/core/jobs.h"
 #include "level_model.h"
 #include "sokol_app.h"
+#include "fa/platform/system_language.h"
 #include "fa/platform/app.h"
 #include "fa/platform/local_date.h"
 #include "fa/platform/sokol_entry.h"
@@ -50,6 +51,8 @@
 #include "fa/tooling/shaders.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 Editor* g_editor = nullptr;
 
@@ -321,6 +324,10 @@ int Editor::run() {
             }
             atSections_ = std::move(*picked);
         }
+    if (!autotest_)
+        systemLanguages_ = system_languages();
+    else if (const char* language = std::getenv("FA_EDITOR_AUTOTEST_LANGUAGE"))
+        autotestLanguage_ = language;  // the whole autotest in another language
     AppDesc d;
     windowTitle_ = editor_window_title(FA_ENGINE_VERSION, "");
     d.title = windowTitle_;
@@ -616,13 +623,13 @@ void Editor::on_init() {
         if (!root.empty()) dir = root;
     }
     set_update_status_extra("editor", [this] {  // engine.update_status: what the editor's notice says
-        const std::string blocker = disk_restart_blocker();
+        const std::string blocker = english(disk_restart_blocker());
         return Json::object(
             {{"noticeShown", disk_update_due()}, {"restartAllowed", blocker.empty()}, {"restartBlockedBy", blocker}});
     });
     boot(dir);
     if (!bootError_.empty()) {
-        notify(bootError_, 2);
+        notify(toolui::literal_text(bootError_), 2);
         showProjectDialog_ = true;
     } else if (!engine_) {
         showProjectDialog_ = true;
@@ -1096,7 +1103,7 @@ void Editor::install_command_overrides() {
             const bool accepted = dropAccepted_ && fs::normalize(dropAccepted_->first) == fs::normalize(path) &&
                                   (simulating_ ? simulatingAccepted_ : snapshot_state() == dropAccepted_->second);
             if (accepted || !scene_drop_loses_work()) return true;
-            notify("Did not load " + path + ": " + scenePath_ + " has unsaved changes. Save it and load again.", 1);
+            notify(toolui::Text("editor.app.say.didNotLoadHasUnsaved"_k, Json{{"path", path}, {"scenePath", scenePath_}}), 1);
             FA_WARN("editor", "scene change to '{}' dropped: '{}' has unsaved changes (scene.save first)", path,
                     scenePath_);
             return false;
@@ -1815,11 +1822,11 @@ void Editor::on_frame(double dt) {
         pendingWelcome_ = false;
         boot(dir);
         if (!bootError_.empty()) {
-            dlgError_ = bootError_;
+            dlgError_ = toolui::literal_text(bootError_);
             showProjectDialog_ = true;
         } else {
             showProjectDialog_ = !engine_;
-            dlgError_.clear();
+            dlgError_ = {};
         }
         Renderer::commit_context();
         return;  // fresh GPU state; start rendering next frame
@@ -2055,7 +2062,7 @@ void Editor::restore_scene(const Json& snapshot, bool withCells) {
     } else {
         ok = engine_->load_scene_json(snapshot, "editor snapshot", &err);
     }
-    if (!ok) notify("Scene restore failed: " + err, 2);
+    if (!ok) notify(toolui::Text("editor.app.say.sceneRestoreFailed"_k, Json{{"err", err}}), 2);
     if (withCells)
         cells_.restore(world(), snapCells, keep);
     else
@@ -2201,7 +2208,7 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
     if (!is_open_scene_file(res["saved"].get<std::string>())) return;
     importReloadPending_ = false;
     if (play_ != PlayState::Edit) {
-        notify(scenePath_ + " was rebuilt on disk while the game runs. Stop, then Reload the scene to see it.", 1);
+        notify(toolui::Text("editor.app.say.wasRebuiltOnDiskWhile"_k, Json{{"scenePath", scenePath_}}), 1);
         return;
     }
     reload_scene_from_disk(true);  // keepUndo: nothing the user had on screen is lost
@@ -2344,7 +2351,7 @@ bool Editor::open_scene(const std::string& path) {
     (void)finish_aside_writes();  // and what it and the tables still have to write lands there
     std::string err;
     if (!engine_->load_scene(path, &err)) {
-        notify("Cannot open scene '" + path + "': " + err, 2);
+        notify(toolui::Text("editor.app.say.cannotOpenScene"_k, Json{{"path", path}, {"err", err}}), 2);
         return false;
     }
     scenePath_ = path;
@@ -2354,7 +2361,7 @@ bool Editor::open_scene(const std::string& path) {
     selection_.clear();
     dirty_ = false;
     cells_.reset();
-    notify("Opened " + path);
+    notify(toolui::Text("editor.app.say.opened"_k, Json{{"path", path}}));
     return true;
 }
 
@@ -2362,11 +2369,11 @@ bool Editor::save_scene_now() {
     (void)finish_aside_writes();  // "saved" covers what was typed in a table
     if (!engine_) return false;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving (play-mode changes are temporary).", 1);
+        notify("editor.app.say.stopTheGameBeforeSaving"_k, 1);
         return false;
     }
     if (files_move_writing()) {
-        notify("A move is still writing files: save when it has finished.", 1);
+        notify("editor.app.say.aMoveIsStillWriting"_k, 1);
         return false;
     }
     fx_preview_stop();
@@ -2385,12 +2392,12 @@ bool Editor::save_scene_now() {
     if (dirty_ || !cells_.any_dirty() || has_unsaved_terrain()) {
         auto r = save_scene_file(world(), scenePath_, false, nullptr, &expanded);
         if (!r) {
-            notify("Save failed: " + r.error().to_string(), 2);
+            notify(toolui::Text("editor.app.say.saveFailed"_k, Json{{"error", r.error().to_string()}}), 2);
             return false;
         }
         dirty_ = false;
         ++sceneSaves_;
-        notify("Saved " + scenePath_);
+        notify(toolui::Text("editor.app.say.saved"_k, Json{{"scenePath", scenePath_}}));
     }
     if (cells_.any_dirty() && !cells_save(false, 0, 0)) {
         project_files_changed();
@@ -2401,8 +2408,8 @@ bool Editor::save_scene_now() {
         std::string ids;
         for (std::size_t i = 0; i < expanded.size() && i < 3; ++i) ids += (i ? ", " : "") + expanded[i].id;
         if (expanded.size() > 3) ids += ", ...";
-        notify(std::to_string(expanded.size()) + " prefab instance(s) were saved as inline entities (" + ids + "; " +
-                   expanded.front().id + ": " + expanded.front().reason + "); they no longer follow their prefab file.",
+        notify(toolui::Text("editor.app.say.prefabsSavedInline"_k,
+                    Json{{"count", expanded.size()}, {"ids", ids}, {"id", expanded.front().id}, {"reason", expanded.front().reason}}),
                1);
     }
     coverPending_ =
@@ -2418,7 +2425,7 @@ void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     if (keepUndo) before = snapshot_state();
     std::string err;
     if (!engine_->load_scene(scenePath_, &err)) {
-        notify("Reload failed: " + err, 2);
+        notify(toolui::Text("editor.app.say.reloadFailed"_k, Json{{"err", err}}), 2);
         return;
     }
     world().set_scene_path(scenePath_);
@@ -2429,7 +2436,7 @@ void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     ++sceneSaves_;
     cells_.reload(
         world());  // the loaded cells are read again from their files too (a dirty scene or cell was asked about first)
-    notify("Reloaded " + scenePath_);
+    notify(toolui::Text("editor.app.say.reloaded"_k, Json{{"scenePath", scenePath_}}));
 }
 
 // The assistant edits the scene in edit mode only: what it changed after Play would be thrown away at Stop. So Play
@@ -2437,7 +2444,7 @@ void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
 // runs. The note names the chats that are working (ai_editing_note).
 bool Editor::ai_blocks_play() {
     if (play_ == PlayState::Edit && slicedTests_) {  // each file of the tests takes the live world and puts it back
-        notify("The project's tests are running: play when they end.", 1);
+        notify("editor.app.say.theProjectSTestsAre"_k, 1);
         return true;
     }
     if (play_ != PlayState::Edit || !ai_running()) return false;
@@ -2451,7 +2458,7 @@ void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
     if (ai_blocks_play()) return;
     if (files_move_writing()) {
-        notify("A move is still writing files: press Play when it has finished.", 1);
+        notify("editor.app.say.aMoveIsStillWriting2"_k, 1);
         return;
     }
     release_scene_gestures();
@@ -2679,28 +2686,32 @@ void Editor::drop_terrain_entries_past_history(const std::string& id) {
     if (!h || h->history_lost() == 0) return;
     const TerrainDrop dropped = drop_terrain_steps(undo_, id, h->history_lost());
     if (dropped.steps > 0)
-        notify(std::format(
-                   "The terrain keeps its last {} steps / {} MB of edits: {} older terrain edit{} can no longer be "
-                   "undone and {} taken out of the undo list.",
-                   kTerrainHistorySteps, kTerrainHistoryBytes >> 20, dropped.steps, dropped.steps == 1 ? "" : "s",
-                   dropped.steps == 1 ? "was" : "were"),
+        notify(toolui::Text("editor.app.say.theTerrainKeepsItsLast"_k, Json{{"kTerrainHistorySteps", kTerrainHistorySteps}, {"kTerrainHistoryBytes", kTerrainHistoryBytes >> 20}, {"count", dropped.steps}}),
                1);
 }
 
 // Takes the foliage commands of `id` that `all` / `historyId` / `lost` pick (undo_inverse.h) out of both lists, with a toast that
-// starts with `why` when an undo row went (no toast when `why` is empty).
+// says `why` when an undo row went (no toast for FoliageWhy::Silent).
 void Editor::drop_foliage_rows(const std::string& id, bool all, std::uint64_t historyId, std::uint64_t lost,
-                               const std::string& why) {
+                               FoliageWhy why) {
     FoliageDrop d;
     for (UndoStack* s : {&undo_, &redo_}) {
         const FoliageDrop part = all ? drop_foliage_all(*s, id) : drop_foliage_steps(*s, id, historyId, lost);
         d.steps += part.steps;
         d.entries += part.entries;
     }
-    if (d.steps > 0 && !why.empty())
-        notify(std::format("{} {} foliage edit{} of '{}' can no longer be undone and {} taken out of the undo list.",
-                           why, d.steps, d.steps == 1 ? "" : "s", id, d.steps == 1 ? "was" : "were"),
-               1);
+    if (d.steps == 0 || why == FoliageWhy::Silent) return;
+    Json args{{"count", d.steps}, {"id", id}};
+    if (why == FoliageWhy::Cleared) {
+        notify(toolui::Text("editor.app.say.foliageCleared"_k, args), 1);
+    } else if (why == FoliageWhy::Evicted) {
+        args["mb"] = kFoliageHistoryTotalBytes >> 20;
+        notify(toolui::Text("editor.app.say.foliageEvicted"_k, args), 1);
+    } else {
+        args["steps"] = kFoliageHistorySteps;
+        args["mb"] = kFoliageHistoryBytes >> 20;
+        notify(toolui::Text("editor.app.say.foliageTrimmed"_k, args), 1);
+    }
 }
 
 // Every foliage command passes here (the viewport tool, the Console, the AI and the undo rows themselves). The foliage history
@@ -2714,11 +2725,9 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
     const std::string id = args.is_object() && args.contains("entity") && args["entity"].is_string()
                                ? args["entity"].get<std::string>()
                                : std::string();
-    const std::string cleared =
-        "The foliage history of this entity was cleared (its file or fields changed outside the foliage commands):";
     if (!r.ok) {
         if (!id.empty() && r.error.is_object() && r.error.contains("code") && r.error["code"] == "stale_history")
-            drop_foliage_rows(id, true, 0, 0, cleared);
+            drop_foliage_rows(id, true, 0, 0, FoliageWhy::Cleared);
         return;
     }
     const Json& res = r.result;
@@ -2726,10 +2735,7 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
     if (res.contains("historiesEvicted") && res["historiesEvicted"].is_array())
         for (const Json& other : res["historiesEvicted"])
             if (other.is_string())
-                drop_foliage_rows(other.get<std::string>(), true, 0, 0,
-                                  std::format("All foliage histories together keep {} MB, so the history of this "
-                                              "entity was cleared:",
-                                              kFoliageHistoryTotalBytes >> 20));
+                drop_foliage_rows(other.get<std::string>(), true, 0, 0, FoliageWhy::Evicted);
     const auto number = [&](const char* key) -> std::uint64_t {
         return res.contains(key) && res[key].is_number_unsigned() ? res[key].get<std::uint64_t>() : 0;
     };
@@ -2737,15 +2743,13 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
     // the delete brings the entity back. They go without a word: the delete is what the user did.
     if (res.contains("historiesPruned") && res["historiesPruned"].is_array())
         for (const Json& gone : res["historiesPruned"])
-            if (gone.is_string()) drop_foliage_rows(gone.get<std::string>(), true, 0, 0, std::string());
+            if (gone.is_string()) drop_foliage_rows(gone.get<std::string>(), true, 0, 0, FoliageWhy::Silent);
     const std::uint64_t historyId = number("historyId");
     if (id.empty() || historyId == 0) return;  // a dryRun, or a call that changed nothing
     if (res.contains("historyReset"))
-        drop_foliage_rows(id, true, 0, 0, cleared);
+        drop_foliage_rows(id, true, 0, 0, FoliageWhy::Cleared);
     else
-        drop_foliage_rows(id, false, historyId, number("historyLost"),
-                          std::format("A Foliage keeps its last {} edits / {} MB in memory:", kFoliageHistorySteps,
-                                      kFoliageHistoryBytes >> 20));
+        drop_foliage_rows(id, false, historyId, number("historyLost"), FoliageWhy::Trimmed);
 }
 
 // Runs the commands of a Command entry in order. A list of several commands that fails midway is run back: the scene is
@@ -2760,8 +2764,11 @@ bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
         after_command(c.cmd, c.args, r);
         if (r.ok) continue;
         if (!before.is_null()) restore_scene(before);
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the edit: " + c.cmd + ": " +
-                   command_error_text(r.error) + (before.is_null() ? "" : " (the scene was put back as it was)"),
+        const toolui::TextKey asIs = forward ? toolui::TextKey("editor.app.say.couldNotRedoEdit"_k) : toolui::TextKey("editor.app.say.couldNotUndoEdit"_k);
+        const toolui::TextKey putBack =
+            forward ? toolui::TextKey("editor.app.say.couldNotRedoEditPutBack"_k) : toolui::TextKey("editor.app.say.couldNotUndoEditPutBack"_k);
+        notify(toolui::Text(before.is_null() ? asIs : putBack,
+                            Json{{"command", c.cmd}, {"error", command_error_text(r.error)}}),
                2);
         return false;
     }
@@ -2781,15 +2788,15 @@ void Editor::step_history(bool forward) {
     }
     if (play_ != PlayState::Edit || from.empty() || !engine_) return;
     if (filesMove_) {
-        notify("A move is still running: try again when it has finished.", 1);
+        notify("editor.app.say.aMoveIsStillRunning"_k, 1);
         return;
     }
     if (modeler_baking() && (from.back().is_special("$modeler") || from.back().is_special("$modelpaint"))) {
-        notify("The model is being saved: try again when that is done.", 1);
+        notify("editor.app.say.theModelIsBeingSaved"_k, 1);
         return;
     }
     if (dressup_baking()) {
-        notify("The character is being baked: try again when that is done.", 1);
+        notify("editor.app.say.theCharacterIsBeingBaked"_k, 1);
         return;
     }
     levelGenUi_.sampleStale = true;  // the Level generator section reads its sample again
@@ -2914,25 +2921,29 @@ void Editor::set_window_title(const std::string& title) {
     app_set_title(title);
 }
 
-void Editor::notify(const std::string& text, int level) {
+std::string Editor::english(const toolui::Text& text) const {
+    return menu_words().resolve_english(text);
+}
+
+void Editor::notify(const toolui::Text& text, int level) {
     const double seconds = level >= 2 ? 6.0 : 3.5;
     add_toast(Toast{text, level, seconds});
     if (level >= 2)
-        FA_ERROR("editor", "{}", text);
+        FA_ERROR("editor", "{}", english(text));
     else if (level == 1)
-        FA_WARN("editor", "{}", text);
+        FA_WARN("editor", "{}", english(text));
     else
-        FA_INFO("editor", "{}", text);
+        FA_INFO("editor", "{}", english(text));
 }
 
-void Editor::notify_action(const std::string& text, const std::string& label, std::function<void()> action,
+void Editor::notify_action(const toolui::Text& text, const toolui::Text& label, std::function<void()> action,
                            const std::string& id) {
     Toast t{text, 0, 8.0};
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;
     add_toast(std::move(t));
-    FA_INFO("editor", "{}", text);
+    FA_INFO("editor", "{}", english(text));
 }
 
 void Editor::add_toast(Toast toast) {
@@ -2956,7 +2967,7 @@ void Editor::open_screenshots_folder() {
     const std::string dir = projectDir_ + "/.factoria/screenshots";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    if (std::string why = open_in_file_manager(dir); !why.empty()) notify(why, 1);
+    if (std::string why = open_in_file_manager(dir); !why.empty()) notify(toolui::literal_text(why), 1);
 }
 
 // ------------------------------------------------------------------------------------------

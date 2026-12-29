@@ -13,6 +13,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 // How often the Graphics page asks the renderer's render.supports table again while it is declared.
@@ -162,6 +164,16 @@ void Editor::settings_interface_page(SettingsForm& form) {
     page.project = engine_ != nullptr;
     page.settings.drawOnDemand = drawOnDemand_;
     page.settings.playFullWindow = playFullWindow_;
+    const toolui::Strings& strings = shell_->strings();
+    for (const std::string& code : strings.languages())
+        if (code != "pseudo") page.languages.emplace_back(code, strings.language_name(code));
+    page.systemLanguage = strings.language_name(
+        autotestLanguage_.empty() ? strings.best_language(systemLanguages_) : autotestLanguage_);
+#ifdef NDEBUG
+    page.pseudo = strings.language() == "pseudo";
+#else
+    page.pseudo = true;  // a developer's build
+#endif
     declare_interface_page(form, page);
     if (page.changed) {
         interface_ = page.settings;
@@ -216,7 +228,7 @@ bool Editor::graphics_settings_save(std::string* error) {
     graphicsSaved_ = graphicsWork_;
     graphicsMessage_.clear();
     project_files_changed();
-    notify("Graphics settings saved.", 0);
+    notify("editor.settings.say.graphicsSettingsSaved"_k, 0);
     return true;
 }
 

@@ -40,7 +40,7 @@ struct ModelPanelHost {
     std::function<ModelPaintTool&()> paint;
     std::function<ModelerCompare&()> pair;
     std::function<const ModelFileLists&()> files;
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
     std::function<void(const ModelerEditOutcome&)> edited;  // every edit ends here: the Undo step, or why it failed
     std::function<void(const ModelPaintOutcome&)> painted;  // the same of a stamp or a layer edit
     std::function<void(const std::string& rel)> open;       // another document

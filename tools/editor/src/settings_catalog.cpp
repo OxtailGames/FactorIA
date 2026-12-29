@@ -1,8 +1,8 @@
 // The one table of the Settings window: its pages, every setting (name, what it does, the key that keeps it) and the
 // search over them. A page draws its rows from here by id, so what the search finds is what a page shows.
 #include <algorithm>
-#include <cctype>
 
+#include "fa/toolui/widgets/menus.h"
 #include "settings_window.h"
 
 namespace fa::editor {
@@ -146,6 +146,7 @@ namespace {
     X("setup.xess", "") \
     X("setup.fidelityfx", "") \
     X("setup.dxc", "") \
+    X("interface.language", "language")                                                             \
     X("interface.theme", "theme") \
     X("interface.scale", "scale") \
     X("interface.names", "buttonNames") \
@@ -217,10 +218,6 @@ const std::vector<SettingsRow>& rows_with_pages() {
     return rows;
 }
 
-std::string lower(std::string text) {
-    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return text;
-}
 
 }  // namespace
 
@@ -250,7 +247,7 @@ const SettingsRow* settings_row(std::string_view id) {
 std::vector<const SettingsRow*> settings_search(const Strings& strings, std::string_view query) {
     std::vector<std::string> words;
     std::string word;
-    for (const char c : lower(std::string(query)) + " ") {
+    for (const char c : toolui::fold_for_search(query) + " ") {
         if (c != ' ') {
             word += c;
         } else if (!word.empty()) {
@@ -261,13 +258,14 @@ std::vector<const SettingsRow*> settings_search(const Strings& strings, std::str
     std::vector<const SettingsRow*> byName, byRest;
     if (words.empty()) return byName;
     for (const SettingsRow& row : rows_with_pages()) {
-        const std::string name = lower(std::string(strings.resolve(row.name)));
-        std::string rest =
-            name + " " + lower(std::string(strings.resolve(row.doc))) + " " + lower(std::string(row.json));
-        if (const SettingsPage* page = settings_page(row.page)) {
-            rest += " " + lower(std::string(strings.resolve(page->title)));
-            rest += " " + lower(std::string(strings.resolve(page->before)));
-        }
+        // Found by what it is called in the language in use and in English, without accents or capitals.
+        const auto both = [&strings](const toolui::Text& text) {
+            return toolui::fold_for_search(strings.resolve(text)) + " " +
+                   toolui::fold_for_search(strings.resolve_english(text));
+        };
+        const std::string name = both(row.name);
+        std::string rest = name + " " + both(row.doc) + " " + toolui::fold_for_search(row.json);
+        if (const SettingsPage* page = settings_page(row.page)) rest += " " + both(page->title) + " " + both(page->before);
         const auto all_in = [&](const std::string& text) {
             return std::all_of(words.begin(), words.end(),
                                [&](const std::string& each) { return text.find(each) != std::string::npos; });

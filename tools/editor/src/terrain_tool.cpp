@@ -22,6 +22,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::size_t kPiecePoints = 256;  // stamps of one command call
@@ -218,7 +220,7 @@ bool Editor::terrain_stroke_flush() {
         if (!res.ok) {
             t.failed = true;
             const std::string text = call.command + ": " + command_error_text(res.error);
-            if (text != t.error) notify(text, 2);
+            if (text != t.error) notify(toolui::literal_text(text), 2);
             t.error = text;
             return false;
         }
@@ -261,7 +263,7 @@ void Editor::terrain_stroke_cancel() {
     const CommandResult res = engine_->commands().call("terrain.undo", args);
     after_command("terrain.undo", args, res);
     if (!res.ok) {
-        notify("terrain.undo: " + command_error_text(res.error), 2);
+        notify(toolui::Text("editor.terrain.say.terrainUndo"_k, Json{{"error", command_error_text(res.error)}}), 2);
         return;
     }
     // The data is what it was before the press: so are the "unsaved" marks (the stroke set them), and the title no longer shows an

@@ -212,7 +212,7 @@ void Editor::save_prefab_into(const toolui::DragData& data, const std::string& f
     const Json args = Json::object({{"id", id}, {"path", path}});
     std::string err;
     if (!edit_command("proj:prefab", "prefab.save", args, &err).ok) {
-        notify("Could not save the prefab: " + err, 2);
+        notify(toolui::Text("editor.files.say.couldNotSaveThePrefab"_k, Json{{"err", err}}), 2);
         return;
     }
     // Undo deletes the file, unless something else wrote it since.
@@ -225,7 +225,7 @@ void Editor::save_prefab_into(const toolui::DragData& data, const std::string& f
     lastEditKey_.clear();
     lastEditKind_ = UndoEntry::Kind::Command;
     project_files_changed();
-    notify("Saved " + path);
+    notify(toolui::Text("editor.files.say.saved"_k, Json{{"path", path}}));
 }
 
 // Every frame: what the jobs finished is taken and what is due is started. Nothing here reads a file.
@@ -435,7 +435,7 @@ void Editor::declare_files_panel() {
         // A new file of a project's own editor, in the folder shown.
         if (projectWindows_ && !projectWindows_->new_files().empty()) {
             toolui::ButtonProps fresh;
-            fresh.name = toolui::Text::localized(Json{{"en", "New"}, {"es", "Nuevo"}});
+            fresh.name = toolui::Text("editor.files.say.new"_k);
             fresh.icon = toolui::Icon::Add;
             note("proj:new", ui.child_id("new"));
             const std::string newId = ui.child_id("new");
@@ -765,7 +765,7 @@ void Editor::declare_files_panel() {
             open_project_file(*files.activated, file_type_of(*file_kinds(), *files.activated));
     }
     if (files.remove.size() > 1)
-        notify("Delete removes one file at a time: select one.", 1);
+        notify("editor.files.say.deleteRemovesOneFileAt"_k, 1);
     else if (!files.remove.empty())
         pb.deleteAsk = files.remove.front();
 
@@ -826,7 +826,7 @@ std::vector<menus::Item> Editor::new_file_items(const std::string& folder) {
         menus::Item item = files_item("", "New " + kind, [this, name = editor, into] {
             if (!projectWindows_) return;
             if (const std::string refused = projectWindows_->create_file(name, into); !refused.empty())
-                notify(refused, 2);
+                notify(toolui::literal_text(refused), 2);
             shell_->ui().invalidate();
         });
         item.key = item.atName = "proj:new:" + editor;
@@ -853,7 +853,7 @@ std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
     const std::string type = f ? f->type : file_type_of(*file_kinds(), path);
     out.push_back(files_item("proj:ctx:reveal", std::string("Show in ") + file_manager_name(), [this, path] {
         const std::string err = reveal_in_file_manager(projectDir_ + "/" + path);
-        if (!err.empty()) notify(err, 1);
+        if (!err.empty()) notify(toolui::literal_text(err), 1);
     }));
     out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { clipboard_set_text(path.c_str()); }));
     if (f && !(pb.byMeaning && !trim(pb.query.search).empty())) out.push_back(rename_menu_item(path, false));
@@ -1100,9 +1100,9 @@ void Editor::declare_files_dialogs() {
         std::string err;
         const CommandResult r = edit_command("proj:delete", "fs.delete", Json::object({{"path", pb.deleteAsk}}), &err);
         if (!r.ok)
-            notify("Could not delete " + pb.deleteAsk + ": " + err, 2);
+            notify(toolui::Text("editor.files.say.couldNotDelete"_k, Json{{"deleteAsk", pb.deleteAsk}, {"err", err}}), 2);
         else
-            notify("Deleted " + pb.deleteAsk);
+            notify(toolui::Text("editor.files.say.deleted"_k, Json{{"deleteAsk", pb.deleteAsk}}));
         if (pb.selected == pb.deleteAsk) pb.selected.clear();
         pb.stale = true;
     }
@@ -1181,7 +1181,7 @@ void Editor::viewport_drop(toolui::Ui& ui, const toolui::DropHover& over) {
     std::string err;
     CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
     if (!res.ok)
-        notify("Could not spawn " + path + ": " + err, 2);
+        notify(toolui::Text("editor.files.say.couldNotSpawn"_k, Json{{"path", path}, {"err", err}}), 2);
     else
         select_id(res.result.value("id", std::string()));
 }
@@ -1245,7 +1245,7 @@ void Editor::regenerate_assets(const Json& args) {
     pb.inputsPolled = -100;
     if (!r.ok) {
         pb.regenerateError = err;
-        notify("Could not regenerate: " + err, 2);
+        notify(toolui::Text("editor.files.say.couldNotRegenerate"_k, Json{{"err", err}}), 2);
         return;
     }
     pb.regenerateError.clear();
@@ -1257,10 +1257,10 @@ void Editor::regenerate_assets(const Json& args) {
                                       ? v["failed"][0]["error"].value("message", "")
                                       : "";
         pb.regenerateError = first;
-        notify("Regenerated " + std::to_string(done) + ", " + std::to_string(failed) + " failed: " + first, 2);
+        notify(toolui::Text("editor.files.say.regeneratedFailed"_k, Json{{"done", done}, {"failed", failed}, {"first", first}}), 2);
     } else {
-        notify(done == 0 ? "Nothing to regenerate."
-                         : "Regenerated " + std::to_string(done) + " asset" + (done == 1 ? "" : "s") + ".");
+        notify(done == 0 ? toolui::Text("editor.files.say.nothingToRegenerate"_k)
+                         : toolui::Text("editor.files.say.regenerated"_k, Json{{"count", done}}));
     }
 }
 

@@ -91,7 +91,7 @@ struct CutsceneHost {
     std::function<std::optional<Json>(const std::string& entity, const std::string& component,
                                       const std::string& field)>
         liveValue;
-    std::function<void(const std::string&, int)> notify;  // a toast: text, level (0 info, 1 warning, 2 error)
+    std::function<void(const toolui::Text&, int)> notify;  // a toast: text, level (0 info, 1 warning, 2 error)
 };
 
 class TimelinePanel {

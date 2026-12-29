@@ -25,6 +25,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::string_view kPrefix = "scene/";
@@ -655,7 +657,7 @@ std::string ProjectScene::hint() const {
     if (!any()) return out;
     if (!host_.verified()) {
         if (!editor_.trustVerifiedDir_.empty() || !editor_.projectDir_.empty())
-            say("This project is not trusted: its scene drawings do not run.");
+            say(editor_.menu_words().resolve("editor.project_windows.drawing.untrusted"_k));
         return out;
     }
     for (const auto& [id, live] : live_) {
@@ -663,14 +665,14 @@ std::string ProjectScene::hint() const {
         if (!w || !live.alive) continue;
         const std::string name = "tools/" + id + ".js";
         if (w->state.fault)
-            say(name + " stopped: " + w->state.fault->message);
+            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.stopped"_k, Json{{"file", name}, {"why", w->state.fault->message}})));
         else if (!live.problem.empty())
             say(name + ": " + live.problem);
         else if (w->busySince >= 0.0 && editor_.time_ - w->busySince >= 1.0)
-            say(name + " is still working");
+            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.still"_k, Json{{"file", name}})));
         else if (live.drawing.leftOut > 0)
-            say(name + ": " + std::to_string(live.drawing.leftOut) + " shapes left out (the limit)");
-        if (host_.needs_allow(*w)) say(name + " asks for more than an agent gets: allow it in the view's menu");
+            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.leftOut"_k, Json{{"file", name}, {"number", live.drawing.leftOut}})));
+        if (host_.needs_allow(*w)) say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.asks"_k, Json{{"file", name}})));
     }
     return out;
 }

@@ -23,6 +23,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 namespace stdfs = std::filesystem;
@@ -36,10 +38,6 @@ constexpr std::size_t kMaxProgressLines = 50;
 constexpr double kWidestSlider = 1000.0;
 constexpr std::uint64_t kStepBase = std::uint64_t(1) << 40;  // above every step a window gives
 
-toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
-toolui::Text said(std::string en, std::string es) {
-    return toolui::Text::localized(Json{{"en", std::move(en)}, {"es", std::move(es)}});
-}
 // No text is no text: an empty literal would still mark a box as wrong or open an empty tooltip.
 toolui::Text plain(std::string text) { return text.empty() ? toolui::Text() : toolui::Text::literal(std::move(text)); }
 
@@ -602,7 +600,7 @@ void ToolForms::declare_errors(Tool& t, const std::string& pointer, bool leaf) {
         const std::string key = node_key(pointer) + ":error" + std::to_string(told++);
         ui.open(key, box(toolui::Space::X4));
         toolui::BadgeProps badge;
-        badge.text = words("Error", "Error");
+        badge.text = toolui::Text("editor.tool_forms.say.error"_k);
         badge.tone = toolui::Tone::Error;
         toolui::badge(ui, "mark", badge);
         t.nodes[pointer + ":error"] = ui.child_id("text");
@@ -639,7 +637,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
     }
     const Json* value = at_pointer(s.values, pointer);
     const bool free = !busy(t);
-    const toolui::Text why = words("The tool is about to run.", "La herramienta está a punto de ejecutarse.");
+    const toolui::Text why = toolui::Text("editor.tool_forms.say.theToolIsAboutTo"_k);
     const toolui::Text tip = plain(field.hint);
     const bool differs = value && (!field.fallback || *value != *field.fallback);
     // What an empty field stands for.
@@ -736,7 +734,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                     }
                 }
                 toolui::DropDownProps pick;
-                pick.name = words("Pick a file", "Elegir un archivo");
+                pick.name = toolui::Text("editor.tool_forms.say.pickAFile"_k);
                 if (looked) pick.options = fileOptions_;
                 pick.revision = looked ? (fileOptionsOf_ << 1) | 1u : 0u;
                 pick.tooltip = pick.name;
@@ -756,7 +754,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 if (!now.empty()) {
                     t.nodes[pointer + ":show"] = ui.child_id("show");
                     if (toolui::button(ui, "show",
-                                       icon_button(words("Show the file", "Ver el archivo"), toolui::Icon::Search))
+                                       icon_button(toolui::Text("editor.tool_forms.say.showTheFile"_k), toolui::Icon::Search))
                             .clicked)
                         editor_.show_in_files(now);
                 }
@@ -810,7 +808,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                     t.nodes[pointer + ":show"] = ui.child_id("show");
                     if (toolui::button(
                             ui, "show",
-                            icon_button(words("Select the entity", "Seleccionar la entidad"), toolui::Icon::Search))
+                            icon_button(toolui::Text("editor.tool_forms.say.selectTheEntity"_k), toolui::Icon::Search))
                             .clicked)
                         editor_.select_id(now);
                 }
@@ -1011,7 +1009,7 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
         t.nodes[pointer + ":error"] = ui.child_id(key + ":error");
         sentence(ui, key + ":error", plain(error));
     } else if (s.broken.contains(pointer)) {
-        sentence(ui, key + ":broken", words("This is not JSON yet.", "Esto todavía no es JSON."), true);
+        sentence(ui, key + ":broken", toolui::Text("editor.tool_forms.say.thisIsNotJsonYet"_k), true);
     }
 }
 
@@ -1083,7 +1081,7 @@ void ToolForms::declare_list(Tool& t, const Field& field, const std::string& poi
     }
     const std::string key = node_key(pointer);
     const bool free = !busy(t);
-    const toolui::Text why = words("The tool is about to run.", "La herramienta está a punto de ejecutarse.");
+    const toolui::Text why = toolui::Text("editor.tool_forms.say.theToolIsAboutTo"_k);
     toolui::SectionProps props;
     props.name = plain(title + " (" + std::to_string(count) + ")");
     props.tooltip = plain(field.hint);
@@ -1100,26 +1098,26 @@ void ToolForms::declare_list(Tool& t, const Field& field, const std::string& poi
                 if (toolui::button(ui, id, button).clicked) changes_.push_back({pointer, i, op, &field});
             };
             offer("up", ":up",
-                  icon_button(words("Move up", "Subir"), toolui::Icon::ChevronUp, free && i > 0,
-                              free ? words("It is the first one.", "Es la primera.") : why),
+                  icon_button(toolui::Text("editor.tool_forms.say.moveUp"_k), toolui::Icon::ChevronUp, free && i > 0,
+                              free ? toolui::Text("editor.tool_forms.say.itIsTheFirstOne"_k) : why),
                   RowChange::Op::Up);
             offer("down", ":down",
-                  icon_button(words("Move down", "Bajar"), toolui::Icon::ChevronDown, free && i + 1 < count,
-                              free ? words("It is the last one.", "Es la última.") : why),
+                  icon_button(toolui::Text("editor.tool_forms.say.moveDown"_k), toolui::Icon::ChevronDown, free && i + 1 < count,
+                              free ? toolui::Text("editor.tool_forms.say.itIsTheLastOne"_k) : why),
                   RowChange::Op::Down);
             offer("remove", ":remove",
-                  icon_button(words("Remove", "Quitar"), toolui::Icon::Remove, free && count > field.minItems,
-                              free ? words("The list needs as many rows as it has.", "La lista necesita estas filas.")
+                  icon_button(toolui::Text("editor.tool_forms.say.remove"_k), toolui::Icon::Remove, free && count > field.minItems,
+                              free ? toolui::Text("editor.tool_forms.say.theListNeedsAsMany"_k)
                                    : why),
                   RowChange::Op::Remove);
             ui.close();
             ui.close();
         }
         toolui::ButtonProps add;
-        add.name = words("Add", "Añadir");
+        add.name = toolui::Text("editor.tool_forms.say.add"_k);
         add.icon = toolui::Icon::Add;
         add.enabled = free && count < field.maxItems;
-        add.reason = free ? words("The list is full.", "La lista está llena.") : why;
+        add.reason = free ? toolui::Text("editor.tool_forms.say.theListIsFull"_k) : why;
         t.nodes[pointer + ":add"] = ui.child_id("add");
         if (toolui::button(ui, "add", add).clicked) changes_.push_back({pointer, count, RowChange::Op::Add, &field});
     });
@@ -1179,14 +1177,14 @@ void ToolForms::declare_result(Tool& t) {
     const Outcome& out = *t.last;
     ui.open("result", box(toolui::Space::X4));
     toolui::BadgeProps mark;
-    mark.text = out.ok ? words("Done", "Hecho") : words("Failed", "Falló");
+    mark.text = out.ok ? toolui::Text("editor.tool_forms.say.done"_k) : toolui::Text("editor.tool_forms.say.failed"_k);
     mark.tone = out.ok ? toolui::Tone::Success : toolui::Tone::Error;
     t.nodes["outcome"] = ui.child_id("mark");
     toolui::badge(ui, "mark", mark);
     if (!out.progress.empty()) {
         std::string lines;
         for (const std::string& line : out.progress) lines += (lines.empty() ? "" : "\n") + line;
-        sentence(ui, "progressName", words("Reported while it ran:", "Avisos mientras corría:"), true);
+        sentence(ui, "progressName", toolui::Text("editor.tool_forms.say.reportedWhileItRan"_k), true);
         t.nodes["progress"] = ui.child_id("progress");
         sentence(ui, "progress", plain(lines));
     }
@@ -1203,7 +1201,7 @@ void ToolForms::declare_result(Tool& t) {
             if (toolui::label(ui, "at", link).clicked) editor_.show_in_files(out.at);
             if (t.place.shown) {
                 toolui::TextEditorProps code;
-                code.name = said("The code of " + out.at, "El código de " + out.at);
+                code.name = toolui::Text("editor.tool_forms.say.theCodeOf"_k, Json{{"at", out.at}});
                 code.readOnly = true;
                 code.rows = 6;
                 t.nodes["code"] = ui.child_id("code");
@@ -1214,7 +1212,7 @@ void ToolForms::declare_result(Tool& t) {
         return;
     }
     if (formats_.contains(t.name)) {
-        sentence(ui, "reading", words("Reading the result...", "Leyendo el resultado..."), true);
+        sentence(ui, "reading", toolui::Text("editor.tool_forms.say.readingTheResult"_k), true);
         ui.close();
         return;
     }
@@ -1253,16 +1251,14 @@ void ToolForms::declare_result(Tool& t) {
     }
     if (out.shown.more > 0)
         sentence(ui, "more",
-                 said(std::to_string(out.shown.more) + " more values: Copy has them.",
-                      std::to_string(out.shown.more) + " valores más: Copiar los tiene."),
+                 toolui::Text("editor.tool_forms.say.moreValuesCopyHasThem"_k, Json{{"more", out.shown.more}}),
                  true);
     if (out.shown.cut)
         sentence(ui, "cut",
-                 words("The result is larger than 5 MB: the copy is cut there.",
-                       "El resultado pasa de 5 MB: la copia se corta ahí."));
+                 toolui::Text("editor.tool_forms.say.theResultIsLargerThan"_k));
     if (!out.shown.copy.empty()) {
         toolui::ButtonProps copy;
-        copy.name = words("Copy the result", "Copiar el resultado");
+        copy.name = toolui::Text("editor.tool_forms.say.copyTheResult"_k);
         copy.icon = toolui::Icon::Copy;
         t.nodes["copy"] = ui.child_id("copy");
         if (toolui::button(ui, "copy", copy).clicked) ui.clipboard().set(out.shown.copy);
@@ -1275,7 +1271,7 @@ void ToolForms::declare_runs(Tool& t) {
     toolform::State& s = state(t.name);
     if (s.runs.empty()) return;
     toolui::SectionProps props;
-    props.name = words("Last runs", "Últimas ejecuciones");
+    props.name = toolui::Text("editor.tool_forms.say.lastRuns"_k);
     props.defaultOpen = false;
     t.nodes["runs"] = ui.child_id("runs");
     toolui::section(ui, "runs", props, [&] {
@@ -1288,7 +1284,7 @@ void ToolForms::declare_runs(Tool& t) {
             says.layout = grow();
             t.nodes["run:" + number + ":says"] = ui.child_id("says");
             toolui::label(ui, "says", says);
-            toolui::ButtonProps again = icon_button(words("Fill the form with it", "Rellenar el formulario con ella"),
+            toolui::ButtonProps again = icon_button(toolui::Text("editor.tool_forms.say.fillTheFormWithIt"_k),
                                                     toolui::Icon::Undo, !busy(t));
             t.nodes["run:" + number] = ui.child_id("again");
             if (toolui::button(ui, "again", again).clicked && may_change(t, std::string())) {
@@ -1328,7 +1324,7 @@ void ToolForms::declare(const std::string& name) {
         ui.open("trust", bar);
         sentence(ui, "says", plain(t.reason));
         toolui::ButtonProps open;
-        open.name = words("Review and trust...", "Revisar y confiar...");
+        open.name = toolui::Text("editor.tool_forms.say.reviewAndTrust"_k);
         open.icon = toolui::Icon::Lock;
         t.nodes["trust"] = ui.child_id("open");
         // The person's own press: an agent does not ask for trust on its own behalf.
@@ -1347,7 +1343,7 @@ void ToolForms::declare(const std::string& name) {
     body.input.shortcutScope = true;
     body.input.focus = true;  // where a press beside the fields puts the keyboard: Mod+Enter still runs
     body.role = toolui::Role::Group;
-    body.name = words("Form", "Formulario");
+    body.name = toolui::Text("editor.tool_forms.say.form"_k);
     t.nodes["form"] = ui.child_id("form");
     t.typing = false;
     ui.open("form", body);
@@ -1355,10 +1351,8 @@ void ToolForms::declare(const std::string& name) {
         t.nodes["missing"] = ui.child_id("missing");
         sentence(ui, "missing",
                  files_.windows.contains(t.name)
-                     ? said("tools/windows/" + t.name + ".js is the window of this tool: open that one.",
-                            "tools/windows/" + t.name + ".js es la ventana de esta herramienta: abre esa.")
-                     : said(t.file + " is not there. The panel comes back with the tool.",
-                            "No está " + t.file + ". El panel vuelve con la herramienta."));
+                     ? toolui::Text("editor.tool_forms.say.toolsWindowsJsIsThe"_k, Json{{"name", t.name}})
+                     : toolui::Text("editor.tool_forms.say.isNotThereThePanel"_k, Json{{"file", t.file}}));
         ui.close();
         return;
     }
@@ -1373,7 +1367,7 @@ void ToolForms::declare(const std::string& name) {
         if (!t.description.empty()) {
             t.nodes["about"] = ui.child_id("about");
             if (toolui::button(ui, "about",
-                               icon_button(words("About this tool", "Sobre esta herramienta"), toolui::Icon::Help))
+                               icon_button(toolui::Text("editor.tool_forms.say.aboutThisTool"_k), toolui::Icon::Help))
                     .clicked) {
                 t.describing = !t.describing;
                 ui.invalidate();
@@ -1391,11 +1385,11 @@ void ToolForms::declare(const std::string& name) {
         }
     }
     toolui::ButtonProps go;
-    go.name = words("Run", "Ejecutar");
+    go.name = toolui::Text("editor.tool_forms.say.run"_k);
     go.icon = toolui::Icon::Play;
     go.shortcut = toolui::Shortcut{toolui::UiKey::Enter, true};
     go.enabled = t.loaded && !busy(t);
-    go.reason = !t.loaded ? plain(t.reason) : words("It is about to run.", "Está a punto de ejecutarse.");
+    go.reason = !t.loaded ? plain(t.reason) : toolui::Text("editor.tool_forms.say.itIsAboutToRun"_k);
     t.nodes["run"] = ui.child_id("run");
     if (toolui::button(ui, "run", go).clicked) {
         // A number still being typed is written when the keyboard leaves it, which the next build sees.
@@ -1404,9 +1398,9 @@ void ToolForms::declare(const std::string& name) {
     }
     if (busy(t)) {
         t.nodes["running"] = ui.child_id("running");
-        sentence(ui, "running", words("Running...", "Ejecutando..."));
+        sentence(ui, "running", toolui::Text("editor.tool_forms.say.running"_k));
         toolui::ButtonProps stop;
-        stop.name = words("Stop", "Parar");
+        stop.name = toolui::Text("editor.tool_forms.say.stop"_k);
         stop.icon = toolui::Icon::Stop;
         t.nodes["stop"] = ui.child_id("stop");
         if (toolui::button(ui, "stop", stop).clicked) {

@@ -12,6 +12,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 // From this many cells (64 x 64 x 64) the model is written aside whatever its file weighs.
 constexpr std::int64_t kVoxelAsideCells = 1 << 18;
@@ -123,7 +125,7 @@ bool Editor::open_voxel_document(const std::string& rel) {
     focus_window("Voxel");
     wake_in(0.0, "voxel");
     if (!u.doc) {
-        notify("Cannot open " + rel + " in the Voxel panel: " + u.error, 2);
+        notify(toolui::Text("editor.voxel.say.cannotOpenInTheVoxel"_k, Json{{"rel", rel}, {"error", u.error}}), 2);
         return false;
     }
     u.sel = VoxelSelection{};
@@ -163,7 +165,7 @@ void Editor::poll_voxel_bake() {
     }
     if (!done->ok) {
         u.status = "Bake failed: " + done->error + (done->hint.empty() ? std::string() : " " + done->hint);
-        notify(u.status, 2);
+        notify(toolui::literal_text(u.status), 2);
         project_files_changed();  // a failed bake may have written some of its files
         return;
     }
@@ -242,7 +244,7 @@ bool Editor::voxel_ran(const std::string& command, const Json& args, const Comma
     if (!engine_) return false;
     if (!r.ok) {
         if (step != 0) settle_pending_step("$voxel", step, nullptr);
-        notify(command + ": " + command_error_text(r.error), 2);
+        notify(toolui::literal_text(command + ": " + command_error_text(r.error)), 2);
         u.lastResult = Json(nullptr);
         voxel_reload(true);
         return false;
@@ -260,7 +262,7 @@ bool Editor::voxel_ran(const std::string& command, const Json& args, const Comma
     }
     if (!entry && !u.noUndoNote.empty()) {
         redo_.clear();  // the file changed in a way the redo steps do not know
-        notify(u.noUndoNote, 1);
+        notify(toolui::literal_text(u.noUndoNote), 1);
     }
     if (read && args.value("path", std::string()) == u.openPath) {
         u.lastPollAt = time_;
@@ -281,13 +283,12 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     const Json args = voxel_undo_args(entry);
     const std::string command = voxel_undo_command(entry);
     if (args.is_null() || command.empty() || !engine_) {
-        notify("That voxel edit is no longer usable.", 1);
+        notify("editor.voxel.say.thatVoxelEditIsNo"_k, 1);
         return;
     }
     const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the voxel edit: " + command_error_text(r.error),
+        notify(toolui::Text("editor.voxel.say.couldNotTheVoxelEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }
@@ -295,7 +296,7 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     if (auto back = voxel_undo_entry(r.result))
         (forward ? undo_ : redo_).push_back(*back);
     else
-        notify(std::string("This step cannot be ") + (forward ? "undone" : "redone") + " again.", 1);
+        notify(toolui::Text("editor.voxel.say.thisStepCannotBeAgain"_k, Json{{"forward", (forward ? "undone" : "redone")}}), 1);
     const std::string doc = args.value("path", std::string());
     if (!doc.empty() && doc != u.openPath) {
         u.openPath = doc;

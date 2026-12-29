@@ -50,12 +50,12 @@ static void scan_projects(std::vector<std::string>& out) {
 }
 
 // Deletes a project folder from disk. Only a folder with factoria.json: a typed path cannot wipe anything else. Returns
-// "" or what went wrong.
-static std::string delete_project_folder(const std::string& dir) {
+// an empty text or what went wrong.
+static toolui::Text delete_project_folder(const std::string& dir) {
     std::error_code ec;
     if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec))
-        return "'" + dir + "' is not a FactorIA project (no " + std::string(kProjectFileName) +
-               "); nothing was deleted.";
+        return toolui::Text("editor.dialogs.error.notProject"_k,
+                            Json{{"dir", dir}, {"file", std::string(kProjectFileName)}});
     if (fs::remove_tree(fs::path_from_utf8(dir), ec) == static_cast<std::uintmax_t>(-1) || ec) {
         // Read-only files (a .git folder's objects) stop remove_all on Windows: make them writable and try again.
         std::error_code ec2;
@@ -66,8 +66,7 @@ static std::string delete_project_folder(const std::string& dir) {
         fs::remove_tree(fs::path_from_utf8(dir), ec);
     }
     if (ec)
-        return "Could not delete everything in '" + dir + "': " + ec.message() +
-               ". Close the programs using files in it (a terminal, an editor, the game) and delete it again.";
+        return toolui::Text("editor.dialogs.error.notAllDeleted"_k, Json{{"dir", dir}, {"why", ec.message()}});
     return {};
 }
 
@@ -120,20 +119,20 @@ void Editor::close_examples_tab() {
     dlgExampleSel_.clear();
     dlgExampleNameKey_.clear();
     dlgExampleNameEdited_ = false;
-    dlgExampleError_.clear();
+    dlgExampleError_ = {};
 }
 
 void Editor::poll_examples_tab() {
     examples_.poll();
     if (auto done = examples_.take_created()) {
         if (done->ok) {
-            dlgExampleError_.clear();
-            dlgError_.clear();
+            dlgExampleError_ = {};
+            dlgError_ = {};
             open_project(done->dir);  // as New project does
         } else if (done->cancelled) {
-            dlgExampleError_ = "Cancelled: no project was created.";
+            dlgExampleError_ = "editor.dialogs.error.cancelled"_k;
         } else {
-            dlgExampleError_ = done->error + (done->hint.empty() ? "" : "\n" + done->hint);
+            dlgExampleError_ = toolui::literal_text(done->error + (done->hint.empty() ? "" : "\n" + done->hint));
         }
     }
 }
@@ -256,7 +255,7 @@ void Editor::declare_examples_tab() {
                 dlgExampleSel_ = ex.name;
                 dlgExampleNameEdited_ = false;
                 dlgExampleNameKey_.clear();
-                dlgExampleError_.clear();
+                dlgExampleError_ = {};
                 ui.invalidate();
             }
         }
@@ -313,18 +312,18 @@ void Editor::declare_examples_tab() {
             browse.enabled = !creating;
             browse.reason = busy;
             if (toolui::button(ui, "example-browse", browse).clicked) {
-                std::string p = pick_folder("Folder for the new project", dlgNewParent_);
+                std::string p = pick_folder(menu_words().resolve("editor.dialogs.pick.newProject"_k), dlgNewParent_);
                 if (!p.empty()) dlgNewParent_ = p;
                 ui.invalidate();
             }
             ui.close();
         });
-        const std::string problem = example_target_problem(dlgNewParent_, dlgExampleName_);
-        if (!problem.empty()) dialog_line(ui, "problem", words(problem), ColorRole::Danger);
+        const toolui::Text problem = example_target_problem(dlgNewParent_, dlgExampleName_);
+        if (!problem.empty()) dialog_line(ui, "problem", problem, ColorRole::Danger);
         toolui::ButtonProps make;
         make.name = "editor.app.createProject"_k;
         make.enabled = !creating && problem.empty();
-        make.reason = creating ? busy : words(problem);
+        make.reason = creating ? busy : problem;
         make.tooltip =
             toolui::Text("editor.app.examples.createTip"_k,
                          Json::object({{"title", picked->title}, {"size", example_size_text(picked->size)}}));
@@ -332,7 +331,7 @@ void Editor::declare_examples_tab() {
         const toolui::WidgetResult r = toolui::button(ui, "example-create", make);
         name_node("examples:create", r.node);
         if (r.clicked) {
-            dlgExampleError_.clear();
+            dlgExampleError_ = {};
             const std::string target =
                 fs::path_to_utf8(fs::path_from_utf8(dlgNewParent_) / fs::path_from_utf8(dlgExampleName_));
             ScaffoldOptions so;
@@ -377,7 +376,7 @@ void Editor::declare_examples_tab() {
         }
     }
     if (!dlgExampleError_.empty()) {
-        name_node("examples:create-error", dialog_line(ui, "create-error", words(dlgExampleError_), ColorRole::Danger));
+        name_node("examples:create-error", dialog_line(ui, "create-error", dlgExampleError_, ColorRole::Danger));
     }
 }
 
@@ -407,7 +406,7 @@ void Editor::declare_projects_tab() {
         toolui::ButtonProps browse;
         browse.name = "editor.app.browse"_k;
         if (toolui::button(ui, "browse-open", browse).clicked) {
-            std::string p = pick_folder("Open a FactorIA project (the folder with factoria.json)", dlgOpenPath_);
+            std::string p = pick_folder(menu_words().resolve("editor.dialogs.pick.open"_k), dlgOpenPath_);
             if (!p.empty()) {
                 dlgOpenPath_ = p;
                 openNow = true;
@@ -427,10 +426,10 @@ void Editor::declare_projects_tab() {
             if (!root.empty()) dir = root;
         }
         if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec))
-            dlgError_ = "No " + std::string(kProjectFileName) + " in '" + dir +
-                        "'. Pick the project's root folder, or create a new project below.";
+            dlgError_ = toolui::Text("editor.dialogs.error.noProjectIn"_k,
+                                     Json{{"file", std::string(kProjectFileName)}, {"dir", dir}});
         else {
-            dlgError_.clear();
+            dlgError_ = {};
             open_project(dir);
         }
         ui.invalidate();
@@ -553,7 +552,7 @@ void Editor::declare_projects_tab() {
         toolui::ButtonProps browse;
         browse.name = "editor.app.browse"_k;
         if (toolui::button(ui, "browse-new", browse).clicked) {
-            std::string p = pick_folder("Folder for the new project", dlgNewParent_);
+            std::string p = pick_folder(menu_words().resolve("editor.dialogs.pick.newProject"_k), dlgNewParent_);
             if (!p.empty()) dlgNewParent_ = p;
             ui.invalidate();
         }
@@ -573,9 +572,9 @@ void Editor::declare_projects_tab() {
         so.name = dlgNewName_;
         auto r = create_project(fs::path_to_utf8(target), templates[std::size_t(dlgTemplate_)].name, so);
         if (!r)
-            dlgError_ = r.error().to_string();
+            dlgError_ = toolui::literal_text(r.error().to_string());
         else {
-            dlgError_.clear();
+            dlgError_ = {};
             trust_created_project(
                 fs::path_from_utf8(r->dir));  // made here, so it is the user's own (fa/tooling/project_trust.h)
             open_project(r->dir);
@@ -606,7 +605,7 @@ void Editor::declare_delete_project_ask() {
         std::erase(detectedProjects_, dlgDelete_);
         wallStale_ = true;
         if (dlgOpenPath_ == dlgDelete_) dlgOpenPath_.clear();
-        if (dlgError_.empty()) notify("Deleted project " + dlgDelete_, 0);
+        if (dlgError_.empty()) notify(toolui::Text("editor.dialogs.say.deletedProject"_k, Json{{"dlgDelete", dlgDelete_}}), 0);
     }
     dlgDelete_.clear();
     ui.invalidate();
@@ -665,7 +664,7 @@ void Editor::declare_project_dialog() {
     }
     if (!dlgError_.empty()) {
         name_node("project:error",
-                  dialog_line(ui, "error", toolui::literal_text(dlgError_), toolui::ColorRole::Danger));
+                  dialog_line(ui, "error", dlgError_, toolui::ColorRole::Danger));
     }
     const toolui::TabItem items[] = {{.key = "games", .name = "editor.app.tabGames"_k},
                                      {.key = "projects", .name = "editor.app.tabProjects"_k},
@@ -709,14 +708,14 @@ void Editor::start_update_check(bool manual) {
             if (!r) {
                 FA_WARN("editor", "update check: {}", r.error().to_string());
                 if (manual) {
-                    updateNote_ = "Update check failed: " + r.error().to_string();
+                    updateNote_ = toolui::Text("editor.dialogs.update.checkFailed"_k, Json{{"error", r.error().to_string()}});
                     updateNoteLevel_ = 1;
                 }
             } else if (r->available()) {
                 update_ = std::move(*r);
                 updateStage_ = UpdateStage::Offer;
             } else if (manual) {
-                updateNote_ = std::string("FactorIA ") + FA_ENGINE_VERSION + " is the newest version.";
+                updateNote_ = toolui::Text("editor.dialogs.update.newest"_k, Json{{"version", FA_ENGINE_VERSION}});
                 updateNoteLevel_ = 0;
             }
         } catch (const std::exception& e) {
@@ -757,7 +756,7 @@ bool Editor::declare_update_dialog() {
     notes.layout.shrink = 1.0f;
     const toolui::MarkdownResult read = toolui::markdown(ui, "notes", notes);
     if (read.link && (read.link->starts_with("https://") || read.link->starts_with("http://")))
-        if (std::string why = open_url(*read.link); !why.empty()) notify(why, 1);
+        if (std::string why = open_url(*read.link); !why.empty()) notify(toolui::literal_text(why), 1);
     if (offer && !installable) {
         // Without its signed list or its RELEASE_VERSION the editor cannot check what it would download, so it never
         // installs it.
@@ -780,7 +779,7 @@ bool Editor::declare_update_dialog() {
     if (dialog.chosen == "releases") {
         if (std::string why = open_url(update_.releasesUrl.empty() ? update_releases_url() : update_.releasesUrl);
             !why.empty())
-            notify(why, 1);
+            notify(toolui::literal_text(why), 1);
     } else if (dialog.chosen == "notnow") {
         updateStage_ = UpdateStage::Idle;
     } else if (dialog.chosen == "install") {
@@ -836,11 +835,11 @@ void Editor::declare_toasts() {
         for (std::size_t n = 0; n < toasts_.size(); ++n) {  // the newest first
             Toast& t = toasts_[toasts_.size() - 1 - n];
             toolui::ToastProps props;
-            props.text = toolui::literal_text(t.text);
+            props.text = t.text;
             props.tone = t.level >= 2   ? toolui::Tone::Error
                          : t.level == 1 ? toolui::Tone::Warning
                                         : toolui::Tone::Neutral;
-            if (!t.actionLabel.empty()) props.action = toolui::literal_text(t.actionLabel);
+            if (!t.actionLabel.empty()) props.action = t.actionLabel;
             props.seconds = t.seconds;
             props.count = t.count;
             const std::string key = "toast:" + std::to_string(t.id);
@@ -850,7 +849,7 @@ void Editor::declare_toasts() {
                 appNodes_.emplace_back(t.actionId, id + "/action");
             if (r.action) {
                 fired = std::move(t.action);
-                t.actionLabel.clear();
+                t.actionLabel = {};
                 gone.push_back(t.id);
             } else if (r.dismissed) {
                 gone.push_back(t.id);
@@ -901,15 +900,14 @@ bool Editor::disk_update_due() {
     return !diskDismissedSet_ || watch.examined_stamp() != diskDismissed_;
 }
 
-std::string Editor::disk_restart_blocker() {
+toolui::Text Editor::disk_restart_blocker() {
     // Nothing is stopped silently: what cannot be picked up again on the other side keeps the button off, with the reason.
     if (ai_busy() || ai_running())
-        return "An AI run is in progress. Restarting would stop it: wait for it to finish, or stop it from the AI "
-               "Assistant.";
-    if (play_ != PlayState::Edit) return "A play session is running. Stop it first.";
-    if (export_.job.running()) return "An export is running. Wait for it to finish or cancel it from the Export panel.";
-    if (setupJob_.running()) return "An installation of Set Up This Computer is running. Wait for it to finish.";
-    if (keystoreJob_.running()) return "A keystore is being created. Wait for it to finish.";
+        return "editor.dialogs.blocker.ai"_k;
+    if (play_ != PlayState::Edit) return "editor.dialogs.blocker.play"_k;
+    if (export_.job.running()) return "editor.dialogs.blocker.export"_k;
+    if (setupJob_.running()) return "editor.dialogs.blocker.setup"_k;
+    if (keystoreJob_.running()) return "editor.dialogs.blocker.keystore"_k;
     return {};
 }
 
@@ -925,7 +923,7 @@ void Editor::request_disk_restart() {
 void Editor::declare_disk_update_notice() {
     if (!shell_ || !disk_update_due()) return;
     UpdateWatch& watch = disk_watch();
-    const std::string blocker = disk_restart_blocker();
+    const toolui::Text blocker = disk_restart_blocker();
     toolui::Ui& ui = shell_->ui();
     toolui::NodeDesc box;
     box.kind = "box";
@@ -953,7 +951,7 @@ void Editor::declare_disk_update_notice() {
     toolui::ButtonProps restart;
     restart.name = "editor.app.update.restart"_k;
     restart.enabled = blocker.empty();
-    restart.reason = toolui::literal_text(blocker);
+    restart.reason = blocker;
     const toolui::WidgetResult again = toolui::button(ui, "restart", restart);
     name_node("update:restart", again.node);
     toolui::ButtonProps later;
@@ -964,7 +962,7 @@ void Editor::declare_disk_update_notice() {
         toolui::LabelProps off;
         off.text = "editor.app.update.restartOff"_k;
         off.dim = true;
-        off.tooltip = toolui::literal_text(blocker);
+        off.tooltip = blocker;
         toolui::label(ui, "off", off);
     }
     ui.close();

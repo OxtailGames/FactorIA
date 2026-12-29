@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "terrain": {
+      "say": {
+        "terrainUndo": "terrain.undo: {error}"
+      }
+    }
+  }
+}

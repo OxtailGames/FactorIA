@@ -26,6 +26,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kDegrees = 57.29577951f;
@@ -548,7 +550,7 @@ bool Editor::level_tool_commit(const LevelDoc& before, const LevelDoc& after, co
     if (before == after) return false;
     if (path != u.openPath) {
         u.toolStatus = "The open level document changed while you were editing: the edit was not written.";
-        notify(u.toolStatus, 1);
+        notify(toolui::literal_text(u.toolStatus), 1);
         return false;
     }
     // both writes put numbers of `before` back: the file must still hold it (level_run_from)

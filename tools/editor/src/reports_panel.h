@@ -42,7 +42,7 @@ struct ReportsHost {
 
     std::function<void(const SessionReport&)> attach;  // into the message being written to the AI
     std::function<void(const std::string& scene, const std::string& entity)> openPlace;
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
 
     // The reviews.
     bool gameRuns = false, sendBusy = false;

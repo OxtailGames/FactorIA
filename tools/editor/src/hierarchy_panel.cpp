@@ -204,9 +204,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
                         note_scene_edit();
                         redo_.clear();  // the edit happened: a redo list from before it no longer applies
                         lastEditKey_.clear();
-                        notify("This edit cannot be undone: " + name +
-                                   " made something Undo cannot restore (for example a prefab nested more than 64 "
-                                   "levels). Save the scene before editing on, or reload it to revert.",
+                        notify(toolui::Text("editor.hierarchy.say.thisEditCannotBeUndone"_k, Json{{"name", name}}),
                                1);
                     }
                 }
@@ -291,7 +289,7 @@ void Editor::hierarchy_spawn(const std::string& parentId, const std::string& nam
     std::string err;
     CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
     if (!r.ok) {
-        notify("Could not create the entity: " + err, 2);
+        notify(toolui::Text("editor.hierarchy.say.couldNotCreateTheEntity"_k, Json{{"err", err}}), 2);
         return;
     }
     select_id(r.result.value("id", std::string()));
@@ -328,7 +326,7 @@ void Editor::hierarchy_create_items(const std::string& parentId, std::vector<men
                 std::string err;
                 CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
                 if (!r.ok)
-                    notify("Could not create the entity: " + err, 2);
+                    notify(toolui::Text("editor.hierarchy.say.couldNotCreateTheEntity"_k, Json{{"err", err}}), 2);
                 else
                     select_id(r.result.value("id", std::string()));
             });
@@ -363,7 +361,7 @@ void Editor::create_world_panel(const std::string& parentId) {
     std::string err;
     CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
     if (!r.ok)
-        notify("Could not create the entity: " + err, 2);
+        notify(toolui::Text("editor.hierarchy.say.couldNotCreateTheEntity"_k, Json{{"err", err}}), 2);
     else
         select_id(r.result.value("id", std::string()));
 }
@@ -383,7 +381,7 @@ void Editor::hierarchy_destroy_selection() {
         CommandResult r = edit_command(key, "scene.destroy", Json::object({{"id", id}}), &err, snapshot);
         if (!r.ok && failure.empty()) failure = err;
     }
-    if (!failure.empty()) notify("Could not delete the entity: " + failure, 2);
+    if (!failure.empty()) notify(toolui::Text("editor.hierarchy.say.couldNotDeleteTheEntity"_k, Json{{"failure", failure}}), 2);
     selection();  // the selected entities that were destroyed leave the set
 }
 
@@ -409,8 +407,9 @@ void Editor::hierarchy_reparent(const std::string& dragged, const std::string& p
         }
     }
     if (!failure.empty())
-        notify("Could not move '" + failedId +
-                   (parentId.empty() ? "' to the top level: " : "' under '" + parentId + "': ") + failure,
+        notify(toolui::Text(parentId.empty() ? toolui::TextKey("editor.hierarchy.say.couldNotMoveTop"_k)
+                                      : toolui::TextKey("editor.hierarchy.say.couldNotMoveUnder"_k),
+                    Json{{"id", failedId}, {"parent", parentId}, {"error", failure}}),
                2);
     if (moved) hierRevealId_ = dragged;
 }
@@ -625,7 +624,7 @@ void Editor::declare_hierarchy_panel() {
         const CommandResult done =
             edit_command("hier:rename:" + r.renamed->key, "scene.set_component",
                          field_edit_args(r.renamed->key, "EntityInfo", "name", r.renamed->value), &err);
-        if (!done.ok) notify("Could not rename: " + err, 2);
+        if (!done.ok) notify(toolui::Text("editor.hierarchy.say.couldNotRename"_k, Json{{"err", err}}), 2);
     }
 
     // A press gives the keyboard to the rows: the editor's frame does not do that by itself. Before the menu is declared,
@@ -740,7 +739,7 @@ std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
         std::string err;
         const CommandResult r = edit_command("hier:active:" + id, "scene.set_component",
                                              field_edit_args(id, "EntityInfo", "active", !active), &err);
-        if (!r.ok) notify("Could not change Active: " + err, 2);
+        if (!r.ok) notify(toolui::Text("editor.hierarchy.say.couldNotChangeActive"_k, Json{{"err", err}}), 2);
     }));
     out.back().checked = active;
     out.push_back(menu_item("tree:ctx:attach", "Attach to bone...", [this, id] {
@@ -756,7 +755,7 @@ std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
             std::string err;
             const CommandResult r = edit_command("hier:parent:" + std::to_string(uiFrame_), "scene.set_parent",
                                                  Json::object({{"id", id}, {"parent", nullptr}}), &err);
-            if (!r.ok) notify("Could not move the entity: " + err, 2);
+            if (!r.ok) notify(toolui::Text("editor.hierarchy.say.couldNotMoveTheEntity"_k, Json{{"err", err}}), 2);
         }));
     }
     out.push_back(menus::separator());
@@ -932,7 +931,7 @@ void Editor::attach_to_bone(const std::string& id, const std::string& hostId, co
     if (r.ok)
         r = edit_command(key, "scene.set_component",
                          Json::object({{"id", id}, {"component", "BoneAttachment"}, {"fields", fields}}), &err);
-    if (!r.ok) notify("Could not attach it: " + err, 2);
+    if (!r.ok) notify(toolui::Text("editor.hierarchy.say.couldNotAttachIt"_k, Json{{"err", err}}), 2);
 }
 
 }  // namespace fa::editor

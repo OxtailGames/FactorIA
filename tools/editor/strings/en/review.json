@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "review": {
+      "button": {
+        "openInReview": "Open in Review"
+      },
+      "say": {
+        "thePickOfDidNot": "The pick of {sheet} did not finish and was stopped; it may be half applied. Run review.info {sheet2} to see where it stands."
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "editor": {
+    "tool_forms": {
+      "say": {
+        "aboutThisTool": "About this tool",
+        "add": "Add",
+        "copyTheResult": "Copy the result",
+        "done": "Done",
+        "error": "Error",
+        "failed": "Failed",
+        "fillTheFormWithIt": "Fill the form with it",
+        "form": "Form",
+        "isNotThereThePanel": "{file} is not there. The panel comes back with the tool.",
+        "itIsAboutToRun": "It is about to run.",
+        "itIsTheFirstOne": "It is the first one.",
+        "itIsTheLastOne": "It is the last one.",
+        "lastRuns": "Last runs",
+        "moreValuesCopyHasThem": "{more} more values: Copy has them.",
+        "moveDown": "Move down",
+        "moveUp": "Move up",
+        "pickAFile": "Pick a file",
+        "readingTheResult": "Reading the result...",
+        "remove": "Remove",
+        "reportedWhileItRan": "Reported while it ran:",
+        "reviewAndTrust": "Review and trust...",
+        "run": "Run",
+        "running": "Running...",
+        "selectTheEntity": "Select the entity",
+        "showTheFile": "Show the file",
+        "stop": "Stop",
+        "theCodeOf": "The code of {at}",
+        "theListIsFull": "The list is full.",
+        "theListNeedsAsMany": "The list needs as many rows as it has.",
+        "theResultIsLargerThan": "The result is larger than 5 MB: the copy is cut there.",
+        "theToolIsAboutTo": "The tool is about to run.",
+        "thisIsNotJsonYet": "This is not JSON yet.",
+        "toolsWindowsJsIsThe": "tools/windows/{name}.js is the window of this tool: open that one."
+      }
+    }
+  }
+}

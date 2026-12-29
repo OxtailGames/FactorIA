@@ -60,17 +60,30 @@ is read again at most twice a second; choosing one that is gone says so. Nothing
 
 ## Interface settings
 
-**File > Interface Settings...** (Ctrl+, or Cmd+,) opens the Settings window at its Interface page: the theme (dark, light or as the system), the scale (75 % to 200 %),
+**File > Interface Settings...** (Ctrl+, or Cmd+,) opens the Settings window at its Interface page: the language, the theme (dark, light or as the system), the scale (75 % to 200 %),
 names beside icons, reduce motion, whether Play takes the whole window and draw only when needed. They apply at once.
-The theme and the scale are yours, the same in every project: they are kept in `editor_interface.json` in your FactorIA
+The language, the theme and the scale are yours, the same in every project: they are kept in `editor_interface.json` in your FactorIA
 folder (`~/.factoria`; on Windows `%APPDATA%\factoria`). The others are kept in the project's layout file. A wrong value
 in either is replaced by the default, with a line in the log. The light theme colours the toolbar, the tabs, the menus
 and the fields of the frame; the panels that are not redrawn yet stay dark.
 
+## Language
+
+**Language** on that page (also on the start screen) is the language of the editor's own texts: **System** (the default:
+the first of your system's languages the editor has a table for, else English) or one of the languages by its own name.
+It changes at once, menus, window titles, open windows and toasts included, without reloading the project. It is kept as
+`language` in `editor_interface.json` (`""` or `"system"` for the system's). An agent reads and writes it only as the
+rules for your own settings allow.
+
+What the project wrote (names, its windows' texts), what the engine says (errors, logs) and code names are shown as they
+are. What goes to disk or to an agent (command results, `editor.ui.*` node ids) is in English in every language, and the
+search fields of Settings and of the menus find an entry by its name in your language or in English. Spanish covers the
+menu bar, the start screen and Interface settings; the rest of the editor still shows in English.
+
 ## The layout file
 
 Each project has its own layout, in `~/.factoria/layouts/<a name made from the project's folder>.json`: where the panels
-are, their sizes, which are open, the interface settings but the theme and the scale, the switches View button > Draw
+are, their sizes, which are open, the interface settings but the language, the theme and the scale, the switches View button > Draw
 only when needed, View button > Viewport view and Play > Play takes the whole window, the height of the AI Assistant's
 message box and how much of a running game the time bar keeps. It is written a moment after a change and when the editor
 closes or another project opens. A damaged file is renamed to `.damaged` and the first start's layout is used.

@@ -155,6 +155,8 @@ struct sapp_event;
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
@@ -248,12 +250,12 @@ private:
 
 // ------------------------------------------------------------------------------------------
 struct Toast {
-    std::string text;
+    toolui::Text text;  // a key, so that it follows the language; literal for what the engine says
     int level = 0;  // 0 info, 1 warn, 2 error
     double seconds =
         0;  // how long it stays, counted while it is in sight (the toast widget: a long operation may come first)
     std::uint64_t id = 0;          // of its widget: kept while the same thing is said again (add_toast)
-    std::string actionLabel;       // optional button in the toast (empty: none)
+    toolui::Text actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
     int count = 1;                 // how many times in a row it was said
@@ -527,8 +529,10 @@ public:
     // The foliage counterpart (editor_app.cpp): after_command hands every foliage.* result to note_foliage_result, which takes the
     // undo and redo rows of steps the foliage history lost out of both lists (`all`: every foliage command of `id`).
     void note_foliage_result(const Json& args, const CommandResult& r);
+    // Why a foliage history forgot: what the toast says.
+    enum class FoliageWhy { Silent, Cleared, Evicted, Trimmed };
     void drop_foliage_rows(const std::string& id, bool all, std::uint64_t historyId, std::uint64_t lost,
-                           const std::string& why);
+                           FoliageWhy why);
     size_t undo_depth() const { return undo_.size(); }
     size_t redo_depth() const { return redo_.size(); }
 
@@ -544,9 +548,10 @@ public:
     // ---------------------------------------------------------------- UI helpers
     // A message at the top of the window. Three are in sight and the older ones fold into an "N more" line that opens
     // the log; the same one twice in a row is one with a count; one without a button takes no clicks.
-    void notify(const std::string& text, int level = 0);
+    void notify(const toolui::Text& text, int level = 0);
+    std::string english(const toolui::Text& text) const;  // for the Log, which stays English
     // A toast with a button: it stays longer and does not vanish while the mouse is over it.
-    void notify_action(const std::string& text, const std::string& label, std::function<void()> action,
+    void notify_action(const toolui::Text& text, const toolui::Text& label, std::function<void()> action,
                        const std::string& id);
     void add_toast(Toast toast);
     void show_log();  // the Console's Log view, in front
@@ -639,6 +644,8 @@ public:
     menu::BarState menuBar_;
     std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the window has its own bar
     bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
+    std::string nativeMenuLanguage_;          // the language nativeMenu_ was built in
+    const toolui::Strings& menu_words() const;  // the menu's: the frame's, or English before there is one
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
     std::unique_ptr<Shell> shell_;
@@ -665,7 +672,11 @@ public:
     std::filesystem::path person_settings_file() const;
     void read_person_interface(std::vector<std::string>& warnings);
     InterfaceSettings savedPerson_;  // what the person's file was last told
+    // The language to show: the person's choice, else the system's (English if the editor has none that fits).
+    std::string interface_language() const;
     void apply_interface();
+    std::vector<std::string> systemLanguages_;  // filled by run(): empty in tests and the autotest, which read English
+    std::string autotestLanguage_;              // FA_EDITOR_AUTOTEST_LANGUAGE, in the autotest only
     // ---- The Settings window (settings_window.h, settings_editor.cpp)
     std::shared_ptr<SettingsDock> settings_;
     bool showSettings_ = false;
@@ -2157,7 +2168,7 @@ public:
     bool ai_with_project_config(const std::function<void(const ai::AiConfig&)>& use, Error* error = nullptr,
                                 bool fresh = false);
     // What the Play button says while the assistant works: which chats.
-    std::string ai_editing_note();
+    toolui::Text ai_editing_note();
     std::size_t ai_note_signature();     // changes when ai_editing_note() would say something else
     int ai_last_revertable_run() const;  // index of the active chat's newest Run item not reverted, or -1
     void ai_revert_request(const std::string& chatId,
@@ -2550,7 +2561,7 @@ public:
     std::thread updateThread_;
     std::atomic<bool> updateChecking_{false};  // updateThread_ is asking GitHub
     std::atomic<int> updateNoteLevel_{-1};     // the answer of a manual check for the UI thread's toast (-1 = none yet)
-    std::string updateNote_;                   // written before updateNoteLevel_
+    toolui::Text updateNote_;                  // written before updateNoteLevel_
     bool updateCheckAtStart_ =
         true;                     // the setting (fa/editor/update.h, update_check_enabled); the autotest never reads it
     std::thread launcherThread_;  // refresh_launcher at start: an out-of-date Dock/menu launcher of this factoria
@@ -2570,7 +2581,7 @@ public:
     bool diskRestartRequested_ = false;  // the autotest: Restart was accepted (it must not really reopen the editor)
     void poll_disk_update();             // every frame (dialogs.cpp)
     bool disk_update_due();              // the notice is showing
-    std::string disk_restart_blocker();  // why Restart is not possible now; "" = it is
+    toolui::Text disk_restart_blocker();  // why Restart is not possible now; "" = it is
     void request_disk_restart();  // quits (the unsaved-changes dialog still asks) and reopens on the same project
     void declare_disk_update_notice();
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
@@ -2714,7 +2725,7 @@ public:
     std::string dlgNewName_ = "my-game";
     std::string dlgNewParent_;
     int dlgTemplate_ = 0;
-    std::string dlgError_;
+    toolui::Text dlgError_;
     std::vector<std::string> recentProjects_;
     std::vector<std::string> detectedProjects_;
     bool dlgScanned_ = false;
@@ -2744,7 +2755,7 @@ public:
     std::string dlgExampleName_;     // the new project's folder name (Folder is dlgNewParent_, shared with New project)
     std::string dlgExampleNameKey_;  // what the proposed name was made for: example | folder; changes -> propose again
     bool dlgExampleNameEdited_ = false;  // the user typed a name: no more proposals
-    std::string dlgExampleError_;        // the last create's message and hint
+    toolui::Text dlgExampleError_;        // the last create's message and hint
     SetupContext
     make_examples_context();  // fa::examples_context(): the installed version, curl, ~/.factoria (tests inject)
     void declare_examples_tab();

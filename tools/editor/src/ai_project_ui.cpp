@@ -18,6 +18,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 long long steady_ms() {
@@ -241,9 +243,7 @@ void Editor::ai_settings_changed_elsewhere() {
     if (shell_) shell_->ui().invalidate();  // a page of Settings that shows these values
     // The pages show what the files say now; what the person had typed and not saved stays, on top of it.
     if (ai_settings_reload_keeping_edits(user)) {
-        notify("The AI settings changed on disk (an AI agent, an MCP client or another program). Settings shows the "
-               "new values and keeps what you had changed: Save writes it. Where both changed the same value, it asks "
-               "first (Save anyway).");
+        notify("editor.ai_project.say.theAiSettingsChangedOn"_k);
     }
 }
 
@@ -262,10 +262,7 @@ void Editor::ai_project_accept() {
     aiProj_.ignoredHash.clear();
     // The window shows the values the file now sets; a row the person had changed before accepting stays as they typed it.
     const bool kept = ai_settings_reload_keeping_edits(false);
-    notify(kept ? "This project's AI settings accepted. The next message uses them. The rows you had changed in the "
-                  "window stay as you set "
-                  "them: Save writes them over the file's values."
-                : "This project's AI settings accepted. The next message uses them.");
+    notify(kept ? toolui::Text("editor.ai.say.settingsAcceptedKept"_k) : toolui::Text("editor.ai.say.settingsAccepted"_k));
 }
 
 }  // namespace fa::editor

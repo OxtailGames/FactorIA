@@ -855,7 +855,7 @@ void Editor::at_section_L5(AtScript& at) {
         at_check(play_character().is_null(), "no character is left");
         at_check(!play_from(Vec3{0, -1.5f, 0}, 0.0f), "Play from here without a player does nothing");
         at_check(play_ == PlayState::Edit, "...and the game did not start");
-        at_check(!toasts_.empty() && toasts_.back().text.find("player") != std::string::npos,
+        at_check(!toasts_.empty() && english(toasts_.back().text).find("player") != std::string::npos,
                  "...and says what to add");
     });
 

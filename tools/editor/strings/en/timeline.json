@@ -98,6 +98,10 @@
       "position": "Position",
       "removeMarker": "Removes the marker.",
       "removeTrack": "Remove track",
+      "say": {
+        "cannotOpenInTheTimeline": "Cannot open {rel} in the Timeline panel: {error}",
+        "couldNotTheTimelineEdit": "Could not {forward} the timeline edit: {error}"
+      },
       "sideTabs": "Details",
       "size": "Size",
       "snap": "Snap",

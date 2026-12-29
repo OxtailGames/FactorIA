@@ -31,6 +31,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 namespace stdfs = std::filesystem;
@@ -40,10 +42,6 @@ constexpr std::size_t kShownDifferences = 20;
 constexpr std::size_t kShownErrors = 5;
 constexpr std::size_t kRebaseAfter = 64;  // changes kept beside the base before a thread folds them in
 constexpr double kBusyNotice = 0.5;       // seconds before a tab says its script is still at it
-
-toolui::Text say(const std::string& en, const std::string& es) {
-    return toolui::Text::localized(Json{{"en", en}, {"es", es}});
-}
 
 void sentence(toolui::Ui& ui, std::string_view key, const toolui::Text& text) {
     toolui::LabelProps props;
@@ -693,7 +691,7 @@ bool ProjectWindows::open_file(const std::string& name, const std::string& path)
         const auto open =
             std::count_if(windows_.begin(), windows_.end(), [](const auto& w) { return w.second.tab != nullptr; });
         if (std::size_t(open) >= kMaxDocumentTabs) {
-            editor_.notify(std::format("{} files are open in the project's editors: close one first", open), 1);
+            editor_.notify(toolui::Text("editor.project_file_editors.say.filesAreOpenInThe"_k, Json{{"open", open}}), 1);
             return true;
         }
         tab_window(name, path);
@@ -807,7 +805,7 @@ std::string ProjectWindows::change_document(Window& w, const Json& ops, std::uin
     DocumentOps applied;
     std::string refused = tab.document.edit(ops, step, gesture, &applied);
     if (!refused.empty()) {
-        editor_.notify(tab.file + ": " + refused, 2);
+        editor_.notify(toolui::literal_text(tab.file + ": " + refused), 2);
         return refused;
     }
     tab.foreignSeq = tab.document.seq();
@@ -866,13 +864,13 @@ void ProjectWindows::finish_save(Window& w, DocumentSaved done) {
             tab.outside = FileTab::Outside::Changed;
             tab.theirs = std::move(done.theirs);
             tab.differences = std::move(done.differences);
-            editor_.notify(tab.file + " was changed outside: choose Keep mine or Take theirs in its tab", 1);
+            editor_.notify(toolui::Text("editor.project_file_editors.say.wasChangedOutsideChooseKeep"_k, Json{{"file", tab.file}}), 1);
             break;
         case DocumentSaved::What::Gone:
             tab.outside = FileTab::Outside::Gone;
-            editor_.notify(tab.file + " is no longer there: nothing was written", 1);
+            editor_.notify(toolui::Text("editor.project_file_editors.say.isNoLongerThereNothing"_k, Json{{"file", tab.file}}), 1);
             break;
-        case DocumentSaved::What::Failed: editor_.notify(done.error + ". " + done.hint, 2); break;
+        case DocumentSaved::What::Failed: editor_.notify(toolui::literal_text(done.error + ". " + done.hint), 2); break;
     }
     note_unsaved();
     editor_.shell_->ui().invalidate();
@@ -887,20 +885,20 @@ bool ProjectWindows::save(Window& w, bool force, bool wait) {
     }
     if (!tab.loaded) return false;
     if (!tab.problem.empty() && !(force && tab.outside == FileTab::Outside::Gone)) {
-        editor_.notify(tab.file + " cannot be saved: " + tab.problem, 2);
+        editor_.notify(toolui::Text("editor.project_file_editors.say.cannotBeSaved"_k, Json{{"file", tab.file}, {"problem", tab.problem}}), 2);
         return false;
     }
     if (!force && tab.outside != FileTab::Outside::None) {
-        editor_.notify(tab.file + (tab.outside == FileTab::Outside::Gone
-                                       ? " is not there: press Write it back in its tab, or close it"
-                                       : " was changed outside: choose Keep mine or Take theirs in its tab first"),
+        editor_.notify(toolui::Text(tab.outside == FileTab::Outside::Gone ? "editor.files.say.savedTabGone"_k
+                                                                   : "editor.files.say.savedTabChangedOutside"_k,
+                                    Json{{"file", tab.file}}),
                        1);
         return false;
     }
     if (!force && !tab.document.dirty()) return true;
     if (const std::optional<Actor> by = acting()) {
         if (const std::string refused = may_write(*by, tab.file); !refused.empty()) {
-            editor_.notify(refused, 2);
+            editor_.notify(toolui::literal_text(refused), 2);
             return false;
         }
         if (!by->chat.empty()) editor_.ai_note_files(by->chat, {tab.file});
@@ -1019,11 +1017,11 @@ bool ProjectWindows::declare_close_ask() {
     }
     const std::string file = found->second.tab->file;
     toolui::DialogProps ask;
-    ask.title = say("Unsaved changes", "Cambios sin guardar");
-    ask.message = say(file + " has changes that are not saved.", file + " tiene cambios sin guardar.");
-    ask.buttons = {{.key = "cancel", .name = say("Cancel", "Cancelar"), .cancel = true},
-                   {.key = "discard", .name = say("Don't save", "No guardar"), .danger = true},
-                   {.key = "save", .name = say("Save", "Guardar"), .primary = true}};
+    ask.title = toolui::Text("editor.project_file_editors.say.unsavedChanges"_k);
+    ask.message = toolui::Text("editor.project_file_editors.say.hasChangesThatAreNot"_k, Json{{"file", file}});
+    ask.buttons = {{.key = "cancel", .name = toolui::Text("editor.project_file_editors.say.cancel"_k), .cancel = true},
+                   {.key = "discard", .name = toolui::Text("editor.project_file_editors.say.donTSave"_k), .danger = true},
+                   {.key = "save", .name = toolui::Text("editor.project_file_editors.say.save"_k), .primary = true}};
     ask.layout.width = 460.0f;
     toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/file-close", ask);
     toolui::dialog_end(ui, ask, answer);
@@ -1241,8 +1239,7 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
             std::count_if(windows_.begin(), windows_.end(), [](const auto& o) { return o.second.tab != nullptr; });
         if (std::size_t(open) >= kMaxDocumentTabs) {
             sentence(ui, "many",
-                     say("Too many files are open: close one to see this one.",
-                         "Hay demasiados archivos abiertos: cierra uno para ver este."));
+                     toolui::Text("editor.project_file_editors.say.tooManyFilesAreOpen"_k));
             return;
         }
         w = &tab_window(name, file);
@@ -1291,7 +1288,7 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
                 return out;
             });
         }
-        sentence(ui, "reading", say("Reading the file...", "Leyendo el archivo..."));
+        sentence(ui, "reading", toolui::Text("editor.project_file_editors.say.readingTheFile"_k));
         ui.close();
         return;
     }
@@ -1320,7 +1317,7 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
                                 (w->generation << 40) + w->state.revision + 1);
         ui.close();
     } else {
-        sentence(ui, "loading", say("Loading the editor...", "Cargando el editor..."));
+        sentence(ui, "loading", toolui::Text("editor.project_file_editors.say.loadingTheEditor"_k));
     }
     ui.close();
     ui.close();
@@ -1334,23 +1331,23 @@ void ProjectWindows::declare_strips(Window& w) {
     open_row(ui, "bar");
     {
         toolui::ButtonProps saving;
-        saving.name = say("Save", "Guardar");
+        saving.name = toolui::Text("editor.project_file_editors.say.save"_k);
         saving.icon = toolui::Icon::Save;
-        saving.tooltip = say("Save this file (Ctrl/Cmd+S)", "Guardar este archivo (Ctrl/Cmd+S)");
+        saving.tooltip = toolui::Text("editor.project_file_editors.say.saveThisFileCtrlCmd"_k);
         saving.enabled = editable && tab.document.dirty();
-        saving.reason = say("Nothing to save", "No hay nada que guardar");
+        saving.reason = toolui::Text("editor.project_file_editors.say.nothingToSave"_k);
         if (toolui::button(ui, "save", saving).clicked && saving.enabled) save(w, false, false);
-        if (press(ui, "undo", say("Undo", "Deshacer"), toolui::Icon::Undo, tab.document.can_undo(),
-                  say("Nothing to undo in this file", "No hay nada que deshacer en este archivo")))
+        if (press(ui, "undo", toolui::Text("editor.project_file_editors.say.undo"_k), toolui::Icon::Undo, tab.document.can_undo(),
+                  toolui::Text("editor.project_file_editors.say.nothingToUndoInThis"_k)))
             undo_tab(w, false);
-        if (press(ui, "redo", say("Redo", "Rehacer"), toolui::Icon::Redo, tab.document.can_redo(),
-                  say("Nothing to redo in this file", "No hay nada que rehacer en este archivo")))
+        if (press(ui, "redo", toolui::Text("editor.project_file_editors.say.redo"_k), toolui::Icon::Redo, tab.document.can_redo(),
+                  toolui::Text("editor.project_file_editors.say.nothingToRedoInThis"_k)))
             undo_tab(w, true);
         if (w.state.tree && !w.state.fault) {
             toolui::ChoiceProps view;
-            view.name = say("View", "Vista");
-            view.choices = {{.key = "editor", .name = say("Editor", "Editor")},
-                            {.key = "fields", .name = say("Fields", "Campos")}};
+            view.name = toolui::Text("editor.project_file_editors.say.view"_k);
+            view.choices = {{.key = "editor", .name = toolui::Text("editor.project_file_editors.say.editor"_k)},
+                            {.key = "fields", .name = toolui::Text("editor.project_file_editors.say.fields"_k)}};
             view.value = tab.fields ? "fields" : "editor";
             view.reportsEdits = false;
             const toolui::ChoiceResult chosen = toolui::segmented(ui, "view", view);
@@ -1366,17 +1363,15 @@ void ProjectWindows::declare_strips(Window& w) {
     if (w.text && needs_allow(w) && verified() && editor_.declare_file_allow_bar(ui, w.path, w.asks)) allow(w);
     if (tab.readOnly)
         sentence(ui, "readonly",
-                 say("This file is read only: it cannot be saved until its permissions allow it.",
-                     "Este archivo es de solo lectura: no se puede guardar hasta que sus permisos lo dejen."));
+                 toolui::Text("editor.project_file_editors.say.thisFileIsReadOnly"_k));
     if (tab.outside == FileTab::Outside::Changed && tab.theirs) {
         sentence(ui, "changed",
-                 say(tab.file + " was changed outside and you have changes of your own.",
-                     tab.file + " cambió por fuera y tienes cambios tuyos."));
+                 toolui::Text("editor.project_file_editors.say.wasChangedOutsideAndYou"_k, Json{{"file", tab.file}}));
         open_row(ui, "conflict");
-        const bool mine = press(ui, "mine", say("Keep mine", "Conservar lo mío"));
-        const bool theirs = press(ui, "theirs", say("Take theirs", "Tomar lo de fuera"), {},
+        const bool mine = press(ui, "mine", toolui::Text("editor.project_file_editors.say.keepMine"_k));
+        const bool theirs = press(ui, "theirs", toolui::Text("editor.project_file_editors.say.takeTheirs"_k), {},
                                   tab.theirs->problem.empty(), toolui::Text::literal(tab.theirs->problem));
-        const bool compare = press(ui, "compare", say("Compare", "Comparar"));
+        const bool compare = press(ui, "compare", toolui::Text("editor.project_file_editors.say.compare"_k));
         ui.close();
         if (compare) {
             tab.compare = !tab.compare;
@@ -1387,8 +1382,7 @@ void ProjectWindows::declare_strips(Window& w) {
                 sentence(ui, "difference" + std::to_string(i), toolui::Text::literal(tab.differences[i]));
             if (tab.differences.size() > kShownDifferences)
                 sentence(ui, "differences",
-                         say(std::format("and {} more", tab.differences.size() - kShownDifferences),
-                             std::format("y {} más", tab.differences.size() - kShownDifferences)));
+                         toolui::Text("editor.project_file_editors.say.andMore"_k, Json{{"number", tab.differences.size() - kShownDifferences}}));
         }
         if (mine) {  // the next save writes over what is there, knowingly
             tab.diskHash = tab.theirs->hash;
@@ -1415,12 +1409,11 @@ void ProjectWindows::declare_strips(Window& w) {
     }
     if (tab.outside == FileTab::Outside::Gone) {
         sentence(ui, "gone",
-                 say(tab.file + " is no longer there (deleted or renamed). Nothing is written until you say so.",
-                     "Ya no está " + tab.file + " (borrado o renombrado). No se escribe nada hasta que lo digas."));
+                 toolui::Text("editor.project_file_editors.say.isNoLongerThereDeleted"_k, Json{{"file", tab.file}}));
         open_row(ui, "lost");
-        const bool back = press(ui, "back", say("Write it back", "Volver a escribirlo"), toolui::Icon::Save,
-                                tab.document.seq() > 0, say("It was never read", "No llegó a leerse"));
-        const bool shut = press(ui, "close", say("Close", "Cerrar"), toolui::Icon::Close);
+        const bool back = press(ui, "back", toolui::Text("editor.project_file_editors.say.writeItBack"_k), toolui::Icon::Save,
+                                tab.document.seq() > 0, toolui::Text("editor.project_file_editors.say.itWasNeverRead"_k));
+        const bool shut = press(ui, "close", toolui::Text("editor.project_file_editors.say.close"_k), toolui::Icon::Close);
         ui.close();
         if (back) save(w, true, false);
         if (shut) {
@@ -1435,27 +1428,25 @@ void ProjectWindows::declare_strips(Window& w) {
         sentence(ui, "editorProblem", toolui::Text::literal(w.path + ": " + w.problem));
     else if (!w.text)
         sentence(ui, "editorGone",
-                 say(w.path + " is not there: the file is shown as fields.",
-                     "No está " + w.path + ": el archivo se muestra como campos."));
+                 toolui::Text("editor.project_file_editors.say.isNotThereTheFile"_k, Json{{"path", w.path}}));
     else if (const auto refused = kindProblems_.find(w.file); refused != kindProblems_.end())
         sentence(ui, "kind", toolui::Text::literal(w.path + ": " + refused->second));
     if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kBusyNotice && w.runtime) {
         open_row(ui, "busy");
-        sentence(ui, "working", say("Still working...", "Sigue trabajando..."));
-        if (press(ui, "stop", say("Stop", "Parar"), toolui::Icon::Stop)) w.runtime->stop();
+        sentence(ui, "working", toolui::Text("editor.project_file_editors.say.stillWorking"_k));
+        if (press(ui, "stop", toolui::Text("editor.project_file_editors.say.stop"_k), toolui::Icon::Stop)) w.runtime->stop();
         ui.close();
     }
     if (w.state.fault && w.runtime) {
         sentence(ui, "fault", toolui::Text::literal(w.state.fault->text()));
-        if (press(ui, "restart", say("Start again", "Empezar de nuevo"), toolui::Icon::Refresh))
+        if (press(ui, "restart", toolui::Text("editor.project_file_editors.say.startAgain"_k), toolui::Icon::Refresh))
             w.runtime->reload(source(w), load_cause(w));
     }
     if (!tab.schemaProblem.empty()) sentence(ui, "schema", toolui::Text::literal(tab.schemaProblem));
     if (!tab.errors.empty()) {
         const std::string count = std::to_string(tab.errors.size());
         sentence(ui, "errors",
-                 say(count + " places do not fit " + tab.schemaPath + ". It can be saved anyway.",
-                     count + " sitios no cumplen " + tab.schemaPath + ". Se puede guardar igualmente."));
+                 toolui::Text("editor.project_file_editors.say.placesDoNotFitIt"_k, Json{{"number", count}, {"schemaPath", tab.schemaPath}}));
         for (std::size_t i = 0; i < std::min(tab.errors.size(), kShownErrors); ++i) {
             const Json& e = tab.errors[i];
             const std::string pointer = e.value("pointer", std::string());
@@ -1482,12 +1473,11 @@ void ProjectWindows::declare_fields(Window& w) {
     if (tab.text) {
         if (!doc.is_string() || doc.get_ref<const std::string&>().size() > kMaxTypedTextBytes) {
             sentence(ui, "large",
-                     say("Too large to type here: its editor shows it, or another program.",
-                         "Demasiado grande para escribirlo aquí: lo muestra su editor u otro programa."));
+                     toolui::Text("editor.project_file_editors.say.tooLargeToTypeHere"_k));
             return;
         }
         toolui::TextAreaProps area;
-        area.name = say("Text", "Texto");
+        area.name = toolui::Text("editor.project_file_editors.say.text"_k);
         area.value = doc.get<std::string>();
         area.maxLength = kMaxTypedTextBytes;
         area.maxRows = 0;
@@ -1515,7 +1505,7 @@ void ProjectWindows::declare_fields(Window& w) {
         form.layout.gap = toolui::Space::X4;
         form.layout.shrink = 0.0f;
         ui.open("form:" + sha256_hex(pointer).substr(0, 12), form);
-        sentence(ui, "at", toolui::Text::literal(pointer.empty() ? std::string("(document)") : pointer));
+        sentence(ui, "at", pointer.empty() ? toolui::Text("editor.project_file_editors.say.wholeDocument"_k) : toolui::Text::literal(pointer));
         const auto set = [&change, &pointer](Json to) {
             change = Json{{"op", "replace"}, {"path", pointer}};
             change["value"] = std::move(to);
@@ -1531,7 +1521,7 @@ void ProjectWindows::declare_fields(Window& w) {
                                    .name = toolui::Text::literal(c.is_string() ? c.get<std::string>() : c.dump())});
             }
             toolui::DropDownProps list;
-            list.name = say("Value", "Valor");
+            list.name = toolui::Text("editor.project_file_editors.say.value"_k);
             list.options = options;
             for (std::size_t i = 0; i < choices->size(); ++i)
                 if ((*choices)[i] == *value) list.value = std::to_string(i);
@@ -1542,7 +1532,7 @@ void ProjectWindows::declare_fields(Window& w) {
         } else if (value->is_string()) {
             const std::string& now = value->get_ref<const std::string&>();
             toolui::TextFieldProps field;
-            field.name = say("Value", "Valor");
+            field.name = toolui::Text("editor.project_file_editors.say.value"_k);
             field.value = now;
             field.maxLength = std::max<std::size_t>(4096, now.size() + 4096);
             const toolui::TextFieldResult typed = toolui::text_field(ui, "string", field);
@@ -1550,7 +1540,7 @@ void ProjectWindows::declare_fields(Window& w) {
         } else if (value->is_number()) {
             const bool whole = value->is_number_integer();
             toolui::NumberFieldProps field;
-            field.name = say("Value", "Valor");
+            field.name = toolui::Text("editor.project_file_editors.say.value"_k);
             field.value = value->get<double>();
             field.decimals = whole ? 0 : -1;
             field.step = whole ? 1.0 : 0.0;
@@ -1571,7 +1561,7 @@ void ProjectWindows::declare_fields(Window& w) {
             }
         } else if (value->is_boolean()) {
             toolui::CheckboxProps box;
-            box.name = say("Value", "Valor");
+            box.name = toolui::Text("editor.project_file_editors.say.value"_k);
             box.value = value->get<bool>() ? toolui::CheckState::On : toolui::CheckState::Off;
             const toolui::CheckResult ticked = toolui::checkbox(ui, "bool", box);
             if (ticked.changed) set(ticked.checked);
@@ -1580,15 +1570,15 @@ void ProjectWindows::declare_fields(Window& w) {
         } else if (value->is_object()) {
             open_row(ui, "member");
             toolui::TextFieldProps field;
-            field.name = say("New field", "Campo nuevo");
+            field.name = toolui::Text("editor.project_file_editors.say.newField"_k);
             field.value = tab.newKey;
             field.placeholder = field.name;
             field.maxLength = 256;
             const toolui::TextFieldResult typed = toolui::text_field(ui, "name", field);
             tab.newKey = typed.value;
             const bool unused = !tab.newKey.empty() && !value->contains(tab.newKey);
-            if (press(ui, "add", say("Add field", "Añadir campo"), toolui::Icon::Add, unused,
-                      say("Type a name the object does not have", "Escribe un nombre que el objeto no tenga")) ||
+            if (press(ui, "add", toolui::Text("editor.project_file_editors.say.addField"_k), toolui::Icon::Add, unused,
+                      toolui::Text("editor.project_file_editors.say.typeANameTheObject"_k)) ||
                 (typed.submitted && unused)) {
                 const Json* of = tab.schema ? schema_at(*tab.schema, child_of(pointer, tab.newKey)) : nullptr;
                 next = child_of(pointer, tab.newKey);
@@ -1599,7 +1589,7 @@ void ProjectWindows::declare_fields(Window& w) {
             }
             ui.close();
         } else if (value->is_array()) {
-            if (press(ui, "append", say("Add item", "Añadir elemento"), toolui::Icon::Add)) {
+            if (press(ui, "append", toolui::Text("editor.project_file_editors.say.addItem"_k), toolui::Icon::Add)) {
                 next = pointer + "/" + std::to_string(value->size());
                 const Json* of = tab.schema ? schema_at(*tab.schema, next) : nullptr;
                 change = Json{{"op", "add"}, {"path", next}};
@@ -1609,7 +1599,7 @@ void ProjectWindows::declare_fields(Window& w) {
                 moves = true;
             }
         }
-        if (!pointer.empty() && press(ui, "remove", say("Remove", "Quitar"), toolui::Icon::Delete)) {
+        if (!pointer.empty() && press(ui, "remove", toolui::Text("editor.project_file_editors.say.remove"_k), toolui::Icon::Delete)) {
             change = Json{{"op", "remove"}, {"path", pointer}};
             next.clear();
             moves = true;
@@ -1620,7 +1610,7 @@ void ProjectWindows::declare_fields(Window& w) {
 
     if (!tab.tree) tab.tree = std::make_unique<DocumentTree>(tab.document);
     toolui::TreeProps tree;
-    tree.name = say("Fields", "Campos");
+    tree.name = toolui::Text("editor.project_file_editors.say.fields"_k);
     tree.model = tab.tree.get();
     tree.selection = &tab.selection;
     tree.open = &tab.open;

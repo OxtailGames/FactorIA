@@ -6,6 +6,9 @@
       "askTitle": "Delete the session?",
       "attach": "Attach to the AI chat",
       "attachTip": "Puts the summary and the pictures of the problems into the message you are writing to the AI",
+      "button": {
+        "openReport": "Open report"
+      },
       "byAi": "Played by the AI's bot (play.auto)",
       "byYou": "Played by you (Play .. Stop)",
       "cancel": "Cancel",
@@ -92,6 +95,15 @@
       "reviews": "AI reviews",
       "run": "Let the AI play",
       "runTip": "play.auto: a bot plays the project from its start for this many seconds of game time, faster than real time, and finds what is stuck or broken. It plays the project as saved on disk, in a separate process: the editor stays free.",
+      "say": {
+        "noPlaySessionYetPress": "No play session yet: press Play, then Stop.",
+        "openAProjectFirstThe": "Open a project first: the AI plays the open project.",
+        "reportOfTheAiS": "Report of the AI's play",
+        "stopTheGameFirstThe": "Stop the game first: the AI plays it from the start, on its own.",
+        "thePlaySessionsCouldNot": "The play sessions could not be read: {error}. Press Refresh to try again.",
+        "theSceneHasUnsavedChanges": "The scene has unsaved changes: the AI plays the project as saved on disk.",
+        "youHaveNoPlaySession": "You have no play session of your own yet: attached the latest session of the AI's bot."
+      },
       "score": "{score} / 10",
       "scored": "Score: {score}",
       "seconds": "Game seconds",

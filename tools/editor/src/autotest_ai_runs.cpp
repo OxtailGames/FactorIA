@@ -667,7 +667,7 @@ void Editor::at_section_R(AtScript& at) {
         step(3, [this] {
             at_check(play_state() != PlayState::Edit, "a play session runs");
             at_check(!at_enabled("update:restart") && !disk_restart_blocker().empty(),
-                     "Restart is off while a play session runs (" + disk_restart_blocker() + ")");
+                     "Restart is off while a play session runs (" + english(disk_restart_blocker()) + ")");
         });
         snap("editor_update_disk.png");
         step(2, [this] {
@@ -1133,7 +1133,7 @@ void Editor::at_section_W(AtScript& at) {
                 "a third chat is held back by limits.maxConcurrentRuns (it did not start, its message was not sent)");
             play();
             at_check(play_state() == PlayState::Edit, "Play waits while the assistant edits");
-            const std::string note = ai_editing_note();
+            const std::string note = english(ai_editing_note());
             at_check(note.find("Probe A") != std::string::npos && note.find("Probe B") != std::string::npos,
                      "...and the note names the chats that work: " + note);
         });

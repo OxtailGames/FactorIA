@@ -26,6 +26,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kSendInterval =
@@ -154,7 +156,7 @@ bool Editor::worldmap_save() {
     const auto r = W.model->save(W.openPath, &written);
     if (!r) {
         W.error = "Save: " + error_text(r.error());
-        notify(W.error, 2);
+        notify(toolui::literal_text(W.error), 2);
         return false;
     }
     W.error.clear();
@@ -457,15 +459,14 @@ void Editor::worldmap_apply_undo(const Json& entry, bool forward) {
     std::vector<std::uint64_t>& from = forward ? W.redoSerials : W.undoSerials;
     std::vector<std::uint64_t>& to = forward ? W.undoSerials : W.redoSerials;
     if (!W.model || W.openPath != path || from.empty() || from.back() != serial) {
-        notify("That World Map stroke cannot be " + std::string(forward ? "redone" : "undone") +
-                   ": its map is not open any more or its history was dropped.",
+        notify(toolui::Text("editor.world_map.say.thatWorldMapStrokeCannot"_k, Json{{"forward", std::string(forward ? "redone" : "undone")}}),
                1);
         return;
     }
     const std::optional<MapChange> change = forward ? W.model->redo() : W.model->undo();
     from.pop_back();
     if (!change) {
-        notify("The World Map has no stroke to " + std::string(forward ? "redo" : "undo") + ".", 1);
+        notify(toolui::Text("editor.world_map.say.theWorldMapHasNo"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}}), 1);
         return;
     }
     to.push_back(serial);

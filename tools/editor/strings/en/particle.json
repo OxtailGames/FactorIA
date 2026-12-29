@@ -53,6 +53,12 @@
       "removeTip": "Removes the selected part. An effect needs at least one.",
       "restart": "Restart",
       "restartTip": "Plays the effect again from the start. The same seed gives the same particles every time.",
+      "say": {
+        "cannotOpenInTheParticles": "Cannot open {rel} in the Particles panel: {error}",
+        "couldNotTheEffectEdit": "Could not {forward} the effect edit: {status}",
+        "noAudioFileInThe": "No audio file in the project to play: add one first (assets.import or sfx.render).",
+        "thatEffectEditIsNo": "That effect edit is no longer remembered."
+      },
       "seed": "Seed",
       "seedTip": "The random seed of the preview. The same seed and the same time always show the same particles; a game gives each play its own.",
       "sound": "Sound",

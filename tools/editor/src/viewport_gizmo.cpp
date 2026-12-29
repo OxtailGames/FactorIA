@@ -14,6 +14,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kHitPx = 7.0f;  // how close to a line the mouse has to be to grab it
@@ -262,8 +264,7 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
         mixedSpace = gizmo_mixed_space(sel);
     if (mixedSpace && !gizmoMixedSpace_)
         notify(
-            "The selection mixes screen-space (HUD) and world entities, so it has no handles. Select one kind to use "
-            "them, or edit Transform in the Inspector.",
+            "editor.viewport_gizmo.say.theSelectionMixesScreenSpace"_k,
             1);
     gizmoMixedSpace_ = mixedSpace;
     if (!editing || gizmoMode_ == GizmoMode::Select || !tr || groupOff || mixedSpace || r.target_width() <= 0) {
@@ -415,7 +416,7 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
                     res = write_group_drag(value, groupWorld, groupTurn, &err);
                 }
                 if (!res.ok) {
-                    notify("Could not change " + std::string(field) + ": " + err, 2);
+                    notify(toolui::Text("editor.viewport_gizmo.say.couldNotChange"_k, Json{{"field", std::string(field)}, {"err", err}}), 2);
                     d.active = false;
                 } else {
                     d.last = value;

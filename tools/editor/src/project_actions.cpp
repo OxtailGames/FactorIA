@@ -20,7 +20,6 @@ constexpr double kUnusedFor = 60.0;  // seconds after which the runtime of an ac
 
 std::string_view stem_of_action(std::string_view id) { return id.substr(id.find('/') + 1); }
 
-toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
 
 bool contains(const std::vector<std::string>& list, std::string_view value) {
     return std::find(list.begin(), list.end(), value) != list.end();
@@ -119,10 +118,10 @@ std::vector<menus::Item> ProjectWindows::action_items(std::string_view where, co
             menus::action(action_title(named), [this, id, target] { run_action(id, target); }, !runs && verified());
         item.key = item.atName = name;
         if (runs)
-            item.reason = std::string(editor_.shell_->strings().resolve(words("It is still running.", "Aún sigue.")));
+            item.reason = std::string(editor_.shell_->strings().resolve(toolui::Text("editor.project_actions.say.itIsStillRunning"_k)));
         else if (!item.enabled)
             item.reason = std::string(editor_.shell_->strings().resolve(
-                words("The project is not trusted.", "El proyecto no es de confianza.")));
+                toolui::Text("editor.project_actions.say.theProjectIsNotTrusted"_k)));
         out.push_back(std::move(item));
     }
     return out;
@@ -161,7 +160,7 @@ void ProjectWindows::actions_frame() {
         }
         if (w.runtime && w.state.fault) {
             // The log has where; the person who pressed is told what.
-            if (!w.state.fault->stoppedByPerson) editor_.notify(action_title(w) + ": " + w.state.fault->message, 2);
+            if (!w.state.fault->stoppedByPerson) editor_.notify(toolui::literal_text(action_title(w) + ": " + w.state.fault->message), 2);
             close(w);
             editor_.shell_->ui().invalidate();
         }
@@ -196,15 +195,14 @@ void ProjectWindows::declare_actions_status() {
         if (w.runtime && w.busySince >= 0.0 && editor_.time_ - w.busySince >= kBusyAfter) {
             const std::string title = action_title(w);
             label("busy-" + stem,
-                  toolui::Text::localized(Json{{"en", title + ": working..."}, {"es", title + ": trabajando..."}}));
-            if (button("stop-" + stem, words("Stop", "Parar"))) w.runtime->stop();
+                  toolui::Text("editor.project_actions.say.titleWorking"_k, Json{{"title", title}}));
+            if (button("stop-" + stem, toolui::Text("editor.project_actions.say.stop"_k))) w.runtime->stop();
         }
         if (ask_.contains(id) && w.text && needs_allow(w)) {
             const std::string title = action_title(w);
             label("asks-" + stem,
-                  toolui::Text::localized(Json{{"en", title + " changed and asks for more than an agent gets."},
-                                               {"es", title + " ha cambiado y pide más de lo que tiene un agente."}}));
-            if (button("allow-" + stem, words("Allow", "Permitir"))) {
+                  toolui::Text("editor.project_actions.say.titleAsksMore"_k, Json{{"title", title}}));
+            if (button("allow-" + stem, toolui::Text("editor.project_actions.say.allow"_k))) {
                 if (acting()) continue;  // only a person says yes, and the question stays for them
                 allow(w);
                 ask_.erase(id);

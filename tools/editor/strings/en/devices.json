@@ -1,5 +1,17 @@
 {
   "editor": {
+    "devices": {
+      "say": {
+        "noPictureOf": "No picture of {device}: {error}{shot}",
+        "pictureSaved": "Picture of {device} saved to {path}",
+        "playOnPhone": "Play on phone: {error}",
+        "runCancelled": "Run on {device} cancelled",
+        "runFailed": "Run on {device} failed: {error}",
+        "runningOn": "Running on {device}",
+        "thatDeviceIsNotAttached": "That device is not attached any more",
+        "thatDeviceIsNotConnected": "That device is not connected any more"
+      }
+    },
     "devicesPanel": {
       "address": "Address",
       "attached": "Attached to this computer",

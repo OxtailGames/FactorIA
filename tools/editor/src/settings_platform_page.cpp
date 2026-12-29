@@ -122,7 +122,7 @@ void Rows::icon_control(const char* id, std::string& path, const std::string& fa
     TextFieldProps field;
     field.name = "editor.settings.platform.path"_k;
     field.value = path;
-    field.placeholder = literal_text("assets/icon.png");
+    field.placeholder = toolui::Text("editor.settings_platform.say.assetsIconPng"_k);
     field.error = error(pointer);
     const TextFieldResult typed = text_field(u, "path", field);
     form.mark("platform:path:" + std::string(id), "path");
@@ -149,7 +149,7 @@ void Rows::icon_control(const char* id, std::string& path, const std::string& fa
         } else {
             if (view.check.loaded) {
                 const std::string side = std::to_string(view.check.size);
-                form.note("size", literal_text(side + " x " + side + " px"));
+                form.note("size", toolui::Text("editor.settings_platform.say.xPx"_k, Json{{"side", side}, {"side2", side}}));
             }
             if (!view.check.error.empty())
                 form.note("unreadable",
@@ -387,7 +387,7 @@ void Rows::macos() {
         TextFieldProps field;
         field.name = "editor.settings.platform.categoryId"_k;
         field.value = m.category;
-        field.placeholder = literal_text("public.app-category.games");
+        field.placeholder = toolui::Text("editor.settings_platform.say.publicAppCategoryGames"_k);
         field.error = error("/export/macos/category");
         const TextFieldResult typed = text_field(u, "text", field);
         form.mark("platform:field:macos.category", "text");
@@ -440,10 +440,10 @@ void Rows::android() {
     if (headset != before) a.headset = headset == "phones" ? std::string() : headset;
     whole("android.versionCode", "platform:version-code", a.versionCode, "/export/android/versionCode");
     form.note("versionCode",
-              literal_text(a.versionCode == 0 ? "0 = from the version (" + ps.info.version +
-                                                    "): " + std::to_string(ps.derived_version_code())
-                                              : "The game's version " + ps.info.version + " would give " +
-                                                    std::to_string(android_version_code_from(ps.info.version))));
+              a.versionCode == 0
+                  ? toolui::Text("editor.settings_platform.say.codeFromVersion"_k, Json{{"version", ps.info.version}, {"code", ps.derived_version_code()}})
+                  : toolui::Text("editor.settings_platform.say.versionWouldGive"_k, Json{{"version", ps.info.version},
+                                          {"code", android_version_code_from(ps.info.version)}}));
     whole("android.minSdk", "platform:min-sdk", a.minSdk, "/export/android/minSdk");
     whole("android.targetSdk", "platform:target-sdk", a.targetSdk, "/export/android/targetSdk");
     list("android.permissions", "permissions", a.permissions, android_permissions(),
@@ -491,7 +491,7 @@ void Rows::android() {
         TextFieldProps field;
         field.name = "editor.settings.platform.keystore"_k;
         field.value = sg.keystore;
-        field.placeholder = literal_text("keys/upload.keystore");
+        field.placeholder = toolui::Text("editor.settings_platform.say.keysUploadKeystore"_k);
         field.error = error("/export/android/signing/keystore");
         const TextFieldResult typed = text_field(u, "path", field);
         form.mark("platform:field:android.keystore", "path");
@@ -506,10 +506,9 @@ void Rows::android() {
         warning("/export/android/signing/keystore");
         if (!clean_project_path(sg.keystore).empty()) {
             if (ps.keystore_seen())
-                form.note("found", literal_text("Keystore found: " + ps.keystore_path()));
+                form.note("found", toolui::Text("editor.settings_platform.say.keystoreFound"_k, Json{{"keystorePath", ps.keystore_path()}}));
             else
-                form.warning("missing", literal_text("No file at " + ps.keystore_path() +
-                                                     " yet. Choose the keystore or create one."));
+                form.warning("missing", toolui::Text("editor.settings_platform.say.noFileAtYetChoose"_k, Json{{"keystorePath", ps.keystore_path()}}));
         }
         u.close();
     });
@@ -517,14 +516,15 @@ void Rows::android() {
     form.row("android.passwords", [&] {
         const SecretStatus ks = ps.keystore_password_status(), ky = ps.key_password_status();
         open_box(ui(), "passwords", Direction::Column, true);
-        const auto say = [&](const char* key, const char* what, const SecretStatus& status) {
+        const auto say = [&](const char* key, toolui::TextKey name, const SecretStatus& status) {
+            const std::string what = ui().strings().resolve(name);
             if (status.set)
-                form.note(key, literal_text(std::string(what) + ": " + status.text));
+                form.note(key, literal_text(what + ": " + status.text));
             else
-                form.warning(key, literal_text(std::string(what) + ": " + status.text));
+                form.warning(key, literal_text(what + ": " + status.text));
         };
-        say("store", "Keystore password", ks);
-        say("key", "Key password", ky);
+        say("store", "editor.settings_platform.say.keystorePassword"_k, ks);
+        say("key", "editor.settings_platform.say.keyPassword"_k, ky);
         ui().close();
     });
     form.note("release", "editor.settings.platform.release"_k);
@@ -534,8 +534,7 @@ void Rows::android() {
 void Rows::this_computer() {
     MachineExportConfig& m = ps.machine;
     form.heading("h:machine", "editor.settings.group.computer"_k);
-    form.note("machine", literal_text("Not part of the game: these are saved in " + ps.machine_path() +
-                                      " and apply to every project on this computer."));
+    form.note("machine", toolui::Text("editor.settings_platform.say.notPartOfTheGame"_k, Json{{"machinePath", ps.machine_path()}}));
     // The marks of the two folders are written whole: a rule of agent_ui_person.cpp names each.
     const auto folder = [&](std::string_view row, const char* id, const char* fieldMark, const char* clearMark,
                             std::string& value, PlatformAct choose) {
@@ -568,9 +567,8 @@ void Rows::this_computer() {
         open_box(u, "found", Direction::Column, true);
         if (const AndroidToolchain* tc = page.toolchain) {
             if (!tc->jdk.empty())
-                form.note("jdk", literal_text("JDK " + std::to_string(tc->jdkMajor) + ": " + tc->jdk + " (" +
-                                              tc->jdkFrom + ")"));
-            if (!tc->sdk.empty()) form.note("sdk", literal_text("Android SDK: " + tc->sdk + " (" + tc->sdkFrom + ")"));
+                form.note("jdk", toolui::Text("editor.settings_platform.say.jdk"_k, Json{{"jdkMajor", tc->jdkMajor}, {"jdk", tc->jdk}, {"jdkFrom", tc->jdkFrom}}));
+            if (!tc->sdk.empty()) form.note("sdk", toolui::Text("editor.settings_platform.say.androidSdk"_k, Json{{"sdk", tc->sdk}, {"sdkFrom", tc->sdkFrom}}));
             for (std::size_t i = 0; i < tc->problems.size(); ++i)
                 form.note("problem:" + std::to_string(i), literal_text(tc->problems[i]), true);
             for (std::size_t i = 0; i < tc->warnings.size(); ++i)

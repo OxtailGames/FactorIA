@@ -1,0 +1,15 @@
+{
+  "editor": {
+    "project_controls": {
+      "say": {
+        "doesNotRunThisProject": "{path} no corre: este proyecto no es de confianza.",
+        "startAgain": "Empezar de nuevo",
+        "stop": "Parar",
+        "theControlHasNotAnswered": "El control aún no ha respondido: mientras, los campos normales.",
+        "theControlIsStillWorking": "El control sigue trabajando...",
+        "twoControlsForTheFirst": "Hay varios controles para {target} ({names}): se usa el primero por nombre.",
+        "use": "Usar {name}"
+      }
+    }
+  }
+}

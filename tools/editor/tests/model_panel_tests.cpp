@@ -90,7 +90,7 @@ struct Window {
         host.paint = [this]() -> ModelPaintTool& { return *state.paint; };
         host.pair = [this]() -> ModelerCompare& { return *pair; };
         host.files = [this]() -> const ModelFileLists& { return files; };
-        host.notify = [](const std::string&, int) {};
+        host.notify = [](const toolui::Text&, int) {};
         host.edited = [this](const ModelerEditOutcome& out) { edits.push_back(out); };
         host.painted = [](const ModelPaintOutcome&) {};
         host.open = [](const std::string&) {};

@@ -25,7 +25,7 @@ void Editor::reset_export_state() {
 void Editor::poll_export() {
     std::optional<ExportOutcome> done = export_.take_finished();
     if (!done) return;
-    notify(export_summary(*done), done->ok ? (done->report.warnings.empty() ? 0 : 1) : 2);
+    notify(toolui::literal_text(export_summary(*done)), done->ok ? (done->report.warnings.empty() ? 0 : 1) : 2);
     exportPanel_.show_report();
     if (shell_) shell_->ui().invalidate();
 }
@@ -72,7 +72,7 @@ void Editor::run_export_act() {
     (void)finish_aside_writes();  // an export packs what was typed
     const std::string arg = exportPanel_.arg();
     auto shown = [this](const std::string& why) {
-        if (!why.empty()) notify(why, 1);
+        if (!why.empty()) notify(toolui::literal_text(why), 1);
     };
     switch (act) {
         case ExportAct::None: break;

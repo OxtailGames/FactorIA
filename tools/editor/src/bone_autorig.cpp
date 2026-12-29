@@ -6,6 +6,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 bool Editor::bone_autorig(std::string* error) {
     BoneUi& b = bone_;
     auto fail = [&](const std::string& m) {
@@ -48,9 +50,9 @@ bool Editor::bone_autorig(std::string* error) {
         for (const Json& w : r.result["warnings"])
             if (w.is_string()) note += "\n" + w.get<std::string>();
     b.rigNote = note;
-    notify("Made the rig " + b.rigOut + ". " +
-               (b.rigOverwrite ? "Undo puts the previous prefab back (or deletes the file when it was new)."
-                               : "Undo deletes the file again."),
+    notify(toolui::Text(b.rigOverwrite ? toolui::TextKey("editor.bone.say.madeRigOver"_k)
+                                       : toolui::TextKey("editor.bone.say.madeRig"_k),
+                        Json{{"rig", b.rigOut}}),
            0);
     return true;
 }
@@ -59,7 +61,7 @@ void Editor::rig2d_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$rig2d"];
     const CommandResult r = engine_->commands().call("rig2d.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the rig: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.bone_autorig.say.couldNotTheRig"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}), 2);
         return;
     }
     after_command("rig2d.restore", args, r);

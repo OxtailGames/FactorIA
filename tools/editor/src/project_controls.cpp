@@ -22,6 +22,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kControlLate = 0.1;     // a tree of the last selection stands this long while the next one is made
@@ -32,10 +34,6 @@ constexpr std::size_t kWholeValues = 4096;  // a longer array or map stays the s
 constexpr std::size_t kMaxProps = 1000;     // properties of a script compared across a selection
 constexpr const char* kPlainSetting = "inspectorPlain";
 constexpr std::string_view kKeyPrefix = "insp:ctl:";
-
-toolui::Text said(std::string en, std::string es) {
-    return toolui::Text::localized(Json{{"en", std::move(en)}, {"es", std::move(es)}});
-}
 
 std::string stem_of(const std::string& fileId) { return fileId.substr(fileId.find('/') + 1); }
 
@@ -188,8 +186,7 @@ void ProjectWindows::declare_choice(const std::string& target, const std::vector
     std::string names;
     for (const File* f : files) names += (names.empty() ? "" : ", ") + stem_of(f->id) + ".js";
     toolui::LabelProps says;
-    says.text = said("Two controls for " + target + " (" + names + "): the first by name is used.",
-                     "Hay varios controles para " + target + " (" + names + "): se usa el primero por nombre.");
+    says.text = toolui::Text("editor.project_controls.say.twoControlsForTheFirst"_k, Json{{"target", target}, {"names", names}});
     says.wrap = true;
     says.dim = true;
     toolui::label(ui, "says", says);
@@ -201,7 +198,7 @@ void ProjectWindows::declare_choice(const std::string& target, const std::vector
     for (const File* f : files) {
         const std::string name = stem_of(f->id);
         toolui::ButtonProps use;
-        use.name = said("Use " + name, "Usar " + name);
+        use.name = toolui::Text("editor.project_controls.say.use"_k, Json{{"name", name}});
         if (toolui::button(ui, name, use).clicked) choose_control(target, name);
     }
     ui.close();
@@ -211,11 +208,11 @@ void ProjectWindows::declare_choice(const std::string& target, const std::vector
 void ProjectWindows::choose_control(const std::string& target, const std::string& name) {
     // It writes factoria.json: an agent needs the right to.
     if (const std::optional<Actor> by = acting(); by && !by->caps.has(Capability::WriteProject)) {
-        editor_.notify("Choosing between two controls writes factoria.json, which this agent may not.", 2);
+        editor_.notify("editor.project_controls.say.choosingBetweenTwoControlsWrites"_k, 2);
         return;
     }
     const std::string path = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / "factoria.json");
-    const auto failed = [&](const std::string& why) { editor_.notify("The choice was not saved: " + why, 2); };
+    const auto failed = [&](const std::string& why) { editor_.notify(toolui::Text("editor.project_controls.say.theChoiceWasNotSaved"_k, Json{{"why", why}}), 2); };
     const auto bytes = fs::read_bytes(path);
     if (!bytes.ok()) return failed(bytes.error().message);
     const std::string raw(bytes->begin(), bytes->end());
@@ -324,8 +321,7 @@ bool ProjectWindows::control_declare(ControlSurface& surface, InspectorBlock& bl
     surface.control_named(name, ui.child_id("tree"));
     if (!verified()) {
         close(w);
-        line("untrusted", said(w.path + " does not run: this project is not trusted.",
-                               w.path + " no corre: este proyecto no es de confianza."));
+        line("untrusted", toolui::Text("editor.project_controls.say.doesNotRunThisProject"_k, Json{{"path", w.path}}));
     } else {
         if (needs_allow(w)) declare_allow(w);
         control_context(surface, block, w);
@@ -339,7 +335,7 @@ bool ProjectWindows::control_declare(ControlSurface& surface, InspectorBlock& bl
             c.shown.reset();
             line("fault", toolui::Text::literal(w.state.fault->text()));
             toolui::ButtonProps again;
-            again.name = said("Start again", "Empezar de nuevo");
+            again.name = toolui::Text("editor.project_controls.say.startAgain"_k);
             again.icon = toolui::Icon::Refresh;
             surface.control_named(name + ":restart", ui.child_id("restart"));
             if (toolui::button(ui, "restart", again).clicked) w.runtime->reload(source(w), load_cause(w));
@@ -356,9 +352,9 @@ bool ProjectWindows::control_declare(ControlSurface& surface, InspectorBlock& bl
                 c.pendingSince = now;
             const bool busy = w.busySince >= 0.0 && now - w.busySince >= kBusy;
             if (busy) {
-                line("working", said("The control is still working...", "El control sigue trabajando..."));
+                line("working", toolui::Text("editor.project_controls.say.theControlIsStillWorking"_k));
                 toolui::ButtonProps stop;
-                stop.name = said("Stop", "Parar");
+                stop.name = toolui::Text("editor.project_controls.say.stop"_k);
                 stop.icon = toolui::Icon::Stop;
                 surface.control_named(name + ":stop", ui.child_id("stop"));
                 if (toolui::button(ui, "stop", stop).clicked) w.runtime->stop();
@@ -375,8 +371,7 @@ bool ProjectWindows::control_declare(ControlSurface& surface, InspectorBlock& bl
                 stands = true;
                 if (!fresh) editor_.wake_in(c.pendingSince + kControlLate - now, "project windows");
             } else if (c.shown && !busy) {
-                line("late", said("The control has not answered yet: the plain fields meanwhile.",
-                                  "El control aún no ha respondido: mientras, los campos normales."));
+                line("late", toolui::Text("editor.project_controls.say.theControlHasNotAnswered"_k));
             }
         }
     }

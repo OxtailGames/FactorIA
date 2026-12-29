@@ -1,5 +1,11 @@
 {
   "editor": {
+    "anim_graph": {
+      "say": {
+        "aTransitionEndsInA": "A transition ends in a state or in 'exit'.",
+        "couldNotCopyTheStates": "Could not copy: the states are more text than the clipboard holds."
+      }
+    },
     "animgraph": {
       "aNumber": "a number",
       "aboutAny": "Transitions from 'any state' are tried whatever state of this level plays. Drag from its dot to a state to add one.",
@@ -378,6 +384,13 @@
       "when": "When",
       "whenTip": "Parameters and triggers with > >= < <= == != && || ! and parentheses. Tab completes a name.",
       "without": "Without"
+    },
+    "animGraph": {
+      "say": {
+        "cannotOpen": "Cannot open {graph}: {error}",
+        "cannotOpenAnimators": "Cannot open the Animator's graph: {error}",
+        "warningAndMore": "{warning} (and {number} more)"
+      }
     }
   }
 }

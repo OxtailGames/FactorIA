@@ -10,6 +10,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 constexpr float kRadiusPx = 60.0f;  // arcs, cones and axes keep this size on screen at any distance
 constexpr float kJointHitPx = 7.0f;
@@ -423,7 +425,7 @@ bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
                     edit_command(d.key, "scene.set_component",
                                  Json::object({{"id", d.id}, {"component", "Joint3D"}, {"fields", fields}}), &err);
                 if (!res.ok) {
-                    notify("Could not change the joint: " + err, 2);
+                    notify(toolui::Text("editor.viewport_joints.say.couldNotChangeTheJoint"_k, Json{{"err", err}}), 2);
                     d.active = false;
                 } else {
                     for (const auto& [name, value] : fields.items()) d.lastFields[name] = value;

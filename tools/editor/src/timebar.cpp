@@ -48,14 +48,14 @@ void Editor::timebar_host() {
     if (!looking || host) return;
     timebar_read();                       // the engine went to the newest moment before it dropped the past
     if (timebar_.looking_back()) return;  // (a project's own ring stays)
-    notify("Back at the newest moment: the past is not kept any more.", 0);
+    notify("editor.timebar.say.backAtTheNewestMoment"_k, 0);
     timebar_moved();
 }
 
 void Editor::timebar_read() {
     if (!engine_ || play_ == PlayState::Edit) return;
     timebar_.update(engine_->rewind_status(), engine_->fixed_dt());
-    if (const std::string note = timebar_.take_note(); !note.empty()) notify(note, 0);
+    if (const std::string note = timebar_.take_note(); !note.empty()) notify(toolui::literal_text(note), 0);
 }
 
 // The moment on screen changed under the editor.
@@ -69,7 +69,7 @@ void Editor::timebar_moved() {
         return (!e.is_null() && w.alive(e)) ||
                std::find(timebarSelected_.begin(), timebarSelected_.end(), id) != timebarSelected_.end();
     });
-    if (const std::string note = timebar_.jumped(); !note.empty()) notify(note, 0);
+    if (const std::string note = timebar_.jumped(); !note.empty()) notify(toolui::literal_text(note), 0);
 }
 
 void Editor::timebar_apply() {
@@ -84,7 +84,7 @@ void Editor::timebar_apply() {
         const CommandResult r = engine_->commands().call("play.restore", args);
         if (!r.ok) {
             // One message per drag, not one per frame of it.
-            if (!(timebarDragging_ && timebarFailed_)) notify("Could not go there: " + command_error_text(r.error), 2);
+            if (!(timebarDragging_ && timebarFailed_)) notify(toolui::Text("editor.timebar.say.couldNotGoThere"_k, Json{{"error", command_error_text(r.error)}}), 2);
             timebarFailed_ = timebarDragging_;
             return;
         }
@@ -106,9 +106,9 @@ void Editor::timebar_step_back() {
     pause();
     if (timebar_.ask_step_back()) return;
     if (timebar_.other_run())
-        notify("This moment is of another run of events: there is no step before it here.", 0);
+        notify("editor.timebar.say.thisMomentIsOfAnother"_k, 0);
     else
-        notify(timebar_.why().empty() ? std::string("Nothing older is kept.") : timebar_.why(), 0);
+        notify(timebar_.why().empty() ? toolui::Text("editor.timebar.say.nothingOlder"_k) : toolui::literal_text(timebar_.why()), 0);
 }
 
 void Editor::timebar_toggle_keep() {
@@ -120,12 +120,12 @@ void Editor::timebar_keep_moment() {
     const std::string name = timebar_.free_name();
     const CommandResult r = engine_->commands().call("play.snapshot", Json::object({{"name", name}}));
     if (!r.ok) {
-        notify("Could not keep this moment: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.timebar.say.couldNotKeepThisMoment"_k, Json{{"error", command_error_text(r.error)}}), 2);
         return;
     }
     timebar_read();
     timebar_.kept_moment();
-    notify("Kept as \"" + name + "\".", 0);
+    notify(toolui::Text("editor.timebar.say.keptAs"_k, Json{{"name", name}}), 0);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -260,8 +260,7 @@ void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
     bar.value = timebar_.when(timebar_.now());
     // The words are made only for the pointer over the bar: the bar is built at every frame of a game.
     if (response.hovered)
-        bar.tooltip = toolui::literal_text(why + (why.empty() ? "" : "\n") + timebar_figures().reach +
-                                           "\nDrag to take the game back (F8: one step).");
+        bar.tooltip = toolui::Text("editor.timebar.say.dragToTakeTheGame"_k, Json{{"why", why}, {"empty", (why.empty() ? "" : "\n")}, {"reach", timebar_figures().reach}});
     bar.input.drag = bar.input.focus = bar.input.arrows = bar.input.presses = true;
     bar.input.keepsKeyboard = true;  // a press on it or on a mark gives it the arrows
     bar.layout.height = kBarHeight;
@@ -295,8 +294,7 @@ void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
         point.role = toolui::Role::Button;
         point.name = toolui::literal_text(m.name);
         if (mark.hovered)
-            point.tooltip = toolui::literal_text(m.name + " (" + timebar_figures().moments[i].second +
-                                                 ")\nClick to go there; right click to rename or forget it.");
+            point.tooltip = toolui::Text("editor.timebar.say.clickToGoThereRight"_k, Json{{"name", m.name}, {"second", timebar_figures().moments[i].second}});
         point.input.click = point.input.focus = point.input.context = true;
         // A moment at the step on screen sits on the knob: only its upper part takes the pointer, the knob still drags.
         point.layout.width = 8.0f;
@@ -355,7 +353,7 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
             if (r.ok)
                 timebarRename_.clear();
             else
-                notify("Could not rename it: " + command_error_text(r.error), 2);
+                notify(toolui::Text("editor.timebar.say.couldNotRenameIt"_k, Json{{"error", command_error_text(r.error)}}), 2);
             timebar_read();
             ui.invalidate();
         }
@@ -364,7 +362,7 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
         const TimebarModel::Figures& figures = timebar_figures();
         const bool said = index < figures.moments.size() && figures.moments[index].first == m.name;
         says.text = toolui::literal_text(m.name + "  (" +
-                                         (m.otherRun ? std::string("another run of events")
+                                         (m.otherRun ? menu_words().resolve("editor.timebar.say.otherRun"_k)
                                           : said     ? figures.moments[index].second
                                                      : timebar_.when(m.step)) +
                                          ")");
@@ -387,7 +385,7 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
             if (armed) {  // the second click: a forgotten moment cannot be had back
                 timebarForget_.clear();
                 const CommandResult r = engine_->commands().call("play.forget", Json::object({{"name", m.name}}));
-                if (!r.ok) notify("Could not forget it: " + command_error_text(r.error), 2);
+                if (!r.ok) notify(toolui::Text("editor.timebar.say.couldNotForgetIt"_k, Json{{"error", command_error_text(r.error)}}), 2);
                 timebar_read();
             } else {
                 timebarForget_ = m.name;
@@ -496,8 +494,7 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
         const ProjectSettings::RewindSettings& own = engine_->project().rewind;
         if (own.seconds > 0.0) {
             const auto whole = [](double v) { return std::to_string(std::llround(v)); };
-            note("own", toolui::literal_text("This project's runtime.rewind decides here: " + whole(own.seconds) +
-                                             " s, " + whole(own.memoryMB) + " MB."));
+            note("own", toolui::Text("editor.timebar.say.thisProjectSRuntimeRewind"_k, Json{{"seconds", whole(own.seconds)}, {"memoryMB", whole(own.memoryMB)}}));
         }
         note("local", "editor.app.time.local"_k);
     }
@@ -532,8 +529,7 @@ void Editor::declare_timebar(toolui::Ui& ui) {
     };
     if (compact) {
         opener("open", "editor.app.time.open"_k,
-               toolui::literal_text("Take the running game back (F8: one step)\n" +
-                                    (timebar_.why().empty() ? timebar_figures().reach : timebar_.why())),
+               toolui::Text("editor.timebar.say.takeTheRunningGameBack"_k, Json{{"why", (timebar_.why().empty() ? timebar_figures().reach : timebar_.why())}}),
                "toolbar:timebar");
     } else {
         toolui::ButtonProps keep;

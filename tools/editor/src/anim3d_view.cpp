@@ -1111,9 +1111,9 @@ void Anim3DView::declare_sheet_bar(toolui::Ui& ui) {
             }
         }
         std::vector<toolui::DropOption> kinds;
-        kinds.push_back({"linear", literal_text("linear")});
-        kinds.push_back({"step", literal_text("step")});
-        kinds.push_back({"bezier", literal_text("bezier")});
+        kinds.push_back({"linear", toolui::Text("editor.anim3d.say.linear"_k)});
+        kinds.push_back({"step", toolui::Text("editor.anim3d.say.step"_k)});
+        kinds.push_back({"bezier", toolui::Text("editor.anim3d.say.bezier"_k)});
         for (const std::string_view ease : clip_ease_names())
             kinds.push_back({std::string(ease), literal_text(std::string(ease))});
         toolui::DropDownProps interp;

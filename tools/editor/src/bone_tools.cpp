@@ -14,6 +14,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kHandlePx = 9.0f;
@@ -150,7 +152,7 @@ void Editor::bone_finish_chain() {
                      Json::object({{"parent", w.id_of(parent)}, {"points", points}, {"prefix", prefix}}), &err);
     if (!r.ok) {
         bone_.error = "bones.create: " + err;
-        notify("Could not make the bones: " + err, 2);
+        notify(toolui::Text("editor.bone_tools.say.couldNotMakeTheBones"_k, Json{{"err", err}}), 2);
         return;
     }
     bone_.error.clear();
@@ -163,8 +165,7 @@ void Editor::bone_finish_chain() {
         }
         if (bone_.bindRoot.empty()) bone_.bindRoot = r.result["bones"][0].value("id", std::string());
     }
-    notify(std::format("Made {} bone{} under '{}'.", bone_.chain.size() - 1, bone_.chain.size() == 2 ? "" : "s",
-                       w.info(parent).name),
+    notify(toolui::Text("editor.bone_tools.say.madeBoneUnder"_k, Json{{"chain", bone_.chain.size() - 1}, {"chain2", bone_.chain.size() == 2 ? "" : "s"}, {"name", w.info(parent).name}}),
            0);
     bone_cancel_chain();
 }
@@ -198,7 +199,7 @@ bool Editor::bone_bind(std::string* error) {
     bone_.error.clear();
     bone_.skinId = w.id_of(sprite);
     bone_.boneIndex = 0;
-    if (r.result.contains("note") && r.result["note"].is_string()) notify(r.result["note"].get<std::string>(), 1);
+    if (r.result.contains("note") && r.result["note"].is_string()) notify(toolui::literal_text(r.result["note"].get<std::string>()), 1);
     return true;
 }
 
@@ -274,7 +275,7 @@ bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered)
             if (parent.is_null() || !w.alive(parent)) {
                 bone_.error =
                     "Select the entity the bones hang from first (a character's root, or another bone to extend it).";
-                notify(bone_.error, 1);
+                notify(toolui::literal_text(bone_.error), 1);
                 return true;
             }
             bone_.chainParent = w.id_of(parent);
@@ -573,7 +574,7 @@ void Editor::declare_bone_section(toolui::Ui& ui, InspectorHost& host, const std
     };
     h.bind = [this, rebuild] {
         std::string err;
-        if (!bone_bind(&err)) notify(err, 1);
+        if (!bone_bind(&err)) notify(toolui::literal_text(err), 1);
         rebuild();
     };
     h.autoWeights = [this, rebuild] {
@@ -582,7 +583,7 @@ void Editor::declare_bone_section(toolui::Ui& ui, InspectorHost& host, const std
         std::string err;
         const CommandResult r = edit_command("bone:autoweights:" + std::to_string(uiFrame_), "skin.auto_weights",
                                              Json::object({{"entity", world().id_of(skinned)}}), &err);
-        if (!r.ok) notify("skin.auto_weights: " + err, 1);
+        if (!r.ok) notify(toolui::Text("editor.bone_tools.say.skinAutoWeights"_k, Json{{"err", err}}), 1);
         rebuild();
     };
     h.autorig = [this] { anim_show_autorig(); };

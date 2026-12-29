@@ -271,7 +271,7 @@ void AnimClipsPanel::declare(toolui::Ui& ui) {
                     Json::object(
                         {{"id", ed_.world().id_of(sel)}, {"component", "Animator"}, {"fields", Json::object()}}),
                     &err);
-                if (!result.ok) ed_.notify("Could not add an Animator: " + err, 2);
+                if (!result.ok) ed_.notify(toolui::Text("editor.anim_clips.say.couldNotAddAnAnimator"_k, Json{{"err", err}}), 2);
                 ui.invalidate();
             }
             declare_autorig(ui);
@@ -417,7 +417,7 @@ void AnimClipsPanel::declare_toolbar(toolui::Ui& ui) {
     ui.row("modes", wrap_row());
     {
         std::vector<toolui::DropOption> rates;
-        for (int f : {12, 24, 30, 60}) rates.push_back({std::to_string(f), literal_text(std::format("{} fps", f))});
+        for (int f : {12, 24, 30, 60}) rates.push_back({std::to_string(f), toolui::Text("editor.anim_clips.say.fps"_k, Json{{"f", f}})});
         toolui::DropDownProps fps;
         fps.name = "editor.anim.fps"_k;
         fps.tooltip = "editor.anim.fpsTip"_k;

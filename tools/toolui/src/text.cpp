@@ -34,14 +34,19 @@ Text Text::kept(std::string text) {
 Text Text::localized(Json byLanguage) {
     Text out;
     out.kind_ = Kind::Localized;
-    out.extra_ = std::move(byLanguage);
+    out.extra_ = std::make_shared<const Json>(std::move(byLanguage));
     return out;
+}
+
+const Json& Text::no_extra() {
+    static const Json none;
+    return none;
 }
 
 std::size_t Text::source_bytes() const {
     std::size_t bytes = value().size();
-    if (extra_.is_object())
-        for (const auto& item : extra_.items())
+    if (extra().is_object())
+        for (const auto& item : extra().items())
             if (item.value().is_string()) bytes += item.value().get_ref<const std::string&>().size();
     return bytes;
 }
@@ -133,7 +138,9 @@ Result<void> Strings::read(std::string_view code) {
 }
 
 std::string Strings::language_name(std::string_view code) const {
-    if (const StringTable* table = i18n_.table(code); table && !table->name.empty()) return table->name;
+    if (const auto known = names_.find(code); known != names_.end()) return known->second;
+    if (const StringTable* table = i18n_.table(code); table && !table->name.empty())
+        return names_.emplace(code, table->name).first->second;
     if (const auto found = waiting_.find(code); found != waiting_.end()) {
         // Only the value of "$name" is parsed, not the table.
         for (const File& file : found->second) {
@@ -145,7 +152,7 @@ std::string Strings::language_name(std::string_view code) const {
             while (to < file.data.size() && file.data[to] != '"') to += file.data[to] == '\\' ? 2 : 1;
             if (to >= file.data.size()) continue;
             const Json name = parse_json_lenient(file.data.substr(from, to - from + 1));
-            if (name.is_string()) return valid_utf8(name.get<std::string>());
+            if (name.is_string()) return names_.emplace(code, valid_utf8(name.get<std::string>())).first->second;
         }
     }
     return std::string(code);

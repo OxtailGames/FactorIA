@@ -6,9 +6,11 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 void Editor::open_ai_memory() {
     if (projectDir_.empty()) {
-        notify("Open a project first: the memory belongs to a project.", 1);
+        notify("editor.settings_memory.say.openAProjectFirstThe"_k, 1);
         return;
     }
     open_settings("memory");

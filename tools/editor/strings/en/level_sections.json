@@ -73,7 +73,6 @@
       "settingsNote": "The settings of the whole scene. Every change is one undo step.",
       "speed": "Speed",
       "speedTip": "Game hours that pass in one real second while the day plays (1 = a day in 24 seconds).",
-      "speedUnit": "h/s",
       "stopPreview": "Stop preview",
       "stopPreviewTip": "Puts the scene's own values back (what is in the scene file).",
       "todPlaying": "Stop the game to preview the day: the game runs its own clock.",

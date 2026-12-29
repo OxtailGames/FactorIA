@@ -909,7 +909,7 @@ void Editor::at_section_L(AtScript& at) {
             at_check(pos_x() == 99.0f, "(L2) a step that fails midway leaves the scene as it was, not half undone");
             at_check(undo_depth() == ce->depth - 1 && redo_depth() == 0, "(L2) ...and drops the entry");
             at_check(!toasts_.empty() && toasts_.back().level == 2 &&
-                         toasts_.back().text.find("no.such.command") != std::string::npos,
+                         english(toasts_.back().text).find("no.such.command") != std::string::npos,
                      "(L2) ...with an error that names the command");
             toasts_.clear();
             select_id("");

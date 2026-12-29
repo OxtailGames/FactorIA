@@ -13,6 +13,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kViewRefreshSeconds =
@@ -222,7 +224,7 @@ void Editor::dressup_bake_done(const FileCommandDone& done) {
                       : b.note + (replaced ? " Undo puts the previous file back, or deletes the new one."
                                            : " Undo deletes the file again.");
     d.messageBad = !b.ok;
-    notify(d.message, b.ok ? 0 : 2);
+    notify(toolui::literal_text(d.message), b.ok ? 0 : 2);
 }
 
 // Every frame: takes what the thread finished. A bake of a character that changed (or that was cancelled) writes its
@@ -257,7 +259,7 @@ void Editor::dressup_bake_poll() {
         d.message = done->result.ok ? "The bake was dropped: what it wrote was taken back."
                                     : "Could not take the bake back: " + command_error_text(done->result.error);
         d.messageBad = !done->result.ok;
-        notify(d.message, done->result.ok ? 1 : 2);
+        notify(toolui::literal_text(d.message), done->result.ok ? 1 : 2);
         return;
     }
     if (!work.cancelled) {
@@ -275,7 +277,7 @@ void Editor::dressup_bake_poll() {
     work.cancelled = false;
     d.message = done->result.ok ? "The bake was dropped." : command_error_text(done->result.error);
     d.messageBad = !done->result.ok;
-    notify(d.message, done->result.ok ? 1 : 2);
+    notify(toolui::literal_text(d.message), done->result.ok ? 1 : 2);
 }
 
 // Before the project is let go, and at exit: waits for a bake still running, while the world and the folder it was asked in
@@ -332,7 +334,7 @@ void Editor::kit_apply_undo(const Json& entry, bool forward) {
     const Json args = step.contains("args") ? step["args"] : Json::object();
     const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the bake: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.dressup_edit.say.couldNotTheBake"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}), 2);
         return;
     }
     after_command(command, args, r);

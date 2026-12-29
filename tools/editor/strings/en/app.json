@@ -50,6 +50,48 @@
       "openTitle": "Open or create a project",
       "projectTabs": "Project",
       "recent": "Recent projects",
+      "say": {
+        "aMoveIsStillRunning": "A move is still running: try again when it has finished.",
+        "aMoveIsStillWriting": "A move is still writing files: save when it has finished.",
+        "aMoveIsStillWriting2": "A move is still writing files: press Play when it has finished.",
+        "cannotOpenScene": "Cannot open scene '{path}': {err}",
+        "couldNotRedoEdit": "Could not redo the edit: {command}: {error}",
+        "couldNotRedoEditPutBack": "Could not redo the edit: {command}: {error} (the scene was put back as it was)",
+        "couldNotUndoEdit": "Could not undo the edit: {command}: {error}",
+        "couldNotUndoEditPutBack": "Could not undo the edit: {command}: {error} (the scene was put back as it was)",
+        "didNotLoadHasUnsaved": "Did not load {path}: {scenePath} has unsaved changes. Save it and load again.",
+        "opened": "Opened {path}",
+        "prefabsSavedInline": {
+          "one": "{count} prefab instance was saved as an inline entity ({ids}; {id}: {reason}); it no longer follows its prefab file.",
+          "other": "{count} prefab instances were saved as inline entities ({ids}; {id}: {reason}); they no longer follow their prefab file."
+        },
+        "reloadFailed": "Reload failed: {err}",
+        "reloaded": "Reloaded {scenePath}",
+        "saveFailed": "Save failed: {error}",
+        "saved": "Saved {scenePath}",
+        "sceneRestoreFailed": "Scene restore failed: {err}",
+        "stopTheGameBeforeSaving": "Stop the game before saving (play-mode changes are temporary).",
+        "theCharacterIsBeingBaked": "The character is being baked: try again when that is done.",
+        "theModelIsBeingSaved": "The model is being saved: try again when that is done.",
+        "theProjectSTestsAre": "The project's tests are running: play when they end.",
+        "theTerrainKeepsItsLast": {
+          "one": "The terrain keeps its last {kTerrainHistorySteps} steps / {kTerrainHistoryBytes} MB of edits: {count} older terrain edit can no longer be undone and was taken out of the undo list.",
+          "other": "The terrain keeps its last {kTerrainHistorySteps} steps / {kTerrainHistoryBytes} MB of edits: {count} older terrain edits can no longer be undone and were taken out of the undo list."
+        },
+        "wasRebuiltOnDiskWhile": "{scenePath} was rebuilt on disk while the game runs. Stop, then Reload the scene to see it.",
+        "foliageCleared": {
+          "one": "The foliage history of this entity was cleared (its file or fields changed outside the foliage commands): {count} foliage edit of '{id}' can no longer be undone and was taken out of the undo list.",
+          "other": "The foliage history of this entity was cleared (its file or fields changed outside the foliage commands): {count} foliage edits of '{id}' can no longer be undone and were taken out of the undo list."
+        },
+        "foliageEvicted": {
+          "one": "All foliage histories together keep {mb} MB, so the history of this entity was cleared: {count} foliage edit of '{id}' can no longer be undone and was taken out of the undo list.",
+          "other": "All foliage histories together keep {mb} MB, so the history of this entity was cleared: {count} foliage edits of '{id}' can no longer be undone and were taken out of the undo list."
+        },
+        "foliageTrimmed": {
+          "one": "A Foliage keeps its last {steps} edits / {mb} MB in memory: {count} foliage edit of '{id}' can no longer be undone and was taken out of the undo list.",
+          "other": "A Foliage keeps its last {steps} edits / {mb} MB in memory: {count} foliage edits of '{id}' can no longer be undone and were taken out of the undo list."
+        }
+      },
       "send": {
         "cancelTip": "Close this window. Nothing is sent or changed.",
         "checking": "checking with AI...",

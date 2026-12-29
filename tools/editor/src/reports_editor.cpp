@@ -10,6 +10,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 ReportsPanel& Editor::reports_panel() {
     if (reports_) return *reports_;
     reports_ = std::make_shared<ReportsPanel>();
@@ -31,7 +33,7 @@ void Editor::open_reports(const std::string& tab, const std::string& select) {
 
 void Editor::start_auto_play() {
     if (!engine_) {
-        notify("Open a project first: the AI plays the open project.", 1);
+        notify("editor.reports.say.openAProjectFirstThe"_k, 1);
         return;
     }
     if (autoPlay_.running()) {
@@ -39,7 +41,7 @@ void Editor::start_auto_play() {
         return;
     }
     if (play_ != PlayState::Edit) {
-        notify("Stop the game first: the AI plays it from the start, on its own.", 1);
+        notify("editor.reports.say.stopTheGameFirstThe"_k, 1);
         return;
     }
     AutoPlayRequest req;
@@ -50,18 +52,18 @@ void Editor::start_auto_play() {
     if (!autoPlay_.start(req)) return;
     autoPlayLast_.reset();
     open_reports("sessions");
-    if (has_unsaved_scene()) notify("The scene has unsaved changes: the AI plays the project as saved on disk.", 1);
+    if (has_unsaved_scene()) notify("editor.reports.say.theSceneHasUnsavedChanges"_k, 1);
 }
 
 void Editor::poll_auto_play() {
     if (playSessionsOutside_.exchange(false) && reports_) reports_->sessions_changed();
     std::optional<AutoPlayOutcome> done = autoPlay_.take_result();
     if (!done) return;
-    notify(auto_play_summary(*done), done->ok ? (done->problems > 0 ? 1 : 0) : (done->cancelled ? 0 : 2));
+    notify(toolui::literal_text(auto_play_summary(*done)), done->ok ? (done->problems > 0 ? 1 : 0) : (done->cancelled ? 0 : 2));
     if (done->ok) {
         const std::string name = done->session;
         notify_action(
-            "Report of the AI's play", "Open report", [this, name] { open_reports("sessions", name); },
+            "editor.reports.say.reportOfTheAiS"_k, "editor.reports.button.openReport"_k, [this, name] { open_reports("sessions", name); },
             "autoplay:report");
         open_reports("sessions", name);
     } else if (reports_) {
@@ -85,7 +87,7 @@ void Editor::reset_auto_play_state() {
 void Editor::ai_attach_session(const SessionReport& report, const std::string& note) {
     ai_sync_chats();
     if (!report.error.empty()) {
-        notify(report.error, 2);
+        notify(toolui::literal_text(report.error), 2);
         return;
     }
     const std::string dir = std::string(kPlaySessionsDir) + "/" + report.name;
@@ -142,7 +144,7 @@ ReportsHost Editor::reports_host() {
                           report.row.isAuto ? "(This session was played by the AI's bot with play.auto.) " : "");
     };
     host.openPlace = [this](const std::string& scene, const std::string& entity) { open_report_place(scene, entity); };
-    host.notify = [this](const std::string& text, int level) { notify(text, level); };
+    host.notify = [this](const toolui::Text& text, int level) { notify(text, level); };
     host.gameRuns = play_ != PlayState::Edit;
     host.sendBusy = aiReview_.active || ai_run_count() >= ai_max_runs() || ai_chat_busy(chat_.current().id);
     host.send = [this](const ai::Review& review) {
@@ -166,13 +168,13 @@ void Editor::update_reports_panel() {
     if (!reports_ || !shell_) return;
     if (const std::optional<ReportsPanel::Latest> latest = reports_->take_latest()) {
         if (!latest->report) {
-            notify("No play session yet: press Play, then Stop.", 1);
+            notify("editor.reports.say.noPlaySessionYetPress"_k, 1);
         } else {
             // The button means the session the person played. Only when there is none is the newest automatic one
             // attached, and the message says whose play it was, so the AI does not take the bot's session for the
             // person's.
             if (latest->fellBack)
-                notify("You have no play session of your own yet: attached the latest session of the AI's bot.", 1);
+                notify("editor.reports.say.youHaveNoPlaySession"_k, 1);
             ai_attach_session(*latest->report,
                               latest->fellBack ? "(This is a session the AI's bot played with play.auto, not one the "
                                                  "user played.) "

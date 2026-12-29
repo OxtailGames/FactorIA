@@ -16,6 +16,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -113,8 +115,7 @@ void Editor::review_end_pick_for_shutdown(bool editorStays) {
             "review.info {} tells where it stands. Arguments: {}",
             command, sheet, kReviewPickShutdownSeconds, sheet, args);
     if (editorStays)
-        notify("The pick of " + sheet + " did not finish and was stopped; it may be half applied. Run review.info " +
-                   sheet + " to see where it stands.",
+        notify(toolui::Text("editor.review.say.thePickOfDidNot"_k, Json{{"sheet", sheet}, {"sheet2", sheet}}),
                2);
 }
 
@@ -170,7 +171,7 @@ void Editor::review_announce_sheet(const std::string& sheet, const std::string& 
                                            : who + " made the review sheet " + sheet +
                                                  (label.empty() ? std::string() : " (\"" + label + "\")") +
                                                  ": look at it and pick a number.";
-    notify_action(text, "Open in Review", [this, sheet] { open_review(sheet); }, "review:open-announced");
+    notify_action(toolui::literal_text(text), "editor.review.button.openInReview"_k, [this, sheet] { open_review(sheet); }, "review:open-announced");
 }
 
 // ------------------------------------------------------------------------------------------------------------ every frame --
@@ -465,7 +466,7 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
             review_.pickMessage =
                 "The pick failed: " + done.error + (done.hint.empty() ? std::string() : " " + done.hint);
         review_.pickBad = true;
-        notify(review_.pickMessage, 2);
+        notify(toolui::literal_text(review_.pickMessage), 2);
         return;
     }
     const Json& res = done.value;
@@ -497,7 +498,7 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
         review_.pickMessage +=
             std::format(" {} file(s) moved to {}/{}/ (moving one back undoes it).", moved, sheet.dropDir, sheet.id);
     review_.pickBad = false;
-    notify(review_.pickMessage);
+    notify(toolui::literal_text(review_.pickMessage));
     // A sheet of level seeds: the Level generator shows the picked level (its sample, size, options and seed).
     if (sheet.kind == "levelSeeds") {
         LevelGenOptions o = levelGenUi_.options;

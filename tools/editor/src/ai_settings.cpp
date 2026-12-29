@@ -13,6 +13,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 // The provider the draft's route names, as the config knows it (or the one a first Save would create).
@@ -335,7 +337,7 @@ bool Editor::ai_settings_dirty(const ai::AiConfig& cfg) const {
 // project's file cannot hold them); Save as my defaults writes the whole draft to ai.json and keeps the project's file in step.
 bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
     if (pressed_by_agent()) {
-        notify("Only you can save the asset settings.", 2);
+        notify("editor.ai_settings.say.onlyYouCanSaveThe"_k, 2);
         return false;
     }
     AiSettingsDraft& d = aiSettings_;
@@ -435,8 +437,7 @@ bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
     }
     // Also forgets the typed keys; what the other pages had not saved stays.
     ai_settings_load(ai_user_config(), AiDraftKeep::OtherPages);
-    notify(project && !asDefaults ? "AI settings saved for this project. The next asset the AI makes uses them."
-                                  : "AI settings saved. The next asset the AI makes uses them.");
+    notify(toolui::Text(project && !asDefaults ? toolui::TextKey("editor.ai.say.settingsSavedProject"_k) : toolui::TextKey("editor.ai.say.settingsSaved"_k)));
     if (!aiDetecting_.load()) ai_refresh_providers();  // the Roles page and the panel see the new providers too
     return true;
 }

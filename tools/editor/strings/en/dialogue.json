@@ -101,6 +101,17 @@
       "save": "Save",
       "saveTip": "Writes the file (Ctrl/Cmd+S). Stable ids are added to new lines when there are no errors.",
       "saved": "saved",
+      "say": {
+        "bom": "BOM",
+        "cannotOpen": "Cannot open {next}: {error}",
+        "cannotOpenInTheDialogue": "Cannot open {path} in the Dialogue panel: {error}",
+        "couldNotPlay": "Could not play {path}.",
+        "couldNotSave": "Could not save {path}: {err}",
+        "couldNotTheDialogueEdit": "Could not {forward} the dialogue edit: {error}",
+        "crlf": "CRLF",
+        "redidChange": "Redid a change of {path} (the open file has edits, so it was not switched).",
+        "undidChange": "Undid a change of {path} (the open file has edits, so it was not switched)."
+      },
       "side": "Nodes and issues",
       "split": "Panel sizes",
       "start": "start",

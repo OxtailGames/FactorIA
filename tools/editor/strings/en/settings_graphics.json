@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "settings_graphics": {
+      "say": {
+        "factoriaJson": "factoria.json: {loadError}",
+        "nowInTheEditor": "Now, in the editor: {frameGenState}"
+      }
+    }
+  }
+}

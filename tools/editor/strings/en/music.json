@@ -135,6 +135,14 @@
       "rollTip": "The notes of the pattern.",
       "save": "Save + bake",
       "saveTip": "Bakes the song next to its file (music.render: the mix and, when the song declares layers, one stem per layer). Ctrl+S (Cmd+S on a Mac) while this panel has the keyboard. Every edit is already written to the song file; baking is what changes the audio the game plays when it plays stems.",
+      "say": {
+        "cannotOpenInTheMusic": "Cannot open {rel} in the Music panel: {error}",
+        "couldNotTheMusicEdit": "Could not {forward} the music edit: {status}",
+        "stopTheGameBeforeBaking": "Stop the game before baking the song.",
+        "thatMusicEditIsNo": "That music edit is no longer remembered.",
+        "theSongCouldNotBe": "The song could not be rendered: {renderError}",
+        "theSongCouldNotBe2": "The song could not be played: {error}"
+      },
       "scale": "Scale",
       "scaleTip": "Shades the rows that are not in the song's key ({key} {mode}).",
       "section": "Section",

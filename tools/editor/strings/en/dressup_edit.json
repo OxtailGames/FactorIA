@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "dressup_edit": {
+      "say": {
+        "couldNotTheBake": "Could not {forward} the bake: {error}"
+      }
+    }
+  }
+}

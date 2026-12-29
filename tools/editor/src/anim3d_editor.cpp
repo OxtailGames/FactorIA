@@ -12,6 +12,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 Anim3DModel& Editor::anim3d_ensure_model() {
     Anim3DUi& u = anim3d_;
     if (u.model && u.model->projectDir() != projectDir_) {  // another project was opened
@@ -70,7 +72,7 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
     showAnimation_ = true;
     u.floatNext = true;
     focus_window("Animation");
-    if (!ok) notify("Cannot open " + rel + " in the Animation panel: " + m.error(), 2);
+    if (!ok) notify(toolui::Text("editor.anim3d.say.cannotOpenInTheAnimation"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     return ok;
 }
 
@@ -78,7 +80,7 @@ void Editor::anim3d_commit(const Anim3DEdit& e) {
     Anim3DUi& u = anim3d_;
     if (!e.ok) {
         u.status = e.error;
-        notify(e.error, 2);
+        notify(toolui::literal_text(e.error), 2);
         return;
     }
     ++u.commits;
@@ -96,7 +98,7 @@ void Editor::anim3d_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$clip3d"];
     const CommandResult r = engine_->commands().call("anim3d.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the clip edit: " + command_error_text(r.error),
+        notify(toolui::Text("editor.anim3d.say.couldNotTheClipEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }

@@ -12,6 +12,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kDragPixels = 4.0f;  // a right click that moves less is a click: it opens the menu
@@ -202,8 +204,7 @@ bool Editor::view_camera_place_game() {
             if (game.is_null() && c.renderTarget.empty()) game = e;
         });
     if (game.is_null()) {
-        notify("The scene has no camera to move. Add one (Hierarchy: create an empty entity, then Add Component > "
-               "Camera) and try again.",
+        notify("editor.editor_camera.say.theSceneHasNoCamera"_k,
                1);
         return false;
     }
@@ -213,7 +214,7 @@ bool Editor::view_camera_place_game() {
     DVec3 eye = view.eye();
     if (ortho) {
         if (!view.orthographic) {
-            notify("The game's camera is orthographic: choose Front, Side or Top before putting it here.", 1);
+            notify("editor.editor_camera.say.theGameSCameraIs"_k, 1);
             return false;
         }
         // An orthographic camera shows the same from anywhere along its axis: keep how far it stood from the pivot's plane, so
@@ -226,7 +227,7 @@ bool Editor::view_camera_place_game() {
         eye = {view.pivot.x - double(forward.x) * keep, view.pivot.y - double(forward.y) * keep,
                view.pivot.z - double(forward.z) * keep};
     } else if (view.orthographic) {
-        notify("The game's camera is a perspective one: choose Perspective before putting it here.", 1);
+        notify("editor.editor_camera.say.theGameSCameraIs2"_k, 1);
         return false;
     }
     Vec3 position = w.to_local(eye);
@@ -262,13 +263,13 @@ bool Editor::view_camera_place_game() {
         moved = edit_command(key, "scene.set_component",
                              Json::object({{"id", id}, {"component", "Camera"}, {"fields", lens}}), &error);
     if (!moved.ok) {
-        notify("The game's camera could not be moved: " + error, 2);
+        notify(toolui::Text("editor.editor_camera.say.theGameSCameraCould"_k, Json{{"error", error}}), 2);
         return false;
     }
     if (w.has<FollowCamera>(game))
-        notify("The camera follows a target (FollowCamera): when you Play it moves back to it.", 1);
+        notify("editor.editor_camera.say.theCameraFollowsATarget"_k, 1);
     else
-        notify("The game's camera is where you are looking. Undo takes it back.");
+        notify("editor.editor_camera.say.theGameSCameraIs3"_k);
     return true;
 }
 
@@ -349,7 +350,7 @@ void Editor::view_camera_set_trackpad(bool on) {
     std::error_code ec;
     std::filesystem::create_directories(fs::path_from_utf8(file).parent_path(), ec);
     if (const Result<void> wrote = fs::write_text(file, Json::object({{"trackpad", on}}).dump(2) + "\n"); !wrote.ok())
-        notify("Cannot save this setting: " + wrote.error().message, 1);
+        notify(toolui::Text("editor.editor_camera.say.cannotSaveThisSetting"_k, Json{{"error", wrote.error().message}}), 1);
 }
 
 // The mouse and the keys of the viewport that move the camera. True while the camera owns the mouse: no tool, gizmo or

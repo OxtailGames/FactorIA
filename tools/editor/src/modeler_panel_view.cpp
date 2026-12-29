@@ -394,11 +394,7 @@ void ModelPanel::view_column(Ui& ui, const ModelPanelHost& host) {
                  m.eval_error().empty() ? Text("editor.model.evaluating"_k) : Text("editor.model.no_mesh"_k));
         } else {
             note(ui, "stats",
-                 literal_text(std::format(
-                     "{} triangles, {} vertices, {} parts, {:.2f} x {:.2f} x {:.2f} m{}", build->stats.triangles,
-                     build->stats.vertices, m.part_names().size(), build->stats.bmax.x - build->stats.bmin.x,
-                     build->stats.bmax.y - build->stats.bmin.y, build->stats.bmax.z - build->stats.bmin.z,
-                     build->stats.closed() ? ", closed" : ", open surface")));
+                 toolui::Text("editor.modeler_panel.say.trianglesVerticesPartsXX"_k, Json{{"triangles", build->stats.triangles}, {"vertices", build->stats.vertices}, {"partNames", m.part_names().size()}, {"x", std::format("{:.2f}", build->stats.bmax.x - build->stats.bmin.x)}, {"y", std::format("{:.2f}", build->stats.bmax.y - build->stats.bmin.y)}, {"z", std::format("{:.2f}", build->stats.bmax.z - build->stats.bmin.z)}, {"closed", build->stats.closed() ? ", closed" : ", open surface"}}));
             for (std::size_t i = 0; i < build->warnings.size() && i < 8; ++i)
                 toned(ui, "warning" + std::to_string(i), literal_text(build->warnings[i]), toolui::ColorRole::Danger);
             canvas(ui, host);

@@ -32,7 +32,7 @@ struct MaterialGraphHost {
     GraphModel* model = nullptr;                          // the editor's; the panel does nothing without one
     GraphPreview* preview = nullptr;                      // none: no preview, and no compiler's errors on the nodes
     std::function<std::vector<std::string>()> documents;  // the *.material.json of the project, relative, sorted
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
     std::function<void(const GraphEditOutcome&)> edited;  // every edit ends here: the Undo step, or why it failed
     std::function<void()> filesChanged;                   // the panel wrote files of the project
     // Another number when files of the project changed: the open material is looked at again. None: at every update.

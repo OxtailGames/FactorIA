@@ -21,6 +21,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace stdfs = std::filesystem;
 
 // What the job that prepares the files of an Undo found.
@@ -379,10 +381,10 @@ void Editor::ai_change_apply(const std::string& chatId, std::size_t item, std::v
     AiChat* chat = chat_.find(chatId);
     if (!engine_ || !chat || item >= chat->items.size()) return;
     const ChatItem& run = chat->items[item];
-    if (ai_chat_busy(chatId)) return notify("Wait for this chat's run to end before changing what it did.", 1);
-    if (play_ != PlayState::Edit) return notify("Stop the game before undoing a change.", 1);
+    if (ai_chat_busy(chatId)) return notify("editor.ai_changes.say.waitForThisChatS"_k, 1);
+    if (play_ != PlayState::Edit) return notify("editor.ai_changes.say.stopTheGameBeforeUndoing"_k, 1);
     if (!run.revertedBy.empty()) return;
-    if (ai_change_pending()) return notify("An undo is still being prepared: try again in a moment.", 1);
+    if (ai_change_pending()) return notify("editor.ai_changes.say.anUndoIsStillBeing"_k, 1);
     AiChangesState& s = ai_changes_state();
     const ChangeView view = s.store.get(run.checkpointId);
     if (!view.model) return;
@@ -398,7 +400,7 @@ void Editor::ai_change_apply(const std::string& chatId, std::size_t item, std::v
     for (const std::size_t i : entries) (model.changes[i].kind == ChangeKind::File ? wanted : scene).push_back(i);
     const std::string sceneRel = project_relative(scenePath_, projectDir_);
     if (!scene.empty() && model.scenePath != fs::path_to_utf8(stdfs::path(sceneRel))) {
-        notify("Open " + model.scenePath + " to change what the run did in it.", 1);
+        notify(toolui::Text("editor.ai_changes.say.openToChangeWhatThe"_k, Json{{"scenePath", model.scenePath}}), 1);
         scene.clear();
     }
 
@@ -483,7 +485,7 @@ void Editor::ai_changes_poll() {
 void Editor::ai_change_refused(const std::vector<std::string>& refused) {
     std::string text = "Not changed: " + refused.front();
     if (refused.size() > 1) text += " (and " + std::to_string(refused.size() - 1) + " more)";
-    notify(text, 1);
+    notify(toolui::literal_text(text), 1);
 }
 
 // The second half of an Undo, with everything looked at again: what was true at the press may not be any more.
@@ -493,8 +495,8 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
     AiChat* chat = chat_.find(chatId);
     if (!engine_ || !chat || item >= chat->items.size() || chat->items[item].kind != ChatItem::Kind::Run) return;
     const ChatItem& run = chat->items[item];
-    if (ai_chat_busy(chatId)) return notify("Wait for this chat's run to end before changing what it did.", 1);
-    if (play_ != PlayState::Edit) return notify("Stop the game before undoing a change.", 1);
+    if (ai_chat_busy(chatId)) return notify("editor.ai_changes.say.waitForThisChatS"_k, 1);
+    if (play_ != PlayState::Edit) return notify("editor.ai_changes.say.stopTheGameBeforeUndoing"_k, 1);
     if (!run.revertedBy.empty()) return;
     AiChangesState& s = ai_changes_state();
     const ChangeView view = s.store.get(run.checkpointId);
@@ -503,11 +505,11 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
     ChangeMarks marks = *view.marks;
     const std::string sceneRel = project_relative(scenePath_, projectDir_);
     if (!scene.empty() && model.scenePath != fs::path_to_utf8(stdfs::path(sceneRel))) {
-        notify("Open " + model.scenePath + " to change what the run did in it.", 1);
+        notify(toolui::Text("editor.ai_changes.say.openToChangeWhatThe"_k, Json{{"scenePath", model.scenePath}}), 1);
         scene.clear();
     }
 
-    if (!read.moved.empty()) return notify(read.moved + " changed while the undo was being prepared: try again.", 1);
+    if (!read.moved.empty()) return notify(toolui::Text("editor.ai_changes.say.changedWhileTheUndoWas"_k, Json{{"moved", read.moved}}), 1);
 
     std::vector<std::string> refused = read.refused;
     for (const auto& [i, rel] : files)
@@ -572,7 +574,7 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
             done = plan.scene;
         } else {
             restore_scene(before);  // nothing is left half done
-            notify("The scene was left as it was. " + failed, 2);
+            notify(toolui::Text("editor.ai_changes.say.theSceneWasLeftAs"_k, Json{{"failed", failed}}), 2);
         }
     } else {
         done = plan.scene;  // already as asked

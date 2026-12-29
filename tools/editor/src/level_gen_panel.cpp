@@ -213,7 +213,7 @@ void Editor::level_gen_keep() {
     u.message = "Kept as the entity '" + name + "' (seed " + std::to_string(p.seed) + ", " + std::to_string(spawned) +
                 " object(s) placed). Ctrl+Z takes it back; keeping again replaces it.";
     select_id(name);
-    notify(u.message);
+    notify(toolui::literal_text(u.message));
 }
 
 void Editor::level_gen_save() {
@@ -255,7 +255,7 @@ void Editor::level_gen_write(bool overwrite) {
     }
     u.message = "Wrote " + path + " (seed " + std::to_string(p.seed) + "). `factoria call scene.import_ascii @" + path +
                 "` builds it, scene.ascii_edit edits it.";
-    notify(u.message);
+    notify(toolui::literal_text(u.message));
 }
 
 void Editor::level_gen_drop_picture() {

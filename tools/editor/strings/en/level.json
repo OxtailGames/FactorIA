@@ -144,6 +144,14 @@
       "reload": "Reload",
       "removeSlot": "Remove slot",
       "removeSlotTip": "Remove the chosen slot; the faces that used it fall back to \"default\". Undo brings it back.",
+      "say": {
+        "assetsLevelsHallLevelJson": "assets/levels/hall.level.json",
+        "cannotOpenInTheBlockout": "Cannot open {rel} in the Blockout panel: {error}",
+        "couldNotAddTheLevel": "Could not add the level to the scene: {err}",
+        "couldNotTheLevelEdit": "Could not {forward} the level edit: {error}",
+        "thatLevelEditIsNo": "That level edit is no longer usable.",
+        "thisStepCannotBeAgain": "This step cannot be {forward} again."
+      },
       "selectHint": "Click selects the brush and its group; Alt+click only the brush; Ctrl+click adds or removes one.",
       "selectToEdit": "Select brushes in the list to use these.",
       "selected": "{n} selected",

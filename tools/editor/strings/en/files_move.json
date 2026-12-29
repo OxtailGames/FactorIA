@@ -1,0 +1,11 @@
+{
+  "editor": {
+    "files_move": {
+      "say": {
+        "couldNotTheMove": "Could not {forward} the move: {error}",
+        "notMoved": "Not moved: {e}",
+        "notMoved2": "Not moved: {error}"
+      }
+    }
+  }
+}

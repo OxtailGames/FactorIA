@@ -7,6 +7,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
     std::vector<std::pair<const char*, UnsavedThing>> out;
     // The draft of another project is dropped when a page is next shown: there is nothing to save in it.
@@ -23,7 +25,7 @@ std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
                             [this] {
                                 if (save_ai_roles(false)) return true;
                                 if (aiProj_.replaceAsk)
-                                    notify(std::string("The AI roles were not saved. ") + kReplace, 2);
+                                    notify("editor.settings.say.rolesNotSavedReplaceAsk"_k, 2);
                                 return false;  // every other reason was said by the save
                             },
                             discard, true}});
@@ -34,16 +36,12 @@ std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
                                 const bool routes = ai_settings_dirty(aiSettings_.base);
                                 if (routes && !ai_settings_save_assets(false)) {
                                     const std::string why = aiProj_.replaceAsk ? kReplace : aiSettings_.saveError;
-                                    if (!why.empty()) notify("The asset settings were not saved. " + why, 2);
+                                    if (!why.empty()) notify(toolui::Text("editor.settings_ai_drafts.say.theAssetSettingsWereNot"_k, Json{{"why", why}}), 2);
                                     return false;
                                 }
                                 if (!ai_limits_edited() || save_ai_limits()) return true;
                                 if (!aiSettings_.limError.empty())
-                                    notify(std::string(routes ? "The routes and sites were saved, the spending limits "
-                                                                "were not. "
-                                                              : "The spending limits were not saved. ") +
-                                               aiSettings_.limError,
-                                           2);
+                                    notify(toolui::Text(routes ? toolui::TextKey("editor.settings.say.routesSaved"_k) : toolui::TextKey("editor.settings.say.limitsNotSaved"_k), Json{{"error", aiSettings_.limError}}), 2);
                                 return false;
                             },
                             discard, true}});
@@ -59,7 +57,7 @@ std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
                             [this] {
                                 if (save_ai_extensions()) return true;
                                 const std::string& why = aiSettings_.ext.saveError;
-                                if (!why.empty()) notify("Extensions and token savers: " + why, 2);
+                                if (!why.empty()) notify(toolui::Text("editor.settings_ai_drafts.say.extensionsAndTokenSavers"_k, Json{{"why", why}}), 2);
                                 return false;
                             },
                             discard, true}});

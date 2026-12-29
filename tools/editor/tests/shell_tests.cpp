@@ -10,6 +10,7 @@
 
 #include "alloc_count.h"
 #include "bar_text.h"
+#include "editor_strings.h"
 #include "fa/core/fs.h"
 #include "fa/toolui/registry.h"
 #include "frame_router.h"
@@ -708,7 +709,7 @@ TEST_CASE("the editor's frame: an unchanged frame of its own code asks the heap 
             bar.errors(3),
             bar.view(1920, 1080, 1.0f),
             bar.report_hint(),
-            bar.note(7, [] { return std::string("An AI run is editing the scene"); })};
+            bar.note(7, [] { return toolui::Text::kept("An AI run is editing the scene"); })};
         texts = said.size();
         asked += allocations() - after;
         CHECK_FALSE(changed);
@@ -731,12 +732,14 @@ TEST_CASE("the editor's frame: an unchanged frame of its own code asks the heap 
     if constexpr (fa::editor::testing::kCountsAllocations) CHECK(allocations() > before);
     CHECK(bar.title("P", "scenes/main.scene.json", false).value() == "P  /  main.scene");
     CHECK(bar.title("P", "scenes/main.scene.json", true).value() == "P  /  main.scene *");
-    CHECK(bar.scene("a.json", "b.json", true).value() == "a.json  (editing b.json *)");
+    toolui::Strings words;
+    fa::editor::add_editor_strings(words);
+    CHECK(words.resolve(bar.scene("a.json", "b.json", true)) == "a.json  (editing b.json *)");
     CHECK(bar.scene("a.json", "a.json", false).value() == "a.json");
-    CHECK(bar.errors(1).value() == "1 script error");
-    CHECK(bar.errors(0).value() == "0 script errors");
+    CHECK(words.resolve(bar.errors(1)) == "1 script error");
+    CHECK(words.resolve(bar.errors(0)) == "0 script errors");
     CHECK(bar.view(800, 600, 0.5f).value() == "800x600  50%");
-    CHECK(bar.note(8, [] { return std::string("another"); }).value() == "another");
+    CHECK(bar.note(8, [] { return toolui::Text::kept("another"); }).value() == "another");
 
     std::error_code ec;
     stdfs::remove_all(dir, ec);

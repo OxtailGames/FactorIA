@@ -12,6 +12,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 struct VectorDock {
     PainterPictures pictures;  // before the panel: it lets go of its textures when it is destroyed
     std::unique_ptr<VectorPanel> panel;
@@ -68,7 +70,7 @@ VectorHost Editor::vector_host() {
         const std::string path = projectDir_ + "/assets/" + name + ".svg";
         return std::filesystem::exists(std::filesystem::path(std::u8string(path.begin(), path.end())), ec);
     };
-    h.notify = [this](const std::string& message, int level) { notify(message, level); };
+    h.notify = [this](const toolui::Text& message, int level) { notify(message, level); };
     h.edited = [this](const VectorEditOutcome& out) { vector_edited(out); };
     h.save = [this] { vector_save(); };
     h.openImage = [this](const std::string& document, const std::string&) { open_image_document(document); };
@@ -129,7 +131,7 @@ bool Editor::show_vector_document(bool ok, const std::string& what) {
     vector_dock().panel->opened(m, ok);
     showVector_ = true;
     focus_window("Vector");
-    if (!ok) notify("Cannot open " + what + " in the Vector panel: " + m.error(), 2);
+    if (!ok) notify(toolui::Text("editor.vector.say.cannotOpenInTheVector"_k, Json{{"what", what}, {"error", m.error()}}), 2);
     return ok;
 }
 
@@ -154,7 +156,7 @@ bool Editor::create_vector_document(const std::string& name, int size) {
     const CommandResult r = engine_->commands().call("fs.write", args);
     after_command("fs.write", args, r);
     if (!r.ok) {
-        notify("fs.write: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.vector.say.fsWrite"_k, Json{{"error", command_error_text(r.error)}}), 2);
         return false;
     }
     return open_vector_document(path);
@@ -174,19 +176,19 @@ void Editor::vector_release_textures() {
 void Editor::vector_save() {
     if (!vector_ || !vector_->is_open()) return;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving the drawing.", 1);
+        notify("editor.vector.say.stopTheGameBeforeSaving"_k, 1);
         return;
     }
     const VectorEditOutcome out = vector_->save();
     if (!out.ok)
-        notify(out.error, 2);
+        notify(toolui::literal_text(out.error), 2);
     else
         project_files_changed();
 }
 
 void Editor::vector_edited(const VectorEditOutcome& out) {
     if (!out.ok) {
-        notify(out.error, 1);
+        notify(toolui::literal_text(out.error), 1);
         return;
     }
     if (out.step <= 0 || !vector_) return;
@@ -209,7 +211,7 @@ void Editor::vector_collect_steps() {
 void Editor::vector_apply_undo(const Json& entry, bool forward) {
     const int id = entry["$vector"].value("step", 0);
     if (!vector_ || !vector_->step(id)) {
-        notify("That vector edit is no longer remembered.", 1);
+        notify("editor.vector.say.thatVectorEditIsNo"_k, 1);
         return;
     }
     const std::string doc = vector_->step_document(id);
@@ -221,7 +223,7 @@ void Editor::vector_apply_undo(const Json& entry, bool forward) {
             open_vector_layer(doc, layer);
     }
     if (!vector_->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the vector edit: " + vector_->status(), 2);
+        notify(toolui::Text("editor.vector.say.couldNotTheVectorEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", vector_->status()}}), 2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

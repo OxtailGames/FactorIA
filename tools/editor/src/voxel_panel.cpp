@@ -210,7 +210,7 @@ void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
     toolui::TextFieldProps path;
     path.name = "editor.voxel.path"_k;
     path.value = u.path;
-    path.placeholder = literal_text("assets/voxels/tree.voxel.json");
+    path.placeholder = toolui::Text("editor.voxel.say.assetsVoxelsTreeVoxelJson"_k);
     path.reportsEdits = false;
     path.layout.grow = 1.0f;
     path.layout.minWidth = 0.0f;

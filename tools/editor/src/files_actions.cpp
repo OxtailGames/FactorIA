@@ -234,7 +234,7 @@ void trace_fields(Fields& f, TraceForm& form) {
               "Regions of fewer pixels than this are merged into their neighbour. For pixel art use 1.", form.minArea,
               0, 100000);
     toolui::ButtonProps pixel;
-    pixel.name = literal_text("Pixel art: 1");
+    pixel.name = toolui::Text("editor.files.say.pixelArt1"_k);
     pixel.enabled = !f.running;
     if (f.recording) f.nodes.emplace_back("proj:act:pixelart", f.ui.child_id("pixelart"));
     if (toolui::button(f.ui, "pixelart", pixel).clicked) {
@@ -314,7 +314,7 @@ void Editor::poll_browser_action() {
     if (!done->ok) {
         a.message = done->error + (done->hint.empty() ? std::string() : " " + done->hint);
         a.messageBad = true;
-        if (!a.open) notify(std::string(browser_action_label(a.runAction)) + " failed: " + a.message, 2);
+        if (!a.open) notify(toolui::Text("editor.files.say.actionFailed"_k, Json{{"action", browser_action_label(a.runAction)}, {"error", a.message}}), 2);
         return;
     }
     if (a.runDry) {
@@ -335,7 +335,7 @@ void Editor::poll_browser_action() {
     std::string file;
     const std::string text = browser_action_done(a.runAction, done->value, file);
     const std::string next = browser_action_next_step(done->value);
-    notify(text + (next.empty() ? std::string() : " Next: " + next));
+    notify(next.empty() ? toolui::literal_text(text) : toolui::Text("editor.files.say.next"_k, Json{{"text", text}, {"next", next}}));
     if (a.runAction == BrowserAction::Retopologise && a.open && a.path == a.runPath) {
         // the report (distances, seam in sight, warnings) stays in the dialog until it is closed
         a.previewLines = browser_action_preview(a.runAction, done->value, a.runArgs);
@@ -367,22 +367,22 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
     if (act != BrowserAction::Retopologise)  // model.retopo has no dry run
         props.buttons.push_back(
             {.key = "preview",
-             .name = literal_text("Preview"),
+             .name = toolui::Text("editor.files.say.preview"_k),
              .enabled = !blocked,
              .reason = literal_text(whyBlocked),
              .tooltip =
-                 literal_text("Run the command with dryRun: it reports what it would write and writes nothing.")});
+                 toolui::Text("editor.files.say.runTheCommandWithDryrun"_k)});
     props.buttons.push_back(
         {.key = "run", .name = literal_text(run_label(act)), .enabled = !blocked, .reason = literal_text(whyBlocked)});
     if (act == BrowserAction::Retopologise)
         props.buttons.back().tooltip =
-            literal_text("Writes a new model next to the source; the source is not changed.");
+            toolui::Text("editor.files.say.writesANewModelNext"_k);
     if (a.running)  // Escape does not stop a command
         props.buttons.push_back({.key = "stop",
-                                 .name = literal_text("Cancel"),
-                                 .tooltip = literal_text("Stop the command; nothing is reported.")});
+                                 .name = toolui::Text("editor.files.say.cancel"_k),
+                                 .tooltip = toolui::Text("editor.files.say.stopTheCommandNothingIs"_k)});
     else
-        props.buttons.push_back({.key = "close", .name = literal_text("Close"), .cancel = true});
+        props.buttons.push_back({.key = "close", .name = toolui::Text("editor.files.say.close"_k), .cancel = true});
 
     toolui::DialogResult dialog = toolui::dialog_begin(ui, "editor/files-action", props);
     Fields f{ui, nodes, a.running, recording};
@@ -409,7 +409,7 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
                 : (stale ? "Preview (the options changed: press Preview again)" : "Preview"),
             toolui::ColorRole::TextDim);
         toolui::ScrollAreaProps box;
-        box.name = literal_text("Preview");
+        box.name = toolui::Text("editor.files.say.preview"_k);
         box.focusable = true;
         box.layout.height = kPreviewHeight;
         if (recording) nodes.emplace_back("proj:act:preview-box", ui.child_id("preview-box"));

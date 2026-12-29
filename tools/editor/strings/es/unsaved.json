@@ -1,0 +1,13 @@
+{
+  "editor": {
+    "unsaved": {
+      "say": {
+        "cannotSaveTheGraphCancel": "No se puede guardar el grafo {path}: {why}. Cancela y guárdalo en el panel Grafo.",
+        "cannotSaveTheGraphicsSettings": "No se pueden guardar los ajustes gráficos: {why}",
+        "nothingWasSavedOnlyYou": "No se ha guardado nada: solo tú puedes guardar esto, un agente no. {t}",
+        "openToApplyTheVehicle": "Abre {scene} para aplicar los valores del vehículo cambiados durante Jugar.",
+        "saved": "Guardado {path}"
+      }
+    }
+  }
+}

@@ -151,13 +151,13 @@ bool Editor::cells_load_around_view(std::string* message) {
     if (message) *message = text;
     cells_.note_edit(world());
     cellsUi_.rowsKey = INT64_MIN;
-    if (!cells_.warnings().empty()) notify(cells_.warnings(), 1);
+    if (!cells_.warnings().empty()) notify(toolui::literal_text(cells_.warnings()), 1);
     return ok;
 }
 
 bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving cells (play-mode changes are temporary).", 1);
+        notify("editor.cells.say.stopTheGameBeforeSaving"_k, 1);
         return false;
     }
     fx_preview_stop();
@@ -167,18 +167,17 @@ bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
     cellsUi_.rowsKey = INT64_MIN;
     if (!rep.ok) {
         cellsUi_.status = "Save failed: " + rep.error;
-        notify(cellsUi_.status, 2);
+        notify(toolui::literal_text(cellsUi_.status), 2);
         return false;
     }
     if (rep.moved > 0)
-        notify(std::to_string(rep.moved) + " entit" + (rep.moved == 1 ? "y" : "ies") +
-               " moved to the cell of their position (the cell files and the index say so now).");
+        notify(toolui::Text("editor.cells.say.entitMovedToTheCell"_k, Json{{"moved", rep.moved}, {"moved2", (rep.moved == 1 ? "y" : "ies")}}));
     for (const std::string& note : rep.notes)
-        notify(note, 1);  // e.g. the index on disk was unreadable and was overwritten
+        notify(toolui::literal_text(note), 1);  // e.g. the index on disk was unreadable and was overwritten
     if (!rep.written.empty()) {
         cellsUi_.status = "Saved " + std::to_string(rep.written.size()) + " cell file" +
                           (rep.written.size() == 1 ? "" : "s") + (rep.indexWritten ? " and the index" : "") + ".";
-        notify(cellsUi_.status);
+        notify(toolui::literal_text(cellsUi_.status));
     }
     return true;
 }
@@ -419,9 +418,9 @@ void Editor::declare_cells_section(toolui::Ui& ui, InspectorHost& host, const st
         case Act::Load:
             if (!cells_.load(world(), picked.i, picked.j, &err)) {
                 u.status = err;
-                notify(err, 2);
+                notify(toolui::literal_text(err), 2);
             } else if (!cells_.warnings().empty()) {
-                notify(cells_.warnings(), 1);
+                notify(toolui::literal_text(cells_.warnings()), 1);
             }
             break;
         case Act::Unload:

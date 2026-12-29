@@ -54,7 +54,7 @@ const Json* entry_in(const Json& doc, const std::string& id) {
 
 void Editor::share_choose_mode(ShareMode mode) {
     if (auto r = set_share_mode(ui_share_env(), mode); !r) {
-        notify(r.error().to_string(), 2);
+        notify(toolui::literal_text(r.error().to_string()), 2);
         return;
     }
     share_.mode = effective_share_mode(load_share_settings(share_env()), projectDir_);
@@ -65,17 +65,18 @@ void Editor::share_choose_mode(ShareMode mode) {
     switch (mode) {
         case ShareMode::Always:
             notify(
-                "Feedback sharing: always. Entries with a share text go to the engine developers as they are written.",
+                "editor.feedback_share.say.feedbackSharingAlwaysEntriesWith"_k,
                 0);
             break;
         case ShareMode::Ask:
-            notify("Feedback sharing: you are asked before anything is sent (Send feedback in Help > Engine Feedback).",
+            notify("editor.feedback_share.say.feedbackSharingYouAreAsked"_k,
                    0);
             break;
         case ShareMode::Never:
             // A batch whose request is already on its way cannot be called back; the next one is not made.
-            notify(std::string("Feedback sharing is off. Nothing more leaves this computer.") +
-                       (share_.flushRunning ? " A batch that is already being uploaded finishes." : ""),
+            notify(share_.flushRunning
+                       ? toolui::Text("editor.feedbackShare.say.offUploading"_k)
+                       : toolui::Text("editor.feedbackShare.say.off"_k),
                    0);
             break;
         default: break;
@@ -90,7 +91,7 @@ void Editor::share_choose_mode(ShareMode mode) {
 void Editor::share_choose_project_mode(std::optional<ShareMode> mode) {
     if (projectDir_.empty()) return;
     if (auto r = set_project_share_mode(ui_share_env(), projectDir_, mode); !r) {
-        notify(r.error().to_string(), 2);
+        notify(toolui::literal_text(r.error().to_string()), 2);
         return;
     }
     share_.mode = effective_share_mode(load_share_settings(share_env()), projectDir_);
@@ -110,14 +111,14 @@ void Editor::share_choose_project_mode(std::optional<ShareMode> mode) {
                     " not sent until you say yes.";
         else if (share_.mode == ShareMode::Never)
             text += " Nothing more leaves this computer." + running;
-        notify(text, 0);
+        notify(toolui::literal_text(text), 0);
     } else if (*mode == ShareMode::Never)
-        notify("Feedback sharing is off for " + name + ". Nothing more of this project leaves this computer." + running,
+        notify(toolui::Text("editor.feedback_share.say.feedbackSharingIsOffFor"_k, Json{{"name", name}, {"running", running}}),
                0);
     else if (*mode == ShareMode::Ask)
-        notify("Feedback sharing for " + name + ": you are asked before anything is sent.", 0);
+        notify(toolui::Text("editor.feedback_share.say.feedbackSharingForYouAre"_k, Json{{"name", name}}), 0);
     else
-        notify("Feedback sharing for " + name + ": always.", 0);
+        notify(toolui::Text("editor.feedback_share.say.feedbackSharingForAlways"_k, Json{{"name", name}}), 0);
     const bool after = share_.sendAfterConsent;
     share_.sendAfterConsent = false;
     if (after && (share_.mode == ShareMode::Always || share_.mode == ShareMode::Ask)) open_send_window();
@@ -350,24 +351,16 @@ void Editor::feedback_share_tick() {
     }
     if (verdictsNew && (verdicts.declined > 0 || verdicts.restored > 0)) {
         if (verdicts.declined > 0)
-            notify(std::to_string(verdicts.declined) +
-                       (verdicts.declined == 1 ? " feedback entry was" : " feedback entries were") +
-                       " rejected by the engine developers. Tick \"closed\" in Engine Feedback to read why.",
-                   1);
+            notify(toolui::Text("editor.feedbackShare.say.declined"_k, Json{{"count", verdicts.declined}}), 1);
         if (verdicts.restored > 0)
-            notify(std::to_string(verdicts.restored) +
-                       (verdicts.restored == 1 ? " rejected feedback entry is" : " rejected feedback entries are") +
-                       " open again: the engine developers took the rejection back.",
-                   0);
+            notify(toolui::Text("editor.feedbackShare.say.restored"_k, Json{{"count", verdicts.restored}}), 0);
         feedbackMtime_ = INT64_MIN;
         feedbackPolled_ = -10;
         s.docStamp = INT64_MIN;
     }
     if (flushNewHere) {
         if (flushSent > 0 && !flushForWindow)
-            notify("Shared " + std::to_string(flushSent) + (flushSent == 1 ? " feedback entry" : " feedback entries") +
-                       " with the engine developers. Thank you.",
-                   0);
+            notify(toolui::Text("editor.feedbackShare.say.shared"_k, Json{{"count", flushSent}}), 0);
         s.settingsPolled = -10;
         feedbackMtime_ = INT64_MIN;  // `shared` was written into the file
         feedbackPolled_ = -10;
@@ -441,10 +434,7 @@ void Editor::feedback_share_tick() {
                             doc = *again;
                         std::string ids;
                         for (const std::string& id : *rejected) ids += (ids.empty() ? "" : ", ") + id;
-                        notify("Rejected " + ids + ": the engine already has what " +
-                                   std::string(rejected->size() == 1 ? "it says" : "they say") +
-                                   " is missing. The reason is in Help > Engine Feedback (tick \"closed\").",
-                               1);
+                        notify(toolui::Text("editor.feedbackShare.say.rejectedExisting"_k, Json{{"count", rejected->size()}, {"ids", ids}}), 1);
                         feedbackMtime_ = INT64_MIN;
                         feedbackPolled_ = -10;
                     }
@@ -502,9 +492,7 @@ void Editor::feedback_share_tick() {
                 s.queueError.clear();
                 s.queueRetryAt = 0;
                 if (q->rejected > 0)
-                    notify(std::to_string(q->rejected) + (q->rejected == 1 ? " share text was" : " share texts were") +
-                               " not accepted by the sanitizer. Help > Engine Feedback says why.",
-                           1);
+                    notify(toolui::Text("editor.feedbackShare.say.textsNotAccepted"_k, Json{{"count", q->rejected}}), 1);
                 feedbackMtime_ = INT64_MIN;
                 feedbackPolled_ = -10;
             } else {
@@ -515,7 +503,7 @@ void Editor::feedback_share_tick() {
                 if (s.queueError != q.error().message || time_ - s.queueErrorAt > 120.0) {
                     s.queueError = q.error().message;
                     s.queueErrorAt = time_;
-                    notify("Feedback entries could not be queued for sharing yet: " + q.error().to_string(), 1);
+                    notify(toolui::Text("editor.feedback_share.say.feedbackEntriesCouldNotBe"_k, Json{{"error", q.error().to_string()}}), 1);
                 }
             }
         }
@@ -529,11 +517,8 @@ void Editor::feedback_share_tick() {
         for (const OutboxItem& it : s.waiting)
             if (s.notified.insert(it.key).second) ++fresh;
         if (fresh > 0 && !s.sendOpen) {
-            notify_action(
-                std::to_string(s.waiting.size()) +
-                    (s.waiting.size() == 1 ? " feedback entry waits" : " feedback entries wait") +
-                    " for your answer before anything is sent.",
-                "Review", [this] { open_send_window(); }, "share:notify");
+            notify_action(toolui::Text("editor.feedbackShare.say.waiting"_k, Json{{"count", s.waiting.size()}}),
+                          "editor.feedbackShare.button.review"_k, [this] { open_send_window(); }, "share:notify");
         }
     } else {
         s.waiting.clear();
@@ -643,11 +628,11 @@ void Editor::open_send_window() {
     s.mode = effective_share_mode(settings, projectDir_);  // this project's own choice, else the default
     s.sharingAvailable = !share_endpoint(env, settings).empty();
     if (!s.sharingAvailable) {
-        notify(share_unavailable_message(), 1);
+        notify(toolui::literal_text(share_unavailable_message()), 1);
         return;
     }
     if (s.mode == ShareMode::Never) {
-        notify("Sharing is off. Turn it on in File > Feedback Settings to send feedback.", 1);
+        notify("editor.feedback_share.say.sharingIsOffTurnIt"_k, 1);
         return;
     }
     if (s.mode == ShareMode::Unset) {  // a person decides first: the consent dialog, then the window
@@ -672,7 +657,7 @@ void Editor::build_send_window() {
     const std::string file = fs::join(projectDir_, engine_->project().feedbackFile);
     auto loaded = load_feedback(file);
     if (!loaded.ok()) {
-        notify(loaded.error().to_string(), 2);
+        notify(toolui::literal_text(loaded.error().to_string()), 2);
         return;
     }
     const EngineNames names = collect_engine_names(&engine_->commands());

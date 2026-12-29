@@ -74,7 +74,7 @@ void Editor::open_setup_window() {
 void Editor::request_setup(const SetupAction& action) {
     if (setupJob_.running()) {
         open_settings("setup");
-        notify("A setup is running: wait for it, or cancel it in Set Up This Computer.", 1);
+        notify("editor.setup.say.aSetupIsRunningWait"_k, 1);
         return;
     }
     setupPending_ = action;
@@ -100,7 +100,7 @@ void Editor::start_setup_install(const SetupAction& action, bool acceptLicenses)
     setupScrollToReport_ = true;
     open_settings("setup");  // the progress and the report are shown there
     if (!setupJob_.start(action.options(acceptLicenses), make_setup_context())) {
-        notify("A setup is already running.", 1);
+        notify("editor.setup.say.aSetupIsAlreadyRunning"_k, 1);
         return;
     }
     FA_INFO("editor", "setting up {}", setup_what(action.component, action.platforms));
@@ -123,7 +123,7 @@ void Editor::poll_setup() {
         news = true;
         const int level =
             done->ok ? (done->report.warnings.empty() ? 0 : 1) : (done->cancelled || done->licenseRequired ? 1 : 2);
-        notify(setup_summary(*done), level);
+        notify(toolui::literal_text(setup_summary(*done)), level);
         if (done->licenseRequired &&
             (done->options.component == "android" || find_vendor_sdk(done->options.component))) {
             // The install refused: the license was not accepted (it changed, or the status was stale). Ask again.
@@ -191,7 +191,7 @@ void Editor::settings_setup_page(SettingsForm& form) {
             }
             line_of(ui, "home", status.home);
             ButtonProps show;
-            show.name = literal_text(std::string("Show in ") + file_manager_name());
+            show.name = toolui::Text("editor.setup.say.showIn"_k, Json{{"fileManagerName", file_manager_name()}});
             show.enabled = d.setupHomeExists;
             show.reason = "editor.settings.setup.nothingInstalled"_k;
             show.tooltip = "editor.settings.setup.showTip"_k;
@@ -199,7 +199,7 @@ void Editor::settings_setup_page(SettingsForm& form) {
             own.direction = Direction::Row;
             ui.row("do", own);
             if (form.button("show", "setup:show-folder", show))
-                if (std::string why = open_in_file_manager(status.home); !why.empty()) notify(why, 1);
+                if (std::string why = open_in_file_manager(status.home); !why.empty()) notify(toolui::literal_text(why), 1);
             ui.close();
         }
         ui.close();
@@ -357,7 +357,7 @@ void Editor::settings_setup_page(SettingsForm& form) {
         copy.name = "editor.settings.setup.copy"_k;
         if (form.button("copy", "setup:copy-report", copy)) {
             ui.clipboard().set(setup_report_text(o));
-            notify("Setup report copied", 0);
+            notify("editor.setup.say.setupReportCopied"_k, 0);
         }
     }
 }
@@ -376,7 +376,7 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
     const float scale = std::max(ui.scale(), 0.01f);
 
     DialogProps props;
-    props.title = literal_text(licenseName + " license");
+    props.title = toolui::Text("editor.setup.say.license"_k, Json{{"licenseName", licenseName}});
     props.layout.width = std::clamp(ui.frame_size().width / scale - 40.0f, 200.0f, 780.0f);
     DialogButton accept;
     accept.key = "accept";
@@ -409,7 +409,7 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
             d.license.set_text(plain);
         }
         TextEditorProps view;
-        view.name = literal_text(licenseName + " license");
+        view.name = toolui::Text("editor.setup.say.license"_k, Json{{"licenseName", licenseName}});
         view.readOnly = view.wrap = true;
         view.lineNumbers = view.currentLine = view.monospace = view.find = view.tabIndents = false;
         view.layout.height = std::clamp(ui.frame_size().height / scale - 300.0f, 100.0f, 360.0f);
@@ -465,7 +465,7 @@ void Editor::run_setup_act() {
     if (answer > 0)
         start_setup_install(setupPending_, true);  // the user agreed: the only place acceptLicenses is true
     else
-        notify("Nothing was installed: the " + licenseName + " license was declined.", 1);
+        notify(toolui::Text("editor.setup.say.nothingWasInstalledTheLicense"_k, Json{{"licenseName", licenseName}}), 1);
     if (shell_) shell_->ui().invalidate();
     wake_in(0.0, "panels");
 }

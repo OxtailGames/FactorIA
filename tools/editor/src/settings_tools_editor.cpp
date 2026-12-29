@@ -6,6 +6,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 using namespace toolui;
 
 void Editor::ai_tool_test(const ai::ToolServer& server) {
@@ -64,14 +66,14 @@ bool Editor::save_tool_server_list(bool over) {
 bool Editor::save_unsaved_tool_servers() {
     if (!settings_) return true;
     if (pressed_by_agent()) {  // before what is typed is taken into the list
-        notify(std::string("Tool servers not saved. ") + kPersonSaves, 2);
+        notify("editor.settings.say.toolServersPersonOnly"_k, 2);
         return false;
     }
     if (apply_tool_typing(settings_->tools) && save_tool_server_list(false)) return true;
     const std::string& why = settings_->tools.pasteFailed         ? settings_->tools.pasteMessage
                              : settings_->tools.saveError.empty() ? settings_->tools.editError
                                                                   : settings_->tools.saveError;
-    notify("Tool servers not saved. " + why, 2);
+    notify(toolui::Text("editor.settings_tools.say.toolServersNotSaved"_k, Json{{"why", why}}), 2);
     return false;
 }
 

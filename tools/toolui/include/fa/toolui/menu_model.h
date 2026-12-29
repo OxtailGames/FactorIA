@@ -21,6 +21,8 @@ struct Item {
     std::string label;  // shown as it is: whoever builds the tree says it in the user's language
     // The stable id of the item among its siblings, which no language changes. "": `atName`, else the label.
     std::string key;
+    // Its English label while `label` is in another language: a search finds it by both.
+    std::string searchAlso;
     // Platform-neutral keyboard shortcut shown beside the label, e.g. "Mod+S" or "Ctrl+Shift+Z". In a menu "Ctrl" is
     // the main modifier, as "Mod" is: it reads "Cmd" on macOS and is the Command key of a native menu item.
     std::string shortcut;

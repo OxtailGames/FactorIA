@@ -228,7 +228,7 @@ void Editor::update_level_sections() {
     // Posed again after a step of the day, or a save or an edit that took the pose away.
     if (todUi_.active && (todUi_.dirtyPose || !todPreview_.posed())) {
         std::string err;
-        if (!tod_preview(todUi_.hour, &err)) notify(err, 1);
+        if (!tod_preview(todUi_.hour, &err)) notify(toolui::literal_text(err), 1);
     }
     if (!inSight || !shell_) return;
 

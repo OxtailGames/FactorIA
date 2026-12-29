@@ -24,6 +24,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 // Cell coordinates stay within +-2^20: a mouse far outside the map still gives a cell, never an overflow.
@@ -523,7 +525,7 @@ void Editor::tilemap_stroke_end() {
         const CommandResult res = engine_->commands().call("tilemap.copy", args);
         if (!res.ok || !res.result.is_object() || !res.result.contains("block")) {
             t.error = "tilemap.copy: " + command_error_text(res.error);
-            notify(t.error, 2);
+            notify(toolui::literal_text(t.error), 2);
             return;
         }
         const Json& b = res.result["block"];
@@ -545,7 +547,7 @@ void Editor::tilemap_stroke_end() {
         t.error = s.logic
                       ? "This stamp holds tiles, not logic values: copy a block of the logic layer, or switch to Tiles."
                       : "This stamp holds logic values, not tiles: copy a block of the tile layer, or switch to Logic.";
-        notify(t.error, 1);
+        notify(toolui::literal_text(t.error), 1);
         return;
     }
     const std::optional<TilemapCall> call = tilemap_stroke_call(s);
@@ -555,7 +557,7 @@ void Editor::tilemap_stroke_end() {
         edit_command("tilemap:stroke:" + std::to_string(uiFrame_), call->command, call->args, &error);
     if (!res.ok) {
         t.error = call->command + ": " + error;
-        notify(t.error, 2);
+        notify(toolui::literal_text(t.error), 2);
         return;
     }
     t.error.clear();

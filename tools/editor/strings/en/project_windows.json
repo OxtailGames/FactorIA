@@ -1,0 +1,26 @@
+{
+  "editor": {
+    "project_windows": {
+      "allow": {
+        "publish": "publish or upload builds",
+        "writeOutside": "write files outside the project"
+      },
+      "drawing": {
+        "asks": "{file} asks for more than an agent gets: allow it in the view's menu",
+        "leftOut": "{file}: {number} shapes left out (the limit)",
+        "still": "{file} is still working",
+        "stopped": "{file} stopped: {why}",
+        "untrusted": "This project is not trusted: its scene drawings do not run."
+      },
+      "say": {
+        "allow": "Allow",
+        "changedAsks": "{path} changed since you let it run, and it asks to: {list}. Until you allow it, it cannot.",
+        "notThere": "{path} is not there. The window comes back with the file.",
+        "startAgain": "Start again",
+        "stillWorking": "Still working...",
+        "stop": "Stop",
+        "wasChangedSinceItIs": "{path} was changed since: it is left as it is."
+      }
+    }
+  }
+}

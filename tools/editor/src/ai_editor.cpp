@@ -12,6 +12,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::uint64_t kPictureFile = 64u * 1024u * 1024u;  // no larger picture is read
@@ -98,14 +100,14 @@ AiPanelHost Editor::ai_panel_host() {
         const int at = chat_.index_of(id);
         if (at < 0) return;
         if (ai_chat_busy(id))
-            notify("The assistant is still working in this chat. Press Stop first, then close it.", 1);
+            notify("editor.ai.say.theAssistantIsStillWorking"_k, 1);
         else
             chat_.close(at);  // saves it first: it stays in History
     };
     host.history = [this] { return chat_.history(); };
     host.chatBusy = [this](const std::string& id) { return ai_chat_busy(id); };
     host.reopenChat = [this](const std::string& id) {
-        if (!chat_.reopen(id)) notify("Cannot open that chat: its file is missing or damaged.", 2);
+        if (!chat_.reopen(id)) notify("editor.ai.say.cannotOpenThatChatIts"_k, 2);
     };
     host.eraseChat = [this](const std::string& id) {
         if (!ai_chat_busy(id)) chat_.erase(id);
@@ -167,7 +169,7 @@ AiPanelHost Editor::ai_panel_host() {
                 error = reveal_in_file_manager(fs::path_to_utf8(link.file));
             }
         }
-        if (!error.empty()) notify(error, 2);
+        if (!error.empty()) notify(toolui::literal_text(error), 2);
     };
     host.fullPicture = [this](const std::string& path) { return ai_picture(path, true); };
 

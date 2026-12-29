@@ -751,7 +751,7 @@ void Editor::at_section_S3(AtScript& at) {
             at_check(in.find("played with play.auto, not one the user played") != std::string::npos,
                      "with none of your own, the bot's session is attached and the text says whose play it was");
             at_check(in.find("fake bot problem") != std::string::npos, "...with its problems");
-            at_check(!toasts_.empty() && toasts_.back().text.find("no play session of your own") != std::string::npos,
+            at_check(!toasts_.empty() && english(toasts_.back().text).find("no play session of your own") != std::string::npos,
                      "...and a toast says so");
             chat_.current().input.clear();
             std::error_code ec;
@@ -807,7 +807,7 @@ void Editor::at_section_S3(AtScript& at) {
                 at_check(r && !r->ended.empty(), "...with how the run ended (" + (r ? r->ended : std::string()) + ")");
                 at_check(at_shown("rep:ended"), "...and its report is open");
                 at_check(std::any_of(toasts_.begin(), toasts_.end(),
-                                     [](const Toast& t) { return t.text.find("The AI played") == 0; }),
+                                     [this](const Toast& t) { return english(t.text).find("The AI played") == 0; }),
                          "...and a toast says how it went");
             } else {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the run's error path was "
@@ -963,7 +963,7 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(std::any_of(toasts_.begin(), toasts_.end(),
                                  [&](const Toast& t) {
                                      return t.actionId == "review:open-announced" &&
-                                            t.text.find(rv->sheet) != std::string::npos;
+                                            english(t.text).find(rv->sheet) != std::string::npos;
                                  }),
                      "...a toast offers to open " + rv->sheet + " in the review sheets view");
         });
@@ -1271,8 +1271,8 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(std::any_of(toasts_.begin(), toasts_.end(),
                                  [&](const Toast& t) {
                                      return t.actionId == "review:open-announced" &&
-                                            t.text.find(rv->candSheet) != std::string::npos &&
-                                            t.text.find("assets/at_review/gem.png") != std::string::npos;
+                                            english(t.text).find(rv->candSheet) != std::string::npos &&
+                                            english(t.text).find("assets/at_review/gem.png") != std::string::npos;
                                  }),
                      "...a toast offers the sheet of candidates and names the slot");
         });

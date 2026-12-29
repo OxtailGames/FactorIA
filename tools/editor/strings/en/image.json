@@ -255,6 +255,17 @@
       },
       "save": "Save",
       "saveTip": "Save the document and bake its PNG (Ctrl+S).",
+      "say": {
+        "arrivedNone": "{what} for {doc} arrived, but no image is open now: nothing was added. Open {doc} and ask again.",
+        "arrivedOther": "{what} for {doc} arrived, but {open} is open now: nothing was added. Open {doc} and ask again.",
+        "cannotOpenInTheImage": "Cannot open {rel} in the Image panel: {error}",
+        "couldNotTheImageEdit": "Could not {forward} the image edit: {error}",
+        "imageCreate": "image.create: {why}",
+        "ms": "{lastCompositeMs} ms",
+        "stopTheGameBeforeSaving": "Stop the game before saving the image.",
+        "thatImageEditIsNo": "That image edit is no longer remembered.",
+        "unnamed": "(unnamed)"
+      },
       "selection": {
         "add": "Add",
         "all": "All",

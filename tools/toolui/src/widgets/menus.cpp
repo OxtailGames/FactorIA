@@ -94,7 +94,9 @@ int typed_item(const Level& level, std::string_view wanted, int from, bool again
     for (int n = 0; n < count; ++n) {
         const int i = (start + n) % count;
         const Item& item = (*level.items)[std::size_t(i)];
-        if (selectable(item) && fold_for_search(item.label).starts_with(wanted)) return i;
+        if (selectable(item) && (fold_for_search(item.label).starts_with(wanted) ||
+                                  (!item.searchAlso.empty() && fold_for_search(item.searchAlso).starts_with(wanted))))
+            return i;
     }
     return -1;
 }

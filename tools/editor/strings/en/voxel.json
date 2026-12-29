@@ -56,6 +56,13 @@
       "removeLayerTip": "Removes the selected layer from every frame (Undo brings it back).",
       "roughness": "Roughness",
       "roughnessTip": "0 = a mirror, 1 = fully rough.",
+      "say": {
+        "assetsVoxelsTreeVoxelJson": "assets/voxels/tree.voxel.json",
+        "cannotOpenInTheVoxel": "Cannot open {rel} in the Voxel panel: {error}",
+        "couldNotTheVoxelEdit": "Could not {forward} the voxel edit: {error}",
+        "thatVoxelEditIsNo": "That voxel edit is no longer usable.",
+        "thisStepCannotBeAgain": "This step cannot be {forward} again."
+      },
       "showPreview": "Show the model in the viewport",
       "showPreviewTip": "Draws the visible layers of the shown frame over the scene, at the world origin (pivot and voxel size applied). Not part of the scene: nothing is saved.",
       "size": "{x} x {y} x {z} cells, voxelSize {size}, pivot ({px}, {py}, {pz}), {layers} layers, {frames} frames",

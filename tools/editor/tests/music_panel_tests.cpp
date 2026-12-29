@@ -71,7 +71,7 @@ struct Window {
         host.files = &files;
         host.filesRevision = 1;
         host.open = [this](const std::string& rel) { open(rel); };
-        host.notify = [](const std::string&, int) {};
+        host.notify = [](const toolui::Text&, int) {};
         host.save = [this] { ++saved; };
         host.edited = [this](const fa::editor::MusicEditOutcome& out) {
             if (out.ok && out.step > 0) ++edits;

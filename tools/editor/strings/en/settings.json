@@ -271,6 +271,7 @@
           "vhsWobble": "render.screen.vhs.wobble, 0 to 1. The horizontal jitter of the lines."
         },
         "interface": {
+          "language": "The language of the editor's menus, panels and messages: the system's, or one the editor has.",
           "logLines": "How many lines of the log are kept in memory, 1000 to 2000000.",
           "logMemory": "The most memory the log history takes, 4 to 1024 MB.",
           "motion": "Nothing slides or fades in the interface. The system's own setting counts too.",
@@ -544,6 +545,8 @@
         "repeatTip": "The same password again.",
         "title": "Create keystore"
       },
+      "languagePseudo": "Pseudo-language (to check layouts)",
+      "languageSystem": "As the system ({language})",
       "memory": {
         "add": "Add",
         "addText": "Something to remember",
@@ -871,6 +874,7 @@
           "vhsWobble": "Wobble"
         },
         "interface": {
+          "language": "Language",
           "logLines": "Log history (lines)",
           "logMemory": "Log history (MB)",
           "motion": "Reduce motion",
@@ -998,6 +1002,15 @@
         "stopTip": "Stops the Claude Code command that is running. What it already installed stays.",
         "thirdParty": "It is a third-party plugin: its hooks run on this computer whenever Claude Code runs for you."
       },
+      "say": {
+        "graphicsSettingsSaved": "Graphics settings saved.",
+        "limitsNotSaved": "The spending limits were not saved. {error}",
+        "rolesDefaults": "These roles are now your defaults: new projects start from them.",
+        "rolesNotSavedReplaceAsk": "The AI roles were not saved. Saving would replace the AI settings file that came with this project: answer the question in Settings, then save.",
+        "rolesSaved": "AI roles saved. The next message uses them.",
+        "routesSaved": "The routes and sites were saved, the spending limits were not. {error}",
+        "toolServersPersonOnly": "Tool servers not saved. Only you can save the tool servers: they are programs that are run. An agent cannot."
+      },
       "search": "Search settings",
       "setup": {
         "accept": "I accept",
@@ -1029,7 +1042,6 @@
       "themeLight": "Light",
       "themeNote": "The panels that are not redrawn yet stay dark.",
       "themeSystem": "As the system",
-      "title": "Settings",
       "tools": {
         "add": "Add server",
         "addHeader": "Add header",

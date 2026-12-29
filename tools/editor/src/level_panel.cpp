@@ -335,7 +335,7 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
     toolui::TextFieldProps path;
     path.name = "editor.level.path"_k;
     path.value = u.path;
-    path.placeholder = literal_text("assets/levels/hall.level.json");
+    path.placeholder = toolui::Text("editor.level.say.assetsLevelsHallLevelJson"_k);
     path.reportsEdits = false;
     path.layout.grow = 1.0f;
     path.layout.minWidth = 0.0f;

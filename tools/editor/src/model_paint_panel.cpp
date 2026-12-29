@@ -14,6 +14,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 // The points of a circle of `radius` metres around `centre`, in the plane that faces `normal`, as screen points.
@@ -88,10 +90,10 @@ void Editor::model_paint_outcome(const ModelPaintOutcome& out) {
     if (out.later) return;  // its command runs on the tool's thread: take_outcome() gives the result
     if (!out.ok) {
         if (modeler_.paint) modeler_.paint->say(out.error);
-        notify(out.error, 2);
+        notify(toolui::literal_text(out.error), 2);
         return;
     }
-    for (const std::string& w : out.warnings) notify(w, 1);
+    for (const std::string& w : out.warnings) notify(toolui::literal_text(w), 1);
     model_paint_reload(out.files);
     if (out.step > 0) {
         // (`scene`: painted in the viewport, so undoing it does not open the model in the Model panel)
@@ -135,11 +137,11 @@ void Editor::model_paint_apply_undo(const Json& entry, bool forward) {
     ModelerUi& u = modeler_;
     const int id = entry["$modelpaint"].value("step", 0);
     if (!u.paint || !u.paint->has_step(id)) {
-        notify("That paint edit is no longer remembered.", 1);
+        notify("editor.model_paint.say.thatPaintEditIsNo"_k, 1);
         return;
     }
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before undoing a paint edit.", 1);
+        notify("editor.model_paint.say.stopTheGameBeforeUndoing"_k, 1);
         (forward ? redo_ : undo_).push_back(entry);
         return;
     }
@@ -148,10 +150,10 @@ void Editor::model_paint_apply_undo(const Json& entry, bool forward) {
     if (!fromScene && !doc.empty() && (!u.model || doc != u.model->path())) open_model_document(doc);
     const ModelPaintOutcome out = u.paint->apply_step(id, forward);
     if (!out.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the paint edit: " + out.error, 2);
+        notify(toolui::Text("editor.model_paint.say.couldNotThePaintEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", out.error}}), 2);
         return;
     }
-    for (const std::string& w : out.warnings) notify(w, 1);
+    for (const std::string& w : out.warnings) notify(toolui::literal_text(w), 1);
     model_paint_reload(out.files);
     (forward ? undo_ : redo_).push_back(entry);
     project_files_changed();

@@ -105,6 +105,13 @@
       "replace": "Replace the rows",
       "resetView": "Reset view",
       "resetViewTip": "Clears the filters and the sort (the file is not changed).",
+      "say": {
+        "cannotOpenInTheTable": "Cannot open {rel} in the Table panel: {loadError}",
+        "cannotOpenInTheTable2": "Cannot open {path} in the Table panel: {loadError}",
+        "couldNotTheTableEdit": "Could not {forward} the table edit: the Used by scan is still reading the project's files. Try again in a moment.",
+        "couldNotTheTableEdit2": "Could not {forward} the table edit: {error}",
+        "wasNotChanged": "{path} was not changed. {error}"
+      },
       "scanFailed": "The project could not be scanned.",
       "scanning": "Scanning the project...",
       "searchFiles": "search the files",

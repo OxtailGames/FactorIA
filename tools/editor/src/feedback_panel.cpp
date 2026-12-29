@@ -85,7 +85,7 @@ std::string status_reason_text(const Json& en) {
 
 std::vector<toolui::DropOption> options_of(const std::vector<std::string>& items, bool withAny) {
     std::vector<toolui::DropOption> out;
-    if (withAny) out.push_back({"any", literal_text("any")});
+    if (withAny) out.push_back({"any", toolui::Text("editor.feedback.say.any"_k)});
     for (const std::string& item : items) out.push_back({item, literal_text(item)});
     return out;
 }
@@ -216,7 +216,7 @@ void Editor::declare_feedback_tab() {
                        : share_.mode == ShareMode::Never ? "never"
                                                          : "not chosen yet";
     mark("fb:sharing", "sharing");
-    panel_note(ui, "sharing", literal_text(std::string("sharing: ") + mode + " (File > Feedback Settings)"), false,
+    panel_note(ui, "sharing", toolui::Text("editor.feedback.say.sharingFileFeedbackSettings"_k, Json{{"mode", mode}}), false,
                true);
     ui.close();
     if (!feedbackError_.empty()) panel_note(ui, "error", literal_text(feedbackError_), true);
@@ -314,7 +314,7 @@ void Editor::declare_feedback_tab() {
         if (toolui::button(ui, "create", create).clicked) {
             const ShareWaitCap shortWait(
                 ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
-            if (auto r = create_feedback_file(path, projectName_); !r) notify(feedback_busy_text(r.error()), 2);
+            if (auto r = create_feedback_file(path, projectName_); !r) notify(toolui::literal_text(feedback_busy_text(r.error())), 2);
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
             wake_in(0.0, "panels");
@@ -629,10 +629,9 @@ void Editor::declare_feedback_actions(const Json& en, const std::string& path) {
             const ShareWaitCap shortWait(
                 ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
             if (auto r = update_feedback_file(path, id, chosen.value, ""); !r) {
-                notify(feedback_busy_text(r.error()), 2);
+                notify(toolui::literal_text(feedback_busy_text(r.error())), 2);
             } else if (chosen.value != "open") {
-                notify(id + " is " + chosen.value + ": it moves to the archive next to " +
-                           engine_->project().feedbackFile + ".",
+                notify(toolui::Text("editor.feedback.say.isItMovesToThe"_k, Json{{"id", id}, {"value", chosen.value}, {"feedbackFile", engine_->project().feedbackFile}}),
                        0);
             }
             feedback_reload_soon();
@@ -646,7 +645,7 @@ void Editor::declare_feedback_actions(const Json& en, const std::string& path) {
     helpNodes_.push_back({"fb:copy", ui.child_id("copy")});
     if (toolui::button(ui, "copy", copy).clicked) {
         ui.clipboard().set(en.dump(2));
-        notify("Copied " + id + " to the clipboard.", 0);
+        notify(toolui::Text("editor.feedback.say.copiedToTheClipboard"_k, Json{{"id", id}}), 0);
     }
 
     std::string whyNot;
@@ -794,8 +793,7 @@ void Editor::declare_feedback_dialogs() {
         const bool ready = !sanitize_status_reason(fbAsk_.reason).empty() && chars <= kFeedbackReasonMax;
         toolui::DialogProps props;
         props.title = "editor.fb.rejectTitle"_k;
-        props.message = literal_text(
-            id + ": why is this not a gap in the engine? The reason stays with the entry and shows in the table.");
+        props.message = toolui::Text("editor.feedback.say.whyIsThisNotA"_k, Json{{"id", id}});
         toolui::DialogButton ok{"ok", "editor.fb.reject"_k, true};
         ok.enabled = ready;
         ok.reason = "editor.fb.needReason"_k;
@@ -814,7 +812,7 @@ void Editor::declare_feedback_dialogs() {
             wake_in(0.0, "panels");  // the count and the button follow
         }
         panel_note(ui, "count",
-                   literal_text(std::to_string(chars) + " / " + std::to_string(kFeedbackReasonMax) + " characters"),
+                   toolui::Text("editor.feedback.say.characters"_k, Json{{"chars", chars}, {"kFeedbackReasonMax", kFeedbackReasonMax}}),
                    chars > kFeedbackReasonMax, false);
         if (!fbAsk_.error.empty()) panel_note(ui, "error", literal_text(fbAsk_.error), true);
         mark("fb:reason:ok", dialog + "/buttons/ok");
@@ -827,7 +825,7 @@ void Editor::declare_feedback_dialogs() {
                 fbAsk_.error = feedback_busy_text(r.error());
             } else {
                 fbAsk_.open = false;
-                notify(id + " is rejected: it moves to the archive next to " + engine_->project().feedbackFile + ".",
+                notify(toolui::Text("editor.feedback.say.isRejectedItMovesTo"_k, Json{{"id", id}, {"feedbackFile", engine_->project().feedbackFile}}),
                        0);
                 feedback_reload_soon();
             }
@@ -843,12 +841,7 @@ void Editor::declare_feedback_dialogs() {
         const Json* en = feedback_entry(id);
         toolui::DialogProps props;
         props.title = "editor.fb.deleteTitle"_k;
-        props.message = literal_text("Delete " + id + " \"" +
-                                     shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle) +
-                                     "\" for good? It is removed from " + engine_->project().feedbackFile +
-                                     " and its archive; that cannot be undone. Its id is not used again, and what was "
-                                     "already sent to the engine "
-                                     "developers stays with them.");
+        props.message = toolui::Text("editor.feedback.say.deleteForGoodItIs"_k, Json{{"id", id}, {"kShownTitle", shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle)}, {"feedbackFile", engine_->project().feedbackFile}});
         toolui::DialogButton ok{"ok", "editor.fb.delete"_k};
         ok.danger = true;
         props.buttons = {ok, {"cancel", "editor.fb.cancel"_k, false, true}};
@@ -869,7 +862,7 @@ void Editor::declare_feedback_dialogs() {
                 fbAsk_.open = false;
                 if (fbSelected_ == id) fbSelected_.clear();
                 if (fbView_->alone == id) fbView_->alone.clear();
-                notify("Deleted " + id + ".", 0);
+                notify(toolui::Text("editor.feedback.say.deleted"_k, Json{{"id", id}}), 0);
                 feedback_reload_soon();
             }
             wake_in(0.0, "panels");

@@ -28,8 +28,11 @@ const toolui::Text& BarText::scene(std::string_view shown, std::string_view edit
         scene_.b = edited;
         scene_.flag = unsaved;
         const char* const mark = unsaved ? " *" : "";
-        scene_.text =
-            toolui::Text::kept(shown == edited ? scene_.a + mark : scene_.a + "  (editing " + scene_.b + mark + ")");
+        if (shown == edited)
+            scene_.text = toolui::Text::kept(scene_.a + mark);
+        else
+            scene_.text = toolui::Text("editor.bar.sceneWhileEditing"_k,
+                                       Json{{"shown", scene_.a}, {"edited", scene_.b + mark}});
     }
     return scene_.text;
 }
@@ -41,15 +44,19 @@ const toolui::Text& BarText::fps(float fps) {
 }
 
 const toolui::Text& BarText::entities(std::size_t count) {
-    char buf[64];
-    std::snprintf(buf, sizeof buf, "%zu entities", count);
-    return said(entities_, buf);
+    if (count != entityCount_) {
+        entityCount_ = count;
+        entities_ = toolui::Text("editor.bar.entities"_k, Json{{"count", count}});
+    }
+    return entities_;
 }
 
 const toolui::Text& BarText::errors(int count) {
-    char buf[64];
-    std::snprintf(buf, sizeof buf, "%d script error%s", count, count == 1 ? "" : "s");
-    return said(errors_, buf);
+    if (count != errorCount_) {
+        errorCount_ = count;
+        errors_ = toolui::Text("editor.bar.errors"_k, Json{{"count", count}});
+    }
+    return errors_;
 }
 
 const toolui::Text& BarText::view(int width, int height, float scale) {

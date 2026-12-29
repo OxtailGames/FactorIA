@@ -52,7 +52,7 @@ struct ParticleHost {
     std::function<void()> create;
     std::function<void()> reload;
     std::function<void(const ParticleEditOutcome&)> edited;  // after an edit: the undo step, or why it was refused
-    std::function<void(const std::string& text, int level)> notify;
+    std::function<void(const toolui::Text& text, int level)> notify;
     std::function<std::string()> firstSound;  // an audio file of the project, "": none
     std::function<std::span<const toolui::DropOption>(const std::string& type, bool looked, std::uint64_t& revision)>
         assets;

@@ -1,0 +1,17 @@
+{
+  "editor": {
+    "hierarchy": {
+      "say": {
+        "couldNotAttachIt": "Could not attach it: {err}",
+        "couldNotChangeActive": "Could not change Active: {err}",
+        "couldNotCreateTheEntity": "Could not create the entity: {err}",
+        "couldNotDeleteTheEntity": "Could not delete the entity: {failure}",
+        "couldNotMoveTheEntity": "Could not move the entity: {err}",
+        "couldNotMoveTop": "Could not move '{id}' to the top level: {error}",
+        "couldNotMoveUnder": "Could not move '{id}' under '{parent}': {error}",
+        "couldNotRename": "Could not rename: {err}",
+        "thisEditCannotBeUndone": "This edit cannot be undone: {name} made something Undo cannot restore (for example a prefab nested more than 64 levels). Save the scene before editing on, or reload it to revert."
+      }
+    }
+  }
+}

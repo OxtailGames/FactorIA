@@ -11,6 +11,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 constexpr float kCanvasHitPx = 8.0f;
 constexpr float kCanvasNear = 0.05f;
@@ -150,7 +152,7 @@ bool Editor::canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
                                                {"fields", Json::object({{"size", Json::array({next.x, next.y})}})}}),
                                  &err);
                 if (!res.ok) {
-                    notify("Could not resize the canvas: " + err, 2);
+                    notify(toolui::Text("editor.viewport_canvas.say.couldNotResizeTheCanvas"_k, Json{{"err", err}}), 2);
                     d.active = false;
                 } else {
                     d.last = next;

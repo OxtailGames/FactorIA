@@ -178,6 +178,25 @@
       "types_differ": "{from} does not go into {to}.",
       "unlinked_reads": "Unlinked, it reads {value}.",
       "unsaved": "unsaved"
+    },
+    "material_graph": {
+      "say": {
+        "cannotAddToTheCamera": "Cannot add {material} to the camera: {err}",
+        "cannotNameANewGraph": "Cannot name a new graph material: assets/materials already holds a thousand of them.",
+        "cannotOpenInTheGraph": "Cannot open {rel} in the Graph panel: {error}",
+        "cannotReadAgain": "Cannot read {path} again: {error}",
+        "cannotSaveTheGraph": "Cannot save the graph: {error}",
+        "couldNotTheGraphEdit": "Could not {forward} the graph edit: {status}",
+        "thatGraphEditIsNo": "That graph edit is no longer remembered.",
+        "theCameraAlreadyRuns": "The camera '{camera}' already runs {material}.",
+        "theSceneHasNoActive": "The scene has no active camera to try the pass on. Add a Camera entity (Hierarchy panel) first."
+      }
+    },
+    "materialGraph": {
+      "say": {
+        "saved": "Saved {path}",
+        "savedUnchanged": "Saved {path} (nothing changed)"
+      }
     }
   }
 }

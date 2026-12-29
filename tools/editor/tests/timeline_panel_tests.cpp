@@ -101,7 +101,7 @@ struct Window {
         host.liveValue = [](const std::string&, const std::string&, const std::string&) -> std::optional<Json> {
             return std::nullopt;
         };
-        host.notify = [](const std::string&, int) {};
+        host.notify = [](const toolui::Text&, int) {};
     }
     ~Window() {
         std::error_code ec;

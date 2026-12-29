@@ -3,6 +3,12 @@
     "panel": {
       "worldMap": "World map"
     },
+    "world_map": {
+      "say": {
+        "thatWorldMapStrokeCannot": "That World Map stroke cannot be {forward}: its map is not open any more or its history was dropped.",
+        "theWorldMapHasNo": "The World Map has no stroke to {forward}."
+      }
+    },
     "worldmap": {
       "about": "Paint the elevation, the rainfall and a sculpt layer of a world map; the terrain follows",
       "amount": "Amount",
@@ -55,7 +61,6 @@
       "noMap": "No map is open. Open one, or make a new one.",
       "noMaps": "No *.worldmap.json in the project.",
       "noTerrain": "No entity has a Terrain3D. terrain.create makes one.",
-      "none": "(none)",
       "open": "Open",
       "openTip": "Load the map and its pictures. Nothing is built into the terrain until Build.",
       "paint": "Paint in the viewport",
@@ -84,7 +89,6 @@
       "samples": "{samples} x {samples} samples, {width} x {depth} m, height scale {scale} m",
       "save": "Save",
       "saveTip": "Write the painted pictures that changed and the document. The terrain's own heights are saved with the scene.",
-      "saved": "Nothing to save.",
       "sculpt": "Sculpt",
       "sculptTip": "Sculpt in metres on top of the generated terrain: repainting the elevation keeps it.",
       "set": "Set",

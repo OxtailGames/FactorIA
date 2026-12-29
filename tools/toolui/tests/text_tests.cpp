@@ -86,7 +86,9 @@ TEST_CASE("toolui texts: a table with a key that exists changes nothing") {
     CHECK_FALSE(again);
     CHECK_FALSE(strings.has("app.other"));
     CHECK(strings.resolve("app.title"_k) == "Models");
-    CHECK_FALSE(strings.add("de", {{"a", "b"}}, "de.json"));
+    CHECK_FALSE(strings.add("not a language", {{"a", "b"}}, "bad.json"));
+    // Another language is one more table: no code names the languages there are.
+    CHECK(strings.add("de", {{"a", "b"}}, "de.json"));
 }
 
 TEST_CASE("toolui texts: Spanish has every English key") {

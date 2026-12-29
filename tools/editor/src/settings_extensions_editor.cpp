@@ -210,7 +210,7 @@ bool Editor::ai_extensions_edited(const AiSettingsDraft::ExtensionsDraft& x) {
 // changed it. The person alone: what it writes are programs that the next run starts.
 bool Editor::save_ai_extensions(bool over) {
     if (pressed_by_agent()) {
-        notify("Only you can save the extensions.", 2);
+        notify("editor.settings_extensions.say.onlyYouCanSaveThe"_k, 2);
         return false;
     }
     AiSettingsDraft& d = aiSettings_;
@@ -274,7 +274,7 @@ bool Editor::save_ai_extensions(bool over) {
     }
     ai_settings_load(ai_user_config(), AiDraftKeep::Typed);  // the other pages keep what they had typed
     ai_extensions_load(ai_user_config());
-    notify("Extensions and token savers saved. The next message to the AI uses them.");
+    notify("editor.settings_extensions.say.extensionsAndTokenSaversSaved"_k);
     if (!aiDetecting_.load()) ai_refresh_providers();
     return true;
 }

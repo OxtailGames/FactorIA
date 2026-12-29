@@ -28,6 +28,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 std::uint64_t number_of(const Json& r, const char* key) {
@@ -165,7 +167,7 @@ bool Editor::foliage_stroke_flush(bool final) {
         if (!res.ok) {
             t.failed = true;
             const std::string text = call.command + ": " + command_error_text(res.error);
-            if (text != t.error) notify(text, 2);
+            if (text != t.error) notify(toolui::literal_text(text), 2);
             t.error = text;
             return false;
         }
@@ -194,8 +196,8 @@ bool Editor::foliage_stroke_flush(bool final) {
             redo_.clear();
             mark_dirty();
             notify(r.contains("historyReset") && r["historyReset"].is_string()
-                       ? r["historyReset"].get<std::string>()
-                       : std::string("The foliage stroke changed the instances file and cannot be undone."),
+                       ? toolui::literal_text(r["historyReset"].get<std::string>())
+                       : toolui::Text("editor.foliage.say.strokeCannotUndo"_k),
                    1);
         }
     }
@@ -233,7 +235,7 @@ void Editor::foliage_stroke_cancel() {
     const CommandResult res = engine_->commands().call("foliage.undo", args);
     after_command("foliage.undo", args, res);
     if (!res.ok) {
-        notify("foliage.undo: " + command_error_text(res.error), 2);
+        notify(toolui::Text("editor.foliage.say.foliageUndo"_k, Json{{"error", command_error_text(res.error)}}), 2);
         return;
     }
     if (res.result.is_object() && res.result.contains("instances") && res.result["instances"].is_number_integer()) {

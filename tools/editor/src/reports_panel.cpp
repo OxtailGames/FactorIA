@@ -267,7 +267,7 @@ bool ReportsPanel::poll(const ReportsHost& host) {
             sessionRows_ = std::move(got.rows);
             sessionList_.set(std::move(got.shown));
         } else if (host.notify) {  // the rows it had stay
-            host.notify("The play sessions could not be read: " + got.error + ". Press Refresh to try again.", 2);
+            host.notify(toolui::Text("editor.reports.say.thePlaySessionsCouldNot"_k, Json{{"error", got.error}}), 2);
         }
         if (!picked_.empty() && !sessionList_.index_of(picked_)) pick("");
         if (picked_.empty() && !sessionRows_.empty()) pick(sessionRows_.front().name);
@@ -283,7 +283,7 @@ bool ReportsPanel::poll(const ReportsHost& host) {
     if (deleteJob_.ready()) {
         const Deleted got = deleteJob_.take();
         if (!got.error.empty()) {
-            if (host.notify) host.notify(got.error, 2);
+            if (host.notify) host.notify(toolui::literal_text(got.error), 2);
         } else {
             if (pinned_ && pinned_->name == got.name) pinned_.reset();
             if (picked_ == got.name) {  // the one that stood after it takes its place
@@ -657,7 +657,7 @@ void ReportsPanel::declare_actions(Ui& ui, const ReportsHost& host, const Sessio
         if (toolui::button(ui, "replay", button_props("editor.reports.replay"_k, "editor.reports.replayTip"_k))
                 .clicked) {
             ui.clipboard().set(r.replay);
-            if (host.notify) host.notify(ui.strings().resolve("editor.reports.copied"_k), 0);
+            if (host.notify) host.notify(toolui::literal_text(ui.strings().resolve("editor.reports.copied"_k)), 0);
         }
     }
     if (pinned_) {

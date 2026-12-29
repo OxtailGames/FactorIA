@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "settings_platform": {
+      "say": {
+        "codeFromVersion": "0 = desde la versión ({version}): {code}",
+        "keyPassword": "Contraseña de la clave",
+        "keystorePassword": "Contraseña del almacén de claves",
+        "versionWouldGive": "La versión {version} del juego daría {code}"
+      }
+    }
+  }
+}

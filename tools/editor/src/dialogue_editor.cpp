@@ -16,6 +16,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::size_t kMaxDialogueFile = 2u * 1024u * 1024u;  // dialogue.restore refuses a longer text
@@ -64,7 +66,7 @@ void Editor::dialogue_request_open(const std::string& rel) {
         u.askReload = false;
         return;
     }
-    if (!dialogue_load(path)) notify("Cannot open " + path + " in the Dialogue panel: " + u.error, 2);
+    if (!dialogue_load(path)) notify(toolui::Text("editor.dialogue.say.cannotOpenInTheDialogue"_k, Json{{"path", path}, {"error", u.error}}), 2);
 }
 
 bool Editor::dialogue_load(const std::string& rel) {
@@ -147,7 +149,7 @@ void Editor::dialogue_answer(const std::string& answer) {
         return;
     }
     const std::string next = u.pendingPath;
-    if (!dialogue_load(next)) notify("Cannot open " + next + ": " + u.error, 2);
+    if (!dialogue_load(next)) notify(toolui::Text("editor.dialogue.say.cannotOpen"_k, Json{{"next", next}, {"error", u.error}}), 2);
 }
 
 // ----------------------------------------------------------------------------------------------------------- edits --
@@ -201,7 +203,7 @@ bool Editor::dialogue_save(bool writeIds) {
     const std::string raw = m.raw_for_save();
     if (raw.size() > kMaxDialogueFile) {
         u.error = "The file is longer than 2 MiB: dialogue.restore cannot write it. Split it into two dialogues.";
-        notify(u.error, 2);
+        notify(toolui::literal_text(u.error), 2);
         return false;
     }
     std::vector<ModelCall> calls;
@@ -229,7 +231,7 @@ bool Editor::dialogue_save(bool writeIds) {
         project_files_changed();
     }
     if (!ok) {
-        notify("Could not save " + m.path() + ": " + err, 2);
+        notify(toolui::Text("editor.dialogue.say.couldNotSave"_k, Json{{"path", m.path()}, {"err", err}}), 2);
         return false;
     }
     u.checkedAt = time_;
@@ -290,8 +292,7 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$dialogue"];
     const CommandResult r = engine_->commands().call("dialogue.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the dialogue edit: " + command_error_text(r.error),
+        notify(toolui::Text("editor.dialogue.say.couldNotTheDialogueEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }
@@ -312,8 +313,7 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
         if (!u.model.is_open() || !u.model.dirty())
             dialogue_load(path);
         else
-            notify(std::string(forward ? "Redid" : "Undid") + " a change of " + path +
-                   " (the open file has edits, so it was not switched).");
+            notify(toolui::Text(forward ? toolui::TextKey("editor.dialogue.say.redidChange"_k) : toolui::TextKey("editor.dialogue.say.undidChange"_k), Json{{"path", path}}));
     }
     wake_in(0.0, "dialogue");
     project_files_changed();
@@ -331,7 +331,7 @@ void Editor::dialogue_play_voice(const std::string& path) {
     if (!engine_) return;
     if (u.voice != 0) engine_->audio().stop(u.voice);
     u.voice = path.empty() ? 0 : engine_->audio().play(path);
-    if (!path.empty() && u.voice == 0) notify("Could not play " + path + ".", 1);
+    if (!path.empty() && u.voice == 0) notify(toolui::Text("editor.dialogue.say.couldNotPlay"_k, Json{{"path", path}}), 1);
 }
 
 DialoguePanelHost Editor::dialogue_host() {

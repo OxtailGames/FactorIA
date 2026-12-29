@@ -304,6 +304,17 @@
       "view_tip": "Drag to orbit, wheel to zoom. Back faces are dark red: a model that shows red from outside has flipped triangles.",
       "view_top": "Top",
       "wire": "Wire"
+    },
+    "modeler": {
+      "say": {
+        "cannotOpenInTheModel": "Cannot open {rel} in the Model panel: {error}",
+        "couldNotTheModelEdit": "Could not {forward} the model edit: {status}",
+        "saveOfFailed": "Save of {commandDoc} failed: {value}",
+        "stopTheGameBeforeBaking": "Stop the game before baking the model.",
+        "thatModelEditIsNo": "That model edit is no longer remembered.",
+        "theModelChangedWhileIt": "The model changed while it was being saved: save again to bake the change.",
+        "theModelIsStillBeing": "The model is still being written or checked: save again when that is done."
+      }
     }
   }
 }

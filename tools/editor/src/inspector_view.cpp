@@ -98,7 +98,7 @@ struct Pass {
             ui.text("count", literal_text(multi_selection_title(model.ids().size())),
                     toolui::TextLook{.font = toolui::FontStep::Strong, .bold = true});
             host.named("insp:title", ui.child_id("count"), true);
-            ui.text("primary", literal_text("primary: " + tree_label(h.name, h.id)), kNote);
+            ui.text("primary", toolui::Text("editor.inspector.say.primary"_k, Json{{"id", tree_label(h.name, h.id)}}), kNote);
         }
         const auto edit = [&](const char* field, Json value, bool done) {
             InspectorChange change;
@@ -165,7 +165,7 @@ struct Pass {
             toolui::label(ui, "id", id);
             if (!h.parent.empty()) {
                 toolui::LabelProps parent;
-                parent.text = literal_text("child of " + h.parent);
+                parent.text = toolui::Text("editor.inspector.say.childOf"_k, Json{{"parent", h.parent}});
                 parent.link = true;
                 parent.dim = true;
                 parent.font = toolui::FontStep::Small;
@@ -432,12 +432,9 @@ struct Pass {
                          !context.playing, "editor.inspector.applyWhilePlaying"_k));
             }
             if (controlled == "plain")
-                menu.items.push_back(item("plain", toolui::Text::localized(Json{{"en", "Show the plain fields"},
-                                                                                {"es", "Ver los campos normales"}})));
+                menu.items.push_back(item("plain", toolui::Text("editor.inspector.menu.showPlain"_k)));
             else if (controlled == "project")
-                menu.items.push_back(
-                    item("project", toolui::Text::localized(Json{{"en", "Show the project's control"},
-                                                                 {"es", "Ver el control del proyecto"}})));
+                menu.items.push_back(item("project", toolui::Text("editor.inspector.menu.showProjectControl"_k)));
             // The button and the right click hold the same actions, under the same names; "apply" is written whole for
             // the rules of agent_ui_person.cpp.
             for (toolui::menus::Item& i : menu.items)
@@ -488,10 +485,10 @@ struct Pass {
         ui.text("title", "editor.inspector.partial"_k, kNote);
         for (const auto& [type, count] : model.partial()) {
             toolui::LabelProps p;
-            p.text = literal_text(std::format("{}  ({} of {})", type->name, count, model.ids().size()));
+            p.text = toolui::Text("editor.inspector.say.of"_k, Json{{"name", type->name}, {"number", count}, {"ids", model.ids().size()}});
             p.dim = true;
             p.tooltip =
-                literal_text(type->doc + "\nOnly some of the selected entities have it: select one to edit it.");
+                toolui::Text("editor.inspector.say.onlySomeOfTheSelected"_k, Json{{"doc", type->doc}});
             toolui::label(ui, type->name, p);
         }
         ui.close();

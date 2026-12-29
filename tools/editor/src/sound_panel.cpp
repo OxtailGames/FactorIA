@@ -222,7 +222,7 @@ void SoundPanel::play_clip(const SoundHost& host, SoundRenderPtr clip, double ga
     if (host.player->playing() && heard_ != 0 && heard != 3 && heard_ != heard) {
         host.player->switch_to(clip, gainDb, name);
     } else if (!host.player->play(req)) {
-        host.notify("The sound could not be played.", 1);
+        host.notify("editor.sound.say.theSoundCouldNotBe"_k, 1);
         return;
     }
     heard_ = heard;
@@ -234,7 +234,7 @@ void SoundPanel::play_slot(const SoundHost& host, int which) {
     const SoundSlot& other = which == 1 ? slotB_ : slotA_;
     const SoundRenderPtr clip = m.slot(mine);
     if (!clip) {
-        host.notify("That sound is not ready: " + sound_slot_label(mine) + " (rendering, or there is nothing to play).",
+        host.notify(toolui::Text("editor.sound.say.thatSoundIsNotReady"_k, Json{{"mine", sound_slot_label(mine)}}),
                     0);
         return;
     }
@@ -984,7 +984,7 @@ void SoundPanel::declare_text_value(toolui::Ui& ui, const SoundHost& host, const
             host.edited(m.commit_field("Set " + f.key));
         } else {
             m.cancel_field_preview();
-            host.notify(f.key + ": that is not valid JSON.", 1);
+            host.notify(toolui::Text("editor.sound.say.thatIsNotValidJson"_k, Json{{"key", f.key}}), 1);
         }
         ui.invalidate();
     }
@@ -1258,7 +1258,7 @@ void SoundPanel::declare_step(toolui::Ui& ui, const SoundHost& host, const Sound
                     if (good)
                         host.edited(m.set_step(step.index, Json::object({{field.key, value}}), label));
                     else
-                        host.notify(field.key + ": that is not valid JSON.", 1);
+                        host.notify(toolui::Text("editor.sound.say.thatIsNotValidJson"_k, Json{{"key", field.key}}), 1);
                     ui.invalidate();
                 }
             }
@@ -1631,7 +1631,7 @@ void SoundPanel::declare_presets(toolui::Ui& ui, const SoundHost& host) {
     if (make) {
         const SoundEditOutcome out = m.make_family("ui");
         host.edited(out);
-        if (out.ok) host.notify("A family of sounds is in " + m.family_dir() + ".", 0);
+        if (out.ok) host.notify(toolui::Text("editor.sound.say.aFamilyOfSoundsIs"_k, Json{{"familyDir", m.family_dir()}}), 0);
         ui.invalidate();
     }
 }
@@ -1728,7 +1728,7 @@ void SoundPanel::declare(toolui::Ui& ui, const SoundHost& host) {
                     host.edited(out);
                     if (out.ok) {
                         fit_ = true;
-                        host.notify("Created " + m->path() + "; it bakes to " + m->baked_path() + ".", 0);
+                        host.notify(toolui::Text("editor.sound.say.createdItBakesTo"_k, Json{{"path", m->path()}, {"bakedPath", m->baked_path()}}), 0);
                     }
                     ui.invalidate();
                 }

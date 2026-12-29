@@ -19,6 +19,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kHitPx = 7.0f;   // how close to a point or an edge the mouse has to be
@@ -101,7 +103,9 @@ bool Editor::soft_tool_write(const SoftToolStart& start, const std::vector<Vec2>
         const CommandResult res =
             edit_command(key, "scene.set_component", field_edit_args(id, component, field, value), &err, false, false);
         if (!res.ok)
-            notify("Could not change the outline: " + (err.empty() ? std::string("the command failed") : err), 2);
+            notify(err.empty() ? toolui::Text("editor.softBody.say.couldNotChangeFailed"_k)
+                               : toolui::Text("editor.softBody.say.couldNotChange"_k, Json{{"error", err}}),
+                   2);
         return res.ok;
     };
     const bool toPolygon = body->shape != SoftBody2DShape::Polygon;
@@ -139,7 +143,7 @@ void Editor::soft_tool_delete_point(Entity e) {
     if (!body || softTool_.selected < 0) return;
     const std::vector<Vec2> points = soft_tool_points(*body);
     if (!soft_tool_step(e, soft_tool_remove(points, std::size_t(softTool_.selected)), "delete")) {
-        notify("An outline keeps at least 3 points that enclose an area.", 1);
+        notify("editor.soft_body.say.anOutlineKeepsAtLeast"_k, 1);
         return;
     }
     softTool_.selected = std::min(softTool_.selected, int(points.size()) - 2);
@@ -239,7 +243,7 @@ bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) 
             if (soft_tool_step(e, soft_tool_insert(points, std::size_t(h.index), authored), "insert"))
                 u.selected = h.index + 1;
             else
-                notify("An outline has at most 64 points.", 1);
+                notify("editor.soft_body.say.anOutlineHasAtMost"_k, 1);
             return true;
         }
         return false;
@@ -313,7 +317,7 @@ void Editor::soft_tool_from_sprite(const std::string& id) {
     const CommandResult res = edit_command("softbody:" + id + ":alpha:" + std::to_string(++softTool_.serial),
                                            "softbody.outline_from_sprite", Json{{"entity", id}}, &err);
     if (!res.ok) {
-        notify(err.empty() ? std::string("The outline could not be made.") : err, 2);
+        notify(err.empty() ? toolui::Text("editor.softBody.say.notMade"_k) : toolui::literal_text(err), 2);
         return;
     }
     softTool_.selected = -1;

@@ -422,7 +422,7 @@ void MusicPanel::declare_layers(toolui::Ui& ui, const MusicHost& host) {
                 if (x != t) names.push_back(x);
             if (in) names.push_back(t);
             if (names.empty()) {
-                if (host.notify) host.notify("A layer needs at least one track; remove the layer instead.", 1);
+                if (host.notify) host.notify("editor.music_mixer.say.aLayerNeedsAtLeast"_k, 1);
                 continue;
             }
             const Json& raw = json_at(m.json(), "layers", l.name.c_str());
@@ -706,7 +706,7 @@ void MusicPanel::declare_master(toolui::Ui& ui, const MusicHost& host) {
     toolui::ButtonProps measure = plain("editor.music.measure"_k, true, "editor.music.measureTip"_k);
     if (button(ui, "run", "mus:measure", measure)) {
         measured_ = m.measure();
-        if (measured_.is_null() && host.notify) host.notify("The loudness could not be measured: " + m.status(), 1);
+        if (measured_.is_null() && host.notify) host.notify(toolui::Text("editor.music_mixer.say.theLoudnessCouldNotBe"_k, Json{{"status", m.status()}}), 1);
     }
     if (measured_.is_object() && measured_.contains("master") && measured_["master"].is_object()) {
         const Json& mm = measured_["master"];

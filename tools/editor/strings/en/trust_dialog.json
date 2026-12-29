@@ -1,0 +1,11 @@
+{
+  "editor": {
+    "trust_dialog": {
+      "say": {
+        "thisProjectIsNoLonger": "This project is no longer trusted. Reopen it for what it runs to stay off.",
+        "thisProjectIsTrustedBut": "This project is trusted, but its native plugins are still held back after the project was reopened once for them. Reopen it by hand (File > Recent Projects) to load them.",
+        "thisProjectIsTrustedWhen": "This project is trusted. When your work is saved, the game stopped and no AI run is going, reopen it (File > Recent Projects) to load its native plugins, tools and tests."
+      }
+    }
+  }
+}

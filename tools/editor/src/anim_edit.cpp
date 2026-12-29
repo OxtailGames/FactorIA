@@ -23,6 +23,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 bool is_clip_entry(const UndoEntry& e) { return e.is_special("$clip"); }
@@ -247,7 +249,7 @@ void Editor::anim_apply_clip_undo(const Json& entry, bool forward) {
     const Json& args = entry["$clip"];
     const CommandResult r = engine_->commands().call("anim.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the clip edit: " + command_error_text(r.error),
+        notify(toolui::Text("editor.anim_edit.say.couldNotTheClipEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }

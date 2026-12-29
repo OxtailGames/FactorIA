@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "music_roll": {
+      "say": {
+        "chord": "Chord '{chordName}': {why}"
+      }
+    }
+  }
+}

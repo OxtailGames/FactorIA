@@ -636,7 +636,7 @@ void Editor::at_section_G(AtScript& at) {
     click("project:delete-confirm");
     step(2, [this] {
         at_check(!stdfs::exists(atDeleteProject_), "confirming deletes the project folder");
-        at_check(dlgError_.empty(), "no error deleting the project (" + dlgError_ + ")");
+        at_check(dlgError_.empty(), "no error deleting the project (" + english(dlgError_) + ")");
         showProjectDialog_ = false;
         dlgScanned_ = false;
     });

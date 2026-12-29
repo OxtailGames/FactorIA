@@ -42,7 +42,7 @@ struct VectorHost {
     std::function<void(const std::string& rel)> open;               // opens one (and calls VectorPanel::opened)
     std::function<void(const std::string& name, int size)> create;  // an empty drawing assets/<name>.svg
     std::function<bool(const std::string& name)> exists;            // whether assets/<name>.svg is there already
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
     std::function<void(const VectorEditOutcome&)> edited;  // every edit ends here: the Undo step, or why it failed
     std::function<void()> save;
     std::function<void(const std::string& document, const std::string& layer)> openImage;

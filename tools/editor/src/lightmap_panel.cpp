@@ -329,7 +329,7 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
     tool_mark(ui, named, "lm:start", "start");
     if (toolui::button(ui, "start", start).clicked) {
         std::string err;
-        if (!lightmap_start(&err)) notify("Lightmap bake: " + err, 2);
+        if (!lightmap_start(&err)) notify(toolui::Text("editor.lightmap.say.lightmapBake"_k, Json{{"err", err}}), 2);
         ui.invalidate();
     }
     toolui::ButtonProps cancel;

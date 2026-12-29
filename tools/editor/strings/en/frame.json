@@ -450,6 +450,20 @@
       "searchTip": "Show only plays whose clip path contains this text",
       "tip": "time {time} s   pitch {pitch}   pan {pan}"
     },
+    "bar": {
+      "entities": {
+        "one": "{count} entity",
+        "other": "{count} entities"
+      },
+      "errors": {
+        "one": "{count} script error",
+        "other": "{count} script errors"
+      },
+      "paused": "Paused",
+      "playing": "Playing",
+      "reportHint": "F9 marks a problem",
+      "sceneWhileEditing": "{shown}  (editing {edited})"
+    },
     "cancel": "Cancel",
     "create": "Create",
     "export": "Export",
@@ -588,10 +602,8 @@
       "applyNote": "Every other instance of the prefab in this scene gets the same change, except where it overrides that value itself. This writes the prefab file: Ctrl+Z puts the scene back, not the file.",
       "applyTitle": "Apply to prefab?",
       "applyWhilePlaying": "The game is running: its values are not the scene's, and applying writes the prefab file for good. Stop the game first.",
-      "bone": "Bone",
       "bones": "Bones",
       "byLayout": "Placed by its parent's layout",
-      "byLayoutTip": "The layout puts this widget in its slot every frame. position is your offset from that slot (0 = exactly in it); the viewport shows the placed result and dragging it edits the offset.",
       "cancel": "Cancel",
       "cannotRemove": "Every entity has one.",
       "cellMovesTip": "The entity keeps its id and components. Save writes it into the file of the cell its position is in (the cell is loaded, or made and listed in the index when the index has none there).",
@@ -627,7 +639,6 @@
       "nothing": "Select an entity in the Hierarchy, or click it in the viewport.",
       "nothingOverridden": "Nothing is overridden.",
       "onBone": "Not used while on a bone",
-      "onBoneTip": "A BoneAttachment places this entity: move it with the attachment's offset, rotation and scale. The Transform takes over again when it is let go.",
       "openGraph": "Open graph",
       "openGraphTip": "The state machine as a diagram, in the Animation panel: this file, or the Animator's own states when it names none.",
       "partial": "Not on every selected entity",
@@ -820,16 +831,6 @@
     "pauseTip": "Pause the simulation (F6)",
     "play": "Play",
     "playTip": "Snapshot the scene and run the game (F5 toggles Play/Stop)",
-    "quick": {
-      "actions": "Actions",
-      "ask": "Ask the AI Assistant",
-      "askGroup": "Assistant",
-      "files": "Files",
-      "name": "Find or ask",
-      "objects": "Objects",
-      "panels": "Panels",
-      "placeholder": "Find a panel, an action, an object or a file, or ask the AI"
-    },
     "resetLayout": "Reset layout",
     "resetLayoutTip": "Put every panel back where it was on the first start",
     "scriptTip": "Show the script errors in the Console",
@@ -837,7 +838,6 @@
     "selectTip": "Select only: no handles in the viewport (Q)",
     "size": "Size",
     "sizeTip": "Drag a handle or the centre box to size the selection (R). Hold Ctrl to snap to 0.1.",
-    "step": "Step",
     "stop": "Stop",
     "stopTip": "Stop and restore the scene as it was before Play",
     "turn": "Turn",

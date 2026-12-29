@@ -136,6 +136,13 @@
       "invalidShort": "The drawing does not load.",
       "playing": "The game is running: stop it to edit the drawing.",
       "playingShort": "Stop the game to edit the drawing.",
+      "say": {
+        "cannotOpenInTheVector": "Cannot open {what} in the Vector panel: {error}",
+        "couldNotTheVectorEdit": "Could not {forward} the vector edit: {status}",
+        "fsWrite": "fs.write: {error}",
+        "stopTheGameBeforeSaving": "Stop the game before saving the drawing.",
+        "thatVectorEditIsNo": "That vector edit is no longer remembered."
+      },
       "shape": {
         "cornerRadius": "Corner radius",
         "cornerRadiusTip": "A true circular fillet at the corners.",
@@ -202,11 +209,9 @@
         "gradient": "A gradient or pattern of the file. Choosing a colour replaces it.",
         "group": "{name}  (group)",
         "h": "H",
-        "inspector": "Inspector",
         "layers": "Layers",
         "locked": "Lock",
         "lockedTip": "A locked element cannot be picked on the canvas.",
-        "newId": "Id",
         "noLayers": "The drawing is empty. Pick a tool and draw on the canvas.",
         "none": "none",
         "noneTip": "No paint.",
@@ -264,7 +269,6 @@
         "kind": "Shape",
         "line": "Line",
         "lineTip": "Drag from one end to the other. Shift snaps the angle to 45 degrees.",
-        "name": "Tools",
         "newShapes": "New shapes",
         "node": "Node",
         "nodeTip": "Edit the nodes of the selected shape: drag anchors and handles, double click a segment to add a node, double click a node to switch corner and smooth. Alt while dragging a handle breaks the link between the two.",

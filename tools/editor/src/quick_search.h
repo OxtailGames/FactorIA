@@ -30,6 +30,7 @@ struct QuickFixed {
     std::string shortcut;
     bool enabled = true;
     std::string reason;  // why it is off
+    std::string also{};  // searched, never shown: what it is called in English
 };
 
 struct QuickObject {

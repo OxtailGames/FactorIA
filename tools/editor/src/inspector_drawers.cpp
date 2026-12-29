@@ -199,7 +199,7 @@ InspectorChange draw_layers(InspectorField& f) {
         p.name = literal_text(std::to_string(bit));
         p.style = toolui::ButtonStyle::Toggle;
         p.on = on;
-        p.tooltip = literal_text(std::format("Layer {} ({}): {}", bit, on ? "in the mask" : "not in the mask", f.tip));
+        p.tooltip = toolui::Text("editor.inspector_drawers.say.layer"_k, Json{{"bit", bit}, {"on", on ? "in the mask" : "not in the mask"}, {"tip", f.tip}});
         p.enabled = f.enabled;
         p.reason = literal_text(f.reason);
         if (toolui::button(f.ui, key, p).clicked) {
@@ -280,7 +280,7 @@ InspectorChange draw_asset(InspectorField& f) {
                 out.done = true;
             }
         } else {
-            f.ui.drop_verdict(toolui::drop_refuse(literal_text(std::format("This field takes {} files", type))));
+            f.ui.drop_verdict(toolui::drop_refuse(toolui::Text("editor.inspector_drawers.say.thisFieldTakesFiles"_k, Json{{"type", type}})));
         }
     }
 
@@ -297,12 +297,10 @@ InspectorChange draw_asset(InspectorField& f) {
     std::uint64_t revision = 0;
     pick.options = f.host.asset_options(type, looked, revision);
     pick.revision = (revision << 1) | 1u;
-    pick.tooltip = literal_text(
-        type == "palette" ? std::format("Pick a built-in palette or one of the project's palette files. Empty is not "
-                                        "\"no palette\": it means the default palette, {}",
-                                        kEmptyPaletteIs)
-        : looked && pick.options.size() <= 1 ? std::format("No {} files in the project.", type)
-                                             : std::format("Pick one of the project's {} files", type));
+    if (type == "palette")
+        pick.tooltip = toolui::Text("editor.inspector_drawers.say.pickPalette"_k, Json{{"palette", std::string(kEmptyPaletteIs)}});
+    else
+        pick.tooltip = toolui::Text(looked && pick.options.size() <= 1 ? "editor.inspector_drawers.say.noFilesOfType"_k : "editor.inspector_drawers.say.pickFileOfType"_k, Json{{"type", type}});
     pick.enabled = f.enabled;
     pick.reason = literal_text(f.reason);
     pick.layout.width = f.ui.theme().size(toolui::Size::Control) * 2.0f;
@@ -431,8 +429,8 @@ std::span<const toolui::DropOption> EntityChoices::read(World& world, double now
 
 toolui::DropOption inspector_no_file_option(const std::string& type) {
     return {.key = std::string(kInspectorNoFile),
-            .name = literal_text(type == "palette" ? std::format("(empty: default palette {})", kEmptyPaletteIs)
-                                                   : std::string(kInspectorNoFile))};
+            .name = type == "palette" ? toolui::Text("editor.inspector_drawers.say.emptyPalette"_k, Json{{"palette", std::string(kEmptyPaletteIs)}})
+                                      : literal_text(std::string(kInspectorNoFile))};
 }
 
 std::span<const toolui::DropOption> AssetChoices::read(const std::string& type, ProjectBrowser& browser, bool looked,
@@ -553,7 +551,7 @@ InspectorChange draw_inspector_field(const InspectorDrawer* drawer, InspectorFie
     while (field.ui.scope_depth() > scopes) field.ui.pop_scope();
     field.ui.column("plain", grow());
     field.ui.text(
-        "why", literal_text(std::format("The drawer of {} failed: {}. The plain value is shown.", field.path, failure)),
+        "why", toolui::Text("editor.inspector_drawers.say.theDrawerOfFailedThe"_k, Json{{"path", field.path}, {"failure", failure}}),
         toolui::TextLook{.font = toolui::FontStep::Small, .wrap = true});
     InspectorChange out = draw_json_field(field);
     field.ui.close();
