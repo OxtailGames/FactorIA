@@ -1,6 +1,7 @@
 #include "renderer_gpu_scene.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -1874,6 +1875,12 @@ void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewH
     }
 }
 
+// Of every scene of the process: who kept something of one list takes no other scene's for it.
+static std::uint64_t next_list_version() {
+    static std::atomic<std::uint64_t> serial{0};
+    return serial.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
     static_assert(GpuRayScene::kRayLevels == kLevels);
     if (!rayList_) rayList_ = std::make_unique<GpuRayScene>();
@@ -1893,7 +1900,7 @@ const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
     if (lensed) rayLens_ = *lens;
     // The records point into the slots: a place or a tint that changed is read from there, without another walk.
     if (!structure && !(rayLods_ && (content || lensMoved))) {
-        if (content) out.version = ++listSerial_;
+        if (content) out.version = next_list_version();
         return out;
     }
 
@@ -1960,7 +1967,7 @@ const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
     for (std::uint32_t g = 0; g < named.size(); ++g)
         if (named[g]) out.used.push_back(g);
     // The camera alone moved and no record took another level: the list says what it said.
-    if (structure || content || levels) out.version = ++listSerial_;
+    if (structure || content || levels) out.version = next_list_version();
     return out;
 }
 

@@ -367,7 +367,7 @@ private:
     std::uint64_t layoutVersion_ = 1;
     // ray_records: what a record says (rayContent_), and which records there are and the group of each (rayStructure_).
     std::uint64_t rayContent_ = 1, rayStructure_ = 1;
-    std::uint64_t listContent_ = 0, listStructure_ = 0, listSerial_ = 0, rayWalked_ = 0;
+    std::uint64_t listContent_ = 0, listStructure_ = 0, rayWalked_ = 0;
     std::unique_ptr<GpuRayScene> rayList_;
     GpuRayLens rayLens_;
     bool rayLensed_ = false, rayLods_ = false;  // the list was picked with a lens; some record of it has levels

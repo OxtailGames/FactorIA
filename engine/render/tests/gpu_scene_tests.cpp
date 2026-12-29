@@ -966,6 +966,67 @@ TEST_CASE("gpu scene: a realtime probe reflects a moving object as on the CPU pa
     }
 }
 
+TEST_CASE("gpu scene: render.gpuDriven toggled in a running game, the realtime probe is right within one round") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    for (const ProbeUpdate update : {ProbeUpdate::EveryFrame, ProbeUpdate::TimeSliced}) {
+        CAPTURE(int(update));
+        World w;
+        add_view(w);
+        const Entity probe = make(w, "probe", {0, 0, 0});
+        auto& rp = w.add<ReflectionProbe>(probe);
+        rp.mode = ProbeMode::Realtime;
+        rp.update = update;
+        rp.boxSize = {6, 6, 6};
+        rp.blendDistance = 2.0f;
+        rp.clear = ProbeClear::Color;
+        rp.clearColor = Color{0.8f, 0.1f, 0.6f, 1};
+        const Entity mover = add_mesh(w, "sphere", {1.5f, 0, 0}, Color::white(), 1.4f);
+        w.get<MeshRenderer>(mover)->metallic = 1.0f;
+        const auto atlas = [&](Renderer& r) {
+            render::ProbeTile tile;
+            REQUIRE(render::renderer_probe_tile(r, probe.bits(), tile));
+            std::vector<float> texels;
+            std::string error;
+            REQUIRE(render::renderer_read_probe_atlas(r, tile.x, tile.y, tile.resolution, tile.resolution, texels,
+                                                      &error));
+            return texels;
+        };
+        // A frame draws at most the face budget (2 here, probe_report "faceBudget") and a tile is filtered when its sixth
+        // face is in: a change made in the middle of a round is in the tile when the next round ends.
+        const int round = update == ProbeUpdate::TimeSliced ? 11 : 5;
+        Own toggled(g);
+        REQUIRE(toggled.ok);
+        toggled.frames(w, 20);
+        std::vector<float> before = atlas(toggled.r);
+        int step = 0;
+        for (const bool driven : {true, false, true}) {
+            CAPTURE(driven);
+            ++step;
+            w.get<Transform>(mover)->position = {1.5f + 0.4f * float(step), 0.3f * float(step), 0};
+            toggled.frames(w, 2);  // in the middle of a round
+            toggled.r.set_gpu_driven(driven);
+            toggled.frames(w, round);
+            const std::vector<float> got = atlas(toggled.r);
+            CHECK((toggled.r.stats().gpuInstances > 0) == driven);
+            Own plain(g);  // one that drew this world on this path from its first frame
+            REQUIRE(plain.ok);
+            plain.r.set_gpu_driven(driven);
+            plain.frames(w, 20);
+            CHECK(got == atlas(plain.r));
+            CHECK(got != before);  // the capture does follow the object
+            before = got;
+        }
+    }
+}
+
 TEST_CASE("gpu scene: the capture lists of a frame share a staging buffer, however many faces it draws") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -1402,7 +1463,7 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
     rt.reflections = true;
     Image pictures[2], none;
     std::uint32_t instances[2]{}, candidates[2]{};
-    std::size_t glows[2]{};
+    std::size_t glows[2]{}, glowsLeft[2]{};
     for (const bool driven : {false, true}) {
         CAPTURE(driven);
         Gfx g;
@@ -1423,6 +1484,10 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
         g.renderer.set_path_tracer(pt);
         frames(g, w);
         glows[driven] = RendererTestAccess::light_grid(g.renderer)->input.glows.size();
+        // Kept from frame to frame, and made again when the records change.
+        w.destroy(s.cubes[s.cubes.size() - 2]);  // one that glows
+        frames(g, w);
+        glowsLeft[driven] = RendererTestAccess::light_grid(g.renderer)->input.glows.size();
         if (driven) {
             g.renderer.set_path_tracer({});
             g.renderer.set_ray_tracing({});
@@ -1434,6 +1499,8 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
     CHECK(candidates[1] == candidates[0]);
     CHECK(glows[0] >= 4);
     CHECK(glows[1] == glows[0]);
+    CHECK(glowsLeft[0] < glows[0]);
+    CHECK(glowsLeft[1] == glowsLeft[0]);
     check_same(pictures[0], pictures[1]);
     CHECK(diff_images(none, pictures[1], 0.0f).maxError > 0.05);  // the rays do change this picture
 }

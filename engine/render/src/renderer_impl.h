@@ -911,6 +911,10 @@ struct Renderer::Impl {
     // The records of the GPU scene of this frame, for the structures rays walk (empty on the CPU path, whose lists hold
     // every mesh, and while nothing traces).
     const render::GpuRayScene* rayRecords = nullptr;  // of this frame, when rays are given the GPU scene
+    // The records that glow as items (collect_light_grid), kept while the list's version is the same: only they are
+    // walked again, not every record.
+    std::vector<MeshItem> glowRecords;
+    std::uint64_t glowRecordsVersion = 0;
     // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
     struct GridAtlasUse {
         std::size_t light = 0;  // of lightGrid.input.lights
