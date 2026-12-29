@@ -593,9 +593,14 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
         int problems = 0;
         for (std::size_t i = 0; i < n && problems < kMaxReportedProblems && n <= m.lim.maxAccelInstances; ++i) {
             const AccelInstance& in = b.instances[i];
+            const Impl::Entry* blas = m.find(in.blas);
+            bool finite = true;
+            for (float v : in.transform) finite = finite && std::isfinite(v);
+            // A scene has tens of thousands of these: the text is made only for one that is wrong.
+            if (blas && blas->kind == AccelKind::Blas && blas->built && in.customIndex <= kMaxCustomIndex && finite)
+                continue;
             const std::string name = "instances[" + std::to_string(i) + "]";
             const std::size_t before = what.size();
-            const Impl::Entry* blas = m.find(in.blas);
             if (!blas)
                 add(what, name + ".blas is " + m.describe(in.blas) +
                               ": destroy a BLAS only after the TLAS that names it is no longer built");
@@ -608,11 +613,7 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
             if (in.customIndex > kMaxCustomIndex)
                 add(what, name + ".customIndex " + std::to_string(in.customIndex) + " does not fit in 24 bits (at most " +
                               std::to_string(kMaxCustomIndex) + ")");
-            for (float v : in.transform)
-                if (!std::isfinite(v)) {
-                    add(what, name + ".transform has a NaN or infinite value");
-                    break;
-                }
+            if (!finite) add(what, name + ".transform has a NaN or infinite value");
             if (what.size() != before) ++problems;
         }
         AccelSizes need;
@@ -670,12 +671,17 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
         const std::size_t bytes = n * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
         id<MTLBuffer> instanceBuffer = m.take_instance_buffer(bytes);
         auto* out = static_cast<MTLAccelerationStructureUserIDInstanceDescriptor*>(instanceBuffer.contents);
+        std::uint32_t lastId = 0, lastIndex = 0;  // runs of instances of one BLAS are the common case
         for (std::size_t i = 0; i < n; ++i) {
             const AccelInstance& in = b.instances[i];
-            auto it = blasIndex.find(in.blas.id);
-            if (it == blasIndex.end()) {
-                it = blasIndex.emplace(in.blas.id, std::uint32_t(blases.count)).first;
-                [blases addObject:m.find(in.blas)->as];
+            if (in.blas.id != lastId) {
+                auto it = blasIndex.find(in.blas.id);
+                if (it == blasIndex.end()) {
+                    it = blasIndex.emplace(in.blas.id, std::uint32_t(blases.count)).first;
+                    [blases addObject:m.find(in.blas)->as];
+                }
+                lastId = in.blas.id;
+                lastIndex = it->second;
             }
             MTLAccelerationStructureUserIDInstanceDescriptor& o = out[i];
             std::memset(&o, 0, sizeof o);
@@ -686,7 +692,7 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
             if (in.cullDisable) o.options |= MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
             o.mask = in.mask;
             o.intersectionFunctionTableOffset = 0;
-            o.accelerationStructureIndex = it->second;
+            o.accelerationStructureIndex = lastIndex;
             o.userID = in.customIndex;
         }
         MTLInstanceAccelerationStructureDescriptor* desc = m.instance_descriptor(std::uint32_t(n), b.flags);
