@@ -357,6 +357,10 @@ the project chose, or else the first by name.
 | drawings | a title | in **View > Project drawings** |
 | file editors | an ending | in the panel of a file of that ending |
 
+Two actions of one title conflict only in a menu that offers both (their `where`); their `when` is not looked at, since
+it is known only by running it. A file that is open with unsaved changes stays in the tab of the editor it has when
+another editor is chosen: save it or close the tab to open it with the chosen one.
+
 Each can also be chosen in Settings > Editor extensions. The choice is kept with the project, in `factoria.json`, under
 `editor.chosenExtensions`, by group (`inspector`, `actions`, `scene`, `editors`) and by what is shared:
 
@@ -373,7 +377,9 @@ and `type` work on it with the agent's rights, and never cut a person's edit. An
 `action:<file name>`, in an open menu: `editor.ui.press` with `{"id": "tree:<entity id>", "button": "menu"}` opens a
 row's. An agent chooses between two files with the **Use** buttons of Settings > Editor extensions, or the action menu's
 entry: that writes `factoria.json`, so it needs `writeProject`. Turning a file off or on there is the person's own
-setting and needs `writeAnywhere`; **Open file** is the person's.
+setting and needs `writeAnywhere`; **Open file** is the person's. Nothing turns on again what the person turned off
+without `writeAnywhere`: not **Turn on** in a window or a file's tab, **View > Project drawings** or **Show the
+project's control**. `editor.ui.list` says `needsCapability` on an entry this caller may not press.
 
 In the panel `viewport`, `editor.ui.list` shows the handles of the scene and the armed brush. `editor.ui.set` gives a
 handle a world point (an axis handle also takes the distance along its axis from its entity) and the brush the points of

@@ -170,17 +170,26 @@ bool ProjectScene::all_shown() const {
 }
 
 std::string ProjectScene::replaced_by(const std::string& id) const {
-    const ProjectWindows::File* file = file_of(id);
-    if (!file) return {};
-    const std::string title = ProjectWindows::title_key(*file);
-    const std::string used = host_.winner("scene", title, host_.claimants("scene", title));
-    return used.empty() || used == stem_of(id) ? std::string() : used;
+    if (replacedAt_ != host_.extensionsRevision_) {
+        replacedAt_ = host_.extensionsRevision_;
+        replaced_.clear();
+        for (auto it = host_.extensions_.lower_bound(kPrefix);
+             it != host_.extensions_.end() && it->first.starts_with(kPrefix); ++it) {
+            const ProjectWindows::File* file = file_of(it->first);
+            if (!file) continue;
+            const std::string title = ProjectWindows::title_key(*file);
+            std::string used = host_.winner("scene", title, host_.claimants("scene", title));
+            if (!used.empty() && used != stem_of(it->first)) replaced_.emplace(it->first, std::move(used));
+        }
+    }
+    const auto found = replaced_.find(id);
+    return found == replaced_.end() ? std::string() : found->second;
 }
 
 bool ProjectScene::enabled(const std::string& id) const { return !host_.off(id) && replaced_by(id).empty(); }
 
 void ProjectScene::show(const std::string& id, bool on) {
-    host_.set_off(id, !on);
+    if (const std::string why = host_.set_off(id, !on); !why.empty()) editor_.notify(why, 1);
     ++version_;
     ++toggled_;
 }
@@ -191,6 +200,11 @@ void ProjectScene::use(const std::string& id) {
 }
 
 void ProjectScene::show_all(bool on) {
+    if (on && !all_shown())
+        if (const std::string why = host_.why_not_turn_on(); !why.empty()) {
+            editor_.notify(why, 1);
+            return;
+        }
     editor_.shell_->store().set_setting(kAllOffSetting, !on);
     ++version_;
     ++toggled_;

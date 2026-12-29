@@ -112,6 +112,11 @@ bool ProjectWindows::plain(const std::string& component) const {
 }
 
 void ProjectWindows::show_plain(const std::string& component, bool on) {
+    if (!on && plain(component))
+        if (const std::string why = why_not_turn_on(); !why.empty()) {
+            editor_.notify(why, 1);
+            return;
+        }
     const Json& settings = editor_.shell_->store().settings();
     Json list = Json::array();
     if (const auto was = settings.find(kPlainSetting); was != settings.end() && was->is_array())
@@ -366,15 +371,17 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
     const auto control = [&](const std::string& key) {
         const std::vector<const File*>& files = found.at(key);
         const bool isScript = !script.empty() && key.starts_with(script);
-        std::vector<std::string> names;
-        std::string list;
-        for (const File* f : files) {
-            names.push_back(stem_of(f->id));
-            list += (list.empty() ? "" : ", ") + stem_of(f->id) + ".js";
+        if (files.size() > 1) {  // one file for it costs the section nothing
+            std::vector<std::string> names;
+            std::string list;
+            for (const File* f : files) {
+                names.push_back(stem_of(f->id));
+                list += (list.empty() ? "" : ", ") + stem_of(f->id) + ".js";
+            }
+            declare_choice("inspector", key, names,
+                           said("Two controls for " + key + " (" + list + "): the first by name is used.",
+                                "Hay varios controles para " + key + " (" + list + "): se usa el primero por nombre."));
         }
-        declare_choice("inspector", key, names,
-                       said("Two controls for " + key + " (" + list + "): the first by name is used.",
-                            "Hay varios controles para " + key + " (" + list + "): se usa el primero por nombre."));
         return control_declare(surface, block, control_for(type, key, isScript, files), field);
     };
 

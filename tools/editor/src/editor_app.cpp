@@ -2501,6 +2501,7 @@ void Editor::step_once() {
     if (ai_blocks_play()) return;
     scenePicture_.touch();
     if (play_ == PlayState::Edit) {
+        engine_->scripts().refresh_modules();  // as Play does: the game reads what is on disk
         fx_preview_stop();
         timeline_unpose();
         tod_close();

@@ -2,6 +2,7 @@
 // of them answer, and Open file, Reload and Turn off (docs/EXTENDING_EDITOR.md). editor.extensions says the same to an
 // agent. What is behind it is project_list.cpp.
 #include <algorithm>
+#include <map>
 
 #include "editor_internal.h"
 #include "project_windows.h"
@@ -63,7 +64,9 @@ void Editor::settings_editor_files_page(SettingsForm& form) {
     using namespace toolui;
     Ui& ui = form.ui;
     ProjectWindows* host = projectDir_.empty() ? nullptr : projectWindows_.get();
-    const std::vector<Listed> files = host ? host->listed() : std::vector<Listed>();
+    static const ProjectWindows::Overview kNone;
+    const ProjectWindows::Overview& all = host ? host->overview() : kNone;
+    const std::vector<Listed>& files = all.files;
     form.row("editorfiles.list", [&] {
         LabelProps props;
         props.wrap = true;
@@ -80,9 +83,11 @@ void Editor::settings_editor_files_page(SettingsForm& form) {
     form.mark("xfiles:list", "row:editorfiles.list");
     if (!host) return;
 
-    for (const ProjectWindows::Conflict& c : host->conflicts()) {
+    std::map<std::string, int> said;  // actions of one title can meet in two places as two sets of files
+    for (const ProjectWindows::Conflict& c : all.conflicts) {
         const std::string node = flat("two-" + c.group + "-" + c.key);
-        ui.keyed(node);
+        const int nth = ++said[node];
+        ui.keyed(nth == 1 ? node : node + "-" + std::to_string(nth));
         std::vector<std::string> names;
         for (const std::string& name : c.names) names.push_back(name + ".js");
         form.note("says", toolui::Text::literal("Two files for " + c.key + " (" + joined(names) + "): " + c.used +

@@ -846,7 +846,9 @@ void ProjectWindows::declare(const std::string& id) {
                  toolui::Text::localized(Json{{"en", w.path + " is turned off."}, {"es", w.path + " está apagada."}}));
         toolui::ButtonProps on;
         on.name = words("Turn on", "Encender");
-        if (toolui::button(ui, "turnOn", on).clicked) set_off("windows/" + w.id, false);
+        if (toolui::button(ui, "turnOn", on).clicked)
+            if (const std::string why = set_off("windows/" + w.id, false); !why.empty()) editor_.notify(why, 1);
+        editor_.at_track_node("turnOn:windows/" + w.id, ui.child_id("turnOn"));
     } else {
         if (!w.runtime) start(w);
         if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kStillWorking) {

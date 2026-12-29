@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "alloc_count.h"
 #include "editor_internal.h"
 #include "fa/authoring/authoring.h"
 #include "fa/editor/agent_ui.h"
@@ -134,6 +135,41 @@ struct Rig {
         for (int i = 0; i < 4; ++i) frame();
     }
     ProjectWindows& host() { return *ed->projectWindows_; }
+    // The id of the node that ends in `end`, "": there is none.
+    std::string node(const std::string& end) {
+        const Json all = toolui::registry_json(ed->shell_->ui());
+        for (const Json& each : all) {
+            const std::string id = each.value("id", std::string());
+            if (id.ends_with(end)) return id;
+        }
+        return {};
+    }
+    // What the control of the Settings page marked `mark` says.
+    std::string said(const std::string& mark) {
+        for (const auto& [name, id] : ed->settings_dock().window.nodes())
+            if (name == mark) return toolui::registry_find(ed->shell_->ui(), id).value("name", std::string());
+        return "no such mark";
+    }
+    std::string told() const { return ed->toasts_.empty() ? std::string() : ed->toasts_.back().text; }
+    // editor.ui.<name> as an agent's thread asks for it: queued, and answered over the frames that follow.
+    CommandResult ask(const std::string& name, const Json& args, const CapabilitySet& caps) {
+        std::atomic<bool> done{false}, giveUp{false};
+        CommandResult out;
+        std::thread caller([&] {
+            const CommandContextScope scope({CommandCaller::Agent, caps, nullptr});
+            out = ed->queue_.call(name, args, &giveUp);
+            done = true;
+        });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!done && std::chrono::steady_clock::now() < end) {
+            frame();
+            ed->agent_after_frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        giveUp = true;
+        caller.join();
+        return out;
+    }
     // A press on the node `id`, by hand.
     void click(const std::string& id) {
         INFO(id);
@@ -400,4 +436,259 @@ TEST_CASE("project extensions: what project.new_scene and project.new_editor wri
         if (std::string_view(n.id).ends_with("/root/count")) count = &n;
     CHECK(count);
     for (const char* file : {"scene/around", "scene/balls", "editors/loot"}) CHECK(rig.state(file) == "on");
+}
+
+TEST_CASE("project extensions: Step from Edit starts the game with the scripts and data on disk, as Play does") {
+    const auto probe = [](const std::string& word) {
+        return "import { Behaviour, world } from 'factoria';\n"
+               "import data from '../data/probe.json';\n"
+               "export default class Probe extends Behaviour { onStart() { world.spawn({ name: '" +
+               word + "-' + data.v }); } }\n";
+    };
+    Rig rig({{"scripts/probe.js", probe("old")},
+             {"data/probe.json", R"({"v":1})"},
+             {"scenes/main.scene.json",
+              R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Transform":{},"Camera":{}}},)"
+              R"({"id":"lamp","components":{"Transform":{},"Script":{"path":"scripts/probe.js"}}}]})"}});
+    const auto started = [&rig] {
+        rig.ed->engine_->step(2);
+        const World& world = rig.ed->engine_->world();
+        std::string names;
+        for (const Entity e : world.entities())
+            if (const std::string& name = world.info(e).name; name.find('-') != std::string::npos) names += name;
+        rig.ed->stop();
+        return names;
+    };
+    rig.ed->play();
+    CHECK(started() == "old-1");
+    put(rig.dir / "data/probe.json", R"({"v":2})");
+    rig.ed->step_once();
+    CHECK(started() == "old-2");
+    put(rig.dir / "scripts/probe.js", probe("new"));
+    rig.ed->step_once();
+    CHECK(started() == "new-2");
+}
+
+TEST_CASE("project extensions: two actions conflict only in a place that offers both") {
+    Rig rig({{"tools/actions/a_shine.js", action("Shine", "hierarchy")},
+             {"tools/actions/b_shine.js", action("Shine", "hierarchy")},
+             {"tools/actions/c_shine.js", action("Shine", "files")}});
+    Json all = rig.listed();
+    REQUIRE(all.at("conflicts").size() == 1);
+    CHECK(all.at("conflicts")[0].at("files") == Json{"a_shine", "b_shine"});
+    CHECK(rig.state("actions/a_shine") == "on");
+    CHECK(rig.state("actions/b_shine") == "replaced");
+    CHECK(rig.state("actions/c_shine") == "on");  // the only one of that title under the files
+
+    // Two places, two sets: each says who is used where the two meet.
+    put(rig.dir / "tools/actions/d_shine.js", action("Shine", "files"));
+    rig.host().look_again();
+    rig.settle();
+    all = rig.listed();
+    REQUIRE(all.at("conflicts").size() == 2);
+    CHECK(all.at("conflicts")[0].at("used") == "a_shine");
+    CHECK(all.at("conflicts")[1].at("files") == Json{"c_shine", "d_shine"});
+    CHECK(all.at("conflicts")[1].at("used") == "c_shine");
+    CHECK(rig.state("actions/c_shine") == "on");
+    CHECK(rig.state("actions/d_shine") == "replaced");
+}
+
+TEST_CASE("project extensions: asking at every frame which drawing and editor are used allocates nothing") {
+    Rig rig({{"tools/scene/reach.js", drawing("Reach", "only")},
+             {"tools/scene/a_path.js", drawing("Path", "first")},
+             {"tools/scene/b_path.js", drawing("Path", "second")},
+             {"tools/editors/quest.js", quests("Quest")}});
+    ProjectScene& scene = rig.host().scene();
+    const std::string one = "scene/reach", other = "scene/b_path";
+    CHECK(scene.enabled(one));
+    CHECK_FALSE(scene.enabled(other));
+    CHECK(rig.host().contested_endings().empty());
+    // Also with something turned off, whose ids are compared.
+    CHECK(rig.host().set_off("editors/quest", true).empty());
+    CHECK(scene.enabled(one));
+    CHECK(rig.host().contested_endings().empty());
+    const std::size_t before = fa::editor::testing::allocations();
+    for (int i = 0; i < 100; ++i) {
+        CHECK(scene.enabled(one));
+        CHECK_FALSE(scene.enabled(other));
+        CHECK(rig.host().contested_endings().empty());
+    }
+    CHECK(fa::editor::testing::allocations() == before);
+}
+
+TEST_CASE("project extensions: what the person turned off, an agent turns on only with writeAnywhere, by any door") {
+    Rig rig({{"tools/windows/w.js",
+              "export default { title: 'W', view() { return { kind: 'text', id: 't', props: { text: 'hi' } }; } };\n"},
+             {"tools/editors/first.js", quests("First")},
+             {"a.quest.json", "{}\n"},
+             {"tools/scene/reach.js", drawing("Reach", "here")},
+             {"tools/scene/a_path.js", drawing("Path", "one")},
+             {"tools/scene/b_path.js", drawing("Path", "two")}});
+    const CapabilitySet narrow = capability_sets::agent();
+    const CapabilitySet wide = narrow.with(Capability::WriteAnywhere);
+    const auto by = [&rig](const CapabilitySet& caps, const std::function<void()>& press) {
+        rig.ed->agent_held(caps, "chat", press);
+        rig.settle();
+    };
+    // `press` turns `id` on again. With the agent's own rights: still off, and the message says why.
+    const auto door = [&](const std::string& id, const std::function<void()>& press) {
+        INFO(id);
+        if (!rig.host().off(id)) CHECK(rig.host().set_off(id, true).empty());  // turning off again closes its tabs
+        rig.settle();
+        rig.ed->toasts_.clear();
+        by(narrow, press);
+        CHECK(rig.host().off(id));
+        CHECK(rig.told().find("writeAnywhere") != std::string::npos);
+        by(wide, press);
+        CHECK_FALSE(rig.host().off(id));
+    };
+
+    // The window's own button, which editor.ui.list marks and editor.ui.press refuses.
+    rig.ed->agent_install();
+    CHECK(rig.host().set_off("windows/w", true).empty());
+    rig.ed->open_panel("window.w");
+    rig.settle();
+    const std::string windowOn = rig.node("window.w/area/win/turnOn");
+    REQUIRE_FALSE(windowOn.empty());
+    const CommandResult list = rig.ask("editor.ui.list", {{"panel", "window.w"}}, narrow);
+    REQUIRE_MESSAGE(list.ok, list.error.dump());
+    Json entry;
+    for (const Json& item : list.result.at("items"))
+        if (item.value("id", std::string()) == windowOn) entry = item;
+    REQUIRE(entry.is_object());
+    CHECK(entry.value("needsCapability", std::string()) == "writeAnywhere");
+    const CommandResult refused = rig.ask("editor.ui.press", {{"id", windowOn}}, narrow);
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.dump().find("writeAnywhere") != std::string::npos);
+    CHECK(rig.host().off("windows/w"));
+    door("windows/w", [&] { rig.click(windowOn); });
+
+    // The tab of a file whose editor is off.
+    CHECK(rig.host().set_off("editors/first", true).empty());
+    rig.settle();
+    rig.ed->shell_->open_file_panel("edit.first", "a.quest.json");
+    rig.settle();
+    const std::string tabOn = rig.node("/turnOn");
+    REQUIRE_FALSE(tabOn.empty());
+    CHECK(agent_access("turnOn:editors/first").need == Capability::WriteAnywhere);
+    door("editors/first", [&] { rig.click(tabOn); });
+
+    // Settings > Editor extensions.
+    rig.ed->open_settings("editorfiles");
+    rig.settle();
+    door("scene/reach", [&] { rig.press("xfiles:on:scene.reach"); });
+
+    // View > Project drawings: a drawing, and all of them.
+    const auto entry_of = [&rig](const std::string& atName) {
+        for (const toolui::menus::Item& item : rig.ed->view_items())
+            for (const toolui::menus::Item& child : item.children)
+                if (child.atName == atName) return child.action;
+        FAIL("not in the menu: " << atName);
+        return std::function<void()>();
+    };
+    CHECK(rig.host().set_off("scene/reach", true).empty());
+    const std::function<void()> one = entry_of("menu:project-drawings:scene/reach");
+    door("scene/reach", one);
+    rig.host().scene().show_all(false);
+    const std::function<void()> all = entry_of("menu:project-drawings:all");
+    rig.ed->toasts_.clear();
+    by(narrow, all);
+    CHECK_FALSE(rig.host().scene().all_shown());
+    CHECK(rig.told().find("writeAnywhere") != std::string::npos);
+    by(wide, all);
+    CHECK(rig.host().scene().all_shown());
+
+    // The component's menu in the Inspector: "Show the project's control".
+    rig.host().show_plain("Light", true);
+    rig.ed->toasts_.clear();
+    by(narrow, [&] { rig.host().show_plain("Light", false); });
+    CHECK(rig.told().find("writeAnywhere") != std::string::npos);
+    CHECK(agent_access("insp:hdrctx:project").need == Capability::WriteAnywhere);
+    CHECK(rig.ed->shell_->store().settings().at("inspectorPlain") == Json::array({"Light"}));
+    by(wide, [&] { rig.host().show_plain("Light", false); });
+    CHECK(rig.ed->shell_->store().settings().at("inspectorPlain") == Json::array());
+
+    // Turning off is not this rule's, and nor is what nobody turned off; the person is never asked.
+    CHECK(rig.host().set_off("scene/reach", false).empty());
+
+    // Choosing between two writes factoria.json and nothing of the person's: writeProject.
+    CHECK(agent_access("menu:project-drawings:use:scene/b_path").need == Capability::WriteProject);
+    CHECK(agent_access("menu:project-drawings:scene/b_path").need == Capability::WriteAnywhere);
+    const std::function<void()> use = entry_of("menu:project-drawings:use:scene/b_path");
+    by(narrow, use);
+    CHECK(rig.settings_file()["editor"]["chosenExtensions"]["scene"]["Path"] == "b_path");
+}
+
+TEST_CASE("project extensions: the Settings page is made again only when it has something else to say") {
+    Rig rig({{"tools/actions/a_shine.js", action("Shine", "hierarchy")},
+             {"tools/actions/b_shine.js", action("Shine", "hierarchy")},
+             {"tools/scene/boom.js",
+              "export default { title: 'Boom', for: 'Light', draw(ctx) { throw new Error('boom'); } };\n"}},
+            false);
+    rig.ed->open_settings("editorfiles");
+    rig.settle();
+    const auto state = [&rig](const char* file) { return rig.said(std::string("xfiles:state:") + file); };
+    std::uint64_t revision = 0;
+    const auto moved = [&] {
+        const std::uint64_t now = rig.host().list_revision();
+        return std::exchange(revision, now) != now;
+    };
+    CHECK(moved());
+    const auto* kept = rig.host().overview().files.data();
+    for (int i = 0; i < 5; ++i) rig.frame();
+    CHECK_FALSE(moved());
+    CHECK(rig.host().overview().files.data() == kept);
+
+    // The trust.
+    CHECK(state("actions.a_shine").starts_with("Waiting for trust"));
+    REQUIRE(grant_project_trust(rig.dir, TrustMode::Folder).ok());
+    rig.ed->trustVerifiedDir_ = rig.ed->projectDir_;
+    rig.host().look_again();
+    rig.settle();
+    CHECK(moved());
+    CHECK(state("actions.a_shine") == "On.");
+
+    // On and off.
+    CHECK(rig.host().set_off("actions/a_shine", true).empty());
+    rig.settle();
+    CHECK(moved());
+    CHECK(state("actions.a_shine").starts_with("Turned off"));
+    CHECK(rig.host().set_off("actions/a_shine", false).empty());
+    rig.settle();
+
+    // A choice.
+    CHECK(state("actions.a_shine") == "On.");
+    CHECK(moved());
+    CHECK(rig.host().choose("actions", "Shine", "b_shine"));
+    rig.settle();
+    CHECK(moved());
+    CHECK(state("actions.a_shine").starts_with("Replaced"));
+
+    // Files, and what asks for more than an agent gets.
+    put(rig.dir / "tools/scene/pub.js",
+        "export default { title: 'Pub', capabilities: ['publish'], for: 'Light', draw() { return []; } };\n");
+    rig.host().look_again();
+    rig.settle();
+    CHECK(moved());
+    CHECK(state("scene.pub").starts_with("Waiting for Allow"));
+
+    // A failure while it runs: the drawing is run once a light is selected and the view is in sight.
+    CHECK(state("scene.boom") == "On.");
+    rig.select_lamp();
+    rig.ed->shell_->layout().activate("viewport");
+    rig.settle();
+    CHECK(moved());
+    rig.ed->shell_->layout().activate("settings");
+    rig.settle();
+    CHECK(state("scene.boom").starts_with("Failed: "));
+
+    // Allow: the person's press on the drawing's.
+    rig.ed->shell_->layout().activate("viewport");
+    rig.settle();
+    rig.host().scene().allow("scene/pub");
+    rig.settle();
+    CHECK(moved());
+    rig.ed->shell_->layout().activate("settings");
+    rig.settle();
+    CHECK(state("scene.pub") == "On.");
 }

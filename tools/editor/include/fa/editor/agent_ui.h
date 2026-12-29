@@ -143,7 +143,7 @@ private:
     struct Job;
     struct Target;
     std::optional<Target> resolve(const std::string& id) const;
-    Json list(const Json& args) const;
+    Json list(const Json& args, const CapabilitySet& caps) const;
     bool advance(Job& job, double now);  // true: it answered
     bool advance_action(Job& job);
     bool advance_wait(Job& job, double now);

@@ -606,6 +606,7 @@ void ProjectWindows::take_editors(std::vector<File> files) {
         now.emplace(std::move(id), std::move(f));
     }
     editors_ = std::move(now);
+    ++extensionsRevision_;
     register_editor_kinds();
     for (auto& [id, w] : windows_) {
         if (!w.tab) continue;
@@ -728,6 +729,22 @@ bool ProjectWindows::open_file(const std::string& name, const std::string& path)
     const auto found = editors_.find("editors/" + name);
     if (found == editors_.end() || !found->second.text || !found->second.problem.empty() || off("editors/" + name))
         return false;
+    // One tab per file: choosing another editor leaves the tab of the one before. With unsaved changes that tab is the
+    // one shown (a second would be saved over it, or it over the second); with none it gives way.
+    std::vector<std::string> before;
+    for (const auto& [id, w] : windows_) {
+        if (!w.tab || w.tab->file != path || w.tab->name == name) continue;
+        if (w.tab->loaded && w.tab->document.dirty()) {
+            editor_.notify(std::format("{} has unsaved changes in the tab of the editor '{}': save them or close that "
+                                       "tab to open it with '{}'",
+                                       path, w.tab->name, name),
+                           1);
+            editor_.shell_->open_file_panel(w.panel, path);
+            return true;
+        }
+        before.push_back(id);
+    }
+    for (const std::string& id : before) close_tab(id);
     show_editor(name);
     if (!window_of_tab(name, path)) {
         const auto open =
@@ -1297,7 +1314,9 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
         sentence(ui, "off", say(w->path + " is turned off.", w->path + " está apagado."));
         toolui::ButtonProps on;
         on.name = say("Turn on", "Encender");
-        if (toolui::button(ui, "turnOn", on).clicked) set_off(w->file, false);
+        if (toolui::button(ui, "turnOn", on).clicked)
+            if (const std::string why = set_off(w->file, false); !why.empty()) editor_.notify(why, 1);
+        editor_.at_track_node("turnOn:" + w->file, ui.child_id("turnOn"));
         return;
     }
     toolui::NodeDesc body;
@@ -1482,12 +1501,14 @@ void ProjectWindows::declare_strips(Window& w) {
         }
     }
     // Another editor claims an ending of this file: which opens it, and the others to take instead.
-    const std::string lowered = to_lower(w.tab->file);
-    for (const auto& [id, f] : editors_) {
-        if (id != w.file || !f.editor) continue;
-        for (const std::string& ending : f.editor->endings) {
-            if (!lowered.ends_with(ending)) continue;
-            const std::vector<std::string> names = claimants("editors", ending);
+    const auto& contested = contested_endings();
+    if (const auto f = editors_.find(w.file);
+        !contested.empty() && f != editors_.end() && f->second.editor) {  // else nothing is built
+        const std::string lowered = to_lower(w.tab->file);
+        for (const std::string& ending : f->second.editor->endings) {
+            const auto rivals = contested.find(ending);
+            if (rivals == contested.end() || !lowered.ends_with(ending)) continue;
+            const std::vector<std::string>& names = rivals->second;
             std::string list;
             for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n + ".js";
             const std::string used = winner("editors", ending, names);

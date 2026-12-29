@@ -33,11 +33,6 @@ std::string target_key(const ControlTarget& t) {
     return t.field.empty() ? t.component : t.component + "." + t.field;
 }
 
-bool share_one(const std::vector<std::string>& a, const std::vector<std::string>& b) {
-    return std::any_of(a.begin(), a.end(),
-                       [&b](const std::string& x) { return std::find(b.begin(), b.end(), x) != b.end(); });
-}
-
 void add_once(std::vector<std::string>& list, const std::string& value) {
     if (std::find(list.begin(), list.end(), value) == list.end()) list.push_back(value);
 }
@@ -51,10 +46,18 @@ bool ProjectWindows::off(std::string_view id) const {
     const auto here = all->find(editor_.projectDir_);
     if (here == all->end() || !here->is_array()) return false;
     return std::any_of(here->begin(), here->end(),
-                       [id](const Json& v) { return v.is_string() && v.get<std::string>() == id; });
+                       [id](const Json& v) { return v.is_string() && v.get_ref<const std::string&>() == id; });
+}
+
+std::string ProjectWindows::why_not_turn_on() const {
+    const std::optional<Actor> actor = acting();
+    if (!actor || actor->caps.has(Capability::WriteAnywhere)) return {};
+    return "The person turned this off: turning it on again needs writeAnywhere, or the person's own press.";
 }
 
 std::string ProjectWindows::set_off(const std::string& id, bool turn) {
+    if (!turn && off(id))
+        if (std::string why = why_not_turn_on(); !why.empty()) return why;
     if (turn)
         for (const auto& [key, w] : windows_)
             if (w.tab && w.file == id && w.tab->loaded && w.tab->document.dirty())
@@ -166,8 +169,9 @@ std::vector<std::string> ProjectWindows::claimants(std::string_view group, std::
 
 std::vector<ProjectWindows::Conflict> ProjectWindows::conflicts() const {
     using Claims = std::map<std::string, std::vector<std::string>>;
-    Claims controls, actions, scenes, endings;
-    std::map<std::string, std::vector<std::vector<std::string>>> places;  // by title: where each action is offered
+    Claims controls, scenes, endings;
+    std::map<std::string, std::vector<std::pair<std::string, std::vector<std::string>>>>
+        actions;  // by title: name, where
     for (const auto& [id, f] : extensions_) {
         if (!usable(f)) continue;
         if (f.kind == SourceKind::Control) {
@@ -175,9 +179,7 @@ std::vector<ProjectWindows::Conflict> ProjectWindows::conflicts() const {
         } else if (f.kind == SourceKind::Scene) {
             scenes[title_key(f)].push_back(name_of(id));
         } else {
-            const std::string title = title_key(f);
-            actions[title].push_back(name_of(id));
-            places[title].push_back(f.extension->where);
+            actions[title_key(f)].emplace_back(name_of(id), f.extension->where);
         }
     }
     for (const auto& [id, f] : editors_)
@@ -187,30 +189,53 @@ std::vector<ProjectWindows::Conflict> ProjectWindows::conflicts() const {
     const auto take = [this, &out](const char* group, const Claims& claims) {
         for (const auto& [key, names] : claims)
             if (names.size() > 1)
-                out.push_back({group, key, winner(group, key, names), names, choice_made(group, key, names)});
+                out.push_back({group, key, winner(group, key, names), names, choice_made(group, key, names), {}});
     };
     take("inspector", controls);
-    // Two actions of one title are two only where both are offered.
-    for (auto it = actions.begin(); it != actions.end();) {
-        const std::vector<std::vector<std::string>>& where = places[it->first];
-        bool meet = false;
-        for (std::size_t i = 0; i < where.size(); ++i)
-            for (std::size_t k = i + 1; k < where.size(); ++k) meet = meet || share_one(where[i], where[k]);
-        it = meet ? std::next(it) : actions.erase(it);
+    // Two actions of one title are two only in a place that offers both, so it is said of those alone. `when` would
+    // take running the file's test against a selection: it is not looked at.
+    for (const auto& [title, files] : actions) {
+        if (files.size() < 2) continue;
+        const std::size_t first = out.size();
+        std::vector<std::string> everywhere;
+        for (const auto& [name, where] : files)
+            for (const std::string& place : where) add_once(everywhere, place);
+        for (const std::string& place : everywhere) {
+            std::vector<std::string> names;
+            for (const auto& [name, where] : files)
+                if (std::find(where.begin(), where.end(), place) != where.end()) names.push_back(name);
+            if (names.size() < 2) continue;
+            const auto same = std::find_if(out.begin() + std::ptrdiff_t(first), out.end(),
+                                           [&names](const Conflict& c) { return c.names == names; });
+            if (same != out.end())
+                same->places.push_back(place);
+            else
+                out.push_back({"actions",
+                               title,
+                               winner("actions", title, names),
+                               names,
+                               choice_made("actions", title, names),
+                               {place}});
+        }
     }
-    take("actions", actions);
     take("scene", scenes);
     take("editors", endings);
     return out;
 }
 
 std::vector<ProjectWindows::Listed> ProjectWindows::listed() const {
-    // What a file lost: the things another one answers instead of it.
+    // What a file lost: the things another one answers instead of it (of an action, the places).
     std::map<std::string, std::set<std::string>> lost;
     for (const Conflict& c : conflicts()) {
         const std::string folder = c.group + "/";
-        for (const std::string& name : c.names)
-            if (name != c.used) lost[folder + name].insert(c.key);
+        for (const std::string& name : c.names) {
+            if (name == c.used) continue;
+            std::set<std::string>& of = lost[folder + name];
+            if (c.group == "actions")
+                of.insert(c.places.begin(), c.places.end());
+            else
+                of.insert(c.key);
+        }
     }
     const auto resolve = [this](const Json& title, const std::string& otherwise) {
         if (title.is_string()) return title.get<std::string>();
@@ -281,6 +306,7 @@ std::vector<ProjectWindows::Listed> ProjectWindows::listed() const {
             row.title = resolve(f.extension->title, name_of(id));
             if (f.kind == SourceKind::Action) {
                 row.targets = f.extension->where;
+                every = std::set<std::string>(row.targets.begin(), row.targets.end()).size();
             } else {
                 for (const ControlTarget& t : f.extension->targets) add_once(row.targets, target_key(t));
                 if (f.kind == SourceKind::Control) every = row.targets.size();
@@ -311,6 +337,53 @@ std::vector<ProjectWindows::Listed> ProjectWindows::listed() const {
     }
     std::sort(out.begin(), out.end(), [](const Listed& a, const Listed& b) { return a.path < b.path; });
     return out;
+}
+
+std::uint64_t ProjectWindows::list_revision() const {
+    // The files, on and off and the choices move extensionsRevision_. The rest moves on its own, and is looked at here
+    // without building anything.
+    const std::hash<std::string> text;
+    std::uint64_t key = extensionsRevision_;
+    const auto mix = [&key](std::uint64_t value) { key ^= value + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2); };
+    mix(text(editor_.projectDir_));
+    mix(std::uint64_t(verified()));
+    mix(editor_.shell_->strings().generation());
+    if (const auto let = editor_.windowAllowances_.find(editor_.projectDir_); let != editor_.windowAllowances_.end())
+        for (const auto& [id, allowed] : let->second.keys) {
+            mix(text(id));
+            mix(text(allowed));
+        }
+    for (const auto& [id, w] : windows_) {
+        mix(std::hash<Json>{}(w.title));
+        if (!w.state.fault) continue;
+        mix(text(id));
+        mix(text(w.state.fault->message));
+    }
+    for (const auto& [id, why] : kindProblems_) {
+        mix(text(id));
+        mix(text(why));
+    }
+    return key;
+}
+
+const ProjectWindows::Overview& ProjectWindows::overview() {
+    if (const std::uint64_t now = list_revision(); overviewAt_ != now) {
+        overviewAt_ = now;
+        overview_ = {listed(), conflicts()};
+    }
+    return overview_;
+}
+
+const std::map<std::string, std::vector<std::string>, std::less<>>& ProjectWindows::contested_endings() {
+    if (contestedAt_ != extensionsRevision_) {
+        contestedAt_ = extensionsRevision_;
+        contested_.clear();
+        for (const auto& [id, f] : editors_)
+            if (usable(f))
+                for (const std::string& ending : f.editor->endings) add_once(contested_[ending], name_of(id));
+        std::erase_if(contested_, [](const auto& each) { return each.second.size() < 2; });
+    }
+    return contested_;
 }
 
 bool ProjectWindows::choose(const std::string& group, const std::string& key, const std::string& name) {

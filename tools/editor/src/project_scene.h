@@ -112,6 +112,9 @@ public:
     // Another project or scene: nothing held survives.
     void forget();
 
+    std::string replaced_by(const std::string& id) const;  // the file drawn instead of it, by name; "": none
+    bool enabled(const std::string& id) const;             // neither turned off nor replaced; asked every frame
+
     bool idle() const;                                       // tests: no gesture and no runtime at work
     const SceneDrawing* drawing(std::string_view id) const;  // tests: what a file has drawn, null: it has nothing
     int pictures() const { return pictures_; }               // tests: how often the kept shapes were projected
@@ -123,6 +126,10 @@ public:
     std::string agent_set(const std::string& item, const Json& value);
 
 private:
+    // replaced_by() of the files another is drawn instead of, as of the host's extensionsRevision_.
+    mutable std::map<std::string, std::string, std::less<>> replaced_;
+    mutable std::optional<std::uint64_t> replacedAt_;
+
     // One file while it is alive.
     struct Live {
         std::vector<std::string> ids;         // the entities it is told of
@@ -184,8 +191,6 @@ private:
     const ProjectWindows::File* file_of(std::string_view id) const;
     ProjectWindows::Window* window_of(std::string_view id) const;
     bool visible() const;
-    std::string replaced_by(const std::string& id) const;  // the file drawn instead of it, by name; "": none
-    bool enabled(const std::string& id) const;             // neither turned off nor replaced
     std::string title_of(const ProjectWindows::File& file) const;
     void match(const ProjectWindows::File& file, Live& live) const;
     void tell(const ProjectWindows::File& file, ProjectWindows::Window& w, Live& live);
