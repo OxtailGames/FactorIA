@@ -224,9 +224,14 @@ export default {
 **`on.stroke(ctx, dabs)`** gets the dabs in batches as the stroke goes: each has `point`, `normal`, `entity` (the one
 under it, or `null`), `pressure` (1), `buttons`, `modifiers` (`shift`, `ctrl`, `alt`) and, on tiles, `cell`
 (`[column, row]`). `ctx.stroke` has `id`, `first` and `last` (the last batch may be empty), and `ctx.brush` the radius
-and the rest as they are now. What it does goes through `ctx.call`; a whole stroke is one Undo step, and Esc takes back
-what it had done. The right button and the wheel still move the camera while a brush is armed. A file with a brush needs
-no `draw`.
+and the rest as they are now. What it does goes through `ctx.call`; a whole stroke is one Undo step. The right button
+and the wheel still move the camera while a brush is armed. A file with a brush needs no `draw`. With more than four
+brushes the scene's toolbar holds them in one **Brushes** button.
+
+Esc during a drag or a stroke takes back what it had written, with `ctx.set` or `ctx.call`, and nothing it still had
+queued runs. Somebody else's edit made in the middle of it stays, and so does the part of the step written before that
+edit, as its own Undo step. In Play, Esc puts back only what `ctx.set` wrote: what `ctx.call` did stays. What a drag or
+a stroke still asks for after the scene is read again (another one opened, a reload, an Undo that restores it) is dropped.
 
 ### What the person sees
 
@@ -248,5 +253,6 @@ row's. The buttons that choose between two files for one target are the person's
 
 In the panel `viewport`, `editor.ui.list` shows the handles of the scene and the armed brush. `editor.ui.set` gives a
 handle a world point (an axis handle also takes the distance along its axis from its entity) and the brush the points of
-one stroke, `[[x, y, z], ...]`, 256 at most; each is one Undo step. The brush's button is pressed with
-`editor.ui.press`. While a person holds a handle or draws a stroke, an agent's move is refused.
+one stroke, `[[x, y, z], ...]`, 256 at most; each is one Undo step. A point of a stroke gets its entity and tile cell as
+the pointer's would, so it has to show in the view over something `brush.on` names; if not, the call is refused. The
+brush's button is pressed with `editor.ui.press`. While a person holds a handle or draws a stroke, an agent's move is refused.

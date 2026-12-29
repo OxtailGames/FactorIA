@@ -94,8 +94,12 @@ public:
     void show_all(bool on);
     void allow(const std::string& id);
 
-    // ---- ctx.set of a scene file
-    CommandResult set(const std::string& id, std::uint64_t step, const Json& args);
+    // ---- what a gesture writes
+    CommandResult set(const std::string& id, std::uint64_t step, const Json& args);  // ctx.set of a scene file
+    // Why a write of this step (ctx.set, a command of ctx.call) is dropped, null: it is not.
+    const char* why_dropped(std::uint64_t step) const;
+    // Before such a write: notes what Esc puts back beside the scene.
+    void note_write(std::uint64_t step);
 
     // A held gesture ends as a release does (Undo, Play, Save of another kind).
     void release();
@@ -108,6 +112,7 @@ public:
     const SceneDrawing* drawing(std::string_view id) const;  // tests: what a file has drawn, null: it has nothing
     int pictures() const { return pictures_; }               // tests: how often the kept shapes were projected
     int resolves() const { return resolves_; }               // and how often a file's list was read
+    int lists() const { return lists_; }                     // and how often what an agent finds in the scene was made
 
     // An item of the scene's list was given a value by an agent: a world point (or a distance for an axis handle), or
     // the world points of one stroke of the armed brush. Returns why not, "": done.
@@ -138,11 +143,13 @@ private:
     };
     struct Gesture {
         std::optional<ProjectWindows::Actor> by;
-        std::size_t depth = 0;  // of the undo stack before its first write
+        std::uint64_t scene = 0;  // World::scene_generation() at the press,
+        bool playing = false;     // and whether the game ran: what its writes are for
+        // The undo list before its writes, noted while the newest entry is not its own.
+        std::size_t depth = 0;
         bool dirty = false;
-        UndoStack redo;            // what that write threw away
+        UndoStack redo;            // what the first of them threw away
         std::vector<Held> before;  // while the game runs, which keeps no steps
-        bool wrote = false;
         bool cancelled = false;
     };
     struct Drag {
@@ -152,8 +159,6 @@ private:
         std::uint64_t step = 0;
         Vec2 press, grab;  // the pointer at the press, and from it to the handle
         Vec3 last;         // the last point sent
-        std::string scene;
-        bool playing = false;
     };
     struct Stroke {
         bool active = false, first = true;
@@ -162,8 +167,6 @@ private:
         std::vector<Json> dabs;  // not sent yet
         Vec3 last;               // of the last dab
         Vec2 from;               // the pointer then
-        std::string scene;
-        bool playing = false;
     };
     struct BrushHit {
         Vec3 point{0, 0, 0}, normal{0, 1, 0};
@@ -193,6 +196,7 @@ private:
     Json dab(const BrushHit& hit) const;
     void flush(bool last);
     void end_stroke(bool cancel);
+    std::uint64_t open_gesture();  // a new step: of who is acting, in the scene that is open
     void cancel_step(std::uint64_t step);
     const SceneHandle* handle_at(const SceneExtensionView& view, Vec2 at, std::string* file) const;
     void paint_ring(SceneOverlay& into, const SceneExtensionView& view);
@@ -224,6 +228,11 @@ private:
     std::uint64_t toggled_ = 0;  // turns of the view's menu
     std::shared_ptr<const Items> items_;
     std::string itemsNode_;
+    SceneExtensionView view_;  // of the last picture: an agent's point is resolved as the pointer on it would be
+    std::uint64_t listedVersion_ = 0;  // what items_ was made from
+    std::string listedArmed_;
+    float listedDpi_ = 0.0f;
+    int lists_ = 0;
     bool pending_ = false;  // something was sent that may still write
     bool finishing_ = false;
 };

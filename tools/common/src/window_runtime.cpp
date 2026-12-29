@@ -1339,8 +1339,10 @@ struct WindowRuntime::Shared {
             fault = WindowFault{source.path, "stopped",
                                 source.kind == SourceKind::Action    ? "Run it again."
                                 : source.kind == SourceKind::Control ? "Press Start again."
-                                : source.kind == SourceKind::Scene   ? "Change the selection to start it again."
-                                                                     : "Press Restart to start the window again.",
+                                : source.kind == SourceKind::Scene
+                                    ? "It starts again when its file is saved, when it is turned off and on in View > "
+                                      "Project drawings, or after half a minute with nothing it is for selected."
+                                    : "Press Restart to start the window again.",
                                 true};
         else if (cancel.load())
             fault.reset();

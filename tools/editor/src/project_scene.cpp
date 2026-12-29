@@ -30,10 +30,10 @@ namespace {
 constexpr std::string_view kPrefix = "scene/";
 constexpr const char* kOffSetting = "sceneDrawingsOff";
 constexpr const char* kAllOffSetting = "sceneDrawingsAllOff";
-constexpr std::size_t kWholeList = 4096;  // a longer array of a component is not handed to a file
-constexpr std::size_t kGesturesKept = 8;
-constexpr double kUnused = 30.0;  // a file nothing is selected for keeps its runtime this long
-constexpr float kMoved = 2.0f;    // design points before a press on a handle is a drag
+constexpr std::size_t kWholeList = 4096;   // a longer array of a component is not handed to a file
+constexpr std::size_t kGesturesKept = 64;  // gestures a late write still finds
+constexpr double kUnused = 30.0;           // a file nothing is selected for keeps its runtime this long
+constexpr float kMoved = 2.0f;             // design points before a press on a handle is a drag
 constexpr int kDabsPerFrame = 64;
 
 std::uint64_t mix(std::uint64_t seed, std::uint64_t value) {
@@ -543,6 +543,21 @@ void ProjectScene::paint_ring(SceneOverlay& into, const SceneExtensionView& view
 }
 
 void ProjectScene::list_items(const SceneExtensionView& view, const std::string& node) {
+    // The strings are made again only when a drawing, the camera, the picture's place or the armed brush changed.
+    const bool same = version_ == listedVersion_ && node == itemsNode_ && armed_ == listedArmed_ &&
+                      view.camera == view_.camera && view.imageMin.x == view_.imageMin.x &&
+                      view.imageMin.y == view_.imageMin.y && view.imageSize.x == view_.imageSize.x &&
+                      view.imageSize.y == view_.imageSize.y && view.dpi == listedDpi_;
+    view_ = view;
+    if (same) {
+        if (items_) editor_.shell_->ui().set_items(node, items_);
+        return;
+    }
+    listedVersion_ = version_;
+    listedArmed_ = armed_;
+    listedDpi_ = view.dpi;
+    itemsNode_ = node;
+    ++lists_;
     std::vector<toolui::NodeItem> list;
     for (const auto& [id, live] : live_) {
         if (!live.alive) continue;
@@ -569,21 +584,12 @@ void ProjectScene::list_items(const SceneExtensionView& view, const std::string&
         item.takesValue = true;
         list.push_back(std::move(item));
     }
-    const auto same = [](const toolui::NodeItem& a, const toolui::NodeItem& b) {
-        return a.id == b.id && a.rect.x == b.rect.x && a.rect.y == b.rect.y && a.rect.w == b.rect.w &&
-               a.rect.h == b.rect.h && a.value == b.value;
-    };
-    const bool unchanged = items_ && node == itemsNode_ &&
-                           std::equal(list.begin(), list.end(), items_->list.begin(), items_->list.end(), same);
-    if (!unchanged) {
-        if (list.empty() && !items_) return;
-        auto items = std::make_shared<Items>();
-        items->list = std::move(list);
-        items->owner = this;
-        if (items_) const_cast<Items&>(*items_).owner = nullptr;
-        items_ = std::move(items);
-        itemsNode_ = node;
-    }
+    if (list.empty() && !items_) return;
+    auto items = std::make_shared<Items>();
+    items->list = std::move(list);
+    items->owner = this;
+    if (items_) const_cast<Items&>(*items_).owner = nullptr;
+    items_ = std::move(items);
     editor_.shell_->ui().set_items(node, items_);
 }
 
@@ -764,8 +770,8 @@ CommandResult ProjectScene::set(const std::string& id, std::uint64_t step, const
         r.result = Json{{"dropped", why}};
         return r;
     };
+    if (const char* why = why_dropped(step)) return drop(why);
     Gesture& g = gestures_[step];
-    if (g.cancelled) return drop("cancelled");
     const auto field = args.find("field");
     if (field == args.end() || !field->is_string() || field->get<std::string>().empty())
         return refuse("bad_args", "ctx.set takes the name of a field and its value", "Write ctx.set(\"speed\", 3).");
@@ -818,7 +824,7 @@ CommandResult ProjectScene::set(const std::string& id, std::uint64_t step, const
     ControlSurface* surface = editor_.control_surface();
     if (!surface) return drop("closing");
     const bool playing = editor_.play_ != PlayState::Edit;
-    const std::string key = "window:scene:" + std::to_string(step);
+    const std::string key = "window:" + std::to_string(step);  // as ctx.call's: the two join one entry where they can
     std::string why;
     for (const auto& [what, targets] : writes) {
         if (playing) {
@@ -833,26 +839,16 @@ CommandResult ProjectScene::set(const std::string& id, std::uint64_t step, const
                 if (!held && info) g.before.push_back({each, what[0], what[1], field_to_json(*info, data)});
             }
         }
-        if (!g.wrote) {
-            g.depth = editor_.undo_.size() + editor_.undo_.lost();
-            g.dirty = editor_.dirty_;
-            g.redo = editor_.redo_;
-        }
+        note_write(step);
+        const std::size_t had = editor_.undo_.size() + editor_.undo_.lost();
         if (editor_.lastEditKey_ == key) editor_.lastEditTime_ = editor_.time_;  // one step however long it takes
         {
             const ScriptCodeScope code;  // the project's code writes, never the person
             why = surface->control_write_to(targets, key, what[0], what[1], what[2], value);
         }
-        if (editor_.undo_.size() + editor_.undo_.lost() > g.depth) {
-            editor_.undo_.back().group = step;
-            g.wrote = true;
-        }
+        // Only an entry this write pushed: another's edit in the middle of the stroke stays its own.
+        if (editor_.undo_.size() + editor_.undo_.lost() > had) editor_.undo_.back().group = step;
         if (!why.empty()) break;
-    }
-    while (gestures_.size() > kGesturesKept) {
-        auto oldest = gestures_.begin();
-        if ((drag_.active && oldest->first == drag_.step) || (stroke_.active && oldest->first == stroke_.step)) break;
-        gestures_.erase(oldest);
     }
     editor_.shell_->ui().invalidate();
     if (!why.empty()) return refuse("refused", why, "");
@@ -861,23 +857,57 @@ CommandResult ProjectScene::set(const std::string& id, std::uint64_t step, const
     return r;
 }
 
+std::uint64_t ProjectScene::open_gesture() {
+    const std::uint64_t step = ++host_.steps_;
+    Gesture& g = gestures_[step];
+    g.by = host_.acting();
+    g.scene = editor_.world().scene_generation();
+    g.playing = editor_.play_ != PlayState::Edit;
+    while (gestures_.size() > kGesturesKept) gestures_.erase(gestures_.begin());  // never the new one: the steps grow
+    return step;
+}
+
+const char* ProjectScene::why_dropped(std::uint64_t step) const {
+    const auto at = gestures_.find(step);
+    if (at == gestures_.end()) return "gesture_over";
+    if (at->second.cancelled) return "cancelled";
+    // Another scene, or the same one read again: an id of then may be another entity's now.
+    const bool there = at->second.scene == editor_.world().scene_generation() &&
+                       at->second.playing == (editor_.play_ != PlayState::Edit);
+    return there ? nullptr : "scene_changed";
+}
+
+void ProjectScene::note_write(std::uint64_t step) {
+    const auto at = gestures_.find(step);
+    if (at == gestures_.end() || (!editor_.undo_.empty() && editor_.undo_.back().group == step)) return;
+    Gesture& g = at->second;
+    g.depth = editor_.undo_.size() + editor_.undo_.lost();
+    g.dirty = editor_.dirty_;
+    g.redo = editor_.redo_;
+}
+
 void ProjectScene::cancel_step(std::uint64_t step) {
     Gesture& g = gestures_[step];
     g.cancelled = true;
-    if (editor_.play_ != PlayState::Edit) {  // Play keeps no steps: each field gets back what it held
+    if (editor_.play_ != PlayState::Edit) {  // Play keeps no steps: each field ctx.set wrote gets back what it held
         ControlSurface* surface = editor_.control_surface();
         for (const Held& h : g.before)
             if (surface)
-                surface->control_write_to({h.id}, "window:scene:" + std::to_string(step), h.component, h.field, "",
-                                          h.value);
+                surface->control_write_to({h.id}, "window:" + std::to_string(step), h.component, h.field, "", h.value);
         return;
     }
-    if (!g.wrote || editor_.undo_.empty() || editor_.undo_.back().group != step) return;
+    // Every entry of the step: ctx.set's, those of ctx.call's commands and the files they changed.
+    if (editor_.undo_.empty() || editor_.undo_.back().group != step) return;
+    const std::size_t had = editor_.undo_.size();
     editor_.step_group(false);
-    editor_.redo_ = std::move(g.redo);
-    editor_.dirty_ = g.dirty;
+    if (editor_.undo_.size() == had) return;  // refused: a move is writing files
+    if (editor_.undo_.size() + editor_.undo_.lost() == g.depth) {
+        editor_.redo_ = std::move(g.redo);
+        editor_.dirty_ = g.dirty;
+    } else {  // another's edit lies under what was taken back: the old redo list went with that edit
+        editor_.redo_.clear();
+    }
     editor_.lastEditKey_.clear();
-    g.wrote = false;
 }
 
 std::optional<Vec3> ProjectScene::drag_point(const SceneExtensionView& view, Vec2 pointer, bool snap) {
@@ -934,9 +964,8 @@ void ProjectScene::end_drag(bool cancel) {
 
 bool ProjectScene::handles(const SceneExtensionView& view, bool free) {
     const SceneInput& in = editor_.sceneInput_;
-    const bool playing = editor_.play_ != PlayState::Edit;
     if (drag_.active) {
-        if (drag_.scene != editor_.scene_path() || drag_.playing != playing) {
+        if (why_dropped(drag_.step)) {  // another scene, or the game started or stopped
             drag_.active = false;
             return false;
         }
@@ -974,13 +1003,10 @@ bool ProjectScene::handles(const SceneExtensionView& view, bool free) {
     drag_.active = true;
     drag_.file = file;
     drag_.handle = *h;
-    drag_.step = ++host_.steps_;
+    drag_.step = open_gesture();
     drag_.press = at;
     drag_.grab = *on - at;
     drag_.last = h->at;
-    drag_.scene = editor_.scene_path();
-    drag_.playing = playing;
-    gestures_[drag_.step].by = host_.acting();
     if (h->surface && !view.flat) {
         World& world = editor_.world();
         surfaces_ = collect_surface_scene(world, kNullEntity);
@@ -1124,8 +1150,7 @@ bool ProjectScene::brush(const SceneExtensionView& view, bool free) {
             editor_.shell_->ui().invalidate();
         }
     }
-    const bool playing = editor_.play_ != PlayState::Edit;
-    if (stroke_.active && (stroke_.scene != editor_.scene_path() || stroke_.playing != playing)) stroke_.active = false;
+    if (stroke_.active && why_dropped(stroke_.step)) stroke_.active = false;
     if (in.abandoned || (keys && in.pressed(toolui::UiKey::Escape))) {
         if (stroke_.active)
             end_stroke(true);
@@ -1148,13 +1173,10 @@ bool ProjectScene::brush(const SceneExtensionView& view, bool free) {
     stroke_ = {};
     stroke_.active = true;
     stroke_.file = armed_;
-    stroke_.step = ++host_.steps_;
+    stroke_.step = open_gesture();
     stroke_.dabs.push_back(dab(*hit));
     stroke_.last = hit->point;
     stroke_.from = in.pressedAt[0];
-    stroke_.scene = editor_.scene_path();
-    stroke_.playing = playing;
-    gestures_[stroke_.step].by = host_.acting();
     if (!in.down[0]) {
         add_dabs(view, in.mouse);
         end_stroke(false);
@@ -1186,8 +1208,7 @@ std::string ProjectScene::agent_set(const std::string& item, const Json& value) 
                                ? "an axis handle takes a point [x, y, z] or a distance along its axis"
                                : "a handle takes a point [x, y, z] of the world";
                 }
-                const std::uint64_t step = ++host_.steps_;
-                gestures_[step].by = host_.acting();
+                const std::uint64_t step = open_gesture();
                 if (!send(id, step, "handle/" + h.id + "@" + h.entity, "commit", drag_value(h, point, true)))
                     return "its file is not running";
                 return {};
@@ -1198,16 +1219,19 @@ std::string ProjectScene::agent_set(const std::string& item, const Json& value) 
     if (item.rfind("/brush:") != std::string::npos && armed()) {
         if (!value.is_array() || value.empty() || value.size() > std::size_t(kBatch))
             return "a brush takes the points of one stroke, [[x, y, z], ...], 1 to 256 of them";
-        const bool flat = editor_.view_is_flat();
         Json dabs = Json::array();
         for (const Json& v : value) {
-            BrushHit hit;
-            if (!point_of(v, 0.0f, hit.point)) return "each point of a stroke is [x, y] or [x, y, z]";
-            hit.normal = flat ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
-            dabs.push_back(dab(hit));
+            Vec3 point{0, 0, 0};
+            if (!point_of(v, 0.0f, point)) return "each point of a stroke is [x, y] or [x, y, z]";
+            // As the pointer over that point of the picture: the surface, the cell or the plane under it.
+            const std::optional<Vec2> on = scene_on_screen(view_.camera, point);
+            const std::optional<BrushHit> hit = on ? brush_hit(view_, *on) : std::nullopt;
+            if (!hit)
+                return "the brush lands on nothing at " + v.dump() +
+                       ": give points that the view shows over what `brush.on` names";
+            dabs.push_back(dab(*hit));
         }
-        const std::uint64_t step = ++host_.steps_;
-        gestures_[step].by = host_.acting();
+        const std::uint64_t step = open_gesture();
         if (!send(armed_, step, "brush", "stroke",
                   {{"dabs", std::move(dabs)}, {"stroke", {{"id", step}, {"first", true}, {"last", true}}}}))
             return "its file is not running";

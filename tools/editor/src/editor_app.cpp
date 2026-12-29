@@ -2339,6 +2339,8 @@ void Editor::sync_scene_path() {
 bool Editor::open_scene(const std::string& path) {
     if (!engine_) return false;
     if (play_ != PlayState::Edit) stop();
+    release_scene_gestures();     // what is held ends in the scene it was made in,
+    (void)finish_aside_writes();  // and what it and the tables still have to write lands there
     std::string err;
     if (!engine_->load_scene(path, &err)) {
         notify("Cannot open scene '" + path + "': " + err, 2);

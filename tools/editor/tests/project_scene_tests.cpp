@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -153,6 +154,43 @@ struct SceneRig {
         frame();
         send(InputEvent::key_up(k, mods));
         frame();
+    }
+    // editor.ui.<name> as an agent's thread asks for it: queued, and answered over the frames that follow.
+    CommandResult ask(const std::string& name, const Json& args, const CapabilitySet& caps) {
+        std::atomic<bool> done{false}, giveUp{false};
+        CommandResult out;
+        std::thread caller([&] {
+            const CommandContextScope scope({CommandCaller::Agent, caps, nullptr});
+            out = ed->queue_.call(name, args, &giveUp);
+            done = true;
+        });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!done && std::chrono::steady_clock::now() < end) {
+            frame();
+            ed->agent_after_frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        giveUp = true;
+        caller.join();
+        return out;
+    }
+    // Waits, without a frame, until a command of a file's code is in the queue: moving the pointer on until it sends one.
+    void until_queued(Vec2 from, float step = 40.0f) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        for (int i = 1; ed->queue_.size() == 0 && std::chrono::steady_clock::now() < end; ++i) {
+            move_to({from.x + step * float(i % 5), from.y});
+            const auto soon = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+            while (ed->queue_.size() == 0 && std::chrono::steady_clock::now() < soon)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(ed->queue_.size() > 0);
+    }
+    // Entities whose name is `name`.
+    int named(const std::string& name) {
+        World& world = ed->engine_->world();
+        int n = 0;
+        for (const Entity e : world.entities()) n += world.info(e).name == name ? 1 : 0;
+        return n;
     }
     // The item of the scene's list whose id has `part`, null: none.
     Json item(const std::string& part) const {
@@ -608,7 +646,10 @@ export default {
   for: "Light",
   capabilities: ["read", "state", "publish"],
   draw(ctx) { return [{ kind: "handle", id: "go", at: [3, 0, 0], on: "go" }]; },
-  on: { go(drag, ctx) { try { ctx.call("test.publish", {}); } catch (refused) {} } },
+  on: { go(drag, ctx) {
+    ctx.call("test.reached", {});
+    try { ctx.call("test.publish", {}); } catch (refused) {}
+  } },
 };
 )js";
     // What is there at the first look is what the person trusted with the project: the text that asks comes after.
@@ -621,6 +662,16 @@ export default {
     info.capabilities = {Capability::Publish};
     rig.ed->engine_->commands().add(std::move(info), [runs](const Json&) {
         ++*runs;
+        return Json::object();
+    });
+    const auto reached = std::make_shared<int>(0);
+    CommandInfo plain;
+    plain.name = "test.reached";
+    plain.summary = "Count a call.";
+    plain.description = "Counts its runs.";
+    plain.capabilities = {Capability::Read};
+    rig.ed->engine_->commands().add(std::move(plain), [reached](const Json&) {
+        ++*reached;
         return Json::object();
     });
     rig.look_at_lamp();
@@ -654,8 +705,202 @@ export default {
     CHECK_FALSE(rig.scene().entries()[0].asks);
     move(true);
     CHECK(*runs == 0);
+    // And through the command an agent calls, which gives the item its value before any frame of the press.
+    rig.ed->agent_install();
+    const std::string go = rig.item("/handle:pub:go@lamp").value("id", "");
+    const Json value = {{"id", go}, {"value", Json::array({4.0, 0.0, 0.0})}};
+    const int before = *reached;
+    const CommandResult narrow = rig.ask("editor.ui.set", value, capability_sets::agent());
+    REQUIRE_MESSAGE(narrow.ok, narrow.error.dump());
+    rig.settle();
+    CHECK(*reached == before + 1);  // the handler ran,
+    CHECK(*runs == 0);              // with no more than the agent that asked may do
     move(false);
     CHECK(*runs == 1);
+}
+
+constexpr const char* kRocks = R"js(
+export default {
+  title: "Rocks",
+  for: "Light",
+  brush: { radius: 1, spacing: 0.5, on: "plane" },
+  on: {
+    stroke(ctx, dabs) {
+      for (const dab of dabs)
+        ctx.call("scene.spawn", { entity: { name: "rock", components: { Transform: { position: dab.point } } } });
+    },
+  },
+};
+)js";
+
+constexpr const char* kMark = R"js(
+export default {
+  title: "Mark",
+  for: "Light",
+  draw(ctx) { return [{ kind: "handle", id: "at", at: [3, 0, 0], on: "move" }]; },
+  on: { move(drag, ctx) { ctx.call("scene.spawn", { entity: { name: "mark" } }); } },
+};
+)js";
+
+TEST_CASE("project scene: Esc takes back what ctx.call wrote, and runs nothing the stroke still asks for") {
+    SceneRig rig(3, {{"tools/scene/rocks.js", kRocks}, {"tools/scene/mark.js", kMark}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    // Something to redo, which a cancelled gesture leaves as it was.
+    rig.ed->edit_command("test", "scene.spawn", {{"name", "undone"}}, nullptr, true, false);
+    rig.ed->undo();
+    const std::size_t redo = rig.ed->redo_.size(), steps = rig.ed->undo_.size();
+    const bool dirty = rig.ed->dirty_;
+    REQUIRE(redo == 1);
+
+    rig.scene().arm("scene/rocks");
+    rig.settle();
+    const Vec2 at = rig.middle("/brush:rocks");
+    rig.press(at);
+    rig.until_queued(at);  // a command waits
+    rig.key(toolui::UiKey::Escape);
+    rig.release(at);
+    CHECK(rig.named("rock") == 0);
+    CHECK(rig.ed->undo_.size() == steps);
+    CHECK(rig.ed->redo_.size() == redo);
+    CHECK(rig.ed->dirty_ == dirty);
+
+    // With rocks already placed.
+    rig.press(at);
+    rig.until_queued(at);
+    rig.frame();
+    REQUIRE(rig.named("rock") > 0);
+    rig.until_queued(at, -40.0f);
+    rig.key(toolui::UiKey::Escape);
+    rig.release(at);
+    CHECK(rig.named("rock") == 0);
+    CHECK(rig.ed->undo_.size() == steps);
+    CHECK(rig.ed->redo_.size() == redo);
+
+    // A handle the same.
+    rig.scene().disarm();
+    rig.settle();
+    const Vec2 handle = rig.middle("/handle:mark:at@lamp");
+    rig.press(handle);
+    rig.until_queued(handle, 15.0f);
+    rig.frame();
+    REQUIRE(rig.named("mark") > 0);
+    rig.until_queued(handle, -15.0f);
+    rig.key(toolui::UiKey::Escape);
+    rig.release(handle);
+    CHECK(rig.named("mark") == 0);
+    CHECK(rig.ed->undo_.size() == steps);
+    CHECK(rig.ed->redo_.size() == redo);
+}
+
+TEST_CASE("project scene: another's edit in the middle of a stroke stays when Esc comes") {
+    SceneRig rig(3, {{"tools/scene/rocks.js", kRocks}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    rig.scene().arm("scene/rocks");
+    rig.settle();
+    const Vec2 at = rig.middle("/brush:rocks");
+    rig.press(at);
+    rig.until_queued(at);
+    rig.frame();
+    const int before = rig.named("rock");
+    REQUIRE(before > 0);
+    rig.settle();
+    rig.ed->edit_command("other", "scene.spawn", {{"name", "theirs"}}, nullptr, true, false);
+    const int placed = rig.named("rock");
+    rig.until_queued(at, -40.0f);
+    rig.frame();
+    rig.settle();
+    REQUIRE(rig.named("rock") > placed);
+    rig.key(toolui::UiKey::Escape);
+    rig.release(at);
+    CHECK(rig.named("theirs") == 1);
+    CHECK(rig.named("rock") == placed);  // what lies under their edit is a step of Undo of its own
+    CHECK(rig.ed->redo_.empty());
+}
+
+TEST_CASE("project scene: what a gesture still has to write is dropped when its scene is another") {
+    SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    const Vec2 at = rig.middle("/handle:reach:range@lamp");
+    rig.press(at);
+    rig.until_queued(at);  // ctx.set of the lamp's range waits
+    std::string err;
+    REQUIRE_MESSAGE(rig.ed->engine_->load_scene("scenes/main.scene.json", &err), err);  // read again: the same ids
+    rig.ed->sync_scene_path();
+    rig.frame();
+    rig.release(at);
+    CHECK(rig.range() == 3.0f);
+    CHECK_FALSE(rig.scene().holding());
+
+    // Another scene opened in the editor ends what is held first.
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    rig.press(rig.middle("/handle:reach:range@lamp"));
+    REQUIRE(rig.scene().holding());
+    REQUIRE(rig.ed->open_scene("scenes/main.scene.json"));
+    CHECK_FALSE(rig.scene().holding());
+}
+
+TEST_CASE("project scene: an agent's points are the pointer's: the surface's entity and the tiles' cell") {
+    constexpr const char* kTell = R"js(
+export default {
+  title: "Tell",
+  for: "Light",
+  brush: { radius: 1, spacing: 0.5, on: ["surface", "tiles"] },
+  on: {
+    stroke(ctx, dabs) {
+      for (const dab of dabs)
+        ctx.call("scene.spawn", { entity: { name: dab.cell ? "cell " + dab.cell.join(" ") : "on " + dab.entity } });
+    },
+  },
+};
+)js";
+    const std::string map = std::string(kLamp) +
+                            R"(,{"id":"map","components":{"Transform":{"position":[-4,1,0]},)"
+                            R"("Tilemap":{"tileSize":[1,1],"width":2,"height":2,"tiles":[0,0,0,0]}}})";
+    SceneRig rig(1, {{"tools/scene/tell.js", kTell}}, true, map);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    rig.scene().arm("scene/tell");
+    rig.settle();
+    const std::string brush = rig.item("/brush:tell").value("id", "");
+    const auto paint = [&](const Json& points) { return toolui::registry_set(rig.ed->shell_->ui(), brush, points); };
+    const auto set = paint(Json::parse("[[0,0,0.5],[-3.5,0.5,0]]"));
+    REQUIRE_MESSAGE(set.ok(), set.error().message);
+    rig.settle();
+    CHECK(rig.named("on e0") == 1);
+    CHECK(rig.named("cell 0 0") == 1);
+    const auto nothing = paint(Json::parse("[[6,3,0]]"));
+    REQUIRE_FALSE(nothing.ok());
+    CHECK(nothing.error().message.find("lands on nothing") != std::string::npos);
+}
+
+TEST_CASE("project scene: many brushes are one button, and the list of items is made only when it changes") {
+    std::vector<std::pair<std::string, std::string>> files;
+    for (int i = 0; i < 6; ++i) files.push_back({"tools/scene/b" + std::to_string(i) + ".js", kRocks});
+    SceneRig rig(1, files, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    REQUIRE(rig.scene().tools().size() == 6);
+    CHECK(rig.item("viewHeader/brushes").is_object());
+    CHECK_FALSE(rig.item("viewHeader/brush-b0").is_object());
+    rig.scene().arm("scene/b3");
+    rig.settle();
+    REQUIRE(rig.item("/brush:b3").is_object());
+    const int made = rig.scene().lists();
+    for (int i = 0; i < 20; ++i) rig.frame();
+    CHECK(rig.scene().lists() == made);
+    rig.ed->viewCam_.camera.yaw = 20.0f;
+    ++rig.ed->viewCam_.cut;
+    rig.settle();
+    CHECK(rig.scene().lists() > made);
 }
 
 TEST_CASE("project scene: a handler that never ends is stopped with a line, and the pointer is not stuck") {

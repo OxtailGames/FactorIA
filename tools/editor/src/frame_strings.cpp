@@ -110,6 +110,7 @@ Json frame_strings() {
             {"projectDrawingsAll", "Show all"},
             {"projectDrawingsOff", "All project drawings are off"},
             {"projectDrawingsAllow", "Allow"},
+            {"projectBrushes", "Brushes"},
             {"sceneMenu", "Scene"},
             {"playHere", "Play from here"},
             {"playHereTip",

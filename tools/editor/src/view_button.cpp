@@ -182,6 +182,11 @@ const std::vector<menus::Item>& Editor::view_items() {
     return viewItems_;
 }
 
+namespace {
+// More brushes of the project than this are one menu button: a row of them would take the picture's place.
+constexpr std::size_t kBrushButtons = 4;
+}  // namespace
+
 void Editor::declare_view_header() {
     toolui::Ui& ui = shell_->ui();
     const bool editing = engine_ && play_ == PlayState::Edit;
@@ -233,15 +238,34 @@ void Editor::declare_view_header() {
 
     // The brushes of the project (tools/scene): tools of the scene like the editor's own, one armed at a time.
     if (projectWindows_ && editing) {
-        for (const ProjectScene::Tool& tool : projectWindows_->scene().tools()) {
-            toolui::ButtonProps brush;
-            brush.name = toolui::Text::literal(tool.title);
-            brush.style = toolui::ButtonStyle::Toggle;
-            brush.on = tool.armed;
-            if (toolui::button(ui, "brush-" + tool.id.substr(tool.id.find('/') + 1), brush).clicked) {
-                const std::string id = tool.id;
-                projectWindows_->scene().arm(id);
-                break;  // what is armed changed the list
+        const std::vector<ProjectScene::Tool>& tools = projectWindows_->scene().tools();
+        const auto stem = [](const ProjectScene::Tool& tool) { return tool.id.substr(tool.id.find('/') + 1); };
+        if (tools.size() > kBrushButtons) {
+            toolui::MenuButtonProps brushes;
+            brushes.name = "editor.view.projectBrushes"_k;
+            for (const ProjectScene::Tool& tool : tools) {
+                menus::Item i;
+                i.key = stem(tool);
+                i.label = tool.title;
+                i.checked = tool.armed;
+                i.action = [this, id = tool.id] {
+                    if (projectWindows_) projectWindows_->scene().arm(id);
+                };
+                if (tool.armed) brushes.name = toolui::Text::literal(tool.title);
+                brushes.items.push_back(std::move(i));
+            }
+            toolui::menu_button(ui, "brushes", brushes);
+        } else {
+            for (const ProjectScene::Tool& tool : tools) {
+                toolui::ButtonProps brush;
+                brush.name = toolui::Text::literal(tool.title);
+                brush.style = toolui::ButtonStyle::Toggle;
+                brush.on = tool.armed;
+                if (toolui::button(ui, "brush-" + stem(tool), brush).clicked) {
+                    const std::string id = tool.id;
+                    projectWindows_->scene().arm(id);
+                    break;  // what is armed changed the list
+                }
             }
         }
     }

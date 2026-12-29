@@ -1020,6 +1020,19 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
         }
         return control_command(found->second, step, actor, args);
     }
+    std::size_t at = 0;  // "window:<step>:<actor>:<checked>:<load>:<id>"
+    for (int i = 0; i < 5; ++i) at = tag.find(':', at) + 1;
+    if (const auto found = windows_.find(std::string_view(tag).substr(at));
+        found != windows_.end() && found->second.kind == SourceKind::Scene) {
+        // What a cancelled gesture, or one of another scene, still asks for is not run (ctx.set does the same).
+        if (const char* why = scene_->why_dropped(step)) {
+            r.ok = true;
+            r.result = Json{{"dropped", why}};
+            return r;
+        }
+        const CommandInfo* info = editor_.engine_->commands().info(name);
+        if (info && !info->readOnly) scene_->note_write(step);
+    }
     bool wrote = false;
     {
         const ScriptCodeScope code;  // the project's code asks, never the person
