@@ -628,8 +628,8 @@ void Editor::draw_viewport() {
             sceneTipSays_ = std::string("Drag to ") + gizmo_mode_name(gizmoMode_) + " (hold Ctrl to snap, Esc cancels)";
         else if (toolHover && extras && extras->hovering())
             sceneTipSays_ = "Drag the handle (hold Ctrl to snap, Esc cancels)";
-        else if (toolHover && !(extras && extras->armed()) && !marquee_.active && jointHover_.empty() && !canvasHover_ &&
-                 !(onHandle && scene_paint_active()))  // (never over the brush)
+        else if (toolHover && !(extras && extras->armed()) && !marquee_.active && jointHover_.empty() &&
+                 !canvasHover_ && !(onHandle && scene_paint_active()))  // (never over the brush)
             sceneTipSays_ =
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
                 "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "

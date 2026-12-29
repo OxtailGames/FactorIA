@@ -30,12 +30,12 @@ namespace fa::editor {
 
 // The picture of the scene view in this build.
 struct SceneExtensionView {
-    SceneProjector camera;            // world -> design points of the editor
+    SceneProjector camera;  // world -> design points of the editor
     const Renderer* renderer = nullptr;
-    Entity eye = kNullEntity;         // the camera the picture is seen through
-    Vec2 imageMin, imageSize;         // of the picture, design points
-    Vec2 design;                      // and its size in the game's own pixels
-    bool flat = false;                // a 2D view
+    Entity eye = kNullEntity;  // the camera the picture is seen through
+    Vec2 imageMin, imageSize;  // of the picture, design points
+    Vec2 design;               // and its size in the game's own pixels
+    bool flat = false;         // a 2D view
     float dpi = 1.0f;
     // The ray under a point of the editor's window.
     void ray(Vec2 at, Vec3& origin, Vec3& dir) const;
@@ -43,11 +43,11 @@ struct SceneExtensionView {
 
 class ProjectScene {
 public:
-    static constexpr int kFiles = 16;            // scene files alive at once
-    static constexpr int kEntities = 200;        // entities one file is told of
-    static constexpr float kGrab = 9.0f;         // how near the pointer takes a handle, design points
-    static constexpr double kPlayEvery = 0.1;    // while the game runs, how often what moved is looked at
-    static constexpr int kBatch = 256;           // dabs sent without waiting for the code to be free
+    static constexpr int kFiles = 16;          // scene files alive at once
+    static constexpr int kEntities = 200;      // entities one file is told of
+    static constexpr float kGrab = 9.0f;       // how near the pointer takes a handle, design points
+    static constexpr double kPlayEvery = 0.1;  // while the game runs, how often what moved is looked at
+    static constexpr int kBatch = 256;         // dabs sent without waiting for the code to be free
 
     explicit ProjectScene(ProjectWindows& host);
     ~ProjectScene();
@@ -60,7 +60,7 @@ public:
     // ---- the pointer of the scene view
     bool holding() const { return drag_.active || stroke_.active; }  // nothing else takes the pointer
     bool armed() const { return !armed_.empty(); }
-    bool hovering() const { return !hotFile_.empty(); }              // the pointer is on a handle
+    bool hovering() const { return !hotFile_.empty(); }  // the pointer is on a handle
     // The armed brush: true when the pointer is its. `free`: the pointer is over the picture and no one else has it.
     bool brush(const SceneExtensionView& view, bool free);
     // The handles: true when the pointer is on one or holds one.
@@ -78,7 +78,7 @@ public:
     };
     // Those that can be armed now; made again only when what it depends on changed.
     const std::vector<Tool>& tools();
-    void arm(const std::string& id);   // the armed one again: put down
+    void arm(const std::string& id);  // the armed one again: put down
     void disarm();
 
     // ---- what the view's menu turns on and off, kept for the person
@@ -104,10 +104,10 @@ public:
     // Another project or scene: nothing held survives.
     void forget();
 
-    bool idle() const;                                        // tests: no gesture and no runtime at work
-    const SceneDrawing* drawing(std::string_view id) const;   // tests: what a file has drawn, null: it has nothing
-    int pictures() const { return pictures_; }                // tests: how often the kept shapes were projected
-    int resolves() const { return resolves_; }                // and how often a file's list was read
+    bool idle() const;                                       // tests: no gesture and no runtime at work
+    const SceneDrawing* drawing(std::string_view id) const;  // tests: what a file has drawn, null: it has nothing
+    int pictures() const { return pictures_; }               // tests: how often the kept shapes were projected
+    int resolves() const { return resolves_; }               // and how often a file's list was read
 
     // An item of the scene's list was given a value by an agent: a world point (or a distance for an axis handle), or
     // the world points of one stroke of the armed brush. Returns why not, "": done.
@@ -116,17 +116,17 @@ public:
 private:
     // One file while it is alive.
     struct Live {
-        std::vector<std::string> ids;                // the entities it is told of
-        std::vector<std::string> components;         // and what it is for on each
-        std::shared_ptr<const Json> context;         // the last one sent
-        std::uint64_t signature = 0;                 // of what it was built from
-        std::uint64_t contextRevision = 0;           // another one for each context
+        std::vector<std::string> ids;         // the entities it is told of
+        std::vector<std::string> components;  // and what it is for on each
+        std::shared_ptr<const Json> context;  // the last one sent
+        std::uint64_t signature = 0;          // of what it was built from
+        std::uint64_t contextRevision = 0;    // another one for each context
         SceneDrawing drawing;
-        std::vector<std::string> referenced;         // the entities the drawing is placed on
+        std::vector<std::string> referenced;  // the entities the drawing is placed on
         std::uint64_t treeRevision = 0, placed = 0, placedAt = 0;
-        std::string primary;                         // the entity of a shape without `of`
-        std::string problem;                         // of its list
-        std::string said;                            // what the log was told last
+        std::string primary;  // the entity of a shape without `of`
+        std::string problem;  // of its list
+        std::string said;     // what the log was told last
         double usedAt = 0.0;
         double lookedAt = -1.0;
         bool alive = false;
@@ -140,8 +140,8 @@ private:
         std::optional<ProjectWindows::Actor> by;
         std::size_t depth = 0;  // of the undo stack before its first write
         bool dirty = false;
-        UndoStack redo;               // what that write threw away
-        std::vector<Held> before;     // while the game runs, which keeps no steps
+        UndoStack redo;            // what that write threw away
+        std::vector<Held> before;  // while the game runs, which keeps no steps
         bool wrote = false;
         bool cancelled = false;
     };
@@ -205,9 +205,9 @@ private:
     Drag drag_;
     Stroke stroke_;
     std::string armed_;
-    SceneBrush brush_;           // of the armed one, as the keys left it
+    SceneBrush brush_;  // of the armed one, as the keys left it
     std::optional<BrushHit> ring_;
-    SurfaceScene surfaces_;      // what a brush and a handle on the surface land on
+    SurfaceScene surfaces_;  // what a brush and a handle on the surface land on
     std::uint64_t surfacesAt_ = 0;
     std::string hotFile_, hotHandle_, hotEntity_;
 

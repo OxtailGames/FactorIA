@@ -222,7 +222,7 @@ private:
         std::string file;  // the File::id its allowance is kept by
         std::unique_ptr<ControlState> control;
         std::shared_ptr<const Json> sceneContext;  // of a scene file: what it was told last
-        std::shared_ptr<const std::string> text;  // null: the file is not there
+        std::shared_ptr<const std::string> text;   // null: the file is not there
         std::string problem;
         WindowHead head;
         DeclaredCapabilities declared;

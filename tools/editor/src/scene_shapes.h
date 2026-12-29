@@ -91,9 +91,9 @@ struct SceneDrawing {
 
 // Where a shape's numbers are: the entity of `of` (or `primary`), or the world.
 struct SceneSpace {
-    std::string primary;  // "": no entity, so everything is in world space
+    std::string primary;                                           // "": no entity, so everything is in world space
     std::function<std::optional<Mat4>(const std::string&)> world;  // an entity's world matrix, nullopt: no such entity
-    bool flat = false;    // the view is 2D: shapes lie in XY unless they say otherwise
+    bool flat = false;  // the view is 2D: shapes lie in XY unless they say otherwise
 };
 
 // Reads the list `draw(ctx)` returned into `out`. Returns what is wrong ("draw(ctx)[3].radius: ..."), or "". A wrong

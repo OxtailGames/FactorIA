@@ -439,8 +439,8 @@ struct WindowRuntime::Shared {
         } else if (name == "inspector.set" &&
                    ((s->source.kind != SourceKind::Control && s->source.kind != SourceKind::Scene) || !s->handling)) {
             reply.message = "only the `on` of a control or of a scene file writes a field";
-            reply.hint =
-                "Write in on: { id(event, ctx) { ctx.set(\"field\", event.value); } }; view(ctx) and draw(ctx) only show.";
+            reply.hint = "Write in on: { id(event, ctx) { ctx.set(\"field\", event.value); } }; view(ctx) and "
+                         "draw(ctx) only show.";
         } else if (!s->cancel.load()) {
             if (name == "inspector.set") {  // which context the code wrote for: the host drops one for a gone selection
                 Json of = args;

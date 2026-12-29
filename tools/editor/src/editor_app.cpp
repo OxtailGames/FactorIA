@@ -2518,8 +2518,8 @@ void Editor::stop(bool tellWaiting) {
     if (!engine_ || play_ == PlayState::Edit) return;
     release_scene_gestures();
     if (projectWindows_) projectWindows_->scene().finish();  // into the running game, never the scene that comes back
-    write_project_cover(true);  // the last frame of the game, before the scene is put back
-    mark_finish(true);          // a note being typed is kept
+    write_project_cover(true);                               // the last frame of the game, before the scene is put back
+    mark_finish(true);                                       // a note being typed is kept
     session_end();
     engine_->end_load_trace();  // a no-op after session_end; the editor's own reads after Stop are never recorded
     engine_->set_paused(true);

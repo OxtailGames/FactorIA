@@ -318,7 +318,9 @@ TEST_CASE("project scene: each shape, in a 2D view and in a 3D one, by the pixel
         {R"([{"kind":"cone","at":[0,0],"direction":[1,0],"angle":90,"length":1}])", true, {235, 115}, {150, 150}},
         {R"([{"kind":"circle","at":[0,0,0],"radius":1}])", false, {200, 250}, {200, 150}},
         {R"([{"kind":"disc","at":[0,0,0],"radius":1}])", false, {200, 220}, {320, 30}},
-        {R"([{"kind":"arc","at":[0,0,0],"radius":1,"normal":[0,0,1],"from":0,"to":180}])", false, {300, 150},
+        {R"([{"kind":"arc","at":[0,0,0],"radius":1,"normal":[0,0,1],"from":0,"to":180}])",
+         false,
+         {300, 150},
          {200, 250}},
         {R"([{"kind":"box","at":[0,0,0],"size":[1,0.6,0.4]}])", false, {200, 170}, {200, 150}},
         {R"([{"kind":"sphere","at":[0,0,0],"radius":1}])", false, {200, 250}, {240, 190}},
@@ -751,7 +753,7 @@ TEST_CASE("project scene: the cost of the scene view with no project file") {
     }
     for (int i = 0; i < 120; ++i) still.push_back(rig.frame());
     MESSAGE("scene view, no tools/scene: a frame while orbiting " << median_of(turning) << " ms, a still one "
-                                                                   << median_of(still) << " ms");
+                                                                  << median_of(still) << " ms");
     const char* owner = rig.ed->wakes_.next().second;
     MESSAGE("frame asked for at rest by: " << std::string(owner ? owner : "nobody"));
     CHECK(median_of(turning) < 200.0);  // far above what it takes: a safety net, not the budget
@@ -808,8 +810,8 @@ TEST_CASE("project scene: the cost of 1,000 shapes, of a drag of a handle and of
     CHECK(rig.scene().resolves() > asked);
     rig.release(at);
     MESSAGE("1,000 shapes: a frame while orbiting " << median_of(turning) << " ms, a still one " << median_of(still)
-                                                     << " ms, a move of a dragged handle in all its frames "
-                                                     << median_of(dragging) << " ms");
+                                                    << " ms, a move of a dragged handle in all its frames "
+                                                    << median_of(dragging) << " ms");
     CHECK(median_of(turning) < 200.0);  // safety nets
     CHECK(median_of(dragging) < 200.0);
 }

@@ -111,8 +111,8 @@ struct Item {
                 if (digit < 0)
                     hex = false;
                 else
-                    channel[(i - 1) / 2] = i % 2 == 1 ? float(digit * 16) / 255.0f
-                                                      : channel[(i - 1) / 2] + float(digit) / 255.0f;
+                    channel[(i - 1) / 2] =
+                        i % 2 == 1 ? float(digit * 16) / 255.0f : channel[(i - 1) / 2] + float(digit) / 255.0f;
             }
             if (!hex) {
                 std::vector<std::string> names;
@@ -352,8 +352,7 @@ void Builder::item(Item& in) {
             const float middle = std::atan2(d.y, d.x);
             const int sides = std::max(2, int(std::ceil(angle * float(kCircleSides) / 360.0f)));
             if (!room(sides + 2)) return;
-            std::vector<Vec3> p =
-                arc(at, {1, 0, 0}, {0, 1, 0}, length, middle - half, 2.0f * half, sides);
+            std::vector<Vec3> p = arc(at, {1, 0, 0}, {0, 1, 0}, length, middle - half, 2.0f * half, sides);
             p.push_back(at);
             line(m, p, true, color, width);
         } else {

@@ -246,9 +246,8 @@ void Editor::at_section_EY(AtScript& at) {
         at_check(listed, "editor.ui.list shows the handle");
         m->undo = undo_depth();
     });
-    call("editor.ui.set", [item] {
-        return Json{{"id", item("/handle:ey_reach:range@ey_lamp").value("id", "")}, {"value", 4.5}};
-    });
+    call("editor.ui.set",
+         [item] { return Json{{"id", item("/handle:ey_reach:range@ey_lamp").value("id", "")}, {"value", 4.5}}; });
     step(1, [this, m] { at_check(m->answer.ok, "editor.ui.set moves the handle"); });
     wait_until([range_of] { return range_of() == 4.5f; }, "the agent's move to land");
     step(4, [this, m] {
@@ -270,8 +269,7 @@ void Editor::at_section_EY(AtScript& at) {
         step(3, [this, in_view, x] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, in_view(x, 0.75f)); });
     wait_until([dabs_in_scene] { return dabs_in_scene() >= 2; }, "the stroke to paint while it is drawn");
     step(3, [this, in_view] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, in_view(0.65f, 0.75f)); });
-    wait_until([scene_scripts] { return !scene_scripts()->holding() && scene_scripts()->idle(); },
-               "the stroke to end");
+    wait_until([scene_scripts] { return !scene_scripts()->holding() && scene_scripts()->idle(); }, "the stroke to end");
     step(8, [this, m] { at_check(undo_depth() == m->undo + 1, "a stroke is one Undo step"); });
     step(3, [this, in_view] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, in_view(0.3f, 0.7f)); });
     step(2, [this] {  // not snap(), which takes the pointer away, and the brush's ring with it
@@ -301,7 +299,8 @@ void Editor::at_section_EY(AtScript& at) {
     // The files go away and the view is as before.
     step(2, [this, folder] {
         std::error_code ec;
-        for (const char* file : {"ey_reach.js", "ey_frame.js", "ey_paint.js"}) std::filesystem::remove(folder() / file, ec);
+        for (const char* file : {"ey_reach.js", "ey_frame.js", "ey_paint.js"})
+            std::filesystem::remove(folder() / file, ec);
         std::filesystem::remove(folder(), ec);  // only when empty
         std::filesystem::remove(folder().parent_path(), ec);
         project_files_changed();

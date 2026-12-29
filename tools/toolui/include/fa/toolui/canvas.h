@@ -92,7 +92,7 @@ struct CanvasOp {
     float radius = 0.0f;      // of a Box or a Border, and of a Dot or a Ring
     float width = 1.0f;       // of a Border, a Line, a Curve, a Path, a Loop or a Ring
     std::array<Vec2, 4> p{};  // Box, Border: corner and size; Line: ends; Curve: the four points; Dot, Ring: the centre
-    std::uint32_t run = 0;    // which of runs, imageQuads or kept, or the icon; of a Path, Loop or Fill: its first point
+    std::uint32_t run = 0;  // which of runs, imageQuads or kept, or the icon; of a Path, Loop or Fill: its first point
     std::uint32_t count = 0;  // of a Path, Loop, Fill, Segments or Triangles: how many points
 };
 

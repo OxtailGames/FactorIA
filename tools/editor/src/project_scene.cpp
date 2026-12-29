@@ -117,9 +117,7 @@ public:
     std::vector<toolui::NodeItem> list;
     ProjectScene* owner = nullptr;  // null once it is gone
 
-    void items(std::vector<toolui::NodeItem>& out) const override {
-        out.insert(out.end(), list.begin(), list.end());
-    }
+    void items(std::vector<toolui::NodeItem>& out) const override { out.insert(out.end(), list.begin(), list.end()); }
     std::optional<toolui::NodeItem> item(std::string_view id) const override {
         for (const toolui::NodeItem& each : list)
             if (each.id == id) return each;
@@ -308,14 +306,9 @@ void ProjectScene::tell(const ProjectWindows::File& file, ProjectWindows::Window
                  {"falloff", rounded(b.falloff)},
                  {"spacing", rounded(b.spacing)}};
     }
-    Json body = {{"component", component},
-                 {"values", std::move(values)},
-                 {"mixed", std::move(mixed)},
-                 {"ids", std::move(ids)},
-                 {"entities", std::move(entities)},
-                 {"schema", std::move(schema)},
-                 {"brush", std::move(brush)},
-                 {"flat", editor_.view_is_flat()}};
+    Json body = {{"component", component},    {"values", std::move(values)},     {"mixed", std::move(mixed)},
+                 {"ids", std::move(ids)},     {"entities", std::move(entities)}, {"schema", std::move(schema)},
+                 {"brush", std::move(brush)}, {"flat", editor_.view_is_flat()}};
     if (live.context) {
         Json was = *live.context;
         was.erase("seq");
@@ -357,7 +350,8 @@ void ProjectScene::frame() {
     World& world = editor_.world();
     std::uint64_t base = mix(mix(mix(world.scene_generation(), world.list_revision()), world.revision()),
                              editor_.selection().revision());
-    base = mix(mix(mix(base, std::uint64_t(playing)), std::uint64_t(editor_.view_is_flat())), host_.extensionsRevision_);
+    base =
+        mix(mix(mix(base, std::uint64_t(playing)), std::uint64_t(editor_.view_is_flat())), host_.extensionsRevision_);
     const bool all = all_shown();
     const double now = editor_.time_;
     int alive = 0;
@@ -499,8 +493,7 @@ void ProjectScene::resolve(const std::string& id, Live& live, bool flat) {
         out = {};
         log_once(id, live, live.problem);
     } else if (out.leftOut > 0) {
-        log_once(id, live,
-                 "draw(ctx) has more than fits: " + std::to_string(out.leftOut) + " shapes are not drawn");
+        log_once(id, live, "draw(ctx) has more than fits: " + std::to_string(out.leftOut) + " shapes are not drawn");
     }
     live.drawing = std::move(out);
     ++resolves_;
@@ -636,8 +629,8 @@ void ProjectScene::paint(SceneOverlay& into, const SceneExtensionView& view, con
                     const float len = std::hypot(d.x, d.y);
                     if (len > 1e-4f) along = d * (1.0f / len);
                 }
-            const bool held = drag_.active && drag_.file == id && drag_.handle.id == h.id &&
-                              drag_.handle.entity == h.entity;
+            const bool held =
+                drag_.active && drag_.file == id && drag_.handle.id == h.id && drag_.handle.entity == h.entity;
             const bool hot = held || (!drag_.active && hotFile_ == id && hotHandle_ == h.id && hotEntity_ == h.entity);
             paint_scene_handle(into, theme, h, *on, along, hot);
         }
@@ -1096,8 +1089,7 @@ void ProjectScene::flush(bool last) {
     for (Json& d : stroke_.dabs) dabs.push_back(std::move(d));
     stroke_.dabs.clear();
     send(stroke_.file, stroke_.step, "brush", "stroke",
-         {{"dabs", std::move(dabs)},
-          {"stroke", {{"id", stroke_.step}, {"first", stroke_.first}, {"last", last}}}});
+         {{"dabs", std::move(dabs)}, {"stroke", {{"id", stroke_.step}, {"first", stroke_.first}, {"last", last}}}});
     stroke_.first = false;
 }
 

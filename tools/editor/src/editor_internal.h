@@ -1706,7 +1706,7 @@ public:
     void disarm_tool(ToolKind kind);
     void arm_tool(ToolKind kind);
     std::uint32_t other_viewport_tools();
-    void disarm_scene_tools();  // every tool of the scene view is put down (a brush of the project takes the mouse)
+    void disarm_scene_tools();      // every tool of the scene view is put down (a brush of the project takes the mouse)
     void release_scene_gestures();  // a held handle or stroke of a project's scene file ends as a release does
     void set_terrain_mode(TerrainMode mode);
     void set_foliage_mode(FoliageMode mode);
