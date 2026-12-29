@@ -12,7 +12,9 @@
 #include <thread>
 
 #include "doctest.h"
+#include "ai_memory_model.h"
 #include "editor_internal.h"
+#include "fa/ai/memory.h"
 #include "fa/platform/clipboard.h"
 #include "fa/editor/agent_ui.h"
 #include "fa/runtime/engine.h"
@@ -557,6 +559,37 @@ TEST_CASE("settings window: the license dialog lays out only the lines in sight,
     r.ui().feed(toolui::InputEvent::key_up(toolui::UiKey::Escape));
     r.settle();
     CHECK_FALSE(r.ed->setupLicenseOpen_);
+}
+
+TEST_CASE("settings window: the Memory page reads the file aside, asks for frames until it has it and then stops") {
+    SettingsRig r;
+    for (int i = 0; i < 40; ++i) {
+        ai::MemoryEntry e;
+        e.kind = "fact";
+        e.text = "Entry " + std::to_string(i);
+        e.source = "user";
+        REQUIRE(ai::memory_upsert(r.dir.generic_string(), e).ok());
+    }
+    r.ed->open_settings("memory");
+    for (int i = 0; i < 10 && !r.ed->aiMemory_; ++i) r.frame();
+    REQUIRE(r.ed->aiMemory_);
+    toolui::Ui& ui = r.ed->shell_->ui();
+    const auto wake_in = [&] { return ui.next_frame(ui.now(), {1600, 1000, 1.0f}).wakeIn; };
+    // The answer is taken by a later build, never by the one that asked for it.
+    CHECK(r.ed->aiMemory_->reading());
+    CHECK(wake_in() >= 0.0);
+    CHECK(wake_in() <= 0.05);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (r.ed->aiMemory_->reading() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        r.frame();
+    }
+    r.settle();
+    CHECK_FALSE(r.ed->aiMemory_->reading());
+    CHECK(r.ed->aiMemory_->entries().size() == 40);
+    CHECK_FALSE(r.node("mem:list").empty());
+    CHECK(r.node("mem:empty").empty());
+    CHECK((wake_in() < 0.0 || wake_in() > 0.05));  // what is left is the look at the file once a second
 }
 
 }  // namespace fa::editor

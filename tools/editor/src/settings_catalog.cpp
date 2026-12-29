@@ -624,6 +624,7 @@ void add_words(Json& words) {
         {"entries", "Entries"},
         {"empty", "Nothing is remembered yet. Add something above, or ask the assistant to remember it."},
         {"noMatch", "No entry has that text."},
+        {"reading", "Reading the memory..."},
         {"unreadable", "The memory file cannot be read (the message is above), so no entry is shown. The first change "
                        "moves the file aside as memory.json.broken (and says so), then the memory starts empty."},
         {"sourceUser", "user: you wrote it (here or through a command you ran)."},

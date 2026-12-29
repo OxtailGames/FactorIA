@@ -522,22 +522,11 @@ TEST_CASE("settings window: what an agent may press") {
         CHECK(agent_node_access("editor/x", name, true, false).person);
     }
     // The AI pages: who runs, with what key, what a project may run and what is installed.
-    for (const char* name : {"ai:roles:save",
-                             "ai:roles:save-defaults",
-                             "ai:roles:reset-tab",
-                             "ai:roles:provider:worker",
-                             "aiset:save",
-                             "aiset:save-defaults",
-                             "aiset:savelimits",
-                             "aiset:key:meshy",
-                             "aiset:project:accept",
-                             "aiset:project:delete-ok",
-                             "aiset:ext:save",
-                             "aiset:ext:trust",
-                             "aiset:ext:hooks-import",
-                             "aiset:eco:confirm",
-                             "aiset:eco:entry",
-                             "aiset:saver:judge"}) {
+    for (const char* name :
+         {"ai:roles:save", "ai:roles:save-defaults", "ai:roles:reset-tab", "ai:roles:provider:worker", "aiset:save",
+          "aiset:save-defaults", "aiset:savelimits", "aiset:key:meshy", "aiset:project:accept",
+          "aiset:project:delete-ok", "aiset:ext:save", "aiset:ext:trust", "aiset:ext:hooks-import", "aiset:eco:confirm",
+          "aiset:eco:entry", "aiset:saver:judge"}) {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/settings", name, true, false).person);
         CHECK(agent_node_access("editor/settings", name, false, false).person);

@@ -116,7 +116,7 @@ void Editor::update_settings_panel() {
         if (look.due) {
             memoryPolled_ = time_;
             if (!aiMemory_->tidy_running() && aiMemory_->changed_on_disk()) {
-                aiMemory_->refresh();
+                aiMemory_->refresh_aside();
                 shell_->ui().invalidate();
             }
         }

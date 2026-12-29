@@ -405,7 +405,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
     form.note("intro", "editor.settings.memory.intro"_k);
     if (model && ui.now() - state.checkedAt >= kLookAtFileEvery) {
         state.checkedAt = ui.now();
-        if (!model->tidy_running() && model->changed_on_disk()) model->refresh();
+        if (!model->tidy_running() && model->changed_on_disk()) model->refresh_aside();
     }
     const bool open = model != nullptr;
     const bool busy = open && model->tidy_running();
@@ -476,7 +476,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         state.search = typed.value;
         if (small_button(form, "refresh", "mem:refresh", "editor.settings.memory.refresh"_k, ButtonStyle::Plain, {},
                          open && !busy, whyNot))
-            model->refresh();
+            model->refresh_aside();
         const bool undo = open && !busy && model->can_undo();
         const Text what = open && model->can_undo()
                               ? literal_text(filled(ui, "editor.settings.memory.undoTip"_k, model->undo_label()))
@@ -501,7 +501,8 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         make_rows(*model, state);
         const bool nothing = state.rows.rows.empty() || state.rows.rows.front().kind == MemoryRows::Kind::RemovedHeader;
         if (nothing) {
-            const Text empty = model->unreadable()        ? Text("editor.settings.memory.unreadable"_k)
+            const Text empty = model->revision() == 0     ? Text("editor.settings.memory.reading"_k)
+                               : model->unreadable()      ? Text("editor.settings.memory.unreadable"_k)
                                : model->entries().empty() ? Text("editor.settings.memory.empty"_k)
                                                           : "editor.settings.memory.noMatch"_k;
             form.note("empty", empty);

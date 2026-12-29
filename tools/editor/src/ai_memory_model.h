@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "background_job.h"
 #include "fa/ai/commands.h"
 #include "fa/ai/memory.h"
 #include "fa/core/command.h"
@@ -98,6 +99,13 @@ public:
 
     // Reads the entries and the recently removed ones. A file that cannot be read leaves both empty and sets error().
     void refresh();
+    // The same read on a worker thread, for the page: a large memory.json costs more than a frame (500 entries: about
+    // 10 ms in a Debug build). The lists keep what they had until poll_read() takes the answer; asking again while it
+    // reads does nothing, and a refresh() meanwhile drops it.
+    void refresh_aside();
+    bool poll_read();                               // true when an answer arrived and was taken
+    bool reading() const { return read_.valid(); }  // asked and not taken yet
+    void wait_read();                               // tests: blocks until the answer is there, and takes it
     // Counts the reads: what is made from the entries is made again when it changes.
     std::uint64_t revision() const { return revision_; }
     // The memory file's size or time differs from the last refresh (an agent wrote it, or Tidy ran): one stat call.
@@ -147,9 +155,17 @@ public:
     std::size_t linked_from(std::string_view id) const;
 
 private:
+    struct Read {
+        MemoryStamp stamp;  // of the file before it was read: a change while reading is seen afterwards
+        std::vector<ai::MemoryEntry> entries;
+        std::vector<ai::MemoryDeleted> removed;
+        std::string error;
+    };
+    static Read read_memory(const std::string& projectDir);
+    void take(Read read);
+    static MemoryStamp stamp_of_file(const std::string& projectDir, bool withHash);
     CommandResult call(const std::string& name, const Json& args);
     bool fail(const CommandResult& r, const std::string& what);
-    MemoryStamp stamp_of_file(bool withHash) const;
     std::size_t entries_hash() const;  // of the entries read, not of the file's counters
     void drop_preview();  // a change made in the window: the dry run on screen no longer describes the file
     void record_after(MemoryUndoStep& step) const;
@@ -165,6 +181,7 @@ private:
 
     MemoryStamp stamp_;
     bool previewStale_ = false;
+    BackgroundJob<Read> read_;
 
     std::thread tidyThread_;
     std::atomic<bool> tidyRunning_{false};

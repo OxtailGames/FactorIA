@@ -25,20 +25,6 @@ std::string json_text(const Json& j, const char* key) {
     return j[key].get<std::string>();
 }
 
-ai::MemoryEntry entry_from_json(const Json& j) {
-    ai::MemoryEntry e;
-    e.id = json_text(j, "id");
-    e.kind = json_text(j, "kind");
-    e.text = json_text(j, "text");
-    e.source = json_text(j, "source");
-    e.created = json_text(j, "created");
-    e.lastSeen = json_text(j, "lastSeen");
-    if (j.is_object() && j.contains("links") && j["links"].is_array())
-        for (const Json& l : j["links"])
-            if (l.is_string()) e.links.push_back(l.get<std::string>());
-    return e;
-}
-
 // The command's message and hint on one line.
 std::string error_text(const CommandResult& r) {
     std::string out = r.error.is_object() ? json_text(r.error, "message") : std::string();
@@ -196,10 +182,10 @@ bool AiMemoryModel::fail(const CommandResult& r, const std::string& what) {
     return false;
 }
 
-MemoryStamp AiMemoryModel::stamp_of_file(bool withHash) const {
+MemoryStamp AiMemoryModel::stamp_of_file(const std::string& projectDir, bool withHash) {
     MemoryStamp st;
     std::error_code ec;
-    const std::filesystem::path p = fs::path_from_utf8(projectDir_) / ai::kMemoryFile;
+    const std::filesystem::path p = fs::path_from_utf8(projectDir) / ai::kMemoryFile;
     st.exists = std::filesystem::exists(p, ec);
     if (st.exists) {
         st.size = std::filesystem::file_size(p, ec);
@@ -216,12 +202,12 @@ MemoryStamp AiMemoryModel::stamp_of_file(bool withHash) const {
 // again at the same size within one step of the file clock (~15 ms on Windows, a run count going 1 -> 2), so its bytes are
 // compared too while it is that recent.
 bool AiMemoryModel::changed_on_disk() const {
-    const MemoryStamp now = stamp_of_file(false);
+    const MemoryStamp now = stamp_of_file(projectDir_, false);
     if (!(now == stamp_)) return true;
     if (!now.exists) return false;
     const auto age = std::filesystem::file_time_type::clock::now() - now.time;
     if (age > std::chrono::seconds(2)) return false;
-    return stamp_of_file(true).hash != stamp_.hash;
+    return stamp_of_file(projectDir_, true).hash != stamp_.hash;
 }
 
 void AiMemoryModel::drop_preview() {
@@ -236,32 +222,54 @@ void AiMemoryModel::record_after(MemoryUndoStep& step) const {
     }
 }
 
-void AiMemoryModel::refresh() {
-    ++revision_;
-    stamp_ = stamp_of_file(true);
-    entries_.clear();
-    removed_.clear();
-    readError_.clear();
-    CommandResult r = call("ai.memory", Json::object());
-    if (!r.ok) {
-        readError_ = "Cannot read the project memory: " + error_text(r);
-        return;
+AiMemoryModel::Read AiMemoryModel::read_memory(const std::string& projectDir) {
+    Read read;
+    read.stamp = stamp_of_file(projectDir, true);
+    const auto failed = [](const Error& e) {
+        return "Cannot read the project memory: " + e.message + (e.hint.empty() ? std::string() : " " + e.hint);
+    };
+    auto entries = ai::memory_list(projectDir);
+    if (!entries) {
+        read.error = failed(entries.error());
+        return read;
     }
-    if (r.result.is_object() && r.result.contains("entries") && r.result["entries"].is_array())
-        for (const Json& j : r.result["entries"]) entries_.push_back(entry_from_json(j));
-    CommandResult d = call("ai.memory", Json::object({{"deleted", true}}));
-    if (d.ok && d.result.is_object() && d.result.contains("entries") && d.result["entries"].is_array())
-        for (const Json& j : d.result["entries"]) {
-            ai::MemoryDeleted m;
-            m.entry = entry_from_json(j);
-            m.deletedAt = json_text(j, "deletedAt");
-            m.reason = json_text(j, "reason");
-            removed_.push_back(std::move(m));
-        }
+    read.entries = std::move(*entries);
+    if (auto removed = ai::memory_deleted(projectDir)) read.removed = std::move(*removed);
+    return read;
+}
+
+void AiMemoryModel::take(Read read) {
+    ++revision_;
+    stamp_ = read.stamp;
+    entries_ = std::move(read.entries);
+    removed_ = std::move(read.removed);
+    readError_ = std::move(read.error);
+    if (!readError_.empty()) return;
     // A preview is out of date when the entries changed, not when the file did: every finished chat run counts itself in the file
     // (runsSinceConsolidation) without touching an entry.
     if (report_ && report_->ok && report_->dryRun && report_->entriesHash != entries_hash()) previewStale_ = true;
     // The undo steps name entries that may be gone after an outside change: a step that cannot work says why when it is used.
+}
+
+void AiMemoryModel::refresh() {
+    read_.cancel();  // an answer still on its way is older than this one
+    take(read_memory(projectDir_));
+}
+
+void AiMemoryModel::refresh_aside() {
+    if (read_.valid()) return;
+    read_.start("ai memory", [dir = projectDir_](const std::atomic<bool>&) { return read_memory(dir); });
+}
+
+bool AiMemoryModel::poll_read() {
+    if (!read_.ready()) return false;
+    take(read_.take());
+    return true;
+}
+
+void AiMemoryModel::wait_read() {
+    while (read_.running()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    (void)poll_read();
 }
 
 std::size_t AiMemoryModel::entries_hash() const {
