@@ -765,6 +765,13 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CAPTURE(std::string(id));
         CHECK_FALSE(agent_node_access(id, {}, true, false).person);
     }
+    // What a window of the project shows is an agent's, whatever it calls it; a destructive button stays the person's.
+    for (const char* id : {"add", "delete", "trust/publish"}) {
+        CAPTURE(std::string(id));
+        const std::string node = "editor/dock/panel/window.coins/area/win/" + std::string(id);
+        CHECK_FALSE(agent_node_access(node, {}, true, false).person);
+        CHECK(agent_node_access(node, {}, true, true).person);
+    }
     // What the Animation panel writes over is the person's to decide.
     for (const char* id : {"generate/body/overwrite", "generate/body/generate-replace", "autorig/body/overwrite",
                            "autorig/body/create-replace"}) {

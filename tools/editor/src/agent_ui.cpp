@@ -44,8 +44,14 @@ std::string lower(std::string_view s) {
     return out;
 }
 
-// The second part of a node's id: "toolbar" of "editor/toolbar/panels".
+// The second part of a node's id: "toolbar" of "editor/toolbar/panels". In the dock, the panel: "hierarchy" of
+// "editor/dock/panel/hierarchy/...".
 std::string_view node_panel(std::string_view id) {
+    constexpr std::string_view kDocked = "editor/dock/panel/";
+    if (id.starts_with(kDocked)) {
+        const std::string_view rest = id.substr(kDocked.size());
+        return rest.substr(0, rest.find('/'));
+    }
     const std::size_t a = id.find('/');
     if (a == std::string_view::npos) return id;
     const std::size_t b = id.find('/', a + 1);

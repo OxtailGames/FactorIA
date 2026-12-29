@@ -183,6 +183,9 @@ struct Editor::AgentSide final : AgentHost {
         std::vector<std::string> out;
         for (const ShellPanel& p : shell_panels())
             if (ed.shell_ && ed.shell_->shown(p.id)) out.emplace_back(p.id);
+        if (ed.shell_)
+            for (const toolui::PanelDef& def : ed.shell_->panels().all())  // those a project makes
+                if (def.id.starts_with("window.") && ed.shell_->shown(def.id)) out.push_back(def.id);
         return out;
     }
     float scale() const override { return ed.dpi_; }

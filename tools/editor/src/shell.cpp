@@ -549,13 +549,19 @@ void Shell::enlarge(std::string_view id, float minHeight) {
 }
 
 bool Shell::shown(std::string_view id) const {
-    const std::size_t i = shell_panel_index(id);
-    return i < kShellPanels && placed_[i].front;
+    return panel_rect(id).has_value();
 }
 
 std::optional<Rect> Shell::panel_rect(std::string_view id) const {
     const std::size_t i = shell_panel_index(id);
-    if (i >= kShellPanels || !placed_[i].front) return std::nullopt;
+    if (i >= kShellPanels) {
+        if (!runTimeBodies_.contains(id)) return std::nullopt;
+        const toolui::Node* body = ui_.find(std::string(kWindow) + "/dock/panel/" + std::string(id) + "/area");
+        if (!body || !body->shown) return std::nullopt;
+        const float s = frame_.scale;
+        return Rect{body->rect.x / s, body->rect.y / s, body->rect.w / s, body->rect.h / s};
+    }
+    if (!placed_[i].front) return std::nullopt;
     const Placed& at = placed_[i];
     return Rect{at.pos.x, at.pos.y, at.size.x, at.size.y};
 }

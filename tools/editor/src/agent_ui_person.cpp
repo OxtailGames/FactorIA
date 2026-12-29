@@ -65,6 +65,8 @@ constexpr Rule kRules[] = {
     {"editor/dock/panel/graph/area/graph/changed-on-disk/buttons/reload", kDiscard},
     {"editor/dock/panel/graph/area/graph/discard/buttons/discard", kDiscard},
     {"editor/dock/panel/graph/area/graph/snippet/buttons/overwrite", kReplace},
+    // The windows a project makes: what a press runs is held to the window's capabilities and the caller's at once.
+    {"editor/dock/panel/window.**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.

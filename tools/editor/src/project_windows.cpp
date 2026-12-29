@@ -392,6 +392,7 @@ void ProjectWindows::frame() {
         for (auto& [id, w] : windows_)
             if (w.runtime && w.text) w.runtime->reload(source(w), cause(w, ++steps_));
     }
+    bool busy = false;
     for (auto it = windows_.begin(); it != windows_.end();) {
         Window& w = it->second;
         const bool open = editor_.shell_->layout().contains(w.panel);
@@ -415,11 +416,13 @@ void ProjectWindows::frame() {
         if (w.runtime->idle()) {
             w.busySince = -1.0;
         } else {
+            busy = true;
             if (w.busySince < 0.0) w.busySince = editor_.time_;
             const double left = w.busySince + kStillWorking - editor_.time_;
             if (left > 0.0) editor_.wake_in(left, "project windows");
         }
     }
+    if (!busy) editor_.cancel_wake("project windows");  // at rest nothing asks for a frame
 }
 
 // ---- The panel -------------------------------------------------------------------------------------------------------

@@ -18,6 +18,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -214,6 +215,7 @@ TEST_CASE("project windows in the editor: a file is a panel of the project, and 
     CHECK(content(r.dir / "made" / "a.txt") == "two");
     CHECK(content(r.dir / "made" / "b.txt") == "new");
     CHECK(r.x_of_a() == 7.0f);
+    CHECK_FALSE(r.ed->wakes_.asked("project windows"));  // at rest it asks for no frame
 
     r.ed->undo();  // the two files and the two changes of the scene
     CHECK(content(r.dir / "made" / "a.txt") == "before");
@@ -345,6 +347,7 @@ export default {
     r.open("loops");
     r.press("/win/root");
     CHECK_FALSE(r.node("/win/stop"));  // after a moment, not at once
+    CHECK(r.ed->wakes_.asked("project windows"));  // the frame that will say it is still at work
     for (int i = 0; i < 40; ++i) r.frame();  // the editor's clock passes the moment; the rest goes on
     REQUIRE(r.node("/win/working"));
     r.press("/win/stop");
@@ -424,4 +427,33 @@ export default { view() { return { kind: "colunm", id: "root" }; } };
     r.open("maker");
     r.click("/win/root/make");
     CHECK(r.said("/win/root/said") == "made");
+}
+
+TEST_CASE("project windows in the editor: the window of docs/PROJECT_WINDOWS.md does what it says") {
+    std::string doc = content(fs::path_from_utf8(FA_REPO_ROOT "/docs/PROJECT_WINDOWS.md"));
+    std::erase(doc, '\r');
+    const std::size_t open = doc.find("```js\n");
+    REQUIRE(open != std::string::npos);
+    const std::size_t from = open + 6;
+    const std::size_t end = doc.find("```", from);
+    REQUIRE(end != std::string::npos);
+
+    Rig r({{"coins", doc.substr(from, end - from)}});
+    CHECK(r.title("coins") == "Coins");
+    r.open("coins");
+    r.click("/win/root/add");
+    REQUIRE(r.windows().runtime("coins"));
+    CHECK_FALSE(r.windows().runtime("coins")->state().fault);
+    CHECK(r.said("/win/root/said").starts_with("Added "));
+    CHECK(r.said("/win/root/said").size() > std::string("Added ").size());
+    CHECK(r.ed->undo_depth() == 1);
+    r.ed->undo();
+    CHECK(r.ed->undo_depth() == 0);
+}
+
+// What the frame's start makes of it (Editor::build_shell) needs a project: the start screen has no windows and the
+// list of panels none of them.
+TEST_CASE("project windows in the editor: on the start screen there are none") {
+    Editor ed{EditorOptions{}};
+    CHECK_FALSE(ed.projectWindows_);
 }
