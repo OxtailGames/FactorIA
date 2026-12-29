@@ -282,8 +282,11 @@ TEST_CASE("export: Alembic sources and the leftovers of a killed write never shi
 TEST_CASE("export: a window of the project's editor never ships, on no target") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
-    for (const char* file : {"tools/windows/maker.js", "tools/windows/lib/words.js", "tools/count.js"})
+    for (const char* file : {"tools/windows/maker.js", "tools/windows/lib/words.js", "tools/count.js",
+                             "tools/editors/quest.js"})
         testing::write_all(stdfs::path(proj) / file, "export default { view() { return { kind: \"column\" }; } };\n");
+    // A document of the project's own editor is a file of the game like any other.
+    testing::write_all(stdfs::path(proj) / "quests/a.quest.json", "{\"title\": \"Wolves\"}\n");
     turn_off_protection(proj);  // ios
 
     // What of the game went out under `game`, loose or listed: none of it is the project's tools.
@@ -311,12 +314,15 @@ TEST_CASE("export: a window of the project's editor never ships, on no target") 
         const std::string data = platform == "macos" ? "Space Dodge.app/Contents/Resources" : "";
         o.outDir = tmp.sub("loose");
         o.release = false;
-        no_tools(exported(o) / data / "game");
+        const stdfs::path loose = exported(o) / data / "game";
+        no_tools(loose);
+        CHECK(stdfs::exists(loose / "quests/a.quest.json"));
         o.outDir = tmp.sub("release");
         o.release = true;
         const auto pack = PackReader::open(exported(o) / data / "game.pak");
         REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
         CHECK(pack.value()->contains("factoria.json"));
+        CHECK(pack.value()->contains("quests/a.quest.json"));
         CHECK(pack.value()->list("tools", true).empty());
     }
     ExportOptions source;

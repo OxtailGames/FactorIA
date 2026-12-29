@@ -537,6 +537,9 @@ void ProjectWindows::register_editor_kinds() {
             kind.endings.push_back(ending);
         }
         kind.name = f.editor->name;
+        // What its files show and filter as: the editor's name, told apart when one of the editor's types has it.
+        const std::vector<std::string> types = file_type_filters(*file_kinds());
+        kind.type = std::find(types.begin(), types.end(), name) == types.end() ? name : name + " (project)";
         kind.badge = f.editor->badge;
         kind.icon = f.editor->icon;
         kind.open = [editor = &editor_, name](const std::string& path) {
@@ -1251,6 +1254,11 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
     tab.inSight = true;
     toolui::NodeDesc body;
     body.kind = "panel";
+    body.role = toolui::Role::Group;
+    body.name = toolui::Text::literal(tab.file);
+    // A press anywhere in the tab gives it the keyboard: Ctrl/Cmd+S, Undo and Redo are then its document's.
+    body.input.focus = true;
+    body.input.keepsKeyboard = true;
     body.layout.grow = 1.0f;
     body.layout.minHeight = 0.0f;
     body.layout.paddingX = body.layout.paddingY = toolui::Space::X8;
@@ -1621,7 +1629,8 @@ void ProjectWindows::declare_fields(Window& w) {
     tree.layout.grow = 1.0f;
     tree.layout.minHeight = 80.0f;
     const std::string id = ui.child_id("tree");
-    toolui::tree(ui, "tree", tree);
+    const toolui::ListResult rows = toolui::tree(ui, "tree", tree);
+    if (rows.clicked) ui.set_focus(id);  // a press gives the keyboard to the tree: the arrows move in it
     if (!tab.reveal.empty()) ui.reveal(id, std::exchange(tab.reveal, {}));
 
     if (!change.is_null()) {
