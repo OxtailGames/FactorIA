@@ -259,6 +259,7 @@ Editor::Editor(EditorOptions options) : options_(std::move(options)) {
 }
 
 Editor::~Editor() {
+    (void)finish_aside_writes();  // never lost (a test's editor may go without on_cleanup)
     trust_check_join();  // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
@@ -631,6 +632,7 @@ void Editor::on_cleanup() {
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
+    (void)finish_aside_writes();  // cells on their way to disk, while the engine and the folder are there
     dressup_bake_settle();  // while the world and the folder it was asked in are there
     vehicle_report_settle();
     drop_sliced_job();
@@ -754,6 +756,7 @@ bool Editor::boot(const std::string& dirIn) {
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
+    (void)finish_aside_writes();  // cells on their way to disk land in the project they were typed in
     dressup_bake_settle();  // a bake ends, or is taken back, in the project it was asked in
     vehicle_report_settle();
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
@@ -1253,6 +1256,10 @@ void Editor::on_event(const sapp_event* e) {
         typedAt_ = std::chrono::steady_clock::now();
     }
     if (!uiUp_) return;
+    // A press or a key may make an edit from a level or a model that is still being written aside: the write ends first.
+    if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_MOUSE_DOWN ||
+        e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN)
+        finish_document_writes();
     // While a move writes, the open scene follows it or one is undone nothing else may edit or save: presses, typing and drops are
     // left out (releases pass, so nothing stays held).
     if (files_move_writing() && (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR ||
@@ -1854,6 +1861,7 @@ void Editor::on_frame(double dt) {
         update_reports_panel();
         update_sound_panel();
         update_timeline_panel();
+        poll_aside_writes();  // a document written on a thread has its answer (aside_writes.cpp)
         update_table_panel();
         update_particle_panel();
         update_music_panel();
@@ -2330,6 +2338,7 @@ bool Editor::open_scene(const std::string& path) {
 }
 
 bool Editor::save_scene_now() {
+    (void)finish_aside_writes();  // "saved" covers what was typed in a table
     if (!engine_) return false;
     if (play_ != PlayState::Edit) {
         notify("Stop the game before saving (play-mode changes are temporary).", 1);
@@ -2424,6 +2433,7 @@ void Editor::play() {
         notify("A move is still writing files: press Play when it has finished.", 1);
         return;
     }
+    (void)finish_aside_writes();  // the game reads what was typed
     if (play_ == PlayState::Edit) {
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
         fx_preview_stop();
@@ -2735,6 +2745,8 @@ bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
 void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
+    // So is a table's; a refused one is told, and this press undoes nothing.
+    if (!finish_aside_writes()) return;
     // A paint write still on its thread is finished first: its entry is the newest one.
     if (modeler_.paint && modeler_.paint->writing()) {
         modeler_.paint->finish_write();

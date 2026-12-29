@@ -13,6 +13,11 @@
 namespace fa::editor {
 
 namespace {
+// From this many cells (64 x 64 x 64) the model is written aside whatever its file weighs.
+constexpr std::int64_t kVoxelAsideCells = 1 << 18;
+}  // namespace
+
+namespace {
 
 constexpr double kVoxelPollSeconds = 0.3;  // how often the open file is looked at for a change made outside the panel
 constexpr double kVoxelBakeTimeoutSeconds = 900;  // a safety net far above a bake: the command's own caps decide
@@ -197,13 +202,47 @@ void Editor::voxel_reload(bool force) {
     u.sel.clamp(*u.doc);
 }
 
-// Runs one voxel.* command and, when it changed the file, pushes its undo entry.
+// Runs one voxel.* command and, when it changed the file, pushes its undo entry. A big model is written on a thread
+// (aside_writes.cpp): true then says the command was taken, and voxel_ran has its answer.
 bool Editor::voxel_run(const char* command, const Json& args) {
     VoxelUi& u = voxel_;
     if (!engine_) return false;
-    const CommandResult r = engine_->commands().call(command, args);
+    finish_document_writes();  // one write of a document at a time, in the order pressed
+    const std::string path = args.is_object() ? args.value("path", std::string()) : std::string();
+    // A model of many cells packs into a small file and still takes long to read and write.
+    bool big = false;
+    if (u.doc && path == u.openPath) {
+        const VoxelCoord s = u.doc->size;
+        big = std::int64_t(s.x) * s.y * s.z * std::int64_t(u.doc->grids.size()) >= kVoxelAsideCells;
+    }
+    if (!document_write_aside(path, big)) {
+        const CommandResult r = engine_->commands().call(command, args);
+        return voxel_ran(command, args, r, 0, nullptr);
+    }
+    const std::uint64_t step = push_pending_step("$voxel");
+    auto read = std::make_shared<std::shared_ptr<const VoxelDoc>>();  // the worker fills it
+    AsideCommand c{command, args, {}, {}};
+    c.done = [this, name = c.command, args, step, read](const CommandResult& r) {
+        return TableEditResult{voxel_ran(name, args, r, step, *read), {}, {}};
+    };
+    c.hooks.then = [path, read] {
+        clear_voxel_doc_cache();  // the file just written has the size and the time of the cached one, or close
+        if (auto loaded = load_voxel_doc(path); loaded.ok()) *read = *loaded;
+    };
+    const TableEditResult done = run_aside(std::move(c));
+    wake_in(0.0, "voxel");
+    return done.ok;
+}
+
+// What follows a voxel.* command: its step of Undo (`step`: the pending one of a command that ran aside) and the model
+// read again (`read`: what the worker read).
+bool Editor::voxel_ran(const std::string& command, const Json& args, const CommandResult& r, std::uint64_t step,
+                       const std::shared_ptr<const VoxelDoc>& read) {
+    VoxelUi& u = voxel_;
+    if (!engine_) return false;
     if (!r.ok) {
-        notify(std::string(command) + ": " + command_error_text(r.error), 2);
+        if (step != 0) settle_pending_step("$voxel", step, nullptr);
+        notify(command + ": " + command_error_text(r.error), 2);
         u.lastResult = Json(nullptr);
         voxel_reload(true);
         return false;
@@ -211,15 +250,28 @@ bool Editor::voxel_run(const char* command, const Json& args) {
     after_command(command, args, r);
     u.lastResult = r.result;
     u.noUndoNote = voxel_no_undo_note(r.result);
-    if (auto entry = voxel_undo_entry(r.result)) {
+    const auto entry = voxel_undo_entry(r.result);
+    if (step != 0) {
+        settle_pending_step("$voxel", step, entry ? (*entry)["$voxel"] : Json(nullptr));
+    } else if (entry) {
         undo_.push_back(*entry);
         redo_.clear();
         lastEditKey_.clear();
-    } else if (!u.noUndoNote.empty()) {
+    }
+    if (!entry && !u.noUndoNote.empty()) {
         redo_.clear();  // the file changed in a way the redo steps do not know
         notify(u.noUndoNote, 1);
     }
-    voxel_reload(true);
+    if (read && args.value("path", std::string()) == u.openPath) {
+        u.lastPollAt = time_;
+        u.doc = read;
+        u.error.clear();
+        ++u.docVersion;
+        u.sel.clamp(*u.doc);
+        if (shell_) shell_->ui().invalidate();
+    } else {
+        voxel_reload(true);
+    }
     project_files_changed();
     return true;
 }

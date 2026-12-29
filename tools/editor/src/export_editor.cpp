@@ -69,6 +69,7 @@ void Editor::update_export_panel() {
 void Editor::run_export_act() {
     const ExportAct act = exportPanel_.take_act();
     if (act == ExportAct::None || !engine_) return;
+    (void)finish_aside_writes();  // an export packs what was typed
     const std::string arg = exportPanel_.arg();
     auto shown = [this](const std::string& why) {
         if (!why.empty()) notify(why, 1);

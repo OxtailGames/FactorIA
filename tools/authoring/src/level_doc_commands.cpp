@@ -945,11 +945,10 @@ std::string brush_props(bool forSet) {
 
 }  // namespace
 
-void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
-    (void)engine;
+void register_level_doc_commands(CommandRegistry& registry) {
     auto add = [&](const char* name, const char* summary, const std::string& description, const std::string& schemaText,
                    bool readOnly, std::function<Json(const Json&)> fn) {
-        I.commands.add({name, summary, description, parse_schema(schemaText), readOnly, "scene"}, std::move(fn));
+        registry.add({name, summary, description, parse_schema(schemaText), readOnly, "scene"}, std::move(fn));
     };
     const std::string resultText = " Result: {path, changed, written, dryRun, restore, ...}; `restore` is a {command, "
                                    "args} call of level.restore that puts the "
@@ -1185,7 +1184,7 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
 
     // Editing commands declare writes_project even for a dryRun (which writes nothing): a caller that may not write the project
     // cannot call them at all, and resolve_caller_project_path checks the path again at the call.
-    declare_command_capabilities(I.commands, {{"level.create", capability_sets::writes_project()},
+    declare_command_capabilities(registry, {{"level.create", capability_sets::writes_project()},
                                               {"level.info", capability_sets::reads()},
                                               {"level.add_brush", capability_sets::writes_project()},
                                               {"level.set_brush", capability_sets::writes_project()},

@@ -18,6 +18,7 @@
 #include <unordered_set>
 
 #include "authoring_internal.h"
+#include "fa/authoring/authoring.h"
 #include "fa/authoring/table_check.h"
 #include "fa/core/csv.h"
 #include "fa/core/fs.h"
@@ -398,7 +399,7 @@ void refuse_undo_without_utf8(const Change& c) {
                            "Write to another file name, or save the existing file as UTF-8 first.");
 }
 
-void commit(Engine& engine, const std::vector<Change>& changes) {
+void commit_files(const std::function<void()>& written, const std::vector<Change>& changes) {
     // An applied change must have an undo that data.restore takes (and, from that, a redo): refuse before writing.
     if (changes.size() > std::size_t(kMaxRestoreFiles))
         throw CommandError("invalid_argument",
@@ -430,10 +431,14 @@ void commit(Engine& engine, const std::vector<Change>& changes) {
     try {
         write_changes(changes);
     } catch (...) {
-        engine.invalidate_data_tables();
+        written();
         throw;
     }
-    engine.invalidate_data_tables();
+    written();
+}
+
+void commit(Engine& engine, const std::vector<Change>& changes) {
+    commit_files([&engine] { engine.invalidate_data_tables(); }, changes);
 }
 
 // ------------------------------------------------------------------------------------------------------ localization --
@@ -892,6 +897,91 @@ void refuse_unfit_cells(const Json& edited, const std::string& path, const std::
 
 }  // namespace
 
+namespace authoring {
+
+void register_table_set_command(CommandRegistry& registry, std::function<void()> written) {
+    registry.add(
+        {"data.set", "Set cells of a table: one cell, or a batch of them.",
+         "Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [{row, column, value}, ...] "
+         "(not together "
+         "with row/column/value). `value` is in the column's own kind (a number for `int`, a list for `list`...); null "
+         "clears "
+         "the cell, so it takes the column's default again. A computed column cannot be written. The table is checked "
+         "as a whole "
+         "before it is written and the file stays as it was when anything is wrong. `table` is the table's file name "
+         "(\"items\") "
+         "or its path. A file of another kind in an `asset` cell is not refused here: data.check reports it. Result: "
+         "{path, changed, undo}. Example: data.set {\"table\":\"items\",\"row\":\"sword\",\"column\":"
+         "\"price\",\"value\":150}",
+         parse_schema(R"({"type":"object","additionalProperties":false,"required":["table"],"properties":{
+               "table":{"type":"string","description":"The table: its file name without .table.json (\"items\"), or its project path."},
+               "row":{"type":"string","description":"The row's id."},
+               "column":{"type":"string","description":"The column's name."},
+               "value":{"description":"The new value, in the column's kind; null clears the cell."},
+               "cells":{"type":"array","description":"A batch: [{row, column, value}, ...]; up to 5000.","items":{"type":"object"}}}})"),
+         false, "data"},
+        [written](const Json& a) {
+            const std::string path = table_path(a, "data.set", true);
+            const bool batch = a.contains("cells");
+            if (batch && (a.contains("row") || a.contains("column") || a.contains("value")))
+                bad_arg("'cells' is given together with row, column or value.",
+                        "Pass one cell as row + column + value, or a batch in 'cells', not both.");
+            std::vector<Json> cells;
+            if (batch) {
+                if (!a["cells"].is_array() || a["cells"].empty())
+                    bad_arg("'cells' must be a list with at least one cell.",
+                            "Pass [{\"row\":\"sword\",\"column\":\"price\",\"value\":150}].");
+                if (a["cells"].size() > std::size_t(kMaxCellsPerCall))
+                    bad_arg("'cells' has " + std::to_string(a["cells"].size()) + " cells, at most " +
+                                std::to_string(kMaxCellsPerCall) + " in one call.",
+                            "Split the batch into several calls.");
+                for (const Json& c : a["cells"]) cells.push_back(c);
+            } else {
+                if (!a.contains("row") || !a.contains("column") || !a.contains("value"))
+                    bad_arg("Missing 'row', 'column' or 'value'.", "Pass {row, column, value} for one cell, or 'cells' "
+                                                                   "for a batch. A null value clears the cell.");
+                cells.push_back(Json::object({{"row", a["row"]}, {"column", a["column"]}, {"value", a["value"]}}));
+            }
+            Project project;
+            const TableFile* file = project.find(path);
+            TableFile edit = load_for_edit(path);
+            Json json = edit.json;
+            const TableDoc& doc = *edit.doc;
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                const Json& c = cells[i];
+                const std::string at = batch ? "cells[" + std::to_string(i) + "]: " : "";
+                if (!c.is_object() || !c.contains("row") || !c["row"].is_string() || !c.contains("column") ||
+                    !c["column"].is_string() || !c.contains("value"))
+                    bad_arg(at + "a cell is {row: id, column: name, value: ...}.",
+                            "Write {\"row\":\"sword\",\"column\":\"price\",\"value\":150}.");
+                const std::string rowId = c["row"].get<std::string>();  // named: no temporary under the reference
+                const TableRow& row = need_row(doc, rowId);
+                const std::string col = c["column"].get<std::string>();
+                const TableColumn* column = doc.find_column(col);
+                if (!column)
+                    throw CommandError("not_found",
+                                       at + "Table '" + doc.name + "' has no column '" + col + "'. " +
+                                           did_you_mean(col, column_names(doc, true)),
+                                       "The columns are listed in the table file's `columns`.");
+                if (column->spec.type == TableColumnType::Computed)
+                    bad_arg(at + "column '" + col +
+                                "' is computed: it is calculated from the others and cannot be written.",
+                            "Change the columns its expression reads, or the expression in the table file.");
+                Json& target = json["rows"][std::size_t(row.index)];
+                if (c["value"].is_null())
+                    target.erase(col);
+                else
+                    target[col] = c["value"];
+            }
+            Change change = prepare(path, json, file ? file : &edit, project);
+            commit_files(written, {change});
+            return Json::object({{"path", path}, {"changed", int(cells.size())}, {"undo", undo_of({change})}});
+        });
+
+}
+
+}  // namespace authoring
+
 void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
 
     // ------------------------------------------------------------------------------------------------------ create --
@@ -954,83 +1044,7 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
         });
 
     // --------------------------------------------------------------------------------------------------------- set --
-    I.commands.add(
-        {"data.set", "Set cells of a table: one cell, or a batch of them.",
-         "Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [{row, column, value}, ...] "
-         "(not together "
-         "with row/column/value). `value` is in the column's own kind (a number for `int`, a list for `list`...); null "
-         "clears "
-         "the cell, so it takes the column's default again. A computed column cannot be written. The table is checked "
-         "as a whole "
-         "before it is written and the file stays as it was when anything is wrong. `table` is the table's file name "
-         "(\"items\") "
-         "or its path. A file of another kind in an `asset` cell is not refused here: data.check reports it. Result: "
-         "{path, changed, undo}. Example: data.set {\"table\":\"items\",\"row\":\"sword\",\"column\":"
-         "\"price\",\"value\":150}",
-         parse_schema(R"({"type":"object","additionalProperties":false,"required":["table"],"properties":{
-               "table":{"type":"string","description":"The table: its file name without .table.json (\"items\"), or its project path."},
-               "row":{"type":"string","description":"The row's id."},
-               "column":{"type":"string","description":"The column's name."},
-               "value":{"description":"The new value, in the column's kind; null clears the cell."},
-               "cells":{"type":"array","description":"A batch: [{row, column, value}, ...]; up to 5000.","items":{"type":"object"}}}})"),
-         false, "data"},
-        [&](const Json& a) {
-            const std::string path = table_path(a, "data.set", true);
-            const bool batch = a.contains("cells");
-            if (batch && (a.contains("row") || a.contains("column") || a.contains("value")))
-                bad_arg("'cells' is given together with row, column or value.",
-                        "Pass one cell as row + column + value, or a batch in 'cells', not both.");
-            std::vector<Json> cells;
-            if (batch) {
-                if (!a["cells"].is_array() || a["cells"].empty())
-                    bad_arg("'cells' must be a list with at least one cell.",
-                            "Pass [{\"row\":\"sword\",\"column\":\"price\",\"value\":150}].");
-                if (a["cells"].size() > std::size_t(kMaxCellsPerCall))
-                    bad_arg("'cells' has " + std::to_string(a["cells"].size()) + " cells, at most " +
-                                std::to_string(kMaxCellsPerCall) + " in one call.",
-                            "Split the batch into several calls.");
-                for (const Json& c : a["cells"]) cells.push_back(c);
-            } else {
-                if (!a.contains("row") || !a.contains("column") || !a.contains("value"))
-                    bad_arg("Missing 'row', 'column' or 'value'.", "Pass {row, column, value} for one cell, or 'cells' "
-                                                                   "for a batch. A null value clears the cell.");
-                cells.push_back(Json::object({{"row", a["row"]}, {"column", a["column"]}, {"value", a["value"]}}));
-            }
-            Project project;
-            const TableFile* file = project.find(path);
-            TableFile edit = load_for_edit(path);
-            Json json = edit.json;
-            const TableDoc& doc = *edit.doc;
-            for (std::size_t i = 0; i < cells.size(); ++i) {
-                const Json& c = cells[i];
-                const std::string at = batch ? "cells[" + std::to_string(i) + "]: " : "";
-                if (!c.is_object() || !c.contains("row") || !c["row"].is_string() || !c.contains("column") ||
-                    !c["column"].is_string() || !c.contains("value"))
-                    bad_arg(at + "a cell is {row: id, column: name, value: ...}.",
-                            "Write {\"row\":\"sword\",\"column\":\"price\",\"value\":150}.");
-                const std::string rowId = c["row"].get<std::string>();  // named: no temporary under the reference
-                const TableRow& row = need_row(doc, rowId);
-                const std::string col = c["column"].get<std::string>();
-                const TableColumn* column = doc.find_column(col);
-                if (!column)
-                    throw CommandError("not_found",
-                                       at + "Table '" + doc.name + "' has no column '" + col + "'. " +
-                                           did_you_mean(col, column_names(doc, true)),
-                                       "The columns are listed in the table file's `columns`.");
-                if (column->spec.type == TableColumnType::Computed)
-                    bad_arg(at + "column '" + col +
-                                "' is computed: it is calculated from the others and cannot be written.",
-                            "Change the columns its expression reads, or the expression in the table file.");
-                Json& target = json["rows"][std::size_t(row.index)];
-                if (c["value"].is_null())
-                    target.erase(col);
-                else
-                    target[col] = c["value"];
-            }
-            Change change = prepare(path, json, file ? file : &edit, project);
-            commit(engine, {change});
-            return Json::object({{"path", path}, {"changed", int(cells.size())}, {"undo", undo_of({change})}});
-        });
+    authoring::register_table_set_command(I.commands, [&engine] { engine.invalidate_data_tables(); });
 
     // --------------------------------------------------------------------------------------------------------- add --
     I.commands.add({"data.add", "Add one or more rows to a table.",

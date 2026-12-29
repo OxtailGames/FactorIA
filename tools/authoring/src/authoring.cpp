@@ -30,8 +30,8 @@ void register_authoring_commands(Engine& engine) {
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
-    register_voxel_commands(engine, impl);          // voxel.create, voxel.set, voxel.box, voxel.restore, ...
-    register_level_doc_commands(engine, impl);      // level.create, level.add_brush, level.move, level.restore, ...
+    register_voxel_commands(impl.commands, &impl.world);// voxel.create, voxel.set, voxel.box, voxel.restore, ...
+    register_level_doc_commands(impl.commands);     // level.create, level.add_brush, level.move, level.restore, ...
     register_world_map_doc_commands(engine, impl);  // biomes.create, worldmap.create
     register_daycycle_authoring_commands(engine, impl);  // daycycle.create
     register_weather_authoring_commands(engine, impl);   // weather.create
@@ -70,5 +70,10 @@ void register_authoring_commands(Engine& engine) {
 }  // namespace
 
 void install() { register_command_extension("authoring", register_authoring_commands); }
+
+void register_document_commands(CommandRegistry& registry) {
+    register_voxel_commands(registry, nullptr);
+    register_level_doc_commands(registry);
+}
 
 }  // namespace fa::authoring

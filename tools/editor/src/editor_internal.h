@@ -91,6 +91,7 @@
 #include "foliage_ui.h"
 #include "tilemap_ui.h"
 #include "terrain_ui.h"
+#include "modeler_jobs.h"
 #include "table_ui.h"
 #include "fx_preview.h"
 #include "time_of_day_preview.h"
@@ -1014,6 +1015,34 @@ public:
     const std::vector<std::string>& table_row_ids(const std::string& table);
     void table_scan_used_by(bool again);
     TableEditResult table_edit(const std::string& key, const std::string& command, const Json& args);
+    // data.set of a big table is written on a thread: the person's press never waits for it.
+    bool table_write_aside(const std::string& command) const;
+    TableEditResult table_write(const std::shared_ptr<TableWrite>& write, bool first);
+    TableEditResult table_written(const std::shared_ptr<TableWrite>& write, const CommandResult& r);
+    // A command that rewrites a big document (data.set, level.set_brush, voxel.set) runs on a thread with a registry of its
+    // own (aside_writes.cpp), one at a time in the order pressed, and `done` takes its answer on the UI thread.
+    struct AsideCommand {
+        std::string command;
+        Json args;
+        std::function<TableEditResult(const CommandResult&)> done;
+        FileCommandHooks hooks;
+    };
+    std::deque<AsideCommand> aside_;
+    std::unique_ptr<FileCommandJob> asideJob_;
+    bool asideWaits_ = false;       // tests: a command runs only when the next frame, or a waiter, asks for it
+    std::uint64_t asideSteps_ = 0;  // numbers the pending steps of Undo
+    TableEditResult run_aside(AsideCommand command);
+    void start_aside();
+    TableEditResult take_aside(FileCommandDone done);
+    void poll_aside_writes();    // once a frame
+    bool finish_aside_writes();  // waits for all of them; false when one was refused
+    // A big level or voxel model is written aside too. The next press or key waits for it, so that nothing is made from
+    // the document as it was before the write.
+    bool document_write_aside(const std::string& path, bool big = false) const;
+    void finish_document_writes();
+    // The step of Undo of a command that still runs: it is settled with its payload, or goes when `payload` is null.
+    std::uint64_t push_pending_step(const char* key);
+    void settle_pending_step(const char* key, std::uint64_t step, const Json& payload);
     void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
     // ends the Used by scan before an edit writes a file (Windows cannot replace a file that is open); false: still reading
     bool stop_used_by_scan();
@@ -1496,6 +1525,8 @@ public:
     void voxel_release_textures();  // the painter is closing: the panel's textures go with it
     void voxel_bake();
     bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
+    bool voxel_ran(const std::string& command, const Json& args, const CommandResult& r, std::uint64_t step,
+                   const std::shared_ptr<const VoxelDoc>& read);
     bool voxel_run(const char* command,
                    const Json& args);  // runs a voxel.* command; its result is in voxel_.lastResult
     void voxel_reload(bool force);
@@ -1535,8 +1566,15 @@ public:
     void level_forget_panel();  // another project: nothing of the panel is carried over
     void level_add_to_scene();
     bool open_level_document(const std::string& rel);  // *.level.json; false and a toast on failure
-    bool level_run(const char* command,
-                   const Json& args);  // runs a level.* command; its result is in level_.lastResult
+    bool level_ran(const std::string& command, const Json& args, const CommandResult& r, std::uint64_t step,
+                   const std::shared_ptr<const LevelDoc>& read);
+    bool level_write_aside(const std::string& command, const Json& args, std::shared_ptr<const LevelDoc> basis,
+                           std::function<void(const Json&)> done);
+    void level_adopt(std::shared_ptr<const LevelDoc> doc);
+    bool level_add_brush(const Json& args);  // level.add_brush, and the new brush selected
+    void level_refused_stale();
+    bool level_run(const char* command, const Json& args,
+                   std::function<void(const Json&)> done = {});  // runs a level.* command; its result is in level_.lastResult
     // level_run for an edit that writes numbers of `basis` (the document the edit started from): refused, with a toast and a reload,
     // when the file no longer holds `basis` (something else wrote it meanwhile). The tool's drags, the grid size and the guides use it.
     bool level_run_from(const char* command, const Json& args, const LevelDoc& basis);

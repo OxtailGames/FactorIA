@@ -228,9 +228,14 @@ void Editor::level_reload(bool force) {
     }
     u.error.clear();
     if (u.doc && *u.doc == *loaded) return;  // nothing changed
-    u.doc = std::make_shared<const LevelDoc>(std::move(*loaded));
+    level_adopt(std::make_shared<const LevelDoc>(std::move(*loaded)));
+}
+
+// The panel shows `doc`, the document just read; what is selected has to exist still.
+void Editor::level_adopt(std::shared_ptr<const LevelDoc> doc) {
+    LevelUi& u = level_;
+    u.doc = std::move(doc);
     ++u.docVersion;
-    // what is selected has to exist still
     auto gone = [&](const std::string& id) { return level_brush_index(*u.doc, id) < 0; };
     u.selected.erase(std::remove_if(u.selected.begin(), u.selected.end(), gone), u.selected.end());
     if (!u.selectedGroup.empty() && level_group_index(*u.doc, u.selectedGroup) < 0) u.selectedGroup.clear();
@@ -240,13 +245,73 @@ void Editor::level_reload(bool force) {
     if (!slot) u.selectedSlot = u.doc->materials.front().name;
 }
 
-// Runs one level.* command and, when it changed the file, pushes its undo entry (one step per command).
-bool Editor::level_run(const char* command, const Json& args) {
+// Runs one level.* command and, when it changed the file, pushes its undo entry (one step per command). A big document is
+// written on a thread (aside_writes.cpp): true then says the command was taken, and level_ran has its answer.
+bool Editor::level_run(const char* command, const Json& args, std::function<void(const Json&)> done) {
+    if (!engine_) return false;
+    finish_document_writes();  // one write of a document at a time, in the order pressed
+    const std::string path = args.is_object() ? args.value("path", std::string()) : std::string();
+    if (document_write_aside(path)) return level_write_aside(command, args, nullptr, std::move(done));
+    const CommandResult r = engine_->commands().call(command, args);
+    if (!level_ran(command, args, r, 0, nullptr)) return false;
+    if (done) done(r.result);
+    return true;
+}
+
+bool Editor::level_write_aside(const std::string& command, const Json& args, std::shared_ptr<const LevelDoc> basis,
+                               std::function<void(const Json&)> done) {
+    // what the worker tells: the file no longer held `basis`, or the document it wrote and the file's time and size
+    struct Read {
+        bool changed = false;
+        std::shared_ptr<const LevelDoc> doc;
+        std::int64_t mtime = 0, size = -1;
+    };
+    const std::string path = args.value("path", std::string());
+    const std::uint64_t step = push_pending_step("$level");
+    auto read = std::make_shared<Read>();
+    AsideCommand c{command, args, {}, {}};
+    c.done = [this, command, args, step, read, done = std::move(done)](const CommandResult& r) {
+        if (read->changed) {
+            settle_pending_step("$level", step, nullptr);
+            level_refused_stale();
+            return TableEditResult{false, {}, {}};
+        }
+        if (read->doc && args.value("path", std::string()) == level_.openPath) {
+            level_.stampTime = read->mtime;
+            level_.stampSize = read->size;
+        }
+        const bool ok = level_ran(command, args, r, step, read->doc);
+        if (ok && done) done(r.result);
+        return TableEditResult{ok, {}, {}};
+    };
+    if (basis)
+        c.hooks.refuse = [path, basis = std::move(basis), read]() -> std::string {
+            auto now = load_level_doc(path);
+            read->changed = !now.ok() || !(now.value() == *basis);
+            return read->changed ? "the level file changed" : "";
+        };
+    c.hooks.then = [path, read] {
+        const std::int64_t mtime = fs::modified_time(path), size = fs::file_size(path);
+        if (auto loaded = load_level_doc(path); loaded.ok()) {
+            read->doc = std::make_shared<const LevelDoc>(std::move(*loaded));
+            read->mtime = mtime;
+            read->size = size;
+        }
+    };
+    const TableEditResult taken = run_aside(std::move(c));
+    wake_in(0.0, "level");
+    return taken.ok;
+}
+
+// What follows a level.* command: its step of Undo (`step`: the pending one of a command that ran aside) and the document
+// read again (`read`: what the worker read).
+bool Editor::level_ran(const std::string& command, const Json& args, const CommandResult& r, std::uint64_t step,
+                       const std::shared_ptr<const LevelDoc>& read) {
     LevelUi& u = level_;
     if (!engine_) return false;
-    const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
-        notify(std::string(command) + ": " + command_error_text(r.error), 2);
+        if (step != 0) settle_pending_step("$level", step, nullptr);
+        notify(command + ": " + command_error_text(r.error), 2);
         u.lastResult = Json(nullptr);
         level_reload(true);
         return false;
@@ -254,17 +319,36 @@ bool Editor::level_run(const char* command, const Json& args) {
     after_command(command, args, r);
     u.lastResult = r.result;
     u.noUndoNote = level_no_undo_note(r.result);
-    if (auto entry = level_undo_entry(r.result)) {
+    const auto entry = level_undo_entry(r.result);
+    if (step != 0) {
+        settle_pending_step("$level", step, entry ? (*entry)["$level"] : Json(nullptr));
+    } else if (entry) {
         undo_.push_back(*entry);
         redo_.clear();
         lastEditKey_.clear();
-    } else if (!u.noUndoNote.empty()) {
+    }
+    if (!entry && !u.noUndoNote.empty()) {
         redo_.clear();  // the file changed in a way the redo steps do not know
         notify(u.noUndoNote, 1);
     }
-    level_reload(true);
+    if (read && args.value("path", std::string()) == u.openPath) {
+        u.lastPollAt = time_;
+        u.error.clear();
+        level_adopt(read);
+        if (shell_) shell_->ui().invalidate();
+    } else {
+        level_reload(true);
+    }
     project_files_changed();
     return true;
+}
+
+void Editor::level_refused_stale() {
+    level_.toolStatus =
+        "The level file changed while you were editing (the Console, an AI or another program): the edit was not "
+        "written. Press Reload in the Blockout panel and do it again.";
+    notify(level_.toolStatus, 1);
+    level_reload(true);
 }
 
 // level_run for an edit that WRITES a document made from `basis` (a whole-document level.restore, or level.set_brush with the
@@ -273,15 +357,14 @@ bool Editor::level_run(const char* command, const Json& args) {
 // The file is compared just before the write, which narrows the window a write by someone else can fall in to the time of the
 // command; it does not close it (the editor holds no lock the other writers take).
 bool Editor::level_run_from(const char* command, const Json& args, const LevelDoc& basis) {
-    LevelUi& u = level_;
+    if (!engine_) return false;
+    finish_document_writes();
     const std::string path = args.is_object() ? args.value("path", std::string()) : std::string();
+    if (document_write_aside(path))
+        return level_write_aside(command, args, std::make_shared<const LevelDoc>(basis), {});
     auto now = path.empty() ? Result<LevelDoc>(Error{"no path", ""}) : load_level_doc(path);
     if (!now.ok() || !(now.value() == basis)) {
-        u.toolStatus =
-            "The level file changed while you were editing (the Console, an AI or another program): the edit was not "
-            "written. Press Reload in the Blockout panel and do it again.";
-        notify(u.toolStatus, 1);
-        level_reload(true);
+        level_refused_stale();
         return false;
     }
     return level_run(command, args);
