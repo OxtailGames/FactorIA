@@ -423,7 +423,8 @@ state and the **status** list: changing it to anything but `open` moves the entr
 - The text under the table shows every field of the selected entry (also the ones the table does not show: workaround files,
   notes, reporter, the reason of a rejection, the share text and the server's answer), with the status list, **Copy** (the whole
   entry as JSON on the clipboard) and **Delete** on top. **Double-click a row**, or press Enter on it, to show that entry alone over the
-  whole tab; **Back to the list** returns.
+  whole tab; **Back to the list** returns. With two rows selected (Ctrl + click, Cmd on macOS) their entries are shown side by
+  side, each with its own status list, **Copy** and **Delete**.
 - **Delete** asks "Delete this entry?" first and then removes it from the file or the archive for good (command `feedback.delete`).
   It is enabled for a closed entry and for an open one the engine developers declined; an open entry that nobody has answered is
   somebody's question and stays (hover the disabled button for why). Its id is not used again.

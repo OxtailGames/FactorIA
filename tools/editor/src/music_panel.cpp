@@ -258,6 +258,7 @@ void MusicPanel::declare(toolui::Ui& ui, const MusicHost& host) {
         ui.set_focus(rootId_);
         wantsFocus_ = false;
     }
+    root.input.shortcutScope = true;  // Ctrl+S saves the song while the keyboard is in the panel
     ui.open("music", root);
     const std::string& focus = ui.focus();
     focused_ = focus == rootId_ ||
@@ -372,6 +373,8 @@ void MusicPanel::declare_toolbar(toolui::Ui& ui, const MusicHost& host) {
         save.enabled = editable;
         save.reason = host.canEdit ? Text("editor.music.notEditable"_k) : Text("editor.music.stopFirst"_k);
         save.tooltip = "editor.music.saveTip"_k;
+        // A field takes the keyboard for itself, so the window's own Save shortcut never hears it there.
+        save.shortcut = toolui::Shortcut{toolui::UiKey::S, true};
         if (button(ui, "save", "mus:save", save) && host.save) host.save();
         check(ui, "overwrite", "mus:overwrite", "editor.music.overwrite"_k, overwrite_, "editor.music.overwriteTip"_k,
               host.canEdit);

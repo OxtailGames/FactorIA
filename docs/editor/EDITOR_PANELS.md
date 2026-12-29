@@ -340,7 +340,7 @@ the song is rendered again on a worker thread (the last request wins) and the ne
 (the mix and, when the song declares layers, one stem per layer) and records the recipe. The panel reads the file again by itself when it
 changes on disk (an AI's edit, another editor) and no gesture is running; the undo steps stay.
 
-- **Toolbar.** The song (a menu of the project's `*.song.json`), **Save + bake** (Ctrl+S while the panel has the keyboard), **Replace foreign file**
+- **Toolbar.** The song (a menu of the project's `*.song.json`), **Save + bake** (Ctrl+S while the panel has the keyboard; a text still being typed in a field is kept first), **Replace foreign file**
   (bake over a WAV the engine did not make; off by default), **Reload**, and the panel's status line (the last edit's name, "Undo: Mute arp").
 - **Transport.** Play / Stop (Space while the panel has the keyboard), the **section** menu, **Play section** (starts at the first pass of that section: a section is the granularity of
   play-from-here), **Loop** (the section plays again and again), the **intensity** slider with **Calm** (0), **Tense** (0.5) and **Intense** (1) buttons, and the

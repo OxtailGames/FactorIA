@@ -339,6 +339,31 @@ TEST_CASE("settings window: at 420 by 300 every page keeps its controls inside t
     }
 }
 
+TEST_CASE("the editor's panels: a panel the saved layout has does not ask for room again") {
+    const stdfs::path root(fa::fs::make_temp_dir("fa_editor_saved_room").value());
+    const std::size_t at = fa::editor::shell_panel_index("feedback");
+    // The first run opens Help where there is room for it; the second, in a small window, keeps it in that place.
+    for (const auto& [width, height] : {std::tuple{1600, 1000}, std::tuple{1024, 642}}) {
+        CAPTURE(width);
+        fa::editor::Shell shell(root / "layout.json", root / "missing.ini", {});
+        std::array<bool, fa::editor::kShellPanels> on{};
+        std::array<bool*, fa::editor::kShellPanels> flags{};
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        on[0] = on[at] = true;
+        for (int i = 0; i < 5; ++i) {
+            shell.sync(flags);
+            shell.begin(width, height, 1.0f, 0.0f);
+            shell.declare_dock();
+            shell.end(flags);
+        }
+        CHECK(shell.layout().contains("feedback"));
+        CHECK_FALSE(shell.layout().maximized().has_value());
+        CHECK(shell.store().flush());
+    }
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
+}
+
 TEST_CASE("settings window: it opens in its place down to 420 by 300, and over the whole editor only below that") {
     const stdfs::path root(fa::fs::make_temp_dir("fa_editor_settings_room").value());
     const std::size_t at = fa::editor::shell_panel_index("settings");

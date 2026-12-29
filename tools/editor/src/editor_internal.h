@@ -3199,6 +3199,7 @@ public:
     void inject_key(int type, int keyCode);
     void inject_char(unsigned codepoint);  // a typed character (sapp CHAR event): what an InputText receives
     Vec2 atMouse_{};
+    Vec2 atTableAt_{}, atDetailTextAt_{};  // where the feedback table and its detail's title were before a wheel
     std::uint32_t atMods_ = 0;     // SAPP_MODIFIER_* the injected events carry (Ctrl held while the script drags)
     std::string atDeleteProject_;  // scratch project the autotest deletes through the Open project dialog
     size_t atUndoBeforeAi_ = 0;

@@ -400,8 +400,21 @@ TEST_CASE("the Performance panel: a session brings the network part; a row selec
     }
     window.settle();
     CHECK(window.panel.network_offered());
+    // With another tab open only net.info is asked: whether there is a session to offer the Network tab for.
+    const auto times = [&window](const char* command) {
+        return std::count(window.asked.begin(), window.asked.end(), std::string(command));
+    };
+    CHECK(times("-1 net.info") > 0);
+    CHECK(times("-1 net.stats") == 0);
     window.click("perf:tab:network");
     CHECK(window.panel.tab() == "network");
+    window.panel.tick(window.host);  // net.stats at once, not at the next half second
+    CHECK(times("-1 net.stats") == 1);
+    for (int i = 0; i < 4; ++i) {
+        window.time += 0.6;
+        window.panel.tick(window.host);
+    }
+    window.settle();
     CHECK(window.node("perf:totals"));
     CHECK(window.node("perf:peers"));
     CHECK(window.node("perf:fields"));
