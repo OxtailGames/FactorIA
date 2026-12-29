@@ -33,6 +33,7 @@ constexpr float kViewMinHeight = 160.0f, kViewMaxHeight = 440.0f;
 constexpr int kMaxRiversDrawn = 300;
 constexpr std::size_t kMaxRiverPoints = 80;  // points of one river drawn (a longer one is thinned)
 constexpr std::size_t kMaxLakeSegments = 6000;
+constexpr int kLoadPixels = 1 << 20;  // pixels quantised in one frame when the worker's copy is filled again
 constexpr float kRingPoints = 48;
 
 // The brush on the canvas. Canvas units are metres of the map.
@@ -211,9 +212,42 @@ void Editor::worldmap_send_whole() {
     if (!rain.empty()) paint.rain = map_quantize(rain, WorldRect{0, 0, rain.w, rain.h});
     W.rainWidth = paint.rainW;
     W.rainHeight = paint.rainH;
+    ++W.wholeSends;
     W.pyramid.pixels = std::max(elev.w, elev.h);
     W.tiles->touched(W.pyramid, MapArea{}, W.worker->set_paint(std::move(paint)));
     ++W.drawRevision;
+}
+
+// The worker's copy again after release(): the layers at their size, then at most kLoadPixels of the model's pixels a
+// call, as they are now (a change in between is sent as ever). Tiles are made once it is whole.
+void Editor::worldmap_load_paint() {
+    WorldMapUi& W = worldMap_;
+    if (!W.worker || !W.model) return;
+    const WorldGrid& elev = W.model->elevation();
+    const WorldGrid& rain = W.model->rainfall();
+    if (W.paintFreed) {
+        W.paintFreed = false;
+        W.loading = true;
+        W.loadRow = W.loadRainRow = 0;
+        W.worker->blank(false, elev.w, elev.h, 0);
+        W.rainWidth = rain.empty() ? 0 : rain.w;
+        W.rainHeight = rain.empty() ? 0 : rain.h;
+        if (!rain.empty()) W.worker->blank(true, rain.w, rain.h, 0);
+    }
+    const bool heights = W.loadRow < elev.h;
+    const WorldGrid& grid = heights ? elev : rain;
+    int& row = heights ? W.loadRow : W.loadRainRow;
+    if (row < grid.h) {
+        const int rows = std::min(grid.h - row, std::max(1, kLoadPixels / std::max(grid.w, 1)));
+        const WorldRect band{0, row, grid.w, rows};
+        W.worker->patch(!heights, band, map_quantize(grid, band));
+        row += rows;
+    }
+    if (W.loadRow >= elev.h && (rain.empty() || W.loadRainRow >= rain.h)) {
+        W.loading = false;
+        W.worker->resume();
+        ++W.drawRevision;
+    }
 }
 
 // The pixels of `rect` of a layer, after a change. The sculpt layer is not part of the picture.
@@ -222,9 +256,11 @@ void Editor::worldmap_send_paint(MapLayer layer, WorldRect rect) {
     if (!W.worker || !W.tiles || !W.model || layer == MapLayer::Sculpt) return;
     const bool rain = layer == MapLayer::Rainfall;
     const WorldGrid& grid = rain ? W.model->rainfall() : W.model->elevation();
-    if (rain && (grid.w != W.rainWidth || grid.h != W.rainHeight)) {  // the map had no rainfall until now
-        worldmap_send_whole();
-        return;
+    if (rain && !W.paintFreed && (grid.w != W.rainWidth || grid.h != W.rainHeight)) {
+        // The map had no rainfall until now: the worker makes it (all default, which it has been drawing already).
+        W.worker->blank(true, grid.w, grid.h, map_quantize_value(kDefaultRainfall));
+        W.rainWidth = grid.w;
+        W.rainHeight = grid.h;
     }
     const int x0 = std::clamp(rect.x, 0, grid.w), y0 = std::clamp(rect.y, 0, grid.h);
     const int x1 = std::clamp(rect.x + rect.w, 0, grid.w), y1 = std::clamp(rect.y + rect.h, 0, grid.h);

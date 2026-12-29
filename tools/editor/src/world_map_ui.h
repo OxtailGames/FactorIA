@@ -22,6 +22,8 @@
 
 namespace fa::editor {
 
+inline constexpr double kWorldMapPaintKept = 3.0;
+
 // The questions the section asks before it acts.
 enum class WorldMapAsk { None, Build, DiscardOpen, Generate };
 
@@ -71,6 +73,13 @@ struct WorldMapUi {
     std::unique_ptr<MapTileCache> tiles;
     MapPyramid pyramid;
     int rainWidth = 0, rainHeight = 0;  // of the rainfall the worker has (0: it has none)
+    // The worker's copy of the maps is given up after kWorldMapPaintKept seconds out of sight and filled again, a slice
+    // a frame, when the picture is back.
+    double unseenSince = -1.0;  // Editor::time_ it went out of sight (-1: in sight)
+    bool paintFreed = false;    // the worker has no copy
+    bool loading = false;       // it is being filled again
+    int loadRow = 0, loadRainRow = 0;
+    int wholeSends = 0;  // times all of the maps were quantised at once (the tests count it: once, at the open)
     std::uint64_t draws = 0;            // pictures of the canvas made
     std::uint64_t drawRevision = 1;     // moves when what the canvas draws changes
     Vec2 hover{};                       // the map metres under the mouse (2D or 3D), valid when hasHover

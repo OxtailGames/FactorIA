@@ -170,6 +170,10 @@ std::vector<std::uint8_t> map_tile_pixels(const MapPaint& paint, const MapLook& 
     return out;
 }
 
+std::uint16_t map_quantize_value(float value) {
+    return static_cast<std::uint16_t>(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f);
+}
+
 std::vector<std::uint16_t> map_quantize(const WorldGrid& grid, WorldRect rect) {
     std::vector<std::uint16_t> out;
     if (rect.empty() || rect.x < 0 || rect.y < 0 || rect.x + rect.w > grid.w || rect.y + rect.h > grid.h) return out;
@@ -178,7 +182,7 @@ std::vector<std::uint16_t> map_quantize(const WorldGrid& grid, WorldRect rect) {
     for (int y = rect.y; y < rect.y + rect.h; ++y) {
         const float* row = grid.v.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(grid.w);
         for (int x = rect.x; x < rect.x + rect.w; ++x)
-            out[i++] = static_cast<std::uint16_t>(std::clamp(row[x], 0.0f, 1.0f) * 65535.0f + 0.5f);
+            out[i++] = map_quantize_value(row[x]);
     }
     return out;
 }
@@ -231,10 +235,44 @@ std::uint64_t MapTileWorker::set_look(std::shared_ptr<const MapLook> look) {
     return push(std::move(change));
 }
 
+std::uint64_t MapTileWorker::blank(bool rain, int w, int h, std::uint16_t value) {
+    Change change;
+    change.rain = rain;
+    change.rect = WorldRect{0, 0, std::max(w, 0), std::max(h, 0)};
+    change.fill = value;
+    return push(std::move(change));
+}
+
+void MapTileWorker::release() {
+    {
+        const std::lock_guard lock(mutex_);
+        held_ = true;
+    }
+    (void)set_paint(MapPaint{});  // the old vectors are freed by the thread
+}
+
+void MapTileWorker::resume() {
+    {
+        const std::lock_guard lock(mutex_);
+        held_ = false;
+    }
+    wake_.notify_all();
+}
+
+std::size_t MapTileWorker::paint_bytes() const {
+    const std::lock_guard lock(mutex_);
+    return paintBytes_;
+}
+
 void MapTileWorker::want(const MapPyramid& pyramid, std::vector<MapTileKey> keys) {
     std::reverse(keys.begin(), keys.end());
     {
         const std::lock_guard lock(mutex_);
+        // One in hand, or made and not yet taken, is asked for again only once it has arrived and is still old.
+        std::erase_if(keys, [this](const MapTileKey& key) {
+            return key == making_ || std::any_of(done_.begin(), done_.end(),
+                                                 [&key](const MapTileImage& image) { return image.key == key; });
+        });
         pyramid_ = pyramid;
         wanted_ = std::move(keys);
     }
@@ -249,12 +287,12 @@ std::vector<MapTileImage> MapTileWorker::take() {
 
 bool MapTileWorker::busy() const {
     const std::lock_guard lock(mutex_);
-    return working_ || !wanted_.empty();
+    return working_ || (!held_ && !wanted_.empty());
 }
 
 void MapTileWorker::wait_idle() {
     std::unique_lock lock(mutex_);
-    idle_.wait(lock, [this] { return stop_ || (!working_ && wanted_.empty()); });
+    idle_.wait(lock, [this] { return stop_ || (!working_ && changes_.empty() && (held_ || wanted_.empty())); });
 }
 
 void MapTileWorker::run() {
@@ -263,12 +301,15 @@ void MapTileWorker::run() {
     std::uint64_t applied = 0;
     std::unique_lock lock(mutex_);
     for (;;) {
-        wake_.wait(lock, [this] { return stop_ || !wanted_.empty() || !changes_.empty(); });
+        wake_.wait(lock, [this] { return stop_ || !changes_.empty() || (!held_ && !wanted_.empty()); });
         if (stop_) return;
         const std::vector<Change> changes = std::exchange(changes_, {});
-        const bool make = !wanted_.empty();
+        const bool make = !held_ && !wanted_.empty();
         const MapTileKey key = make ? wanted_.back() : MapTileKey{};
-        if (make) wanted_.pop_back();
+        if (make) {
+            wanted_.pop_back();
+            making_ = key;
+        }
         const MapPyramid pyramid = pyramid_;
         working_ = true;
         lock.unlock();
@@ -279,6 +320,12 @@ void MapTileWorker::run() {
                 applied = c.serial;
                 if (c.look) look = c.look;
                 if (c.paint) paint = std::move(*c.paint);
+                if (c.fill) {
+                    (c.rain ? paint.rain : paint.elevation)
+                        .assign(static_cast<std::size_t>(c.rect.w) * static_cast<std::size_t>(c.rect.h), *c.fill);
+                    (c.rain ? paint.rainW : paint.w) = c.rect.w;
+                    (c.rain ? paint.rainH : paint.h) = c.rect.h;
+                }
                 if (c.values.empty()) continue;
                 std::vector<std::uint16_t>& into = c.rain ? paint.rain : paint.elevation;
                 const int w = c.rain ? paint.rainW : paint.w, h = c.rain ? paint.rainH : paint.h;
@@ -301,10 +348,13 @@ void MapTileWorker::run() {
         } catch (const std::exception&) {
             made = false;  // out of memory: the tile stays as it was, and is asked for again after the next change
         }
+        const std::size_t bytes = (paint.elevation.size() + paint.rain.size()) * sizeof(std::uint16_t);
         lock.lock();
         working_ = false;
+        making_.reset();
+        paintBytes_ = bytes;
         if (made) done_.push_back(std::move(image));
-        const bool finished = wanted_.empty();
+        const bool finished = changes_.empty() && (held_ || wanted_.empty());
         if (made) app_wake("world map");
         if (finished) idle_.notify_all();
     }

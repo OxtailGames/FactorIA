@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -77,6 +78,8 @@ Color map_biome_colour(int id);
 std::vector<std::uint8_t> map_tile_pixels(const MapPaint& paint, const MapLook& look, const MapPyramid& pyramid,
                                           const MapTileKey& key);
 
+// A painted value (0..1) in the worker's 16 bits.
+std::uint16_t map_quantize_value(float value);
 // The values of a rectangle of a painted map (0..1), in the worker's 16 bits.
 std::vector<std::uint16_t> map_quantize(const WorldGrid& grid, WorldRect rect);
 
@@ -101,7 +104,16 @@ public:
     // The pixels of `rect` of the elevation (`rain`: of the rainfall), after a change.
     std::uint64_t patch(bool rain, WorldRect rect, std::vector<std::uint16_t> values);
     std::uint64_t set_look(std::shared_ptr<const MapLook> look);
-    // The tiles to make, in order; what was asked before and is not being made is forgotten.
+    // A layer of that size with every pixel `value`, made by this thread: the rainfall that has just appeared, or what
+    // patches fill again after release().
+    std::uint64_t blank(bool rain, int w, int h, std::uint16_t value);
+    // Gives up the copy of the painted maps (their picture has not been in sight for a while). What is wanted from now on
+    // waits, and nothing is made until resume(): the copy is whole again by then (blank() and patch()).
+    void release();
+    void resume();
+    std::size_t paint_bytes() const;  // of the copy, as of the last change applied (the tests read it)
+    // The tiles to make, in order; what was asked before and is not being made is forgotten, and one that is being made
+    // or waits to be taken is not made again.
     void want(const MapPyramid& pyramid, std::vector<MapTileKey> keys);
     std::vector<MapTileImage> take();
 
@@ -115,6 +127,7 @@ private:
         bool rain = false;
         WorldRect rect;
         std::vector<std::uint16_t> values;
+        std::optional<std::uint16_t> fill;  // the layer of `rect`'s size, all this value
         std::shared_ptr<const MapLook> look;
     };
     std::uint64_t push(Change change);
@@ -128,8 +141,10 @@ private:
     std::vector<MapTileKey> wanted_;  // the next one is the last
     MapPyramid pyramid_;
     std::vector<MapTileImage> done_;
+    std::optional<MapTileKey> making_;  // the tile the thread has in hand
     std::uint64_t serial_ = 0;
-    bool working_ = false, stop_ = false;
+    std::size_t paintBytes_ = 0;
+    bool working_ = false, held_ = false, stop_ = false;
     std::thread thread_;
 };
 

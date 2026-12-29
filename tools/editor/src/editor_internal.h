@@ -1379,6 +1379,7 @@ public:
     void worldmap_canvas_drag(Vec2 mapMetres, bool ended, bool cancelled);
     bool worldmap_canvas_key(const toolui::FieldInput& input);  // [ and ] (Shift: strength), Escape in a stroke
     void worldmap_send_whole();                                 // the painted map to the tiles worker
+    void worldmap_load_paint();                                 // the worker's copy again, a slice of it
     void worldmap_send_paint(MapLayer layer, WorldRect rect);
     void worldmap_send_look();
     void worldmap_arm(bool on);  // "Paint in the viewport": the other viewport tools are given up

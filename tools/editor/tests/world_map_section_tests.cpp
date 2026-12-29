@@ -120,7 +120,7 @@ struct Rig {
     void finish() {
         for (int i = 0; i < 3000; ++i) {
             frame();
-            const bool busy = (map().worker && map().worker->busy()) || ed->worldmap_building() ||
+            const bool busy = (map().worker && map().worker->busy()) || map().loading || ed->worldmap_building() ||
                               (map().job && map().jobWasBusy) || map().overlaysAsked;
             if (!busy && i > 4) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -404,6 +404,110 @@ TEST_CASE("world map section: the maps of the project are looked for when the li
     CHECK(rig.map().mapsFound == found + 1);
     REQUIRE(rig.map().maps.size() >= 1);
     CHECK(rig.map().maps.back().key == file.path);
+}
+
+TEST_CASE("world map tiles: a tile in hand or not yet taken is not made again") {
+    const MapPyramid pyramid{512};
+    const std::vector<MapTileKey> keys = map_tiles_in(pyramid, 0, MapArea{});
+    MapTileWorker worker;
+    (void)worker.set_paint(flat_paint(512, 30000));
+    worker.want(pyramid, keys);
+    while (worker.busy()) worker.want(pyramid, keys);  // as a canvas that is built again while they are made
+    worker.wait_idle();
+    worker.want(pyramid, keys);  // and before the UI thread took them
+    worker.wait_idle();
+    CHECK(worker.take().size() == keys.size());
+    worker.want(pyramid, keys);  // taken: asked for again, they are made again
+    worker.wait_idle();
+    CHECK(worker.take().size() == keys.size());
+}
+
+TEST_CASE("world map tiles: a copy given up and filled again by bands makes the same tiles") {
+    WorldGrid grid = make_world_grid(300, 300, 1.0f, 0.0f);
+    for (std::size_t i = 0; i < grid.v.size(); ++i) grid.v[i] = static_cast<float>((i * 7919) % 1000) / 999.0f;
+    WorldGrid rain = make_world_grid(300, 300, 1.0f, kDefaultRainfall);
+    for (int x = 0; x < 40; ++x) rain.v[static_cast<std::size_t>(x)] = 0.9f;
+    const MapPyramid pyramid{300};
+    const std::vector<MapTileKey> keys = map_tiles_in(pyramid, 0, MapArea{});
+    const auto look = std::make_shared<MapLook>();
+    look->rain = true;
+
+    MapTileWorker worker;
+    MapPaint paint;
+    paint.w = paint.h = paint.rainW = paint.rainH = 300;
+    paint.elevation = map_quantize(grid, WorldRect{0, 0, 300, 300});
+    paint.rain = map_quantize(rain, WorldRect{0, 0, 300, 300});
+    (void)worker.set_paint(std::move(paint));
+    (void)worker.set_look(look);
+    worker.want(pyramid, keys);
+    worker.wait_idle();
+    const std::vector<MapTileImage> before = worker.take();
+    REQUIRE(before.size() == keys.size());
+    CHECK(worker.paint_bytes() == 2 * 2 * 300 * 300);
+
+    worker.release();
+    worker.want(pyramid, keys);
+    worker.wait_idle();
+    CHECK(worker.take().empty());  // nothing to make them of
+    CHECK(worker.paint_bytes() == 0);
+
+    (void)worker.blank(false, 300, 300, 0);
+    // The rainfall as it appears under a first stroke: all default, then the pixels the stroke changed.
+    (void)worker.blank(true, 300, 300, map_quantize_value(kDefaultRainfall));
+    (void)worker.patch(true, WorldRect{0, 0, 40, 1}, map_quantize(rain, WorldRect{0, 0, 40, 1}));
+    for (int y = 0; y < 300; y += 128) {
+        const WorldRect band{0, y, 300, std::min(128, 300 - y)};
+        (void)worker.patch(false, band, map_quantize(grid, band));
+    }
+    worker.resume();
+    worker.wait_idle();
+    const std::vector<MapTileImage> after = worker.take();
+    REQUIRE(after.size() == keys.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        CHECK(after[i].key == before[i].key);
+        CHECK(after[i].rgba == before[i].rgba);
+    }
+}
+
+TEST_CASE("world map section: the worker's copy is given up out of sight, and filled again when it is back") {
+    Rig rig;
+    REQUIRE(rig.ed->open_level_section("worldMap"));
+    rig.create_map();
+    rig.finish();
+    const auto pixels = static_cast<std::size_t>(rig.map().model->elevation().w) *
+                        static_cast<std::size_t>(rig.map().model->elevation().h);
+    REQUIRE(rig.map().worker->paint_bytes() == 2 * pixels);
+    // The first stroke on a map without rainfall adds that layer, without sending all of the map again.
+    rig.ed->worldMap_.layer = MapLayer::Rainfall;
+    rig.ed->worldmap_stroke_begin(Vec2{256.0f, 256.0f}, false);
+    rig.ed->worldmap_stroke_end();
+    rig.finish();
+    CHECK(rig.map().wholeSends == 1);
+    CHECK(rig.map().worker->paint_bytes() == 4 * pixels);
+
+    rig.ed->select(rig.ed->world().find("other"));  // the section is not shown for it
+    for (int i = 0; i < 150; ++i) rig.frame();            // 2.5 s
+    rig.map().worker->wait_idle();
+    CHECK_FALSE(rig.map().paintFreed);
+    for (int i = 0; i < 60; ++i) rig.frame();
+    rig.map().worker->wait_idle();
+    CHECK(rig.map().paintFreed);
+    CHECK(rig.map().worker->paint_bytes() == 0);
+    CHECK_FALSE(rig.ed->wakes_.asked("world map paint"));
+    // Painted while the copy is gone (as from the viewport with the section folded).
+    rig.ed->worldmap_stroke_begin(Vec2{512.0f, 512.0f}, true);
+    rig.ed->worldmap_stroke_end();
+    rig.frame();
+    CHECK(rig.map().paintFreed);
+
+    REQUIRE(rig.ed->open_level_section("worldMap"));  // the level again
+    rig.finish();
+    CHECK_FALSE(rig.map().paintFreed);
+    CHECK_FALSE(rig.map().loading);
+    CHECK(rig.map().worker->paint_bytes() == 4 * pixels);
+    CHECK(rig.map().wholeSends == 1);
+    CHECK_FALSE(rig.map().worker->busy());
+    CHECK(rig.still());
 }
 
 }  // namespace fa::editor

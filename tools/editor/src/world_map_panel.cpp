@@ -92,6 +92,8 @@ void Editor::worldmap_close_map() {
     W.tiles.reset();   // drops its textures: the frame being built may still draw them
     W.pyramid = MapPyramid{};
     W.rainWidth = W.rainHeight = 0;
+    W.unseenSince = -1.0;
+    W.paintFreed = W.loading = false;
     W.hasHover = W.hover3d = false;
     W.buildRunning = false;
     W.paint3d = false;
@@ -513,6 +515,22 @@ void Editor::worldmap_update() {
         W.tiles->retire();
         for (const MapTileImage& image : W.worker->take()) W.tiles->put(image, W.draws);
         if (W.tiles->revision() != before) ++W.drawRevision;
+        // The worker's copy of the maps (2 bytes a pixel) is given up when the picture has not been seen for a while.
+        if (inSight) {
+            W.unseenSince = -1.0;
+            if (W.paintFreed || W.loading) worldmap_load_paint();
+            if (W.loading) wake_in(0.0, "inspector");
+        } else if (!W.paintFreed && !W.stroke.active()) {
+            if (W.unseenSince < 0.0) W.unseenSince = time_;
+            const double left = W.unseenSince + kWorldMapPaintKept - time_;
+            if (left > 0.0) {
+                wake_in(left, "world map paint");
+            } else {
+                W.worker->release();
+                W.paintFreed = true;
+                W.loading = false;
+            }
+        }
     }
     if (W.overlayJob && W.overlaysAsked) {
         std::string err;
