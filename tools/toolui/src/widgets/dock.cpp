@@ -546,7 +546,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         const PanelTab& open = state.seen[held.at];
         const TabIds& ids = state.ids[held.at];
         const auto holds = [](std::string_view node, std::string_view whole) {
-            return node == whole || (node.size() > whole.size() && node.starts_with(whole) && node[whole.size()] == '/');
+            return node == whole ||
+                   (node.size() > whole.size() && node.starts_with(whole) && node[whole.size()] == '/');
         };
         if (!press.empty() && (holds(press, ids.tab) || holds(press, ids.body) || holds(press, ids.close))) {
             out.pressedPanel = open.panel;

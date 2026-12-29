@@ -35,9 +35,9 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
-constexpr std::size_t kTreeGroup = 200;  // more children than this are shown in ranges
-constexpr std::size_t kSearchedMembers = 64;          // an object of fewer is searched each time
-constexpr std::size_t kRememberedMembers = 100'000;   // places of members a tree of fields keeps
+constexpr std::size_t kTreeGroup = 200;              // more children than this are shown in ranges
+constexpr std::size_t kSearchedMembers = 64;         // an object of fewer is searched each time
+constexpr std::size_t kRememberedMembers = 100'000;  // places of members a tree of fields keeps
 constexpr std::size_t kShownDifferences = 20;
 constexpr std::size_t kShownErrors = 5;
 constexpr std::size_t kRebaseAfter = 64;  // changes kept beside the base before a thread folds them in
@@ -869,8 +869,8 @@ CommandResult ProjectWindows::edit_command(Window& w, std::uint64_t step, const 
     if (ops == args.end() || !ops->is_array())
         return refuse("ctx.edit needs a path and a value, or a list of operations", "ctx.edit(\"/waves/0/count\", 3)");
     const std::string refused = tab.document.edit(
-        *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string(), nullptr,
-        true);
+        *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string(),
+        nullptr, true);
     if (!refused.empty()) return refuse(refused, "Nothing of this edit was made.");
     note_unsaved();
     editor_.shell_->ui().invalidate();
@@ -1534,9 +1534,8 @@ void ProjectWindows::declare_fields(Window& w) {
     const std::string selected = tab.selection.cursor;
     if (!tab.tree) tab.tree = std::make_unique<DocumentTree>(tab.document);
     const DocumentTree::Node node = DocumentTree::node_of(selected);
-    const Json* value = selected.empty() || node.range
-                            ? nullptr
-                            : static_cast<const DocumentTree&>(*tab.tree).value_of(node.pointer);
+    const Json* value =
+        selected.empty() || node.range ? nullptr : static_cast<const DocumentTree&>(*tab.tree).value_of(node.pointer);
     Json change;  // the operation the form asked for
     std::string gesture, next;
     bool moves = false;
