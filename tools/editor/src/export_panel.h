@@ -1,4 +1,4 @@
-// The Export panel on the tools' toolkit (docs/editor/EDITOR_WORKFLOW.md, "Exporting"): the output folder, one part per
+// The Export panel on the tools' toolkit (docs/editor/EDITOR_SETUP.md, "Exporting the game"): the output folder, one part per
 // platform with what an export there would do or why it cannot run (and the way to the setting that says so), and the
 // report of the last export. The state is export_model.h; what needs the editor (dialogs, other windows, the clipboard)
 // comes back as the one act of a build.
