@@ -5,6 +5,7 @@
 // a slice each frame.
 #include <chrono>
 #include <thread>
+#include <utility>
 
 #include "background_job.h"
 #include "anim_graph_panel.h"
@@ -375,6 +376,7 @@ void Editor::end_files_move(const CommandResult& r) {
 
 // The project is closing: a write under way ends first; nothing that had not started is written.
 void Editor::drop_files_move() {
+    waitingGroup_ = 0;  // the project is closing: nothing more of a step is applied
     if (!filesMove_) return;
     FilesMove& m = *filesMove_;
     CommandResult r =
@@ -421,8 +423,11 @@ void Editor::step_asset_move(UndoEntry entry, bool forward) {
         [this, c, held, forward](const CommandResult& r) {
             after_command(c.cmd, c.args, r);
             project_files_changed();
+            const std::uint64_t waiting = std::exchange(waitingGroup_, 0);
             if (r.ok) {
+                const std::uint64_t group = held->group;
                 (forward ? undo_ : redo_).push_back(std::move(*held));
+                if (group && waiting == group) step_rest_of_group(group, forward);
                 return;
             }
             const std::string code = r.error.value("code", "");

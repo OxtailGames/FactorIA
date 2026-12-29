@@ -141,6 +141,11 @@ struct FeedbackView {
     std::string built;           // what `table` was made of
     std::uint64_t revision = 0;  // of the documents read
     std::string alone;           // the entry shown over the whole tab ("": the list)
+    std::string entryOf;         // what `entry` and `other` were copied for: the table's `built` and the entries' ids
+    Json entry;                  // the entry shown (null: none)
+    Json other;                  // the second one shown beside it, while two rows are selected (null: none)
+    std::uint64_t summed = ~std::uint64_t(0);  // the `revision` `efficiency` was summed from
+    std::string efficiency;                    // what the open efficiency entries say a fix would save ("": none)
 };
 
 // (Re)load when the file changed on disk (AIs append to it while the editor is open). Entries that are not open are moved to the
@@ -269,7 +274,11 @@ void Editor::declare_feedback_tab() {
         mark("fb:message", "message");
         panel_note(ui, "message", literal_text(fbMessage_));
     }
-    {  // what the open efficiency entries say a fix would save, per game (measured from the transcripts, never guessed)
+    // What the open efficiency entries say a fix would save, per game (measured from the transcripts, never guessed):
+    // summed once for each read of the file.
+    if (view.summed != view.revision) {
+        view.summed = view.revision;
+        view.efficiency.clear();
         int n = 0;
         double minutes = 0;
         double tokens = 0;
@@ -288,9 +297,12 @@ void Editor::declare_feedback_tab() {
             std::snprintf(text, sizeof text,
                           "Efficiency: %d open entr%s, fixes would save about %.0f min and %.0fk tokens per game", n,
                           n == 1 ? "y" : "ies", minutes, tokens / 1000.0);
-            mark("fb:saving", "saving");
-            panel_note(ui, "saving", literal_text(text));
+            view.efficiency = text;
         }
+    }
+    if (!view.efficiency.empty()) {
+        mark("fb:saving", "saving");
+        panel_note(ui, "saving", literal_text(view.efficiency));
     }
 
     if (feedbackDoc_.is_null()) {
@@ -356,29 +368,70 @@ void Editor::declare_feedback_tab() {
         ++view.table.stamp;
     }
 
-    if (!view.alone.empty() && !feedback_entry(view.alone)) view.alone.clear();
+    // The entry shown is a copy, so that an action below may rewrite the files and reload the documents; it is made again
+    // when the files, the filters or the entry shown change.
+    // Two rows selected (Ctrl or Cmd + click) are shown side by side: the second is the one that is not fbSelected_.
+    const auto second_id = [&] {
+        if (!view.alone.empty() || view.selection.size() != 2 || !view.selection.contains(fbSelected_))
+            return std::string();
+        for (const std::string& key : view.selection.keys)
+            if (key != fbSelected_) return key;
+        return std::string();
+    };
+    const auto entry_key = [&] {
+        return built + (view.alone.empty() ? "/" + fbSelected_ + "/" + second_id() : "/alone/" + view.alone);
+    };
+    if (view.entryOf != entry_key()) {
+        if (!view.alone.empty() && !feedback_entry(view.alone)) view.alone.clear();
+        const std::string second = second_id();
+        const Json* found = nullptr;
+        const Json* beside = nullptr;
+        if (view.alone.empty()) {
+            for (const Json& e : view.table.rows) {
+                const std::string id = e.value("id", std::string());
+                if (id == fbSelected_) found = &e;
+                if (id == second) beside = &e;
+            }
+        } else {
+            found = feedback_entry(view.alone);
+        }
+        view.entry = found ? *found : Json();
+        view.other = found && beside ? *beside : Json();
+        view.entryOf = entry_key();
+    }
+    const Json& entry = view.entry;
     const std::string detailed = view.alone.empty() ? fbSelected_ : view.alone;
-    const Json* found = nullptr;
-    for (const Json& e : view.table.rows)
-        if (e.value("id", std::string()) == detailed) found = &e;
-    if (!view.alone.empty()) found = feedback_entry(view.alone);
-    // A copy: an action below may rewrite the files and reload the documents.
-    const Json entry = found ? *found : Json();
 
-    const auto detail = [&] {
+    const auto one_detail = [&](const char* key, const char* name, const Json& shown) {
         toolui::ScrollAreaProps area;
         area.focusable = true;
         area.layout = panel_filling();
-        mark("fb:detail", "detail");
-        toolui::scroll_area_begin(ui, "detail", area);
+        mark(name, key);
+        toolui::scroll_area_begin(ui, key, area);
         toolui::Layout content;
         content.gap = toolui::Space::X4;
         content.paddingX = toolui::Space::X8;
         content.shrink = 0.0f;
         ui.column("fields", content);
-        if (entry.is_object()) declare_feedback_detail(entry, path);
+        const std::size_t named = helpNodes_.size();
+        if (shown.is_object()) declare_feedback_detail(shown, path);
+        if (std::string_view(key) == "beside")  // its widgets' names are its own
+            for (std::size_t i = named; i < helpNodes_.size(); ++i) helpNodes_[i].first += ":beside";
         ui.close();
         toolui::scroll_area_end(ui);
+    };
+    const auto detail = [&] {
+        if (!view.other.is_object()) {
+            one_detail("detail", "fb:detail", entry);
+            return;
+        }
+        toolui::NodeDesc pair;
+        pair.layout = panel_filling();
+        pair.layout.direction = toolui::Direction::Row;
+        ui.open("pair", pair);
+        one_detail("detail", "fb:detail", entry);
+        one_detail("beside", "fb:detail:beside", view.other);
+        ui.close();
     };
 
     if (!view.alone.empty()) {
@@ -428,7 +481,7 @@ void Editor::declare_feedback_tab() {
                              col("title", "editor.fb.title"_k, 320.0f)};
             table.state = &view.columns;
             table.selection = &view.selection;
-            table.multiple = false;
+            table.multiple = true;  // two selected rows are shown side by side
             table.placeholder = "editor.fb.noMatch"_k;
             table.layout = panel_filling();
             table.cell = [this](toolui::Ui& cells, const toolui::CellInfo& info) {
@@ -458,9 +511,12 @@ void Editor::declare_feedback_tab() {
             };
             mark("fb:table", "table");
             const toolui::TableResult r = toolui::table(ui, "table", table);
+            // A row taken out of the selection (Ctrl or Cmd + click) leaves the one still selected as the entry shown.
+            if (r.changed && !view.selection.keys.empty() && !view.selection.contains(view.selection.cursor))
+                view.selection.cursor = *view.selection.keys.begin();
+            if (r.changed) wake_in(0.0, "panels");
             if (r.changed && view.selection.cursor != fbSelected_) {
                 fbSelected_ = view.selection.cursor;
-                wake_in(0.0, "panels");
             }
             // A double click or Enter shows the entry alone, over the whole tab.
             if (r.activated) {

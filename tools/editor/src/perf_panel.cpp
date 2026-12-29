@@ -168,7 +168,9 @@ double PerfPanel::tick(const PerfHost& host) {
     const bool goesOn = source_ >= 0 || host.playing || role == "server" || role == "client";
     // With nothing going on it still asks in a frame that runs anyway, when a question is due: a session made by a
     // command shows then, and a still window stays still.
-    feed_.tick(host.now, [this, &host](const std::string& command) { return host.ask(source_, command); }, net_);
+    feed_.tick(
+        host.now, [this, &host](const std::string& command) { return host.ask(source_, command); }, net_,
+        tab_ == "network");
     asked_ = true;
     return goesOn ? feed_.until_next(host.now) : -1.0;
 }

@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -99,6 +100,9 @@ public:
     ExportJob(const ExportJob&) = delete;
     ExportJob& operator=(const ExportJob&) = delete;
     ~ExportJob() { wait(); }
+
+    // What the thread runs in place of run_export (tests: an export that waits). Set while none runs.
+    std::function<ExportOutcome(const ExportOptions&)> run;
 
     bool start(ExportOptions options);  // false while an export runs
     bool running() const { return running_.load(); }

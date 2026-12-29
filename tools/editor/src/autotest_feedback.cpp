@@ -269,6 +269,27 @@ void Editor::at_section_E2(AtScript& at) {
             at_check(!at_visible("fb:share:suggest") && !at_visible("fb:settings") && !at_visible("fb:archive"),
                      "...and no share editor, Sharing... or Archive closed button");
         });
+        // ---- two selected rows are read side by side
+        click("fb:row:FB-0001");
+        step(1, [this] {
+#if defined(__APPLE__)
+            atMods_ = SAPP_MODIFIER_SUPER;
+#else
+            atMods_ = SAPP_MODIFIER_CTRL;
+#endif
+        });
+        click("fb:row:FB-0002");
+        step(1, [this] { atMods_ = 0; });
+        step(3, [this] {
+            at_check(at_shown("fb:detail:title") && at_shown("fb:detail:title:beside") &&
+                         at_visible("fb:status:beside"),
+                     "with two rows selected their entries are shown side by side");
+        });
+        click("fb:row:FB-0001");
+        step(3, [this] {
+            at_check(at_shown("fb:detail:title") && !at_visible("fb:detail:title:beside"),
+                     "a plain click shows that entry alone again");
+        });
         click("fb:send");
         step(3, [this] {
             at_check(share_.consentOpen && share_.sendAfterConsent && !share_.sendOpen,

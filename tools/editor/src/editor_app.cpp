@@ -258,7 +258,8 @@ Editor::Editor(EditorOptions options) : options_(std::move(options)) {
 }
 
 Editor::~Editor() {
-    trust_check_join();  // the project's trust check (trust_dialog.cpp)
+    (void)finish_aside_writes();  // never lost (a test's editor may go without on_cleanup)
+    trust_check_join();           // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
     if (aiToolTestCancel_) aiToolTestCancel_->store(true);
@@ -630,7 +631,8 @@ void Editor::on_cleanup() {
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
-    dressup_bake_settle();  // while the world and the folder it was asked in are there
+    (void)finish_aside_writes();  // cells on their way to disk, while the engine and the folder are there
+    dressup_bake_settle();        // while the world and the folder it was asked in are there
     vehicle_report_settle();
     drop_sliced_job();
     queue_.close();
@@ -753,7 +755,8 @@ bool Editor::boot(const std::string& dirIn) {
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
-    dressup_bake_settle();  // a bake ends, or is taken back, in the project it was asked in
+    (void)finish_aside_writes();  // cells on their way to disk land in the project they were typed in
+    dressup_bake_settle();        // a bake ends, or is taken back, in the project it was asked in
     vehicle_report_settle();
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first
@@ -1240,6 +1243,10 @@ void Editor::on_event(const sapp_event* e) {
         ++focusLosses_;  // a brush stroke in progress is given up
     }
     if (!uiUp_) return;
+    // A press or a key may make an edit from a level or a model that is still being written aside: the write ends first.
+    if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_MOUSE_DOWN ||
+        e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN)
+        finish_document_writes();
     // While a move writes, the open scene follows it or one is undone nothing else may edit or save: presses, typing and drops are
     // left out (releases pass, so nothing stays held).
     if (files_move_writing() && (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR ||
@@ -1333,6 +1340,8 @@ void Editor::drop_sliced_job() {
 // ------------------------------------------------------------------------------------------
 std::optional<CommandResult> Editor::run_queued(const std::string& name, const Json& args) {
     const auto t0 = std::chrono::steady_clock::now();
+    // these have a way of their own below, which does not pass fx_preview_before_command
+    if (name == "game.step" || name == "project.test" || name == "assets.move") (void)finish_aside_writes();
     auto elapsed = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     };
@@ -1350,12 +1359,37 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         promise.set_value(std::move(gone));
     };
 
+    // A window of the project is not a chat of the assistant: its tag says which event asked. It runs with what is
+    // allowed now, and one that an agent pressed runs as a command of that agent's run (its folder locks, its record).
+    std::string chat = queue_.current_tag();
+    std::optional<CommandCapabilityScope> windowHeld;
+    std::uint64_t windowStep = 0;
+    if (ProjectWindows::is_call_tag(chat)) {
+        if (!projectWindows_) {
+            CommandResult gone;
+            gone.error = Json::object({{"code", "window_closed"},
+                                       {"message", "the window that asked for this is closed"},
+                                       {"hint", "Open the project again."}});
+            return gone;
+        }
+        ProjectWindows::Admitted admitted = projectWindows_->admit(chat);
+        if (admitted.refused) return std::move(admitted.refused);
+        const std::string tag = std::exchange(chat, std::move(admitted.chat));
+        windowStep = admitted.step;
+        windowHeld.emplace(admitted.caps, admitted.hint);
+        if (ProjectWindows::takes(name)) {
+            if (chat.empty()) return projectWindows_->run_command(tag, name, args);
+            std::optional<CommandResult> done;
+            agent_held(admitted.caps, chat, [&] { done = projectWindows_->run_command(tag, name, args); });
+            return done;
+        }
+    }
     if (agent_ && name.starts_with("editor.ui.")) return agent_run(name, args);
 
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
     // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
-    if (const std::string tag = queue_.current_tag(); !tag.empty()) {
-        if (std::optional<CommandResult> refused = ai_folder_lock_check(tag, name, args)) return refused;
+    if (!chat.empty()) {
+        if (std::optional<CommandResult> refused = ai_folder_lock_check(chat, name, args)) return refused;
     }
 
     // game.step with many frames: run it in slices of ~8 ms, one slice per UI frame. A first {frames:0} call applies
@@ -1491,12 +1525,16 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
 
     // A move plans and writes on a job; the queue waits for it (frame()), and the caller for its answer.
     if (name == "assets.move" && !testsRunning_) {
-        const std::string tag = queue_.current_tag();
+        const std::string tag = chat;
         std::shared_ptr<std::atomic<bool>> abandoned = queue_.current_abandoned();
         auto promise = queue_.take_current();
         defer_asset_move(
             args,
-            [this, promise, tag, name, args](const CommandResult& r) {
+            [this, promise, tag, name, args, windowStep](const CommandResult& r) {
+                // A window's move is part of the step of the event that asked for it.
+                if (windowStep && r.ok && !undo_.empty() && undo_.back().kind == UndoEntry::Kind::Command &&
+                    !undo_.back().group)
+                    undo_.back().group = windowStep;
                 after_command(name, args, r);
                 if (!tag.empty()) ai_note_command(tag, name, args, r);  // what a chat's Revert undoes
                 promise->set_value(r);
@@ -1518,18 +1556,16 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         r = engine_->commands().call(name, args);
         after_command(name, args, r);
     }
-    if (!queue_.current_tag().empty()) {
+    if (!chat.empty()) {
         aiSceneEdits_ += sceneEdits_ - edits;
-        ai_note_command(queue_.current_tag(), name, args, r);  // which chat's run changed what
+        ai_note_command(chat, name, args, r);  // which chat's run changed what
     }
     // A sheet the AI (or an MCP client) made for the person: offered as a review sheet, without taking the focus. Any command that
     // changes the project and answers with a review sheet id (review.sheet; assets.generate_image with a count: a sheet of candidates
     // for a slot); never a pick, which answers a sheet instead of making one.
     if (r.ok && r.result.is_object() && info && !info->readOnly && name != "review.pick" && name != "assets.pick") {
         const ReviewAnnounce a = review_announce_from(r.result, args);
-        if (!a.sheet.empty())
-            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI",
-                                  queue_.current_tag());
+        if (!a.sheet.empty()) review_announce_sheet(a.sheet, a.label, a.slot, chat.empty() ? "A tool" : "The AI", chat);
     }
     if (elapsed() > 100.0) FA_WARN("editor", "command {} took {:.0f} ms on the UI thread", name, elapsed());
     return r;
@@ -1823,6 +1859,7 @@ void Editor::on_frame(double dt) {
         update_reports_panel();
         update_sound_panel();
         update_timeline_panel();
+        poll_aside_writes();  // a document written on a thread has its answer (aside_writes.cpp)
         update_table_panel();
         update_particle_panel();
         update_music_panel();
@@ -2309,6 +2346,7 @@ bool Editor::open_scene(const std::string& path) {
 }
 
 bool Editor::save_scene_now() {
+    (void)finish_aside_writes();  // "saved" covers what was typed in a table
     if (!engine_) return false;
     if (play_ != PlayState::Edit) {
         notify("Stop the game before saving (play-mode changes are temporary).", 1);
@@ -2401,6 +2439,7 @@ void Editor::play() {
         notify("A move is still writing files: press Play when it has finished.", 1);
         return;
     }
+    (void)finish_aside_writes();  // the game reads what was typed
     if (play_ == PlayState::Edit) {
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
         give_up_scene_drags();  // before the snapshot: a drag in the middle is not what Play starts from
@@ -2715,6 +2754,8 @@ bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
 void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
+    // So is a table's; a refused one is told, and this press undoes nothing.
+    if (!finish_aside_writes()) return;
     // A paint write still on its thread is finished first: its entry is the newest one.
     if (modeler_.paint && modeler_.paint->writing()) {
         modeler_.paint->finish_write();
@@ -2762,6 +2803,8 @@ void Editor::step_history(bool forward) {
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
         {"$animgraph", &Editor::anim_graph_apply_undo},    // anim_graph_panel.cpp
+        // The files a project's window wrote (project_windows.cpp).
+        {"$windowFiles", &Editor::window_files_apply_undo},
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -2801,6 +2844,7 @@ void Editor::step_history(bool forward) {
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
     to.back().aiMarks = s.aiMarks;
+    to.back().group = s.group;
     restore_scene(s.data);
     if (s.aiMarks) ai_change_marks_follow(*s.aiMarks, forward);
     if (play_ == PlayState::Edit && engine_)
@@ -2810,9 +2854,33 @@ void Editor::step_history(bool forward) {
     lastEditKey_.clear();
 }
 
-void Editor::undo() { step_history(false); }
+// One step of the person: an entry, or all those one event of a window made (UndoEntry::group).
+void Editor::step_group(bool forward) {
+    // Refused with a sentence; the step whose move runs still has the rest of its entries to take (waitingGroup_).
+    if (filesMove_) return step_history(forward);
+    UndoStack& from = forward ? redo_ : undo_;
+    const std::uint64_t group = from.empty() ? 0 : from.back().group;
+    waitingGroup_ = 0;
+    step_history(forward);
+    step_rest_of_group(group, forward);
+}
 
-void Editor::redo() { step_history(true); }
+void Editor::step_rest_of_group(std::uint64_t group, bool forward) {
+    UndoStack& from = forward ? redo_ : undo_;
+    while (group && !from.empty() && from.back().group == group) {
+        if (filesMove_) {  // a move goes on over later frames: the older entries of the step wait for it
+            waitingGroup_ = group;
+            return;
+        }
+        const std::size_t before = from.size();
+        step_history(forward);
+        if (from.size() >= before) break;  // refused (Play, a move that runs): the rest stays
+    }
+}
+
+void Editor::undo() { step_group(false); }
+
+void Editor::redo() { step_group(true); }
 
 void Editor::set_window_title(const std::string& title) {
     windowTitle_ = title;
@@ -2938,6 +3006,8 @@ void Editor::build_ui(int width, int height) {
             resetLayout_ = false;
         }
         shell_->sync(flags);
+        if (projectWindows_) projectWindows_->frame();
+        if (toolForms_) toolForms_->frame();
         const bool full = full_play();
         // Below the window's menu bar (macOS draws its own above the window).
         shell_->begin(width, height, dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height(),
@@ -2968,6 +3038,8 @@ void Editor::build_ui(int width, int height) {
         track_main_menu();
         track_app_dialogs();
         track_timebar();
+        if (projectWindows_) projectWindows_->events();
+        if (toolForms_) toolForms_->events();
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())

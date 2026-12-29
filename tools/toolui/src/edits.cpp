@@ -132,6 +132,13 @@ void Ui::note_choice(std::string_view id, const Json& value) {
     io_->again = true;
 }
 
+void Ui::note_range(std::string_view id, std::size_t first, std::size_t count) {
+    const auto entry = retained_.find(id);
+    if (entry == retained_.end() || !entry->second.fromData) return;
+    if (io_->events.size() >= kMaxQueued) io_->events.erase(io_->events.begin());
+    io_->events.push_back({std::string(id), "range", Json{{"first", first}, {"count", count}}, false, {}});
+}
+
 void Ui::edit_set(std::string_view id, const Json& before, const Json& value) {
     edit_begin(id, before);
     edit_commit(id, value);

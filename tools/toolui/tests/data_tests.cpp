@@ -263,3 +263,61 @@ TEST_CASE("toolui data: every error of a hostile tree is valid UTF-8 and points 
     CHECK(w.ui.errors()[1].pointer == "/children/1/" + accents);
     CHECK(w.ui.errors()[2].pointer == "/children/2/props/" + accents + "~1~0");
 }
+
+TEST_CASE("toolui data: a list given its count asks for the rows in sight and no more") {
+    Window w;
+    w.height = 240;
+    Json root = tree(R"({"kind": "column", "id": "c", "children": [
+        {"kind": "list", "id": "rows", "name": "Rows",
+         "props": {"count": 100000, "items": [], "width": 200, "height": 240}}]})");
+    int revision = 1;
+    const auto frame = [&] { w.build([&](Ui& ui) { build_from_data(ui, root, KindTable::standard(), revision); }); };
+    const auto ranges = [&] {
+        std::vector<Json> out;
+        for (const UiEvent& event : w.ui.take_events())
+            if (event.event == "range" && event.id == "test/c/rows") out.push_back(event.value);
+        return out;
+    };
+    std::vector<Json> asked;
+    for (int i = 0; i < 3; ++i) {  // events are those of the build before: read after each
+        frame();
+        for (Json& value : ranges()) asked.push_back(std::move(value));
+    }
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0].value("first", -1) == 0);
+    CHECK(asked[0].value("count", -1) >= 10);
+    CHECK(asked[0].value("count", -1) <= 1000);
+    frame();
+    CHECK(ranges().empty());  // the same rows are not asked for again
+    CHECK(w.ui.nodes().size() < 60);
+
+    Json items = Json::array();
+    const int given = asked[0].value("count", 0);
+    for (int i = 0; i < given; ++i) items.push_back("name " + std::to_string(i));
+    root["children"][0]["props"]["items"] = items;
+    root["children"][0]["props"]["first"] = 0;
+    revision = 2;
+    frame();
+    frame();
+    CHECK(ranges().empty());  // what is in sight is held
+    CHECK(w.first_error() == "");
+
+    // A host with fewer rows than were asked for is asked once, not for ever.
+    root["children"][0]["props"]["count"] = 50'000;
+    root["children"][0]["props"]["items"] = Json::array();
+    revision = 3;
+    std::vector<Json> again;
+    for (int i = 0; i < 3; ++i) {
+        frame();
+        for (Json& value : ranges()) again.push_back(std::move(value));
+    }
+    REQUIRE(again.size() == 1);
+    for (int answer = 0; answer < 3; ++answer) {
+        root["children"][0]["props"]["items"] = Json::array({"only", "these"});
+        root["children"][0]["props"]["first"] = again[0].value("first", 0);
+        ++revision;
+        frame();
+        frame();
+        CHECK(ranges().empty());
+    }
+}

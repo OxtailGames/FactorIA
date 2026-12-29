@@ -301,6 +301,21 @@ public:
 private:
     std::vector<std::filesystem::path>* previous_;
 };
+// While one lives, `before` is told of a file or a folder that this thread is ABOUT to replace or remove through this
+// module (write_text, write_bytes, both names of replace_file, remove_file, remove_tree): what a host that can undo it
+// reads first. It must not write. The one before comes back when the scope ends.
+class WriteWatch {
+public:
+    using Before = std::function<void(const std::filesystem::path&)>;
+    explicit WriteWatch(Before before);
+    ~WriteWatch();
+    WriteWatch(const WriteWatch&) = delete;
+    WriteWatch& operator=(const WriteWatch&) = delete;
+
+private:
+    Before before_;
+    const Before* previous_;
+};
 // For code that writes a file by other means (a std::ofstream, std::filesystem::rename). Nothing without a WriteLog.
 void note_write(const std::filesystem::path& file);
 

@@ -6185,6 +6185,13 @@ NATIVE(storageClear) {
     return JS_UNDEFINED;
 }
 
+// fa.progress: to whoever called the command this code runs inside of (command.h, CommandProgressSink).
+NATIVE(reportProgress) {
+    SETUP;
+    report_command_progress(arg_str(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
 NATIVE(callCommand) {
     SETUP;
     std::string name = arg_str(ctx, argc, argv, 0);
@@ -7405,6 +7412,7 @@ const Reg kRegs[] = {
     R(storageResetProtection, 1),
     R(testStorageText, 1),
     R(callCommand, 2),
+    R(reportProgress, 1),
     R(commands, 0),
     R(capabilitiesCheck, 2),
     R(testCapabilities, 1),

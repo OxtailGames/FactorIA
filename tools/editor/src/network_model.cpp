@@ -70,9 +70,12 @@ void NetworkModel::add(double seconds, const Json& info, const Json& stats) {
     s.role = text_of(info, "role");
     s.disconnected = text_of(info, "disconnected");
     s.tick = number_of(info, "tick");
+    s.counted = stats.is_object();
     if (!samples_.empty()) {
         const Sample& last = samples_.back();
-        if (last.role != s.role || s.tick < last.tick || seconds < last.seconds) samples_.clear();
+        // Without net.stats (another tab was open) there is no traffic to compare with: the history starts again.
+        if (last.role != s.role || s.tick < last.tick || seconds < last.seconds || (s.counted && !last.counted))
+            samples_.clear();
     }
 
     if (stats.is_object()) {
@@ -264,37 +267,42 @@ void NetworkFeed::reset() {
 
 double NetworkFeed::until_next(double seconds) const { return info_ ? kAnswerPoll : std::max(0.0, next_ - seconds); }
 
-void NetworkFeed::tick(double seconds, const Ask& ask, NetworkModel& model) {
+void NetworkFeed::tick(double seconds, const Ask& ask, NetworkModel& model, bool stats) {
     if (!info_) {
-        if (seconds < next_) return;
+        if (seconds < next_ && (!stats || stats_wanted_)) return;
         next_ = seconds + kEvery;
         asked_ = seconds;
+        stats_wanted_ = stats;
         info_ = ask("net.info");
-        stats_ = ask("net.stats");
+        if (stats) stats_ = ask("net.stats");
     }
-    Json info, stats;
+    Json info, counted;
     {
         const std::unique_lock<std::mutex> first(info_->mutex, std::try_to_lock);
-        const std::unique_lock<std::mutex> second(stats_->mutex, std::try_to_lock);
-        if (!first.owns_lock() || !second.owns_lock()) return;  // being written: the next tick
-        if (!info_->done || !stats_->done) {
+        if (!first.owns_lock()) return;  // being written: the next tick
+        std::unique_lock<std::mutex> second;
+        if (stats_) {
+            second = std::unique_lock<std::mutex>(stats_->mutex, std::try_to_lock);
+            if (!second.owns_lock()) return;
+        }
+        if (!info_->done || (stats_ && !stats_->done)) {
             if (seconds - asked_ < kTimeout) return;
             info_->cancelled = true;
-            stats_->cancelled = true;
+            if (stats_) stats_->cancelled = true;
             error_ = "The game did not answer.";
-        } else if (!info_->ok || !stats_->ok) {
+        } else if (!info_->ok || (stats_ && !stats_->ok)) {
             const Json& why = info_->ok ? stats_->error : info_->error;
             error_ = why.is_object() ? text_of(why, "message") : std::string();
             if (error_.empty()) error_ = "The game could not answer.";
         } else {
             error_.clear();
             info = info_->result;
-            stats = stats_->result;
+            if (stats_) counted = stats_->result;
         }
     }
     info_.reset();
     stats_.reset();
-    if (error_.empty()) model.add(seconds, info, stats);
+    if (error_.empty()) model.add(seconds, info, counted);
 }
 
 }  // namespace fa::editor

@@ -20,6 +20,7 @@
 #include "sokol_app.h"
 
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/jobs.h"
 #include "fa/core/strings.h"
@@ -761,6 +762,14 @@ void Editor::declare_files_panel() {
     };
     if (files.context && !files.context->empty()) {
         panel.menu = file_menu_items(*files.context);
+        if (projectWindows_) {  // the project's own (tools/actions), for the file or for all that are selected with it
+            ActionTarget target{{}, {*files.context}, true};
+            if (panel.view.contains(*files.context))
+                target.paths.assign(panel.view.keys.begin(), panel.view.keys.end());
+            std::vector<menus::Item> own = projectWindows_->action_items("files", target);
+            if (!own.empty()) panel.menu.push_back(menus::separator());
+            std::move(own.begin(), own.end(), std::back_inserter(panel.menu));
+        }
         open_menu(gridId, *files.context);
     } else if (folders.context && !folders.context->empty() && panel.folders.can_rename(*folders.context)) {
         panel.menu = {rename_menu_item(*folders.context, true)};

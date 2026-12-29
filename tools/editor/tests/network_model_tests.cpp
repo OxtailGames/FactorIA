@@ -173,6 +173,19 @@ TEST_CASE("network feed: asks now and then, waits for a slow game without blocki
     feed.reset();
     CHECK(feed.error().empty());
     CHECK(calls[6]->cancelled.load());
+
+    // Without the traffic (another tab is open) only net.info is asked; the first tick that wants it asks at once.
+    calls.clear();
+    feed.tick(50.0, ask, model, false);
+    REQUIRE(calls.size() == 1);
+    calls[0]->done = calls[0]->ok = true;
+    feed.tick(50.1, ask, model, false);
+    CHECK(feed.error().empty());
+    CHECK(model.role() == "off");
+    feed.tick(50.2, ask, model, false);
+    CHECK(calls.size() == 1);  // not before kEvery
+    feed.tick(50.2, ask, model, true);
+    CHECK(calls.size() == 3);
 }
 
 // The shape of the real answers: a server and a client of this process.

@@ -82,18 +82,22 @@ public:
     // The effect has ended and every particle is gone.
     bool finished() const;
 
-    const std::vector<PreviewDot>& dots() const { return dots_; }
-    const std::vector<PreviewLight>& lights() const { return lights_; }
-    int live_particles() const { return int(dots_.size()); }
-    int live_emitters() const { return emitters_; }
+    // The particles of the moment shown: gathered when asked for, once however many steps ran since the last time.
+    const std::vector<PreviewDot>& dots() const { return fresh(), dots_; }
+    const std::vector<PreviewLight>& lights() const { return fresh(), lights_; }
+    int live_particles() const { return int(dots().size()); }
+    int live_emitters() const { return fresh(), emitters_; }
+    // How many times the particles were gathered (tests).
+    std::uint64_t gathered() const { return gathered_; }
     // Indices of the parts of kind sound or command that have started by now (the timeline marks them).
     const std::vector<int>& fired() const { return fired_; }
 
 private:
     void rebuild();
-    void run_slice();  // one bounded share of the steps a seek still owes
-    long step_once();  // returns the work it cost (see kPreviewStepCost)
-    void snapshot();
+    void run_slice();                   // one bounded share of the steps a seek still owes
+    long step_once();                   // returns the work it cost (see kPreviewStepCost)
+    void snapshot() { dirty_ = true; }  // the world moved: what was gathered is old
+    void fresh() const;
 
     std::shared_ptr<const VfxDoc> doc_;
     std::unique_ptr<World> world_;
@@ -105,9 +109,11 @@ private:
     int steps_ = 0;
     int targetSteps_ = 0;  // the step the last seek asked for
     bool stale_ = true;    // the world does not belong to the current document and seed: the next seek builds it again
-    int emitters_ = 0;
-    std::vector<PreviewDot> dots_;
-    std::vector<PreviewLight> lights_;
+    mutable int emitters_ = 0;
+    mutable std::vector<PreviewDot> dots_;
+    mutable std::vector<PreviewLight> lights_;
+    mutable bool dirty_ = false;
+    mutable std::uint64_t gathered_ = 0;
     std::vector<int> fired_;
     bool framed_ = false;  // begin_frame() was called at least once: the work of one frame is one share
     bool slicedThisFrame_ = false;

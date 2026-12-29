@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -67,6 +68,14 @@ struct TableRead {
     std::string error;  // why the file could not be read or parsed ("" when it was)
 };
 
+// A data.set of a big table that is written on a thread (Editor::table_edit, aside_writes.cpp).
+struct TableWrite {
+    std::uint64_t step = 0;  // its pending step of Undo
+    std::string path;        // project path of the table
+    std::deque<Json> calls;  // data.set arguments still to run (a big paste is several)
+    Json undo;               // data.restore arguments of the first call that ran: the file before the whole edit
+};
+
 struct TableUi {
     TableUi();  // table_editor.cpp, where the panel is a complete type
     ~TableUi();
@@ -104,6 +113,8 @@ struct TableUi {
     bool usedByOk = false;
     bool usedByAsked = false;
     double usedByHoldUntil = 0;  // Editor::time_ before which no scan starts: a burst of edits never waits for one
+
+    int pendingWrites = 0;  // edits on their way to disk: the file is read again after the last one
 };
 
 }  // namespace fa::editor

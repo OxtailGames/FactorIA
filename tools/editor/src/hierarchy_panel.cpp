@@ -6,9 +6,11 @@
 // several entities shares one edit key, so it is one undo step. What the tree and the search read of the World is in
 // hierarchy_model.h.
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "fa/core/strings.h"
 #include "fa/scene/bone_attachment.h"
 #include "fa/toolui/widgets/basic.h"
@@ -759,6 +761,11 @@ std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
     out.push_back(menus::separator());
     out.push_back(menu_item("tree:ctx:delete", "Delete" + many, [this] { hierarchy_destroy_selection(); }));
     out.back().shortcut = "Delete";
+    if (projectWindows_) {  // the project's own (tools/actions)
+        std::vector<menus::Item> own = projectWindows_->action_items("hierarchy", {selection_.ids(), {}});
+        if (!own.empty()) out.push_back(menus::separator());
+        std::move(own.begin(), own.end(), std::back_inserter(out));
+    }
     return out;
 }
 

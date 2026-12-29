@@ -47,6 +47,7 @@ void ParticlePreview::rebuild() {
     dots_.clear();
     lights_.clear();
     emitters_ = 0;
+    dirty_ = false;
     steps_ = 0;
     time_ = 0.0;
     carry_ = 0.0;
@@ -171,7 +172,10 @@ long ParticlePreview::step_once() {
     return kPreviewStepCost + particles;
 }
 
-void ParticlePreview::snapshot() {
+void ParticlePreview::fresh() const {
+    if (!dirty_) return;
+    dirty_ = false;
+    ++gathered_;
     dots_.clear();
     lights_.clear();
     emitters_ = 0;
@@ -227,7 +231,7 @@ double ParticlePreview::timeline_length() const {
 bool ParticlePreview::finished() const {
     if (!doc_ || !world_) return true;
     const Vfx* v = world_->get<Vfx>(vfx_);
-    return v && v->rt.finished && dots_.empty();
+    return v && v->rt.finished && dots().empty();
 }
 
 }  // namespace fa::editor

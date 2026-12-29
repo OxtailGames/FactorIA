@@ -75,6 +75,12 @@ void Editor::fx_preview_stop() {
 }
 
 void Editor::fx_preview_before_command(const std::string& name) {
+    // Every command from the console, an agent or a panel passes here: one that may read or write a table waits for the
+    // cells on their way to disk.
+    bool tables = true;
+    for (const char* other : {"entity.", "scene.", "tilemap.", "terrain.", "foliage."})
+        tables = tables && !name.starts_with(other);
+    if (tables) (void)finish_aside_writes();
     if (fxPreview_.kind == FxPreview::Kind::None || !engine_) return;
     const CommandInfo* ci = engine_->commands().info(name);
     const bool reads = name.rfind("scene.", 0) == 0 || name.rfind("entity.", 0) == 0 || name.rfind("prefab.", 0) == 0;

@@ -41,6 +41,8 @@
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
 #include "project_wall.h"
+#include "project_windows.h"
+#include "tool_forms.h"
 #include "scene_overlay.h"
 #include "scene_input.h"
 #include "scene_world_layer.h"
@@ -96,6 +98,7 @@
 #include "foliage_ui.h"
 #include "tilemap_ui.h"
 #include "terrain_ui.h"
+#include "modeler_jobs.h"
 #include "table_ui.h"
 #include "fx_preview.h"
 #include "time_of_day_preview.h"
@@ -528,6 +531,9 @@ public:
 
 private:
     void step_history(bool forward);
+    void step_group(bool forward);
+    // The entries of `group` left on top, up to one that goes on over later frames (a move of files).
+    void step_rest_of_group(std::uint64_t group, bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
     bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
@@ -687,8 +693,9 @@ public:
     std::uint64_t viewItemsKey_ = 0;
     std::array<std::uint64_t, 3> flatKey_{};
     bool flat_ = true;
-    std::array<std::string, 3> viewIds_;   // the nodes of the row's camera, place and View buttons
-    void open_panel(std::string_view id);  // opens it or brings it to the front
+    std::array<std::string, 3> viewIds_;          // the nodes of the row's camera, place and View buttons
+    void show_in_files(const std::string& path);  // the Files panel, at that file
+    void open_panel(std::string_view id);         // opens it or brings it to the front
     // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
     bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }
     void declare_play_overlay();
@@ -820,7 +827,11 @@ public:
     // the copy could not be made. Nothing to do (ok) when no ignored file would be replaced. Called before anything else is written.
     Result<void> ai_project_keep_replaced_copy();
     Result<void>
-    ai_project_save(const Json& overrides);  // save_project_settings(..., recordTrust=true): what the user chose here
+    ai_project_save(const Json& overrides, const std::string* expectedHash = nullptr,
+                    bool* changed = nullptr);  // save_project_settings(..., recordTrust=true): what the user chose here
+    // The editor's own write of the project's file: the drafts made from the file as it was (`before`, its hash) now come
+    // from it as it is. A draft made from another one keeps its hash, so its Save still finds the change.
+    void ai_project_file_written(const std::string& before);
     // Save over a file the user ignored (it came with the project and was never accepted) replaces it: first ask. True = go ahead; false =
     // the page was told to ask (`from` is the Save that asked).
     bool ai_project_replace_allowed(const char* from);
@@ -1016,6 +1027,34 @@ public:
     const std::vector<std::string>& table_row_ids(const std::string& table);
     void table_scan_used_by(bool again);
     TableEditResult table_edit(const std::string& key, const std::string& command, const Json& args);
+    // data.set of a big table is written on a thread: the person's press never waits for it.
+    bool table_write_aside(const std::string& command) const;
+    TableEditResult table_write(const std::shared_ptr<TableWrite>& write, bool first);
+    TableEditResult table_written(const std::shared_ptr<TableWrite>& write, const CommandResult& r);
+    // A command that rewrites a big document (data.set, level.set_brush, voxel.set) runs on a thread with a registry of its
+    // own (aside_writes.cpp), one at a time in the order pressed, and `done` takes its answer on the UI thread.
+    struct AsideCommand {
+        std::string command;
+        Json args;
+        std::function<TableEditResult(const CommandResult&)> done;
+        FileCommandHooks hooks;
+    };
+    std::deque<AsideCommand> aside_;
+    std::unique_ptr<FileCommandJob> asideJob_;
+    bool asideWaits_ = false;       // tests: a command runs only when the next frame, or a waiter, asks for it
+    std::uint64_t asideSteps_ = 0;  // numbers the pending steps of Undo
+    TableEditResult run_aside(AsideCommand command);
+    void start_aside();
+    TableEditResult take_aside(FileCommandDone done);
+    void poll_aside_writes();    // once a frame
+    bool finish_aside_writes();  // waits for all of them; false when one was refused
+    // A big level or voxel model is written aside too. The next press or key waits for it, so that nothing is made from
+    // the document as it was before the write.
+    bool document_write_aside(const std::string& path, bool big = false) const;
+    void finish_document_writes();
+    // The step of Undo of a command that still runs: it is settled with its payload, or goes when `payload` is null.
+    std::uint64_t push_pending_step(const char* key);
+    void settle_pending_step(const char* key, std::uint64_t step, const Json& payload);
     void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
     // ends the Used by scan before an edit writes a file (Windows cannot replace a file that is open); false: still reading
     bool stop_used_by_scan();
@@ -1085,6 +1124,16 @@ public:
     bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
+    void window_files_apply_undo(const Json& entry, bool forward);  // project_windows.cpp
+    // What the project's windows and its tools' forms share (project_windows.cpp).
+    // A command of the project's code as one step of Undo: `key` joins what one event of a window changes, `step` is its
+    // group; what it wrote in the project's files is undone with it (`wroteFiles` is then set).
+    CommandResult run_as_one_step(const std::string& key, std::uint64_t step, const std::string& name, const Json& args,
+                                  bool* wroteFiles = nullptr);
+    // Its file asks for more than an agent gets and is not the one the person let run.
+    bool file_needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
+    // The bar that says so, with the person's Allow; true when they pressed it.
+    bool declare_file_allow_bar(toolui::Ui& ui, const std::string& path, const CapabilitySet& asks);
     void image_collect_steps();  // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
@@ -1264,6 +1313,10 @@ public:
     double graphicsSupportAt_ = 0.0;
     bool graphicsSupportStale_ = true;
     bool graphicsSupportPinned_ = false;
+    bool graphicsAhead_ = false;  // graphics_page_ahead: due at the next frame
+    bool graphics_support_unread() const;
+    void graphics_support_read();
+    void graphics_page_ahead();
     GraphicsPageLines graphicsLines_;  // what the Graphics page says of each choice (the autotest reads it)
 
     // Lightmap (lightmap_panel.cpp), a section of the Inspector while the level is selected: the options of
@@ -1499,6 +1552,8 @@ public:
     void voxel_release_textures();  // the painter is closing: the panel's textures go with it
     void voxel_bake();
     bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
+    bool voxel_ran(const std::string& command, const Json& args, const CommandResult& r, std::uint64_t step,
+                   const std::shared_ptr<const VoxelDoc>& read);
     bool voxel_run(const char* command,
                    const Json& args);  // runs a voxel.* command; its result is in voxel_.lastResult
     void voxel_reload(bool force);
@@ -1538,8 +1593,16 @@ public:
     void level_forget_panel();  // another project: nothing of the panel is carried over
     void level_add_to_scene();
     bool open_level_document(const std::string& rel);  // *.level.json; false and a toast on failure
-    bool level_run(const char* command,
-                   const Json& args);  // runs a level.* command; its result is in level_.lastResult
+    bool level_ran(const std::string& command, const Json& args, const CommandResult& r, std::uint64_t step,
+                   const std::shared_ptr<const LevelDoc>& read);
+    bool level_write_aside(const std::string& command, const Json& args, std::shared_ptr<const LevelDoc> basis,
+                           std::function<void(const Json&)> done);
+    void level_adopt(std::shared_ptr<const LevelDoc> doc);
+    bool level_add_brush(const Json& args);  // level.add_brush, and the new brush selected
+    void level_refused_stale();
+    bool level_run(
+        const char* command, const Json& args,
+        std::function<void(const Json&)> done = {});  // runs a level.* command; its result is in level_.lastResult
     // level_run for an edit that writes numbers of `basis` (the document the edit started from): refused, with a toast and a reload,
     // when the file no longer holds `basis` (something else wrote it meanwhile). The tool's drags, the grid size and the guides use it.
     bool level_run_from(const char* command, const Json& args, const LevelDoc& basis);
@@ -1717,11 +1780,12 @@ public:
     std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
-    bool deferMove_ = false;         // the assets.move being called only starts its job
-    bool replayingHistory_ = false;  // undo or redo is running commands
-    void declare_files_panel();      // the toolkit's panel, in its room in the dock
-    void declare_files_dialogs();    // "Delete file?" and an art action: over the whole window, after the dock
-    void track_files();              // the autotest's and the agents' handles on it, once the frame is built
+    std::uint64_t waitingGroup_ = 0;  // the group of the move being undone or redone: the rest follows it
+    bool deferMove_ = false;          // the assets.move being called only starts its job
+    bool replayingHistory_ = false;   // undo or redo is running commands
+    void declare_files_panel();       // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();     // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();               // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
@@ -1762,6 +1826,7 @@ public:
     // The toolkit's Inspector (inspector_panel.cpp): its body in the dock, what it asks over the whole window, and the
     // autotest's and the agents' handles on it once the frame is built.
     void sync_inspector();
+    class ControlSurface* control_surface();  // the Inspector as the project's controls write in it; null: none yet
     void
     check_inspector_layout();  // asks for a build when the last layout brought rows into sight  // once a frame, before the panels declare
     void declare_inspector_panel();
@@ -2814,6 +2879,17 @@ public:
     FrameRecord frameRecord_;
     std::unique_ptr<FrameProbe> probe_;  // FA_EDITOR_PROBE (scripts/editor-baseline)
     MainThreadQueue queue_;
+    // The windows the project makes (project_windows.h); made with the frame, gone before the queue they call.
+    std::unique_ptr<ProjectWindows> projectWindows_;
+    friend class ProjectWindows;
+    // What the person let run of each project's windows, by project folder (project_windows.h): kept when a project is
+    // opened again, forgotten when the person trusts it again.
+    std::map<std::string, WindowAllowances> windowAllowances_;
+    // The panels of the project's tools (tool_forms.h), and what each form holds, by project folder: kept when a project
+    // is opened again.
+    std::unique_ptr<ToolForms> toolForms_;
+    friend class ToolForms;
+    std::map<std::string, std::map<std::string, toolform::State, std::less<>>> toolFormStates_;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;
     std::mutex aiProjMu_;           // the cache of ai_with_project_config(); never held while aiMu_ is taken
@@ -2895,6 +2971,7 @@ public:
     std::set<std::string> aiRolesTyping_;                // roles whose model is a text box (Other... picked)
     std::map<std::string, ai::RoleConfig> aiRolesRead_;  // the user's roles as the rows were made from
     bool aiRolesOutside_ = false;                        // Save found them changed: the page offers to save anyway
+    std::string aiRolesProjectHash_;                     // hash of the project's file the rows were made from
     std::uint64_t aiTrustGen_ = 0;  // what is read aside about a project's trust holds until this moves
     struct AiSettingsDraft {  // the AI pages' working copy (dropped when Settings closes: a typed key must not linger)
         bool loaded = false;
@@ -2914,6 +2991,7 @@ public:
         // now, and then offers to save anyway (assetsOutside, limOutside, ext.changedOutside).
         ai::AssetSettings read;
         bool assetsOutside = false, limOutside = false;
+        std::string projectHash;  // hash of the project's settings file the draft was made from ("" = there was none)
         // "Spending limits" (Assets page): limits.maxAssetCostUsd.perRun / perDay and limits.askAboveUsd of ai.json, with their own Save.
         double limRun = 0, limDay = 0, limAsk = 0.5;
         std::array<double, 3> limWas{};  // limRun, limDay, limAsk as ai.json has them
@@ -2966,6 +3044,9 @@ public:
     void ai_tool_test(
         const ai::ToolServer& server);  // Test button: connects off the main thread, writes the draft's ToolTests
     void ai_settings_discard();         // closes the draft (stops a running Test)
+    // After the draft `was` was made again from the files: a value the person had typed that another program also changed
+    // flags assetsOutside (`assets`) or limOutside, so that Save asks before writing over it.
+    void ai_mark_collisions(const AiSettingsDraft& was, bool assets);
     // Loads what the files say now into the open draft without losing what the person typed (ai_project_edit.h, ai_*_keep_edits): the
     // rows they changed stay, the others show the new values. userChanged: ai.json changed too, so the providers' programs, the tool
     // servers and the extensions show the file again. true when something unsaved was kept.
@@ -3079,6 +3160,9 @@ public:
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
+    void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
+    void at_section_EX(AtScript& at);  // autotest_extensions.cpp: a project's control and action
+    void at_section_PF(AtScript& at);  // autotest_tool_forms.cpp
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
@@ -3180,7 +3264,9 @@ public:
     // What is being done was asked by an agent's press: what only the person may save is refused.
     bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
     bool agentPressInTest_ = false;
-    void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
+    std::optional<CapabilitySet> heldCaps_;  // inside agent_held: that caller's set...
+    std::string heldRun_;                    // ...and the chat of its run ("" = none)
+    void agent_build_ui();                   // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
     void agent_reap();  // answers the calls given up
@@ -3193,6 +3279,7 @@ public:
     void inject_key(int type, int keyCode);
     void inject_char(unsigned codepoint);  // a typed character (sapp CHAR event): what an InputText receives
     Vec2 atMouse_{};
+    Vec2 atTableAt_{}, atDetailTextAt_{};  // where the feedback table and its detail's title were before a wheel
     std::uint32_t atMods_ = 0;     // SAPP_MODIFIER_* the injected events carry (Ctrl held while the script drags)
     std::string atDeleteProject_;  // scratch project the autotest deletes through the Open project dialog
     size_t atUndoBeforeAi_ = 0;

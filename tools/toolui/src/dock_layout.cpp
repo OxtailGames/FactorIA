@@ -260,6 +260,25 @@ Result<void> PanelRegistry::add(PanelDef def) {
     return {};
 }
 
+Result<void> PanelRegistry::set(PanelDef def) {
+    for (PanelDef& old : defs_) {
+        if (old.id != def.id) continue;
+        def.minWidth = std::clamp(def.minWidth, 0, 4096);
+        def.minHeight = std::clamp(def.minHeight, 0, 4096);
+        def.width = std::clamp(def.width, def.minWidth, 8192);
+        def.height = std::clamp(def.height, def.minHeight, 8192);
+        if (def.permanent) def.place = DockPlace::Centre;
+        old = std::move(def);
+        serial_.bump();
+        return {};
+    }
+    return add(std::move(def));
+}
+
+void PanelRegistry::remove(std::string_view id) {
+    if (std::erase_if(defs_, [&](const PanelDef& def) { return def.id == id; })) serial_.bump();
+}
+
 const PanelDef* PanelRegistry::find(std::string_view id) const {
     for (const PanelDef& def : defs_)
         if (def.id == id) return &def;

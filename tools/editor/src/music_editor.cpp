@@ -40,7 +40,11 @@ MusicHost Editor::music_host() {
     host.filesRevision = music_.filesRevision;
     host.open = [this](const std::string& rel) { open_music_document(rel); };
     host.notify = [this](const std::string& text, int level) { notify(text, level); };
-    host.save = [this] { music_save(); };
+    // Asked for while the panel is declared: update_music_panel saves, where it can be told whether a field is typed in.
+    host.save = [this] {
+        music_.saveAsked = true;
+        wake_in(0.0, "music");
+    };
     host.edited = [this](const MusicEditOutcome& out) { music_edited(out); };
     return host;
 }
@@ -58,12 +62,18 @@ void Editor::declare_music_panel() {
         std::sort(music_.files.begin(), music_.files.end());
     }
     if (shell_->take_keys("music") && !ui.focus().starts_with(ui.child_id(""))) music_.panel->focus();
+    const std::string from = std::exchange(music_.saveFrom, {});
     music_.panel->declare(ui, music_host());
+    if (!from.empty()) {
+        music_save();        // the field has kept its text
+        ui.set_focus(from);  // the person goes on where they were
+    }
 }
 
 // Once a frame, whether or not the panel is in front.
 void Editor::update_music_panel() {
     if (!showMusic_ || !music_.model) return;
+    if (std::exchange(music_.saveAsked, false)) music_save();
     const double wait = music_.panel->idle(music_host(), time_);
     if (wait >= 0.0) wake_in(wait, wait > 0.0 ? "music render" : "music");
     MusicModel& m = *music_.model;
@@ -126,6 +136,15 @@ void Editor::music_save() {
     if (play_ != PlayState::Edit) {
         notify("Stop the game before baking the song.", 1);
         return;
+    }
+    // A field keeps what was typed in it when the keyboard leaves it: the next build does that, and then saves.
+    if (shell_) {
+        if (const toolui::TextInputState typing = shell_->ui().text_input(); typing.wanted) {
+            music_.saveFrom = typing.id;
+            shell_->ui().set_focus({});
+            wake_in(0.0, "music");
+            return;
+        }
     }
     music_.model->set_overwrite_on_save(music_.panel->overwrite_baked());
     const MusicEditOutcome out = music_.model->save();

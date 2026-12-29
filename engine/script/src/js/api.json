@@ -4639,6 +4639,10 @@
       {
        "sig": "commands(): CommandInfoJS[]",
        "doc": ""
+      },
+      {
+       "sig": "progress(message: string): void",
+       "doc": "Says how far a long tool is, in a short sentence (\"120 of 400 scenes\"). `factoria call` prints it to stderr, MCP sends it to a client that asked for progress, and the editor lists the last ones with the tool's result. With nobody listening it does nothing."
       }
      ]
     },

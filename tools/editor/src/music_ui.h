@@ -29,6 +29,8 @@ struct MusicUi {
     std::uint64_t filesRevision = 0;
     double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
     std::uint64_t seen = 0;
+    bool saveAsked = false;  // by the panel: its button or Ctrl+S
+    std::string saveFrom;  // the field Ctrl+S was pressed in: the song is saved once the panel kept its text ("": none)
 };
 
 }  // namespace fa::editor

@@ -269,8 +269,9 @@ struct Pass {
             host.named(name + ".bit." + std::to_string(bit), rowId, usable);
     }
 
-    // What the row of a field shows: what the world has, but for the field the user is editing.
-    void field(InspectorBlock& block, InspectorRow& row) {
+    // What the row of a field shows: what the world has, but for the field the user is editing. `keys` set: of a map,
+    // only the keys it accepts (the others are a project's control's).
+    void field(InspectorBlock& block, InspectorRow& row, const std::function<bool(std::string_view)>& keys = {}) {
         const FieldInfo& info = *row.field;
         const std::string rowId = ui.child_id(info.name);
         if (!whole(block, row, rowId)) {
@@ -308,6 +309,7 @@ struct Pass {
         const auto control = [&] {
             InspectorField f{ui,           host, row.path,  *block.type, info, value, row.mix, row.readOnly.empty(),
                              row.readOnly, tip,  row.readAt};
+            f.keyShown = keys;
             f.sibling = [&](std::string_view name) -> const Json* {
                 for (InspectorRow& other : block.rows)
                     if (other.field->name == name) return &model.read(world, block, other).value;
@@ -409,6 +411,7 @@ struct Pass {
                 if (!view.closed.erase(type)) view.closed.insert(type);
                 ui.invalidate();
             }
+            const std::string controlled = host.control_menu(block);
             const std::string more = menu_key("menu");
             host.named("insp:hdr:" + type + ":menu", ui.child_id(more), true);
             toolui::MenuButtonProps menu;
@@ -428,6 +431,13 @@ struct Pass {
                     item("apply", block.added ? "editor.inspector.applyAdded"_k : "editor.inspector.applyComponent"_k,
                          !context.playing, "editor.inspector.applyWhilePlaying"_k));
             }
+            if (controlled == "plain")
+                menu.items.push_back(item("plain", toolui::Text::localized(Json{{"en", "Show the plain fields"},
+                                                                                {"es", "Ver los campos normales"}})));
+            else if (controlled == "project")
+                menu.items.push_back(
+                    item("project", toolui::Text::localized(Json{{"en", "Show the project's control"},
+                                                                 {"es", "Ver el control del proyecto"}})));
             // The button and the right click hold the same actions, under the same names; "apply" is written whole for
             // the rules of agent_ui_person.cpp.
             for (toolui::menus::Item& i : menu.items)
@@ -460,9 +470,12 @@ struct Pass {
                 host.named("insp:note:" + type, ui.child_id("note"), true);
             }
             InspectorComponent about{ui, host, *block.type, block.rows, model.ids(), true};
-            if (custom && custom->body)
+            const bool projects =
+                needle.empty() &&
+                host.project_rows(block, rows, [&](InspectorRow& row, const auto& keys) { field(block, row, keys); });
+            if (!projects && custom && custom->body)
                 custom->body(about);
-            else
+            else if (!projects)
                 for (InspectorRow* row : rows) field(block, *row);
             if (custom && custom->extra) custom->extra(about);
         }

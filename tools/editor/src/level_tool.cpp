@@ -199,6 +199,7 @@ std::optional<LevelPick> Editor::level_tool_pick(Vec3 o, Vec3 d, LevelToolMode m
 bool Editor::level_tool_press(Vec3 o, Vec3 d) {
     LevelUi& u = level_;
     if (!level_tool_active()) return false;
+    finish_document_writes();                            // the gesture starts from the document as it is
     const std::shared_ptr<const LevelDoc> held = u.doc;  // a command below replaces u.doc
     const LevelDoc& doc = *held;
     LevelGesture& g = u.gesture;
@@ -217,10 +218,7 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
             LevelBrush b = *g.brush;
             const std::string path = g.path;
             g = LevelGesture{};
-            if (!level_run("level.add_brush", level_brush_args(path, b))) return false;
-            const std::string id = u.lastResult.is_object() ? u.lastResult.value("id", std::string()) : std::string();
-            if (!id.empty()) u.selected = {id};
-            return true;
+            return level_add_brush(level_brush_args(path, b));
         }
         if (mode == LevelToolMode::Polygon) {
             if (g.stage == 2) {
@@ -232,11 +230,7 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
                 LevelBrush b = *g.brush;
                 const std::string path = g.path;
                 g = LevelGesture{};
-                if (!level_run("level.add_brush", level_brush_args(path, b))) return false;
-                const std::string id =
-                    u.lastResult.is_object() ? u.lastResult.value("id", std::string()) : std::string();
-                if (!id.empty()) u.selected = {id};
-                return true;
+                return level_add_brush(level_brush_args(path, b));
             }
             const auto hit = level_ray_plane(o, d, g.plane);
             if (!hit) {
@@ -542,6 +536,13 @@ void Editor::level_tool_move(Vec3 o, Vec3 d) {
 // ----------------------------------------------------------------------------------------------------------- release --
 // Writes what an edit of the document `before` into `after` is, as ONE command: level.set_brush when one brush differs,
 // level.restore with the whole document otherwise (either one after checking that the file still holds `before`).
+bool Editor::level_add_brush(const Json& args) {
+    return level_run("level.add_brush", args, [this](const Json& result) {
+        const std::string id = result.is_object() ? result.value("id", std::string()) : std::string();
+        if (!id.empty()) level_.selected = {id};
+    });
+}
+
 bool Editor::level_tool_commit(const LevelDoc& before, const LevelDoc& after, const std::string& path) {
     LevelUi& u = level_;
     if (before == after) return false;

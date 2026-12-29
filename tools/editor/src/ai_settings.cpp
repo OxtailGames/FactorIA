@@ -32,7 +32,81 @@ bool same_sites(const std::vector<ai::AssetSite>& a, const std::vector<ai::Asset
     return true;
 }
 
+bool same_route(const ai::AssetRoute& a, const ai::AssetRoute& b) {
+    return a.provider == b.provider && a.model == b.model && a.voice == b.voice;
+}
+
+ai::AssetRoute route_in(const std::map<std::string, ai::AssetRoute>& routes, const std::string& kind) {
+    const auto it = routes.find(kind);
+    return it == routes.end() ? ai::AssetRoute{} : it->second;
+}
+
+// Whether what was read of ai.json (routes, sites, programs) says the same in both.
+bool same_read(const ai::AssetSettings& a, const ai::AssetSettings& b) {
+    for (ai::MediaKind k : ai::kMediaKinds) {
+        const std::string kind = ai::media_kind_name(k);
+        if (!same_route(route_in(a.routes, kind), route_in(b.routes, kind))) return false;
+    }
+    if (a.sources.onlyListed != b.sources.onlyListed) return false;
+    for (ai::SiteCategory c : ai::kSiteCategories) {
+        if (!same_sites(a.sources.list(c), b.sources.list(c))) return false;
+    }
+    if (a.providers.size() != b.providers.size()) return false;
+    for (const auto& [name, edit] : a.providers) {
+        const auto other = b.providers.find(name);
+        if (other == b.providers.end() || other->second.command != edit.command || other->second.argv != edit.argv)
+            return false;
+    }
+    return true;
+}
+
+constexpr const char* kCollided =
+    "The settings files changed while you had unsaved changes to the same values: Save anyway writes yours over them, "
+    "Read the file again takes theirs.";
+
 }  // namespace
+
+void Editor::ai_mark_collisions(const AiSettingsDraft& was, bool assets) {
+    AiSettingsDraft& d = aiSettings_;
+    // A value the person typed, which the file has changed since to something else than what they typed.
+    const auto collides = [](const auto& typed, const auto& before, const auto& now, const auto& same) {
+        return !same(typed, before) && !same(now, before) && !same(now, typed);
+    };
+    const auto equal = [](const auto& a, const auto& b) { return a == b; };
+    bool limits = collides(was.limRun, was.limWas[0], d.limWas[0], equal) ||
+                  collides(was.limDay, was.limWas[1], d.limWas[1], equal) ||
+                  collides(was.limAsk, was.limWas[2], d.limWas[2], equal);
+    if (limits) d.limError = kCollided;
+    d.limOutside = limits || (was.limOutside && ai_limits_edited());
+    if (!assets) return;
+    // Nothing collides when the files say what they said (accepting the project's file only changes what applies).
+    bool found = false;
+    if (was.projectHash != d.projectHash || !same_read(was.read, d.read)) {
+        for (ai::MediaKind k : ai::kMediaKinds) {
+            const std::string kind = ai::media_kind_name(k);
+            found = found || collides(route_in(was.routes, kind), route_in(was.base.assets, kind),
+                                      route_in(d.base.assets, kind), same_route);
+        }
+        found = found || collides(was.sources.onlyListed, was.base.assetSources.onlyListed,
+                                  d.base.assetSources.onlyListed, equal);
+        for (ai::SiteCategory c : ai::kSiteCategories)
+            found = found || collides(was.sources.list(c), was.base.assetSources.list(c), d.base.assetSources.list(c),
+                                      same_sites);
+        for (const auto& [name, program] : was.command) {
+            const ai::ProviderConfig* before = was.base.provider(name);
+            const ai::ProviderConfig* now = d.base.provider(name);
+            if (before && now)
+                found = found || collides(std::string(trim(program)), before->command, now->command, equal);
+        }
+        for (const auto& [name, line] : was.args) {
+            const ai::ProviderConfig* before = was.base.provider(name);
+            const ai::ProviderConfig* now = d.base.provider(name);
+            if (before && now) found = found || collides(ai::split_args(line), before->argv, now->argv, equal);
+        }
+    }
+    if (found) d.saveError = kCollided;
+    d.assetsOutside = found || (was.assetsOutside && ai_settings_dirty(d.base));
+}
 
 // Fills the draft from the loaded config (and the status of the providers from this machine).
 void Editor::ai_settings_discard() {
@@ -44,6 +118,8 @@ void Editor::ai_settings_discard() {
 void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     AiSettingsDraft& d = aiSettings_;
     AiSettingsDraft old = std::move(d);
+    const AiSettingsDraft typed =
+        keep == AiDraftKeep::Nothing ? AiSettingsDraft{} : old;  // parts of `old` are moved on
     d = AiSettingsDraft{};
     d.loaded = true;
     d.project = projectDir_;
@@ -51,6 +127,11 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     d.limDay = cfg.limits.maxAssetCostPerDayUsd;
     d.limAsk = cfg.limits.askAboveUsd;
     d.limWas = {d.limRun, d.limDay, d.limAsk};
+    if (ai_project_open()) {
+        // a file that does not resolve has a hash too: the one Save compares with
+        const AiProjectUi& p = ai_project_refresh();
+        d.projectHash = p.have ? p.resolved.fileHash : ai::read_project_settings_file(projectDir_).hash;
+    }
     ai_extensions_load(cfg);
     d.read.routes = cfg.assets;
     d.read.sources = cfg.assetSources;
@@ -86,7 +167,10 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     if (old.limRun != old.limWas[0]) d.limRun = old.limRun;  // typed and not saved yet
     if (old.limDay != old.limWas[1]) d.limDay = old.limDay;
     if (old.limAsk != old.limWas[2]) d.limAsk = old.limAsk;
-    if (keep == AiDraftKeep::OtherPages) return;
+    if (keep == AiDraftKeep::OtherPages) {
+        ai_mark_collisions(typed, false);
+        return;
+    }
     d.routes = ai_routes_keep_edits(old.routes, old.base, d.base);
     d.sources = ai_sources_keep_edits(old.sources, old.base, d.base);
     d.keys = std::move(old.keys);
@@ -104,6 +188,7 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     d.newNote = std::move(old.newNote);
     d.siteError = std::move(old.siteError);
     d.saveError = std::move(old.saveError);
+    ai_mark_collisions(typed, true);
 }
 
 bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
@@ -128,6 +213,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     const auto newUrl = d.newUrl;
     const auto newNote = d.newNote;
     const std::string siteError = d.siteError;
+    const AiSettingsDraft typed = d;
     // ai.json unchanged: the draft's own parts (typed keys, programs, the Extensions page) stay as they are. ai.json changed: they load again.
     ai_settings_load(ai_user_config(), userChanged ? AiDraftKeep::Nothing : AiDraftKeep::Typed);
     const ai::AiConfig now = d.base;
@@ -152,6 +238,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
             if (argsEdited && line != args.end()) d.args[name] = line->second;
         }
     }
+    ai_mark_collisions(typed, true);
     if (ext) {  // the draft stays; if what it was made from changed, the page says what Save and Revert do now
         const AiSettingsDraft::ExtensionsDraft& file = d.ext;
         const bool theirs =
@@ -262,13 +349,28 @@ bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
         d.saveError = "Nothing was saved: accept or ignore the project's AI settings file first.";
         return false;
     }
+    const bool project = ai_project_open();
+    if (!over && d.assetsOutside) {
+        d.saveError = kCollided;
+        return false;
+    }
+    // The project's file is compared before anything is written: ai.json goes first and must not stay when it is refused.
+    if (project && !over && ai::read_project_settings_file(projectDir_).hash != d.projectHash) {
+        ai_project_invalidate();
+        (void)ai_settings_reload_keeping_edits(false);  // the rows not typed show the file, the typed ones stay
+        d.assetsOutside = true;
+        d.saveError = "Nothing was saved: this project's AI settings file changed outside. Save anyway writes yours "
+                      "over it, Read "
+                      "the file again takes the file's.";
+        return false;
+    }
+    if (project && over) ai_project_invalidate();  // written over the file as it is now
     const ai::AiConfig cfg = ai_window_config();
     auto built = ai_settings_build(cfg);
     if (!built) {
         d.saveError = built.error().to_string();
         return false;
     }
-    const bool project = ai_project_open();
     // Before anything is written (the providers' fields go to ai.json first): Save over an ignored file asks, Replace presses Save again.
     if (project && !asDefaults && !ai_project_replace_allowed("assets")) return false;
     // The copy of the file Save is about to replace comes before any write, ai.json's included: when it cannot be made nothing changed.
@@ -323,7 +425,10 @@ bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
             return false;
         }
     } else if (project) {
-        if (auto saved = ai_project_save(projectOverrides); !saved) {
+        bool outside = false;
+        const std::string from = d.projectHash;
+        if (auto saved = ai_project_save(projectOverrides, over ? nullptr : &from, &outside); !saved) {
+            d.assetsOutside = outside;
             d.saveError = userWritten + "This project's routes and sites were not saved: " + saved.error().to_string();
             return false;
         }

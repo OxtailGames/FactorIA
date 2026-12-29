@@ -1143,8 +1143,11 @@ void Ui::deliver(const InputEvent& event, FieldInput::Kind kind, const std::stri
 
 bool Ui::cycle_focus(bool back) {
     const NodeIndex modal = top_modal();
-    const NodeIndex from = focused_node();
+    NodeIndex from = focused_node();
     const NodeIndex fromGroup = from == kNoNode ? kNoNode : group_of(from);
+    // Nothing has the keyboard (the press was on something that does not take it): it goes on from what was pressed last.
+    if (from == kNoNode && !io_->pressedLast.empty())
+        if (const Node* last = find(io_->pressedLast); last && last->shown) from = NodeIndex(last - nodes_.data());
     // The stops in the order of the tree. A group is one of them: where the keyboard was in it last.
     std::vector<NodeIndex> stops;
     std::vector<NodeIndex> groups;

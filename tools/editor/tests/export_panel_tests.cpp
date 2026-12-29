@@ -189,6 +189,56 @@ TEST_CASE("the Export panel: a button per platform, and a problem that leads to 
     CHECK(r.ed->showExport_);  // the Settings window does not close it
 }
 
+TEST_CASE("the Export panel: a running export shows its progress and Cancel stops it") {
+    Rig r;
+    // Stands in for the export: one line of output, then it waits for Cancel (ten seconds at most, so a failure ends).
+    r.ed->export_.job.run = [](const ExportOptions& options) {
+        options.progress("Packing the assets");
+        for (int i = 0; i < 5000 && !options.cancel->load(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        ExportOutcome out;
+        out.platform = options.platform;
+        out.cancelled = options.cancel->load();
+        out.error = "export: cancelled";
+        return out;
+    };
+    r.click("exp:web");
+    REQUIRE(r.ed->export_.job.running());
+    for (int i = 0; i < 2000 && r.ed->export_.job.progress_line().empty(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    r.ui().invalidate();
+    r.frame();
+    r.frame();
+    CHECK(r.node("exp:cancel"));
+    bool shown = false;
+    for (const toolui::Node& n : r.ui().nodes()) shown = shown || std::string_view(n.name) == "Packing the assets";
+    CHECK(shown);
+    r.click("exp:cancel");
+    for (int i = 0; i < 2000 && r.ed->export_.job.running(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE_FALSE(r.ed->export_.job.running());
+    r.ed->poll_export();  // as the editor's frame does, with the panel open or not
+    r.settle();
+    CHECK_FALSE(r.node("exp:cancel"));
+    REQUIRE(r.ed->export_.last);
+    CHECK(r.ed->export_.last->cancelled);
+}
+
+TEST_CASE("the Export panel: after a press that takes no keyboard, Tab goes on inside the panel") {
+    Rig r;
+    const toolui::Node* first = r.node("exp:settings");
+    REQUIRE(first);
+    // An empty spot under everything the panel shows.
+    const Vec2 at{float(r.width) * 0.5f, float(Rig::kHeight) - 20.0f};
+    r.clock += 2.0;
+    r.send(InputEvent::move(at.x, at.y, r.clock));
+    r.send(InputEvent::down(at.x, at.y, r.clock));
+    r.send(InputEvent::up(at.x, at.y, r.clock + 0.05));
+    REQUIRE(r.ui().focus().empty());
+    r.send(InputEvent::key_down(toolui::UiKey::Tab));
+    CHECK(r.ui().focus().find("/panel/export/") != std::string::npos);
+}
+
 TEST_CASE("the Export panel: nothing to show costs no frame and no look") {
     Rig r;
     REQUIRE_FALSE(r.ed->export_.checking());

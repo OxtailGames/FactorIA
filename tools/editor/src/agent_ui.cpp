@@ -44,8 +44,14 @@ std::string lower(std::string_view s) {
     return out;
 }
 
-// The second part of a node's id: "toolbar" of "editor/toolbar/panels".
+// The second part of a node's id: "toolbar" of "editor/toolbar/panels". In the dock, the panel: "hierarchy" of
+// "editor/dock/panel/hierarchy/...".
 std::string_view node_panel(std::string_view id) {
+    constexpr std::string_view kDocked = "editor/dock/panel/";
+    if (id.starts_with(kDocked)) {
+        const std::string_view rest = id.substr(kDocked.size());
+        return rest.substr(0, rest.find('/'));
+    }
     const std::size_t a = id.find('/');
     if (a == std::string_view::npos) return id;
     const std::size_t b = id.find('/', a + 1);
@@ -153,9 +159,14 @@ AgentAccess as_it_stands(AgentAccess access, const AgentHost& host, std::string_
 }
 
 AgentAccess node_access(const AgentHost& host, const toolui::Node& node, std::string_view alias) {
-    return as_it_stands(
-        agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger), host,
-        node.id);
+    const bool danger = node.decor.skin == toolui::Skin::Danger;
+    // What a control of the project declares (tools/inspector): a press of it runs the project's code, held to the
+    // control's capabilities and the caller's at once, as in a window. The Inspector's own editors that it places are
+    // not from its data, and keep the rule of their name.
+    if (!danger && node.fromData && node.id.find("/panel/inspector/") != std::string_view::npos &&
+        node.id.find("/ctl-") != std::string_view::npos)
+        return {true, nullptr, Capability::Read};
+    return as_it_stands(agent_node_access(node.id, alias, pressable(node.role), danger), host, node.id);
 }
 
 // A node, or an item a node shows, by its id.

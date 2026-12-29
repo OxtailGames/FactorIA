@@ -90,7 +90,7 @@ struct InputState {
     float barGrab = 0.0f;  // pixels from the start of the thumb to the pointer
     double hotSince = 0.0;
     std::string lastClick;
-    std::string pressedLast;  // the node the pointer was last pressed on, "" on nothing (Interaction::confirms)
+    std::string pressedLast;  // the node the pointer was last pressed on, "" on nothing (Interaction::confirms, Tab)
     double lastClickTime = 0.0;
     Vec2 lastClickAt;
     bool doublePress = false;

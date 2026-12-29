@@ -281,8 +281,10 @@ void Shell::sync(std::span<bool* const> flags) {
             flag = true;
         } else if (flag != synced_[i]) {
             if (flag) {
+                // A panel the saved layout has keeps the place it was left in: only one that opens now asks for room.
+                const bool kept = dock.contains(id);
                 dock.open(panels_, id);
-                if (shell_panels()[i].place == DockPlace::Centre)
+                if (!kept && shell_panels()[i].place == DockPlace::Centre)
                     wants_[i] = std::string_view(id) == "settings" ? kSettingsRoom : kAssetRoom;
             } else
                 dock.close(panels_, id, {}, true);
@@ -319,7 +321,20 @@ void Shell::declare_dock() {
     props.layout.grow = 1.0f;
     props.body = [this](const toolui::PanelTab& tab) {
         const std::size_t i = shell_panel_index(tab.panel);
-        if (i >= kShellPanels) return;
+        if (i >= kShellPanels) {
+            const auto found = runTimeBodies_.find(tab.panel);
+            if (found == runTimeBodies_.end()) return;
+            toolui::NodeDesc area;
+            area.name = toolui::Text::literal(found->first);
+            area.kind = "panelBody";
+            area.layout.grow = 1.0f;
+            area.layout.minWidth = area.layout.minHeight = 0.0f;
+            area.input.keepsKeyboard = true;
+            ui_.open("area", area);
+            found->second();
+            ui_.close();
+            return;
+        }
         if (i == 0 && viewHeader_) viewHeader_();
         toolui::NodeDesc area;
         area.name = toolui::Text(shell_panels()[i].key);
@@ -351,7 +366,10 @@ void Shell::declare_dock() {
         // A tab picked in the dock takes the keyboard to its panel. The view's own header (the buttons over the scene)
         // keeps it.
         const std::size_t i = shell_panel_index(dockFocus_);
-        if (i < kShellPanels && toolkitBodies_[i]) {
+        if (runTimeBodies_.contains(dockFocus_)) {
+            if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+                ImGui::SetWindowFocus(nullptr);
+        } else if (i < kShellPanels && toolkitBodies_[i]) {
             keysFor_ = i;
             ui_.invalidate();
         } else if (i == 0 && !ui_.focus().starts_with(bodyIds_[0] + "/")) {
@@ -365,6 +383,20 @@ void Shell::set_panel_body(std::string_view id, std::function<void()> body, bool
     if (i >= kShellPanels) return;
     toolkitBodies_[i] = std::move(body);
     bodyKeepsKeys_[i] = keepsKeyboard;
+}
+
+void Shell::set_run_time_panel(toolui::PanelDef def, std::function<void()> body) {
+    const std::string id = def.id;
+    if (shell_panel_index(id) < kShellPanels) return;
+    if (const Result<void> set = panels_.set(std::move(def)); !set) return;
+    runTimeBodies_[id] = std::move(body);
+}
+
+void Shell::drop_run_time_panel(std::string_view id) {
+    const auto found = runTimeBodies_.find(id);
+    if (found == runTimeBodies_.end() || layout().contains(id)) return;
+    runTimeBodies_.erase(found);
+    panels_.remove(id);
 }
 
 bool Shell::take_keys(std::string_view id) {
@@ -489,14 +521,18 @@ void Shell::enlarge(std::string_view id, float minHeight) {
     ui_.invalidate();
 }
 
-bool Shell::shown(std::string_view id) const {
-    const std::size_t i = shell_panel_index(id);
-    return i < kShellPanels && placed_[i].front;
-}
+bool Shell::shown(std::string_view id) const { return panel_rect(id).has_value(); }
 
 std::optional<Rect> Shell::panel_rect(std::string_view id) const {
     const std::size_t i = shell_panel_index(id);
-    if (i >= kShellPanels || !placed_[i].front) return std::nullopt;
+    if (i >= kShellPanels) {
+        if (!runTimeBodies_.contains(id)) return std::nullopt;
+        const toolui::Node* body = ui_.find(std::string(kWindow) + "/dock/panel/" + std::string(id) + "/area");
+        if (!body || !body->shown) return std::nullopt;
+        const float s = frame_.scale;
+        return Rect{body->rect.x / s, body->rect.y / s, body->rect.w / s, body->rect.h / s};
+    }
+    if (!placed_[i].front) return std::nullopt;
     const Placed& at = placed_[i];
     return Rect{at.pos.x, at.pos.y, at.size.x, at.size.y};
 }

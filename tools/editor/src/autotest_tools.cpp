@@ -575,6 +575,12 @@ void Editor::at_build_tools_script() {
     at_section_FR(at);
     section("AU");
     at_section_AU(at);
+    section("PW");
+    at_section_PW(at);
+    section("EX");
+    at_section_EX(at);
+    section("PF");
+    at_section_PF(at);
     section("J3");
     at_section_J3(at);
     section("WC");

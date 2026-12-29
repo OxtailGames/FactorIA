@@ -1579,6 +1579,13 @@ void ScriptSystem::set_project_trusted(std::function<bool()> trusted) {
     impl_->trustCache.reset();
 }
 const std::vector<SkippedTool>& ScriptSystem::skipped_tools() const { return impl_->skippedTools; }
+std::vector<LoadedTool> ScriptSystem::loaded_tools() const {
+    std::vector<LoadedTool> out;
+    out.reserve(impl_->tools.size());
+    for (const auto& [name, tool] : impl_->tools) out.push_back({name, tool.file, tool.hash});
+    return out;
+}
+std::uint64_t ScriptSystem::tools_revision() const { return impl_->toolsRevision; }
 void ScriptSystem::project_trust_changed() {
     impl_->trustCache.reset();
     if (impl_->initialized) impl_->reload_tools();

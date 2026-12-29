@@ -102,6 +102,8 @@ public:
     void select_cell(toolui::Ui& ui, const std::string& id, const std::string& column);
     // Closes the popups and forgets the last refusal (an undo step changed the document).
     void give_up();
+    // A refusal that came after its edit had returned (a big table is written on a thread).
+    void show_error(const std::string& error, const Json& data);
 
     // What the autotest and the tests look at and set.
     const toolui::Selection& selection() const { return selection_; }

@@ -76,7 +76,8 @@ Plan plan_row(toolui::Ui& ui, const ToolbarModel& model, const std::array<Look, 
 
 void declare_panels_list(toolui::Ui& ui, const ToolbarModel& model, ToolbarState& state, const std::string& anchor,
                          const toolui::PanelRegistry& panels, const toolui::DockLayout& layout, ToolbarResult& out) {
-    if (state.entries.empty()) {
+    if (state.entries.empty() || state.entriesSerial != panels.serial()) {  // a window of the project came
+        state.entriesSerial = panels.serial();
         state.entries = toolui::dock_panel_entries(panels);
         for (const ToolSectionEntry& tool :
              tool_section_entries()) {  // sections of the Inspector, opened as panels are
@@ -114,7 +115,7 @@ void declare_panels_list(toolui::Ui& ui, const ToolbarModel& model, ToolbarState
         find.name = "editor.findPanel"_k;
         find.placeholder = "editor.findPanel"_k;
         find.entries = state.entries;
-        find.revision = 1;  // the registry does not change: the marks are read from the entries
+        find.revision = panels.serial();  // the marks are read from the entries
         find.inlineResults = true;
         const float row = std::max(1.0f, ui.theme().size(toolui::Size::Control));
         find.visibleRows = std::clamp(int((model.height - 170.0f) / row), 4, 18);

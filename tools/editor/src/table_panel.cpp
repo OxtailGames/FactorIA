@@ -256,6 +256,14 @@ void TablePanel::give_up() {
     drag_ = {};
 }
 
+void TablePanel::show_error(const std::string& error, const Json& data) {
+    error_ = error;
+    errorData_ = data;
+    note_.clear();
+    forceCommand_.clear();
+    forceArgs_ = Json();
+}
+
 void TablePanel::open(Pop pop, std::string anchor, const std::string& row, const std::string& column) {
     pop_ = pop;
     popAnchor_ = std::move(anchor);

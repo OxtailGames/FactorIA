@@ -545,10 +545,24 @@ void Editor::autotest_pre_frame() {
         fbSelected_ = "FB-0001";  // its detail is 60 lines long
     } else if (f == 80) {
         atPendingShots_.push_back(out + "editor_feedback.png");
-        // A long entry scrolls in its own detail area: the table above it stays.
-        at_check(at_visible("fb:table") && at_visible("fb:detail") && at_visible("fb:detail:title"),
+        at_check(at_visible("fb:table") && at_visible("fb:detail") && at_shown("fb:detail:title"),
                  "Help's Engine Feedback tab shows the entries and the selected one's text");
+        atTableAt_ = at_widget("fb:table");
+        atDetailTextAt_ = at_widget("fb:detail:title");
+        // The wheel over the detail: a long entry scrolls in its own area.
+        sapp_event wheel{};
+        wheel.type = SAPP_EVENTTYPE_MOUSE_SCROLL;
+        const Vec2 over = at_widget("fb:detail");
+        wheel.mouse_x = over.x * dpi_;
+        wheel.mouse_y = over.y * dpi_;
+        wheel.scroll_y = -40.0f;
+        on_event(&wheel);
     } else if (f == 82) {
+        const auto title = atWidgets_.find("fb:detail:title");
+        const bool moved =
+            !at_shown("fb:detail:title") || (title != atWidgets_.end() && title->second.y < atDetailTextAt_.y - 1.0f);
+        at_check(moved && at_shown("fb:table") && std::abs(at_widget("fb:table").y - atTableAt_.y) < 0.5f,
+                 "the detail scrolls and the table above it stays");
         showFeedback_ = false;  // Help is over the scene, which the next steps click
         pendingFocus_ = "Console";
     } else if (f == 84) {

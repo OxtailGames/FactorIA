@@ -78,6 +78,11 @@ bool Editor::save_ai_limits(bool over) {
     AiSettingsDraft& d = aiSettings_;
     if (!d.loaded) return false;
     d.limMessage.clear();
+    if (!over && d.limOutside) {
+        d.limError = "Another program changed these limits: Save anyway writes yours over them, Read the file again "
+                     "takes theirs.";
+        return false;
+    }
     ai::Limits limits = ai_user_config().limits;
     ai::Limits read = limits;
     read.maxAssetCostPerRunUsd = d.limWas[0];

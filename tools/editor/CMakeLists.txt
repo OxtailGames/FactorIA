@@ -14,6 +14,7 @@ target_link_libraries(fa_editor PUBLIC fa_tooling PRIVATE fa_warnings)
 target_link_libraries(fa_editor PUBLIC fa_ai fa_mcp PRIVATE fa_ext_imgui fa_ext_sokol)
 target_link_libraries(fa_editor PUBLIC fa_toolui)  # menu_model.h: the menus' data is shared with the tools' own interface
 target_link_libraries(fa_editor PRIVATE ${CMAKE_DL_LIBS} fa_live)  # device commands and device errors
+target_link_libraries(fa_editor PRIVATE fa_ext_quickjs)  # project_windows_runtime.cpp: the windows a project makes
 set_property(SOURCE src/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS FA_UPDATE_REPO="${FA_UPDATE_REPO}")
 if(WIN32)
     target_link_libraries(fa_editor PRIVATE ole32 shell32 uuid)  # folder_picker.cpp: IFileOpenDialog
@@ -63,9 +64,9 @@ if(FA_BUILD_TESTS)
             # E, F, M5 and N stay together in one entry only for that balance of frames. FA_EDITOR_AUTOTEST=1 alone still plays every section
             # in one window, and FA_EDITOR_AUTOTEST_SECTIONS=K,M only those (docs/EDITOR.md).
             set(editor_autotest_entries
-                "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3,U3,UW,UX,WC,CM,DR,FR,AU"
+                "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3,U3,UW,UX,WC,CM,DR,FR,AU,PW,EX"
                 "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,D3,SP,VH"
-                "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5,D4,WM,SB,BA,J3"
+                "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5,D4,WM,SB,BA,J3,PF"
                 "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2,TM,T5,V1,AG,TB"
                 "5:D2,F2,I2,J2,K3,L3,N3,M6,M9,O3,MD,Q2,R2,R3,T2,S3,U2,M7,L1,L2,L5,DV")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h)

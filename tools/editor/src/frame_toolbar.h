@@ -33,7 +33,8 @@ struct ToolbarModel {
 struct ToolbarState {
     bool panelsOpen = false;
     bool focusFind = false;                    // the list has just opened: its field takes the keyboard
-    std::vector<toolui::SearchEntry> entries;  // of the list of panels: the registry's, made once
+    std::vector<toolui::SearchEntry> entries;  // of the list of panels: the registry's, made again when it changed
+    std::uint64_t entriesSerial = 0;           // the registry's serial() they were made at
 };
 
 struct ToolbarResult {

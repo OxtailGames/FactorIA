@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,7 +15,10 @@
 #include "fa/core/log.h"
 #include "fa/editor/agent_ui.h"
 #include "fa/platform/clipboard.h"
+#include "fa/runtime/engine.h"
 #include "fa/tooling/scaffold.h"
+#include "editor_internal.h"
+#include "imgui.h"
 #include "platform_settings.h"
 #include "settings_graphics_page.h"
 #include "settings_interface_page.h"
@@ -22,6 +26,7 @@
 #include "settings_platform_page.h"
 #include "settings_trust_page.h"
 #include "settings_ai_pages.h"
+#include "settings_dock.h"
 #include "settings_memory_page.h"
 #include "settings_share_page.h"
 #include "settings_tools_page.h"
@@ -337,6 +342,31 @@ TEST_CASE("settings window: at 420 by 300 every page keeps its controls inside t
             if (name.ends_with(":save") || name.ends_with(":revert")) CHECK(n->rect.y + n->rect.h <= w.height + 0.5f);
         }
     }
+}
+
+TEST_CASE("the editor's panels: a panel the saved layout has does not ask for room again") {
+    const stdfs::path root(fa::fs::make_temp_dir("fa_editor_saved_room").value());
+    const std::size_t at = fa::editor::shell_panel_index("feedback");
+    // The first run opens Help where there is room for it; the second, in a small window, keeps it in that place.
+    for (const auto& [width, height] : {std::tuple{1600, 1000}, std::tuple{1024, 642}}) {
+        CAPTURE(width);
+        fa::editor::Shell shell(root / "layout.json", root / "missing.ini", {});
+        std::array<bool, fa::editor::kShellPanels> on{};
+        std::array<bool*, fa::editor::kShellPanels> flags{};
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        on[0] = on[at] = true;
+        for (int i = 0; i < 5; ++i) {
+            shell.sync(flags);
+            shell.begin(width, height, 1.0f, 0.0f);
+            shell.declare_dock();
+            shell.end(flags);
+        }
+        CHECK(shell.layout().contains("feedback"));
+        CHECK_FALSE(shell.layout().maximized().has_value());
+        CHECK(shell.store().flush());
+    }
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
 }
 
 TEST_CASE("settings window: it opens in its place down to 420 by 300, and over the whole editor only below that") {
@@ -1072,4 +1102,49 @@ TEST_CASE("settings window: the feedback page asks for a mode, says what waits a
     CHECK(w.node("share:settings:open"));
     CHECK(w.node("share:settings:cancel"));
     CHECK(w.registry().find(credential) == std::string::npos);
+}
+
+TEST_CASE("settings window: what the Graphics page reads is read a frame after the window opens, not in its first") {
+    const stdfs::path root(fa::fs::make_temp_dir("fa_editor_graphics_ahead").value());
+    const stdfs::path dir = Window::make_project(root);
+    auto ed = std::make_unique<fa::editor::Editor>(fa::EditorOptions{});
+    ed->engine_ = std::make_unique<fa::Engine>();
+    fa::EngineConfig config;
+    config.projectDir = dir.generic_string();
+    config.headless = true;
+    config.graphics = false;
+    config.hotReload = false;
+    config.editorMode = true;
+    std::string err;
+    REQUIRE_MESSAGE(ed->engine_->init(config, nullptr, &err), err);
+    ed->projectDir_ = dir.generic_string();
+    ImGuiContext* imgui = ImGui::CreateContext();
+    ed->shell_ = std::make_unique<fa::editor::Shell>(root / "layout.json", root / "missing.ini", [](std::size_t) {});
+    ed->shell_->set_panel_body("settings", [&] { ed->declare_settings_panel(); }, true);
+    const auto frame = [&] {
+        ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        auto flags = ed->panel_flags();
+        ed->shell_->sync(flags);
+        ed->shell_->begin(1440, 900, 1.0f, 0.0f);
+        ed->shell_->declare_dock();
+        ed->shell_->end(flags);
+        ed->update_settings_panel();
+    };
+    ed->settings_dock().window.show("interface");
+    ed->showSettings_ = true;
+    ed->open_panel("settings");
+    frame();
+    CHECK(ed->graphicsSupport_.is_null());  // not in the frame that opens the window
+    frame();
+    frame();
+    CHECK_FALSE(ed->graphicsSupport_.is_null());
+    CHECK(ed->graphicsDir_ == ed->projectDir_);
+    CHECK_FALSE(ed->graphicsSupportStale_);
+
+    ed->shell_.reset();
+    ed->engine_->shutdown();
+    ed.reset();
+    ImGui::DestroyContext(imgui);
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
 }

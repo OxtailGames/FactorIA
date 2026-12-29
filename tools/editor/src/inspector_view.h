@@ -3,7 +3,9 @@
 // the fields of its reflection, the search of components to add and the sections tools add. It reads an InspectorModel
 // and asks its host for everything else, so that it runs in a test with no editor and no window.
 #include <cstdint>
+#include <functional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +25,15 @@ public:
     // "revert" or "apply" of one overridden field.
     virtual void field_action(const std::string& /*component*/, const std::string& /*field*/,
                               std::string_view /*action*/) {}
+    // The project has a control for this component: the rows are declared through it, `draw` being the default drawer
+    // of one (`keys` set: of a map, only the keys it accepts). False: there is none.
+    virtual bool project_rows(
+        InspectorBlock& /*block*/, std::span<InspectorRow* const> /*rows*/,
+        const std::function<void(InspectorRow&, const std::function<bool(std::string_view)>& keys)>& /*draw*/) {
+        return false;
+    }
+    // "plain": the menu offers to show the plain fields; "project": to show the project's control; "": neither.
+    virtual std::string control_menu(InspectorBlock& /*block*/) { return {}; }
     // What to say under a component's name (a Transform that is not used), "": nothing.
     virtual std::string component_note(const std::string& /*type*/) { return {}; }
     // The entries of a menu that may be open, for whoever reaches them by name (menus::Item::atName).

@@ -104,6 +104,7 @@ void Editor::update_settings_panel() {
     }
     if (!shell_ || !settings_ || !shell_->shown("settings")) return;
     settings_->window.after_layout(shell_->ui());
+    graphics_page_ahead();
     if (settings_->window.page() == "extensions") look_at_ai_extensions();
     if (settings_->window.page() == "graphics" && !projectDir_.empty() && graphicsDir_ == projectDir_ &&
         files_due(graphicsPolled_, graphicsSeen_, 0.5))
@@ -219,6 +220,36 @@ bool Editor::graphics_settings_save(std::string* error) {
     return true;
 }
 
+bool Editor::graphics_support_unread() const {
+    return !graphicsSupportPinned_ && (graphicsSupport_.is_null() || graphicsSupportStale_);
+}
+
+void Editor::graphics_support_read() {
+    const Renderer* r = engine_->renderer();
+    graphicsSupport_ = r ? r->supports_report() : Json::object();
+    graphicsSupportAt_ = time_;
+    graphicsSupportStale_ = false;
+}
+
+// What the Graphics page reads, a frame after its turn comes rather than in the frame of a press: its file and the
+// renderer's table while another page is up, so that its first frame only draws, and the table again every
+// kGraphicsSupportRefreshS seconds while it is up.
+void Editor::graphics_page_ahead() {
+    if (!engine_ || projectDir_.empty()) return;
+    const bool up = settings_->window.page() == "graphics";
+    const bool old = !graphicsSupportPinned_ && time_ - graphicsSupportAt_ > kGraphicsSupportRefreshS;
+    const bool wanted = up ? old : graphicsDir_ != projectDir_ || graphics_support_unread();
+    if (!wanted || !graphicsAhead_) {
+        graphicsAhead_ = wanted;
+        if (wanted) wake_in(0.0, "panels");
+        return;
+    }
+    graphicsAhead_ = false;
+    if (graphicsDir_ != projectDir_) graphics_settings_reload();
+    if (up || graphics_support_unread()) graphics_support_read();
+    if (up) shell_->ui().invalidate();
+}
+
 void Editor::settings_graphics_page(SettingsForm& form, bool footer) {
     const bool open = !projectDir_.empty() && engine_;
     if (open && graphicsDir_ != projectDir_) graphics_settings_reload();
@@ -227,15 +258,10 @@ void Editor::settings_graphics_page(SettingsForm& form, bool footer) {
     page.project = open;
     if (open && !footer) {
         // The renderer's own table (what render.supports answers), not a command call: nothing is logged. A vendor probe
-        // behind it may touch the disk, so it is asked when the page opens, on Revert and at most every
-        // kGraphicsSupportRefreshS seconds (an SDK installed meanwhile shows up then), never on every frame.
-        if (!graphicsSupportPinned_ && (graphicsSupport_.is_null() || graphicsSupportStale_ ||
-                                        time_ - graphicsSupportAt_ > kGraphicsSupportRefreshS)) {
-            const Renderer* r = engine_->renderer();
-            graphicsSupport_ = r ? r->supports_report() : Json::object();
-            graphicsSupportAt_ = time_;
-            graphicsSupportStale_ = false;
-        }
+        // behind it may touch the disk, so it is asked before the page is opened (graphics_page_ahead), on Revert and
+        // at most every kGraphicsSupportRefreshS seconds (an SDK installed meanwhile shows up then), never on every
+        // frame.
+        if (graphics_support_unread()) graphics_support_read();
         page.playing = play_state() != PlayState::Edit;
         page.frameGenReadout = engine_->profile_frame_generation();
         page.commandDoc = [this](const char* command, const char* key) {

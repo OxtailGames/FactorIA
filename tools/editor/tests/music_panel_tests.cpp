@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,11 +13,15 @@
 #include "fa/audio/audio.h"
 #include "fa/audio/song_helpers.h"
 #include "fa/core/command.h"
+#include "editor_internal.h"
 #include "fa/core/fs.h"
+#include "fa/runtime/engine.h"
 #include "fa/tooling/asset_import.h"
+#include "imgui.h"
 #include "music_model.h"
 #include "music_panel.h"
 #include "music_preview.h"
+#include "music_ui.h"
 #include "shell.h"
 
 namespace stdfs = std::filesystem;
@@ -432,4 +437,100 @@ TEST_CASE("the Music panel: Shift and a click take a note out of the selection, 
     CHECK(w.panel.selected_count() == 1);
     CHECK(w.edits == edits);
     CHECK(w.model->json().dump() == before);
+}
+
+TEST_CASE("the Music panel: Ctrl+S while a text is typed in a field saves what was typed") {
+    namespace fe = fa::editor;
+    const stdfs::path dir(fa::fs::make_temp_dir("fa_music_save").value());
+    stdfs::create_directories(dir / "scenes");
+    std::ofstream(dir / "factoria.json", std::ios::binary)
+        << R"({"format":"factoria.project/1","name":"M","id":"com.example.m",)"
+        << R"("mainScene":"scenes/main.scene.json"})";
+    std::ofstream(dir / "scenes" / "main.scene.json", std::ios::binary)
+        << R"({"format":"factoria.scene/1","entities":[]})";
+    auto ed = std::make_unique<fe::Editor>(fa::EditorOptions{});
+    ed->engine_ = std::make_unique<fa::Engine>();
+    fa::EngineConfig config;
+    config.projectDir = dir.generic_string();
+    config.headless = true;
+    config.graphics = false;
+    config.hotReload = false;
+    config.editorMode = true;
+    std::string err;
+    REQUIRE_MESSAGE(ed->engine_->init(config, nullptr, &err), err);
+    ed->projectDir_ = dir.generic_string();
+    ImGuiContext* imgui = ImGui::CreateContext();
+    ed->shell_ = std::make_unique<fe::Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+                                             [](std::size_t) {});
+    ed->shell_->set_panel_body("music", [&] { ed->declare_music_panel(); });
+    const auto frame = [&] {
+        ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        auto flags = ed->panel_flags();
+        ed->shell_->sync(flags);
+        ed->update_music_panel();
+        ed->shell_->begin(1400, 900, 1.0f, 0.0f);
+        ed->shell_->declare_dock();
+        ed->shell_->end(flags);
+    };
+    const auto settle = [&] {
+        for (int i = 0; i < 8; ++i) frame();
+    };
+    fa::register_asset_commands(ed->engine_->commands(), dir.string());
+    REQUIRE(ed->engine_->commands().call("music.create", Json::object({{"path", kSong}, {"picture", false}})).ok);
+    REQUIRE(ed->open_music_document(kSong));
+    ed->shell_->layout().maximize("music");
+    settle();
+    toolui::Ui& ui = ed->shell_->ui();
+    const auto node = [&](const std::string& name) {
+        for (const auto& [at, id] : ed->music_.panel->nodes())
+            if (at == name) return std::string(id);
+        return std::string();
+    };
+    const auto tab = node("mus:tab_arrangement");
+    REQUIRE_FALSE(tab.empty());
+    ed->music_.panel->show_tab(MusicPanel::Tab::Arrangement);
+    ui.invalidate();
+    settle();
+    const std::string section = ed->music_.model->doc()->sections[0].name;
+    const std::string track = ed->music_.model->doc()->tracks[0].name;
+    const std::string field = node("mus:entries:" + section + ":" + track);
+    REQUIRE_FALSE(field.empty());
+    const auto on_disk = [&] {
+        std::ifstream in(dir / kSong, std::ios::binary);
+        return Json::parse(in)["sections"][0]["play"][track];
+    };
+    double at = 1.0;
+    const auto type = [&](const char* text) {
+        ui.set_focus(field);
+        frame();
+        (void)ui.feed(InputEvent::typed(text, at += 1.0));
+        settle();
+    };
+
+    // The toolkit's key, as on Windows and Linux.
+    type("rest");
+    CHECK_FALSE(on_disk() == "rest");
+    const std::uint8_t primary = ui.input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    CHECK(ui.feed(InputEvent::key_down(UiKey::S, primary, at += 1.0)).used);
+    (void)ui.feed(InputEvent::key_up(UiKey::S, primary));
+    settle();
+    CHECK(on_disk() == "rest");
+    CHECK(ui.focus() == field);
+
+    // File > Save, which is also what the system menu's Cmd+S runs.
+    ui.set_focus("");
+    settle();
+    type("rest*2");
+    CHECK_FALSE(on_disk() == "rest*2");
+    ed->save_focused_document();
+    settle();
+    CHECK(on_disk() == "rest*2");
+
+    ed->music_release();
+    ed->shell_.reset();
+    ed->engine_->shutdown();
+    ed.reset();
+    ImGui::DestroyContext(imgui);
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
 }

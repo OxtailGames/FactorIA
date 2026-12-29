@@ -162,11 +162,15 @@ struct Rig {
     }
     // The threads of the view (the lists, the picture) end on their own: frames run until none is left.
     void finish_jobs() {
-        for (int i = 0; i < 2000 && view().rendering(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            frame();
+        // The frames that settle the panel may start one more picture: again until they start none.
+        for (int again = 0; again < 20; ++again) {
+            for (int i = 0; i < 2000 && view().rendering(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                frame();
+            }
+            settle();
+            if (!view().rendering()) break;
         }
-        settle();
         REQUIRE_FALSE(view().rendering());
     }
     void send(const InputEvent& event) {

@@ -130,6 +130,19 @@ TEST_CASE("project trust: no host answer means not trusted") {
     CHECK(ran == 0);
 }
 
+TEST_CASE("project trust: a window of the project is no tool, however its folder is written") {
+    TestHost h("trust_windows");
+    h.projectIsTrusted = false;
+    h.file("tools/Windows/notes.js",
+           "globalThis.WINDOW_TOP = 1;\n"
+           "export default { title: 'Notes', capabilities: ['read'], view() { return { kind: 'column' }; } };");
+    REQUIRE(h.start());
+    auto r = h.scripts.eval("typeof globalThis.WINDOW_TOP");
+    REQUIRE(r.ok());
+    CHECK(r->get<std::string>() == "undefined");  // not evaluated as a tool
+    CHECK(h.scripts.skipped_tools().empty());
+}
+
 TEST_CASE("project trust: an untrusted project's wide tool is not evaluated, a narrow one loads") {
     TestHost h("trust_tools");
     h.projectIsTrusted = false;
@@ -1196,4 +1209,34 @@ test("the scratch folder still works", () => {
     TestReport rep = h.scripts.run_tests({"tests/links.test.js"});
     CHECK(rep.failed == (ec ? 1 : 0));  // without the link, only that case cannot hold
     CHECK(rep.passed == (ec ? 3 : 4));
+}
+
+TEST_CASE("project tools: what is loaded is listed with the hash of its text, and fa.progress reaches the caller") {
+    TestHost h("tool_progress");
+    h.file("tools/count.js", "import { fa } from 'factoria';\n"
+                             "export default { name: 'count', description: 'd', input: {}, "
+                             "run() { fa.progress('1 of 2'); fa.progress(2); return true; } };");
+    REQUIRE(h.start());
+    const auto loaded = h.scripts.loaded_tools();
+    REQUIRE(loaded.size() == 1);
+    CHECK(loaded[0].command == "project.count");
+    CHECK(loaded[0].file == "tools/count.js");
+    CHECK(loaded[0].hash.size() == 16);
+    const std::uint64_t before = h.scripts.tools_revision();
+    std::vector<std::string> heard;
+    {
+        CommandProgressScope progress([&](std::string_view m) {
+            heard.emplace_back(m);
+            return true;
+        });
+        const CommandResult ran = h.cmds.call("project.count");
+        CHECK_MESSAGE(ran.ok, ran.error.dump());
+    }
+    CHECK(heard == std::vector<std::string>{"1 of 2", "2"});
+    CHECK(h.cmds.call("project.count").ok);  // with nobody listening it does nothing
+    CHECK(heard.size() == 2);
+    h.file("tools/count.js", "export default { name: 'count', description: 'd', input: {}, run() { return false; } };");
+    h.scripts.reload_tools();
+    CHECK(h.scripts.tools_revision() != before);
+    CHECK(h.scripts.loaded_tools()[0].hash != loaded[0].hash);
 }
