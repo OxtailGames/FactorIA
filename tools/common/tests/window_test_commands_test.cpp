@@ -17,6 +17,7 @@
 #include "fa/tooling/tooling.h"
 #include "fa/tooling/window_typings.h"
 #include "fa/toolui/data.h"
+#include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "test_helpers.h"
 
 using namespace fa;
@@ -355,4 +356,98 @@ TEST_CASE("new window, new tool: a name that cannot be is told why, and no file 
     p.write("tools/windows/mine.js", "// kept\n");
     CHECK(why_not(p, "project.new_window", {{"name", "mine"}}).find("already there") != std::string::npos);
     CHECK(testing::read_all(p.dir / "tools" / "windows" / "mine.js") == "// kept\n");
+}
+
+namespace {
+
+// The `js` block under a heading of docs/PROJECT_WINDOWS.md, as a person copies it.
+std::string example_of_the_docs(const std::string& heading) {
+    std::string doc = testing::read_all(stdfs::path(FA_REPO_ROOT) / "docs" / "PROJECT_WINDOWS.md");
+    std::erase(doc, '\r');
+    const std::size_t at = doc.find("\n" + heading + "\n");
+    REQUIRE_MESSAGE(at != std::string::npos, "docs/PROJECT_WINDOWS.md has no heading \"" << heading << "\"");
+    const std::size_t open = doc.find("```js\n", at);
+    const std::size_t end = doc.find("\n```", open + 6);
+    REQUIRE(end != std::string::npos);
+    return doc.substr(open + 6, end - open - 5);
+}
+
+// The names of the rows a window's list shows.
+std::vector<std::string> rows_of(Project& p, const std::string& window) {
+    const Json read = p.call("window_test.read", Json{{"window", window}, {"role", "listItem"}});
+    std::vector<std::string> names;
+    for (const Json& n : read["nodes"]) names.push_back(n.value("name", std::string()));
+    return names;
+}
+
+std::string spawn(Project& p, const std::string& name, const std::string& tag, double y) {
+    const Json transform{{"position", Json::array({1.0, y, 0.0})}};
+    const Json entity{{"name", name}, {"tags", Json::array({tag})}, {"components", Json{{"Transform", transform}}}};
+    return p.call("scene.spawn", Json{{"entity", entity}})["id"].get<std::string>();
+}
+
+Json press(Project& p, const std::string& window, const std::string& name) {
+    const Json done = p.call("window_test.press", Json{{"window", window}, {"role", "button"}, {"name", name}});
+    CHECK_MESSAGE(!done.contains("fault"), done.dump());
+    CHECK_MESSAGE(!done.contains("warnings"), done.dump());
+    return done;
+}
+
+Json opened_clean(Project& p, const std::string& window) {
+    Json open = p.call("window_test.open", Json{{"window", window}});
+    CHECK_MESSAGE(!open.contains("fault"), open.dump());
+    CHECK_MESSAGE(!open.contains("errors"), open.dump());
+    CHECK_MESSAGE(!open.contains("warnings"), open.dump());
+    return open;
+}
+
+}  // namespace
+
+TEST_CASE("the examples of docs/PROJECT_WINDOWS.md: the level checker finds what is wrong and repairs it") {
+    Project p;
+    p.write("tools/windows/level_check.js", example_of_the_docs("### A level checker"));
+    const std::string sunk = spawn(p, "sunk", "coin", -5.0);
+    spawn(p, "fine", "coin", 2.0);
+    opened_clean(p, "level_check");
+    CHECK(rows_of(p, "level_check") == std::vector<std::string>{"sunk is under the floor", "Nothing has the tag player"});
+    CHECK(press(p, "level_check", "Check")["calls"][0]["command"] == "scene.list_entities");
+    const Json lifted = press(p, "level_check", "Lift the coins");
+    REQUIRE(lifted["calls"].size() == 3);
+    CHECK(lifted["calls"][1]["command"] == "scene.set_components");
+    CHECK_MESSAGE(lifted["calls"][1]["ok"] == true, lifted.dump());
+    CHECK(rows_of(p, "level_check") == std::vector<std::string>{"Nothing has the tag player"});
+    const Json now = p.call("scene.list_entities", Json{{"tag", "coin"}});
+    for (const Json& e : now["entities"]) CHECK(e["position"][1].get<double>() >= 0.0);
+}
+
+TEST_CASE("the examples of docs/PROJECT_WINDOWS.md: a table of 100,000 rows is found in and chosen from") {
+    Project p;
+    p.write("tools/windows/items.js", example_of_the_docs("### A table of 100,000 rows"));
+    opened_clean(p, "items");
+    std::vector<std::string> rows = rows_of(p, "items");
+    REQUIRE(!rows.empty());
+    CHECK(rows.size() < 200);  // the rows in sight, not the 100,000
+    CHECK(rows.front() == "item 0 · 0");
+    p.call("window_test.type", Json{{"window", "items"}, {"role", "textField"}, {"name", "Find"}, {"text", "item 99999"}});
+    const std::string price = std::to_string(99999 * 37 % 997);
+    rows = rows_of(p, "items");
+    REQUIRE(rows == std::vector<std::string>{"item 99999 · " + price});
+    CHECK(p.node("items", "root/count")["name"] == "1 of 100000");
+    p.call("window_test.press", Json{{"window", "items"}, {"role", "listItem"}, {"name", rows.front()}});
+    CHECK(p.node("items", "root/chosen")["name"] == "item 99999 costs " + price);
+}
+
+TEST_CASE("the examples of docs/PROJECT_WINDOWS.md: the batch job resizes every coin, a part at a time") {
+    Project p;
+    p.write("tools/windows/resize.js", example_of_the_docs("### A batch job with progress"));
+    for (int i = 0; i < 120; ++i) spawn(p, "coin " + std::to_string(i), "coin", 0.0);
+    opened_clean(p, "resize");
+    p.call("window_test.set", Json{{"window", "resize"}, {"role", "slider"}, {"name", "Size"}, {"value", 3.0}});
+    const Json done = press(p, "resize", "Start");
+    REQUIRE(done["calls"].size() == 4);  // the list, then 50, 50 and 20
+    CHECK(done["calls"][3]["args"]["entities"].size() == 20);
+    CHECK(p.node("resize", "root/said")["name"] == "120 of 120 coins");
+    const Json coins = p.call("scene.list_entities", Json{{"tag", "coin"}, {"limit", 1}});
+    const Json one = p.call("scene.get_entity", Json{{"id", coins["entities"][0]["id"]}});
+    CHECK_MESSAGE(one.dump().find("\"scale\":[3.0,3.0,3.0]") != std::string::npos, one.dump());
 }
