@@ -1,5 +1,5 @@
-// Transform gizmos in the viewport: move (W), rotate (E), scale (R) the selected entity by dragging handles drawn with ImGui's
-// draw list over the game image. The math (handle layout, hit testing, what a drag does) is in gizmo_model.h and works for
+// Transform gizmos in the viewport: move (W), rotate (E), scale (R) the selected entity by dragging handles drawn over the game
+// image (scene_overlay.h). The math (handle layout, hit testing, what a drag does) is in gizmo_model.h and works for
 // orthographic 2D cameras, perspective 3D cameras and screen-space (HUD) entities alike. With several entities selected the
 // handles sit at the primary's pivot and the drag moves, turns or scales all of them about it (the selected entities that have no
 // selected ancestor; the others come along with their ancestor). Nothing here edits the world directly:

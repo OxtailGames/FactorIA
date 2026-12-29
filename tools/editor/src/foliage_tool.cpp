@@ -118,9 +118,7 @@ void Editor::foliage_stroke_begin(Entity e, Vec2 at) {
     t.strokeEntity = world().id_of(e);
     t.strokeBrush = t.brush;
     t.strokeMode = t.mode;
-    t.strokeInvert =
-        sceneInput_
-            .ctrl;  // Dear ImGui swaps Cmd and Ctrl on a Mac: Cmd there, so no Ctrl+click (a right click on a Mac)
+    t.strokeInvert = sceneInput_.ctrl;  // Cmd on a Mac, where Ctrl+click is a right click
     // A stamp of this radius must fit the command's work budget: the slider's density is held under it (the panel shows the limit).
     t.strokeDensity = float(std::min(double(t.density), foliage_max_density(t.strokeBrush.radius)));
     t.strokeRuleDensity = t.ruleDensity;

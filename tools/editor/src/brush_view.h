@@ -9,7 +9,7 @@
 
 namespace fa::editor {
 
-// Maps between the viewport image on screen (`imgMin`, `size` in ImGui pixels) and the renderer's design pixels.
+// Maps between the viewport image on screen (`imgMin`, `size` in window points) and the renderer's design pixels.
 struct ViewMap {
     Renderer* r = nullptr;
     Vec2 imgMin{}, size{};

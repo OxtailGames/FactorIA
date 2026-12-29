@@ -470,7 +470,7 @@ void Editor::tilemap_stroke_begin(Entity e, CellPos at) {
     s.entity = world().id_of(e);
     s.mode = t.mode;
     s.logic = t.editLogic;
-    s.invert = sceneInput_.ctrl;  // Dear ImGui swaps Cmd and Ctrl on a Mac
+    s.invert = sceneInput_.ctrl;  // Cmd on a Mac
     s.value = t.editLogic ? t.logicValue : t.tile;
     s.size = t.brushSize;
     s.round = t.roundBrush;

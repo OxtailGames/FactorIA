@@ -11,7 +11,7 @@
 // and compares it with what the gesture started from: when something else changed it meanwhile (the Console, an AI) the edit is
 // refused with a message and nothing is written. Esc, closing the panel, switching the mode and starting the game drop a gesture.
 //
-// The overlay is ImDrawList lines: the engine's renderer draws the scene's entities and the LevelGeometry shows the built level, so the
+// The overlay is the scene's (SceneOverlay): the engine's renderer draws the scene's entities and the LevelGeometry shows the built level, so the
 // outlines of the brushes, the handles, the grid of the work plane and the previews are drawn on top. A brush in a hidden group is
 // neither drawn nor picked here; the built level (the LevelGeometry, the game, its collision) still has it, because the live level is
 // built from the whole document and cannot leave a group out cheaply.

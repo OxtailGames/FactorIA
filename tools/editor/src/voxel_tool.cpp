@@ -7,7 +7,7 @@
 // runs the command and pushes {"$voxel": restore} on the editor's undo stack, so Ctrl+Z puts the file back. Esc, closing the panel,
 // switching the tool off and starting the game drop a stroke that is open and send nothing.
 //
-// THE PREVIEW is drawn with the viewport's overlay (ImDrawList): the engine's renderer draws the scene's entities, and a document
+// THE PREVIEW is drawn with the scene's overlay (SceneOverlay): the engine's renderer draws the scene's entities, and a document
 // is a file, not an entity (a stand-in entity would end up in the saved scene). The greedy mesh of the visible layers of the shown
 // frame is built when the document or the frame changes (VoxelUi::docVersion), kept as triangles and drawn back to front each
 // frame, without a depth buffer: a big document is shown as its box only (voxel_model.h, kVoxelPreviewMaxTriangles).
