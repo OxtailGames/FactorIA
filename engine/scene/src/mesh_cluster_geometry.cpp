@@ -17,9 +17,10 @@ Result<std::shared_ptr<const MeshGeometry>> cluster_geometry(const std::string& 
     std::string file = model + kClusterExtension;
     if (exportedGame) {
         if (!fs::exists(file))
-            return Error{"the game's package has no '" + file + "'",
-                         "Export the game again: an export packs the file of every model that a scene or a prefab gives "
-                         "a meshError (one that only a script sets has it on desktop with render.meshClusters true)."};
+            return Error{
+                "the game's package has no '" + file + "'",
+                "Export the game again: an export packs the file of every model that a scene or a prefab gives "
+                "a meshError (one that only a script sets has it on desktop with render.meshClusters true)."};
     } else {
         const auto made = cluster_model(model, Mode::On, limits);
         if (!made) return made.error();
