@@ -76,9 +76,10 @@ It changes at once, menus, window titles, open windows and toasts included, with
 rules for your own settings allow.
 
 What the project wrote (names, its windows' texts), what the engine says (errors, logs) and code names are shown as they
-are. What goes to disk or to an agent (command results, `editor.ui.*` node ids) is in English in every language, and the
-search fields of Settings and of the menus find an entry by its name in your language or in English. Spanish covers the
-menu bar, the start screen and Interface settings; the rest of the editor still shows in English.
+are. What goes to disk or to a command result is in English in every language, `editor.ui.*` node ids are the same, and
+`editor.ui.list` gives the English names (menu entries, and texts put together with a project's names, can show in
+yours). The search fields of Settings and of the menus find an entry by its name in your language or in English. Spanish
+covers the menu bar, the start screen and Interface settings; the rest of the editor still shows in English.
 
 ## The layout file
 

@@ -237,6 +237,13 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.role = desc.role;
     strings_.resolve_into(desc.name, n.name);
     strings_.resolve_into(desc.text, n.text);
+    const bool translating = strings_.language() != "en";
+    const auto said = [translating](const Text& t) {
+        return translating && (t.kind() == Text::Kind::Key || t.kind() == Text::Kind::Localized) ? t : Text();
+    };
+    n.saidName = said(n.name.empty() ? desc.text : desc.name);
+    n.saidTooltip = said(desc.tooltip);
+    if (!desc.enabled) n.saidReason = said(desc.reason);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
     n.valueOnRequest = desc.valueOnRequest;
@@ -263,7 +270,10 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
         n.layer = desc.overlay ? std::uint8_t(std::min(int(parent.layer) + 1, 255)) : parent.layer;
         if (!parent.enabled) {
             n.enabled = false;
-            if (n.reason.empty()) n.reason = parent.reason;
+            if (n.reason.empty()) {
+                n.reason = parent.reason;
+                n.saidReason = parent.saidReason;
+            }
         }
         n.shown = n.shown && parent.shown;
         if (!desc.overlay) n.zoom = parent.zoom;

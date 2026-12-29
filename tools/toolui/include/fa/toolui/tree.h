@@ -148,6 +148,10 @@ struct Node {
     std::function<Json()> valueOnRequest;  // NodeDesc::valueOnRequest
     std::string reason;                    // why it is disabled
     std::string tooltip;
+    // What name, tooltip and reason were made from, kept only while the language is not English: whoever reads the
+    // tree for a program (an agent) gets the English with Strings::resolve_english. Empty for text that is not
+    // translated.
+    Text saidName, saidTooltip, saidReason;
     bool secret = false;  // NodeDesc::secret
     Decor decor;
     TextLook look;

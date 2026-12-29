@@ -516,8 +516,11 @@ Json AgentUi::list(const Json& args) const {
             if (node.role == toolui::Role::Text && parent.role != toolui::Role::None && parent.name == node.name)
                 continue;
             const auto alias = aliasOf.find(node.id);
-            if (wanted(node_panel(node.id), toolui::node_role_name(node.role), node.name, node.id,
-                       alias == aliasOf.end() ? std::string_view() : alias->second))
+            const std::string_view old = alias == aliasOf.end() ? std::string_view() : alias->second;
+            // Found by the name on screen or by the English one, which is the one listed.
+            if (wanted(node_panel(node.id), toolui::node_role_name(node.role), node.name, node.id, old) ||
+                (!node.saidName.empty() && wanted(node_panel(node.id), toolui::node_role_name(node.role),
+                                                  ui->strings().resolve_english(node.saidName), node.id, old)))
                 rows.push_back({&node, {}, nullptr});
             const toolui::NodeItems* held = node.visible() ? ui->items(node.id) : nullptr;
             if (!held) continue;
@@ -556,6 +559,12 @@ Json AgentUi::list(const Json& args) const {
         Json entry;
         if (row.node) {
             entry = toolui::registry_node(*row.node);
+            const auto english = [&](const char* key, const toolui::Text& said) {
+                if (!said.empty() && entry.contains(key)) entry[key] = ui->strings().resolve_english(said);
+            };
+            english("name", row.node->saidName);
+            english("tooltip", row.node->saidTooltip);
+            english("reason", row.node->saidReason);
             const auto alias = aliasOf.find(row.node->id);
             const std::string_view older =
                 alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);

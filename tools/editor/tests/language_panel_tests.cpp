@@ -2,6 +2,7 @@
 // widgets are the same ones under the same ids.
 #include <doctest.h>
 
+#include <map>
 #include <regex>
 #include <set>
 #include <string>
@@ -82,6 +83,21 @@ TEST_CASE("language drawing: the widgets and their ids are the same in every lan
         const std::set<std::string> spanish = ids();
         for (const std::string& id : english) CHECK_MESSAGE(spanish.count(id) == 1, "only in English: " << id);
         for (const std::string& id : spanish) CHECK_MESSAGE(english.count(id) == 1, "only in Spanish: " << id);
+        // What a program reads of them (editor.ui.list) stays in English.
+        const auto names = [&] {
+            std::map<std::string, std::string> out;
+            for (const toolui::Node& node : rig.ui().nodes())
+                if (node.shown)
+                    out[std::string(node.id)] =
+                        node.saidName.empty() ? node.name : rig.ui().strings().resolve_english(node.saidName);
+            return out;
+        };
+        const std::map<std::string, std::string> read = names();
+        speak(rig, "en");
+        // (Menus are the exception: their entries are built as plain text, and their ids are what programs use.)
+        for (const auto& [id, name] : names())
+            if (!id.starts_with("editor/menubar/"))
+                CHECK_MESSAGE((!read.count(id) || read.at(id) == name), id << ": " << name);
     }
 }
 
