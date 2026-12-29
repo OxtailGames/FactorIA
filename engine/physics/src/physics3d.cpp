@@ -984,7 +984,8 @@ void Physics3D::sync(World& world) {
                 }
             } else if (col->shape == ColliderShape3D::Convex || col->shape == ColliderShape3D::Mesh) {
                 std::string why;
-                shapeData = shape_data(world, col->mesh, col->shape == ColliderShape3D::Mesh, col->meshError, why);
+                shapeData = shape_data(world, col->mesh, col->shape == ColliderShape3D::Mesh, col->meshError, why,
+                                       col->displaced ? world.get<MeshRenderer>(e) : nullptr);
                 if (!shapeData)
                     problem = std::format("entity '{}': Collider3D shape \"{}\": {}", world.id_of(e),
                                           col->shape == ColliderShape3D::Mesh ? "mesh" : "convex", why);

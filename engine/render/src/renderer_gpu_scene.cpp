@@ -1185,7 +1185,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     Variant v;
     v.levels = sm.hasLods && mr.lods.is_array() ? std::uint32_t(mr.lods.size()) + 1 : 1;
     v.mesh[0] = sm.mesh;
-    v.meshName[0] = mr.mesh;
+    v.meshName[0] = assets_->mesh_name(mr);  // revalidated by name: the displaced mesh takes the flat one's place
     const bool bySize = mr.lodMode == LodMode::ScreenSize;
     for (std::uint32_t k = 1; k < v.levels; ++k) {
         const std::string& name = lod_level_mesh(mr, int(k));
@@ -2952,7 +2952,10 @@ const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
 
 bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b) {
     // tint is left out on purpose.
-    return a.mesh == b.mesh && a.texture == b.texture && a.normalMap == b.normalMap && a.normalScale == b.normalScale &&
+    return a.mesh == b.mesh && a.displacementMap == b.displacementMap &&
+           a.displacementChannel == b.displacementChannel && a.displacementScale == b.displacementScale &&
+           a.displacementMiddle == b.displacementMiddle && a.displacementError == b.displacementError &&
+           a.texture == b.texture && a.normalMap == b.normalMap && a.normalScale == b.normalScale &&
            a.color == b.color && a.metallic == b.metallic && a.roughness == b.roughness && a.emissive == b.emissive &&
            a.emissiveStrength == b.emissiveStrength && a.unlit == b.unlit && a.castShadows == b.castShadows &&
            a.receiveShadows == b.receiveShadows && a.uvScale == b.uvScale && a.material == b.material &&

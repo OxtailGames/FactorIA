@@ -1,0 +1,401 @@
+// Displaced meshes (M129.5a; docs/assets/ASSETS_DISPLACEMENT.md): a MeshRenderer with a displacement map is drawn from
+// a mesh named "displaced:<hash>". A job makes it (fa/scene/mesh_displacement.h): a coarse version first, then the
+// pair's cluster file and the cut of it that is drawn without clusters. Until the first one arrives the flat mesh is
+// drawn. Only the upload runs on the main thread.
+
+#include <algorithm>
+#include <atomic>
+#include <exception>
+#include <functional>
+#include <new>
+
+#include "fa/core/fs.h"
+#include "fa/core/log.h"
+#include "fa/core/strings.h"
+#include "fa/scene/components.h"
+#include "fa/scene/mesh_clusters.h"
+#include "render_internal.h"
+#include "streaming_wants.h"
+
+namespace fa::render {
+
+namespace {
+
+constexpr int kDisplacementJobs = 2;               // pairs made at once
+constexpr std::uint64_t kCoarseTriangles = 60'000;  // the first version of a mesh with fewer
+constexpr std::uint64_t kRecentFrames = 2;         // a pair no frame asked for since is not worked on
+constexpr std::uint64_t kCancelFrames = 30;        // its job is cancelled (a value being dragged in the editor)
+constexpr std::uint64_t kUnloadFrames = 600;       // its buffers go
+
+enum class Step { First, Fine, Done, Failed };
+
+}  // namespace
+
+struct DisplaceJob {
+    displacement::Settings settings;
+    displacement::Options options;
+    std::uint64_t fallback = 0;
+    bool exported = false;
+    bool fine = false;  // the coarse version is drawn already
+    std::atomic<bool> cancel{false};
+    // Written by the job, read once its handle is done.
+    std::optional<DisplacedCut> cut;
+    std::string error, hint;
+};
+
+struct Assets::Displaced {
+    displacement::Settings settings;
+    std::string name, baseName;
+    std::unique_ptr<MeshAsset> asset;  // never replaced: what draws it keys on the pointer and geometryVersion
+    const MeshAsset* base = nullptr;   // the flat mesh the parts took their materials from
+    bool ready = false;                // `asset` has parts
+    Step step = Step::First;
+    std::shared_ptr<DisplaceJob> job;
+    jobs::Handle handle;
+    std::uint64_t used = 0;
+};
+
+// What a MeshRenderer asked for, so that asking again allocates nothing.
+struct Assets::Asked {
+    std::string mesh, map, material;
+    DisplacementChannel channel;
+    float scale, middle, error;
+    Vec2 uv;
+    Displaced* to = nullptr;  // null: not displaced
+
+    bool matches(const MeshRenderer& mr) const {
+        return mesh == mr.mesh && map == mr.displacementMap && material == mr.material &&
+               channel == mr.displacementChannel && scale == mr.displacementScale && middle == mr.displacementMiddle &&
+               error == mr.displacementError && uv == mr.uvScale;
+    }
+};
+
+namespace {
+
+DisplacedCut cut_of(const clusters::Source& source) {
+    DisplacedCut out;
+    std::vector<clusters::SourcePart> parts = source.parts;
+    if (parts.empty()) {
+        clusters::SourcePart all;
+        all.indexCount = std::uint32_t(source.indices.size());
+        parts.push_back(all);
+    }
+    constexpr std::uint32_t kUnused = 0xFFFFFFFFu;
+    std::vector<std::uint32_t> local(source.positions.size(), kUnused), touched;
+    for (const clusters::SourcePart& part : parts) {
+        if (part.indexCount == 0) continue;
+        DisplacedPart p;
+        p.material = part.material;
+        p.indices.reserve(part.indexCount);
+        for (std::uint32_t i = part.firstIndex; i < part.firstIndex + part.indexCount; ++i) {
+            const std::uint32_t from = source.indices[i];
+            if (local[from] == kUnused) {
+                local[from] = std::uint32_t(p.vertices.size());
+                touched.push_back(from);
+                MeshVertex v{};
+                v.px = source.positions[from].x;
+                v.py = source.positions[from].y;
+                v.pz = source.positions[from].z;
+                if (!source.normals.empty()) {
+                    v.nx = source.normals[from].x;
+                    v.ny = source.normals[from].y;
+                    v.nz = source.normals[from].z;
+                }
+                if (!source.uv0.empty()) {
+                    v.u = source.uv0[from].x;
+                    v.v = source.uv0[from].y;
+                }
+                if (!source.tangents.empty()) {
+                    v.tx = source.tangents[from].x;
+                    v.ty = source.tangents[from].y;
+                    v.tz = source.tangents[from].z;
+                    v.tw = source.tangents[from].w;
+                }
+                if (!source.colors.empty()) v.color = source.colors[from];
+                p.vertices.push_back(v);
+                if (!source.uv1.empty()) {
+                    p.uv1.push_back(source.uv1[from].x);
+                    p.uv1.push_back(source.uv1[from].y);
+                }
+                if (!source.colors1.empty()) p.color1.push_back(source.colors1[from]);
+            }
+            p.indices.push_back(local[from]);
+        }
+        for (const std::uint32_t v : touched) local[v] = kUnused;
+        touched.clear();
+        p.uvDensity = mesh_uv_density(p.vertices, p.indices);
+        out.parts.push_back(std::move(p));
+    }
+    out.bmin = out.bmax = source.positions.empty() ? Vec3{} : source.positions.front();
+    for (const Vec3& v : source.positions) {
+        out.bmin = min(out.bmin, v);
+        out.bmax = max(out.bmax, v);
+    }
+    return out;
+}
+
+clusters::Reader file_reader(const std::string& file) {
+    return [&file](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+}
+
+// The cut of the file that is drawn without clusters.
+Result<DisplacedCut> cut_from_file(const std::string& file, std::uint64_t budget) {
+    const std::int64_t size = fs::file_size(file);
+    const clusters::Reader read = file_reader(file);
+    const auto info = clusters::read_cluster_info(read, size < 0 ? 0 : std::uint64_t(size), file);
+    if (!info) return info.error();
+    const auto source = displacement::decode_cut(read, *info, displacement::error_for_budget(*info, budget), file);
+    if (!source) return source.error();
+    DisplacedCut out = cut_of(*source);
+    out.bmin = info->boundsMin;
+    out.bmax = info->boundsMax;
+    out.file = true;
+    return out;
+}
+
+bool holds(const std::string& file, const clusters::Key& key) {
+    const std::int64_t size = fs::file_size(file);
+    if (size < 0) return false;
+    const auto info = clusters::read_cluster_info(file_reader(file), std::uint64_t(size), file);
+    return info && info->key == key;
+}
+
+Result<DisplacedCut> make_cut(const DisplaceJob& job) {
+    const std::string name = displacement::name_of(job.settings);
+    if (job.exported) {
+        const std::string file = displacement::packed_path(name);
+        if (!fs::exists(file))
+            return make_error("the game's package has no '" + file + "'",
+                              std::format("Export the game again (in the project, {} makes the file).",
+                                          displacement::kBakeCommand));
+        return cut_from_file(file, job.fallback);
+    }
+    if (!job.fine) {
+        const auto key = displacement::content_key(job.settings, job.options);
+        if (!key) return key.error();
+        const std::string file = displacement::cache_path(name);
+        if (holds(file, *key)) {
+            auto cut = cut_from_file(file, job.fallback);
+            if (cut) return cut;  // a damaged file is made again below
+        }
+        const auto height = displacement::read_height(job.settings, job.options.limits);
+        if (!height) return height.error();
+        const auto source = displacement::read_source(job.settings.mesh, job.options.limits);
+        if (!source) return source.error();
+        const std::uint64_t limit = std::min(
+            job.options.maxTriangles, std::max<std::uint64_t>(source->indices.size() / 3, kCoarseTriangles));
+        const auto moved = displacement::displace(*source, *height, job.settings, limit, nullptr, job.options.cancel);
+        if (!moved) return moved.error();
+        return cut_of(*moved);
+    }
+    const auto baked = displacement::bake_to_cache(job.settings, job.options);
+    if (!baked) return baked.error();
+    return cut_from_file(baked->file, job.fallback);
+}
+
+void run_displacement(DisplaceJob& job) {
+    try {
+        auto cut = make_cut(job);
+        if (cut) {
+            job.cut = std::move(*cut);
+        } else {
+            job.error = cut.error().message;
+            job.hint = cut.error().hint;
+        }
+    } catch (const std::bad_alloc&) {
+        job.error = "there is not enough memory to make " + job.settings.mesh + " displaced";
+        job.hint = "Set a larger displacementError, or lower render.displacementTriangles in factoria.json.";
+    } catch (const std::exception& e) {
+        job.error = std::string("making the displaced mesh failed: ") + e.what();
+    }
+}
+
+}  // namespace
+
+const std::string& Assets::mesh_name(const MeshRenderer& mr) {
+    if (mr.displacementMap.empty()) return mr.mesh;
+    std::size_t h = std::hash<std::string>{}(mr.mesh) ^ (std::hash<std::string>{}(mr.displacementMap) << 1);
+    h ^= std::hash<std::string>{}(mr.material) << 2;
+    h ^= std::hash<float>{}(mr.displacementScale) << 3;
+    h ^= std::hash<float>{}(mr.displacementError + mr.displacementMiddle) << 4;
+    const auto [first, last] = displacedByFields_.equal_range(h);
+    for (auto it = first; it != last; ++it) {
+        if (!it->second->matches(mr)) continue;
+        Displaced* const d = it->second->to;
+        if (!d) return mr.mesh;
+        d->used = displacementTick_;
+        return d->name;
+    }
+    auto asked = std::make_shared<Asked>(Asked{mr.mesh, mr.displacementMap, mr.material, mr.displacementChannel,
+                                               mr.displacementScale, mr.displacementMiddle, mr.displacementError,
+                                               mr.uvScale, nullptr});
+    bool moves = false;
+    if (!mr.material.empty()) {
+        const auto [at, fresh] = vertexMaterials_.try_emplace(mr.material, false);
+        if (fresh) at->second = displacement::material_moves_vertices(fs::normalize(mr.material));
+        moves = at->second;
+        if (moves && fresh)
+            FA_WARN("render",
+                    "{}: displacementMap does nothing on a material with vertex(), which moves its vertices itself. "
+                    "Move the relief into the vertex() of the material, or draw the mesh with another material.",
+                    mr.material);
+    }
+    if (const auto settings = displacement::settings_of(mr); settings && !moves) {
+        const std::string name = displacement::name_of(*settings);
+        std::shared_ptr<Displaced>& slot = displaced_[name];
+        if (!slot) {
+            slot = std::make_shared<Displaced>();
+            slot->settings = *settings;
+            slot->name = name;
+            slot->baseName = mr.mesh.empty() ? std::string("cube") : mr.mesh;
+            slot->asset = std::make_unique<MeshAsset>();
+            slot->asset->key = name;
+        }
+        slot->used = displacementTick_;
+        asked->to = slot.get();
+    }
+    Displaced* const to = asked->to;
+    displacedByFields_.emplace(h, std::move(asked));
+    return to ? to->name : mr.mesh;
+}
+
+MeshAsset* Assets::displaced_mesh(const std::string& name) {
+    const auto it = displaced_.find(name);
+    if (it == displaced_.end()) return mesh("cube");  // no MeshRenderer asked for this name
+    Displaced& d = *it->second;
+    d.used = displacementTick_;
+    MeshAsset* const base = mesh(d.baseName);
+    return d.ready && d.base == base ? d.asset.get() : base;
+}
+
+bool Assets::displaced_pending(const Displaced& d) const {
+    return d.used + kRecentFrames >= displacementTick_ && (d.step == Step::First || d.step == Step::Fine);
+}
+
+void Assets::poll_displacement(Displaced& d) {
+    if (!d.job || !d.handle.done()) return;
+    const std::shared_ptr<DisplaceJob> job = std::move(d.job);
+    d.handle = {};
+    if (job->cancel.load()) return;  // what it was made for changed: the step it set stands
+    if (!job->cut) {
+        d.step = Step::Failed;
+        FA_WARN("render", "{}: drawn flat, its displacement map '{}' was not applied: {}. {}", d.baseName,
+                d.settings.map, job->error, job->hint);
+        return;
+    }
+    MeshAsset* const base = mesh(d.baseName);
+    upload_displaced(*d.asset, *job->cut, *base);
+    d.base = base;
+    d.ready = true;
+    d.step = job->cut->file ? Step::Done : Step::Fine;
+}
+
+void Assets::schedule_displacements() {
+    int running = 0;
+    for (const auto& [name, d] : displaced_) running += d->job ? 1 : 0;
+    // The first versions before any fine one, so that every mesh of a scene shows its relief soon.
+    for (const Step step : {Step::First, Step::Fine}) {
+        for (const auto& [name, d] : displaced_) {
+            if (running >= kDisplacementJobs) return;
+            if (d->job || d->step != step || !displaced_pending(*d)) continue;
+            if (mesh(d->baseName)->placeholder) {
+                d->step = Step::Failed;
+                continue;
+            }
+            auto job = std::make_shared<DisplaceJob>();
+            job->settings = d->settings;
+            job->options.limits = import_limits();
+            job->options.maxTriangles = displacementTriangles_;
+            job->options.cancel = &job->cancel;
+            job->fallback = displacementFallback_;
+            job->exported = displacementExported_;
+            job->fine = step == Step::Fine;
+            d->job = job;
+            d->handle = jobs::submit("displacement", [job] { run_displacement(*job); });
+            ++running;
+        }
+    }
+}
+
+void Assets::update_displacements(bool exportedGame) {
+    displacementExported_ = exportedGame;
+    ++displacementTick_;
+    if (displaced_.empty()) return;
+    for (const auto& [name, d] : displaced_) {
+        poll_displacement(*d);
+        if (d->job && d->used + kCancelFrames < displacementTick_) d->job->cancel.store(true);
+        if (d->ready && !d->job && d->used + kUnloadFrames < displacementTick_) {
+            destroy_mesh(*d->asset);
+            ++d->asset->geometryVersion;
+            d->asset->displacedFile = false;
+            d->ready = false;
+            d->step = Step::First;
+        }
+    }
+    schedule_displacements();
+}
+
+bool Assets::displacements_loading() const {
+    for (const auto& [name, d] : displaced_)
+        if (displaced_pending(*d)) return true;
+    return false;
+}
+
+void Assets::wait_displacements() {
+    // A pair takes two steps, and a cancelled job one more: the bound only guards against a fault here.
+    for (std::size_t round = 0; round < displaced_.size() * 4 + 4 && displacements_loading(); ++round) {
+        schedule_displacements();
+        for (const auto& [name, d] : displaced_) {
+            if (!d->job) continue;
+            (void)jobs::wait(d->handle);  // run_displacement throws nothing
+            poll_displacement(*d);
+        }
+    }
+}
+
+void Assets::drop_displaced_of(const MeshAsset& base) {
+    for (const auto& [name, d] : displaced_) {
+        if (d->base != &base) continue;
+        // The parts use the flat mesh's textures, which are about to go.
+        d->base = nullptr;
+        if (d->job) d->job->cancel.store(true);
+        destroy_mesh(*d->asset);
+        ++d->asset->geometryVersion;
+        d->asset->displacedFile = false;
+        d->ready = false;
+        d->step = Step::First;
+    }
+}
+
+void Assets::stale_displacements(const std::string& path) {
+    if (displacedByFields_.empty()) return;
+    const std::string lower = to_lower(path);
+    if (lower.ends_with(".material.json") || lower.ends_with(".glsl")) {
+        vertexMaterials_.clear();
+        displacedByFields_.clear();  // asked again, with the material as it is now
+    }
+    for (const auto& [name, d] : displaced_) {
+        if (d->settings.map != path && d->settings.mesh != path) continue;
+        if (d->job) d->job->cancel.store(true);
+        d->step = Step::First;
+        if (!d->asset->displacedFile) continue;
+        d->asset->displacedFile = false;  // the file is of the old picture until the job has made it again
+        ++d->asset->geometryVersion;
+    }
+}
+
+void Assets::clear_displacements() {
+    for (const auto& [name, d] : displaced_)
+        if (d->job) d->job->cancel.store(true);
+    for (const auto& [name, d] : displaced_) {
+        if (d->job) (void)jobs::wait(d->handle);
+        d->job.reset();
+        d->base = nullptr;
+        destroy_mesh(*d->asset);
+    }
+    displacedByFields_.clear();
+    vertexMaterials_.clear();
+    displaced_.clear();
+}
+
+}  // namespace fa::render

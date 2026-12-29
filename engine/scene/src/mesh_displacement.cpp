@@ -835,7 +835,7 @@ struct Model {
     std::vector<std::uint8_t> bytes;
 };
 
-Result<Model> open_model(const std::string& mesh, const ImportLimits& limits) {
+Result<Model> open_model(const std::string& mesh, const ImportLimits& limits, bool buffers = true) {
     Model model;
     auto bytes = fs::read_bytes(mesh);
     if (!bytes) return bytes.error();
@@ -852,6 +852,7 @@ Result<Model> open_model(const std::string& mesh, const ImportLimits& limits) {
         return make_error(mesh + " cannot be displaced: " + reason.why,
                           "Displacement maps are for static meshes. Remove the map from its MeshRenderer, or use a mesh "
                           "that stands still.");
+    if (!buffers) return model;
     if (auto sizes = gltf_check_buffer_sizes(parsed, mesh); !sizes) return sizes.error();
     if (cgltf_load_buffers(&options, parsed, mesh.c_str()) != cgltf_result_success)
         return make_error("cannot load the buffers of '" + mesh + "'",
@@ -962,6 +963,16 @@ Result<clusters::Source> displace(const clusters::Source& source, const GrayImag
     const Heights heights(height);
     Displacer displacer(source, heights, settings);
     return displacer.run(maxTriangles, stats, cancel);
+}
+
+Result<void> can_displace(const std::string& mesh, const ImportLimits& limits) {
+    if (is_primitive(mesh)) return {};
+    if (!is_model(mesh))
+        return make_error("'" + mesh + "' cannot be displaced: it is not a primitive or a glTF model",
+                          "Meshes made at run time take no displacement map.");
+    const auto model = open_model(mesh, limits, false);
+    if (!model) return model.error();
+    return {};
 }
 
 Result<clusters::Source> read_source(const std::string& mesh, const ImportLimits& limits) {

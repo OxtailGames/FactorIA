@@ -110,7 +110,8 @@ Json ProjectSettings::to_json() const {
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
         !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f ||
-        renderMeshClusterRayDetail != 0.05f || renderMeshClusterBudget != 0 || renderClusterVisibility != "auto") {
+        renderMeshClusterRayDetail != 0.05f || renderMeshClusterBudget != 0 || renderClusterVisibility != "auto" ||
+        renderDisplacementTriangles != 4'000'000 || renderDisplacementFallbackTriangles != 200'000) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -192,6 +193,14 @@ Json ProjectSettings::to_json() const {
             render["clusterVisibility"] = renderClusterVisibility;
         else
             render.erase("clusterVisibility");
+        if (renderDisplacementTriangles != 4'000'000)
+            render["displacementTriangles"] = renderDisplacementTriangles;
+        else
+            render.erase("displacementTriangles");
+        if (renderDisplacementFallbackTriangles != 200'000)
+            render["displacementFallbackTriangles"] = renderDisplacementFallbackTriangles;
+        else
+            render.erase("displacementFallbackTriangles");
         if (renderGpuDriven)
             render["gpuDriven"] = true;
         else
@@ -219,6 +228,8 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("meshClusterBudget");
         j["render"].erase("clusterVisibility");
         j["render"].erase("gpuDriven");
+        j["render"].erase("displacementTriangles");
+        j["render"].erase("displacementFallbackTriangles");
         if (j["render"].empty()) j.erase("render");
     }
     if (floatingOrigin != FloatingOriginSettings{}) {
@@ -962,6 +973,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                            : field_error("/render/clusterVisibility", "\"auto\", \"on\" or \"off\"", *cv);
             s.renderClusterVisibility = mode;
         }
+        double displaced = s.renderDisplacementTriangles;
+        FA_TRY(read_double(*it, "displacementTriangles", "/render", displaced, 0.0, true));
+        s.renderDisplacementTriangles = int(std::clamp(displaced, 1000.0, 16'000'000.0));
+        double fallback = s.renderDisplacementFallbackTriangles;
+        FA_TRY(read_double(*it, "displacementFallbackTriangles", "/render", fallback, 0.0, true));
+        s.renderDisplacementFallbackTriangles = int(std::clamp(fallback, 1000.0, 4'000'000.0));
         FA_TRY(read_bool(*it, "gpuDriven", "/render", s.renderGpuDriven));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
@@ -2136,6 +2153,20 @@ constexpr const char* kSchemaText =
           "minimum": 16,
           "maximum": 2047,
           "description": "render.meshClusters: the video memory the clusters of every model share, in MB. Each model keeps its coarsest pages; the finer ones come and go as the views need them, and the budget is never passed. Unwritten: 512, and 256 on Android and iOS. A model whose coarsest pages do not fit is drawn as a plain mesh."
+        },
+        "displacementTriangles": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 16000000,
+          "default": 4000000,
+          "description": "The most triangles a mesh with a displacement map (MeshRenderer.displacementMap, docs/assets/ASSETS_DISPLACEMENT.md) is subdivided to. A bake that reaches it keeps the triangles where the error is largest and says so."
+        },
+        "displacementFallbackTriangles": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 4000000,
+          "default": 200000,
+          "description": "The most triangles a displaced mesh is drawn with where mesh clusters are not (render.meshClusters off, OpenGL ES, WebGL2, the web): the finest cut of its file that fits."
         },
         "gpuDriven": {
           "type": "boolean",

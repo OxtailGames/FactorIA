@@ -428,6 +428,14 @@ public:
         importLimits_ = limits;
         ++importLimitsGeneration_;
     }
+    // render.displacementTriangles of factoria.json, set by the runtime (0: fa::displacement::kDefaultTriangles): the
+    // limit of a displaced mesh is part of its file, so whoever makes that file (the renderer, a collider) uses the same.
+    std::uint64_t displacement_triangles() const { return displacementTriangles_; }
+    void set_displacement_triangles(std::uint64_t limit) {
+        if (limit == displacementTriangles_) return;
+        displacementTriangles_ = limit;
+        ++importLimitsGeneration_;  // the colliders made under the old one are made again
+    }
     // True in an exported game (the player), set by the runtime: its files are the ones the export packed, so nothing is
     // made from a source file there (Collider3D.meshError reads the packed cluster file).
     bool exported_game() const { return exportedGame_; }
@@ -636,6 +644,7 @@ private:
     std::vector<Entity> boneTargets_;
     ImportLimits importLimits_;
     std::uint64_t importLimitsGeneration_ = 0;
+    std::uint64_t displacementTriangles_ = 0;
     bool exportedGame_ = false;
     EdgeInsets safeInsets_;
     float uiScale_ = 1.0f;

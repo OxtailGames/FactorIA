@@ -2,12 +2,15 @@
 // triangle mid-phase, ray casts and the shared mesh data. Box and sphere keep their own exact code in physics3d.cpp.
 #include <algorithm>
 #include <bit>
+#include <optional>
 #include <cmath>
 #include <string_view>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/mesh_cluster_model.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/mesh_geometry.h"
 #include "physics_internal.h"
 
@@ -355,12 +358,38 @@ bool Physics3D::ray_body(const Body& b, Vec3 origin, Vec3 dir, float maxT, float
 // A procedural mesh ("mesh:N", fa/scene/mesh_store.h) is cached under its id and version, so an update builds a new shape and
 // the bodies using the mesh pick it up; prune_procedural_shapes() drops the ones nobody can ask for any more.
 std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh, float meshError,
-                                                       std::string& problem) {
+                                                       std::string& problem, const MeshRenderer* displaced) {
     if (shapesLimitsGen_ != world.import_limits_generation()) {
         // The project's importLimits changed: the shapes read from a file were made under the old ones (a procedural mesh does not depend
         // on them), so they are made again, and a model over the new limits is refused.
         std::erase_if(shapes_, [](const auto& kv) { return !is_procedural_shape_key(kv.first); });
         shapesLimitsGen_ = world.import_limits_generation();
+    }
+    // Collider3D.displaced: the geometry the MeshRenderer draws with its displacement map (M129.5a), when it has one.
+    std::optional<displacement::Settings> relief;
+    if (displaced) relief = displacement::settings_of(*displaced);
+    if (relief) {
+        std::string key = std::string(bvh ? "M:" : "H:") + displacement::name_of(*relief);
+        if (meshError > 0.0f) key += "!" + std::to_string(std::bit_cast<std::uint32_t>(meshError));
+        if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
+        if (displaced->material.empty() || !displacement::material_moves_vertices(fs::normalize(displaced->material))) {
+            displacement::Options options;
+            options.limits = world.import_limits();
+            options.maxTriangles = world.displacement_triangles();
+            const auto made = displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options,
+                                                     world.exported_game());
+            if (made) {
+                auto data = make_shape_data(made.value(), !bvh, bvh);
+                shapes_[key] = data;
+                return data;
+            }
+            FA_WARN("physics", "Collider3D.displaced: '{}' collides without its relief. {} {}", relief->mesh,
+                    made.error().message, made.error().hint);
+        }
+        // Kept under the displaced name, so a failure is tried and said once.
+        auto plain = shape_data(world, relief->mesh, bvh, meshError, problem);
+        if (plain) shapes_[key] = std::const_pointer_cast<ShapeData>(plain);
+        return plain;
     }
     std::string key = std::string(bvh ? "M:" : "H:") + mesh_key(mesh);
     const bool coarse = meshError > 0.0f;  // false for a NaN

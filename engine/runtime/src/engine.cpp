@@ -371,6 +371,7 @@ void Engine::Impl::apply_project_settings() {
         invalidate_sprite_outlines();               // outlines traced under other limits
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     world.set_exported_game(cfg.exportedPlayer);
+    world.set_displacement_triangles(std::uint64_t(project.renderDisplacementTriangles));
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     if (renderer) {
@@ -378,6 +379,8 @@ void Engine::Impl::apply_project_settings() {
         renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError,
                                     project.renderMeshClusterRayDetail);
         renderer->set_mesh_cluster_budget(project.renderMeshClusterBudget);
+        renderer->set_displacement_limits(std::uint64_t(project.renderDisplacementTriangles),
+                                          std::uint64_t(project.renderDisplacementFallbackTriangles));
         renderer->set_cluster_visibility(project.renderClusterVisibility);
     }
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
@@ -2094,6 +2097,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError,
                                           I.project.renderMeshClusterRayDetail);
             I.renderer->set_mesh_cluster_budget(I.project.renderMeshClusterBudget);
+            I.renderer->set_displacement_limits(std::uint64_t(I.project.renderDisplacementTriangles),
+                                                std::uint64_t(I.project.renderDisplacementFallbackTriangles));
             I.renderer->set_cluster_visibility(I.project.renderClusterVisibility);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
@@ -2919,6 +2924,11 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
          ++round) {
         I.renderer->wait_terrain_loaded();
         I.renderer->wait_foliage_loaded();
+        I.draw(0.0);
+    }
+    // Displaced meshes: the picture asked for has their final geometry (M129.5a). Their clusters are read after it.
+    if (canDraw && I.renderer->displacements_loading()) {
+        I.renderer->wait_displacements();
         I.draw(0.0);
     }
     // Mesh clusters: read by jobs, then on the GPU a piece a frame. The rounds cover their whole budget at that pace.

@@ -1166,6 +1166,11 @@ public:
     // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
     // drawn whole until then. So is the coarse cut rays trace for it, which until then is traced whole only if it was
     // already, and else not at all. A capture waits for the jobs and draws again until nothing is left.
+    // M129.5a: the triangle limits of a mesh with a displacement map ("render.displacementTriangles" and
+    // "render.displacementFallbackTriangles"), and waiting until every such mesh the last frame drew has its geometry.
+    void set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles);
+    bool displacements_loading() const;
+    void wait_displacements();
     bool clusters_loading() const;
     // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
     // demand draws while it is true; it turns false once streaming is at rest.

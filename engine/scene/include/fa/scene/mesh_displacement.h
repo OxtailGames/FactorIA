@@ -78,6 +78,10 @@ struct Options {
 inline constexpr std::uint64_t kDefaultTriangles = 4'000'000;
 inline constexpr std::uint64_t kDefaultFallbackTriangles = 200'000;
 
+// Whether the mesh can take a displacement map, from the model's document alone (its buffers are not decoded): the
+// error says why not (skinned, morph targets, animated, blended) and what to do.
+Result<void> can_displace(const std::string& mesh, const ImportLimits& limits);
+
 // The geometry of a built-in primitive or a model, as the cluster builder takes it. A mesh that cannot be displaced
 // (skinned, morph targets, animated, blended) is an error that says why.
 Result<clusters::Source> read_source(const std::string& mesh, const ImportLimits& limits);

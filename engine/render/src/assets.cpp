@@ -1118,6 +1118,7 @@ GeometryPool* Assets::upload_pool() {
 }
 
 void Assets::destroy_mesh(MeshAsset& m) {
+    drop_displaced_of(m);
     if (meshRelease_) meshRelease_(&m);
     drop_subsets(m);
     destroy_mesh_lightmap(m);
@@ -1259,6 +1260,7 @@ void Assets::set_geometry_cache_wait(bool wait) {
 
 void Assets::clear() {
     ++meshEpoch_;
+    clear_displacements();  // before the flat meshes and their textures go
     if (virtual_) virtual_->close();  // its jobs hold names of files of this project
     if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)
@@ -2585,6 +2587,75 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     return &m;
 }
 
+void Assets::upload_displaced(MeshAsset& out, const DisplacedCut& cut, const MeshAsset& base) {
+    destroy_mesh(out);
+    ++out.geometryVersion;
+    for (std::size_t i = 0; i < cut.parts.size() && !base.parts.empty(); ++i) {
+        const DisplacedPart& part = cut.parts[i];
+        const SubMesh* from = &base.parts[std::min(i, base.parts.size() - 1)];
+        for (const SubMesh& p : base.parts)
+            if (p.gltfMaterial == part.material) {
+                from = &p;
+                break;
+            }
+        // The wind channel, as MeshLoader::upload makes it.
+        std::vector<float> wind;
+        wind.reserve(part.color1.size() * 2);
+        for (const std::uint32_t c : part.color1) {
+            wind.push_back(float(c & 0xFFFFu));
+            wind.push_back(float(c >> 16));
+        }
+        GeometryPool* const pool = from->blended ? nullptr : upload_pool();
+        GeometryPool::Streams streams{};
+        if (!part.uv1.empty()) streams[std::size_t(PoolStream::Uv1)] = part.uv1.data();
+        if (!part.color1.empty()) {
+            streams[std::size_t(PoolStream::Color1)] = part.color1.data();
+            streams[std::size_t(PoolStream::Wind)] = wind.data();
+        }
+        SubMesh sm = upload_submesh(gpu_.device(), part.vertices, part.indices, out.key.c_str(), accelInput_, false,
+                                    pool, pool ? &gpu_.commands() : nullptr, streams);
+        // The material is the flat part's; its textures stay the flat mesh's (drop_displaced_of when those go).
+        sm.materialName = from->materialName;
+        sm.gltfMaterial = from->gltfMaterial;
+        sm.baseColor = from->baseColor;
+        sm.normalScale = from->normalScale;
+        sm.occlusionStrength = from->occlusionStrength;
+        sm.hasPbr = from->hasPbr;
+        sm.layers = from->layers;
+        sm.layersPacked = from->layersPacked;
+        sm.metallic = from->metallic;
+        sm.roughness = from->roughness;
+        sm.emissiveFactor = from->emissiveFactor;
+        sm.doubleSided = from->doubleSided;
+        sm.blended = from->blended;
+        sm.alphaClip = from->alphaClip;
+        sm.alphaCutoff = from->alphaCutoff;
+        sm.hasUv = from->hasUv;
+        if (texture_streaming() && sm.hasUv) sm.uvDensity = part.uvDensity;
+        sm.texture = from->texture;
+        sm.mrTex = from->mrTex;
+        sm.normalTex = from->normalTex;
+        sm.occlusionTex = from->occlusionTex;
+        sm.emissiveTex = from->emissiveTex;
+        if (!sm.poolMesh) {
+            if (!part.uv1.empty())
+                sm.uv1Vb = make_data_buffer(gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float), "uv1",
+                                            false, accelInput_);
+            if (!part.color1.empty()) {
+                sm.color1Vb = make_data_buffer(gpu_.device(), part.color1.data(),
+                                               part.color1.size() * sizeof(std::uint32_t), "color1");
+                sm.windVb = make_data_buffer(gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
+            }
+        }
+        out.hasWind = out.hasWind || !part.color1.empty();
+        if (sm.alphaClip && clipPartHook_) clipPartHook_();
+        out.parts.push_back(sm);
+    }
+    out.bmin = cut.bmin;
+    out.bmax = cut.bmax;
+    out.displacedFile = cut.file;
+}
+
 MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool flipX, bool flipY, float cutoff) {
     // The uv rectangle of the region (the atlas offset included when the texture is packed). A texture that is not known (a solid
     // quad, a render target before its first frame) or has no size shows the whole of it.
@@ -2690,6 +2761,7 @@ std::unique_ptr<MeshAsset> Assets::canvas_mesh(const WorldCanvas& canvas) {
 MeshAsset* Assets::mesh(const std::string& name) {
     if (MeshStore::is_id(name)) return procedural_mesh(name);
     if (is_voxel_name(name)) return voxel_mesh(name);
+    if (displacement::is_name(name)) return displaced_mesh(name);
     std::string key = name.empty() ? std::string("cube") : name;
     auto it = meshes_.find(key);
     if (it != meshes_.end()) {
@@ -3345,6 +3417,7 @@ void Assets::reload(const std::string& pathIn) {
         reloadLog_.push_back(std::move(entry));
     }
     virtual_->forget_plans();
+    stale_displacements(path);
     for (const std::string& set : virtual_->sets_with(path)) reload(set);  // a tile of a set
     auto t = textures_.find(path);
     if (t == textures_.end() && fs::extension(path) == kTextureTwinExtension)  // the twin of a texture changed

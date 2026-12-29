@@ -2500,6 +2500,16 @@ void Renderer::update(World& world) {
     im.updated = true;
 }
 
+void Renderer::set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles) {
+    if (impl_ && impl_->assets) impl_->assets->set_displacement_limits(maxTriangles, fallbackTriangles);
+}
+
+bool Renderer::displacements_loading() const { return impl_ && impl_->assets && impl_->assets->displacements_loading(); }
+
+void Renderer::wait_displacements() {
+    if (impl_ && impl_->assets) impl_->assets->wait_displacements();
+}
+
 void Renderer::set_import_limits(const ImportLimits& limits) {
     if (impl_ && impl_->assets) impl_->assets->set_import_limits(limits);
 }
@@ -2836,6 +2846,7 @@ void Renderer::Impl::render(World& world, float dt) {
     tileAnimCache.begin_frame();
     assets->begin_material_frame();  // the sets of values 2D items use with a material (Assets::sprite_material)
     assets->update_streaming();      // texture streaming: what the last frame asked for becomes resident
+    assets->update_displacements(world.exported_game());
     ramps.begin_frame();
     if (world.scene_path() != lights2dScene) {
         lights2dScene = world.scene_path();
