@@ -451,11 +451,16 @@ void Editor::declare_world_map_file(toolui::Ui& ui, InspectorHost& host) {
         toolui::DropDownProps p;
         p.name = "editor.worldmap.maps"_k;
         p.tooltip = "editor.worldmap.mapsTip"_k;
-        std::vector<toolui::DropOption> maps;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (f.path.ends_with(".worldmap.json")) maps.push_back({.key = f.path, .name = literal_text(f.path)});
-        p.options = maps;
-        p.enabled = !maps.empty();
+        // Looked for when the list of files is another, not in every build (a brush dragged builds in every frame).
+        if (W.mapsOf != projBrowser_.revision + 1) {
+            W.mapsOf = projBrowser_.revision + 1;
+            ++W.mapsFound;
+            W.maps.clear();
+            for (const BrowserFile& f : projBrowser_.listing.files)
+                if (f.path.ends_with(".worldmap.json")) W.maps.push_back({.key = f.path, .name = literal_text(f.path)});
+        }
+        p.options = W.maps;
+        p.enabled = !W.maps.empty();
         p.reason = "editor.worldmap.noMaps"_k;
         p.value = W.path;
         p.layout = tool_field_layout();

@@ -15,6 +15,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/toolui/widgets/canvas.h"
+#include "fa/toolui/widgets/menus.h"
 #include "world_map_job.h"
 #include "world_map_model.h"
 #include "world_map_tiles.h"
@@ -102,6 +103,10 @@ struct WorldMapUi {
     int newSeed = 1;
     int newResolution = 129;
     bool newOverwrite = false;
+    // ---- the maps of the project, for the drop-down
+    std::vector<toolui::DropOption> maps;  // the *.worldmap.json of the Project panel's list
+    std::uint64_t mapsOf = 0;              // projBrowser_.revision + 1 they were found in (0: not yet)
+    int mapsFound = 0;                     // times they were looked for (the tests count it)
     // ---- the section
     bool sectionOpen = false;
     bool newOpen = false;   // the New map form

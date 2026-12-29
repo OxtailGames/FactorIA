@@ -381,4 +381,29 @@ TEST_CASE("world map section: an answer that closes the map frees no picture tha
     CHECK(alive.size() <= rig.map().tiles->size());
 }
 
+TEST_CASE("world map section: the maps of the project are looked for when the list of files changes, not every build") {
+    Rig rig;
+    REQUIRE(rig.ed->open_level_section("worldMap"));
+    rig.create_map();
+    rig.finish();
+    const int found = rig.map().mapsFound;
+    REQUIRE(found > 0);
+    for (int i = 0; i < 5; ++i) {  // as a dragged brush does
+        ++rig.map().drawRevision;
+        rig.ui().invalidate();
+        rig.frame();
+    }
+    CHECK(rig.map().mapsFound == found);
+
+    BrowserFile file;
+    file.path = "assets/maps/other.worldmap.json";
+    rig.ed->projBrowser_.listing.files.push_back(file);
+    ++rig.ed->projBrowser_.revision;  // as when the Project panel's read lands
+    rig.ui().invalidate();
+    rig.settle();
+    CHECK(rig.map().mapsFound == found + 1);
+    REQUIRE(rig.map().maps.size() >= 1);
+    CHECK(rig.map().maps.back().key == file.path);
+}
+
 }  // namespace fa::editor
