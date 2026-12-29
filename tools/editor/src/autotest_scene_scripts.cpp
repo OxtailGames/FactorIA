@@ -172,7 +172,7 @@ void Editor::at_section_EY(AtScript& at) {
         at_support::write_file(project_file(scenePath_), kLampScene);
         reload_scene_from_disk();
         viewCam_.free = false;
-        gizmoMode_ = GizmoMode::Move;
+        gizmoMode_ = GizmoMode::Select;  // no gizmo: in a small window the move arrow covers the handle, and wins
         focus_window("###Viewport");
         at_check(fs::write_text(fs::path_to_utf8(folder() / "ey_reach.js"), kReach).ok() &&
                      fs::write_text(fs::path_to_utf8(folder() / "ey_frame.js"), kFrame).ok() &&

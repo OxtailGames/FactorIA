@@ -457,6 +457,26 @@ TEST_CASE("project scene: a handle is dragged, snaps as the move gizmo, is one s
     CHECK(rig.range() == snapped);
     CHECK(rig.ed->undo_.size() == before);
 
+    // Where the move gizmo and a handle overlap, the gizmo takes the press.
+    rig.ed->gizmoMode_ = GizmoMode::Move;
+    rig.ed->viewCam_.camera.distance = 80.0;  // the lamp's range is now a few pixels: under the gizmo's arrow
+    ++rig.ed->viewCam_.cut;
+    rig.settle();
+    const Vec2 under = rig.middle("/handle:reach:range@lamp");
+    rig.press(under);
+    CHECK_FALSE(rig.scene().holding());
+    rig.release(under);
+    CHECK(rig.range() == snapped);
+    rig.ed->gizmoMode_ = GizmoMode::Select;  // the same press with no gizmo takes the handle
+    rig.settle();
+    rig.press(under);
+    CHECK(rig.scene().holding());
+    rig.release(under);
+    rig.ed->gizmoMode_ = GizmoMode::Move;
+    rig.ed->viewCam_.camera.distance = 20.0;
+    ++rig.ed->viewCam_.cut;
+    rig.settle();
+
     // The press, the move and the release inside one frame.
     const Vec2 quick = rig.middle("/handle:reach:range@lamp");
     rig.move_to(quick);
