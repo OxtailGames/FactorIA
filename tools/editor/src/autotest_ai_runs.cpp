@@ -841,6 +841,9 @@ void Editor::at_section_U(AtScript& at) {
         });
         wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
         step(4, [this, dir] { at_check(projectDir_ == *dir && shell_, "and the project opens again"); });
+        // Help is a tab of the middle: at 1024x642 a project opens with it maximized over the other panels, and the
+        // checks below want them back.
+        step(4, [this] { shell_->layout().restore(); });
 
         step(2, [this] {
             playFullWindow_ = true;  // the autotest's setup turns it off
