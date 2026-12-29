@@ -3339,9 +3339,58 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
     if (job.rects.rects.empty() && !job.clearAtlas) return;
     gpu::CommandList& cl = gpu.commands();
     mesh_fa_mesh_vs_params_t u = ctx.vuScene;
+    const auto into = [&](const render::PageRect& rect, std::size_t r) {
+        cl.set_viewport(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
+        cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
+        copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()));
+    };
+
+    // The GPU scene's records, drawn after the CPU's casters: a view of the culling kernel for each rectangle they may
+    // reach, those of a round together and filled up to whole batches (GpuScene::page_batch).
+    render::GpuScene* scene = ctx.gpuJob ? renderScene.gpu_scene() : nullptr;
+    render::GpuScene::Job* pages = nullptr;
+    std::vector<render::GpuCullView> views;
+    std::vector<int> viewRects;  // of each view; -1: one that fills a batch
+    std::vector<MeshItem> records;
+    std::vector<render::MeshBatch> recordBatches;
+    std::size_t batch = 1;
+    if (scene) {
+        batch = scene->page_batch();
+        render::GpuCullView outside{};  // nothing is inside it
+        for (float& f : outside.viewProj.m) f = 0.0f;
+        outside.viewProj.m[12] = 2.0f;
+        outside.viewProj.m[15] = 1.0f;
+        for (int round = 0; round < rounds; ++round) {
+            for (std::size_t r = 0; r < job.rects.rects.size(); ++r) {
+                const render::PageRect& rect = job.rects.rects[r];
+                if (rect.round != round) continue;
+                render::GpuCullView view{render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()),
+                                         {0, 0, 0, -1},
+                                         float(rect.texels_w())};
+                if (rect.light) {
+                    const render::LightFace& face = job.rectFaces[r];
+                    view.sphere = {face.position.x, face.position.y, face.position.z, face.farPlane};
+                }
+                if (!scene->page_reaches(0, view, ctx.z01)) continue;
+                views.push_back(view);
+                viewRects.push_back(int(r));
+            }
+            while (views.size() % batch) {
+                views.push_back(outside);
+                viewRects.push_back(-1);
+            }
+        }
+        if (!views.empty()) pages = scene->stage_pages(gpu, *ctx.gpuJob, views, frameSerial);
+        if (pages) {
+            std::vector<render::ShadowRun> runs;  // unused: a rectangle is a view of its batch
+            scene->append(*pages, {0u}, records, recordBatches, runs);
+        }
+    }
+
     for (int round = 0; round < std::max(rounds, 1); ++round) {
         if (round < rounds) {
             PassDesc sp = pass_into(job.scratch, "shadow-pages-draw");
+            if (pages) sp.depthStore = gpu::StoreAction::Store;  // the records' passes go on with it
             sp.colorLoad = gpu::LoadAction::Clear;
             sp.clearColor = {1, 1, 1, 1};
             sp.colorStore = gpu::StoreAction::Store;
@@ -3351,9 +3400,7 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
             for (std::size_t r = 0; r < job.rects.rects.size(); ++r) {
                 const render::PageRect& rect = job.rects.rects[r];
                 if (rect.round != round) continue;
-                cl.set_viewport(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
-                cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
-                copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()));
+                into(rect, r);
                 // M127.2: the pages of a light with a coloured shadow hold only its solid casters.
                 bool tinted = ctx.tint.glassOut && rect.light == 0;
                 for (const render::VsmJobLight& l : job.lights)
@@ -3368,6 +3415,24 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
                 }
             }
             cl.end_pass();
+            for (std::size_t first = 0; pages && first < views.size(); first += batch) {
+                if (job.rects.rects[std::size_t(viewRects[first])].round != round) continue;
+                scene->cull_pages(gpu, *pages, *ctx.gpuJob, views, first, frameSerial);
+                PassDesc gp = pass_into(job.scratch, "shadow-pages-gpu");
+                gp.colorLoad = gp.depthLoad = gpu::LoadAction::Load;
+                gp.colorStore = gp.depthStore = gpu::StoreAction::Store;
+                cl.begin_pass(gp);
+                for (std::size_t v = first; v < first + batch; ++v) {
+                    if (viewRects[v] < 0) continue;
+                    const std::size_t r = std::size_t(viewRects[v]);
+                    into(job.rects.rects[r], r);
+                    for (const render::MeshBatch& b : recordBatches)
+                        if (b.runCount && scene->page_reaches(b.gpu, views[v], ctx.z01))
+                            draw_shadow_run(ctx, cl, u, records, b, std::uint32_t(v - first), 1, 0, {}, ctx.shadowExtra,
+                                            0, 0, pages);
+                }
+                cl.end_pass();
+            }
         }
         render::vsm_copy(*vsm, gpu, job, round);
     }
@@ -3537,8 +3602,18 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     // which pages are drawn now and which casters reach them.
     if (ctx.vsm) {
         vsm_receiver_pages(ctx);
+        // The GPU scene's records are not among the items: it says where the ones that changed are, or were.
+        std::vector<Vec3> gpuBoxes;
+        bool gpuAll = false;
+        if (render::GpuScene* records = renderScene.gpu_scene(); records && ctx.fr.wantWorld) {
+            const render::GpuRayLens lens{ctx.fr.cam.position,
+                                          qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f,
+                                          {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH}};
+            gpuAll = !records->page_changes(vsm->views[std::size_t(ctx.vsmJob->view)].gpuSync, lens,
+                                            gpu.scene_a2c(false), gpuBoxes);
+        }
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
-                            gpu.scene_a2c(false), vsmFrame);
+                            gpu.scene_a2c(false), gpuBoxes, gpuAll, vsmFrame);
     }
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
@@ -6558,7 +6633,8 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
 void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
                                      const std::vector<MeshItem>& items, const MeshBatch& batch, std::uint32_t first,
                                      std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf,
-                                     std::uint32_t glass, std::uint64_t glassParts) {
+                                     std::uint32_t glass, std::uint64_t glassParts,
+                                     const render::GpuScene::Job* gpuJob) {
     if (count == 0) return;
     const MeshItem& rep = items[batch.rep];
     u.fa_uv_scale[0] = rep.mr->uvScale.x;
@@ -6592,7 +6668,8 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         };
         // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
         render::GpuDrawSlice culled;
-        if (batch.gpu) culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, first, index);
+        if (batch.gpu)
+            culled = renderScene.gpu_scene()->slice(gpuJob ? *gpuJob : *ctx.gpuJob, batch.gpu, first, index);
         // Mesh clusters: the engine takes no other material than its own there, so the programs are its own or the clip ones.
         if (culled.clustered) {
             const render::ClusterProgram which =

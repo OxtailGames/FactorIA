@@ -128,6 +128,10 @@ struct GpuScene::Job {
     // With the depth pyramid `viewCount` ends in the second list and the main one (gpu_cull.glsl).
     bool occlusion = false;
     bool whole = false;               // the captures' lists: clustered meshes are drawn whole
+    bool z01 = false;                 // the depth of its views goes from 0
+    bool pages = false;               // rectangles of shadow pages: every view is one (stage_pages)
+    gpu::Buffer staged{};             // their views and then `zero`, of this frame
+    std::size_t stagedZeroAt = 0;
     std::vector<std::uint64_t> seen;  // the captures' lists, by bucket: a bit a view that sees it (empty: all of them)
     int depthW = 0, depthH = 0, levels = 0;
     gpu_cull_gpu_cull_params_t params{};
@@ -286,6 +290,7 @@ bool GpuScene::clusters_pending(std::uint64_t frameSerial) const {
     const bool pending =
         drawing && (g.clusters.busy() ||
                     (clustered_ && std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
+                         if (j->pages) return j->passes.wants_due();  // a still picture draws no page
                          return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
                      })));
     // A loop that hears "no" stops: the frames of a camera that moved for long are not held against its next change.
@@ -351,6 +356,7 @@ void GpuScene::forget(Gpu& gpu) {
     }
     buffers_->scratch = {};
     buffers_->pending.clear();  // they point into the jobs
+    forget_log();
     unions_ = {};
     unionsVersion_ = ~0ull;
     slots_ = {};
@@ -370,6 +376,25 @@ void GpuScene::forget(Gpu& gpu) {
     clustered_ = false;
     boxesDirty_ = true;
     layoutDirty_ = false;
+}
+
+void GpuScene::forget_log() {
+    logBase_ += log_.size() / 2 + 1;
+    log_.clear();
+}
+
+void GpuScene::log_box(const Vec3& lo, const Vec3& hi) {
+    // Kept while cached pages ask for it (a camera drawn now and then is still served); at most this many boxes, the
+    // older half leaving first: a reader that had not read them draws everything anew.
+    constexpr std::size_t kMost = 1u << 14;
+    constexpr std::uint64_t kBuilds = 64;
+    if (!logAsked_ || logAsked_ + kBuilds < build_) return forget_log();
+    if (log_.size() >= kMost * 2) {
+        log_.erase(log_.begin(), log_.begin() + std::ptrdiff_t(kMost));
+        logBase_ += kMost / 2;
+    }
+    log_.push_back(lo);
+    log_.push_back(hi);
 }
 
 void GpuScene::touch(std::uint32_t s) {
@@ -421,6 +446,7 @@ void GpuScene::inherit(Entity e, const Mat4& last) {
 void GpuScene::release(std::uint32_t s) {
     Slot& slot = slots_[s];
     if (slot.entity.is_null()) return;
+    if (slot.casts) log_box(slot.lo, slot.hi);
     Variant& v = variants_[slot.variant];
     if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) drop_variant(slot.variant);
     if (slot.entity.index < slotOf_.size() && slotOf_[slot.entity.index] == s) slotOf_[slot.entity.index] = kNone;
@@ -436,6 +462,7 @@ void GpuScene::release(std::uint32_t s) {
 
 void GpuScene::shift(const Vec3& offset) {
     const Mat4 back = Mat4::translate(Vec3{-offset.x, -offset.y, -offset.z});
+    for (Vec3& v : log_) v -= offset;
     for (std::uint32_t s = 0; s < slots_.size(); ++s) {
         Slot& slot = slots_[s];
         if (slot.entity.is_null()) continue;
@@ -661,7 +688,9 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                 slot.mirrored = mirrored;
                 layoutDirty_ = true;
             }
+            if (slot.casts) log_box(slot.lo, slot.hi);
             place(slot, model);
+            if (slot.casts) log_box(slot.lo, slot.hi);
             if (!slot.changed) {
                 slot.changed = true;
                 changed_.push_back(s);
@@ -774,6 +803,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
                        std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
                                     [](const SubMesh& part) { return part.windVb.id != 0; });
     v.live = true;
+    v.serial = ++variantSerial_;
     v.hash = h;
     v.mr = std::make_unique<MeshRenderer>(mr);
     v.tex = sm.tex;
@@ -874,6 +904,10 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         Slot& slot = slots_[s];
         const Vec3 lo = slot.lo, hi = slot.hi;
         const bool cast = slot.casts, received = slot.receives;
+        // Another mesh or material, another place, another winding: its shadow is another one.
+        const bool reshaped = !kept || slot.variantSerial != variants_[variant].serial || slot.mirrored != mirrored ||
+                              std::memcmp(sm.model.m, slot.model.m, sizeof(sm.model.m)) != 0;
+        slot.variantSerial = variants_[variant].serial;
         slot.variant = variant;
         slot.seen = build_;
         slot.lifted = false;
@@ -888,6 +922,10 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         if (std::memcmp(&lo, &slot.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &slot.hi, sizeof(hi)) != 0 ||
             cast != slot.casts || received != slot.receives)
             boxesDirty_ = true;
+        if (reshaped || cast != slot.casts) {
+            if (cast) log_box(lo, hi);  // false for a new record
+            if (slot.casts) log_box(slot.lo, slot.hi);
+        }
         ++variants_[variant].users[mirrored ? 1 : 0];
         touch(s);
         ++rayStructure_;
@@ -1039,16 +1077,18 @@ bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& vie
         return std::sqrt(m.m[row] * m.m[row] + m.m[4 + row] * m.m[4 + row] + m.m[8 + row] * m.m[8 + row]);
     };
     ClusterCutCamera& cut = job.cutCamera;
-    cut.eye = camera.position;
-    cut.perspective = camera.perspective;
-    cut.depthZeroToOne = camera.depthZeroToOne;
-    cut.pixelsPerUnit = length(views[0].viewProj, 1) * camera.viewHeight * 0.5f;
-    cut.nearDistance = std::max(camera.nearPlane, 1.0e-4f);
-    cut.pixelError = pixelError_;
+    if (!job.pages) {  // a page job has its camera's
+        cut.eye = camera.position;
+        cut.perspective = camera.perspective;
+        cut.depthZeroToOne = camera.depthZeroToOne;
+        cut.pixelsPerUnit = length(views[0].viewProj, 1) * camera.viewHeight * 0.5f;
+        cut.nearDistance = std::max(camera.nearPlane, 1.0e-4f);
+        cut.pixelError = pixelError_;
+    }
     const std::uint32_t culled = std::uint32_t(views.size());
     const auto add = [&](std::uint32_t view) {
         const GpuCullView& of = views[view < culled ? view : 0];
-        const bool shadow = view > 0 && view < culled;
+        const bool shadow = job.pages || (view > 0 && view < culled);
         const bool late = job.occlusion && view == late_view(job);
         for (std::size_t i = 0; i < buckets_.size(); ++i) {
             const Bucket& b = buckets_[i];
@@ -1307,7 +1347,12 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     }
     job->used = frameSerial;
     job->whole = later != nullptr;
+    job->z01 = camera.depthZeroToOne;
     if (!g.pending.empty() && g.pending.front().frameSerial != frameSerial) g.pending.clear();
+    // What the cuts of this camera's shadow pages want, gathered in earlier frames.
+    for (const auto& j : g.jobs)
+        if (j->pages && j->passes.wants_due() && j->name == jobName + "/pages")
+            j->passes.later_wants(gpu, cluster_wants(), canReadClusters_);
 
     // The counts of an earlier frame, when its read-back is in.
     std::vector<std::uint8_t> bytes;
@@ -1385,22 +1430,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
         out.base[1] = v * argRows_;
         out.base[2] = (v == 0 ? 1u : 0u) | (camera.depthZeroToOne ? 2u : 0u);
     }
-    if (job->layout != layoutVersion_ || job->zeroViews != viewCount || job->zero.size() != argWords) {
-        job->zero.assign(argWords, 0);
-        for (std::size_t i = 0; i < buckets_.size(); ++i) {
-            const Bucket& b = buckets_[i];
-            if (!b.parts) continue;
-            const MeshAsset& mesh = *variants_[i / 8].mesh[i % 4];
-            for (std::uint32_t p = 0; p < b.parts; ++p)
-                for (std::uint32_t v = 0; v < viewCount; ++v) {
-                    std::uint32_t* a = &job->zero[std::size_t(v * argRows_ + b.firstArg + p) * 5];
-                    a[0] = std::uint32_t(mesh.parts[p].indexCount);
-                    a[2] = std::uint32_t(mesh.parts[p].ibOffset / 4);
-                }
-        }
-        job->zeroViews = viewCount;
-    }
-    job->layout = layoutVersion_;
+    zero_args(*job, viewCount, argWords);
     job->viewCount = viewCount;
     job->rowsPerView = rows_;
     job->argsPerView = argRows_;
@@ -1468,44 +1498,59 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
 // Which views of `job` can see each bucket (a capture looks one way, and a shadow view covers a part of it): a view that
 // cannot is not drawn at all, so that hundreds of capture faces a frame do not each draw every bucket in every view. A
 // bucket with levels of detail, and a view past the 64th, are always drawn.
-void GpuScene::find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne) {
-    if (unionsVersion_ != contentVersion_ || unions_.size() != variants_.size() * 2) {
-        unionsVersion_ = contentVersion_;
-        unions_.assign(variants_.size() * 2, {Vec3{1e30f, 1e30f, 1e30f}, Vec3{-1e30f, -1e30f, -1e30f}});
-        for (const Slot& s : slots_) {
-            if (s.entity.is_null()) continue;
-            auto& [lo, hi] = unions_[std::size_t(s.variant) * 2 + (s.mirrored ? 1 : 0)];
-            lo = min(lo, s.lo);
-            hi = max(hi, s.hi);
-        }
+void GpuScene::update_unions() {
+    if (unionsVersion_ == contentVersion_ && unions_.size() == variants_.size() * 2) return;
+    unionsVersion_ = contentVersion_;
+    unions_.assign(variants_.size() * 2, {Vec3{1e30f, 1e30f, 1e30f}, Vec3{-1e30f, -1e30f, -1e30f}});
+    for (const Slot& s : slots_) {
+        if (s.entity.is_null()) continue;
+        auto& [lo, hi] = unions_[std::size_t(s.variant) * 2 + (s.mirrored ? 1 : 0)];
+        lo = min(lo, s.lo);
+        hi = max(hi, s.hi);
     }
+}
+
+bool GpuScene::in_view(const std::pair<Vec3, Vec3>& box, const GpuCullView& view, bool depthZeroToOne) const {
+    const auto& [lo, hi] = box;
+    if (view.sphere.w >= 0.0f) {
+        const Vec3 centre{view.sphere.x, view.sphere.y, view.sphere.z};
+        if (!(length(max(lo, min(hi, centre)) - centre) <= view.sphere.w)) return false;
+    }
+    unsigned outside = 63u;
+    for (int c = 0; c < 8 && outside; ++c) {
+        const Vec4 p = view.viewProj * Vec4{(c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z, 1.0f};
+        unsigned bits = 0u;
+        if (p.x < -p.w) bits |= 1u;
+        if (p.x > p.w) bits |= 2u;
+        if (p.y < -p.w) bits |= 4u;
+        if (p.y > p.w) bits |= 8u;
+        if (p.z < (depthZeroToOne ? 0.0f : -p.w)) bits |= 16u;
+        if (p.z > p.w) bits |= 32u;
+        outside &= bits;
+    }
+    return outside == 0u;
+}
+
+bool GpuScene::page_reaches(std::uint32_t batchGpu, const GpuCullView& view, bool depthZeroToOne) {
+    update_unions();
+    const auto reaches = [&](std::size_t i) {
+        return in_view(unions_[(i / 8) * 2 + (i / 4) % 2], view, depthZeroToOne);
+    };
+    if (batchGpu) return reaches(batchGpu - 1);
+    for (std::size_t i = 0; i < buckets_.size(); ++i)
+        if (buckets_[i].parts && variants_[i / 8].mr->castShadows && reaches(i)) return true;
+    return false;
+}
+
+void GpuScene::find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne) {
+    update_unions();
     job.seen.assign(buckets_.size(), ~0ull);
     for (std::size_t i = 0; i < buckets_.size(); ++i) {
         const Bucket& b = buckets_[i];
         if (!b.parts || variants_[i / 8].levels > 1) continue;
-        const auto& [lo, hi] = unions_[(i / 8) * 2 + (i / 4) % 2];
-        for (std::size_t k = 0; k < views.size() && k < 64; ++k) {
-            const GpuCullView& view = views[k];
-            bool sphere = true;
-            if (view.sphere.w >= 0.0f) {
-                const Vec3 centre{view.sphere.x, view.sphere.y, view.sphere.z};
-                sphere = length(max(lo, min(hi, centre)) - centre) <= view.sphere.w;
-            }
-            unsigned outside = sphere ? 63u : 0u;
-            for (int c = 0; c < 8 && outside; ++c) {
-                const Vec4 p =
-                    view.viewProj * Vec4{(c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z, 1.0f};
-                unsigned bits = 0u;
-                if (p.x < -p.w) bits |= 1u;
-                if (p.x > p.w) bits |= 2u;
-                if (p.y < -p.w) bits |= 4u;
-                if (p.y > p.w) bits |= 8u;
-                if (p.z < (depthZeroToOne ? 0.0f : -p.w)) bits |= 16u;
-                if (p.z > p.w) bits |= 32u;
-                outside &= bits;
-            }
-            if (!sphere || outside != 0u) job.seen[i] &= ~(1ull << k);
-        }
+        const auto& box = unions_[(i / 8) * 2 + (i / 4) % 2];
+        for (std::size_t k = 0; k < views.size() && k < 64; ++k)
+            if (!in_view(box, views[k], depthZeroToOne)) job.seen[i] &= ~(1ull << k);
     }
 }
 
@@ -1532,7 +1577,7 @@ void GpuScene::run_later(Gpu& gpu, std::size_t ticket) {
     gpu.commands().copy_buffer_to_buffer(c);
     gpu.note_work();
     p.job->params = p.params;
-    run_kernel(gpu, *p.job);
+    run_kernel(gpu, *p.job, *p.job);
 }
 
 // Writes the views and the zeroed arguments of the pending captures from `first` on into one staging buffer.
@@ -1563,6 +1608,157 @@ bool GpuScene::stage_pending(Gpu& gpu, std::size_t first) {
     return true;
 }
 
+// job.zero: the draw arguments of `viewCount` views with every instanceCount at 0.
+void GpuScene::zero_args(Job& job, std::uint32_t viewCount, std::size_t argWords) {
+    if (job.layout == layoutVersion_ && job.zeroViews == viewCount && job.zero.size() == argWords) return;
+    job.zero.assign(argWords, 0);
+    for (std::size_t i = 0; i < buckets_.size(); ++i) {
+        const Bucket& b = buckets_[i];
+        if (!b.parts) continue;
+        const MeshAsset& mesh = *variants_[i / 8].mesh[i % 4];
+        for (std::uint32_t p = 0; p < b.parts; ++p)
+            for (std::uint32_t v = 0; v < viewCount; ++v) {
+                std::uint32_t* a = &job.zero[std::size_t(v * argRows_ + b.firstArg + p) * 5];
+                a[0] = std::uint32_t(mesh.parts[p].indexCount);
+                a[2] = std::uint32_t(mesh.parts[p].ibOffset / 4);
+            }
+    }
+    job.zeroViews = viewCount;
+}
+
+std::size_t GpuScene::page_batch() const {
+    constexpr std::size_t kBytes = 48u << 20, kMost = 32;  // of the rows of a batch, and of its views
+    std::size_t batch = std::clamp<std::size_t>(kBytes / std::max<std::size_t>(std::size_t(rows_) * kRowBytes, 1), 1,
+                                                kMost);
+    // A page is cached: the lists of the cuts of a batch must not be cut short, so the views of one batch are no more
+    // than the lists hold whole.
+    std::uint64_t entries = 0;  // of one view
+    for (std::size_t i = 0; clustered_ && i < buckets_.size(); i += 4) {
+        const Bucket& b = buckets_[i];
+        const Variant& v = variants_[i / 8];
+        if (!b.parts || !v.clusters || !v.mr->castShadows) continue;
+        std::uint64_t leaves = 1;
+        for (const ClusterPart& p : v.clusters->parts) leaves = std::max<std::uint64_t>(leaves, p.leafClusters);
+        entries += std::min<std::uint64_t>(leaves * b.capacity, kClusterListCap) * v.clusters->parts.size();
+    }
+    if (entries) batch = std::clamp<std::size_t>(std::size_t(kClusterListEntries / entries), 1, batch);
+    return batch;
+}
+
+GpuScene::Job* GpuScene::stage_pages(Gpu& gpu, const Job& of, const std::vector<GpuCullView>& views,
+                                     std::uint64_t frameSerial) {
+    Gpu_& g = *buffers_;
+    const std::size_t batch = page_batch();
+    if (!live_ || !rows_ || views.empty() || views.size() % batch != 0 || g.failed) return nullptr;
+    gpu::Device& device = *g.device;
+    const std::string name = of.name + "/pages";
+    Job* job = nullptr;
+    for (auto& j : g.jobs)
+        if (j->name == name) job = j.get();
+    if (!job) {
+        job = g.jobs.emplace_back(std::make_unique<Job>()).get();
+        job->name = name;
+        job->passes.set_wants_later();
+    }
+    job->used = frameSerial;
+    job->pages = true;
+    const std::uint32_t viewCount = std::uint32_t(batch);
+    const std::size_t argWords = std::size_t(argRows_) * 5 * viewCount + 2;
+    gpu::BufferUsage rowUsage{};
+    rowUsage.storageBuffer = true;
+    rowUsage.vertexBuffer = true;
+    gpu::BufferUsage argUsage{};
+    argUsage.storageBuffer = true;
+    argUsage.indirect = true;
+    argUsage.copyDst = true;
+    argUsage.copySrc = true;
+    gpu::BufferUsage viewUsage{};
+    viewUsage.storageBuffer = true;
+    viewUsage.copyDst = true;
+    gpu::BufferUsage plain{};
+    plain.storageBuffer = true;
+    bool failed = false;
+    job->rows.fit(device, std::size_t(rows_) * viewCount * kRowBytes, rowUsage, "gpu-scene-page-rows", failed, true);
+    job->prevs.fit(device, kPrevBytes, rowUsage, "gpu-scene-page-prevs", failed, true);  // no page has previous models
+    job->args.fit(device, argWords * 4, argUsage, "gpu-scene-page-args", failed);
+    job->views.fit(device, viewCount * sizeof(GpuView), viewUsage, "gpu-scene-page-views", failed);
+    job->pyramid.fit(device, 16, plain, "gpu-scene-page-pyramid", failed, true);
+    if (failed) {
+        give_up();
+        return nullptr;
+    }
+    zero_args(*job, viewCount, argWords);
+    job->layout = layoutVersion_;
+    job->viewCount = viewCount;
+    job->rowsPerView = rows_;
+    job->argsPerView = argRows_;
+    job->occlusion = false;
+    job->levels = 0;
+    job->depthW = job->depthH = 0;
+    job->cutCamera = of.cutCamera;
+
+    // The views of every batch and the zeroed arguments, in one buffer: it takes no write once it was copied from.
+    std::vector<GpuView> items(views.size());
+    for (std::size_t v = 0; v < views.size(); ++v) {
+        GpuView& out = items[v];
+        std::memcpy(out.c, views[v].viewProj.m, sizeof(out.c));
+        std::memcpy(out.sphere, &views[v].sphere, sizeof(out.sphere));
+        out.base[0] = std::uint32_t(v % batch) * rows_;
+        out.base[1] = std::uint32_t(v % batch) * argRows_;
+        out.base[2] = of.z01 ? 2u : 0u;
+    }
+    const std::size_t itemBytes = items.size() * sizeof(GpuView);
+    job->staged = g.stage(frameSerial, itemBytes + job->zero.size() * 4);
+    if (!job->staged.id) {
+        give_up();
+        return nullptr;
+    }
+    job->stagedZeroAt = itemBytes;
+    gpu.begin_transient_writes();
+    gpu::BufferWrite w;
+    w.buffer = job->staged;
+    w.data = gpu::Range{items.data(), itemBytes};
+    w.size = itemBytes;
+    gpu.commands().write_buffer(w);
+    w.data = gpu::Range{job->zero.data(), job->zero.size() * 4};
+    w.size = w.data.size;
+    w.dstOffset = itemBytes;
+    gpu.commands().write_buffer(w);
+
+    job->params = of.params;
+    job->params.counts[1] = int(viewCount);
+    job->params.counts[2] = 0;
+    job->params.counts[3] = int(argWords - 2);
+    job->params.occlusion[0] = job->params.occlusion[1] = job->params.occlusion[2] = 0;
+    job->params.pyramid[0] = job->params.pyramid[1] = job->params.pyramid[2] = 0;
+    job->params.pyramid[3] = int(rows_);
+    job->params.depth_size[0] = job->params.depth_size[1] = 0.0f;
+    return job;
+}
+
+void GpuScene::cull_pages(Gpu& gpu, Job& pages, const Job& of, const std::vector<GpuCullView>& views, std::size_t first,
+                          std::uint64_t frameSerial) {
+    gpu::BufferCopy c;
+    c.src = pages.staged;
+    c.srcOffset = first * sizeof(GpuView);
+    c.dst = pages.views.buffer;
+    c.size = std::size_t(pages.viewCount) * sizeof(GpuView);
+    gpu.commands().copy_buffer_to_buffer(c);
+    c.srcOffset = pages.stagedZeroAt;
+    c.dst = pages.args.buffer;
+    c.size = pages.zero.size() * 4;
+    gpu.commands().copy_buffer_to_buffer(c);
+    gpu.note_work();
+    const std::vector<GpuCullView> batch(views.begin() + std::ptrdiff_t(first),
+                                         views.begin() + std::ptrdiff_t(first + pages.viewCount));
+    if (!plan_cuts(gpu, pages, batch, GpuCullCamera{}, frameSerial)) {
+        pages.cuts.clear();  // their clustered buckets are drawn whole (slice)
+        pages.firstCuts = 0;
+    }
+    run_kernel(gpu, pages, of);
+    run_cuts(gpu, pages, 0, pages.cuts.size());
+}
+
 // Zeroes the draw arguments and runs the culling kernel for the first phase (or the only one).
 bool GpuScene::dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
@@ -1570,11 +1766,11 @@ bool GpuScene::dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
         give_up();
         return false;
     }
-    run_kernel(gpu, job);
+    run_kernel(gpu, job, job);
     return true;
 }
 
-void GpuScene::run_kernel(Gpu& gpu, Job& job) {
+void GpuScene::run_kernel(Gpu& gpu, Job& job, const Job& stateOf) {
     Gpu_& g = *buffers_;
     gpu::CommandList& cl = gpu.commands();
     cl.begin_compute_pass("gpu-cull");
@@ -1587,7 +1783,7 @@ void GpuScene::run_kernel(Gpu& gpu, Job& job) {
     b.views[VIEW_gpu_cull_gc_rows_buf] = job.rows.view;
     b.views[VIEW_gpu_cull_gc_prevs_buf] = job.prevs.view;
     b.views[VIEW_gpu_cull_gc_args_buf] = job.args.view;
-    b.views[VIEW_gpu_cull_gc_state_buf] = job.state.view;
+    b.views[VIEW_gpu_cull_gc_state_buf] = stateOf.state.view;  // the levels of the records (a page job: its camera's)
     cl.set_bindings(b);
     cl.set_uniforms(UB_gpu_cull_gpu_cull_params, gpu::Range{&job.params, sizeof(job.params)});
     cl.dispatch(int((std::size_t(job.params.counts[0]) + 63) / 64), 1, 1);
@@ -1644,7 +1840,7 @@ void GpuScene::occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp) {
     }
     cl.end_pass();
     job.params.occlusion[0] = 2;
-    run_kernel(gpu, job);
+    run_kernel(gpu, job, job);
     read_counts(job);
     run_cuts(gpu, job, job.firstCuts, job.cuts.size());
     read_cuts(gpu, job, main_view(job));
@@ -1881,6 +2077,93 @@ static std::uint64_t next_list_version() {
     return serial.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
+std::uint32_t GpuScene::level_of(const Variant& v, const Mat4& model, const GpuRayLens& lens, std::uint32_t before) {
+    const bool bySize = v.mr->lodMode == LodMode::ScreenSize;
+    const float dist = length(model.translation() - lens.position) * lens.lodDistanceScale;
+    float screen = 0.0f;
+    if (bySize) {
+        const float scale = std::max({length(Vec3{model.m[0], model.m[1], model.m[2]}),
+                                      length(Vec3{model.m[4], model.m[5], model.m[6]}),
+                                      length(Vec3{model.m[8], model.m[9], model.m[10]})});
+        screen = lod_screen_size(length(v.mesh[0]->bmax - v.mesh[0]->bmin) * scale, dist, lens.view);
+    }
+    const auto pick = [&](float d, float size) {
+        std::uint32_t at = 0;
+        float best = bySize ? 3.0e38f : -1.0f;
+        for (std::uint32_t k = 1; k < v.levels; ++k) {
+            const float t = v.threshold[k];
+            if (bySize ? size < t && t <= best : t <= d && t >= best) {
+                best = t;
+                at = k;
+            }
+        }
+        return at;
+    };
+    return std::max(pick(dist, screen), std::min(before, pick(dist * 1.05f, screen * 0.95f)));
+}
+
+bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alphaToCoverage, std::vector<Vec3>& boxes) {
+    logAsked_ = build_;
+    const std::uint64_t end = logBase_ + log_.size() / 2;
+    const bool all = sync.started && (sync.cursor < logBase_ || sync.cursor > end ||
+                                      sync.alphaToCoverage != alphaToCoverage || sync.pixelError != pixelError_);
+    const bool fresh = !sync.started || all;  // nothing of `sync` says what the pages hold
+    if (fresh) {
+        sync.levels.clear();
+        sync.models.clear();
+    } else {
+        boxes.insert(boxes.end(), log_.begin() + std::ptrdiff_t((sync.cursor - logBase_) * 2), log_.end());
+    }
+    // What the log does not say: the clusters the shadows are drawn from, and the levels the camera picks.
+    std::vector<char> arrived(variants_.size(), 0);
+    bool any = false, pickable = false;
+    sync.models.resize(variants_.size());
+    for (std::size_t i = 0; i < variants_.size(); ++i) {
+        const Variant& v = variants_[i];
+        GpuPageSync::Model now{};
+        if (v.live) now = {v.serial, v.clusters ? v.clusters->serial : 0, v.clusters ? v.clusters->loads : 0};
+        GpuPageSync::Model& was = sync.models[i];
+        if (!fresh && was.variant == now.variant && (was.serial != now.serial || was.loads != now.loads))
+            arrived[i] = 1, any = true;
+        was = now;
+        pickable = pickable || (v.live && v.levels > 1 && !v.clusters);
+    }
+    const bool lensMoved =
+        lens.position.x != sync.lens.position.x || lens.position.y != sync.lens.position.y ||
+        lens.position.z != sync.lens.position.z || lens.lodDistanceScale != sync.lens.lodDistanceScale ||
+        lens.view.perspective != sync.lens.view.perspective || lens.view.fovY != sync.lens.view.fovY ||
+        lens.view.halfHeight != sync.lens.view.halfHeight;
+    const bool pick = pickable && (fresh || lensMoved || sync.content != rayContent_);
+    if (pick || any) {
+        sync.levels.resize(slots_.size());
+        for (std::size_t s = 0; s < slots_.size(); ++s) {
+            const Slot& slot = slots_[s];
+            if (slot.entity.is_null()) continue;
+            const Variant& v = variants_[slot.variant];
+            bool changed = arrived[slot.variant] != 0;
+            if (pick) {
+                GpuPageSync::Level& was = sync.levels[s];
+                const bool same = was.generation == slot.generation;
+                const std::uint32_t level =
+                    v.levels > 1 && !v.clusters ? level_of(v, slot.model, lens, same ? was.level : 0u) : 0u;
+                changed = changed || (!fresh && same && level != was.level);
+                was = {slot.generation, std::uint8_t(level)};
+            }
+            if (changed && slot.casts) {
+                boxes.push_back(slot.lo);
+                boxes.push_back(slot.hi);
+            }
+        }
+    }
+    sync.started = true;
+    sync.cursor = end;
+    sync.content = rayContent_;
+    sync.lens = lens;
+    sync.alphaToCoverage = alphaToCoverage;
+    sync.pixelError = pixelError_;
+    return !all;
+}
+
 const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
     static_assert(GpuRayScene::kRayLevels == kLevels);
     if (!rayList_) rayList_ = std::make_unique<GpuRayScene>();
@@ -1929,32 +2212,10 @@ const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
         ++rayWalked_;
         const Variant& v = variants_[slot.variant];
         std::uint32_t level = 0;
-        // The level the culling kernel draws (gpu_cull.glsl, gc_pick and its hysteresis): clusters win over `lods`.
+        // Clusters win over `lods`.
         if (lens && v.levels > 1 && !v.clusters) {
             rayLods_ = true;
-            const bool bySize = v.mr->lodMode == LodMode::ScreenSize;
-            const float dist = length(slot.model.translation() - lens->position) * lens->lodDistanceScale;
-            float screen = 0.0f;
-            if (bySize) {
-                const float scale = std::max({length(Vec3{slot.model.m[0], slot.model.m[1], slot.model.m[2]}),
-                                              length(Vec3{slot.model.m[4], slot.model.m[5], slot.model.m[6]}),
-                                              length(Vec3{slot.model.m[8], slot.model.m[9], slot.model.m[10]})});
-                screen = lod_screen_size(length(v.mesh[0]->bmax - v.mesh[0]->bmin) * scale, dist, lens->view);
-            }
-            const auto pick = [&](float d, float size) {
-                std::uint32_t at = 0;
-                float best = bySize ? 3.0e38f : -1.0f;
-                for (std::uint32_t k = 1; k < v.levels; ++k) {
-                    const float t = v.threshold[k];
-                    if (bySize ? size < t && t <= best : t <= d && t >= best) {
-                        best = t;
-                        at = k;
-                    }
-                }
-                return at;
-            };
-            level = std::max(pick(dist, screen),
-                             std::min<std::uint32_t>(slot.rayLevel, pick(dist * 1.05f, screen * 0.95f)));
+            level = level_of(v, slot.model, *lens, slot.rayLevel);
         }
         levels = levels || level != slot.rayLevel;
         slot.rayLevel = std::uint8_t(level);

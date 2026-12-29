@@ -14,6 +14,7 @@
 
 #include "fa/core/math.h"
 #include "render_internal.h"
+#include "renderer_gpu_scene.h"
 #include "shadow_light_pages.h"
 #include "shadow_pages.h"
 
@@ -106,6 +107,7 @@ struct VsmView {
     bool sunTinted = false;   // M127.2: the sun's pages were last drawn without the casters of its coloured shadow
     std::vector<VsmViewLight> lights;
     std::vector<std::uint32_t> markLights, readLights;  // the number of the light of each slot of the marks
+    GpuPageSync gpuSync;                                // what its pages know of the GPU scene's records
 };
 
 // One instanced draw of the casters of a rectangle of pages: `count` matrices of the job from `first`.
@@ -247,9 +249,11 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& view, std::uint64_t f
 // while the pool has slots left, so they never raise the bias.
 void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span<const Vec3> boxes, float fogReach,
                    float fogPixel, bool pcss, float blend, std::uint64_t frame);
-// The casters of the job: dirties the pages under what changed and picks the rectangles this frame draws.
+// The casters of the job: dirties the pages under what changed and picks the rectangles this frame draws. The GPU
+// scene's records are not among the items: `gpuBoxes` are the boxes (pairs, as the items') of those whose pages are old,
+// and `gpuAll` that every page of this camera is.
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
-                 bool alphaToCoverage, std::uint64_t frame);
+                 bool alphaToCoverage, const std::vector<Vec3>& gpuBoxes, bool gpuAll, std::uint64_t frame);
 // Whether a caster is drawn into one of the job's rectangles.
 bool vsm_caster_drawn(const VsmJob& job, const MeshItem& item);
 // The instanced draws of the rectangles and the copies that follow them.

@@ -769,6 +769,7 @@ bool ClusterStore::add_page(Entry& e, std::uint32_t page, const std::vector<std:
     refresh_usable(e);
     ++loaded_[tick_ % kClusterStatsUpdates];
     ++totalLoads_;
+    if (e.model) ++e.model->loads;
     return true;
 }
 

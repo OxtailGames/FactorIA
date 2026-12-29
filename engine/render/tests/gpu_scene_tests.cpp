@@ -1759,3 +1759,108 @@ TEST_CASE("gpu scene: a still frame reads no record for the rays, and a change i
         CHECK(diff_images(pictures[1].front(), pictures[1].back(), 0.0f).maxError > 0.05);
     }
 }
+
+namespace {
+
+// Draws until every shadow page the camera asks for is drawn.
+Image paged(Gfx& g, World& w, bool driven) {
+    g.renderer.set_gpu_driven(driven);
+    frames(g, w);
+    for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
+    return g.draw(w);
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the pages of what changed") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    write_sheet();
+    World w;
+    const Entity cam = make(w, "cam", {0, 6, 12});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-28, 0, 0};
+    w.settings().ambientLight = Color{0.15f, 0.15f, 0.18f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-45, -35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    const Entity lamp = make(w, "lamp", {-3, 2.5f, 1});
+    auto& point = w.add<Light>(lamp);
+    point.type = LightType::Point;
+    point.range = 7;
+    point.intensity = 2;
+    point.castShadows = true;
+    add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 40.0f);
+    std::vector<Entity> cubes;
+    for (int i = 0; i < 15; ++i)
+        cubes.push_back(add_mesh(w, i % 4 ? "cube" : "capsule",
+                                 {float(i % 5) * 3.0f - 6.0f, 0.3f, -float(i / 5) * 3.5f}, Color::hex(0xd0a060), 0.9f));
+    add_mesh(w, kSheet, {1.5f, 0.8f, 2.0f}, Color::white(), 1.4f);
+    w.get<Transform>(cubes[1])->scale.x = -0.9f;  // mirrored
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+
+    const Image cpu = paged(g, w, false);
+    const Image driven = paged(g, w, true);
+    REQUIRE(g.renderer.stats().gpuInstances > 0);
+    REQUIRE(g.renderer.stats().shadowPagesResident > 0);
+    {
+        INFO("first");
+        check_same(cpu, driven);
+    }
+
+    // A still camera and still casters draw no page.
+    for (int i = 0; i < 3; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
+
+    // The pages kept are those of the scene as it is: the same picture as with every page drawn anew.
+    Image before = driven;
+    const auto changed = [&](const char* what, const std::function<void()>& change, bool some = true) {
+        CAPTURE(what);
+        change();
+        g.render(w);
+        const int drawn = g.renderer.stats().shadowPagesDrawn;
+        CHECK(drawn > 0);
+        if (some) CHECK(drawn < g.renderer.stats().shadowPagesResident);
+        const Image kept = paged(g, w, true);
+        CHECK(diff_images(before, kept, 0.0f).maxError > 0.0);
+        w.bump_scene_generation();
+        before = paged(g, w, true);
+        check_same(before, kept);
+    };
+    changed("moved", [&] { w.get<Transform>(cubes[7])->position.x += 1.3f; });
+    changed("hidden", [&] { w.set_active(cubes[12], false); });
+    changed("shown", [&] { w.set_active(cubes[12], true); });
+    changed("another mesh", [&] { w.get<MeshRenderer>(cubes[6])->mesh = "sphere"; });
+    changed("casts no more", [&] { w.get<MeshRenderer>(cubes[2])->castShadows = false; });
+    changed("casts again", [&] { w.get<MeshRenderer>(cubes[2])->castShadows = true; });
+    changed("destroyed", [&] { w.destroy(cubes[11]); });
+    changed("a level of detail", [&] {
+        w.get<MeshRenderer>(cubes[3])->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])");
+    });
+    changed("the sun turns", [&] { w.get<Transform>(sun)->rotation = {-55, 40, 0}; }, false);
+    {
+        INFO("after all the changes");
+        check_same(paged(g, w, false), paged(g, w, true));
+    }
+
+    // The camera moving away changes the level a record is drawn at, and its pages follow: what is kept through the move
+    // is what the CPU path keeps through the same one.
+    w.get<MeshRenderer>(cubes[3])->lods = Json::parse(R"([{"mesh":"sphere","distance":14.5}])");
+    std::vector<Image> away;
+    for (const bool driven2 : {false, true}) {
+        w.get<Transform>(cam)->position.z = 12.0f;
+        w.bump_scene_generation();
+        paged(g, w, driven2);
+        w.get<Transform>(cam)->position.z = 16.0f;
+        away.push_back(paged(g, w, driven2));
+    }
+    check_same(away[0], away[1]);
+}

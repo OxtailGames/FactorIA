@@ -3070,8 +3070,6 @@ void Renderer::Impl::render(World& world, float dt) {
             off = "stereo";
         else if (debugView != DebugView::None && !is_cluster_view(debugView))
             off = "render debug view";
-        else if (world.settings().shadowMethod == ShadowMethod::Virtual)
-            off = "virtual shadow maps";
         else if (masked)
             off = "a camera with a tag mask or a studio camera";
         if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";

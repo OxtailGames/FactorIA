@@ -123,6 +123,26 @@ struct GpuRayLens {
     LodView view;
 };
 
+// What one camera's cached shadow pages (virtual shadow maps) know of the records, between two page_changes.
+struct GpuPageSync {
+    bool started = false;
+    std::uint64_t cursor = 0;   // in the log of the boxes that changed
+    std::uint64_t content = 0;  // of the records when their levels were last picked
+    GpuRayLens lens;            // ... and from where
+    bool alphaToCoverage = false;
+    float pixelError = 0;
+    struct Level {
+        std::uint32_t generation = 0;
+        std::uint8_t level = 0;
+    };
+    std::vector<Level> levels;  // by record: the level its shadow is drawn at
+    struct Model {
+        std::uint32_t variant = 0;
+        std::uint64_t serial = 0, loads = 0;
+    };
+    std::vector<Model> models;  // by variant: the clusters its shadow is drawn from
+};
+
 // What the vertex stage of a draw of mesh clusters reads (mesh_cluster.glsl); it has no vertex buffers.
 struct GpuClusterDraw {
     gpu::View data{}, list{}, rows{}, ctrl{}, prevs{};  // data.id 0: this part draws nothing
@@ -235,6 +255,24 @@ public:
     // The reflection probes of an entity's record (none without a record): what a mesh of the CPU path would hold.
     ProbePick record_probes(Entity e) const;
 
+    // ---- cached shadow pages (virtual shadow maps) ----
+    // Appends to `boxes` (pairs of minimum and maximum) where the shadows of the records changed since `sync` last asked:
+    // records that came, went, moved or changed, that took another level of detail from `lens`, or whose mesh clusters
+    // arrived or changed. False: more than is kept, every page has to be drawn again.
+    bool page_changes(GpuPageSync& sync, const GpuRayLens& lens, bool alphaToCoverage, std::vector<Vec3>& boxes);
+    // Whether a record of the bucket of MeshBatch::gpu = `batchGpu` can be in `view`.
+    // `batchGpu` 0: any bucket that casts.
+    bool page_reaches(std::uint32_t batchGpu, const GpuCullView& view, bool depthZeroToOne);
+    // Rectangles of pages that one dispatch lists (the rows of each are as many as the camera's).
+    std::size_t page_batch() const;
+    // The lists of the rectangles of pages of the camera of `of`, made by its cull() of this frame: `views`, one a
+    // rectangle, in batches of page_batch() (the caller pads the last one of each run). Uploads them; cull_pages(first)
+    // then dispatches the batch that begins at view `first`. In a pass of the frame's graph, outside render passes. Null
+    // when a buffer cannot be made.
+    Job* stage_pages(Gpu& gpu, const Job& of, const std::vector<GpuCullView>& views, std::uint64_t frameSerial);
+    void cull_pages(Gpu& gpu, Job& pages, const Job& of, const std::vector<GpuCullView>& views, std::size_t first,
+                    std::uint64_t frameSerial);
+
     // ---- called by a camera's job ----
     // Writes the changed records (once a frame) and dispatches the culling for `views`; null when there is nothing to
     // draw or a buffer cannot be made.
@@ -281,6 +319,7 @@ private:
         std::string meshName[kLevels];
         float threshold[kLevels]{};
         std::uint32_t levels = 1;
+        std::uint32_t serial = 0;  // of this content: its place in variants_ is used again
         TextureAsset* tex = nullptr;
         TextureAsset* normalTex = nullptr;
         MaterialAsset* material = nullptr;
@@ -299,6 +338,7 @@ private:
         Entity entity;                     // null: free
         const MeshRenderer* mr = nullptr;  // of this build
         std::uint32_t variant = 0;
+        std::uint32_t variantSerial = 0;  // Variant::serial
         std::uint32_t generation = 0;
         std::uint8_t rayLevel = 0;  // of ray_records, for its hysteresis
         std::uint64_t seen = 0;
@@ -325,6 +365,13 @@ private:
     // Asks for what the cuts of `job` wrote and takes what an earlier frame's did.
     void read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView);
     void place(Slot& slot, const Mat4& model);
+    // The level the culling kernel draws (gpu_cull.glsl, gc_pick and its hysteresis); `before`: the one it drew.
+    static std::uint32_t level_of(const Variant& v, const Mat4& model, const GpuRayLens& lens, std::uint32_t before);
+    void log_box(const Vec3& lo, const Vec3& hi);  // where a shadow changed
+    void forget_log();                             // every reader draws everything anew
+    void update_unions();
+    bool in_view(const std::pair<Vec3, Vec3>& box, const GpuCullView& view, bool depthZeroToOne) const;
+    void zero_args(Job& job, std::uint32_t viewCount, std::size_t argWords);
     std::uint32_t variant_for(const SceneMesh& sm);
     GpuStay stays(const World& world, const SceneMesh& sm);
     bool paged(const TextureAsset* texture);  // a virtual texture
@@ -333,7 +380,7 @@ private:
     void give_up();  // a buffer failed: warns once
     bool upload(Gpu& gpu, std::uint64_t frameSerial);
     bool dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial);
-    void run_kernel(Gpu& gpu, Job& job);
+    void run_kernel(Gpu& gpu, Job& job, const Job& stateOf);
     void forget(Gpu& gpu);  // reset() but for the clusters' models
     void refresh_clusters(Gpu& gpu);
     bool clusters_able(Gpu& gpu);
@@ -375,6 +422,10 @@ private:
     bool clustered_ = false;          // some variant is drawn as clusters
     std::uint64_t clusterFrame_ = 0;  // the frame of the last build with clusters: of the staging buffers of a capture
     std::uint64_t contentVersion_ = 0;  // of the instance records on the GPU: what the cuts are made from
+    std::vector<Vec3> log_;             // pairs: the boxes where shadows changed (page_changes)
+    std::uint64_t logBase_ = 1;         // the boxes that left the front of log_
+    std::uint64_t logAsked_ = 0;        // the build of the last page_changes
+    std::uint32_t variantSerial_ = 0;
     bool clusterReadBack_ = true, canReadClusters_ = false;
     ClusterPasses::WantSink cluster_wants();
     float pixelError_ = 1.0f;
