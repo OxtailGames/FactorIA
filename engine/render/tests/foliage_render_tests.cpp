@@ -623,6 +623,136 @@ TEST_CASE("wind: the shadow of a plant moves with it, in the shadow map's own pa
     CHECK(shadowChanged > 10);
 }
 
+// ---- M129.4c1d: the leaf cards of alphaMode "clip" sway with their trunk ----
+namespace {
+
+// The tree of write_wind_tree_gltf 8 m in front of the camera, on a floor that takes its shadow, with ambient occlusion on (so the
+// depth prepass runs).
+struct WindTreeScene {
+    World w;
+    Entity tree;
+    WindTreeScene(const std::string& path, Crown crown) {
+        write_wind_tree_gltf(path, crown);
+        const Entity cam = add_camera(w);
+        camera_post(w, cam).ssaoEnabled = true;
+        add_sun(w, false);
+        const Entity sun = w.find("sun");
+        w.get<Light>(sun)->castShadows = true;
+        w.get<Transform>(sun)->rotation = {-45, 90, 0};
+        tree = make(w, "tree", {0, 0, -8});
+        auto& m = w.add<MeshRenderer>(tree);
+        m.mesh = path;
+        m.color = Color{0.3f, 0.8f, 0.3f, 1};
+        m.windFrequency = 0.5f;
+        const Entity floor = make(w, "floor", {0, 0, -8});
+        w.get<Transform>(floor)->scale = {20, 0.1f, 20};
+        auto& fm = w.add<MeshRenderer>(floor);
+        fm.mesh = "cube";
+        fm.color = Color{0.8f, 0.8f, 0.8f, 1};
+    }
+};
+
+// Pixels of which some channel is more than `tolerance` apart.
+int apart(const Image& a, const Image& b, float tolerance = 0.03f) {
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            if (std::max({std::fabs(p.r - q.r), std::fabs(p.g - q.g), std::fabs(p.b - q.b)}) > tolerance) ++n;
+        }
+    return n;
+}
+
+// Pixels of the floor, away from the tree's columns, where only its shadow can change.
+int shadow_apart(const Image& a, const Image& b) {
+    int n = 0;
+    for (int y = 95; y < 175; ++y)
+        for (int x = 0; x < a.width; ++x)
+            if (std::abs(x - 160) >= 30 && std::fabs(a.pixel(x, y).r - b.pixel(x, y).r) > 0.02f) ++n;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("wind: the leaf cards of alphaMode clip sway with their trunk, as an opaque crown does, shadow included") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // An opaque crown is drawn by the engine's plant programs, which sway already: the clip programs have to give its picture.
+    WindTreeScene solid("assets/wind_tree_solid.gltf", Crown::Solid),
+        opaque("assets/wind_tree_opaque.gltf", Crown::Opaque);
+    const Image calm = g.render(solid.w);
+    const Image calmOpaque = g.render(opaque.w);
+    CHECK(apart(calm, calmOpaque) < 40);
+    for (World* w : {&solid.w, &opaque.w}) {
+        w->settings().wind = {15.0f, 0.0f, 0.0f};
+        w->advance_clock(0.43);
+    }
+    Image previous = calm;
+    for (int step = 0; step < 3; ++step) {
+        const Image windy = g.render(solid.w);
+        const Image want = g.render(opaque.w);
+        INFO("step " << step);
+        CHECK(apart(windy, want) < 40);  // crown, the join with the trunk, depth image and shadow
+        CHECK(apart(windy, previous) > 100);
+        previous = windy;
+        solid.w.advance_clock(0.3);
+        opaque.w.advance_clock(0.3);
+    }
+    const Image windy = g.render(solid.w);
+    const double tip = plant_column(windy, kTopRows[0], kTopRows[1]) - plant_column(calm, kTopRows[0], kTopRows[1]);
+    CHECK(tip > 4.0);
+    CHECK(shadow_apart(windy, calm) > 10);
+    // Virtual shadow pages: they are drawn by the same pass, and are drawn again as the crown moves.
+    if (!g.renderer.supports("virtualShadows")) return;
+    for (World* w : {&solid.w, &opaque.w}) w->settings().shadowMethod = ShadowMethod::Virtual;
+    previous = windy;
+    for (int step = 0; step < 3; ++step) {
+        solid.w.advance_clock(0.3);
+        opaque.w.advance_clock(0.3);
+        const Image paged = g.render(solid.w);
+        CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+        const Image want = g.render(opaque.w);
+        INFO("virtual, step " << step);
+        CHECK(apart(paged, want) < 40);
+        CHECK(shadow_apart(paged, previous) > 0);
+        previous = paged;
+    }
+}
+
+TEST_CASE(
+    "wind: cut leaf cards sway with their holes, vegetationQuality holds or moves them, a still scene is as it was") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    WindTreeScene cut("assets/wind_tree_cut.gltf", Crown::Cut), solid("assets/wind_tree_solid.gltf", Crown::Solid);
+    const Image calm = g.render(cut.w);
+    REQUIRE(apart(calm, g.render(solid.w)) > 100);  // the holes: the clip program is the one that draws the crown
+    // Still air, no sway of its own: the same bytes as where the wind programs are not used at all.
+    render::Gpu& gpu = *render::renderer_gpu(g.renderer);
+    gpu.set_wind_failed_for_test(true);
+    CHECK(g.render(cut.w).rgba == calm.rgba);
+    gpu.set_wind_failed_for_test(false);
+    cut.w.settings().wind = {15.0f, 0.0f, 0.0f};
+    cut.w.advance_clock(0.43);
+    const Image windy = g.render(cut.w);
+    CHECK(plant_column(windy, kTopRows[0], kTopRows[1]) - plant_column(calm, kTopRows[0], kTopRows[1]) > 4.0);
+    // With the wind programs rejected, the crown holds with the trunk.
+    gpu.set_wind_failed_for_test(true);
+    CHECK(g.render(cut.w).rgba == calm.rgba);
+    gpu.set_wind_failed_for_test(false);
+    set_vegetation(g, render::VegetationQuality::Off);
+    CHECK(g.render(cut.w).rgba == calm.rgba);
+    set_vegetation(g, render::VegetationQuality::Cheap);
+    const Image cheap = g.render(cut.w);
+    CHECK(apart(cheap, calm) > 0);
+    CHECK(apart(cheap, windy) > 0);
+    set_vegetation(g, render::VegetationQuality::Full);
+    g.renderer.set_quality(render::QualityLimits{});
+    // A sway of its own, with no scene wind.
+    cut.w.settings().wind = {0.0f, 0.0f, 0.0f};
+    cut.w.get<MeshRenderer>(cut.tree)->windStrength = 0.6f;
+    CHECK(apart(g.render(cut.w), calm) > 100);
+}
+
 namespace {
 
 // What gather() takes of `world` for a camera at the origin whose clip volume holds everything within a kilometre (so no instance is

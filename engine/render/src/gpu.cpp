@@ -1275,6 +1275,30 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
 }
 }  // namespace
 
+gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc d, const gpu::ShaderDesc& vertex) {
+    d.vertexFunc = vertex.vertexFunc;
+    std::copy(std::begin(vertex.attrs), std::end(vertex.attrs), std::begin(d.attrs));
+    const auto take = [](auto& into, const auto& from, const auto& stage_of) {
+        for (std::size_t i = 0; i < std::size(into); ++i) {
+            if (stage_of(into[i]) == gpu::ShaderStage::Vertex) into[i] = {};
+            if (stage_of(from[i]) == gpu::ShaderStage::Vertex) into[i] = from[i];
+        }
+    };
+    const auto stage = [](const auto& slot) { return slot.stage; };
+    take(d.uniformBlocks, vertex.uniformBlocks, stage);
+    take(d.views, vertex.views, [](const gpu::ShaderView& v) { return v.stage(); });
+    take(d.samplers, vertex.samplers, stage);
+    gpu::ShaderTextureSamplerPair pairs[gpu::kMaxTextureSamplerPairs]{};
+    std::size_t count = 0;
+    for (const gpu::ShaderDesc* from : {static_cast<const gpu::ShaderDesc*>(&d), &vertex}) {
+        const gpu::ShaderStage wanted = from == &vertex ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Fragment;
+        for (const gpu::ShaderTextureSamplerPair& pair : from->textureSamplerPairs)
+            if (pair.stage == wanted && count < std::size(pairs)) pairs[count++] = pair;
+    }
+    std::copy(std::begin(pairs), std::end(pairs), std::begin(d.textureSamplerPairs));
+    return d;
+}
+
 const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
                                             gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram)) {
     MaterialProgram& out = clusterPrograms_[int(which)];
@@ -1312,30 +1336,9 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
     }
     const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
     gpu::ShaderDesc d = vertex;
-    if (which != ClusterProgram::Debug && which != ClusterProgram::Vis && which != ClusterProgram::Resolve) {
-        // The fragment stage and its slots, with the vertex stage and its slots in place of the other program's.
-        d = fragmentOf ? gpu::generated_shader_desc(*device_, fragmentOf) : clipFragment(*device_, which);
-        d.vertexFunc = vertex.vertexFunc;
-        std::copy(std::begin(vertex.attrs), std::end(vertex.attrs), std::begin(d.attrs));
-        const auto take = [](auto& into, const auto& from, const auto& stage_of) {
-            for (std::size_t i = 0; i < std::size(into); ++i) {
-                if (stage_of(into[i]) == gpu::ShaderStage::Vertex) into[i] = {};
-                if (stage_of(from[i]) == gpu::ShaderStage::Vertex) into[i] = from[i];
-            }
-        };
-        const auto stage = [](const auto& slot) { return slot.stage; };
-        take(d.uniformBlocks, vertex.uniformBlocks, stage);
-        take(d.views, vertex.views, [](const gpu::ShaderView& v) { return v.stage(); });
-        take(d.samplers, vertex.samplers, stage);
-        gpu::ShaderTextureSamplerPair pairs[gpu::kMaxTextureSamplerPairs]{};
-        std::size_t count = 0;
-        for (const gpu::ShaderDesc* from : {static_cast<const gpu::ShaderDesc*>(&d), &vertex}) {
-            const gpu::ShaderStage wanted = from == &vertex ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Fragment;
-            for (const gpu::ShaderTextureSamplerPair& pair : from->textureSamplerPairs)
-                if (pair.stage == wanted && count < std::size(pairs)) pairs[count++] = pair;
-        }
-        std::copy(std::begin(pairs), std::end(pairs), std::begin(d.textureSamplerPairs));
-    }
+    if (which != ClusterProgram::Debug && which != ClusterProgram::Vis && which != ClusterProgram::Resolve)
+        d = with_vertex_stage(
+            fragmentOf ? gpu::generated_shader_desc(*device_, fragmentOf) : clipFragment(*device_, which), vertex);
     d.label = "mesh-cluster";
     // Through the shader cache: on Metal the same functions of the fragment stage stay calls as in the plain programs.
     const gpu::Shader shader = make_shader(*device_, d, "mesh-cluster");

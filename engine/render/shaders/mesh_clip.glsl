@@ -2,7 +2,8 @@
 // surface(), as mesh.glsl, compiled with FA_ALPHA_CLIP, so the colour, the shadow and the prepass programs all run the surface and cut the
 // fragments whose alpha is below alphaCutoff (the programs of every other mesh have no discard, so a tile-based GPU keeps its early depth
 // test for them). The renderer draws a part with these programs when its material is a standard one with alphaMode "clip" and the
-// MeshRenderer has no material of its own (renderer_clip.cpp).
+// MeshRenderer has no material of its own (renderer_clip.cpp). These programs hold still in the wind; a part with the wind channel of a plant is
+// drawn with those of mesh_clip_wind.glsl.
 //
 // FA_CLIP_BAND (the `// shdc-defines:` line below, passed to sokol-shdc by tools/shaders/compile_shaders.sh) softens the edge of the colour
 // and prepass programs (fa_alpha_clip of mesh_common.glsl): alpha to coverage where the pipeline has it on, else a band of alpha dithered

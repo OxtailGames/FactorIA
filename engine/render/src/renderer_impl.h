@@ -1740,6 +1740,10 @@ struct Renderer::Impl {
     // fuScene.
     void plan_env(DrawContext& ctx);
     PartDraw part_draw(DrawContext& ctx, const MeshItem& mi, const SubMesh& part);
+    // The level of the wind of a part drawn whole (wind_level, renderer_draw.cpp), for every pass. An alphaMode "clip" part that sways is
+    // drawn with the wind programs of the clip material, which go into `d.mat`; where they did not build, nothing sways. `sways` is its
+    // batch's (MeshBatch::sways): false = the clip part gets 0 and its programs without wind.
+    int part_wind(PartDraw& d, const MeshItem& mi, const SubMesh& part, bool sways, bool skinned, bool morphed);
     // Reports once per material and mesh that `part` lacks the channel `what` ("uv1" / "color1") the material declares.
     void note_missing_channel(const MeshItem& mi, const SubMesh& part, const char* what);
     // `mbu`: resolve_mesh_buffers of `mi`, asked once per mesh by the draw loop (the per-pixel GI asks which parts the prepass drew).

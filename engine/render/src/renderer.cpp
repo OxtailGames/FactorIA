@@ -819,7 +819,27 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     // A mesh with a clip part: the clip programs are compiled with its upload (the first clip part only; ClipMaterial::get is idempotent).
     // Without Mesh3D no mesh is ever drawn, so the hook is not set and the clip programs are not reachable from the player.
     if (feature_on(player_features(), Feature::Mesh3D))
-        im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
+        im.assets->set_clip_part_hook([impl](bool wind) {
+            Gpu& gpu = impl->gpu;
+            if (!impl->clipMaterial.get(gpu.device()) || !wind) return;
+            MaterialAsset* m = impl->clipMaterial.wind(gpu.device());
+            if (!m) {
+                gpu.fail_wind();
+                return;
+            }
+            // Its pipelines too: the driver compiles them when they are made, which would be the frame the wind starts.
+            const MaterialProgram* programs = m->programs;
+            const MeshExtras extras = m->extras();
+            for (const bool doubleSided : {false, true}) {
+                gpu.mesh_pipeline(false, doubleSided, 0, programs[kProgMesh].shader, extras, false, false,
+                                  gpu.scene_a2c(false));
+                gpu.prepass_pipeline(doubleSided, 0, programs[kProgPrepass].shader, extras);
+                if (gpu.velocity_ready())
+                    gpu.prepass_pipeline(gpu.prepass_target_format(true), doubleSided, 0, programs[kProgPrepass].shader,
+                                         extras);
+            }
+            if (gpu.shadows_supported()) gpu.shadow_pipeline(0, programs[kProgShadow].shader, true, extras);
+        });
     // The programs are those of any skinned mesh; only the pipelines of the wider vertex are missing (warm_up makes the others).
     im.assets->set_wide_skin_hook([impl] {
         impl->gpu.mesh_pipeline(false, false, 2);

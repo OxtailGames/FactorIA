@@ -204,6 +204,10 @@ PrevModelRows prev_model_rows(const Mat4& m) {
     return r;
 }
 
+bool wind_moves(const MeshItem& mi, bool calm) {
+    return mi.mr && mi.mesh && mi.mesh->hasWind && (mi.mr->windStrength > 0.0f || (!calm && mi.mr->sceneWind > 0.0f));
+}
+
 void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vector<MeshBatch>& batches,
                    std::vector<Mat4>& mainMats, std::vector<Mat4>& shadowMats, std::vector<ShadowRun>* runsOut,
                    std::vector<PrevModelRows>* prevMats, const std::vector<PrevModelRows>* prevRows,

@@ -1776,6 +1776,44 @@ Image paged(Gfx& g, World& w, bool driven) {
 
 }  // namespace
 
+// M129.4c1d: the virtual shadow pages make their record batches themselves. The trees stand outside the picture, which holds only
+// their shadows on the floor.
+TEST_CASE("gpu scene: the virtual shadow of records with cut leaf cards sways as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    const char* file = "assets/vsm_wind_tree.gltf";
+    write_wind_tree_gltf(file, Crown::Cut, 1.6f);
+    World w;
+    const Entity cam = make(w, "cam", {0, 12, -2});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Camera>(cam)->fov = 20.0f;
+    w.get<Transform>(cam)->rotation = {-90, 0, 0};
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.3f, 1};
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-45, 0, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    add_mesh(w, "plane", {0, 0, 0}, Color::hex(0xc0c0c0), 40.0f);
+    for (const float x : {-2.4f, 0.0f, 2.4f}) w.add<MeshRenderer>(make(w, "tree", {x, 0, 1.5f})).mesh = file;
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 60.0f;
+    if (!g.renderer.supports("virtualShadows") || !supported(g, w) ||
+        !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance)
+        return;
+    const Image calm = paged(g, w, true);
+    w.settings().wind = {12.0f, 0.0f, 0.0f};
+    w.advance_clock(0.43);
+    const Image cpu = paged(g, w, false);
+    const Image driven = paged(g, w, true);
+    CHECK(g.renderer.stats().gpuInstances >= 3);
+    CHECK(g.renderer.stats().shadowPagesResident > 0);
+    CHECK(diff_images(calm, cpu, 0.1f).differingPixels > 100);  // the shadow does move
+    check_same(cpu, driven);
+}
+
 TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the pages of what changed") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -2029,6 +2067,34 @@ TEST_CASE("gpu scene: plants in the wind are records, drawn, shadowed and moved 
         moving.push_back(img);
     }
     check_same(moving[0], moving[1]);
+}
+
+// M129.4c1d: the leaf cards of alphaMode "clip" sway as records too.
+TEST_CASE("gpu scene: plants with cut leaf cards in the wind are drawn, shadowed and moved as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const std::vector<Entity> plants = build_plants(w);
+    constexpr const char* kTree = "assets/gpu_wind_tree.gltf";
+    write_wind_tree_gltf(kTree, Crown::Cut);
+    for (const Entity e : plants) w.get<MeshRenderer>(e)->mesh = kTree;
+    if (!supported(g, w)) return;
+    w.advance_clock(1.3);
+    const Image cpu = shot(g, w, false);
+    const Image driven = shot(g, w, true);
+    check_same(cpu, driven);
+    CHECK(g.renderer.stats().gpuInstances == std::int64_t(plants.size()) + 1);
+    CHECK(stayed(g).is_null());
+    w.advance_clock(0.9);
+    const Image later = shot(g, w, true);
+    check_same(shot(g, w, false), later);
+    CHECK(diff_images(driven, later, 0.0f).maxError > 0.0);
+    // Calm and with no sway of their own, the records keep the programs without wind and draw what the CPU path does.
+    w.settings().wind = {0.0f, 0.0f, 0.0f};
+    for (const Entity e : plants) w.get<MeshRenderer>(e)->windStrength = 0.0f;
+    check_same(shot(g, w, false), shot(g, w, true));
 }
 
 TEST_CASE("gpu scene: a plant whose box is outside the view is drawn when the wind leans it in") {
@@ -2528,6 +2594,30 @@ TEST_CASE("gpu scene: Foliage records with the wind channel, a lower level and p
     // Sheared wind (no wind channel) stays on the CPU path: the same picture, no records.
     w.get<Foliage>(e)->meshes = Json::array({"cube"});
     same_plants(g, w, "sheared wind", false);
+}
+
+TEST_CASE("gpu scene: Foliage with cut leaf cards sways as records as it does on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    write_wind_tree_gltf("assets/gpu_leaf_tree.gltf", Crown::Cut);
+    const std::string file = plant_file("gpu_leaf_trees.foliage");
+    std::vector<FoliageInstance> in = garden();
+    for (FoliageInstance& f : in) f.mesh = 0;
+    write_garden(file, in);
+    World w;
+    const Entity e = build_garden(w, file);
+    w.get<Foliage>(e)->meshes = Json::array({"assets/gpu_leaf_tree.gltf"});
+    w.get<Foliage>(e)->windStrength = 0.6f;
+    w.get<Foliage>(e)->windFrequency = 0.5f;
+    if (!supported(g, w) || !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance) return;
+    const DrivenOff off;
+
+    same_plants(g, w, "cut crowns");
+    const Image before = garden_shot(g, w, true);
+    w.advance_clock(0.9);
+    CHECK(diff_images(before, garden_shot(g, w, true), 0.0f).differingPixels > 0);
+    same_plants(g, w, "cut crowns, later");
 }
 
 TEST_CASE("gpu scene: virtual shadow maps draw the Foliage records and follow their changes") {

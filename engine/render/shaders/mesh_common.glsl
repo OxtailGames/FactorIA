@@ -290,7 +290,7 @@ float fa_wind_inst_a = -1.0, fa_wind_inst_b = -1.0;  // the instance's packed va
 // fa_time, fa_wind_a and fa_wind_b.
 @block fa_wind_sway
 // The wind of the plants (M111.2b), three levels the engine's own vertex stages apply (FA_WIND_VERTEX: `vs`, the shadow and the prepass variants
-// of mesh_wind.glsl; a material's programs and the clip programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
+// of mesh_wind.glsl, the alphaMode "clip" programs of mesh_clip_wind.glsl and the cluster programs; a material's programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
 // r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch) comes in the uv1 slot, packed by the renderer
 // into two floats (r + 256 g, b + 256 a: exact integers); the instance's values (windStrength, windFrequency, windStiffness, sceneWind,
 // branchWind, leafWind) come packed in the 4th row of its matrix (render_internal.h, pack_instance_wind). The gust noise is the twin of

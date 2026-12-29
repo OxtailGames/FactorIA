@@ -242,8 +242,9 @@ of the GPU scene's records.
 **Wind.** A part with wind weights sways in the cluster vertex stage of every pass, and in the visibility resolve (which
 has its own time, since the engine's fragment programs get none), by the function the plain meshes use
 (`fa_wind_offset`), at the level those are drawn with. The cull grows a cluster's sphere by the instance's sway bound
-times the cluster's weight, and does not test the normal cone of a cluster that can move. An alpha-cut part does not
-sway, on any path.
+times the cluster's weight, and does not test the normal cone of a cluster that can move. An alpha-cut part sways too:
+its programs are the cluster vertex stage with the clip fragment stage, and the visibility buffer takes no alpha-masked
+part, so it is drawn forward.
 
 Measured (Apple M5, Release, 1280 x 720, 2000 trees of 20,000 triangles with wind weights, sun with shadows): drawn
 whole, 28.2 million triangles a frame; as clusters, 7.0 million (5.6 million for the same tree without weights, since the
